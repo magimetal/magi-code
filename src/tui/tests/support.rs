@@ -28,6 +28,66 @@ pub(super) fn reap_provider_worker(
     }
 }
 
+pub(super) fn reap_model_selection_worker(
+    app: &mut MissionControlApp,
+    ui_state: &mut state::MissionControlState,
+    receiver: &Receiver<TuiEvent>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut drain = DrainResult::default();
+        while let Ok(event) = receiver.try_recv() {
+            apply_control_event_to_state(ui_state, event, &mut drain);
+        }
+        let completion_seen = !drain.model_selection_finished.is_empty();
+        app.handle_model_selection_drain(ui_state, &drain);
+        let worker_reaped = app.reap_model_selection_workers(ui_state);
+        if completion_seen {
+            let errors = app.join_model_selection_workers_for_cleanup();
+            assert!(
+                errors.is_empty(),
+                "model selection worker cleanup: {errors:?}"
+            );
+            return;
+        }
+        if worker_reaped {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "model selection worker did not finish"
+        );
+        thread::yield_now();
+    }
+}
+
+pub(super) fn reap_rewind_worker(
+    app: &mut MissionControlApp,
+    ui_state: &mut state::MissionControlState,
+    receiver: &Receiver<TuiEvent>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut drain = DrainResult::default();
+        while let Ok(event) = receiver.try_recv() {
+            apply_control_event_to_state(ui_state, event, &mut drain);
+        }
+        let completion_seen = !drain.rewind_finished.is_empty();
+        app.handle_rewind_drain(ui_state, &drain);
+        let worker_reaped = app.reap_rewind_workers(ui_state);
+        if completion_seen {
+            let errors = app.join_rewind_workers_for_cleanup();
+            assert!(errors.is_empty(), "rewind worker cleanup: {errors:?}");
+            return;
+        }
+        if worker_reaped {
+            return;
+        }
+        assert!(Instant::now() < deadline, "rewind worker did not finish");
+        thread::yield_now();
+    }
+}
+
 pub(super) fn herdr_statuses(
     lines: &std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 ) -> Vec<(String, String)> {
@@ -202,4 +262,18 @@ pub(super) fn ready_anthropic_app(
         credential,
     };
     app
+}
+
+pub(super) fn apply_fast_mode_completion(
+    app: &mut MissionControlApp,
+    ui_state: &mut state::MissionControlState,
+    receiver: &Receiver<TuiEvent>,
+) {
+    let event = receiver
+        .recv_timeout(Duration::from_secs(1))
+        .expect("fast mode persistence completion");
+    let mut result = DrainResult::default();
+    apply_control_event_to_state(ui_state, event, &mut result);
+    assert_eq!(result.fast_mode_persisted.len(), 1);
+    assert!(app.handle_fast_mode_persistence_drain(ui_state, &result));
 }

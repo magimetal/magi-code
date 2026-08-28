@@ -15,10 +15,7 @@ fn submit_unknown_skill_slash_command_reports_error_and_creates_no_worker() {
         test_area(),
     );
 
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "unknown command: /skill:review"
-    ));
+    assert_eq!(ui_state.status, "unknown command: /skill:review");
     assert!(receiver.try_recv().is_err());
     assert!(app.worker.is_none());
     assert!(!app.active_run);

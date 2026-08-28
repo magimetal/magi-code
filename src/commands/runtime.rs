@@ -24,23 +24,6 @@ pub(crate) fn switch_model_selection(
     })
 }
 
-pub(crate) fn switch_model_selection_with_fast_service_tier(
-    paths: &McPaths,
-    auth_state: &AuthState,
-    model_id: &str,
-) -> anyhow::Result<(ModelSwitchResult, Option<String>)> {
-    let (provider, model, notice, service_tier) =
-        crate::model_catalog::switch_model_with_fast_service_tier(paths, auth_state, model_id)?;
-    Ok((
-        ModelSwitchResult {
-            provider,
-            model,
-            notice,
-        },
-        service_tier,
-    ))
-}
-
 pub(crate) fn switch_shell_model(
     state: &mut ShellState,
     model_id: &str,

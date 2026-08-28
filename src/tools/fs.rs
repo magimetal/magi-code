@@ -7,7 +7,7 @@ use super::{
     contract::{metadata_key as meta, tool_name},
     github_resource::{GitHubResourceKind, fetch_github_resource},
     hash_edit::{
-        format::{compute_file_hash, format_hashline_header, format_numbered_lines},
+        format::{compute_file_hash, format_hashline_header},
         normalize::normalize_for_snapshot_storage,
     },
     read_selector::{LineSelector, ReadSelector, split_selector_suffix},
@@ -22,6 +22,7 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use std::{
+    fmt::Write as _,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -364,12 +365,16 @@ impl ToolRuntime {
         let (target, selector) = self.split_read_target(requested)?;
         let mut text = self.resolve_read_text(target, cancellation)?;
         let selector_used = !selector.is_empty();
+        let is_hashline_file = text.kind == "file" && !selector.raw;
+        if is_hashline_file {
+            let raw = std::mem::take(&mut text.content);
+            text.content = normalize_for_snapshot_storage(&raw);
+        }
         let mut hashline_seen_lines = None;
-        let (content, total_lines, selector_truncated) = if text.kind == "file" && !selector.raw {
-            let normalized = normalize_for_snapshot_storage(&text.content);
-            let selection = select_file_lines(&normalized, offset, limit, selector);
+        let (content, total_lines, selector_truncated) = if is_hashline_file {
+            let selection = select_file_lines(&text.content, offset, limit, selector);
             let path = metadata_path(&text.metadata)?;
-            let formatted = format_hashline_read(&path, &normalized, &selection.lines)?;
+            let formatted = format_hashline_read(&path, &text.content, &selection)?;
             hashline_seen_lines = Some(formatted.seen_lines);
             (
                 formatted.content,
@@ -383,10 +388,10 @@ impl ToolRuntime {
         } else {
             selector.apply(&text.content)
         };
-        if text.kind == "file" && !selector.raw {
-            let normalized = normalize_for_snapshot_storage(&text.content);
+        if is_hashline_file {
             let path = metadata_path(&text.metadata)?;
             let seen_lines = hashline_seen_lines.unwrap_or_default();
+            let normalized = std::mem::take(&mut text.content);
             let tag = self
                 .hashline_snapshots
                 .lock()
@@ -724,9 +729,10 @@ struct ReadResourceOutput {
     truncated: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct FileLineSelection {
-    lines: Vec<(usize, String)>,
+    start: usize,
+    end: usize,
     total_lines: Option<usize>,
     truncated: bool,
 }
@@ -752,8 +758,7 @@ fn select_file_lines(
     limit: usize,
     selector: ReadSelector,
 ) -> FileLineSelection {
-    let all = split_lines_lossless(normalized_text);
-    let total = all.len();
+    let total = count_lines_lossless(normalized_text);
     let (start, end_limit) = match selector.lines {
         Some(LineSelector::Single(line)) => (line.saturating_sub(1), line),
         Some(LineSelector::Range { start, end }) => (start.saturating_sub(1), end),
@@ -769,15 +774,6 @@ fn select_file_lines(
         }
     };
     let end = end_limit.min(total);
-    let lines = if start >= total || start >= end {
-        Vec::new()
-    } else {
-        all[start..end]
-            .iter()
-            .enumerate()
-            .map(|(index, line)| (start + index + 1, line.clone()))
-            .collect()
-    };
     let truncated = end < total;
     let total_lines = if selector.lines.is_some() || !truncated {
         Some(total)
@@ -785,7 +781,8 @@ fn select_file_lines(
         None
     };
     FileLineSelection {
-        lines,
+        start,
+        end,
         total_lines,
         truncated,
     }
@@ -794,7 +791,7 @@ fn select_file_lines(
 fn format_hashline_read(
     path: &Path,
     normalized_text: &str,
-    lines: &[(usize, String)],
+    selection: &FileLineSelection,
 ) -> anyhow::Result<FormattedHashlineRead> {
     let tag = compute_file_hash(normalized_text);
     let path_text = path.to_string_lossy();
@@ -804,19 +801,26 @@ fn format_hashline_read(
         anyhow::bail!("hashline read header exceeds {FILE_READ_MAX_BYTES} byte output limit");
     }
 
-    let rows = format_numbered_lines(lines);
     let mut content = header;
     let mut seen_lines = Vec::new();
     let mut truncated = false;
-    for ((line_number, _), row) in lines.iter().zip(rows) {
-        let addition_len = 1 + row.len();
-        if content.len() + addition_len > capacity {
+    for (index, line) in normalized_text.split_inclusive('\n').enumerate() {
+        if index < selection.start {
+            continue;
+        }
+        if index >= selection.end {
+            break;
+        }
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        let line_number = index + 1;
+        let addition_len = 1 + decimal_digits(line_number) + 1 + line.len();
+        if content.len().saturating_add(addition_len) > capacity {
             truncated = true;
             break;
         }
-        content.push('\n');
-        content.push_str(&row);
-        seen_lines.push(*line_number);
+        write!(&mut content, "\n{line_number}:{line}")
+            .map_err(|_| anyhow::anyhow!("failed to format hashline read"))?;
+        seen_lines.push(line_number);
     }
     Ok(FormattedHashlineRead {
         content,
@@ -825,13 +829,17 @@ fn format_hashline_read(
     })
 }
 
-fn split_lines_lossless(text: &str) -> Vec<String> {
-    if text.is_empty() {
-        return Vec::new();
+fn decimal_digits(mut value: usize) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
     }
-    text.split_inclusive('\n')
-        .map(|line| line.strip_suffix('\n').unwrap_or(line).to_string())
-        .collect()
+    digits
+}
+
+fn count_lines_lossless(text: &str) -> usize {
+    text.split_inclusive('\n').count()
 }
 
 fn is_url_or_scheme(target: &str) -> bool {
@@ -1056,6 +1064,38 @@ mod tests {
         let store = runtime.hashline_snapshots.lock().unwrap();
         let snapshot = store.find_by_hash(&path, &tag).unwrap();
         assert_eq!(snapshot.text, "one\ntwo\nthree\nfour\n");
+        assert_eq!(snapshot.seen_lines, std::collections::HashSet::from([2, 3]));
+    }
+
+    #[test]
+    fn read_file_normalizes_bom_and_crlf_once_for_hashline_and_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("file.txt");
+        fs::write(&path, "\u{FEFF}one\r\ntwo\rthree\r\nfour").unwrap();
+        let path = path.canonicalize().unwrap();
+        let runtime = ToolRuntime::new(dir.path()).expect("runtime");
+
+        let result = runtime
+            .read(
+                ReadArgs {
+                    path: Some("file.txt:2-3".to_string()),
+                    paths: None,
+                    offset: None,
+                    limit: None,
+                },
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+
+        let normalized = "one\ntwo\nthree\nfour";
+        let tag = compute_file_hash(normalized);
+        assert_eq!(
+            result.content,
+            format!("[{}#{}]\n2:two\n3:three", path.display(), tag)
+        );
+        let store = runtime.hashline_snapshots.lock().unwrap();
+        let snapshot = store.find_by_hash(&path, &tag).unwrap();
+        assert_eq!(snapshot.text, normalized);
         assert_eq!(snapshot.seen_lines, std::collections::HashSet::from([2, 3]));
     }
 

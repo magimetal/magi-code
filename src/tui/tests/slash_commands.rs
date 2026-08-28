@@ -141,6 +141,64 @@ fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() 
     assert_eq!(events.last().unwrap().payload["provider"], "local-provider");
     assert_eq!(events.last().unwrap().payload["model"], "summary-model");
 }
+#[test]
+fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(2);
+    let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+    let provider = crate::providers::ANTHROPIC_PROVIDER.to_string();
+    let model = "claude-test".to_string();
+    let old_credential = crate::config::ProviderCredential::ApiKey {
+        key: "old-key".to_string(),
+    };
+    app.config.provider = Some(provider.clone());
+    app.config.model = Some(model.clone());
+    app.config.api_key = Some("old-key".to_string());
+    app.config.auth = Some(old_credential.clone());
+    app.state.config = Some(app.config.clone());
+    app.state.model = model.clone();
+    app.state.auth_state = crate::config::AuthState::Ready {
+        provider: provider.clone(),
+        credential: old_credential,
+    };
+    let mut ui_state = state::MissionControlState {
+        provider: provider.clone(),
+        model: model.clone(),
+        provider_ready: false,
+        ..Default::default()
+    };
+
+    let new_credential = crate::config::ProviderCredential::ApiKey {
+        key: "new-key".to_string(),
+    };
+    let mut refreshed_config = app.config.clone();
+    refreshed_config.api_key = Some("new-key".to_string());
+    refreshed_config.auth = Some(new_credential);
+    let changed = app.apply_compaction_runtime_refresh(
+        &mut ui_state,
+        CompactionRuntimeRefresh {
+            config: refreshed_config.clone(),
+            session_id: session.id().to_string(),
+            provider: provider.clone(),
+            model: model.clone(),
+        },
+    );
+
+    assert!(changed);
+    assert!(ui_state.provider_ready);
+    assert_eq!(app.config, refreshed_config);
+    assert_eq!(app.state.config.as_ref(), Some(&refreshed_config));
+    assert!(matches!(
+        &app.state.auth_state,
+        crate::config::AuthState::Ready {
+            provider: active_provider,
+            credential: crate::config::ProviderCredential::ApiKey { key },
+        } if active_provider == &provider && key == "new-key"
+    ));
+}
 
 #[test]
 fn compaction_settings_snapshot_keeps_tui_fast_mode_after_disk_change() {
@@ -195,10 +253,7 @@ fn submit_idle_only_commands_reject_while_provider_run_active() {
 
         app.submit(prompt.to_string(), &mut ui_state, &receiver, test_area());
 
-        assert!(matches!(
-            receiver.try_recv().unwrap(),
-            TuiEvent::Error(message) if message == expected
-        ));
+        assert_eq!(ui_state.status, expected, "{prompt}");
         assert!(receiver.try_recv().is_err());
         assert!(app.worker.is_none());
         assert!(app.active_run, "{prompt}");

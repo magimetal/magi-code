@@ -12,11 +12,11 @@ fn submit_new_rejects_while_provider_run_active() {
     app.submit("/new".to_string(), &mut ui_state, &receiver, test_area());
 
     assert!(app.state.current_session.is_none());
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message)
-            if message == "cannot start a new session while a prompt is running"
-    ));
+    assert_eq!(
+        ui_state.status,
+        "cannot start a new session while a prompt is running"
+    );
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -133,7 +133,11 @@ fn submit_invalid_model_command_reports_error_and_creates_no_worker() {
     let session = manager.create().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
-    let mut ui_state = state::MissionControlState::default();
+    let mut ui_state = state::MissionControlState {
+        provider: "openai".to_string(),
+        model: "test-model".to_string(),
+        ..Default::default()
+    };
 
     app.submit(
         "/setmodel gpt-next".to_string(),
@@ -141,11 +145,12 @@ fn submit_invalid_model_command_reports_error_and_creates_no_worker() {
         &receiver,
         test_area(),
     );
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "model id must use provider/model-name format"
-    ));
+    assert_eq!(
+        ui_state.status,
+        "model id must use provider/model-name format"
+    );
     assert!(receiver.try_recv().is_err());
     assert!(app.worker.is_none());
     assert!(!app.active_run);

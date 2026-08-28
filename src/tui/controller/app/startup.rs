@@ -333,12 +333,21 @@ impl MissionControlApp {
             worker.cancel.store(true, Ordering::SeqCst);
             worker.steering.clear();
         }
+        self.cancel_rewind_workers();
+        self.cancel_model_selection_workers();
 
         let theme_worker_errors = self.join_theme_workers_for_cleanup();
+        let rewind_worker_errors = self.join_rewind_workers_for_cleanup();
+        let model_selection_worker_errors = self.join_model_selection_workers_for_cleanup();
+        // Theme workers are joined only after TerminalGuard has restored the
+        // terminal. Preserve delivery/panic failures for the normal cleanup
+        // reporting path rather than silently discarding them.
         let critical_worker = self.startup_critical_worker.take();
         let decorative_worker = self.startup_decorative_worker.take();
         let provider_worker = self.worker.take();
         let mut errors = theme_worker_errors;
+        errors.extend(rewind_worker_errors);
+        errors.extend(model_selection_worker_errors);
         errors.extend(self.fast_mode_persistence.cleanup());
 
         if let Some(worker) = critical_worker

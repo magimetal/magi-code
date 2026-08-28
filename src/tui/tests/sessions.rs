@@ -71,10 +71,11 @@ fn sessions_command_rejects_while_run_active() {
         &receiver,
         test_area(),
     );
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "cannot switch sessions while a prompt is running"
-    ));
+    assert_eq!(
+        ui_state.status,
+        "cannot switch sessions while a prompt is running"
+    );
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -123,6 +124,29 @@ fn cancelling_session_picker_preserves_active_session() {
     assert_eq!(action, input::InputAction::None);
     assert!(!ui_state.session_picker_visible());
     assert_eq!(app.state.active_session_id(), Some(active.id()));
+}
+#[test]
+fn rewind_result_is_ignored_after_active_session_changes() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app_with_active_session(&temp, sender, Some(session));
+    let mut ui_state = state::MissionControlState::default();
+
+    app.submit(
+        "/changes".to_string(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
+    app.state.current_session = None;
+    reap_rewind_worker(&mut app, &mut ui_state, &receiver);
+
+    assert_eq!(ui_state.status, "rewind result ignored; session changed");
+    assert!(!ui_state.rewind_modal_visible());
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]

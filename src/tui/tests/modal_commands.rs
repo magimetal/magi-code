@@ -282,8 +282,9 @@ fn submit_compact_requires_active_session_and_creates_no_worker() {
         test_area(),
     );
 
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message.contains("/compact requires an active persisted session")
-    ));
+    assert_eq!(
+        ui_state.status,
+        "/compact requires an active persisted session; start without --no-session or run /new"
+    );
+    assert!(receiver.try_recv().is_err());
 }

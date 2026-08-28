@@ -69,7 +69,7 @@ impl MissionControlApp {
                 ui_state.status = "select logout provider".to_string();
             }
             Err(error) => {
-                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                Self::apply_ui_error(ui_state, error);
             }
         }
     }
@@ -80,10 +80,7 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
     ) {
         if self.active_run || self.worker.is_some() {
-            let _ = send_critical(
-                &self.events,
-                TuiEvent::Error("cannot logout while a prompt is running".to_string()),
-            );
+            Self::apply_ui_error(ui_state, "cannot logout while a prompt is running");
             return;
         }
         if let Ok(settings) = crate::config::read_settings(&self.config.paths)
@@ -96,7 +93,7 @@ impl MissionControlApp {
         let provider = match crate::login::validate_logout_provider(provider_id) {
             Ok(provider) => provider,
             Err(error) => {
-                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                Self::apply_ui_error(ui_state, error);
                 return;
             }
         };
@@ -114,7 +111,7 @@ impl MissionControlApp {
                     format!("confirm logout for {} ({})", provider.label, provider.id);
             }
             Err(error) => {
-                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                Self::apply_ui_error(ui_state, error);
             }
         }
     }
@@ -137,7 +134,7 @@ impl MissionControlApp {
                 ui_state.status = removal.message();
             }
             Err(error) => {
-                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                Self::apply_ui_error(ui_state, error);
             }
         }
     }
@@ -148,10 +145,7 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
     ) {
         if self.active_run || self.worker.is_some() {
-            let _ = send_critical(
-                &self.events,
-                TuiEvent::Error("cannot start login while a prompt is running".to_string()),
-            );
+            Self::apply_ui_error(ui_state, "cannot start login while a prompt is running");
             return;
         }
         if ui_state.modals.connect_provider.is_none() {

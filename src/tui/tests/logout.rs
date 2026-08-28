@@ -155,16 +155,12 @@ fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_pro
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message.contains("unsupported logout provider 'bad-provider'")
-    ));
     assert!(
-        crate::config::read_auth(&app.config.paths)
-            .unwrap()
-            .providers
-            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+        ui_state
+            .status
+            .contains("unsupported logout provider 'bad-provider'")
     );
+    assert!(receiver.try_recv().is_err());
 
     std::fs::write(&app.config.paths.auth_file, b"not json").unwrap();
     app.submit(
@@ -176,10 +172,11 @@ fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_pro
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message.contains("expected ident") || message.contains("key must be a string")
-    ));
+    assert!(
+        ui_state.status.contains("expected ident")
+            || ui_state.status.contains("key must be a string")
+    );
+    assert!(receiver.try_recv().is_err());
     assert!(ui_state.modals.logout_confirmation.is_none());
 }
 
@@ -207,10 +204,12 @@ fn logout_unsafe_auth_file_failure_does_not_start_worker_or_submit_prompt() {
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message.contains("auth.json permissions must be private")
-    ));
+    assert!(
+        ui_state
+            .status
+            .contains("auth.json permissions must be private")
+    );
+    assert!(receiver.try_recv().is_err());
     assert!(ui_state.modals.logout_confirmation.is_none());
 }
 

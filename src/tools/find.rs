@@ -5,7 +5,11 @@ use super::{
     workspace,
 };
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    cmp::Ordering,
+    collections::BinaryHeap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Default)]
 pub(super) struct FindSearchService;
@@ -38,23 +42,19 @@ impl FindSearchService {
             query_without_filter_prefix(&request.query, &output_prefix)
                 .unwrap_or_else(|| request.query.clone())
         };
-        let mut matches = collect_path_matches(
+        let normalized_query = normalize_query(&scoped_query);
+        let matches = collect_path_matches(
             walker,
             &cwd,
             &search_root,
             &output_prefix,
-            &scoped_query,
+            &normalized_query,
             request.kind,
+            request.offset.saturating_add(request.limit),
         )?;
-        matches.sort_by(|left, right| {
-            right
-                .score
-                .cmp(&left.score)
-                .then_with(|| left.item.relative_path.cmp(&right.item.relative_path))
-                .then_with(|| path_kind_rank(left.item.kind).cmp(&path_kind_rank(right.item.kind)))
-        });
-        let total_matched = matches.len();
+        let total_matched = matches.total_matched;
         let items = matches
+            .into_ranked()
             .into_iter()
             .skip(request.offset)
             .take(request.limit)
@@ -126,6 +126,70 @@ pub(super) enum FindPathKind {
 struct ScoredPathMatch {
     item: FindPathMatch,
     score: usize,
+}
+
+#[derive(Debug)]
+struct PathMatchAccumulator {
+    matches: BinaryHeap<HeapScoredPathMatch>,
+    total_matched: usize,
+    capacity: usize,
+}
+
+impl PathMatchAccumulator {
+    fn new(capacity: usize) -> Self {
+        Self {
+            matches: BinaryHeap::new(),
+            total_matched: 0,
+            capacity,
+        }
+    }
+
+    fn push(&mut self, matched: ScoredPathMatch) {
+        self.total_matched = self.total_matched.saturating_add(1);
+        if self.capacity == 0 {
+            return;
+        }
+        if self.matches.len() < self.capacity {
+            self.matches.push(HeapScoredPathMatch(matched));
+            return;
+        }
+
+        let should_replace = self
+            .matches
+            .peek()
+            .is_some_and(|worst| scored_path_match_cmp(&matched, &worst.0).is_lt());
+        if should_replace {
+            self.matches.pop();
+            self.matches.push(HeapScoredPathMatch(matched));
+        }
+    }
+
+    fn into_ranked(self) -> Vec<ScoredPathMatch> {
+        let mut matches = self
+            .matches
+            .into_iter()
+            .map(|matched| matched.0)
+            .collect::<Vec<_>>();
+        matches.sort_by(scored_path_match_cmp);
+        matches
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct HeapScoredPathMatch(ScoredPathMatch);
+
+// Keep the worst retained match at the heap root so a better match can
+// replace it without retaining every candidate from the walk.
+impl Ord for HeapScoredPathMatch {
+    fn cmp(&self, other: &Self) -> Ordering {
+        scored_path_match_cmp(&self.0, &other.0)
+    }
+}
+
+impl PartialOrd for HeapScoredPathMatch {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl ToolRuntime {
@@ -207,11 +271,13 @@ fn collect_path_matches(
     cwd: &Path,
     search_root: &Path,
     output_prefix: &str,
-    query: &str,
+    normalized_query: &str,
     kind: FindKind,
-) -> anyhow::Result<Vec<ScoredPathMatch>> {
-    let mut matches = Vec::new();
-    let walk = walker.walk(
+    capacity: usize,
+) -> anyhow::Result<PathMatchAccumulator> {
+    let mut matches = PathMatchAccumulator::new(capacity);
+    let search_root_relative = search_root.starts_with(cwd);
+    walker.visit_entries(
         workspace::WorkspaceWalkOptions {
             root: search_root,
             include_files: true,
@@ -220,47 +286,44 @@ fn collect_path_matches(
             cancel_interval: 32,
         },
         None,
+        |path, file_type| {
+            let item_kind = if file_type.is_file() {
+                FindPathKind::File
+            } else if file_type.is_dir() {
+                FindPathKind::Directory
+            } else {
+                return Ok(true);
+            };
+            if !kind_includes(kind, item_kind) {
+                return Ok(true);
+            }
+            let relative = if search_root_relative {
+                normalize_relative_path(path.strip_prefix(cwd).unwrap_or(path))
+            } else {
+                path.to_string_lossy().replace('\\', "/")
+            };
+            if relative.is_empty()
+                || (search_root_relative && relative.starts_with('/'))
+                || (search_root_relative && relative.contains(":/"))
+            {
+                return Ok(true);
+            }
+            if !output_prefix.is_empty() && !path_matches_filter(&relative, output_prefix) {
+                return Ok(true);
+            }
+            let Some(score) = fuzzy_score(&relative, normalized_query) else {
+                return Ok(true);
+            };
+            matches.push(ScoredPathMatch {
+                item: FindPathMatch {
+                    relative_path: relative,
+                    kind: item_kind,
+                },
+                score,
+            });
+            Ok(true)
+        },
     )?;
-
-    for entry in walk.entries {
-        let file_type = entry.file_type;
-        let path = entry.path.as_path();
-        let item_kind = if file_type.is_file() {
-            FindPathKind::File
-        } else if file_type.is_dir() {
-            FindPathKind::Directory
-        } else {
-            continue;
-        };
-        if !kind_includes(kind, item_kind) {
-            continue;
-        }
-        let search_root_relative = search_root.starts_with(cwd);
-        let relative = if search_root_relative {
-            normalize_relative_path(path.strip_prefix(cwd).unwrap_or(path))
-        } else {
-            path.to_string_lossy().replace('\\', "/")
-        };
-        if relative.is_empty()
-            || (search_root_relative && relative.starts_with('/'))
-            || (search_root_relative && relative.contains(":/"))
-        {
-            continue;
-        }
-        if !output_prefix.is_empty() && !path_matches_filter(&relative, output_prefix) {
-            continue;
-        }
-        let Some(score) = fuzzy_score(&relative, query) else {
-            continue;
-        };
-        matches.push(ScoredPathMatch {
-            item: FindPathMatch {
-                relative_path: relative,
-                kind: item_kind,
-            },
-            score,
-        });
-    }
 
     Ok(matches)
 }
@@ -281,14 +344,25 @@ fn path_kind_rank(kind: FindPathKind) -> u8 {
     }
 }
 
-fn fuzzy_score(path: &str, query: &str) -> Option<usize> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
+fn scored_path_match_cmp(left: &ScoredPathMatch, right: &ScoredPathMatch) -> Ordering {
+    right
+        .score
+        .cmp(&left.score)
+        .then_with(|| left.item.relative_path.cmp(&right.item.relative_path))
+        .then_with(|| path_kind_rank(left.item.kind).cmp(&path_kind_rank(right.item.kind)))
+}
+
+fn normalize_query(query: &str) -> String {
+    query.trim().to_lowercase()
+}
+
+fn fuzzy_score(path: &str, normalized_query: &str) -> Option<usize> {
+    if normalized_query.is_empty() {
         return Some(0);
     }
     let path_lower = path.to_lowercase();
     let mut score = 0usize;
-    for token in query.split_whitespace() {
+    for token in normalized_query.split_whitespace() {
         if token.is_empty() {
             continue;
         }
@@ -562,5 +636,62 @@ mod tests {
             .unwrap();
 
         assert_eq!(result.items[0].relative_path, "src/target_file.txt");
+    }
+    #[test]
+    fn bounded_matches_preserve_exact_rank_order_for_pagination() {
+        let candidates = vec![
+            ScoredPathMatch {
+                item: FindPathMatch {
+                    relative_path: "src/z.rs".to_string(),
+                    kind: FindPathKind::File,
+                },
+                score: 10,
+            },
+            ScoredPathMatch {
+                item: FindPathMatch {
+                    relative_path: "src/a.rs".to_string(),
+                    kind: FindPathKind::Directory,
+                },
+                score: 10,
+            },
+            ScoredPathMatch {
+                item: FindPathMatch {
+                    relative_path: "src/a.rs".to_string(),
+                    kind: FindPathKind::File,
+                },
+                score: 10,
+            },
+            ScoredPathMatch {
+                item: FindPathMatch {
+                    relative_path: "src/b.rs".to_string(),
+                    kind: FindPathKind::File,
+                },
+                score: 9,
+            },
+            ScoredPathMatch {
+                item: FindPathMatch {
+                    relative_path: "src/aa.rs".to_string(),
+                    kind: FindPathKind::File,
+                },
+                score: 9,
+            },
+            ScoredPathMatch {
+                item: FindPathMatch {
+                    relative_path: "z.rs".to_string(),
+                    kind: FindPathKind::File,
+                },
+                score: 11,
+            },
+        ];
+        let mut expected = candidates.clone();
+        expected.sort_by(scored_path_match_cmp);
+
+        let mut bounded = PathMatchAccumulator::new(4);
+        for candidate in candidates {
+            bounded.push(candidate);
+        }
+
+        assert_eq!(bounded.total_matched, 6);
+        assert_eq!(bounded.into_ranked(), expected[..4].to_vec());
     }
 }

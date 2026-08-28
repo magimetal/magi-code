@@ -159,7 +159,7 @@ fn submit_model_picker_rejects_fresh_codex_cache_when_active_provider_is_openai(
 #[test]
 fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     app.state.auth_state = crate::config::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
@@ -178,6 +178,7 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     .unwrap();
     let mut entry = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-next");
     entry.context_window = Some(196_000);
+    app.state.model = "gpt-old".to_string();
     crate::model_catalog::write_catalog_cache(
         &app.config.paths,
         crate::providers::OPENAI_CODEX_PROVIDER,
@@ -197,6 +198,7 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     };
 
     app.select_model("openai-codex/gpt-next", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(app.state.model, "gpt-next");
     assert_eq!(ui_state.provider, crate::providers::OPENAI_CODEX_PROVIDER);
@@ -208,6 +210,52 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
         Some(crate::providers::OPENAI_CODEX_PROVIDER)
     );
     assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
+}
+
+#[test]
+fn tui_direct_model_switch_reconciles_authoritative_result_after_runtime_state_changes() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let provider = crate::providers::OPENAI_CODEX_PROVIDER;
+    crate::config::write_settings(
+        &app.config.paths,
+        &crate::config::Settings {
+            selected_model: crate::config::SelectedModelSettings {
+                provider: Some(provider.to_string()),
+                model: Some("gpt-old".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    crate::model_catalog::write_catalog_cache(
+        &app.config.paths,
+        provider,
+        &[crate::model_catalog::ModelCatalogEntry::new_codex(
+            "gpt-next",
+        )],
+    )
+    .unwrap();
+    app.state.auth_state = crate::config::AuthState::Missing {
+        provider: provider.to_string(),
+    };
+    app.state.model = "gpt-old".to_string();
+    let mut ui_state = state::MissionControlState {
+        provider: provider.to_string(),
+        model: "gpt-old".to_string(),
+        ..Default::default()
+    };
+
+    app.select_model("openai-codex/gpt-next", &mut ui_state);
+    app.state.model = "runtime-changed".to_string();
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
+
+    assert_eq!(app.state.model, "gpt-next");
+    assert_eq!(ui_state.model, "gpt-next");
+    assert!(ui_state.status.starts_with("model switched to "));
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -230,6 +278,10 @@ fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
         true,
     )
     .unwrap();
+    app.state.auth_state = crate::config::AuthState::Missing {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+    };
+    app.state.model = "gpt-old".to_string();
     let mut ui_state = state::MissionControlState {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
         model: "gpt-old".to_string(),
@@ -243,10 +295,11 @@ fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
         test_area(),
     );
 
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "cannot select disabled model: openai-codex/gpt-next"
-    ));
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
+    assert_eq!(
+        ui_state.status,
+        "cannot select disabled model: openai-codex/gpt-next"
+    );
     assert_eq!(ui_state.model, "gpt-old");
     assert_ne!(app.state.model, "gpt-next");
 }
@@ -285,7 +338,7 @@ fn model_picker_excludes_disabled_models() {
 #[test]
 fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut custom_providers = std::collections::BTreeMap::new();
     custom_providers.insert(
@@ -317,6 +370,11 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     .unwrap();
     app.config.custom_providers = custom_providers;
     app.config.thinking_level = crate::thinking::ThinkingLevel::High;
+    app.state.auth_state = crate::config::AuthState::Ready {
+        provider: "local-ai".to_string(),
+        credential: crate::config::ProviderCredential::NoAuth,
+    };
+    app.state.model = "old-model".to_string();
     let mut supported = crate::model_catalog::ModelCatalogEntry::new("local-ai", "gpt-next");
     supported.reasoning_efforts = Some(crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec());
     let mut unsupported = crate::model_catalog::ModelCatalogEntry::new("local-ai", "plain-next");
@@ -335,6 +393,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     };
 
     app.select_model("local-ai/gpt-next", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(ui_state.provider, "local-ai");
     assert_eq!(ui_state.model, "gpt-next");
@@ -348,6 +407,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     );
 
     app.select_model("local-ai/plain-next", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(
         ui_state.thinking_levels,
@@ -362,7 +422,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
 #[test]
 fn tui_direct_model_switch_hides_unknown_context_usage() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     app.state.auth_state = crate::config::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
@@ -391,6 +451,7 @@ fn tui_direct_model_switch_hides_unknown_context_usage() {
         )],
     )
     .unwrap();
+    app.state.model = "gpt-old".to_string();
     let mut ui_state = state::MissionControlState {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
         model: "gpt-old".to_string(),
@@ -404,6 +465,7 @@ fn tui_direct_model_switch_hides_unknown_context_usage() {
     };
 
     app.select_model("openai-codex/gpt-next", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(ui_state.context_usage, None);
 }

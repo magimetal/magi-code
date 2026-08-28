@@ -46,6 +46,55 @@ impl WorkspaceWalker {
         environment: &P4Environment,
     ) -> anyhow::Result<WorkspaceWalkResult> {
         let mut result = WorkspaceWalkResult::default();
+        let include_files = options.include_files;
+        let include_dirs = options.include_dirs;
+        self.visit_entries_with_environment(
+            options,
+            cancellation,
+            environment,
+            |path, file_type| {
+                if path.file_name().is_some_and(|name| name == "AGENTS.md") {
+                    result.agents_files.push(path.to_path_buf());
+                }
+                if (file_type.is_file() && include_files) || (file_type.is_dir() && include_dirs) {
+                    result.entries.push(WorkspaceWalkEntry {
+                        path: path.to_path_buf(),
+                        file_type,
+                    });
+                }
+                Ok(true)
+            },
+        )?;
+        Ok(result)
+    }
+
+    pub(super) fn visit_entries<F>(
+        &self,
+        options: WorkspaceWalkOptions<'_>,
+        cancellation: Option<&AgentCancellation>,
+        visitor: F,
+    ) -> anyhow::Result<()>
+    where
+        F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
+    {
+        self.visit_entries_with_environment(
+            options,
+            cancellation,
+            &P4Environment::process(),
+            visitor,
+        )
+    }
+
+    fn visit_entries_with_environment<F>(
+        &self,
+        options: WorkspaceWalkOptions<'_>,
+        cancellation: Option<&AgentCancellation>,
+        environment: &P4Environment,
+        mut visitor: F,
+    ) -> anyhow::Result<()>
+    where
+        F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
+    {
         let (walker, p4_matcher) = configured_walk(&options, environment)?;
         let cancel_interval = options.cancel_interval.max(1);
 
@@ -67,16 +116,8 @@ impl WorkspaceWalker {
             if p4_matcher.is_ignored(path, is_dir) {
                 continue;
             }
-            if path.file_name().is_some_and(|name| name == "AGENTS.md") {
-                result.agents_files.push(path.to_path_buf());
-            }
-            if (file_type.is_file() && options.include_files)
-                || (file_type.is_dir() && options.include_dirs)
-            {
-                result.entries.push(WorkspaceWalkEntry {
-                    path: path.to_path_buf(),
-                    file_type,
-                });
+            if !visitor(path, file_type)? {
+                break;
             }
         }
 
@@ -84,7 +125,7 @@ impl WorkspaceWalker {
             return Err(error);
         }
 
-        Ok(result)
+        Ok(())
     }
 
     pub(super) fn visit_files<F>(
@@ -96,31 +137,13 @@ impl WorkspaceWalker {
     where
         F: FnMut(PathBuf) -> anyhow::Result<bool>,
     {
-        let environment = P4Environment::process();
-        let (walker, p4_matcher) = configured_walk(&options, &environment)?;
-        let cancel_interval = options.cancel_interval.max(1);
-        for (entry_index, entry) in walker.enumerate() {
-            if entry_index % cancel_interval == 0
-                && let Some(cancellation) = cancellation
-            {
-                cancellation.check()?;
+        self.visit_entries(options, cancellation, |path, file_type| {
+            if file_type.is_file() {
+                visitor(path.to_path_buf())
+            } else {
+                Ok(true)
             }
-            let Ok(entry) = entry else { continue };
-            let Some(file_type) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            if path == options.root || !file_type.is_file() || p4_matcher.is_ignored(path, false) {
-                continue;
-            }
-            if !visitor(path.to_path_buf())? {
-                break;
-            }
-        }
-        if let Some(error) = p4_matcher.take_error() {
-            return Err(error);
-        }
-        Ok(())
+        })
     }
 }
 

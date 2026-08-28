@@ -41,8 +41,9 @@ use self::{
         start_session_switch_load,
     },
     worker::{
-        CompactionActivityFinal, WorkerFinalEvent, WorkerFinalEventEffect, WorkerOutcomeState,
-        WorkerShutdownPolicy, WorkerState, apply_worker_final_event, send_completion,
+        CompactionActivityFinal, CompactionRuntimeRefresh, WorkerFinalEvent,
+        WorkerFinalEventEffect, WorkerOutcomeState, WorkerShutdownPolicy, WorkerState,
+        apply_worker_final_event, send_completion,
     },
 };
 use crate::{
@@ -144,6 +145,40 @@ pub(crate) struct TuiStartupDecorative {
     pub(crate) warning: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TuiModelSelectionResult {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) notice: Option<String>,
+    pub(crate) service_tier: Option<String>,
+    pub(crate) config: EffectiveConfig,
+    pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TuiRewindPlanPreview {
+    pub(crate) plan: crate::checkpoints::RestorePlan,
+    pub(crate) text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TuiRewindWorkerResult {
+    Changes {
+        text: String,
+        plans: Vec<TuiRewindPlanPreview>,
+    },
+    Plan {
+        plan: crate::checkpoints::RestorePlan,
+        text: String,
+        dry_run: bool,
+    },
+    Execution {
+        execution: crate::checkpoints::RewindExecution,
+        text: String,
+        session_record_error: Option<String>,
+    },
+}
+
 #[derive(Clone)]
 pub(crate) enum TuiEvent {
     Output(OutputEvent),
@@ -153,6 +188,12 @@ pub(crate) enum TuiEvent {
         request_id: u64,
         result: Result<crate::model_catalog::CatalogForUi, String>,
         visible_rows: usize,
+    },
+    ModelSelectionFinished {
+        request_id: u64,
+        session_id: Option<String>,
+        generation: u64,
+        result: Box<Result<TuiModelSelectionResult, String>>,
     },
     ThemeCatalogLoaded {
         request_id: u64,
@@ -180,6 +221,7 @@ pub(crate) enum TuiEvent {
     CompactionFinishedAuthoritative {
         result: Result<Option<crate::compaction::CompactionResult>, String>,
         activity: worker::CompactionActivityFinal,
+        runtime_config: Option<Box<worker::CompactionRuntimeRefresh>>,
     },
     OAuthFinished {
         worker_id: u64,
@@ -217,6 +259,13 @@ pub(crate) enum TuiEvent {
         session_id: String,
         result: Box<Result<SessionSwitchLoad, String>>,
     },
+    RewindFinished {
+        request_id: u64,
+        session_id: String,
+        generation: u64,
+        result: Box<Result<TuiRewindWorkerResult, String>>,
+    },
+
     FooterGitBranchLoaded {
         request_id: u64,
         branch: Option<String>,
@@ -259,6 +308,17 @@ impl std::fmt::Debug for TuiEvent {
                 .field("request_id", request_id)
                 .field("result", &debug_result_status(result))
                 .field("visible_rows", visible_rows)
+                .finish(),
+            Self::ModelSelectionFinished {
+                request_id,
+                generation,
+                result,
+                ..
+            } => formatter
+                .debug_struct("TuiEvent::ModelSelectionFinished")
+                .field("request_id", request_id)
+                .field("generation", generation)
+                .field("result", &debug_result_status(result.as_ref()))
                 .finish(),
             Self::ThemeCatalogLoaded { request_id, result } => formatter
                 .debug_struct("TuiEvent::ThemeCatalogLoaded")
@@ -354,6 +414,18 @@ impl std::fmt::Debug for TuiEvent {
                 .field("session_id", &"<redacted>")
                 .field("result", &debug_result_status(result.as_ref()))
                 .finish(),
+            Self::RewindFinished {
+                request_id,
+                generation,
+                result,
+                ..
+            } => formatter
+                .debug_struct("TuiEvent::RewindFinished")
+                .field("request_id", request_id)
+                .field("generation", generation)
+                .field("result", &debug_result_status(result.as_ref()))
+                .finish(),
+
             Self::FooterGitBranchLoaded { request_id, .. } => formatter
                 .debug_struct("TuiEvent::FooterGitBranchLoaded")
                 .field("request_id", request_id)

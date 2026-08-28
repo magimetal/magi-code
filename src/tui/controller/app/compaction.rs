@@ -12,6 +12,29 @@ impl MissionControlApp {
     pub(crate) fn compaction_settings_snapshot(&self) -> crate::config::Settings {
         self.settings.clone()
     }
+    pub(in crate::tui) fn apply_compaction_runtime_refresh(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        refresh: CompactionRuntimeRefresh,
+    ) -> bool {
+        let Some(session) = self.state.current_session.as_ref() else {
+            return false;
+        };
+        if session.id() != refresh.session_id
+            || self.state.auth_state.provider() != refresh.provider
+            || self.state.model != refresh.model
+            || ui_state.provider != refresh.provider
+            || ui_state.model != refresh.model
+        {
+            return false;
+        }
+        let config = refresh.config;
+        self.state.auth_state = config.auth_state();
+        self.state.config = Some(config.clone());
+        self.config = config;
+        ui_state.provider_ready = self.state.auth_state.is_ready();
+        true
+    }
 
     pub(crate) fn start_compaction(
         &mut self,
@@ -23,10 +46,10 @@ impl MissionControlApp {
             return;
         }
         let Some(session) = self.state.current_session.clone() else {
-            let message =
-                "/compact requires an active persisted session; start without --no-session or run /new"
-                    .to_string();
-            let _ = send_critical(&self.events, TuiEvent::Error(message));
+            Self::apply_ui_error(
+                ui_state,
+                "/compact requires an active persisted session; start without --no-session or run /new",
+            );
             return;
         };
         let mut active_config = self
@@ -36,27 +59,7 @@ impl MissionControlApp {
             .unwrap_or_else(|| self.config.clone());
         active_config.model = Some(self.state.model.clone());
         let settings = self.compaction_settings_snapshot();
-        let refreshed_auth =
-            match crate::compaction::refresh_active_auth_for_compaction_if_inherited(
-                &mut active_config,
-                &settings,
-                &self.state.auth_state,
-            ) {
-                Ok(auth_state) => auth_state,
-                Err(error) => {
-                    let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
-                    return;
-                }
-            };
-        if let Some(auth_state) = refreshed_auth {
-            self.state.auth_state = auth_state;
-        }
-        if let Some(config) = &mut self.state.config {
-            config.auth = active_config.auth.clone();
-            config.model = active_config.model.clone();
-        }
-        self.config.auth = active_config.auth.clone();
-        self.config.model = active_config.model.clone();
+        let current_auth_state = self.state.auth_state.clone();
         ui_state.provider_ready = self.state.auth_state.is_ready();
         ui_state.status = "compacting session…".to_string();
         ui_state.record_compaction_started_transcript();
@@ -112,15 +115,90 @@ impl MissionControlApp {
                     Some(WorkerFinalEvent::CompactionFinished {
                         result: Err(error),
                         activity: CompactionActivityFinal {
+                            id: activity_id.clone(),
+                            status: ActivityStatus::Canceled,
+                            metadata,
+                            preview: None,
+                        },
+                        runtime_config: None,
+                    }),
+                );
+                return;
+            }
+
+            let refreshed_auth =
+                match crate::compaction::refresh_active_auth_for_compaction_if_inherited(
+                    &mut active_config,
+                    &settings,
+                    &current_auth_state,
+                ) {
+                    Ok(auth_state) => auth_state,
+                    Err(error) => {
+                        let error = error.to_string();
+                        let _ = record_session_event(
+                            Some(&session),
+                            &cwd,
+                            SessionEventKind::Diagnostic,
+                            serde_json::json!({"level":"error", "message": error}),
+                        );
+                        let metadata = compaction_activity_metadata(
+                            "compaction",
+                            &activity_session_id,
+                            &activity_provider,
+                            &activity_model,
+                            Some("active credential refresh failed; no checkpoint was written"),
+                        );
+                        send_completion(
+                            &sender,
+                            &worker_outcome,
+                            Some(WorkerFinalEvent::CompactionFinished {
+                                result: Err(error.clone()),
+                                activity: CompactionActivityFinal {
+                                    id: activity_id,
+                                    status: ActivityStatus::Failed,
+                                    metadata,
+                                    preview: Some(crate::output::redact_sensitive_text(&error)),
+                                },
+                                runtime_config: None,
+                            }),
+                        );
+                        return;
+                    }
+                };
+            let runtime_config = refreshed_auth.map(|_| {
+                Box::new(CompactionRuntimeRefresh {
+                    config: active_config.clone(),
+                    session_id: activity_session_id.clone(),
+                    provider: activity_provider.clone(),
+                    model: activity_model.clone(),
+                })
+            });
+            if worker_cancel.load(Ordering::SeqCst) {
+                let error = "compaction canceled; no checkpoint was written".to_string();
+                let metadata = compaction_activity_metadata(
+                    "compaction",
+                    &activity_session_id,
+                    &activity_provider,
+                    &activity_model,
+                    Some("canceled before compaction request"),
+                );
+                send_completion(
+                    &sender,
+                    &worker_outcome,
+                    Some(WorkerFinalEvent::CompactionFinished {
+                        result: Err(error),
+                        activity: CompactionActivityFinal {
                             id: activity_id,
                             status: ActivityStatus::Canceled,
                             metadata,
                             preview: None,
                         },
+                        runtime_config,
                     }),
                 );
                 return;
             }
+
             let result = crate::compaction::compact_session(crate::compaction::CompactSessionJob {
                 active_config,
                 settings,
@@ -197,6 +275,7 @@ impl MissionControlApp {
                         metadata,
                         preview,
                     },
+                    runtime_config,
                 }),
             );
         });

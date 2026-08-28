@@ -264,7 +264,7 @@ impl MissionControlApp {
         self.fast_mode_persistence.reap(ui_state)
     }
 
-    pub(super) fn handle_fast_mode_persistence_drain(
+    pub(in crate::tui) fn handle_fast_mode_persistence_drain(
         &mut self,
         ui_state: &mut state::MissionControlState,
         drain_result: &DrainResult,
@@ -471,10 +471,11 @@ mod tests {
             &receiver,
             test_area(),
         );
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(TuiEvent::Error(message)) if message == "cannot change fast mode while a prompt is running"
-        ));
+        assert_eq!(
+            ui_state.status,
+            "cannot change fast mode while a prompt is running"
+        );
+        assert!(receiver.try_recv().is_err());
         assert!(!app.settings.openai_codex.fast_mode);
         assert!(!ui_state.fast_mode_enabled);
         assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());

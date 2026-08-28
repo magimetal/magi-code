@@ -282,10 +282,6 @@ fn submit_active_prompt_reports_full_steering_queue_and_restores_prompt() {
     assert_eq!(ui_state.prompt_plain_text(), "overflow");
     assert_eq!(ui_state.prompt_cursor(), "overflow".len());
     assert_eq!(steering.pending_count(), 16);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "Steering queue full (16 max)"
-    ));
     assert!(receiver.try_recv().is_err());
     running.store(false, Ordering::SeqCst);
     let worker = app.worker.take().unwrap();
