@@ -1,16 +1,17 @@
-pub(in crate::tui) mod autocomplete;
 pub(in crate::tui) mod autocomplete_sources;
 pub(in crate::tui) mod clipboard;
 mod keybindings;
 mod modal;
 pub(in crate::tui) mod mouse;
-pub(in crate::tui) mod selection;
 pub(in crate::tui) mod submit_command;
 
 use self::keybindings::{
     KeyCommand, KeyContext, action_for_key, help_text as keybindings_help_text,
 };
-use super::state::{AutocompleteCandidate, MissionControlState, TuiFocusPane};
+use super::{
+    autocomplete::AutocompleteCandidate,
+    state::{MissionControlState, TuiFocusPane},
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
 #[cfg(test)]
 use std::time::Duration;
@@ -479,10 +480,10 @@ pub(crate) enum MouseCommand {
         wrap_width: u16,
     },
     StartTranscriptSelection {
-        position: crate::tui::input::selection::TextPosition,
+        position: crate::tui::selection::TextPosition,
     },
     UpdateTranscriptSelection {
-        position: crate::tui::input::selection::TextPosition,
+        position: crate::tui::selection::TextPosition,
     },
     FinishTranscriptSelection {
         wrap_width: u16,
@@ -1341,7 +1342,7 @@ pub(crate) fn take_prompt_action(state: &mut MissionControlState) -> InputAction
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 
 #[cfg(test)]

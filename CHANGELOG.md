@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Refactored internals by splitting agent-runner preparation and auto-compaction, moving settings into focused modules behind the unchanged config façade/schema, moving TUI selection/autocomplete/transcript projection to neutral owners, encapsulating fast-mode persistence, and splitting broad test suites; behavior, public APIs, CLI, and settings schema remain unchanged.
+
 ## [0.70.1] - 2026-08-27
 
 ### Changed

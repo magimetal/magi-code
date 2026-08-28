@@ -8,7 +8,7 @@ fn copy_position_for_visual_cell(
     row: usize,
     column: usize,
     wrap_width: u16,
-) -> Option<crate::tui::input::selection::TextPosition> {
+) -> Option<crate::tui::selection::TextPosition> {
     let column_offset = usize::from(line.visual_copy_column_offset);
     if row == 0 && !line.visual_copy_byte_boundaries.is_empty() {
         let relative_column = column.saturating_sub(column_offset);
@@ -18,9 +18,7 @@ fn copy_position_for_visual_cell(
             .copied()
             .or_else(|| line.visual_copy_byte_boundaries.last().copied())?
             .min(line.copy_text.len());
-        return Some(crate::tui::input::selection::TextPosition::new(
-            byte, row, column,
-        ));
+        return Some(crate::tui::selection::TextPosition::new(byte, row, column));
     }
     let aligned_copy_text = if column_offset == 0 {
         line.copy_text.clone()
@@ -29,7 +27,7 @@ fn copy_position_for_visual_cell(
     };
     let position =
         transcript::text_position_for_visual_cell(&aligned_copy_text, row, column, wrap_width)?;
-    Some(crate::tui::input::selection::TextPosition::new(
+    Some(crate::tui::selection::TextPosition::new(
         position
             .byte
             .saturating_sub(column_offset)
@@ -44,7 +42,7 @@ pub(crate) fn text_position_for_visual_cell(
     visual_row: usize,
     column: usize,
     wrap_width: u16,
-) -> Option<crate::tui::input::selection::TextPosition> {
+) -> Option<crate::tui::selection::TextPosition> {
     let lines = visual_lines(state, wrap_width);
     let mut current_row = 0usize;
     let mut byte_base = 0usize;
@@ -61,13 +59,13 @@ pub(crate) fn text_position_for_visual_cell(
         let next_row = current_row.saturating_add(rows);
         if visual_row < next_row {
             if !line.copyable {
-                return Some(crate::tui::input::selection::TextPosition::new(
+                return Some(crate::tui::selection::TextPosition::new(
                     byte_base, visual_row, column,
                 ));
             }
             let row_in_line = visual_row.saturating_sub(current_row);
             let position = copy_position_for_visual_cell(line, row_in_line, column, wrap_width)?;
-            return Some(crate::tui::input::selection::TextPosition::new(
+            return Some(crate::tui::selection::TextPosition::new(
                 byte_base.saturating_add(position.byte),
                 visual_row,
                 column,

@@ -69,5 +69,4 @@ pub(crate) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: u16 = 2;
 pub(super) const PREVIEW_LINE_MAX_DISPLAY_WIDTH: usize = 240;
 
 #[cfg(test)]
-#[path = "../transcript_cards_tests.rs"]
 mod tests;

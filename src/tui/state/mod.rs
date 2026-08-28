@@ -8,10 +8,8 @@ pub(crate) use super::prompt_editor::{
 };
 use super::{
     activity::{self, ActivityNode},
-    input::{
-        autocomplete,
-        selection::{ActiveSelection, TextPosition},
-    },
+    autocomplete,
+    selection::{ActiveSelection, TextPosition},
     toast::{COPIED_TO_CLIPBOARD, ToastSeverity, ToastState},
     transcript,
 };
@@ -44,9 +42,7 @@ pub(crate) use super::transcript::TranscriptRenderCache;
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
 pub(crate) use super::transcript_cards::TranscriptActivityLink;
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
-pub(crate) use super::input::autocomplete::{
-    AutocompleteCandidate, AutocompleteKind, AutocompleteState,
-};
+pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteKind, AutocompleteState};
 #[cfg(test)]
 pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = super::prompt_editor::MAX_VISIBLE_ROWS;
 
@@ -692,33 +688,10 @@ impl MissionControlState {
 
     #[cfg(test)]
     pub(crate) fn cached_transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
-        if self.transcript_selection_active() {
-            return super::render::transcript::uncached_transcript_lines(self, width);
-        }
         super::transcript_cards::cached_visual_lines_ref(self, width)
             .iter()
             .map(|line| line.line.clone())
             .collect()
-    }
-
-    pub(crate) fn visible_transcript_lines(
-        &self,
-        width: u16,
-        visible_rows: u16,
-    ) -> super::transcript_cards::VisibleTranscriptLines {
-        if !self.transcript_selection_active() {
-            if self.transcript_scroll_offset() == 0 {
-                return super::transcript_cards::visible_tail_lines(self, width, visible_rows);
-            }
-            return super::transcript_cards::visible_scrollback_lines(
-                self,
-                width,
-                visible_rows,
-                self.transcript_scroll_offset(),
-            );
-        }
-
-        super::render::transcript::selected_visible_transcript_lines(self, width, visible_rows)
     }
 
     pub(crate) fn update_context_window(&mut self, max_tokens: usize) {

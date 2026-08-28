@@ -1,0 +1,849 @@
+use super::support::*;
+
+#[test]
+fn subagent_schema_valid_output_sets_structured_output() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(SchemaRetryProvider::new(false));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(
+        result.structured_output.as_ref().unwrap()["phase"],
+        "IMPLEMENT"
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagent_schema_invalid_output_retries_with_feedback() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(SchemaRetryProvider::new(false));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    assert_eq!(output.summary.completed, 1);
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let first_prompt = requests[0].messages().last().unwrap().content.clone();
+    assert!(
+        first_prompt.contains("Output schema contract"),
+        "{first_prompt}"
+    );
+    let retry_prompt = requests[1].messages().last().unwrap().content.clone();
+    assert!(
+        retry_prompt.contains("schema_validation_error"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.contains("Return only a JSON object"),
+        "{retry_prompt}"
+    );
+}
+
+#[test]
+fn subagent_schema_max_retry_exhaustion_fails() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(SchemaRetryProvider::new(true));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.schema_validation_max_retries = 1;
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    assert!(
+        result
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("schema_validation_error")
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagent_schema_exhaustion_does_not_return_raw_session_snapshot() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let secret_output = "token=leak123";
+    let provider = Arc::new(SchemaRetryProvider::new_with_invalid_output(
+        true,
+        secret_output,
+    ));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+    cfg.schema_validation_max_retries = 1;
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    let error = result.error.as_deref().unwrap();
+    assert!(error.contains("schema_validation_error"), "{error}");
+    assert!(result.output.is_empty(), "{}", result.output);
+    assert!(!result.output.contains(secret_output), "{}", result.output);
+    assert!(!result.output.contains("leak123"), "{}", result.output);
+    assert!(
+        result
+            .session_path
+            .as_ref()
+            .is_some_and(|path| path.exists())
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagents_schema_retry_reuses_child_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(SchemaRetryProvider::new(false));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    let session_path = result.session_path.as_ref().expect("session path");
+    let jsonl = std::fs::read_to_string(session_path).unwrap();
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert!(jsonl.contains("schema_validation_error"), "{jsonl}");
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn committed_child_compaction_checkpoint_blocks_original_prompt_retry() {
+    assert!(can_retry_subagent_provider(
+        0,
+        &AgentCancellation::default(),
+        true,
+        false,
+        false,
+    ));
+    assert!(!can_retry_subagent_provider(
+        0,
+        &AgentCancellation::default(),
+        true,
+        false,
+        true,
+    ));
+}
+
+#[test]
+fn subagent_incomplete_stream_auto_continues_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(AutoContinueChildProvider::new());
+
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "recover incomplete child stream".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(result.output, "partial done");
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    let session_path = result.session_path.as_ref().expect("child session path");
+    let session_text = std::fs::read_to_string(session_path).unwrap();
+    assert!(session_text.contains("partial done"), "{session_text}");
+    assert!(
+        !session_text.contains("\"status\":\"failed\""),
+        "{session_text}"
+    );
+}
+
+#[test]
+fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        temp.path().join("large-child.txt"),
+        "child context ".repeat(20_000),
+    )
+    .unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let sessions_root = paths.sessions.clone();
+    let parent_session = SessionManager::new(sessions_root.clone()).create().unwrap();
+    parent_session
+        .append(&SessionEvent::new(
+            "user_input",
+            parent_session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"PARENT_SESSION_MUST_NOT_BE_COMPACTED"}),
+        ))
+        .unwrap();
+    let parent_before = std::fs::read(parent_session.path()).unwrap();
+
+    let provider = Arc::new(ChildCompactionProvider::new());
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let context_budget = crate::context::ContextBudget {
+        max_tokens: 500_000,
+        reserve_tokens: 0,
+        ..crate::context::ContextBudget::default()
+    };
+    let agent = AgentSession::new(
+        "child-model",
+        &[],
+        &crate::skills::SkillDiscovery::default(),
+    )
+    .with_provider_id("local-child")
+    .with_context_budget(context_budget.clone());
+    let static_tokens = agent
+        .project_prompt_input_tokens_without_session("continue", Some(&tools))
+        .unwrap();
+    let threshold_tokens = u64::try_from(static_tokens.saturating_add(3_000)).unwrap();
+    let (base_url, compaction_server) = start_child_compaction_server();
+    let custom = crate::config::make_custom_provider_config("Local child", &base_url, "").unwrap();
+    let settings = crate::config::Settings {
+        context: Some(context_budget),
+        compaction: crate::config::CompactionSettings {
+            auto: crate::config::AutoCompactionSettings {
+                enabled: true,
+                threshold_percent: Some(90),
+                threshold_tokens: Some(threshold_tokens),
+            },
+            ..crate::config::CompactionSettings::default()
+        },
+        custom_providers: BTreeMap::from([("local-child".to_string(), custom.clone())]),
+        ..crate::config::Settings::default()
+    };
+    crate::config::write_settings(&paths, &settings).unwrap();
+    let active_config = crate::config::EffectiveConfig {
+        provider: Some("local-child".to_string()),
+        model: Some("child-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: BTreeMap::from([("local-child".to_string(), custom)]),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: Some(crate::config::ProviderCredential::NoAuth),
+        paths: paths.clone(),
+    };
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.parent_agent = agent;
+    cfg.parent_tools = tools;
+    cfg.sessions_root = Some(sessions_root);
+    cfg.compaction = Some(super::config::SubagentCompactionConfig::new(
+        active_config,
+        settings,
+    ));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "compact child context".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+    compaction_server.join().unwrap().unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(
+        result.status,
+        SubagentStatus::Completed,
+        "{:?}",
+        result.error
+    );
+    assert!(result.output.contains("child continued after compaction"));
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    let child_session_path = result.session_path.as_ref().expect("child session path");
+    assert_ne!(child_session_path, parent_session.path());
+    let child_session_text = std::fs::read_to_string(child_session_path).unwrap();
+    assert!(child_session_text.contains("\"event_type\":\"compaction\""));
+    assert!(child_session_text.contains("child compact summary"));
+    let child_events = child_session_text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert!(child_events.iter().any(|event| {
+        event["event_type"] == "user_input"
+            && event["payload"]["origin"] == "automatic_compaction"
+            && event["payload"]["text"] == "continue"
+    }));
+    assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
+}
+
+#[test]
+fn subagent_retryable_provider_error_retries_with_same_session_and_succeeds() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(RetryThenSucceedProvider::new());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "retry provider failure".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(result.output, "retry succeeded");
+    assert!(result.session_id.is_some());
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn review_fix_round_three_subagent_retryable_error_retries_without_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(RetryThenSucceedProvider::new());
+    let cfg = config(provider.clone(), temp.path());
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "retry provider failure without persistence".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(result.output, "retry succeeded");
+    assert!(result.session_id.is_none());
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagent_retryable_provider_error_reports_exhaustion_after_two_attempts() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(AlwaysRetryableFailProvider::new());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "always fail provider".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    let error = result.error.as_deref().unwrap();
+    assert!(
+        error.starts_with("[provider retry exhausted after 2 attempts] "),
+        "{error}"
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagent_non_retryable_provider_error_is_not_retried() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(PartialThenFailProvider::new());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "non-retryable provider failure".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    assert_eq!(output.results[0].status, SubagentStatus::Failed);
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn subagent_provider_retry_skips_task_after_file_write() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(WritingProvider::new_failing_on_continuation());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "write before provider failure".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    assert_eq!(output.results[0].status, SubagentStatus::Failed);
+    assert!(temp.path().join("child.txt").exists());
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn run_subagents_caps_large_child_output_in_result() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "large child output".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        config(Arc::new(LargeOutputProvider), temp.path()),
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert!(result.output_truncated);
+    assert!(result.output.chars().count() <= SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+    assert!(
+        result
+            .output
+            .contains(SUBAGENT_TRUNCATION_MARKER.trim_start())
+    );
+}
+
+#[test]
+fn failed_subagent_result_includes_partial_session_snapshot() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(PartialThenFailProvider::new());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "partial fail".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    assert!(
+        result.output.contains("checkpoint before failure"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result
+            .session_path
+            .as_ref()
+            .is_some_and(|path| path.exists())
+    );
+}
+
+#[test]
+fn failed_subagent_result_uses_authoritative_output_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let events = [
+        SessionEvent::new(
+            "assistant_chunk",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"generated assistant text"}),
+        ),
+        SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"generated assistant text"}),
+        ),
+    ];
+    for event in &events {
+        session.append(event).unwrap();
+    }
+
+    let output = failed_subagent_session_snapshot(Some(&session)).unwrap();
+    let result = failed_result_with_session_and_output(
+        "child".to_string(),
+        SubagentTask {
+            intent: "failed child".to_string(),
+            agent: None,
+            identity: None,
+            context: None,
+            cwd: None,
+        },
+        temp.path().to_path_buf(),
+        Some(session.id().to_string()),
+        Some(session.path().to_path_buf()),
+        "planned failure".to_string(),
+        Some(output),
+    );
+
+    assert_eq!(result.output.matches("generated assistant text").count(), 1);
+}
+
+#[test]
+fn failed_subagent_result_redacts_sensitive_error_text() {
+    let result = failed_result(
+        "g1".to_string(),
+        SubagentTask {
+            intent: "redact failure".to_string(),
+            agent: None,
+            identity: None,
+            context: None,
+            cwd: None,
+        },
+        PathBuf::from("."),
+        format!("child failed with api_key = sk-{}", "x".repeat(24)),
+    );
+
+    let error = result.error.as_deref().unwrap();
+    assert!(!error.contains(&format!("sk-{}", "x".repeat(24))));
+    assert!(error.contains("<redacted>"), "{error}");
+}
+
+#[test]
+fn truncate_string_field_caps_tiny_limits() {
+    for limit in 0..=3 {
+        let mut value = "abcdef".to_string();
+        assert!(truncate_string_field(&mut value, limit));
+        assert!(
+            value.chars().count() <= limit,
+            "limit={limit} value={value:?}"
+        );
+    }
+
+    let mut value = "abcdef".to_string();
+    assert!(truncate_string_field(&mut value, 1));
+    assert_eq!(value, "\n");
+
+    let mut empty_limit = "abcdef".to_string();
+    assert!(truncate_string_field(&mut empty_limit, 0));
+    assert!(empty_limit.is_empty());
+}
+
+#[test]
+fn child_agent_inherits_configured_markdown_before_identity_prompt() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let instructions = vec![
+        InstructionFile {
+            kind: InstructionSourceKind::Repository,
+            path: PathBuf::from("/repo/AGENTS.md"),
+            content: "repo rules".to_string(),
+        },
+        InstructionFile {
+            kind: InstructionSourceKind::Configured,
+            path: PathBuf::from("/shared/team.md"),
+            content: "configured shared rules".to_string(),
+        },
+    ];
+    let mut config = config(Arc::new(CountingProvider::new("never")), temp.path());
+    config.parent_agent = AgentSession::new(
+        "model",
+        &instructions,
+        &crate::skills::SkillDiscovery::default(),
+    );
+    config.profiles.insert(
+        "reviewer".to_string(),
+        profile("reviewer", "IDENTITY REVIEWER BODY"),
+    );
+    let task = SubagentTask {
+        intent: "inspect".to_string(),
+        agent: None,
+        identity: Some("reviewer".to_string()),
+        context: None,
+        cwd: None,
+    };
+
+    let child = child_agent_for_task(&task, temp.path(), &config).unwrap();
+    let prompt = child.agent.system_prompt();
+
+    let repo_index = prompt.find("repo rules").unwrap();
+    let configured_index = prompt.find("configured shared rules").unwrap();
+    let identity_index = prompt.find("IDENTITY REVIEWER BODY").unwrap();
+    assert!(repo_index < configured_index, "{prompt}");
+    assert!(configured_index < identity_index, "{prompt}");
+    assert!(prompt.contains("/shared/team.md"), "{prompt}");
+}
+
+#[test]
+fn subagent_result_references_child_session_artifact() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(CountingProvider::new("never"));
+    let mut cfg = config(provider, temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: None,
+            tasks: vec![SubagentTask {
+                intent: "artifact".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert!(result.session_id.is_some());
+    let session_path = result.session_path.as_ref().unwrap();
+    assert!(session_path.starts_with(temp.path().join("sessions/subagents")));
+    assert!(session_path.exists());
+    assert!(
+        std::fs::read_to_string(session_path)
+            .unwrap()
+            .contains("user_input")
+    );
+}
+
+#[test]
+fn subagent_result_includes_changed_files_from_child_write() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(WritingProvider::new());
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: None,
+            tasks: vec![SubagentTask {
+                intent: "write child file".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        config(provider.clone(), temp.path()),
+    )
+    .unwrap();
+
+    let changed_file = temp.path().join("child.txt").canonicalize().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&changed_file).unwrap(),
+        "made by child"
+    );
+    assert_eq!(output.results[0].changed_files, vec![changed_file]);
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.semantic_progress_timeout()
+                == Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT))
+    );
+}
+
+#[test]
+fn child_session_creation_failure_is_reported() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(CountingProvider::new("never"));
+    let mut cfg = config(provider.clone(), temp.path());
+    let file_root = temp.path().join("not-a-dir");
+    std::fs::write(&file_root, "file").unwrap();
+    cfg.sessions_root = Some(file_root);
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "artifact".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    assert_eq!(output.summary.failed, 1);
+    assert_eq!(provider.requests.lock().unwrap().len(), 0);
+    let error = output.results[0].error.as_deref().unwrap();
+    assert!(error.contains("session creation"), "{error}");
+}
+
+#[test]
+fn changed_files_reports_successful_write_and_hash_edit_only_sorted_unique() {
+    let results = vec![
+        ToolResult {
+            tool_name: "bash".into(),
+            success: true,
+            content: String::new(),
+            metadata: json!({"path":"z.txt"}),
+            display: crate::tools::ToolResultDisplay::default(),
+        },
+        ToolResult {
+            tool_name: "write".into(),
+            success: false,
+            content: String::new(),
+            metadata: json!({"path":"b.txt"}),
+            display: crate::tools::ToolResultDisplay::default(),
+        },
+        ToolResult {
+            tool_name: "write".into(),
+            success: true,
+            content: String::new(),
+            metadata: json!({"path":"b.txt"}),
+            display: crate::tools::ToolResultDisplay::default(),
+        },
+        ToolResult {
+            tool_name: "hash_edit".into(),
+            success: true,
+            content: String::new(),
+            metadata: json!({"path":"a.txt"}),
+            display: crate::tools::ToolResultDisplay::default(),
+        },
+        ToolResult {
+            tool_name: "write".into(),
+            success: true,
+            content: String::new(),
+            metadata: json!({"path":"b.txt"}),
+            display: crate::tools::ToolResultDisplay::default(),
+        },
+    ];
+    assert_eq!(
+        changed_files_from_tool_results(&results),
+        vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")]
+    );
+}

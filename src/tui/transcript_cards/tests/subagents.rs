@@ -1,0 +1,420 @@
+use super::*;
+
+#[test]
+fn detects_subagents_and_child_rows_from_activity() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("call_parallel");
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: parent.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("subagents • 2 tasks"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g1"),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("g1 identity rust-dev"),
+    });
+
+    let cards = project_cards(&state);
+    assert_eq!(cards[0].role, TranscriptCardRole::SubagentBatch);
+    assert_eq!(cards[0].children.len(), 1);
+    assert_eq!(cards[0].children[0].status, TranscriptCardStatus::Success);
+}
+
+#[test]
+fn subagent_card_parses_intent_led_rows_and_aggregate_progress() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("call_parallel");
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: parent.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: "subagents • 3 tasks".to_string(),
+            detail: None,
+            fields: vec![("tasks".to_string(), "3".to_string())],
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g1"),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata {
+            label: "g1 • depth 2 • implement the subagent card".to_string(),
+            detail: None,
+            fields: vec![
+                ("identity".to_string(), "rust-dev".to_string()),
+                ("agent".to_string(), "card-builder".to_string()),
+                ("provider".to_string(), "anthropic".to_string()),
+                ("model".to_string(), "claude-sonnet".to_string()),
+                ("reasoning".to_string(), "high".to_string()),
+            ],
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g2"),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: "g2 • depth 2 • investigate theme colors".to_string(),
+            detail: None,
+            fields: vec![("identity".to_string(), "identity-only".to_string())],
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g3"),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Failed,
+        metadata: ActivityMetadata {
+            label: "g3 • depth 2 • audit cache invalidation".to_string(),
+            detail: None,
+            fields: vec![
+                ("provider".to_string(), "openai-codex".to_string()),
+                ("model".to_string(), "gpt-5".to_string()),
+            ],
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("call_parallel/g3"),
+        preview: "provider timeout after 30s".to_string(),
+    });
+
+    let cards = project_cards(&state);
+    let card = &cards[0];
+    assert_eq!(card.children.len(), 3);
+
+    // intent parsed, depth stripped, identity and display metadata surfaced
+    assert_eq!(card.children[0].task_id, "g1");
+    assert_eq!(card.children[0].intent, "implement the subagent card");
+    assert_eq!(card.children[0].identity.as_deref(), Some("rust-dev"));
+    assert_eq!(card.children[0].agent.as_deref(), Some("card-builder"));
+    assert_eq!(
+        card.children[0].model_line.as_deref(),
+        Some("anthropic/claude-sonnet(high)")
+    );
+
+    assert_eq!(card.children[1].task_id, "g2");
+    assert_eq!(card.children[1].intent, "investigate theme colors");
+    assert_eq!(card.children[1].identity.as_deref(), Some("identity-only"));
+    assert!(card.children[1].agent.is_none());
+    assert!(card.children[1].model_line.is_none());
+    assert_eq!(
+        card.children[2].model_line.as_deref(),
+        Some("openai-codex/gpt-5(default)")
+    );
+
+    // aggregate progress derived from children + tasks field
+    let subagent_card = card.subagent_card.as_ref().expect("subagent card summary");
+    assert_eq!(subagent_card.total, 3);
+    assert_eq!(subagent_card.done, 1);
+    assert_eq!(subagent_card.failed, 1);
+    assert_eq!(subagent_card.running, 1);
+
+    // header carries the bar + tally; body is free of raw tool noise
+    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
+    let rendered = wide_lines
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("Subagents"), "{rendered}");
+    assert!(rendered.contains("2/3 settled"), "{rendered}");
+    assert!(rendered.contains("RUN1"), "{rendered}");
+    assert!(rendered.contains("FAIL1"), "{rendered}");
+    assert!(
+        rendered.contains("implement the subagent card"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("DONE"), "{rendered}");
+    assert!(!rendered.contains("audit cache invalidation"), "{rendered}");
+    assert!(rendered.contains("[g1 card-builder ✓]"), "{rendered}");
+    assert!(rendered.contains("[g2 identity-only ●]"), "{rendered}");
+    assert!(rendered.contains("[g3 ✗]"), "{rendered}");
+    assert!(!rendered.contains("depth"), "{rendered}");
+    assert!(!rendered.contains("TASK_COUNT"), "{rendered}");
+
+    let wide_model_rendered = visual_lines(&state, 80)
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        wide_model_rendered.contains("✓ g1 · rust-dev · anthropic/claude-sonnet(high)"),
+        "{wide_model_rendered}"
+    );
+    state.pin_subagent_card_task(parent, ActivityId::new("call_parallel/g2"));
+    let pinned_g2 = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(pinned_g2.contains("● g2 · identity-only"), "{pinned_g2}");
+    assert!(
+        !pinned_g2.contains("anthropic/claude-sonnet"),
+        "{pinned_g2}"
+    );
+}
+
+#[test]
+fn subagent_card_sanitizes_provider_controlled_metadata_fields() {
+    let mut state = linked_tool_state(
+        "metadata-parent",
+        "subagents",
+        "subagents • 1 tasks",
+        ActivityStatus::Running,
+        vec![("tasks".to_string(), "1".to_string())],
+        "",
+    );
+    let parent = ActivityId::new("metadata-parent");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("metadata-parent/g1"),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: "g1 • depth 2 • inspect metadata".to_string(),
+            detail: None,
+            fields: vec![
+                ("identity".to_string(), "identity\nline".to_string()),
+                ("agent".to_string(), "builder\nsk-ant-secret123".to_string()),
+                ("provider".to_string(), "provider\nline".to_string()),
+                ("model".to_string(), "model\nline".to_string()),
+                ("reasoning".to_string(), "high\nline".to_string()),
+            ],
+        },
+    });
+
+    let child = &project_cards(&state)[0].children[0];
+    assert_eq!(child.identity.as_deref(), Some("identity\\nline"));
+    assert_eq!(child.agent.as_deref(), Some("builder\\n<redacted>"));
+    assert_eq!(
+        child.model_line.as_deref(),
+        Some("provider\\nline/model\\nline(high\\nline)")
+    );
+    assert!(
+        child
+            .identity
+            .as_ref()
+            .is_some_and(|value| !value.contains('\n'))
+    );
+    assert!(
+        child
+            .agent
+            .as_ref()
+            .is_some_and(|value| !value.contains('\n'))
+    );
+    assert!(
+        child
+            .model_line
+            .as_ref()
+            .is_some_and(|value| !value.contains('\n'))
+    );
+}
+
+#[test]
+fn subagent_card_headers_match_completed_and_active_failed_states() {
+    let mut completed = MissionControlState::default();
+    append_subagent_card_batch(
+        &mut completed,
+        "completed-header",
+        &[ActivityStatus::Success, ActivityStatus::Success],
+    );
+    let completed_header = visual_lines(&completed, 80)
+        .into_iter()
+        .find(|line| line.copy_text.starts_with("Subagents"))
+        .expect("completed header")
+        .copy_text;
+    assert_eq!(completed_header, "Subagents • 2/2 settled");
+    for status in ["DONE", "RUN", "FAIL", "WAIT"] {
+        assert!(!completed_header.contains(status), "{completed_header}");
+    }
+
+    let mut active_failed = MissionControlState::default();
+    append_subagent_card_batch(
+        &mut active_failed,
+        "active-failed-header",
+        &[
+            ActivityStatus::Running,
+            ActivityStatus::Failed,
+            ActivityStatus::Queued,
+        ],
+    );
+    let active_failed_header = visual_lines(&active_failed, 80)
+        .into_iter()
+        .find(|line| line.copy_text.starts_with("Subagents"))
+        .expect("active/failed header")
+        .copy_text;
+    assert_eq!(
+        active_failed_header,
+        "Subagents • 1/3 settled • RUN1 • FAIL1 • WAIT1",
+    );
+    for status in ["RUN1", "FAIL1", "WAIT1"] {
+        assert!(
+            active_failed_header.contains(status),
+            "{active_failed_header}"
+        );
+    }
+}
+
+#[test]
+fn subagent_card_has_one_blank_row_after_final_roster_row() {
+    let mut state = MissionControlState::default();
+    append_subagent_card_batch(
+        &mut state,
+        "roster-spacing",
+        &[ActivityStatus::Running, ActivityStatus::Running],
+    );
+    let lines = visual_lines(&state, 80);
+    let final_roster = lines
+        .iter()
+        .rposition(|line| {
+            line.hit_regions.iter().any(|region| {
+                matches!(
+                    region.target,
+                    super::visual_lines::TranscriptHitTarget::SelectTask { .. }
+                )
+            })
+        })
+        .expect("final roster row");
+    assert!(
+        lines[final_roster + 1].copy_text.trim().is_empty(),
+        "lines={lines:?} final_roster={final_roster}"
+    );
+    assert!(
+        !lines[final_roster + 2].copy_text.trim().is_empty(),
+        "lines={lines:?} final_roster={final_roster}"
+    );
+}
+
+#[test]
+fn long_subagent_card_intent_is_single_row_with_body_background() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("subagent_card_wrap");
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: parent.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("subagents • 1 tasks"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("subagent_card_wrap/g1"),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 • depth 2 • wrapped selection fragment"),
+    });
+
+    let width = 24;
+    let lines = visual_lines(&state, width);
+    let intent_lines = lines
+        .iter()
+        .filter(|line| line.copyable && line.copy_text.contains("wrapped"))
+        .collect::<Vec<_>>();
+    assert_eq!(intent_lines.len(), 1, "expected one intent row: {lines:?}");
+    assert_eq!(visual_line_rows(intent_lines[0], width), 1);
+    assert!(
+        intent_lines[0]
+            .line
+            .spans
+            .iter()
+            .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel()))
+    );
+    assert!(intent_lines[0].hit_regions.is_empty());
+    let chip = lines
+        .iter()
+        .find(|line| line.copy_text.contains("[g1 ●]"))
+        .expect("compact task chip");
+    assert!(matches!(
+        chip.hit_regions.as_slice(),
+        [super::visual_lines::TranscriptHitRegion {
+            target: super::visual_lines::TranscriptHitTarget::SelectTask { .. },
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn subagent_card_handles_no_separator_label_shape() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("call_parallel");
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: parent.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("subagents • 1 tasks"),
+    });
+    // Fallback activity-state path emits labels without inline separators:
+    // `"g1 inspect"` not `"g1 • depth 2 • inspect"`.
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g1"),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 inspect"),
+    });
+
+    let cards = project_cards(&state);
+    let card = &cards[0];
+    assert_eq!(card.children.len(), 1);
+    assert_eq!(card.children[0].task_id, "g1");
+    assert_eq!(card.children[0].intent, "inspect");
+
+    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
+    let rendered = wide_lines
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("g1"), "{rendered}");
+    assert!(rendered.contains("inspect"), "{rendered}");
+}

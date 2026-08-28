@@ -1,43 +1,30 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../AGENTS_CUSTOM.MD`-->
-# src KNOWLEDGE BASE
+# src agent guide
 
-## OVERVIEW
-`src/` is the runtime root: CLI routing, agent turns, provider transports, tools, sessions, prompt assembly, hooks, output, and Mission Control projection.
+## Overview
 
-## STRUCTURE
-```text
-src/
-├── lib.rs, bin/              # public entry and thin binary shim
-├── cli/, commands/           # flags, modes, slash-command routing
-├── agent/                    # turns, replay, tool lifecycle, cancellation
-├── providers/                # request bodies, auth, streams, timeouts
-├── tools/, shell/            # dispatch, filesystem/search, bounded processes
-├── sessions/, context/       # JSONL lifecycle, replay, budgets, cache context
-├── config/                   # MC_HOME, settings/auth, provider readiness
-├── output/, rendering/       # normalized events and terminal projection
-├── tui/                      # action/controller boundary and display projection
-├── instructions/, skills/    # runtime guidance discovery and assembly
-├── hooks/, mcp/, lsp/        # lifecycle hooks, MCP, diagnostics bridge
-└── subagents/                # bounded child-agent execution
-```
+`src/` contains the runtime: CLI routing, agent turns, provider transports, tools, sessions, prompt assembly, hooks, output, and Mission Control.
 
-## WHERE TO LOOK
-| Need | Location | Notes |
-|------|----------|-------|
-| Entry/mode routing | `lib.rs`, `bin/`, `cli/` | Keep CLI glue above runtime policy. |
-| Turn execution | `agent/` | Provider stream, tool calls, continuation, persistence. |
-| Request/stream shape | `providers/` | Keep auth/body quirks provider-local. |
-| Tool safety | `tools/`, `shell/` | Cwd bounds, symlinks, locks, process cleanup, caps. |
-| Replay/cache | `sessions/`, `context/`, `persistence.rs` | Durable source versus derived context. |
-| Provider-visible inputs | `instructions/`, `skills/`, `../prompts/` | Ordering, filtering, and unique source. |
-| Display | `output/`, `rendering/`, `tui/` | Events and projection, not execution truth. |
+## Where to look
 
-## CONVENTIONS
-- Keep typed internal seams and loose JSON at protocol edges. Preserve persistence, redaction, cancellation, and bounded-output contracts in the owning module.
-- `cli/` selects modes; it does not own provider, tool, session, or auth semantics. `tui/` displays worker/runtime events and does not become a second runner.
-- Public exports need integration-test or external-use evidence. Prompt-visible changes need deterministic ordering and focused verification.
+| Need | Location | Local role |
+| --- | --- | --- |
+| Entry and modes | `lib.rs`, `bin/`, `cli/`, `commands/` | Public entry, argument parsing, mode and slash-command routing. |
+| Turn execution | `agent/` | Provider stream, tool calls, continuation, replay, and persistence. |
+| Configuration | `config/` | `MC_HOME`, settings/auth, provider readiness, and scoped mutations. |
+| Provider requests | `providers/` | Provider-specific bodies, auth, streams, retries, and diagnostics. |
+| Tools and processes | `tools/`, `shell/`, `mcp/`, `lsp/` | Safe local tools, bounded processes, MCP, and optional diagnostics. |
+| Durable state | `sessions/`, `context/`, `persistence.rs`, `compaction.rs` | JSONL lifecycle, context budgets, atomic storage, and compaction. |
+| Display | `output/`, `rendering/`, `tui/` | Normalized events and terminal projections; not execution truth. |
+| Provider-visible inputs | `instructions/`, `skills/`, `subagents/`, `../prompts/` | Runtime guidance discovery, filtering, and assembly. |
 
-## ANTI-PATTERNS
-- Do not bypass the agent runner with ad hoc provider loops or move provider/tool/session policy into CLI/TUI glue.
-- Do not add async side paths, unbounded channels, or unbounded child/process work without an architecture and safety decision.
-- Do not widen cwd/root access, skip atomic/locked writes, or persist display-only state.
+## Local conventions
+
+- Keep public module facades narrow. The intentional crate-public seams are the config/context/session APIs and the process entry; runtime internals stay private unless external use proves a need.
+- Keep CLI code responsible for selection and validation, not provider, tool, auth, session, or TUI policy.
+- Keep extracted helper modules behind their owning facade: `agent/runner/`, `config/settings/`, and the neutral TUI projection helpers do not become new public subsystems.
+- Prompt-visible changes need deterministic ordering, bounded reads, redaction, and focused verification.
+
+## Boundaries
+
+- Do not make a second runner in CLI, TUI, tests, or a provider module.
+- Do not move durable or security-sensitive behavior into display-only modules, or widen filesystem/process access from a convenience helper.

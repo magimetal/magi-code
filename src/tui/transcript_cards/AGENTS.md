@@ -1,34 +1,27 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../../AGENTS_CUSTOM.MD`-->
-# src/tui/transcript_cards KNOWLEDGE BASE
+# src/tui/transcript_cards agent guide
 
-## OVERVIEW
-Transcript-card projection: visual lines, copy mapping, activity links, wrapping, and selectable display regions for Mission Control.
+## Overview
 
-## STRUCTURE
-```text
-src/tui/transcript_cards/
-├── mod.rs          # card model/facade
-├── projection.rs   # transcript rows → cards/visual regions
-├── visual_lines.rs # wrapped display lines and roles
-└── copy_mapping.rs # visible selection → copyable text mapping
-```
+This directory provides transcript-card primitives: card projection rows, wrapped visual lines, copy mapping, activity links, and selectable display regions.
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| Card model | `mod.rs` | Card kinds, row identity, shared projection types. |
-| Projection | `projection.rs` | Transcript/activity rows into bounded cards. |
-| Wrapping | `visual_lines.rs` | Width-aware lines and display roles. |
-| Copy | `copy_mapping.rs` | Visible columns/rows to source text. |
+## Where to look
 
-## CONVENTIONS
-- Cards are display projection only; preserve source/activity ids for navigation without making card state durable.
-- Keep wrapping deterministic for a given width, respect grapheme/display-column boundaries, and window large transcript histories.
-- Sanitize/redact before visual lines and copy mapping. Keep markdown/code/diff roles supplied by shared rendering helpers.
-- Selection/copy operations return local UI actions; provider/session/tool/controller policy stays outside this directory.
-- Add focused coverage for wrapping, empty/tiny widths, long lines, selection ranges, and activity-link mapping.
+| Need | File | Signal |
+| --- | --- | --- |
+| Card model and facade | `mod.rs` | Card kinds, row identity, and shared projection types. |
+| Card projection | `projection.rs` | Transcript/activity rows into bounded cards and visual regions. |
+| Wrapping and roles | `visual_lines.rs` | Width-aware lines, display roles, and copy boundaries. |
+| Copy mapping | `copy_mapping.rs` | Visible rows/columns to copyable source text. |
+| Selection-aware window | `../transcript_projection.rs` | Coordinates visible rows and overlays active selection using these primitives. |
 
-## ANTI-PATTERNS
-- Do not mutate transcript state while projecting, persist card/layout/selection caches, or duplicate renderer/domain parsing logic.
-- Do not expose raw control sequences, credentials, unredacted URLs, or hidden provider/tool metadata through copied text.
-- Do not treat dropped preview cards as durable data loss; final/critical events rebuild the projection.
+## Local conventions
+
+- Cards are display-only. Preserve source/activity ids for navigation without making card state durable.
+- Keep wrapping deterministic for a width, respect grapheme/display-column boundaries, and window large transcript histories.
+- Sanitize and redact before visual lines and copy mapping. Keep markdown/code/diff roles supplied by shared rendering helpers.
+- Selection/copy operations expose local UI results; provider, session, tool, controller, and persistence policy stays outside this directory.
+- Keep final/critical events able to rebuild the projection; dropped preview cards are not durable data loss.
+
+## Boundaries
+
+- Do not mutate transcript state while projecting, persist card/layout/selection caches, duplicate renderer/domain parsing, or expose raw control sequences, credentials, unredacted URLs, or hidden provider/tool metadata through copied text.
