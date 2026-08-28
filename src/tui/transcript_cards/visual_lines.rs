@@ -1,8 +1,8 @@
 use super::{
     TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
-        TranscriptCard, TranscriptCardChild, TranscriptCardRole, TranscriptCardStatus,
-        project_card_spans, project_card_spans_reverse, project_cards,
+        ProjectedTranscriptCard, TranscriptCard, TranscriptCardChild, TranscriptCardRole,
+        TranscriptCardStatus, project_card_spans, project_card_spans_reverse, project_cards,
     },
 };
 use crate::{
@@ -19,9 +19,53 @@ use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
 };
+#[cfg(test)]
+use std::cell::Cell;
 use std::{cell::Ref, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+#[cfg(test)]
+thread_local! {
+    static VISUAL_BLOCK_REBUILDS: Cell<usize> = const { Cell::new(0) };
+    static VISUAL_ROW_MEASUREMENTS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_visual_cache_counters_for_test() {
+    VISUAL_BLOCK_REBUILDS.with(|count| count.set(0));
+    VISUAL_ROW_MEASUREMENTS.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn visual_block_rebuild_count_for_test() -> usize {
+    VISUAL_BLOCK_REBUILDS.with(Cell::get)
+}
+
+#[cfg(test)]
+pub(crate) fn visual_row_measurement_count_for_test() -> usize {
+    VISUAL_ROW_MEASUREMENTS.with(Cell::get)
+}
+
+#[cfg(test)]
+pub(crate) fn visual_block_width_count_for_test(state: &MissionControlState) -> usize {
+    state.transcript_cache.borrow().visual_blocks.len()
+}
+
+#[cfg(test)]
+pub(crate) fn visual_width_cache_presence_for_test(
+    state: &MissionControlState,
+    width: u16,
+) -> [bool; 4] {
+    let width = width.max(1);
+    let cache = state.transcript_cache.borrow();
+    [
+        cache.visual_rows.contains_key(&width),
+        cache.scrollbar_rows.contains_key(&width),
+        cache.visual_lines.contains_key(&width),
+        cache.visual_blocks.contains_key(&width),
+    ]
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TranscriptHitTarget {
@@ -56,8 +100,16 @@ pub(crate) struct TranscriptVisualLine {
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
+    visual_lines_with_rows(state, width).0
+}
+
+fn visual_lines_with_rows(
+    state: &MissionControlState,
+    width: u16,
+) -> (Vec<TranscriptVisualLine>, usize) {
     let width = width.max(1);
     let mut lines = Vec::new();
+    let mut rows = 0usize;
     if state.transcript.is_empty() {
         let card = project_cards(state).pop().expect("empty transcript card");
         append_card_visual_lines(
@@ -69,22 +121,18 @@ pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<Trans
             width,
             false,
         );
+        rows = lines.iter().map(|line| visual_line_rows(line, width)).sum();
     } else {
         for span in project_card_spans(state) {
-            append_card_visual_lines(
-                state,
-                &mut lines,
-                &span.card,
-                span.first_entry_index,
-                state.is_transcript_focused(),
-                width,
-                span.first_entry_index > 0,
-            );
+            let block = cached_card_visual_block(state, &span, width);
+            rows = rows.saturating_add(block.rows);
+            lines.extend(block.lines);
         }
     }
     lines.push(transcript_bottom_padding_visual_line(width, state.theme));
+    rows = rows.saturating_add(1);
     annotate_copy_byte_ranges(&mut lines, 0, false);
-    lines
+    (lines, rows)
 }
 
 pub(crate) fn cached_visual_lines_ref(
@@ -107,16 +155,24 @@ pub(crate) fn cached_visual_lines_ref(
         });
 
     if needs_refresh {
-        let lines = visual_lines(state, width);
-        state.transcript_cache.borrow_mut().visual_lines.insert(
+        let (lines, rows) = visual_lines_with_rows(state, width);
+        let mut cache = state.transcript_cache.borrow_mut();
+        cache.touch_visual_width(width);
+        cache.visual_lines.insert(
             width,
             transcript::CachedTranscriptVisualLines {
                 generation,
                 theme_revision,
                 active,
                 lines,
+                rows,
             },
         );
+    } else {
+        state
+            .transcript_cache
+            .borrow_mut()
+            .touch_visual_width(width);
     }
     Ref::map(state.transcript_cache.borrow(), |cache| {
         &cache
@@ -125,6 +181,18 @@ pub(crate) fn cached_visual_lines_ref(
             .expect("transcript visual lines cached")
             .lines
     })
+}
+
+pub(crate) fn cached_visual_rows(state: &MissionControlState, width: u16) -> usize {
+    let width = width.max(1);
+    let _ = cached_visual_lines_ref(state, width);
+    state
+        .transcript_cache
+        .borrow()
+        .visual_lines
+        .get(&width)
+        .map(|cached| cached.rows)
+        .unwrap_or_default()
 }
 
 pub(crate) fn visible_scrollback_lines(
@@ -256,21 +324,13 @@ pub(crate) fn visible_visual_lines_windowed(
     let mut byte_base = 0usize;
     let mut copy_line_seen = false;
     for span in project_card_spans(state) {
-        let entry_index = span.first_entry_index;
-        let card = span.card;
-        let mut block = card_visual_lines(
-            state,
-            &card,
-            entry_index,
-            state.is_transcript_focused(),
-            width,
-            entry_index > 0,
-        );
+        let mut block = cached_card_visual_block(state, &span, width);
         let (next_byte_base, next_copy_line_seen) =
-            annotate_copy_byte_ranges(&mut block, byte_base, copy_line_seen);
+            annotate_copy_byte_ranges(&mut block.lines, byte_base, copy_line_seen);
         byte_base = next_byte_base;
         copy_line_seen = next_copy_line_seen;
-        for line in block {
+        let line_rows = block.line_rows;
+        for (line, rows) in block.lines.into_iter().zip(line_rows) {
             if current_row >= stop_row {
                 return VisibleTranscriptVisualLines {
                     #[cfg(test)]
@@ -286,9 +346,9 @@ pub(crate) fn visible_visual_lines_windowed(
                     ),
                 };
             }
-            append_visible_visual_line(
+            append_visible_visual_line_with_rows(
                 line,
-                width,
+                rows,
                 visible_start,
                 visible_end,
                 &mut current_row,
@@ -297,9 +357,9 @@ pub(crate) fn visible_visual_lines_windowed(
             );
         }
     }
-    append_visible_visual_line(
+    append_visible_visual_line_with_rows(
         transcript_bottom_padding_visual_line(width, state.theme),
-        width,
+        1,
         visible_start,
         visible_end,
         &mut current_row,
@@ -345,21 +405,17 @@ pub(crate) fn visible_scrollback_visual_lines(
         let entry_index = span.first_entry_index;
         consumed_source_rows =
             consumed_source_rows.saturating_add(span.end_entry_index.saturating_sub(entry_index));
-        let card = span.card;
-        let mut block = card_visual_lines(
-            state,
-            &card,
-            entry_index,
-            state.is_transcript_focused(),
-            width,
-            entry_index > 0,
-        );
+        let mut block = cached_card_visual_block(state, &span, width);
         if newest_card {
-            block.push(transcript_bottom_padding_visual_line(width, state.theme));
+            block
+                .lines
+                .push(transcript_bottom_padding_visual_line(width, state.theme));
+            block.line_rows.push(1);
+            block.rows = block.rows.saturating_add(1);
             newest_card = false;
         }
-        collected_rows = collected_rows.saturating_add(visual_rows_for_lines(&block, width));
-        blocks.push((entry_index, block));
+        collected_rows = collected_rows.saturating_add(block.rows);
+        blocks.push(block);
         if entry_index == 0 {
             reached_start = true;
             break;
@@ -382,26 +438,23 @@ pub(crate) fn visible_scrollback_visual_lines(
                     .saturating_add(1),
             )
     };
-    let total_rows = *state
-        .transcript_cache
-        .borrow_mut()
-        .scrollbar_rows
-        .entry(width)
-        .or_insert(estimated_total_rows);
+    let total_rows = {
+        let mut cache = state.transcript_cache.borrow_mut();
+        cache.touch_visual_width(width);
+        *cache
+            .scrollbar_rows
+            .entry(width)
+            .or_insert(estimated_total_rows)
+    };
     let viewport_length = visible_rows;
     let position = total_rows
         .saturating_sub(viewport_length)
         .saturating_sub(scrollback_rows);
-    let lines = blocks
-        .into_iter()
-        .rev()
-        .flat_map(|(_, block)| block)
-        .collect::<Vec<_>>();
     let visible_start = collected_rows
         .saturating_sub(visible_rows)
         .saturating_sub(scrollback_rows);
     let mut visible =
-        visible_visual_lines_from_visual_lines(&lines, width, visible_start, visible_rows as u16);
+        visible_visual_lines_from_cached_blocks(blocks, visible_start, visible_rows as u16);
     #[cfg(test)]
     {
         visible.has_overflow_above = !reached_start || visible_start > 0;
@@ -419,6 +472,26 @@ fn append_visible_visual_line(
     scroll_offset: &mut usize,
 ) {
     let rows = visual_line_rows(&line, width);
+    append_visible_visual_line_with_rows(
+        line,
+        rows,
+        visible_start,
+        visible_end,
+        current_row,
+        visible_lines,
+        scroll_offset,
+    );
+}
+
+fn append_visible_visual_line_with_rows(
+    line: TranscriptVisualLine,
+    rows: usize,
+    visible_start: usize,
+    visible_end: usize,
+    current_row: &mut usize,
+    visible_lines: &mut Vec<TranscriptVisualLine>,
+    scroll_offset: &mut usize,
+) {
     let next_row = current_row.saturating_add(rows);
     if next_row <= visible_start {
         *current_row = next_row;
@@ -433,9 +506,8 @@ fn append_visible_visual_line(
     *current_row = next_row;
 }
 
-fn visible_visual_lines_from_visual_lines(
-    lines: &[TranscriptVisualLine],
-    width: u16,
+fn visible_visual_lines_from_cached_blocks(
+    blocks: Vec<transcript::CachedTranscriptVisualBlock>,
     visible_start: usize,
     visible_rows: u16,
 ) -> VisibleTranscriptVisualLines {
@@ -444,21 +516,24 @@ fn visible_visual_lines_from_visual_lines(
     let mut visible_lines = Vec::new();
     let mut scroll_offset = 0usize;
 
-    for visual_line in lines {
-        let rows = visual_line_rows(visual_line, width);
-        let next_row = current_row.saturating_add(rows);
-        if next_row <= visible_start {
+    'blocks: for block in blocks.into_iter().rev() {
+        debug_assert_eq!(block.lines.len(), block.line_rows.len());
+        let line_rows = block.line_rows;
+        for (visual_line, rows) in block.lines.into_iter().zip(line_rows) {
+            let next_row = current_row.saturating_add(rows);
+            if next_row <= visible_start {
+                current_row = next_row;
+                continue;
+            }
+            if current_row >= visible_end {
+                break 'blocks;
+            }
+            if visible_lines.is_empty() {
+                scroll_offset = visible_start.saturating_sub(current_row);
+            }
+            visible_lines.push(visual_line);
             current_row = next_row;
-            continue;
         }
-        if current_row >= visible_end {
-            break;
-        }
-        if visible_lines.is_empty() {
-            scroll_offset = visible_start.saturating_sub(current_row);
-        }
-        visible_lines.push(visual_line.clone());
-        current_row = next_row;
     }
 
     VisibleTranscriptVisualLines {
@@ -476,7 +551,71 @@ fn visible_visual_lines_from_visual_lines(
     }
 }
 
-fn card_visual_lines(
+fn cached_card_visual_block(
+    state: &MissionControlState,
+    span: &ProjectedTranscriptCard,
+    width: u16,
+) -> transcript::CachedTranscriptVisualBlock {
+    let width = width.max(1);
+    let entry_index = span.first_entry_index;
+    let cache_index = state
+        .transcript_absolute_index(entry_index)
+        .unwrap_or(entry_index);
+    let active = state.is_transcript_focused();
+    let prepend_blank = entry_index > 0;
+    let theme_revision = state.theme_revision();
+    let subagent_card_rows = if span.card.role == TranscriptCardRole::SubagentBatch {
+        state.subagent_card_rows()
+    } else {
+        0
+    };
+
+    {
+        let mut cache = state.transcript_cache.borrow_mut();
+        cache.touch_visual_width(width);
+        if let Some(block) = cache
+            .visual_blocks
+            .get(&width)
+            .and_then(|blocks| blocks.get(&cache_index))
+            .filter(|block| {
+                block.content_marker == span.content_marker
+                    && block.theme_revision == theme_revision
+                    && block.active == active
+                    && block.prepend_blank == prepend_blank
+                    && block.subagent_card_rows == subagent_card_rows
+            })
+        {
+            return block.clone();
+        }
+    }
+
+    #[cfg(test)]
+    VISUAL_BLOCK_REBUILDS.with(|count| count.set(count.get().saturating_add(1)));
+    let lines =
+        card_visual_lines_uncached(state, &span.card, entry_index, active, width, prepend_blank);
+    let line_rows = lines
+        .iter()
+        .map(|line| visual_line_rows(line, width))
+        .collect::<Vec<_>>();
+    let rows = line_rows.iter().copied().sum();
+    let block = transcript::CachedTranscriptVisualBlock {
+        content_marker: span.content_marker,
+        theme_revision,
+        active,
+        prepend_blank,
+        subagent_card_rows,
+        lines,
+        line_rows,
+        rows,
+    };
+    state
+        .transcript_cache
+        .borrow_mut()
+        .insert_visual_block(width, cache_index, block.clone());
+    block
+}
+
+fn card_visual_lines_uncached(
     state: &MissionControlState,
     card: &TranscriptCard,
     entry_index: usize,
@@ -520,6 +659,8 @@ pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
 }
 
 pub(crate) fn visual_line_rows(line: &TranscriptVisualLine, width: u16) -> usize {
+    #[cfg(test)]
+    VISUAL_ROW_MEASUREMENTS.with(|count| count.set(count.get().saturating_add(1)));
     transcript::ratatui_wrapped_line_rows(vec![line.line.clone()], width)
 }
 
@@ -558,10 +699,6 @@ fn subagent_card_header_text(card: &TranscriptCard) -> String {
         parts.push(format!("WAIT{waiting}"));
     }
     parts.join(" • ")
-}
-
-fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
-    lines.iter().map(|line| visual_line_rows(line, width)).sum()
 }
 
 fn transcript_timestamp_text(state: &MissionControlState, entry_index: usize) -> Option<String> {

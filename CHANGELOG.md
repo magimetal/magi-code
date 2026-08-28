@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved Mission Control rendering by projecting only the visible Activity Tree viewport and reusing revision- and width-keyed transcript visual/wrapping caches; controlled release TestBackend draws showed lower p50 latency, not a physical-FPS measurement.
 ### Fixed
 
 - Fixed session replay integrity for foreign sessions and invalid UTF-8, including bounded diagnostics and correct raw cutoff handling.
