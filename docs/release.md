@@ -15,6 +15,21 @@
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
 
 
+## Release `v0.71.0`
+
+`v0.71.0` is a minor release dated `2026-08-28`. It unifies Fast mode across compatible providers, moves blocking Mission Control work off the UI thread, improves tool and rendering performance, hardens rewind and session replay integrity, validates launch errors earlier, and reorganizes internal ownership without changing public APIs or settings schema.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.71.0`, the changelog section is dated `2026-08-28`, and the README exact install guidance matches.
+2. Confirm global and custom-provider Fast capability behavior matches ADR-0061; Mission Control rewind, model-selection, and compaction preparation remain worker-owned with reliable completion; rewind restore/delete stays no-follow, race-safe, and hash-validated; foreign-session and invalid-UTF-8 replay remains bounded and correct; launch validation causes no state mutation; critical queued tail events are preserved; and performance/refactoring changes preserve documented behavior, public APIs, CLI, and settings schema.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.71.0` and no `--update`.
+4. Package and inspect the exact `magi-code 0.71.0` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.71.0` once; verify crates.io and isolated exact-version installation before creating immutable `v0.71.0` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
+
 ## Release `v0.70.1`
 
 `v0.70.1` is a patch release dated `2026-08-27`. It improves runtime performance and durability across skill discovery, checkpoint persistence, session replay, context projection, repository mapping, and repeated setup paths; it also fixes browser-process cleanup and cross-server MCP contention.
