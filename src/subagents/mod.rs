@@ -12,7 +12,6 @@ mod tests;
 
 pub use config::SubagentRunConfig;
 pub(crate) use config::{ResolvedProviderOverride, SubagentProviderOverride};
-#[allow(unused_imports)]
 pub(crate) use dto::{
     DEFAULT_SUBAGENT_CONCURRENCY, DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_CONCURRENCY,
     MAX_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_TASK_CONTEXT_BYTES, MAX_SUBAGENT_TASK_INTENT_BYTES,

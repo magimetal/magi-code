@@ -2,14 +2,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub(crate) const PROTOCOL_VERSION: &str = "2025-03-26";
-#[allow(dead_code)]
-pub(crate) const DRAFT_2025_03_26: &str = PROTOCOL_VERSION;
 pub(crate) const METHOD_INITIALIZE: &str = "initialize";
 pub(crate) const METHOD_INITIALIZED: &str = "notifications/initialized";
 pub(crate) const METHOD_TOOLS_LIST: &str = "tools/list";
 pub(crate) const METHOD_TOOLS_CALL: &str = "tools/call";
-#[allow(dead_code)]
-pub(crate) const METHOD_TOOLS_LIST_CHANGED: &str = "notifications/tools/list_changed";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct Implementation {

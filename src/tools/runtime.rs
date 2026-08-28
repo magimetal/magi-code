@@ -118,14 +118,14 @@ impl std::fmt::Debug for ToolRuntime {
 
 impl ToolRuntime {
     // Retained for crate-internal tests and profiling harness callers that construct the default,
-    // cwd-scoped built-in tool runtime directly; production paths use
-    // `new_with_settings` so settings-root guards stay explicit.
+    // cwd-scoped built-in tool runtime directly; production paths use the full settings-aware
+    // constructor with the shared disabled-tool set.
     #[cfg(test)]
     pub fn new(cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
         Self::new_with_settings(cwd, crate::config::ToolSettings::default())
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new_with_settings(
         cwd: impl Into<PathBuf>,
         settings: crate::config::ToolSettings,
@@ -134,7 +134,7 @@ impl ToolRuntime {
         Self::new_with_settings_and_disabled_tools(cwd, settings, disabled_tools, true)
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     fn settings_disabled_tool_names(settings: &crate::config::ToolSettings) -> HashSet<String> {
         settings
             .disabled
@@ -214,7 +214,7 @@ impl ToolRuntime {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn new_with_full_settings_and_mcp(
         cwd: impl Into<PathBuf>,
         paths: crate::config::McPaths,
@@ -294,7 +294,7 @@ impl ToolRuntime {
         self
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn with_disabled_tools(
         mut self,
         disabled_tools: Arc<Mutex<HashSet<String>>>,

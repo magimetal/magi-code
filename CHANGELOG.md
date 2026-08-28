@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Cleaned up private dead-code allowances and test-only build paths, and moved the direct `grep-matcher` declaration to dev-dependencies.
 
 ## [0.70.1] - 2026-08-27
 
