@@ -86,7 +86,7 @@ fn disabled_names_from_settings(settings: &Settings, kind: SettingsListKind) -> 
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
     Ok(disabled_skill_names_from_settings(&read_settings(paths)?))
 }
@@ -145,7 +145,7 @@ pub(crate) fn set_selected_primary_agent(
     Ok(selected)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn set_skill_disabled(
     paths: &McPaths,
     skill_name: &str,

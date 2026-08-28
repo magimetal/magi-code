@@ -21,7 +21,10 @@ use crate::thinking::ThinkingLevel;
 
 // Keep settings-file-only additions independent from the public, struct-literal-constructible
 // `Settings` API. Appearance is represented by the crate-private settings document sidecar.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Fields describe the settings-file schema consumed by schemars."
+)]
 #[derive(JsonSchema)]
 struct SettingsSchema {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]

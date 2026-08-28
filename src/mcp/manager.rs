@@ -2,7 +2,7 @@ use crate::{
     agent::cancellation::AgentCancellation,
     config::{McpServerConfig, McpServersSettings, validate_mcp_server_name},
     mcp::tool_schema::{provider_tool_definition, validate_tool_name},
-    mcp::{CallToolResult, InitializeResult, McpClient, McpError, McpResult, Tool},
+    mcp::{CallToolResult, McpClient, McpError, McpResult, Tool},
 };
 use serde_json::Value;
 use std::{
@@ -57,15 +57,8 @@ impl ResolvedMcpToolCall {
 
 #[derive(Debug, Clone)]
 pub(crate) enum McpServerStatus {
-    Connected {
-        #[allow(dead_code)]
-        server_info: crate::mcp::protocol::Implementation,
-        tool_count: usize,
-    },
-    Failed {
-        error: String,
-        phase: String,
-    },
+    Connected { tool_count: usize },
+    Failed { error: String, phase: String },
 }
 
 impl McpManager {
@@ -93,7 +86,7 @@ impl McpManager {
                 continue;
             }
             match Self::connect_server(server_name, config, mc_home, None) {
-                Ok((client, init, tools)) => {
+                Ok((client, tools)) => {
                     let server_index = manager.servers.len();
                     let route_result = manager.validate_routes(server_index, server_name, &tools);
                     match route_result {
@@ -107,7 +100,6 @@ impl McpManager {
                             manager.statuses.insert(
                                 server_name.clone(),
                                 McpServerStatus::Connected {
-                                    server_info: init.server_info,
                                     tool_count: manager.servers[server_index].tools.len(),
                                 },
                             );
@@ -121,7 +113,7 @@ impl McpManager {
         manager
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn from_settings_strict(
         mcp_servers: &McpServersSettings,
         mc_home: Option<&Path>,
@@ -165,7 +157,7 @@ impl McpManager {
                     "MCP server '{server_name}' failed during config validation: {error}"
                 )));
             }
-            let (client, init, tools) =
+            let (client, tools) =
                 match Self::connect_server(server_name, config, mc_home, cancellation) {
                     Ok(connected) => connected,
                     Err((phase, error)) => {
@@ -194,7 +186,6 @@ impl McpManager {
             manager.statuses.insert(
                 server_name.clone(),
                 McpServerStatus::Connected {
-                    server_info: init.server_info,
                     tool_count: manager.servers[server_index].tools.len(),
                 },
             );
@@ -207,7 +198,7 @@ impl McpManager {
         config: &McpServerConfig,
         mc_home: Option<&Path>,
         cancellation: Option<&AgentCancellation>,
-    ) -> Result<(McpClient, InitializeResult, Vec<Tool>), (&'static str, McpError)> {
+    ) -> Result<(McpClient, Vec<Tool>), (&'static str, McpError)> {
         let connect_phase = match config {
             McpServerConfig::Stdio(_) => "spawn",
             McpServerConfig::Http(_) => "connect",
@@ -224,7 +215,7 @@ impl McpManager {
                 .check()
                 .map_err(|error| (connect_phase, McpError::transport(error)))?;
         }
-        let init = match cancellation {
+        match cancellation {
             Some(cancellation) => client.initialize_cancellable(cancellation),
             None => client.initialize(),
         }
@@ -244,7 +235,7 @@ impl McpManager {
                 .check()
                 .map_err(|error| ("list_tools", McpError::transport(error)))?;
         }
-        Ok((client, init, tools))
+        Ok((client, tools))
     }
 
     fn validate_routes(

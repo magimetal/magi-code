@@ -22,12 +22,27 @@ pub(crate) struct CachedTranscriptCard {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct CachedTranscriptVisualBlock {
+    pub(crate) content_marker: u64,
+    pub(crate) theme_revision: u64,
+    pub(crate) active: bool,
+    pub(crate) prepend_blank: bool,
+    pub(crate) subagent_card_rows: usize,
+    pub(crate) lines: Vec<crate::tui::transcript_cards::TranscriptVisualLine>,
+    pub(crate) line_rows: Vec<usize>,
+    pub(crate) rows: usize,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct CachedTranscriptVisualLines {
     pub(crate) generation: u64,
     pub(crate) theme_revision: u64,
     pub(crate) active: bool,
     pub(crate) lines: Vec<crate::tui::transcript_cards::TranscriptVisualLine>,
+    pub(crate) rows: usize,
 }
+
+const MAX_TRANSCRIPT_WIDTH_CACHES: usize = 4;
 
 #[derive(Debug, Default)]
 pub(crate) struct TranscriptRenderCache {
@@ -37,6 +52,8 @@ pub(crate) struct TranscriptRenderCache {
     pub(crate) scrollbar_rows: HashMap<u16, usize>,
     pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
     pub(crate) visual_lines: HashMap<u16, CachedTranscriptVisualLines>,
+    pub(crate) visual_blocks: HashMap<u16, BTreeMap<usize, CachedTranscriptVisualBlock>>,
+    visual_widths: VecDeque<u16>,
 }
 
 impl TranscriptRenderCache {
@@ -46,6 +63,12 @@ impl TranscriptRenderCache {
     }
 
     pub(crate) fn clear_visual_projection(&mut self) {
+        self.clear_visual_aggregates();
+        self.visual_blocks.clear();
+        self.visual_widths.clear();
+    }
+
+    pub(crate) fn clear_visual_aggregates(&mut self) {
         #[cfg(test)]
         {
             self.visual_text = None;
@@ -55,23 +78,63 @@ impl TranscriptRenderCache {
         self.visual_lines.clear();
     }
 
+    pub(crate) fn touch_visual_width(&mut self, width: u16) {
+        let width = width.max(1);
+        if let Some(index) = self
+            .visual_widths
+            .iter()
+            .position(|cached| *cached == width)
+        {
+            let width = self.visual_widths.remove(index).expect("cached width");
+            self.visual_widths.push_back(width);
+            return;
+        }
+
+        if self.visual_widths.len() >= MAX_TRANSCRIPT_WIDTH_CACHES
+            && let Some(evicted_width) = self.visual_widths.pop_front()
+        {
+            self.visual_rows.remove(&evicted_width);
+            self.scrollbar_rows.remove(&evicted_width);
+            self.visual_lines.remove(&evicted_width);
+            self.visual_blocks.remove(&evicted_width);
+        }
+        self.visual_widths.push_back(width);
+    }
+
+    pub(crate) fn insert_visual_block(
+        &mut self,
+        width: u16,
+        entry_index: usize,
+        block: CachedTranscriptVisualBlock,
+    ) {
+        let width = width.max(1);
+        self.touch_visual_width(width);
+        self.visual_blocks
+            .entry(width)
+            .or_default()
+            .insert(entry_index, block);
+    }
+
     pub(crate) fn evict_card(&mut self, entry_index: usize) {
         self.evict_cards(std::iter::once(entry_index));
     }
 
     pub(crate) fn evict_cards(&mut self, entry_indices: impl IntoIterator<Item = usize>) {
-        let mut evicted = false;
+        let entry_indices = entry_indices.into_iter().collect::<Vec<_>>();
+        if entry_indices.is_empty() {
+            return;
+        }
         for entry_index in entry_indices {
-            evicted |= self.cards.remove(&entry_index).is_some();
+            self.cards.remove(&entry_index);
+            for blocks in self.visual_blocks.values_mut() {
+                blocks.remove(&entry_index);
+            }
         }
-        if evicted {
-            self.clear_visual_projection();
-        }
+        self.clear_visual_aggregates();
     }
 
     pub(crate) fn evict_front(&mut self, old_base: usize, drained: usize) {
         self.evict_cards(old_base..old_base.saturating_add(drained));
-        self.clear_visual_projection();
     }
 }
 

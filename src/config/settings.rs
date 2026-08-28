@@ -57,20 +57,20 @@ pub(crate) use agent::{CompactionConfig, SessionTitleConfig};
 pub(crate) use core::AppearanceSettings;
 #[allow(unused_imports)]
 pub(crate) use mutations::{
-    disabled_model_ids_from_settings, disabled_names_for_modal_scope, disabled_skill_names,
+    disabled_model_ids_from_settings, disabled_names_for_modal_scope,
     disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
     disabled_tool_names_from_settings, fast_mode_enabled, remove_custom_provider,
     scope_has_disabled_list, set_appearance_theme, set_fast_mode, set_mcp_server_enabled,
     set_model_disabled_for_scope, set_selected_model, set_selected_primary_agent,
-    set_skill_disabled, set_skill_disabled_for_scope, set_subagent_profile_disabled,
-    set_thinking_level, set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
+    set_skill_disabled_for_scope, set_subagent_profile_disabled, set_thinking_level,
+    set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
 };
 #[allow(unused_imports)]
 pub(crate) use persistence::{
     load_config_with_settings, load_startup_config_with_settings, read_settings,
     read_settings_document, read_settings_for_scope,
     update_settings_for_scope_preserving_unknown_top_level_fields,
-    update_settings_preserving_unknown_top_level_fields, write_settings,
+    update_settings_preserving_unknown_top_level_fields,
 };
 #[allow(unused_imports)]
 pub(crate) use tools::{
@@ -85,6 +85,6 @@ pub(crate) use validation::{
 pub(crate) use wire::SettingsDocument;
 
 #[cfg(test)]
-pub(crate) use mutations::selected_primary_agent;
+pub(crate) use mutations::{disabled_skill_names, selected_primary_agent, set_skill_disabled};
 #[cfg(test)]
-pub(crate) use persistence::ensure_settings_schema_files;
+pub(crate) use persistence::{ensure_settings_schema_files, write_settings};

@@ -695,7 +695,8 @@ mod tests {
     use super::*;
     use crate::{
         checkpoints::{
-            FileSnapshotEvent, SnapshotContext, SnapshotExclusionReason, capture_file_snapshot,
+            SnapshotContext, SnapshotExclusionReason, capture::FileSnapshotEvent,
+            capture_file_snapshot,
         },
         config::McPaths,
     };

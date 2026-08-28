@@ -1,8 +1,8 @@
 #[cfg(test)]
 use super::themed_block;
 use super::{
-    bordered_block, hotkey_line_with_theme, pane_text_area,
-    render_scroll_view_persistent_with_theme, themed_block_with_theme,
+    bordered_block, hotkey_line_with_theme, pane_text_area, render_scrollbar_with_theme,
+    themed_block_with_theme,
 };
 use crate::tui::theme::MissionControlTheme;
 use crate::{
@@ -21,7 +21,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
     text::{Line, Span},
-    widgets::{Paragraph, Wrap},
+    widgets::{Block, Paragraph, Wrap},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -41,12 +41,10 @@ pub(crate) fn activity_tree_row_area(
     }
     let visible = state.cached_visible_nodes();
     let render_scroll = state.activity_tree_render_scroll(text_area.height);
-    let row = visible
-        .iter()
-        .enumerate()
-        .skip(render_scroll)
-        .take(usize::from(text_area.height))
-        .find_map(|(index, (_, id))| (id == target_id).then_some(index - render_scroll))?;
+    let row = activity_tree_projection(&visible, render_scroll, usize::from(text_area.height))
+        .find_map(|(index, (_, id))| {
+            (id == target_id).then_some(index.saturating_sub(render_scroll))
+        })?;
     Some(Rect::new(
         text_area.x,
         text_area
@@ -55,6 +53,19 @@ pub(crate) fn activity_tree_row_area(
         super::scroll_view_content_width(text_area),
         1,
     ))
+}
+
+fn activity_tree_projection<'a>(
+    visible: &'a [(usize, crate::output::ActivityId)],
+    render_scroll: usize,
+    viewport_rows: usize,
+) -> impl Iterator<Item = (usize, &'a (usize, crate::output::ActivityId))> + 'a {
+    let start = render_scroll.min(visible.len());
+    visible[start..]
+        .iter()
+        .take(viewport_rows)
+        .enumerate()
+        .map(move |(relative_index, row)| (start + relative_index, row))
 }
 
 fn activity_tree_text_area(area: Rect) -> Rect {
@@ -81,10 +92,15 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     frame.render_widget(block, area);
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
+    let visible_row_count = usize::from(visible_rows);
     let render_scroll = state.activity_tree_render_scroll(visible_rows);
-    let row_width = usize::from(super::scroll_view_content_width(text_area));
-    let mut lines = Vec::new();
-    for (index, (depth, id)) in visible.iter().enumerate() {
+    let content_width = super::scroll_view_content_width(text_area);
+    let row_width = usize::from(content_width);
+    let start = render_scroll.min(visible.len());
+    let projected_row_count = visible.len().saturating_sub(start).min(visible_row_count);
+    let mut lines = Vec::with_capacity(projected_row_count);
+    for (index, (depth, id)) in activity_tree_projection(&visible, render_scroll, visible_row_count)
+    {
         if let Some(node) = state.nodes.get(id) {
             let marker = if !state.has_activity_children(id) {
                 "•"
@@ -175,13 +191,33 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             theme.dim(activity_focused),
         )));
     }
-    render_scroll_view_persistent_with_theme(
+
+    if content_width > 0 {
+        frame.render_widget(
+            Paragraph::new(lines).style(theme.pane()),
+            Rect::new(text_area.x, text_area.y, content_width, text_area.height),
+        );
+    }
+    if content_width < text_area.width {
+        frame.render_widget(
+            Block::default().style(theme.surface_background()),
+            Rect::new(
+                text_area.x.saturating_add(content_width),
+                text_area.y,
+                text_area.width.saturating_sub(content_width),
+                text_area.height,
+            ),
+        );
+    }
+    render_scrollbar_with_theme(
         frame,
         text_area,
-        crate::tui::transcript::usize_to_u16_saturating(render_scroll),
-        lines.len().try_into().unwrap_or(u16::MAX),
-        Paragraph::new(lines).style(theme.pane()),
-        &state.scroll_views.activity_tree,
+        visible
+            .len()
+            .saturating_sub(visible_row_count)
+            .saturating_add(1),
+        render_scroll,
+        visible_row_count,
         theme,
     );
 }
@@ -414,6 +450,24 @@ mod tests {
             .unwrap();
         terminal.backend().buffer().clone()
     }
+    fn rendered_activity_tree_thumb_rows(state: &MissionControlState, area: Rect) -> Vec<u16> {
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal
+            .draw(|frame| draw_tree(frame, area, state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let text_area = activity_tree_text_area(area);
+        let scrollbar_x = text_area.x + text_area.width - 1;
+        let thumb_fg = state.theme.border_active();
+        let thumb_bg = state.theme.surface_background();
+
+        // Use the semantic thumb style instead of matching scrollbar glyphs.
+        (text_area.y..text_area.y + text_area.height)
+            .filter(|&y| {
+                buffer[(scrollbar_x, y)].fg == thumb_fg && buffer[(scrollbar_x, y)].bg == thumb_bg
+            })
+            .collect()
+    }
 
     fn rendered_buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
         (buffer.area.y..buffer.area.y + buffer.area.height)
@@ -439,6 +493,120 @@ mod tests {
         assert!(find_text(&buffer, "2 Activities").is_none());
         assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
         assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn activity_tree_renders_scrolled_viewport_without_mutating_scroll_state() {
+        let mut state = state_with_activity(6);
+        state.selected = 3;
+        state.set_scroll_offset(&state.scroll_views.activity_tree, 2);
+        state.focus_activity_tree();
+        let before = *state.scroll_views.activity_tree.borrow();
+        let area = Rect::new(0, 0, 80, 6);
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+
+        terminal
+            .draw(|frame| draw_tree(frame, area, &state))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        assert!(find_text(buffer, "tool 1").is_none());
+        assert_eq!(find_text(buffer, "tool 2").expect("first visible row").1, 1);
+        let selected = find_text(buffer, "tool 3").expect("selected visible row");
+        assert_eq!(selected.1, 2);
+        assert_eq!(
+            buffer[selected].bg,
+            state.theme.label(true, true).bg.unwrap()
+        );
+        assert_eq!(find_text(buffer, "tool 5").expect("last visible row").1, 4);
+        assert_eq!(*state.scroll_views.activity_tree.borrow(), before);
+    }
+    #[test]
+    fn activity_tree_virtualization_bounds_large_projection_and_preserves_selection_index() {
+        let mut state = state_with_activity(512);
+        let area = Rect::new(0, 0, 80, 12);
+        let text_area = activity_tree_text_area(area);
+        let viewport_rows = usize::from(text_area.height);
+        let selected = 389;
+        let selected_id = ActivityId::new(format!("tool-{selected}"));
+
+        state.selected = selected;
+        state.set_scroll_offset(
+            &state.scroll_views.activity_tree,
+            selected.saturating_sub(viewport_rows / 2),
+        );
+        state.focus_activity_tree();
+
+        let (render_scroll, selected_relative_row) = {
+            let visible = state.cached_visible_nodes();
+            let projection = activity_tree_projection(
+                &visible,
+                state.activity_tree_render_scroll(text_area.height),
+                viewport_rows,
+            )
+            .collect::<Vec<_>>();
+
+            assert!(visible.len() > viewport_rows);
+            assert!(projection.len() <= viewport_rows);
+            assert_eq!(projection.len(), viewport_rows);
+
+            let selected_relative_row = projection
+                .iter()
+                .position(|(index, (_, id))| *index == selected && id == &selected_id)
+                .expect("selected activity should be projected");
+            assert_eq!(projection[selected_relative_row].0, selected);
+            (
+                state.activity_tree_render_scroll(text_area.height),
+                selected_relative_row,
+            )
+        };
+
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal
+            .draw(|frame| draw_tree(frame, area, &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let selected_cell =
+            find_text(buffer, &format!("tool {selected}")).expect("selected activity row");
+
+        assert_eq!(
+            selected_cell.1,
+            text_area
+                .y
+                .saturating_add(super::super::usize_to_u16_saturating(selected_relative_row))
+        );
+        assert!(find_text(buffer, &format!("tool {}", render_scroll.saturating_sub(1))).is_none());
+        assert!(find_text(buffer, &format!("tool {}", render_scroll + viewport_rows)).is_none());
+    }
+
+    #[test]
+    fn activity_tree_scrollbar_thumb_tracks_start_middle_and_end() {
+        let state = state_with_activity(512);
+        let area = Rect::new(0, 0, 80, 24);
+        let text_area = activity_tree_text_area(area);
+        let overflow = state.activity_tree_scroll_overflow(text_area.height);
+        assert!(overflow > 2);
+
+        let mut thumb_rows = Vec::new();
+        for position in [0, overflow / 2, overflow] {
+            state.set_scroll_offset(&state.scroll_views.activity_tree, position);
+            thumb_rows.push(rendered_activity_tree_thumb_rows(&state, area));
+        }
+
+        let track_start = text_area.y + 1;
+        let track_end = text_area.y + text_area.height - 2;
+        for rows in &thumb_rows {
+            assert!(!rows.is_empty());
+            assert!(rows.windows(2).all(|pair| pair[1] == pair[0] + 1));
+            assert!(
+                rows.iter()
+                    .all(|&row| (track_start..=track_end).contains(&row))
+            );
+        }
+        assert_eq!(thumb_rows[0].first().copied(), Some(track_start));
+        assert_eq!(thumb_rows[2].last().copied(), Some(track_end));
+        assert!(thumb_rows[0][0] < thumb_rows[1][0]);
+        assert!(thumb_rows[1][0] < thumb_rows[2][0]);
     }
 
     #[test]

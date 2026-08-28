@@ -82,7 +82,6 @@ pub(crate) struct UrlFetchOutput {
     pub(crate) metadata: serde_json::Value,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) struct StaticHtmlFetchOutput {
     pub(crate) html: String,
@@ -92,7 +91,6 @@ pub(crate) struct StaticHtmlFetchOutput {
     pub(crate) bytes: usize,
 }
 
-#[allow(dead_code)]
 pub(crate) fn fetch_static_html(
     url: &str,
     cancellation: &AgentCancellation,
@@ -149,7 +147,6 @@ struct FetchHttpResponse {
     bytes: Vec<u8>,
 }
 
-#[allow(dead_code)]
 fn static_html_output(
     final_url: Url,
     response: FetchHttpResponse,
@@ -185,7 +182,6 @@ fn static_html_output(
     })
 }
 
-#[allow(dead_code)]
 fn is_html_content_type(content_type: &str) -> bool {
     let media_type = content_type.split(';').next().map(str::trim);
     media_type.is_some_and(|media_type| {

@@ -65,6 +65,79 @@ fn bash_mode_tool_card_uses_full_activity_preview_inline() {
 }
 
 #[test]
+fn bash_mode_response_cache_rebuilds_after_command_rollover() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("bash-rollover");
+    state.apply_output_event(&OutputEvent::BashCommand {
+        command: "printf response".into(),
+    });
+    state
+        .transcript
+        .push_back("tool: ✓ bash • exit 0".to_string());
+    state.transcript_activity_links.insert(
+        1,
+        TranscriptActivityLink {
+            activity_id: id.clone(),
+            tool_name: "bash".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "bash".into(),
+            label: "bash".into(),
+            params: serde_json::json!({"command":"printf response"}),
+            metadata: serde_json::json!({
+                "exit_code": 0,
+                "stdout": "one\ntwo\n",
+                "stderr": ""
+            }),
+            status: ActivityStatus::Success,
+            output: "stdout:\none\ntwo\nstderr:\n".into(),
+            applied_diff: None,
+        },
+    });
+    state
+        .transcript
+        .extend((0..498).map(|index| format!("session: filler {index}")));
+    assert_eq!(state.transcript.len(), 500);
+    state.invalidate_transcript_cache();
+
+    let warmed = project_cards(&state);
+    assert_eq!(warmed[1].title, BASH_MODE_RESPONSE_TITLE);
+    let _ = state.cached_transcript_lines(80);
+
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "after rollover".into(),
+    });
+    assert_eq!(state.transcript_index_base, 1);
+    assert_eq!(
+        state.transcript.front().map(String::as_str),
+        Some("tool: ✓ bash • exit 0")
+    );
+
+    let cached_cards = project_cards(&state);
+    assert_eq!(cached_cards[0].role, TranscriptCardRole::Bash);
+    assert_eq!(cached_cards[0].title, "Bash • exit 0");
+    let cached_lines = state
+        .cached_transcript_lines(80)
+        .into_iter()
+        .map(|line| line_text(&line))
+        .collect::<Vec<_>>();
+
+    state.invalidate_transcript_cache();
+    let rebuilt_cards = project_cards(&state);
+    let rebuilt_lines = state
+        .cached_transcript_lines(80)
+        .into_iter()
+        .map(|line| line_text(&line))
+        .collect::<Vec<_>>();
+
+    assert_eq!(cached_cards, rebuilt_cards);
+    assert_eq!(cached_lines, rebuilt_lines);
+}
+
+#[test]
 fn normal_bash_tool_card_uses_structured_command_and_result_summary() {
     let state = bash_card_state(
         "call_bash",

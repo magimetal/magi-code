@@ -1118,7 +1118,7 @@ impl AgentSession {
         })
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_steering<
         P: Provider + ?Sized,
     >(
@@ -1141,7 +1141,7 @@ impl AgentSession {
         })
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_deferred_steering<
         P: Provider + ?Sized,
     >(

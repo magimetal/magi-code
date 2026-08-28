@@ -128,7 +128,7 @@ fn parse_settings_document_with_session_settings(
     Ok((document, session_settings))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
     validate_settings(settings)?;
     update_settings_json(paths, SettingsScope::Global, |raw| {
