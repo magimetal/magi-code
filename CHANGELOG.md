@@ -11,6 +11,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed session replay integrity for foreign sessions and invalid UTF-8, including bounded diagnostics and correct raw cutoff handling.
 - Added early launch validation for empty `--print` prompts and invalid prompt-dump providers, with clear usage errors and no state mutation.
 - Fixed Mission Control critical tail event handling so queued events are preserved during draining.
+### Changed
+
+- Cleaned up private dead-code allowances and test-only build paths, and moved the direct `grep-matcher` declaration to dev-dependencies.
 
 ## [0.70.1] - 2026-08-27
 

@@ -263,7 +263,10 @@ pub(crate) struct SettingsDocument {
 
 // Keep settings-file-only additions independent from the public, struct-literal-constructible
 // `Settings` API. Appearance is represented by the crate-private settings document sidecar.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Fields describe the settings-file schema consumed by schemars."
+)]
 #[derive(JsonSchema)]
 struct SettingsSchema {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
@@ -1812,7 +1815,7 @@ fn disabled_names_from_settings(settings: &Settings, kind: SettingsListKind) -> 
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
     Ok(disabled_skill_names_from_settings(&read_settings(paths)?))
 }
@@ -1932,7 +1935,7 @@ pub(crate) fn set_selected_primary_agent(
     Ok(selected)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn set_skill_disabled(
     paths: &McPaths,
     skill_name: &str,
@@ -2338,7 +2341,7 @@ fn parse_settings_document_with_session_settings(
     Ok((document, session_settings))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
     validate_settings(settings)?;
     update_settings_json(paths, SettingsScope::Global, |raw| {
