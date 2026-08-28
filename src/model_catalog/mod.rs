@@ -653,6 +653,7 @@ pub fn switch_model(
 ) -> anyhow::Result<(String, String, Option<String>)> {
     let (model_id, catalog) = switch_model_internal(paths, auth_state, model_id)?;
     let notice = catalog.source.notice();
+    persist_selected_model(paths, model_id.provider(), model_id.model())?;
     Ok((
         model_id.provider().to_string(),
         model_id.model().to_string(),
@@ -660,7 +661,7 @@ pub fn switch_model(
     ))
 }
 
-pub(crate) fn switch_model_with_fast_service_tier(
+pub(crate) fn resolve_model_with_fast_service_tier(
     paths: &McPaths,
     auth_state: &AuthState,
     model_id: &str,
@@ -671,11 +672,10 @@ pub(crate) fn switch_model_with_fast_service_tier(
         model_id.model(),
         &catalog.entries,
     );
-    let notice = catalog.source.notice();
     Ok((
         model_id.provider().to_string(),
         model_id.model().to_string(),
-        notice,
+        catalog.source.notice(),
         service_tier,
     ))
 }
@@ -748,7 +748,6 @@ fn switch_model_internal(
     {
         anyhow::bail!("model '{model_id}' is not available in the discovered provider catalog");
     }
-    persist_selected_model(paths, model_id.provider(), model_id.model())?;
     Ok((model_id, catalog))
 }
 

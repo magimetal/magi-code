@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Moved blocking Mission Control rewind, model-selection, and compaction preparation off the UI thread, with reliable completion reconciliation.
+- Improved grep, find, read, and MCP SSE scaling and allocation behavior while preserving deterministic output.
+
+### Fixed
+
+- Rewind now uses capability-relative no-follow filesystem operations and race-safe, hash-validated restore/delete; created files are deleted directly, with checkpoint recovery evidence retained.
+
 ## [0.70.1] - 2026-08-27
 
 ### Changed

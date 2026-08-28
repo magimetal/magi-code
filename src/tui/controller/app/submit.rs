@@ -283,7 +283,7 @@ impl MissionControlApp {
             let active_run_error = command.active_run_error();
             Self::restore_prompt_input(ui_state, prompt);
             if let Some(message) = active_run_error {
-                let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
+                Self::apply_ui_error(ui_state, message);
             }
             return false;
         }
@@ -470,7 +470,7 @@ impl MissionControlApp {
                         ui_state.status = status;
                     }
                     Err(error) => {
-                        let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                        Self::apply_ui_error(ui_state, error);
                     }
                 }
                 return false;
@@ -486,66 +486,11 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::Changes => {
-                let store = crate::checkpoints::CheckpointStore::from_paths(&self.config.paths);
-                if let Some(session_id) = self.state.active_session_id() {
-                    let text = crate::shell::format_changes_for_tui(&store.changes(session_id));
-                    ui_state.open_rewind_modal(text, None, true);
-                    ui_state.status = "showing rewindable changes".to_string();
-                } else {
-                    ui_state.status = "/changes requires an active persisted session".to_string();
-                }
+                self.start_rewind_changes(ui_state);
                 return false;
             }
             TuiSubmitCommand::Rewind(arg) => {
-                let store = crate::checkpoints::CheckpointStore::from_paths(&self.config.paths);
-                let Some(session_id) = self.state.active_session_id() else {
-                    ui_state.status = "/rewind requires an active persisted session".to_string();
-                    return false;
-                };
-                match crate::checkpoints::parse_rewind_target(arg) {
-                    Ok(crate::checkpoints::ParsedRewindTarget::NeedsSelection) => {
-                        let changes = store.changes(session_id);
-                        let plans = changes
-                            .turns
-                            .iter()
-                            .filter(|turn| turn.changes.iter().any(|change| change.rewindable))
-                            .map(|turn| {
-                                store.plan_rewind(session_id, &self.state.cwd, turn.user_turn)
-                            })
-                            .collect::<Vec<_>>();
-                        if plans.is_empty() {
-                            ui_state.open_rewind_modal(
-                                crate::shell::format_changes_for_tui(&changes),
-                                None,
-                                true,
-                            );
-                            ui_state.status = "no rewindable file changes".to_string();
-                        } else {
-                            ui_state.open_rewind_picker(plans);
-                            ui_state.status =
-                                "select rewind target; press Enter to apply".to_string();
-                        }
-                    }
-                    Ok(crate::checkpoints::ParsedRewindTarget::Target {
-                        target_turn,
-                        dry_run,
-                    }) => {
-                        let plan = store.plan_rewind(session_id, &self.state.cwd, target_turn);
-                        ui_state.open_rewind_modal(
-                            crate::shell::format_rewind_plan_for_tui(&plan),
-                            (!dry_run).then_some(plan),
-                            dry_run,
-                        );
-                        ui_state.status = if dry_run {
-                            "showing rewind dry-run".to_string()
-                        } else {
-                            "previewing rewind; press Enter to apply".to_string()
-                        };
-                    }
-                    Err(error) => {
-                        ui_state.status = format!("usage: /rewind [--dry-run] --to <turn>; {error}")
-                    }
-                }
+                self.start_rewind_command(arg, ui_state);
                 return false;
             }
             TuiSubmitCommand::Compact(arg) => {
@@ -558,9 +503,9 @@ impl MissionControlApp {
                     self.state.current_session.as_ref(),
                     &self.state.cwd,
                     SessionEventKind::Diagnostic,
-                    serde_json::json!({"level":"error", "message": message}),
+                    serde_json::json!({"level":"error", "message": message.clone()}),
                 );
-                let _ = send_critical(&self.events, TuiEvent::Error(message));
+                Self::apply_ui_error(ui_state, message);
                 return false;
             }
             TuiSubmitCommand::Quit => return false,
@@ -601,7 +546,7 @@ impl MissionControlApp {
                         let message = format!("Steering queue full ({capacity} max)");
                         Self::restore_prompt_input(ui_state, prompt);
                         ui_state.status = message.clone();
-                        let _ = send_critical(&self.events, TuiEvent::Error(message));
+                        Self::apply_ui_error(ui_state, message);
                         return false;
                     }
                     Err(SteeringRejected::Empty) => {

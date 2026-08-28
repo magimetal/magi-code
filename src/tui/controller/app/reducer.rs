@@ -73,6 +73,14 @@ impl MissionControlApp {
         prompt_revision_before: u64,
     ) -> (AppControlFlow, display_reducer::DisplayApplyResult) {
         let (action, display) = command.into_parts();
+        // Check exclusivity before applying destructive display commands such as
+        // TakeForSubmit, otherwise a rejected submit would lose the draft.
+        if self.reject_exclusive_operation(&action, ui_state) {
+            return (
+                AppControlFlow::Continue,
+                display_reducer::DisplayApplyResult::default(),
+            );
+        }
         let mut display_result =
             display.map_or_else(display_reducer::DisplayApplyResult::default, |display| {
                 let mut result = display_reducer::apply_display_command(
@@ -91,18 +99,63 @@ impl MissionControlApp {
             ui_state,
         );
         let flow = self.apply_input_action(action, ui_state, context);
-        // Copy requests are consumed above; keep the display result focused on the
-        // state change so callers only need to inspect one result.
         display_result.copy = None;
         (flow, display_result)
     }
 
+    fn reject_exclusive_operation(
+        &self,
+        action: &input::InputAction,
+        ui_state: &mut state::MissionControlState,
+    ) -> bool {
+        let reason = if self
+            .pending_rewind
+            .as_ref()
+            .is_some_and(|pending| pending.kind == super::RewindRequestKind::Execute)
+        {
+            "rewind execution is still in progress; please wait"
+        } else if self.pending_model_selection.is_some() {
+            "model selection is still in progress; please wait"
+        } else {
+            return false;
+        };
+        if matches!(
+            action,
+            input::InputAction::Submit(_)
+                | input::InputAction::SelectModel(_)
+                | input::InputAction::SelectSession(_)
+                | input::InputAction::PreviewTheme(_)
+                | input::InputAction::ConfirmTheme
+                | input::InputAction::SetSkillEnabled { .. }
+                | input::InputAction::SetMcpServerEnabled { .. }
+                | input::InputAction::SetToolEnabled { .. }
+                | input::InputAction::SetSubagentProfileEnabled { .. }
+                | input::InputAction::SetModelEnabled { .. }
+                | input::InputAction::PrimaryAgentSelectionChanged(_)
+                | input::InputAction::ThinkingLevelSelectionChanged(_)
+                | input::InputAction::SelectConnectProvider(_)
+                | input::InputAction::SelectLogoutProvider(_)
+                | input::InputAction::ConfirmLogout(_)
+                | input::InputAction::ConfirmConnectProviderReplacement
+                | input::InputAction::SubmitConnectProviderStep
+                | input::InputAction::SubmitOAuthFallback
+                | input::InputAction::ConfirmRewind
+                | input::InputAction::OpenSetModel
+        ) {
+            ui_state.status = reason.to_string();
+            return true;
+        }
+        false
+    }
     pub(super) fn apply_input_action(
         &mut self,
         action: input::InputAction,
         ui_state: &mut state::MissionControlState,
         context: &mut ActionContext<'_>,
     ) -> AppControlFlow {
+        if self.reject_exclusive_operation(&action, ui_state) {
+            return AppControlFlow::Continue;
+        }
         match action {
             input::InputAction::Submit(prompt) => {
                 self.submit(prompt, ui_state, context.receiver, context.last_area);
@@ -266,21 +319,7 @@ impl MissionControlApp {
             }
             input::InputAction::ConfirmRewind => {
                 if let Some(plan) = ui_state.take_rewind_plan() {
-                    let store = crate::checkpoints::CheckpointStore::from_paths(&self.config.paths);
-                    let execution = store.execute_plan(&plan, &self.state.cwd);
-                    let _ = record_session_event(
-                        self.state.current_session.as_ref(),
-                        &self.state.cwd,
-                        SessionEventKind::Rewind,
-                        crate::checkpoints::rewind_event_payload(&plan, &execution),
-                    );
-                    ui_state.status =
-                        format!("rewind complete: {} operation(s)", execution.results.len());
-                    ui_state.open_rewind_modal(
-                        crate::shell::format_rewind_execution_for_tui(&execution),
-                        None,
-                        true,
-                    );
+                    self.start_rewind_execution(plan, ui_state);
                 }
             }
             input::InputAction::CancelRewind => {

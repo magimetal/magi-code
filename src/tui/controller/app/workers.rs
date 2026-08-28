@@ -69,13 +69,18 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         effect: WorkerFinalEventEffect,
     ) {
-        if let WorkerFinalEventEffect::CustomProviderFinished {
-            provider_id,
-            result,
-        } = effect
-            && result.is_ok()
-        {
-            self.refresh_runtime_after_custom_provider(&provider_id, ui_state);
+        match effect {
+            WorkerFinalEventEffect::CustomProviderFinished {
+                provider_id,
+                result,
+            } if result.is_ok() => {
+                self.refresh_runtime_after_custom_provider(&provider_id, ui_state);
+            }
+            WorkerFinalEventEffect::CompactionRuntimeRefresh(refresh) => {
+                let _ = self.apply_compaction_runtime_refresh(ui_state, *refresh);
+            }
+            WorkerFinalEventEffect::None
+            | WorkerFinalEventEffect::CustomProviderFinished { .. } => {}
         }
     }
 

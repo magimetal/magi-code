@@ -127,25 +127,51 @@ pub(crate) fn coalesce_mouse_scroll_event(
 
 impl DrainResult {
     pub(crate) fn merge(&mut self, other: DrainResult) {
-        self.changed |= other.changed;
-        self.run_finished |= other.run_finished;
-        self.run_finished_worker_ids
-            .extend(other.run_finished_worker_ids);
-        self.model_catalog_finished |= other.model_catalog_finished;
-        self.model_catalog_loaded.extend(other.model_catalog_loaded);
-        self.fast_mode_persisted.extend(other.fast_mode_persisted);
-        self.startup_critical_loaded
-            .extend(other.startup_critical_loaded);
+        let DrainResult {
+            changed,
+            run_finished,
+            run_finished_worker_ids,
+            model_catalog_finished,
+            model_catalog_loaded,
+            fast_mode_persisted,
+            theme_catalog_loaded,
+            theme_persisted,
+            startup_critical_loaded,
+            usage_loaded,
+            startup_decorative_loaded,
+            custom_provider_finished,
+            session_preview_loaded,
+            session_switch_loaded,
+            session_title_updated,
+            rewind_finished,
+            model_selection_finished,
+            compaction_runtime_refresh,
+            footer_git_branch_loaded,
+        } = other;
+        self.changed |= changed;
+        self.run_finished |= run_finished;
+        self.run_finished_worker_ids.extend(run_finished_worker_ids);
+        self.model_catalog_finished |= model_catalog_finished;
+        self.model_catalog_loaded.extend(model_catalog_loaded);
+        self.fast_mode_persisted.extend(fast_mode_persisted);
+        self.theme_catalog_loaded.extend(theme_catalog_loaded);
+        self.theme_persisted.extend(theme_persisted);
+        self.startup_critical_loaded.extend(startup_critical_loaded);
+        self.usage_loaded.extend(usage_loaded);
         self.startup_decorative_loaded
-            .extend(other.startup_decorative_loaded);
+            .extend(startup_decorative_loaded);
         self.custom_provider_finished
-            .extend(other.custom_provider_finished);
-        self.session_preview_loaded
-            .extend(other.session_preview_loaded);
-        self.session_switch_loaded
-            .extend(other.session_switch_loaded);
+            .extend(custom_provider_finished);
+        self.session_preview_loaded.extend(session_preview_loaded);
+        self.session_switch_loaded.extend(session_switch_loaded);
+        self.session_title_updated.extend(session_title_updated);
+        self.rewind_finished.extend(rewind_finished);
+        self.model_selection_finished
+            .extend(model_selection_finished);
+        self.compaction_runtime_refresh
+            .extend(compaction_runtime_refresh);
         self.footer_git_branch_loaded
-            .extend(other.footer_git_branch_loaded);
+            .extend(footer_git_branch_loaded);
     }
 }
 

@@ -28,6 +28,65 @@ fn reap_provider_worker(
         thread::yield_now();
     }
 }
+
+fn reap_model_selection_worker(
+    app: &mut MissionControlApp,
+    ui_state: &mut state::MissionControlState,
+    receiver: &Receiver<TuiEvent>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut drain = DrainResult::default();
+        while let Ok(event) = receiver.try_recv() {
+            apply_control_event_to_state(ui_state, event, &mut drain);
+        }
+        let completion_seen = !drain.model_selection_finished.is_empty();
+        app.handle_model_selection_drain(ui_state, &drain);
+        let worker_reaped = app.reap_model_selection_workers(ui_state);
+        if completion_seen {
+            let errors = app.join_model_selection_workers_for_cleanup();
+            assert!(
+                errors.is_empty(),
+                "model selection worker cleanup: {errors:?}"
+            );
+            return;
+        }
+        if worker_reaped {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "model selection worker did not finish"
+        );
+        thread::yield_now();
+    }
+}
+fn reap_rewind_worker(
+    app: &mut MissionControlApp,
+    ui_state: &mut state::MissionControlState,
+    receiver: &Receiver<TuiEvent>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut drain = DrainResult::default();
+        while let Ok(event) = receiver.try_recv() {
+            apply_control_event_to_state(ui_state, event, &mut drain);
+        }
+        let completion_seen = !drain.rewind_finished.is_empty();
+        app.handle_rewind_drain(ui_state, &drain);
+        let worker_reaped = app.reap_rewind_workers(ui_state);
+        if completion_seen {
+            let errors = app.join_rewind_workers_for_cleanup();
+            assert!(errors.is_empty(), "rewind worker cleanup: {errors:?}");
+            return;
+        }
+        if worker_reaped {
+            return;
+        }
+        assert!(Instant::now() < deadline, "rewind worker did not finish");
+        thread::yield_now();
+    }
+}
 fn herdr_statuses(lines: &std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> Vec<(String, String)> {
     lines
         .lock()
@@ -1495,6 +1554,64 @@ fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() 
 }
 
 #[test]
+fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(2);
+    let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+    let provider = crate::providers::ANTHROPIC_PROVIDER.to_string();
+    let model = "claude-test".to_string();
+    let old_credential = crate::config::ProviderCredential::ApiKey {
+        key: "old-key".to_string(),
+    };
+    app.config.provider = Some(provider.clone());
+    app.config.model = Some(model.clone());
+    app.config.api_key = Some("old-key".to_string());
+    app.config.auth = Some(old_credential.clone());
+    app.state.config = Some(app.config.clone());
+    app.state.model = model.clone();
+    app.state.auth_state = crate::config::AuthState::Ready {
+        provider: provider.clone(),
+        credential: old_credential,
+    };
+    let mut ui_state = state::MissionControlState {
+        provider: provider.clone(),
+        model: model.clone(),
+        provider_ready: false,
+        ..Default::default()
+    };
+
+    let new_credential = crate::config::ProviderCredential::ApiKey {
+        key: "new-key".to_string(),
+    };
+    let mut refreshed_config = app.config.clone();
+    refreshed_config.api_key = Some("new-key".to_string());
+    refreshed_config.auth = Some(new_credential);
+    let changed = app.apply_compaction_runtime_refresh(
+        &mut ui_state,
+        CompactionRuntimeRefresh {
+            config: refreshed_config.clone(),
+            session_id: session.id().to_string(),
+            provider: provider.clone(),
+            model: model.clone(),
+        },
+    );
+
+    assert!(changed);
+    assert!(ui_state.provider_ready);
+    assert_eq!(app.config, refreshed_config);
+    assert_eq!(app.state.config.as_ref(), Some(&refreshed_config));
+    assert!(matches!(
+        &app.state.auth_state,
+        crate::config::AuthState::Ready {
+            provider: active_provider,
+            credential: crate::config::ProviderCredential::ApiKey { key },
+        } if active_provider == &provider && key == "new-key"
+    ));
+}
+#[test]
 fn compaction_settings_snapshot_keeps_tui_fast_mode_after_disk_change() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
@@ -1547,10 +1664,7 @@ fn submit_idle_only_commands_reject_while_provider_run_active() {
 
         app.submit(prompt.to_string(), &mut ui_state, &receiver, test_area());
 
-        assert!(matches!(
-            receiver.try_recv().unwrap(),
-            TuiEvent::Error(message) if message == expected
-        ));
+        assert_eq!(ui_state.status, expected, "{prompt}");
         assert!(receiver.try_recv().is_err());
         assert!(app.worker.is_none());
         assert!(app.active_run, "{prompt}");
@@ -1838,10 +1952,6 @@ fn submit_active_prompt_reports_full_steering_queue_and_restores_prompt() {
     assert_eq!(ui_state.prompt_plain_text(), "overflow");
     assert_eq!(ui_state.prompt_cursor(), "overflow".len());
     assert_eq!(steering.pending_count(), 16);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "Steering queue full (16 max)"
-    ));
     assert!(receiver.try_recv().is_err());
     running.store(false, Ordering::SeqCst);
     let worker = app.worker.take().unwrap();
@@ -2185,10 +2295,11 @@ fn submit_compact_requires_active_session_and_creates_no_worker() {
         test_area(),
     );
 
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message.contains("/compact requires an active persisted session")
-    ));
+    assert_eq!(
+        ui_state.status,
+        "/compact requires an active persisted session; start without --no-session or run /new"
+    );
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -2310,11 +2421,11 @@ fn submit_new_rejects_while_provider_run_active() {
     app.submit("/new".to_string(), &mut ui_state, &receiver, test_area());
 
     assert!(app.state.current_session.is_none());
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message)
-            if message == "cannot start a new session while a prompt is running"
-    ));
+    assert_eq!(
+        ui_state.status,
+        "cannot start a new session while a prompt is running"
+    );
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -2431,7 +2542,11 @@ fn submit_invalid_model_command_reports_error_and_creates_no_worker() {
     let session = manager.create().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
-    let mut ui_state = state::MissionControlState::default();
+    let mut ui_state = state::MissionControlState {
+        provider: "openai".to_string(),
+        model: "test-model".to_string(),
+        ..Default::default()
+    };
 
     app.submit(
         "/setmodel gpt-next".to_string(),
@@ -2439,11 +2554,12 @@ fn submit_invalid_model_command_reports_error_and_creates_no_worker() {
         &receiver,
         test_area(),
     );
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "model id must use provider/model-name format"
-    ));
+    assert_eq!(
+        ui_state.status,
+        "model id must use provider/model-name format"
+    );
     assert!(receiver.try_recv().is_err());
     assert!(app.worker.is_none());
     assert!(!app.active_run);
@@ -2873,7 +2989,7 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
 #[test]
 fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     app.state.auth_state = crate::config::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
@@ -2892,6 +3008,7 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     .unwrap();
     let mut entry = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-next");
     entry.context_window = Some(196_000);
+    app.state.model = "gpt-old".to_string();
     crate::model_catalog::write_catalog_cache(
         &app.config.paths,
         crate::providers::OPENAI_CODEX_PROVIDER,
@@ -2911,6 +3028,7 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     };
 
     app.select_model("openai-codex/gpt-next", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(app.state.model, "gpt-next");
     assert_eq!(ui_state.provider, crate::providers::OPENAI_CODEX_PROVIDER);
@@ -2924,6 +3042,51 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
 }
 
+#[test]
+fn tui_direct_model_switch_reconciles_authoritative_result_after_runtime_state_changes() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let provider = crate::providers::OPENAI_CODEX_PROVIDER;
+    crate::config::write_settings(
+        &app.config.paths,
+        &crate::config::Settings {
+            selected_model: crate::config::SelectedModelSettings {
+                provider: Some(provider.to_string()),
+                model: Some("gpt-old".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    crate::model_catalog::write_catalog_cache(
+        &app.config.paths,
+        provider,
+        &[crate::model_catalog::ModelCatalogEntry::new_codex(
+            "gpt-next",
+        )],
+    )
+    .unwrap();
+    app.state.auth_state = crate::config::AuthState::Missing {
+        provider: provider.to_string(),
+    };
+    app.state.model = "gpt-old".to_string();
+    let mut ui_state = state::MissionControlState {
+        provider: provider.to_string(),
+        model: "gpt-old".to_string(),
+        ..Default::default()
+    };
+
+    app.select_model("openai-codex/gpt-next", &mut ui_state);
+    app.state.model = "runtime-changed".to_string();
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
+
+    assert_eq!(app.state.model, "gpt-next");
+    assert_eq!(ui_state.model, "gpt-next");
+    assert!(ui_state.status.starts_with("model switched to "));
+    assert!(receiver.try_recv().is_err());
+}
 #[test]
 fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -2944,6 +3107,10 @@ fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
         true,
     )
     .unwrap();
+    app.state.auth_state = crate::config::AuthState::Missing {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+    };
+    app.state.model = "gpt-old".to_string();
     let mut ui_state = state::MissionControlState {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
         model: "gpt-old".to_string(),
@@ -2957,10 +3124,11 @@ fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
         test_area(),
     );
 
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "cannot select disabled model: openai-codex/gpt-next"
-    ));
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
+    assert_eq!(
+        ui_state.status,
+        "cannot select disabled model: openai-codex/gpt-next"
+    );
     assert_eq!(ui_state.model, "gpt-old");
     assert_ne!(app.state.model, "gpt-next");
 }
@@ -2999,7 +3167,7 @@ fn model_picker_excludes_disabled_models() {
 #[test]
 fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut custom_providers = std::collections::BTreeMap::new();
     custom_providers.insert(
@@ -3031,6 +3199,11 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     .unwrap();
     app.config.custom_providers = custom_providers;
     app.config.thinking_level = crate::thinking::ThinkingLevel::High;
+    app.state.auth_state = crate::config::AuthState::Ready {
+        provider: "local-ai".to_string(),
+        credential: crate::config::ProviderCredential::NoAuth,
+    };
+    app.state.model = "old-model".to_string();
     let mut supported = crate::model_catalog::ModelCatalogEntry::new("local-ai", "gpt-next");
     supported.reasoning_efforts = Some(crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec());
     let mut unsupported = crate::model_catalog::ModelCatalogEntry::new("local-ai", "plain-next");
@@ -3049,6 +3222,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     };
 
     app.select_model("local-ai/gpt-next", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(ui_state.provider, "local-ai");
     assert_eq!(ui_state.model, "gpt-next");
@@ -3062,6 +3236,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     );
 
     app.select_model("local-ai/plain-next", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(
         ui_state.thinking_levels,
@@ -3076,7 +3251,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
 #[test]
 fn tui_direct_model_switch_hides_unknown_context_usage() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     app.state.auth_state = crate::config::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
@@ -3105,6 +3280,7 @@ fn tui_direct_model_switch_hides_unknown_context_usage() {
         )],
     )
     .unwrap();
+    app.state.model = "gpt-old".to_string();
     let mut ui_state = state::MissionControlState {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
         model: "gpt-old".to_string(),
@@ -3118,10 +3294,34 @@ fn tui_direct_model_switch_hides_unknown_context_usage() {
     };
 
     app.select_model("openai-codex/gpt-next", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(ui_state.context_usage, None);
 }
 
+#[test]
+fn rewind_result_is_ignored_after_active_session_changes() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app_with_active_session(&temp, sender, Some(session));
+    let mut ui_state = state::MissionControlState::default();
+
+    app.submit(
+        "/changes".to_string(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
+    app.state.current_session = None;
+    reap_rewind_worker(&mut app, &mut ui_state, &receiver);
+
+    assert_eq!(ui_state.status, "rewind result ignored; session changed");
+    assert!(!ui_state.rewind_modal_visible());
+    assert!(receiver.try_recv().is_err());
+}
 #[test]
 fn submit_unknown_skill_slash_command_reports_error_and_creates_no_worker() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -3136,10 +3336,7 @@ fn submit_unknown_skill_slash_command_reports_error_and_creates_no_worker() {
         test_area(),
     );
 
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "unknown command: /skill:review"
-    ));
+    assert_eq!(ui_state.status, "unknown command: /skill:review");
     assert!(receiver.try_recv().is_err());
     assert!(app.worker.is_none());
     assert!(!app.active_run);
@@ -3463,10 +3660,12 @@ fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_pro
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message.contains("unsupported logout provider 'bad-provider'")
-    ));
+    assert!(
+        ui_state
+            .status
+            .contains("unsupported logout provider 'bad-provider'")
+    );
+    assert!(receiver.try_recv().is_err());
     assert!(
         crate::config::read_auth(&app.config.paths)
             .unwrap()
@@ -3484,10 +3683,11 @@ fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_pro
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message.contains("expected ident") || message.contains("key must be a string")
-    ));
+    assert!(
+        ui_state.status.contains("expected ident")
+            || ui_state.status.contains("key must be a string")
+    );
+    assert!(receiver.try_recv().is_err());
     assert!(ui_state.modals.logout_confirmation.is_none());
 }
 
@@ -3515,10 +3715,12 @@ fn logout_unsafe_auth_file_failure_does_not_start_worker_or_submit_prompt() {
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message.contains("auth.json permissions must be private")
-    ));
+    assert!(
+        ui_state
+            .status
+            .contains("auth.json permissions must be private")
+    );
+    assert!(receiver.try_recv().is_err());
     assert!(ui_state.modals.logout_confirmation.is_none());
 }
 
@@ -3918,10 +4120,11 @@ fn sessions_command_rejects_while_run_active() {
         &receiver,
         test_area(),
     );
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message) if message == "cannot switch sessions while a prompt is running"
-    ));
+    assert_eq!(
+        ui_state.status,
+        "cannot switch sessions while a prompt is running"
+    );
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -4147,10 +4350,11 @@ fn tui_fast_mode_mutations_are_idle_only_but_status_and_usage_work_during_run() 
         &receiver,
         test_area(),
     );
-    assert!(matches!(
-        receiver.try_recv(),
-        Ok(TuiEvent::Error(message)) if message == "cannot change fast mode while a prompt is running"
-    ));
+    assert_eq!(
+        ui_state.status,
+        "cannot change fast mode while a prompt is running"
+    );
+    assert!(receiver.try_recv().is_err());
     assert!(!app.settings.openai_codex.fast_mode);
     assert!(!ui_state.fast_mode_enabled);
     assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
@@ -4420,7 +4624,7 @@ fn tui_fast_mode_model_switch_uses_provider_cache_without_aggregate() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = test_paths(temp.path());
     crate::config::set_fast_mode(&paths, true).unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = ready_codex_app(&temp, sender);
     let mut target = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5.5");
     target.service_tiers = Some(Vec::new());
@@ -4438,8 +4642,10 @@ fn tui_fast_mode_model_switch_uses_provider_cache_without_aggregate() {
     app.refresh_fast_mode_state(&mut ui_state, Some("fast"));
     assert!(ui_state.fast_mode_enabled);
     assert!(ui_state.fast_mode_effective);
+    app.state.model = "gpt-5.4".to_string();
 
     app.select_model("openai-codex/gpt-5.5", &mut ui_state);
+    reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
     assert_eq!(ui_state.provider, crate::providers::OPENAI_CODEX_PROVIDER);
     assert_eq!(ui_state.model, "gpt-5.5");

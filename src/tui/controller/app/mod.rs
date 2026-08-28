@@ -34,6 +34,64 @@ struct ThemeWorkerResult {
     delivery: Result<(), String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingModelSelection {
+    request_id: u64,
+    session_id: Option<String>,
+    generation: u64,
+    provider: String,
+    model: String,
+}
+
+#[derive(Debug)]
+struct ModelSelectionWorkerOutcome {
+    result: Option<Result<TuiModelSelectionResult, String>>,
+}
+
+#[derive(Debug)]
+struct ModelSelectionWorker {
+    request_id: u64,
+    cancel: Arc<AtomicBool>,
+    handle: JoinHandle<ModelSelectionWorkerOutcome>,
+    reconciled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RewindRequestKind {
+    Changes,
+    Plan,
+    Execute,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingRewind {
+    request_id: u64,
+    session_id: String,
+    generation: u64,
+    kind: RewindRequestKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RewindWorkerDelivery {
+    Delivered,
+    Canceled,
+    Failed,
+}
+
+#[derive(Debug)]
+struct RewindWorker {
+    request_id: u64,
+    kind: RewindRequestKind,
+    cancel: Arc<AtomicBool>,
+    handle: JoinHandle<RewindWorkerOutcome>,
+}
+
+#[derive(Debug)]
+struct RewindWorkerOutcome {
+    result: Option<Result<TuiRewindWorkerResult, String>>,
+    delivery: RewindWorkerDelivery,
+}
+
 #[derive(Debug, Default)]
 struct DrainLoopBudgetState {
     draw_before_next_drain: bool,
@@ -286,6 +344,12 @@ impl MissionControlApp {
         context: PostDrainContext<'_>,
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
+        if self.reap_rewind_workers(ui_state) {
+            redraw_requested = true;
+        }
+        if self.handle_rewind_drain(ui_state, &drain_outcome.result) {
+            redraw_requested = true;
+        }
         if self.reap_theme_workers(ui_state) {
             redraw_requested = true;
         }
@@ -294,6 +358,17 @@ impl MissionControlApp {
         }
         if self.handle_fast_mode_persistence_drain(ui_state, &drain_outcome.result) {
             redraw_requested = true;
+        }
+        if self.reap_model_selection_workers(ui_state) {
+            redraw_requested = true;
+        }
+        if self.handle_model_selection_drain(ui_state, &drain_outcome.result) {
+            redraw_requested = true;
+        }
+        for refresh in std::mem::take(&mut drain_outcome.result.compaction_runtime_refresh) {
+            if self.apply_compaction_runtime_refresh(ui_state, refresh) {
+                redraw_requested = true;
+            }
         }
         if self.handle_model_catalog_drain(ui_state, &drain_outcome.result) {
             redraw_requested = true;
@@ -594,6 +669,9 @@ pub(crate) struct MissionControlApp {
     pub(crate) next_usage_request_id: u64,
     model_catalog_cache: Option<crate::model_catalog::CatalogForUi>,
     pending_model_catalog_consumer: Option<PendingModelCatalogConsumer>,
+    next_model_selection_request_id: u64,
+    pending_model_selection: Option<PendingModelSelection>,
+    model_selection_workers: Vec<ModelSelectionWorker>,
     pub(crate) steering: crate::agent::steering::AgentSteering,
     pub(crate) disabled_tools: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) disabled_subagent_profiles:
@@ -632,6 +710,9 @@ pub(crate) struct MissionControlApp {
     next_theme_request_id: u64,
     theme_revision: u64,
     startup_prompt_launch_in_progress: bool,
+    next_rewind_request_id: u64,
+    pending_rewind: Option<PendingRewind>,
+    rewind_workers: Vec<RewindWorker>,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
     #[cfg(test)]
@@ -656,6 +737,7 @@ pub(super) fn apply_display_command_for_test(
 }
 mod modals;
 mod reducer;
+mod rewind;
 mod startup;
 mod submit;
 mod theme;
@@ -663,6 +745,10 @@ mod workers;
 use startup::{PendingStartupPrompt, draw_initial_frame, initial_prompt_text_and_cursor};
 
 impl MissionControlApp {
+    fn apply_ui_error(ui_state: &mut state::MissionControlState, error: impl std::fmt::Display) {
+        let message = error.to_string();
+        let _ = apply_worker_final_event(ui_state, WorkerFinalEvent::Error(message));
+    }
     pub(crate) fn new(config: TuiSessionConfig, events: Sender<TuiEvent>) -> Self {
         let config = config;
         let appearance = config.appearance;
@@ -712,6 +798,9 @@ impl MissionControlApp {
             next_usage_request_id: 0,
             model_catalog_cache: None,
             pending_model_catalog_consumer: None,
+            next_model_selection_request_id: 0,
+            pending_model_selection: None,
+            model_selection_workers: Vec::new(),
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),
@@ -738,6 +827,9 @@ impl MissionControlApp {
             next_session_preview_request_id: 0,
             active_session_preview: None,
             queued_session_preview: None,
+            next_rewind_request_id: 0,
+            pending_rewind: None,
+            rewind_workers: Vec::new(),
             next_session_switch_request_id: 0,
             pending_session_switch: None,
             next_fast_mode_request_id: 0,
@@ -3555,10 +3647,11 @@ pub(super) mod tests {
         assert!(!app.submit(prompt, &mut ui_state, &receiver, test_area()));
         assert_eq!(ui_state.prompt_plain_text(), "/compact");
         assert_eq!(ui_state.prompt_cursor(), 3);
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(TuiEvent::Error(message)) if message == "cannot compact while a prompt is running"
-        ));
+        assert_eq!(
+            ui_state.transcript.back().map(String::as_str),
+            Some("error: cannot compact while a prompt is running")
+        );
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]
