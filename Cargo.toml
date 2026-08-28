@@ -31,7 +31,6 @@ clap = { version = "4.5", features = ["derive"] }
 cap-fs-ext = { version = "=4.0.3", default-features = false, features = ["std"] }
 cap-std = { version = "=4.0.3", default-features = false }
 crossbeam-channel = "0.5"
-grep-matcher = "0.1.8"
 grep-regex = "0.1.14"
 grep-searcher = "0.1.16"
 crossterm = "0.29"
@@ -79,6 +78,7 @@ tokio = { version = "1.52.3", features = ["macros", "net", "rt", "sync", "time"]
 [dev-dependencies]
 tempfile = "3.10"
 proptest = "1"
+grep-matcher = "0.1.8"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

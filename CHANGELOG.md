@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Cleaned up private dead-code allowances and test-only build paths, and moved the direct `grep-matcher` declaration to dev-dependencies.
+
 ## [0.70.1] - 2026-08-27
 
 ### Changed
