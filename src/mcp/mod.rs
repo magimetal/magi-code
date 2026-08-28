@@ -10,7 +10,7 @@ pub(crate) mod stdio;
 pub(crate) mod tool_schema;
 
 pub(crate) use client::McpClient;
-pub(crate) use protocol::{CallToolResult, ContentBlock, InitializeResult, Tool};
+pub(crate) use protocol::{CallToolResult, ContentBlock, Tool};
 
 #[derive(Debug, thiserror::Error, Clone)]
 pub(crate) enum McpError {
