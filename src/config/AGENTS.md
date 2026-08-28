@@ -1,30 +1,30 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/config KNOWLEDGE BASE
+# src/config agent guide
 
-## OVERVIEW
-Configuration boundary for `MC_HOME`, `settings.json`, protected `auth.json`, provider readiness, hook settings, and custom-provider validation.
+## Overview
 
-## WHERE TO LOOK
-| Task | File | Notes |
-|------|------|-------|
-| Module facade | `mod.rs` | `EffectiveConfig` and crate-local exports. |
-| Paths | `paths.rs` | Resolve `MC_HOME` before reading settings. |
-| Settings | `settings.rs` | Schema, unknown-field preservation, tool/skill knobs. |
-| Auth | `auth.rs` | Provider-keyed credentials, protected writes, readiness. |
-| Hooks | `hooks.rs` | Definitions, phases, limits, failure policies. |
-| Custom providers | `custom_provider_config.rs` | IDs, endpoint, env-var, model validation. |
+Configuration owns `MC_HOME` resolution, global/project settings, protected auth, provider readiness, hooks, and custom-provider validation.
 
-## CONVENTIONS
-- `settings.json` is non-secret. Keep API keys and OAuth tokens out of settings models, schemas, examples, and fixtures.
-- `auth.json` and MCP token files use owner-only permissions, symlink rejection, locks, and `atomic_write_with_permissions`.
-- Read paths after `MC_HOME` resolution; do not add a settings-file `mc_home` fallback.
-- Partial settings mutations preserve unknown top-level fields. Settings writes use mutex + cross-process lock + atomic write.
-- Auth writes use mutex + cross-process lock + atomic write with `0600` permissions.
-- Provider readiness is explicit: Codex OAuth, Anthropic API key, custom named env var, or custom no-auth mode. CLI provider/model overrides env, then selected model.
+## Where to look
 
-## ANTI-PATTERNS
-- Do not route global or Codex credentials into Anthropic/custom transports; custom keys come only from the configured env var.
-- Do not deserialize credential-looking settings into active auth or expose secrets through `Debug`, errors, schemas, tests, or docs.
-- Do not use plain writes, broad permissions, symlink targets, or unlocked read-modify-write paths.
-- Do not accept secret-looking custom endpoint/userinfo/env-var/model values or legacy flat `api_key` as built-in auth.
-- Do not permit `block` hook policy on post-phase hooks.
+| Need | Path | Signal |
+| --- | --- | --- |
+| Module boundary | `mod.rs` | `EffectiveConfig` and config-facing exports. |
+| Paths and storage | `paths.rs`, `settings_storage.rs` | Resolve `MC_HOME`; lock, merge, and atomically write settings. |
+| Settings facade | `settings.rs` | Re-exports the schema and mutations implemented under `settings/`. |
+| Settings schema | `settings/core.rs`, `agent.rs`, `providers.rs`, `services.rs`, `tools.rs` | Public models and defaults for agent, provider, service, and tool settings. |
+| Settings behavior | `settings/persistence.rs`, `mutations.rs`, `validation.rs`, `wire.rs` | Scoped writes, unknown-field preservation, validation, compatibility wire format, and schema. |
+| Credentials | `auth.rs` | Provider-keyed credentials, protected writes, and readiness. |
+| Hooks/providers | `hooks.rs`, `custom_provider_config.rs` | Hook settings and custom-provider validation. |
+
+## Local conventions
+
+- `settings.rs` is the stable facade; keep implementation modules crate-private and preserve the public settings types and intentional re-exports.
+- `settings.json` is non-secret. Keep credentials out of settings models, schemas, examples, errors, debug output, and fixtures.
+- Resolve paths before reads. Global and project settings merge at the settings-storage boundary; `openai_codex.fast_mode` is global-only.
+- Preserve unknown top-level fields during mutations. Settings and auth writes use mutexes, cross-process locks, atomic replacement, permissions, and symlink rejection.
+- Provider readiness remains explicit: Codex OAuth, Anthropic API key, configured custom env var, or custom no-auth mode.
+
+## Boundaries
+
+- Do not route one provider's credentials into another transport or accept legacy/secret-looking values as built-in auth.
+- Do not bypass validation, locking, atomic writes, or the global/project scope rules from a caller.

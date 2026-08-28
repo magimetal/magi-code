@@ -479,10 +479,10 @@ impl MissionControlState {
         if visible_start >= visible_end {
             return None;
         }
-        let start = summary_rows.saturating_add(super::super::render::usize_to_u16_saturating(
+        let start = summary_rows.saturating_add(super::super::transcript::usize_to_u16_saturating(
             visible_start - offset,
         ));
-        let end = summary_rows.saturating_add(super::super::render::usize_to_u16_saturating(
+        let end = summary_rows.saturating_add(super::super::transcript::usize_to_u16_saturating(
             visible_end - offset,
         ));
         Some(start..end)

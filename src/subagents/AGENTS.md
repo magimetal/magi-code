@@ -1,31 +1,30 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/subagents KNOWLEDGE BASE
+# src/subagents agent guide
 
-## OVERVIEW
-Bounded child-agent runtime: task dispatch, identity profiles, child cwd/session/activity isolation, worker scheduling, cancellation, and output truncation.
+## Overview
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| Dispatch/limits | `mod.rs`, `dto.rs` | Depth gate, task/result DTOs, max tasks/concurrency. |
-| Config/cwd | `config.rs`, `cwd.rs` | Inherited runtime and canonical child path policy. |
-| Profiles | `profiles.rs` | `$MC_HOME/subagents/*.md`, validated ids, prompt metadata. |
-| Scheduling | `scheduler.rs` | Stable `gN` ids, bounded workers, cancellation. |
-| Child run | `worker.rs` | Runner/provider/session setup and bounded result. |
-| Activity | `activity.rs` | Parent batch → task → assistant/tool tree. |
+This subsystem runs bounded child agents with task dispatch, identity profiles, isolated cwd/session/activity state, worker scheduling, cancellation, and truncated results.
 
-## CONVENTIONS
-- Hard bounds: at most 10 tasks, 4 concurrent workers, and default depth 2. Check depth before scheduling and inherit parent safety, cwd, hooks, cancellation, tools, and subagent limits.
-- Resolve child cwd through `resolve_child_cwd`: canonicalize first, then apply parent/root policy. Do not use path strings as a safety check.
-- Identity is opt-in through `SubagentTask.identity`; `agent` is a label/persona only. Profile ids are validated, regular markdown files under `$MC_HOME/subagents`, and non-symlink.
-- Keep scheduler result ids stable (`g1`, `g2`, ...). Child sessions live under the subagent root; parent results expose bounded output plus session id/path.
-- Preserve activity tree shape and truncation markers while reporting streamed progress. Parent cancellation must reach provider, tool, and worker loops.
+## Where to look
 
-## ANTI-PATTERNS
-- Do not widen cwd/root access, task/concurrency/depth/time/output limits, or tool exposure to make a child succeed.
-- Do not auto-select identities from labels, descriptions, or filenames; do not treat identity and persona as interchangeable.
-- Do not follow profile symlinks, expose raw child output, or route child hooks/tools outside inherited safety boundaries.
-- Do not let a child bypass the parent's cancellation or semantic-progress timeout.
-- Do not persist child display state or provider-local secrets in the parent result.
-- Do not add public API from this bounded internal module without external-use evidence.
-- Keep result truncation markers stable for parent rendering and follow-up decisions.
+| Need | Path | Signal |
+| --- | --- | --- |
+| Dispatch and limits | `mod.rs`, `dto.rs` | Task/result DTOs, depth checks, and task/concurrency caps. |
+| Inherited runtime | `config.rs`, `cwd.rs` | Parent settings, canonical child paths, and safety inheritance. |
+| Profiles | `profiles.rs` | `$MC_HOME/subagents/*.md`, id validation, filtering, and prompt metadata. |
+| Scheduling | `scheduler.rs` | Stable `gN` ids, bounded workers, waiting, and cancellation. |
+| Child execution | `worker.rs` | Runner/provider/session setup and bounded result assembly. |
+| Activity and output | `activity.rs`, `output_schema.rs` | Parent batch/task trees, structured output, and truncation. |
+| Regression coverage | `tests/` | Split tests for activity, cwd, hooks, identity, nesting, scheduling, serialization, and workers. |
+
+## Local conventions
+
+- Hard bounds are at most 10 tasks, 4 concurrent workers, and default depth 2. Check depth before scheduling and inherit parent safety, cwd, hooks, cancellation, tools, and subagent limits.
+- Resolve child cwd with `resolve_child_cwd`: canonicalize first, then apply parent/root policy. Do not use path strings as a safety check.
+- Identity is opt-in through `SubagentTask.identity`; `agent` is only a label/persona. Profile files must be regular markdown files under `$MC_HOME/subagents` and must not be symlinks.
+- Keep result ids stable (`g1`, `g2`, ...), preserve the activity tree, and keep output/session paths bounded and safe. Parent cancellation must reach provider, tool, and worker loops.
+
+## Boundaries
+
+- Do not widen task, concurrency, depth, time, output, cwd, or tool limits to make a child succeed.
+- Do not auto-select identities, expose raw child output, persist display state, or bypass inherited hooks/tools/cancellation.
+- Keep result truncation markers stable for rendering and follow-up decisions.

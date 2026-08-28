@@ -18,7 +18,7 @@ impl MissionControlApp {
         custom_instructions: Option<String>,
         ui_state: &mut state::MissionControlState,
     ) {
-        if self.pending_fast_mode.is_some() {
+        if self.fast_mode_persistence.is_pending() {
             ui_state.status = "fast mode persistence pending; action blocked".to_string();
             return;
         }

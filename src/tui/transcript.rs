@@ -419,13 +419,11 @@ pub(crate) fn text_position_for_visual_cell(
     row: usize,
     column: usize,
     wrap_width: u16,
-) -> Option<crate::tui::input::selection::TextPosition> {
+) -> Option<crate::tui::selection::TextPosition> {
     let rows = visual_row_ranges(text, wrap_width);
     let selected = rows.get(row).or_else(|| rows.last())?;
     let byte = byte_index_for_row_column(text, *selected, column);
-    Some(crate::tui::input::selection::TextPosition::new(
-        byte, row, column,
-    ))
+    Some(crate::tui::selection::TextPosition::new(byte, row, column))
 }
 
 pub(crate) fn text_position_for_visual_cell_with_leading_columns(
@@ -434,7 +432,7 @@ pub(crate) fn text_position_for_visual_cell_with_leading_columns(
     row: usize,
     column: usize,
     wrap_width: u16,
-) -> Option<crate::tui::input::selection::TextPosition> {
+) -> Option<crate::tui::selection::TextPosition> {
     if leading_columns == 0 {
         return text_position_for_visual_cell(text, row, column, wrap_width);
     }
@@ -443,9 +441,7 @@ pub(crate) fn text_position_for_visual_cell_with_leading_columns(
     let selected = rows.get(row).or_else(|| rows.last())?;
     let byte =
         byte_index_for_row_column_with_leading_columns(text, leading_columns, *selected, column);
-    Some(crate::tui::input::selection::TextPosition::new(
-        byte, row, column,
-    ))
+    Some(crate::tui::selection::TextPosition::new(byte, row, column))
 }
 
 fn visual_row_ranges(text: &str, wrap_width: u16) -> Vec<VisualRow> {
