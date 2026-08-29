@@ -1,8 +1,6 @@
-//! Supported public session API: `SessionManager`, `Session`, `SessionEvent`, the bounded read
-//! result types, session-ID validation, and append/title helpers. Storage, diagnostics, pruning,
-//! metadata, and repair helpers remain crate-private implementation details.
-
-pub(crate) mod titles;
+//! Supported public session API: `SessionManager`, `Session`, session-ID validation, and the
+//! latest-session title helper. Storage, events, diagnostics, pruning, metadata, and mutation
+//! helpers remain crate-private implementation details.
 
 mod event;
 mod manager;
@@ -13,15 +11,16 @@ mod scope;
 mod store;
 mod write;
 
-pub use event::SessionEvent;
+pub(crate) use event::SessionEvent;
 pub use manager::{Session, SessionManager};
-pub use metadata::{latest_session_title, session_user_input_count};
-pub(crate) use read::BoundedReadError;
-pub use read::{SessionReadDiagnostic, TolerantSessionEvents, validate_session_id};
+pub use metadata::latest_session_title;
+pub(crate) use metadata::session_user_input_count;
+pub use read::validate_session_id;
+pub(crate) use read::{BoundedReadError, SessionReadDiagnostic};
 pub(crate) use write::try_record_session_event_batch;
-pub use write::{
-    SESSION_TITLE_EVENT, SessionAppendError, SessionAppendOutcome, record_session_event,
-    record_session_title, sanitize_session_title, try_record_session_event,
+pub(crate) use write::{
+    SESSION_TITLE_MAX_CHARS, record_session_event, record_session_title, sanitize_session_title,
+    try_record_session_event,
 };
 
 pub(crate) use event::SessionEventKind;

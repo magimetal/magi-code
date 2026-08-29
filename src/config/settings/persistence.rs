@@ -33,6 +33,7 @@ fn ensure_settings_schema_files_and_load(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn load_config_with_settings(
     paths: McPaths,
     cli: CliConfigOverrides,

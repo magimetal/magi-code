@@ -3,10 +3,8 @@ use crate::{
     config::{EffectiveConfig, Settings},
     herdr::HerdrReporter,
     output::{OutputMode, output_mode},
-    sessions::{
-        Session,
-        titles::{SessionTitleNotifier, SessionTitleUpdate},
-    },
+    session_titles::{SessionTitleNotifier, SessionTitleUpdate},
+    sessions::Session,
 };
 
 use anyhow::Result;

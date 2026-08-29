@@ -20,9 +20,9 @@ use crate::{
     },
     config::{AuthState, EffectiveConfig},
     herdr::{HerdrReporter, HerdrSessionStartSource},
+    session_titles::{SessionTitleNotifier, SessionTitleUpdate},
     sessions::{
         Session, SessionEventKind, SessionManager, parse_prune_sessions_days, record_session_event,
-        titles::{SessionTitleNotifier, SessionTitleUpdate},
     },
 };
 
@@ -2322,12 +2322,12 @@ mod tests {
         .with_herdr_reporter(Some(owner.reporter()));
         let notifier = state.session_title_notifier().unwrap();
 
-        notifier(crate::sessions::titles::SessionTitleUpdate {
+        notifier(crate::session_titles::SessionTitleUpdate {
             session_id: old_session.id().to_string(),
             title: "old title".to_string(),
         });
         handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
-        notifier(crate::sessions::titles::SessionTitleUpdate {
+        notifier(crate::session_titles::SessionTitleUpdate {
             session_id: old_session.id().to_string(),
             title: "late old title".to_string(),
         });
@@ -2365,7 +2365,7 @@ mod tests {
         let notifier = state.session_title_notifier().unwrap();
 
         handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
-        notifier(crate::sessions::titles::SessionTitleUpdate {
+        notifier(crate::session_titles::SessionTitleUpdate {
             session_id: old_session.id().to_string(),
             title: "late old title".to_string(),
         });

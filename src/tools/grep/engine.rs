@@ -1,6 +1,6 @@
 use super::{matcher::build_matcher, push_grep_match, reader};
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     tools::workspace::{WorkspaceWalkOptions, WorkspaceWalker},
 };
 use crossbeam_channel as channel;

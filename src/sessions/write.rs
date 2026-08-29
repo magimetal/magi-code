@@ -10,14 +10,16 @@ use crate::{
     persistence::CrossProcessFileLock,
 };
 
+pub(crate) const SESSION_TITLE_MAX_CHARS: usize = 50;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionAppendOutcome {
+pub(crate) enum SessionAppendOutcome {
     Durable,
     DurableJsonlMetadataUpdateFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SessionAppendError {
+pub(crate) enum SessionAppendError {
     NotWritten(String),
     RolledBack(String),
     Uncertain(String),
@@ -106,13 +108,14 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-pub const SESSION_TITLE_EVENT: &str = SessionEventKind::SessionTitle.as_str();
+#[cfg(test)]
+pub(crate) const SESSION_TITLE_EVENT: &str = SessionEventKind::SessionTitle.as_str();
 
 /// Append a session event for paths where persistence is part of user-visible behavior.
 ///
 /// Use this for CLI-managed user input, diagnostics, explicit session creation/resume flows,
 /// and other user-visible append paths where failures should be returned to the caller.
-pub fn record_session_event(
+pub(crate) fn record_session_event(
     session: Option<&Session>,
     cwd: &Path,
     event_type: impl AsRef<str>,
@@ -130,7 +133,7 @@ pub fn record_session_event(
 }
 
 /// Best-effort session event recording for runtime telemetry.
-pub fn try_record_session_event(
+pub(crate) fn try_record_session_event(
     session: Option<&Session>,
     cwd: &Path,
     event_type: impl AsRef<str>,
@@ -139,7 +142,7 @@ pub fn try_record_session_event(
     record_session_event(session, cwd, event_type, payload)
 }
 
-pub fn sanitize_session_title(raw: &str) -> Option<String> {
+pub(crate) fn sanitize_session_title(raw: &str) -> Option<String> {
     let redacted = redact_sensitive_text(raw);
     let trimmed = redacted
         .trim()
@@ -165,15 +168,10 @@ pub fn sanitize_session_title(raw: &str) -> Option<String> {
     if title.is_empty() {
         return None;
     }
-    Some(
-        title
-            .chars()
-            .take(crate::sessions::titles::SESSION_TITLE_MAX_CHARS)
-            .collect(),
-    )
+    Some(title.chars().take(SESSION_TITLE_MAX_CHARS).collect())
 }
 
-pub fn record_session_title(
+pub(crate) fn record_session_title(
     session: &Session,
     cwd: &Path,
     title: &str,
@@ -755,11 +753,11 @@ fn normalize_session_append_lock_path(path: &Path) -> PathBuf {
 }
 
 impl Session {
-    pub fn append(&self, event: &SessionEvent) -> anyhow::Result<()> {
+    pub(crate) fn append(&self, event: &SessionEvent) -> anyhow::Result<()> {
         self.append_with_outcome(event).map(|_| ())
     }
 
-    pub fn append_with_outcome(
+    pub(crate) fn append_with_outcome(
         &self,
         event: &SessionEvent,
     ) -> anyhow::Result<SessionAppendOutcome> {

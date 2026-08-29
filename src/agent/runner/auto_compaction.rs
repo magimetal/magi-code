@@ -4,7 +4,8 @@ use super::{
 };
 use crate::{
     agent::steering::AgentSteering,
-    agent::{AgentRunOutput, AgentRunRequest, AgentSession, cancellation::is_run_canceled},
+    agent::{AgentRunOutput, AgentRunRequest, AgentSession},
+    cancellation::is_run_canceled,
     output::{OutputEvent, UserPromptOrigin},
 };
 use anyhow::Result;

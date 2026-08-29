@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::LspServerConfig,
     lsp::{
         DiagnosticsStore, DocumentUri, DocumentVersion, DocumentVersions, LspDiagnostic,

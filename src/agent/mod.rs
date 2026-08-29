@@ -1,4 +1,3 @@
-pub(crate) mod cancellation;
 mod prompt;
 pub(crate) mod prompt_injections;
 mod provider_stream;
@@ -44,7 +43,7 @@ use self::{
 #[cfg(test)]
 use crate::context::build_conversation_replay;
 use crate::{
-    agent::cancellation::{AgentCancellation, is_run_canceled},
+    cancellation::{AgentCancellation, is_run_canceled},
     config::TextVerbosity,
     context::{
         ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount, ConversationReplayCache,
@@ -185,7 +184,7 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) cwd: &'a Path,
     pub(crate) output_sink: Option<&'sink mut dyn AgentOutputSink>,
     pub(crate) cancellation: AgentCancellation,
-    pub(crate) session_title_job: Option<crate::sessions::titles::SessionTitleJob>,
+    pub(crate) session_title_job: Option<crate::session_titles::SessionTitleJob>,
     pub(crate) semantic_progress_timeout: Option<Duration>,
     pub(crate) invocation_mode: InvocationMode,
     pub(crate) agent_id: Option<String>,
@@ -1736,14 +1735,14 @@ impl AgentSession {
         let mut title_handle = None;
         if let (Some(session), Some(mut job)) = (run.session, run.session_title_job.take())
             && let Ok(metadata) =
-                crate::sessions::titles::should_start_title_generation_metadata(session)
+                crate::session_titles::should_start_title_generation_metadata(session)
             && metadata.latest_title.is_none()
             && metadata.user_input_count == 1
         {
             if let Some(first_prompt) = metadata.first_user_input_text {
                 job.first_prompt = first_prompt;
             }
-            title_handle = Some(crate::sessions::titles::spawn_background(job));
+            title_handle = Some(crate::session_titles::spawn_background(job));
         }
         TitleGenerationGuard::new(title_handle, run.invocation_mode, cancellation)
     }
@@ -1860,7 +1859,7 @@ impl AgentSession {
         request_sequence: u64,
         request_input_tokens: usize,
         ttsr: Option<&mut ttsr::TtsrRuleSet>,
-        ttsr_cancel_handle: &crate::agent::cancellation::AgentCancellationHandle,
+        ttsr_cancel_handle: &crate::cancellation::AgentCancellationHandle,
     ) -> Result<ProviderStreamResult, ProviderStreamFailure> {
         collect_provider_events(
             provider,

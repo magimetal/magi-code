@@ -70,4 +70,31 @@ mod tests {
         assert_eq!(error.to_string(), "prompt canceled");
         assert!(is_run_canceled(&error));
     }
+
+    #[test]
+    fn parent_cancellation_propagates_to_child() {
+        let parent_flag = Arc::new(AtomicBool::new(false));
+        let parent = AgentCancellation::new(Arc::clone(&parent_flag));
+        let (child, _child_handle) = parent.child_token();
+
+        parent_flag.store(true, Ordering::SeqCst);
+
+        assert!(parent.is_canceled());
+        assert!(child.is_canceled());
+        assert!(child.check().is_err());
+    }
+
+    #[test]
+    fn child_cancellation_does_not_cancel_parent() {
+        let parent_flag = Arc::new(AtomicBool::new(false));
+        let parent = AgentCancellation::new(parent_flag);
+        let (child, child_handle) = parent.child_token();
+
+        child_handle.cancel();
+
+        assert!(child.is_canceled());
+        assert!(child.check().is_err());
+        assert!(!parent.is_canceled());
+        assert!(parent.check().is_ok());
+    }
 }

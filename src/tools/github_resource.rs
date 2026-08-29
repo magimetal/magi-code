@@ -2,7 +2,7 @@ use super::{
     args::FILE_READ_MAX_BYTES,
     process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
-use crate::{agent::cancellation::AgentCancellation, output::redact_sensitive_text};
+use crate::{cancellation::AgentCancellation, output::redact_sensitive_text};
 use serde_json::Value;
 #[cfg(test)]
 use std::{path::PathBuf, sync::Mutex, sync::MutexGuard};

@@ -10,6 +10,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
 - Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
+- Narrowed the supported Rust library facade with an intentional breaking public API-surface change; version and release metadata remain unchanged until the actual release.
+- Moved cancellation and path utilities to neutral owners and separated session-title and provider-factory ownership into focused modules.
+- Split transcript projection, MCP OAuth, and tool-output measurement into focused modules, including scanner and codec components, while preserving behavior and security.
+
+### Documentation
+
+- Updated repository, MCP, provider, session, TUI, and transcript-projection agent guides and the feature index for the new module boundaries.
 - Added optional `SKILL.md` `argument-hint` helper text to Mission Control `$skill` autocomplete while keeping insertion and provider behavior unchanged.
 
 ### Fixed

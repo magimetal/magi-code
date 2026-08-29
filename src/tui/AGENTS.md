@@ -20,7 +20,7 @@ src/tui/
 ├── state/                    # display reducers and modal state
 ├── render/                   # Ratatui projection and modals
 ├── sessions/                 # picker/history display projection
-└── transcript_cards/         # card model, visual lines, and copy mapping
+└── transcript_cards/         # card model, projection, visual lines, and copy mapping
 ```
 
 ## Where to look
@@ -37,7 +37,7 @@ src/tui/
 
 - TUI owns focus, scroll, modal, cursor, selection, toast, cache, and layout state only. Runtime owns execution, auth, replay, and tool truth.
 - Workers remain blocking threads. The event channel is bounded at 1024; critical/final events report saturation and preview traffic may drop. Drain at most 128 events or 2ms per pass.
-- Input/controller use action and reducer boundaries. `transcript_projection.rs` coordinates selection-aware display; card modules provide card/line primitives.
+- Input/controller use action and reducer boundaries. `transcript_projection.rs` coordinates selection-aware display; card modules provide card/line primitives, while projection helpers stay private to card projection.
 - Render functions consume state without mutation or side effects. Sanitize and redact before display, copy, snapshots, or modal details.
 
 ## Boundaries

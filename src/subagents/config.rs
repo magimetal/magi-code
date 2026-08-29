@@ -1,7 +1,7 @@
 use super::profiles;
 use crate::{
     agent::AgentSession,
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::{EffectiveConfig, McPaths, Settings},
     context::ContextBudget,
     hooks::HookRuntime,

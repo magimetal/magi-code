@@ -5,7 +5,7 @@ use super::{
     process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     shell::runtime::{self, ShellEnvPolicy, ShellStdin},
 };
 use serde_json::json;
@@ -85,7 +85,7 @@ impl ToolRuntime {
 #[cfg(test)]
 mod tests {
     use crate::{
-        agent::cancellation::AgentCancellation,
+        cancellation::AgentCancellation,
         output::ToolDispatchContext,
         tools::{BashToolSettings, ToolRuntime, ToolSettings},
     };

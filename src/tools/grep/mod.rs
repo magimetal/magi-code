@@ -7,7 +7,7 @@ use super::{
     args::GrepArgs,
     contract::{metadata_key as meta, tool_name},
 };
-use crate::agent::cancellation::AgentCancellation;
+use crate::cancellation::AgentCancellation;
 use serde_json::json;
 use std::path::Path;
 
@@ -73,7 +73,7 @@ pub(super) fn push_grep_match(
 mod tests {
     use super::*;
     use crate::{
-        agent::cancellation::AgentCancellation,
+        cancellation::AgentCancellation,
         tools::{ToolRuntime, args::ListFilesArgs},
     };
     use std::fs;

@@ -1,5 +1,5 @@
 use super::contract::metadata_key as meta;
-use crate::{agent::cancellation::AgentCancellation, output::redact_sensitive_text};
+use crate::{cancellation::AgentCancellation, output::redact_sensitive_text};
 use dom_smoothie::{Config, Readability, TextMode};
 use encoding_rs::{Encoding, UTF_8};
 use reqwest::{StatusCode, Url, blocking::Client, redirect::Policy};
@@ -839,7 +839,7 @@ fn is_public_ip(ip: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::cancellation::AgentCancellationHandle;
+    use crate::cancellation::AgentCancellationHandle;
     use std::{
         io::{Read, Write},
         net::{Ipv4Addr, TcpListener},
