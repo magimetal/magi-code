@@ -70,7 +70,11 @@ Skills are discovered from these roots and layouts:
 
 Skill name is always the directory immediately containing `SKILL.md`; the optional grouping folder is only organizational. Discovery does not recurse beyond one grouping folder.
 
+The canonical skill identity—and the `$skill-name` autocomplete tag—comes from that directory name. A frontmatter `name` value does not override it. Frontmatter `description` remains provider-list metadata used for `{{SKILLS_LIST}}`; it does not affect autocomplete insertion.
+
 Active-working-directory skills override configured additional paths, `~/.magi-code` skills, and legacy `~/.agents` skills with the same name. Configured additional paths override `~/.magi-code` and legacy roots; later configured paths override earlier configured paths. Relative `skills.additional_paths` entries are skipped with diagnostics. Discovery retains only each selected path and parsed frontmatter; it does not retain skill bodies. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. `$skill-name` is prompt guidance, not a separate loader. Detailed content is read from the current file on demand through `read` targets `skill://<name>` and `skill://<name>/<relative-reference>`. Primary skill reads use one bounded, no-follow file handle, while reference reads keep their existing containment, traversal, file-type, symlink, UTF-8, and size checks.
+
+For Mission Control skill autocomplete, a top-level `argument-hint` is a display-only helper beside `$skill-name`. Under the current flat frontmatter parser it must be a single-line scalar; matching single- or double-quote wrappers are supported. Multiline or block YAML values are unsupported and are not interpreted as argument hints. The value is sanitized, collapsed to one line, and width-bounded to 160 display columns before display. Missing or blank values keep the `skill` helper. The provider prompt, accepted insertion (`$skill-name`, with its existing trailing-space behavior), and skill loading semantics are unchanged.
 
 ---
 
