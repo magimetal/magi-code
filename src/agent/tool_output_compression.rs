@@ -736,7 +736,7 @@ mod tests {
         ToolCall {
             id: "call_1".to_string(),
             name: name.to_string(),
-            arguments: json!({"pattern": pattern, "path": "."}),
+            arguments: json!({"patterns": [pattern], "path": "."}),
         }
     }
 

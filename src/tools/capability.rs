@@ -8,16 +8,20 @@ use super::{
         BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS, CODE_SEARCH_MAX_MAX_TOKENS,
         CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
         FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, REPO_MAP_DEFAULT_MAX_TOKENS, REPO_MAP_MAX_FILE_BYTES,
-        REPO_MAP_MAX_FILES, REPO_MAP_MAX_MAX_TOKENS, REPO_MAP_MAX_REFS_PER_FILE,
-        REPO_MAP_MAX_SYMBOLS_PER_FILE, REPO_MAP_MIN_MAX_TOKENS, VIEW_IMAGE_RESPONSE_MAX_BYTES,
-        WEB_EXTRACT_MAX_ATTRIBUTE_CHARS, WEB_EXTRACT_MAX_FIELD_NAME_CHARS, WEB_EXTRACT_MAX_FIELDS,
-        WEB_EXTRACT_MAX_INPUT_BYTES, WEB_EXTRACT_MAX_LIMIT, WEB_EXTRACT_MAX_OFFSET,
-        WEB_EXTRACT_MAX_QUERY_CHARS, WEB_EXTRACT_MAX_SELECTOR_CHARS, WEB_EXTRACT_MAX_URL_CHARS,
-        WEB_EXTRACT_STDERR_MAX_BYTES, WEB_EXTRACT_STDOUT_MAX_BYTES, WEB_EXTRACT_TIMEOUT_SECS,
-        WEB_SEARCH_DEFAULT_INCLUDE_CONTENT, WEB_SEARCH_DEFAULT_RESULTS,
-        WEB_SEARCH_MAX_DOMAIN_CHARS, WEB_SEARCH_MAX_DOMAIN_FILTER_ITEM_CHARS,
-        WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
+        FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT,
+        GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET,
+        GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS, GREP_MAX_PATTERN_TOTAL_BYTES,
+        GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES, GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE,
+        REPO_MAP_DEFAULT_MAX_TOKENS, REPO_MAP_MAX_FILE_BYTES, REPO_MAP_MAX_FILES,
+        REPO_MAP_MAX_MAX_TOKENS, REPO_MAP_MAX_REFS_PER_FILE, REPO_MAP_MAX_SYMBOLS_PER_FILE,
+        REPO_MAP_MIN_MAX_TOKENS, VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_EXTRACT_MAX_ATTRIBUTE_CHARS,
+        WEB_EXTRACT_MAX_FIELD_NAME_CHARS, WEB_EXTRACT_MAX_FIELDS, WEB_EXTRACT_MAX_INPUT_BYTES,
+        WEB_EXTRACT_MAX_LIMIT, WEB_EXTRACT_MAX_OFFSET, WEB_EXTRACT_MAX_QUERY_CHARS,
+        WEB_EXTRACT_MAX_SELECTOR_CHARS, WEB_EXTRACT_MAX_URL_CHARS, WEB_EXTRACT_STDERR_MAX_BYTES,
+        WEB_EXTRACT_STDOUT_MAX_BYTES, WEB_EXTRACT_TIMEOUT_SECS, WEB_SEARCH_DEFAULT_INCLUDE_CONTENT,
+        WEB_SEARCH_DEFAULT_RESULTS, WEB_SEARCH_MAX_DOMAIN_CHARS,
+        WEB_SEARCH_MAX_DOMAIN_FILTER_ITEM_CHARS, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
+        WEB_SEARCH_MAX_RESULTS,
     },
     contract::{
         BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
@@ -243,15 +247,32 @@ impl ToolCapability {
             Self::Grep => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::PATTERN): {"type": "string", "description": "Case-sensitive Rust regex; escape metacharacters for exact literals."},
-                    (arg_key::PATH): {"type": "string", "description": "File or directory to search; directories are recursive and default to cwd. Relative paths resolve from cwd; outside-cwd absolute paths follow tools.grep.absolute_paths. Directory searches skip hidden and ignored files; binary files are skipped."},
-                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "description": "Maximum output lines, including context; defaults to 100."},
-                    (arg_key::CONTEXT): {"type": "integer", "minimum": 0, "description": "Lines before and after each match; defaults to 0."}
+                    (arg_key::PATTERNS): {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": GREP_MAX_PATTERNS,
+                        "items": {"type": "string", "minLength": 1, "maxLength": GREP_MAX_PATTERN_CHARS},
+                        "description": format!("OR semantics; each pattern is an independent case-sensitive regex with literal fallback. Each pattern is limited to {GREP_MAX_PATTERN_CHARS} characters and {GREP_MAX_PATTERN_BYTES} UTF-8 bytes; all patterns together are limited to {GREP_MAX_PATTERN_TOTAL_BYTES} UTF-8 bytes.")
+                    },
+                    (arg_key::PATH): {"type": "string", "description": "Optional recursive search path; defaults to cwd. Relative paths resolve from cwd; outside-cwd absolute paths follow tools.grep.absolute_paths. Hidden and ignored files, .git, target, binary and special files are skipped."},
+                    (arg_key::MODE): {"type": "string", "enum": ["ranked", "raw"], "description": format!("Optional output mode; defaults to ranked. Ranked results are grouped by file, heuristically ordered, and limited to {GREP_RANKED_PER_FILE} primary matches per file. Raw results are deterministic path/line records and exhaustive only within read, traversal, scan-time, and output budgets; raw pagination uses one extra match as lookahead.")},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": GREP_MAX_LIMIT, "description": format!("primary matching lines per page; defaults to {GREP_DEFAULT_LIMIT}. Context rows do not consume this limit.")},
+                    (arg_key::OFFSET): {"type": "integer", "minimum": 0, "maximum": GREP_MAX_OFFSET, "description": format!("Number of primary matching lines to skip for pagination; defaults to 0 and is capped at {GREP_MAX_OFFSET}. has_more and next_offset count primary rows only.")},
+                    (arg_key::CONTEXT): {"type": "integer", "minimum": 0, "maximum": GREP_MAX_CONTEXT, "description": format!("Optional context lines before and after each primary match; defaults to 0 and is capped at {GREP_MAX_CONTEXT} per side. Context does not consume the primary limit and may be omitted at the output cap.")}
                 },
-                "required": [arg_key::PATTERN],
+                "required": [arg_key::PATTERNS],
                 "additionalProperties": false,
-                "x-defaultLimit": 100,
-                "x-defaultContext": 0
+                "x-defaultLimit": GREP_DEFAULT_LIMIT,
+                "x-defaultOffset": 0,
+                "x-defaultContext": 0,
+                "x-maxPatternBytes": GREP_MAX_PATTERN_BYTES,
+                "x-maxPatternTotalBytes": GREP_MAX_PATTERN_TOTAL_BYTES,
+                "x-maxFileBytes": GREP_MAX_FILE_BYTES,
+                "x-maxScanBytes": GREP_MAX_SCAN_BYTES,
+                "x-maxFiles": GREP_MAX_FILES,
+                "x-deadlineSeconds": GREP_DEADLINE_SECS,
+                "x-rankedPerFile": GREP_RANKED_PER_FILE,
+                "x-outputMaxBytes": GREP_OUTPUT_MAX_BYTES
             }),
             Self::Find => json!({
                 "type": "object",
@@ -1319,35 +1340,56 @@ mod tests {
     }
     #[test]
     fn grep_schema_describes_search_contract_and_defaults() {
-        let definition = ToolCapability::Grep.provider_definition_json();
-        let parameters = &definition["parameters"];
-        assert_eq!(parameters["required"], json!(["pattern"]));
-        assert_eq!(parameters["additionalProperties"], false);
-        assert_eq!(parameters["x-defaultLimit"], json!(100));
-        assert_eq!(parameters["x-defaultContext"], json!(0));
+        let parameters = &ToolCapability::Grep.provider_definition_json()["parameters"];
         let properties = &parameters["properties"];
-        assert_eq!(properties["pattern"]["type"], "string");
+        assert_eq!(parameters["required"], json!(["patterns"]));
+        assert_eq!(parameters["additionalProperties"], false);
+        assert!(properties.get("pattern").is_none());
+        assert_eq!(properties["patterns"]["type"], "array");
+        assert_eq!(properties["patterns"]["maxItems"], json!(GREP_MAX_PATTERNS));
         assert_eq!(
-            properties["pattern"]["description"],
-            "Case-sensitive Rust regex; escape metacharacters for exact literals."
+            properties["patterns"]["items"]["maxLength"],
+            json!(GREP_MAX_PATTERN_CHARS)
         );
-        assert_eq!(properties["path"]["type"], "string");
+        let patterns_description = properties["patterns"]["description"].as_str().unwrap();
+        assert!(patterns_description.contains("1024 UTF-8 bytes"));
+        assert!(patterns_description.contains("4096 UTF-8 bytes"));
+        assert!(
+            properties["mode"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("one extra match as lookahead")
+        );
+        assert!(
+            properties["limit"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("primary matching lines per page")
+        );
+        assert_eq!(properties["offset"]["maximum"], json!(GREP_MAX_OFFSET));
+        assert!(
+            properties["context"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("capped at 20")
+        );
+        assert_eq!(parameters["x-defaultLimit"], json!(GREP_DEFAULT_LIMIT));
+        assert_eq!(parameters["x-defaultOffset"], json!(0));
+        assert_eq!(parameters["x-defaultContext"], json!(0));
         assert_eq!(
-            properties["path"]["description"],
-            "File or directory to search; directories are recursive and default to cwd. Relative paths resolve from cwd; outside-cwd absolute paths follow tools.grep.absolute_paths. Directory searches skip hidden and ignored files; binary files are skipped."
+            parameters["x-maxPatternBytes"],
+            json!(GREP_MAX_PATTERN_BYTES)
         );
-        assert_eq!(properties["limit"]["type"], "integer");
-        assert_eq!(properties["limit"]["minimum"], json!(1));
         assert_eq!(
-            properties["limit"]["description"],
-            "Maximum output lines, including context; defaults to 100."
+            parameters["x-maxPatternTotalBytes"],
+            json!(GREP_MAX_PATTERN_TOTAL_BYTES)
         );
-        assert_eq!(properties["context"]["type"], "integer");
-        assert_eq!(properties["context"]["minimum"], json!(0));
-        assert_eq!(
-            properties["context"]["description"],
-            "Lines before and after each match; defaults to 0."
-        );
+        assert_eq!(parameters["x-maxFileBytes"], json!(GREP_MAX_FILE_BYTES));
+        assert_eq!(parameters["x-maxScanBytes"], json!(GREP_MAX_SCAN_BYTES));
+        assert_eq!(parameters["x-maxFiles"], json!(GREP_MAX_FILES));
+        assert_eq!(parameters["x-deadlineSeconds"], json!(GREP_DEADLINE_SECS));
+        assert_eq!(parameters["x-rankedPerFile"], json!(GREP_RANKED_PER_FILE));
+        assert_eq!(parameters["x-outputMaxBytes"], json!(GREP_OUTPUT_MAX_BYTES));
     }
 
     #[test]

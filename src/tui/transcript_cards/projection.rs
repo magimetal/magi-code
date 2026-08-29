@@ -1902,8 +1902,8 @@ fn grep_card(
         _ => "Grep".to_string(),
     };
     let mut lines = Vec::new();
-    if let Some(pattern) = grep_param(detail, "pattern") {
-        lines.push(grep_quoted_pattern(pattern));
+    if let Some(patterns) = grep_patterns(detail) {
+        lines.push(grep_quoted_patterns(&patterns));
     }
     let scope = grep_param(detail, "path").unwrap_or(".");
     lines.push(format!("in {}", sanitized_single_line(scope)));
@@ -1942,6 +1942,29 @@ fn grep_card(
     }
 }
 
+fn grep_patterns(detail: Option<&crate::output::ToolActivityDetail>) -> Option<Vec<&str>> {
+    let detail = detail?;
+    if let Some(patterns) = detail
+        .params
+        .get(crate::tools::contract::arg_key::PATTERNS)
+        .and_then(serde_json::Value::as_array)
+    {
+        let patterns = patterns
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|pattern| !pattern.is_empty())
+            .collect::<Vec<_>>();
+        if !patterns.is_empty() {
+            return Some(patterns);
+        }
+    }
+    detail
+        .params
+        .get(crate::tools::contract::arg_key::PATTERN)
+        .and_then(serde_json::Value::as_str)
+        .filter(|pattern| !pattern.is_empty())
+        .map(|pattern| vec![pattern])
+}
 fn grep_param<'a>(
     detail: Option<&'a crate::output::ToolActivityDetail>,
     key: &str,
@@ -1980,6 +2003,17 @@ fn grep_quoted_pattern(text: &str) -> String {
         .unwrap_or_else(|_| "\"grep pattern\"".to_string())
 }
 
+fn grep_quoted_patterns(patterns: &[&str]) -> String {
+    if patterns.len() == 1 {
+        return grep_quoted_pattern(patterns[0]);
+    }
+    let quoted = patterns
+        .iter()
+        .map(|pattern| grep_quoted_pattern(pattern))
+        .collect::<Vec<_>>();
+    format!("[{}]", quoted.join(", "))
+}
+
 fn sanitized_single_line(text: &str) -> String {
     transcript::sanitize_preview(text)
         .chars()
@@ -2006,25 +2040,80 @@ fn grep_preview(output: &str) -> String {
 }
 
 fn grep_truncation_messages(detail: Option<&crate::output::ToolActivityDetail>) -> Vec<String> {
-    let match_limit = grep_bool(detail, "match_limit_reached");
-    let byte_limit = grep_bool(detail, "byte_limit_reached");
     let mut messages = Vec::new();
-    if match_limit {
-        messages.push("… more matches may exist".to_string());
-    }
-    if byte_limit {
-        messages.push("… search incomplete: file size limit".to_string());
+    if let Some(reasons) = detail
+        .and_then(|detail| detail.metadata.get("truncation_reasons"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for reason in reasons.iter().filter_map(serde_json::Value::as_str) {
+            let message = match reason {
+                "matches" => "… more matches may exist",
+                "file_bytes" => "… search incomplete: file size limit",
+                "scan_bytes" => "… search incomplete: scan byte limit",
+                "file_limit" => "… search incomplete: file limit",
+                "read_errors" => "… search incomplete: unreadable files skipped",
+                "walk_errors" => "… search incomplete: workspace walk errors or omissions",
+                "per_file" => "… search limited to 5 matches per file",
+                "deadline" => "… search timed out",
+                "output_bytes" => "… output limited to 65,536 bytes",
+                _ => continue,
+            };
+            if !messages.iter().any(|existing| existing == message) {
+                messages.push(message.to_string());
+            }
+        }
     }
     if !messages.is_empty() {
         return messages;
     }
+
+    if grep_bool(detail, "match_limit_reached") {
+        messages.push("… more matches may exist".to_string());
+    }
+    if grep_bool(detail, "byte_limit_reached") {
+        messages.push("… search incomplete: file size limit".to_string());
+    }
+    if grep_bool(detail, "scan_byte_limit_reached") {
+        messages.push("… search incomplete: scan byte limit".to_string());
+    }
+    if grep_bool(detail, "file_limit_reached") {
+        messages.push("… search incomplete: file limit".to_string());
+    }
+    if grep_usize(detail, "read_errors_skipped").is_some_and(|count| count > 0) {
+        messages.push("… search incomplete: unreadable files skipped".to_string());
+    }
+    if grep_usize(detail, "walk_errors").is_some_and(|count| count > 0)
+        || grep_usize(detail, "walk_entries_omitted").is_some_and(|count| count > 0)
+    {
+        messages.push("… search incomplete: workspace walk errors or omissions".to_string());
+    }
+    if grep_bool(detail, "per_file_limit_reached") {
+        messages.push("… search limited to 5 matches per file".to_string());
+    }
+    if grep_bool(detail, "output_byte_limit_reached")
+        || grep_usize(detail, "context_lines_omitted").is_some_and(|count| count > 0)
+    {
+        messages.push("… output limited to 65,536 bytes".to_string());
+    }
+    if !messages.is_empty() {
+        return messages;
+    }
+
     vec![match detail
         .and_then(|detail| detail.metadata.get("limit_reason"))
         .and_then(serde_json::Value::as_str)
     {
         Some("matches") => "… more matches may exist".to_string(),
-        Some("bytes") => "… search incomplete: file size limit".to_string(),
-        Some("multiple") => "… search incomplete: multiple limits".to_string(),
+        Some("file_bytes") => "… search incomplete: file size limit".to_string(),
+        Some("scan_bytes") => "… search incomplete: scan byte limit".to_string(),
+        Some("file_limit") => "… search incomplete: file limit".to_string(),
+        Some("read_errors") => "… search incomplete: unreadable files skipped".to_string(),
+        Some("walk_errors") => {
+            "… search incomplete: workspace walk errors or omissions".to_string()
+        }
+        Some("per_file") => "… search limited to 5 matches per file".to_string(),
+        Some("deadline") => "… search timed out".to_string(),
+        Some("output_bytes") => "… output limited to 65,536 bytes".to_string(),
         _ => "… search incomplete".to_string(),
     }]
 }

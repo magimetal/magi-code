@@ -34,7 +34,7 @@ fn run_benchmark_case(
     let mut stats = RepoMapStats::default();
     let walk_started = Instant::now();
     let files = collect_files(
-        &super::super::workspace::WorkspaceWalker,
+        &super::super::workspace::WorkspaceWalker::default(),
         root,
         root,
         &cancellation,

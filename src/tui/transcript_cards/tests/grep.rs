@@ -6,7 +6,7 @@ fn grep_card_projects_running_success_zero_and_alias() {
         "grep-running",
         "ffgrep",
         ActivityStatus::Running,
-        serde_json::json!({"pattern":"ToolActivityDetail","path":"src/"}),
+        serde_json::json!({"patterns":["ToolActivityDetail"],"path":"src/"}),
         serde_json::json!({}),
         "",
     );
@@ -19,7 +19,7 @@ fn grep_card_projects_running_success_zero_and_alias() {
         "grep-success",
         "grep",
         ActivityStatus::Success,
-        serde_json::json!({"pattern":"ToolActivityDetail","path":"src/"}),
+        serde_json::json!({"patterns":["ToolActivityDetail"],"path":"src/"}),
         serde_json::json!({"matches_returned":2,"truncated":false}),
         "src/a.rs:1:ToolActivityDetail\nsrc/b.rs:2:ToolActivityDetail",
     );
@@ -39,7 +39,7 @@ fn grep_card_projects_running_success_zero_and_alias() {
         "grep-zero",
         "grep",
         ActivityStatus::Success,
-        serde_json::json!({"pattern":"missing"}),
+        serde_json::json!({"patterns":["missing"]}),
         serde_json::json!({"matches_returned":0,"truncated":false}),
         "",
     );
@@ -49,12 +49,26 @@ fn grep_card_projects_running_success_zero_and_alias() {
 }
 
 #[test]
+fn grep_card_displays_multiple_canonical_patterns() {
+    let state = grep_card_state(
+        "grep-patterns",
+        "grep",
+        ActivityStatus::Running,
+        serde_json::json!({"patterns":["alpha", "beta"],"path":"src"}),
+        serde_json::json!({}),
+        "",
+    );
+    let card = &project_cards(&state)[0];
+    assert_eq!(card.body, "[\"alpha\", \"beta\"]\nin src");
+}
+
+#[test]
 fn grep_card_projects_failures_timeout_and_truncation_precisely() {
     let failed = grep_card_state(
         "grep-failed",
         "grep",
         ActivityStatus::Failed,
-        serde_json::json!({"pattern":"[","path":"src"}),
+        serde_json::json!({"patterns":["["],"path":"src"}),
         serde_json::json!({}),
         "regex parse error: unclosed character class\nbacktrace omitted",
     );
@@ -69,7 +83,7 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
         "grep-timeout",
         "grep",
         ActivityStatus::Failed,
-        serde_json::json!({"pattern":"needle","path":"."}),
+        serde_json::json!({"patterns":["needle"],"path":"."}),
         serde_json::json!({"timed_out":true}),
         "partial output",
     );
@@ -81,7 +95,7 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
         "grep-canceled",
         "grep",
         ActivityStatus::Canceled,
-        serde_json::json!({"pattern":"needle","path":"src"}),
+        serde_json::json!({"patterns":["needle"],"path":"src"}),
         serde_json::json!({}),
         "partial output",
     );
@@ -91,13 +105,21 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
 
     for (reason, message) in [
         ("matches", "… more matches may exist"),
-        ("bytes", "… search incomplete: file size limit"),
+        ("file_bytes", "… search incomplete: file size limit"),
+        (
+            "read_errors",
+            "… search incomplete: unreadable files skipped",
+        ),
+        (
+            "walk_errors",
+            "… search incomplete: workspace walk errors or omissions",
+        ),
     ] {
         let truncated = grep_card_state(
             "grep-truncated",
             "grep",
             ActivityStatus::Success,
-            serde_json::json!({"pattern":"needle","path":"src"}),
+            serde_json::json!({"patterns":["needle"],"path":"src"}),
             serde_json::json!({"matches_returned":4,"truncated":true,"limit_reason":reason}),
             "a:1:needle\nb:1:needle\nc:1:needle\nd:1:needle\ne:1:needle",
         );
@@ -119,7 +141,7 @@ fn grep_card_quotes_pattern_and_reports_independent_truncation_limits() {
         "grep-quoted",
         "grep",
         ActivityStatus::Running,
-        serde_json::json!({"pattern":"quote\" and slash\\","path":"."}),
+        serde_json::json!({"patterns":["quote\" and slash\\"],"path":"."}),
         serde_json::json!({}),
         "",
     );
@@ -130,21 +152,21 @@ fn grep_card_quotes_pattern_and_reports_independent_truncation_limits() {
         "grep-multiple-limits",
         "grep",
         ActivityStatus::Success,
-        serde_json::json!({"pattern":"needle","path":"src"}),
+        serde_json::json!({"patterns":["needle"],"path":"src"}),
         serde_json::json!({
             "matches_returned":4,
             "truncated":true,
-            "match_limit_reached":true,
-            "byte_limit_reached":true,
-            "limit_reason":"multiple"
+            "truncation_reasons":["matches", "file_bytes", "read_errors", "walk_errors"],
+            "limit_reason":"matches"
         }),
         "a:1:needle",
     );
     let card = &project_cards(&truncated)[0];
     assert_eq!(card.title, "Grep • 4 matches returned");
     assert!(
-        card.body
-            .ends_with("… more matches may exist\n… search incomplete: file size limit")
+        card.body.ends_with(
+            "… more matches may exist\n… search incomplete: file size limit\n… search incomplete: unreadable files skipped\n… search incomplete: workspace walk errors or omissions"
+        )
     );
 }
 
@@ -159,7 +181,7 @@ fn grep_card_sanitizes_pattern_scope_preview_and_handles_tiny_widths() {
         "grep",
         ActivityStatus::Success,
         serde_json::json!({
-            "pattern":pattern,
+            "patterns":[pattern],
             "path":"src\tsecret\u{1b}]0;hidden\u{7}"
         }),
         serde_json::json!({"matches_returned":1,"truncated":false}),
