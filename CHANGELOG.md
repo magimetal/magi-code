@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reorganized settings into grouped schema v2, updating active documentation, examples, and schema references; global and exact-cwd project settings now migrate automatically while preserving existing project override semantics and unknown fields.
+
+### Fixed
+
+- Preserved exact setting-file bytes in adjacent `.pre-v2.bak` backups during migration and avoided clobbering existing backup files.
+
 ## [0.71.0] - 2026-08-28
 
 ### Changed

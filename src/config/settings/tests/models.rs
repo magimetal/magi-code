@@ -22,11 +22,11 @@ fn tui_subagent_card_rows_defaults_parses_and_validates_bounds() {
 
     let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
     assert_eq!(
-        schema.pointer("/$defs/TuiSettings/properties/subagent_card_rows/minimum"),
+        schema.pointer("/$defs/InterfaceTuiSettingsSchema/properties/subagent_card_rows/minimum"),
         Some(&serde_json::json!(1))
     );
     assert_eq!(
-        schema.pointer("/$defs/TuiSettings/properties/subagent_card_rows/maximum"),
+        schema.pointer("/$defs/InterfaceTuiSettingsSchema/properties/subagent_card_rows/maximum"),
         Some(&serde_json::json!(50))
     );
 }
@@ -52,10 +52,10 @@ fn session_retention_settings_default_thirty_zero_disables_and_custom_values() {
     let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
     assert_eq!(
         schema.pointer("/properties/sessions/$ref"),
-        Some(&serde_json::json!("#/$defs/SessionSettings"))
+        Some(&serde_json::json!("#/$defs/SessionsSettingsSchema"))
     );
     assert_eq!(
-        schema.pointer("/$defs/SessionSettings/properties/retention_days/default"),
+        schema.pointer("/$defs/SessionsSettingsSchema/properties/retention_days/default"),
         Some(&serde_json::json!(DEFAULT_SESSION_RETENTION_DAYS))
     );
 }
@@ -78,11 +78,15 @@ fn subagents_schema_retry_settings_default_bounds_and_update_preservation() {
         "selected_primary_agent": "old"
     });
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+    let before = settings.clone();
     settings.selected_primary_agent = Some("new".to_string());
 
-    update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+    update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
 
-    assert_eq!(raw["subagents"]["schema_validation_max_retries"], 5);
+    assert_eq!(
+        raw["agent"]["subagents"]["schema_validation_max_retries"],
+        5
+    );
     assert!(KNOWN_SUBAGENTS_KEYS.contains(&"schema_validation_max_retries"));
 }
 
@@ -117,12 +121,13 @@ fn ttsr_settings_survive_update_raw_from_settings() {
         "selected_primary_agent": "old"
     });
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+    let before = settings.clone();
     settings.selected_primary_agent = Some("new".to_string());
 
-    update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+    update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
 
-    assert_eq!(raw["ttsr"]["rules"][0]["pattern"], "danger");
-    assert_eq!(raw["selected_primary_agent"], "new");
+    assert_eq!(raw["agent"]["reminders"]["rules"][0]["pattern"], "danger");
+    assert_eq!(raw["agent"]["primary_agent"], "new");
 }
 
 #[test]
@@ -211,11 +216,11 @@ fn fast_settings_parse_default_invalid_and_schema() {
     assert!(enabled.fast.enabled);
     assert_eq!(enabled.openai_codex.text_verbosity, TextVerbosity::Medium);
     assert_eq!(
-        serde_json::to_value(&enabled).unwrap()["fast"]["enabled"],
+        serde_json::to_value(&enabled).unwrap()["agent"]["fast"]["enabled"],
         true
     );
     assert_eq!(
-        serde_json::to_value(&enabled).unwrap()["openai_codex"]["text_verbosity"],
+        serde_json::to_value(&enabled).unwrap()["providers"]["openai_codex"]["text_verbosity"],
         "medium"
     );
 
@@ -225,7 +230,7 @@ fn fast_settings_parse_default_invalid_and_schema() {
     assert!(error.contains("boolean"), "{error}");
 
     let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
-    assert!(schema.pointer("/properties/fast").is_some());
+    assert!(schema.pointer("/properties/agent").is_some());
     let enabled_schema = schema
         .pointer("/$defs/FastSettings/properties/enabled")
         .expect("schema missing fast.enabled");
@@ -381,7 +386,7 @@ fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
         serde_json::from_str(r#"{"openai_codex":{"text_verbosity":"medium"}}"#).unwrap();
     assert_eq!(medium.openai_codex.text_verbosity, TextVerbosity::Medium);
     assert_eq!(
-        serde_json::to_value(&medium).unwrap()["openai_codex"]["text_verbosity"],
+        serde_json::to_value(&medium).unwrap()["providers"]["openai_codex"]["text_verbosity"],
         "medium"
     );
 
@@ -463,7 +468,7 @@ fn anthropic_cache_ttl_settings_parse_serialize_and_validate_schema() {
         Some(AnthropicCacheTtl::OneHour)
     );
     assert_eq!(
-        serde_json::to_value(&settings).unwrap()["anthropic_cache_ttl"],
+        serde_json::to_value(&settings).unwrap()["providers"]["anthropic"]["cache_ttl"],
         "1h"
     );
 
@@ -474,7 +479,7 @@ fn anthropic_cache_ttl_settings_parse_serialize_and_validate_schema() {
         Some(AnthropicCacheTtl::FiveMinutes)
     );
     assert_eq!(
-        serde_json::to_value(&five_minute_settings).unwrap()["anthropic_cache_ttl"],
+        serde_json::to_value(&five_minute_settings).unwrap()["providers"]["anthropic"]["cache_ttl"],
         "5m"
     );
 
@@ -487,7 +492,7 @@ fn anthropic_cache_ttl_settings_parse_serialize_and_validate_schema() {
             .is_none()
     );
     let schema = serde_json::to_string(&schemars::schema_for!(Settings)).unwrap();
-    assert!(schema.contains("anthropic_cache_ttl"), "{schema}");
+    assert!(schema.contains("cache_ttl"), "{schema}");
 }
 
 #[test]
@@ -511,7 +516,7 @@ fn context_model_overrides_parse_serialize_and_validate_keys() {
     );
     let serialized = serde_json::to_value(&settings).unwrap();
     assert_eq!(
-        serialized["context"]["model_overrides"]["openai-codex/gpt-5.5"]["max_tokens"],
+        serialized["agent"]["context"]["model_overrides"]["openai-codex/gpt-5.5"]["max_tokens"],
         400000
     );
 
@@ -552,7 +557,10 @@ fn instructions_settings_deserialize_subdir_discovery() {
         serde_json::from_str(r#"{"instructions":{"subdir_discovery":true}}"#).unwrap();
     assert!(enabled.instructions.subdir_discovery);
     let serialized = serde_json::to_value(&enabled).unwrap();
-    assert_eq!(serialized["instructions"]["subdir_discovery"], true);
+    assert_eq!(
+        serialized["knowledge"]["instructions"]["subdir_discovery"],
+        true
+    );
 
     let schema = serde_json::to_string(&schemars::schema_for!(Settings)).unwrap();
     assert!(schema.contains("subdir_discovery"), "{schema}");

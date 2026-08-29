@@ -12,8 +12,10 @@ Disabled by default. Opt in through `~/.magi-code/settings.json`:
 
 ```json
 {
-  "tools": {
-    "output_compression": { "enabled": true }
+  "capabilities": {
+    "tools": {
+      "output_compression": { "enabled": true }
+    }
   }
 }
 ```

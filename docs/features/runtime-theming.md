@@ -6,18 +6,20 @@ Magi-code uses one Opaline semantic theme for rich terminal output and Mission C
 
 `matrix-green` is the embedded Matrix theme. Opaline built-ins use their registered IDs. Custom files are loaded from `$MC_HOME/themes/*.toml`; their ID is the exact, case-sensitive filename including extension (for example `Solarized.toml` has ID `custom:Solarized.toml`).
 
-Resolution order is: explicit temporary `--theme ID`, saved `appearance.theme`, then Matrix fallback. An invalid explicit theme is a launch error with exit code 2. An invalid saved theme emits a bounded warning and is not rewritten; runtime falls back to Matrix. A successful `/theme` save clears a temporary CLI override; cancel and save failure do not.
+Resolution order is: explicit temporary `--theme ID`, saved `interface.appearance.theme`, then Matrix fallback. An invalid explicit theme is a launch error with exit code 2. An invalid saved theme emits a bounded warning and is not rewritten; runtime falls back to Matrix. A successful `/theme` save clears a temporary CLI override; cancel and save failure do not.
 
 ## Settings
 
 ```json
 {
-  "appearance": { "theme": "matrix-green", "reduced_motion": false },
-  "no_color": false
+  "interface": {
+    "appearance": { "theme": "matrix-green", "reduced_motion": false },
+    "no_color": false
+  }
 }
 ```
 
-The `--color auto|always|never` flag and `NO_COLOR` control terminal color. CLI choice wins over saved settings, then `NO_COLOR`, then terminal detection. Exact detection is truecolor when `COLORTERM` is `truecolor` or `24bit`, ANSI-256 when `TERM` contains `256color`, ANSI-16 for a color terminal, and None when color is disabled. Saved `no_color` forces None only when no CLI `--color` override is supplied; `--color` always can override saved `no_color` but does not force truecolor. Unicode and animation are separate from color.
+The `--color auto|always|never` flag and `NO_COLOR` control terminal color. CLI choice wins over saved `interface.no_color`, then `NO_COLOR`, then terminal detection. Exact detection is truecolor when `COLORTERM` is `truecolor` or `24bit`, ANSI-256 when `TERM` contains `256color`, ANSI-16 for a color terminal, and None when color is disabled. Saved `interface.no_color` forces None only when no CLI `--color` override is supplied; `--color` always can override it but does not force truecolor. Unicode and animation are separate from color.
 
 ## Complete custom theme example
 
@@ -180,7 +182,7 @@ In Mission Control, `/theme` opens the picker. Type to search, use the arrows to
 
 ## Motion and output
 
-`no_color` disables color codes and color values. In human rich output, Opaline modifier-only SGR (such as bold) may remain where a style modifier applies. Plain and machine formats remain unstyled and ANSI-free.
+`interface.no_color` disables color codes and color values. In human rich output, Opaline modifier-only SGR (such as bold) may remain where a style modifier applies. Plain and machine formats remain unstyled and ANSI-free.
 
 Rich output applies semantic roles to headers, assistant and thinking bodies, tool bodies, metadata, diagnostic levels, Markdown, syntax, and diffs. ANSI is lowered to truecolor, 256-color, or 16-color according to the detected depth. Plain and machine formats are unstyled and ANSI-free. Theme data is display-only and never enters sessions, provider requests, tool arguments/results, or protocol output.
 

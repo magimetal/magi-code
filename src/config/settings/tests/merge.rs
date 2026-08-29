@@ -45,7 +45,11 @@ fn appearance_settings_are_a_document_sidecar_and_remain_in_schema() {
     );
 
     let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
-    assert!(schema.pointer("/properties/appearance").is_some());
+    assert!(
+        schema
+            .pointer("/$defs/InterfaceSettingsSchema/properties/appearance")
+            .is_some()
+    );
 }
 
 #[test]
@@ -84,11 +88,11 @@ fn unrelated_settings_writes_preserve_appearance_and_unknown_fields() {
     set_selected_model(&paths, "provider", "model").unwrap();
 
     let value = read_settings_value(&paths);
-    assert_eq!(value["appearance"]["theme"], "dark");
-    assert_eq!(value["appearance"]["reduced_motion"], true);
-    assert_eq!(value["appearance"]["future"], 7);
+    assert_eq!(value["interface"]["appearance"]["theme"], "dark");
+    assert_eq!(value["interface"]["appearance"]["reduced_motion"], true);
+    assert_eq!(value["interface"]["appearance"]["future"], 7);
     assert_eq!(value["future_global"], true);
-    assert_eq!(value["selected_model"]["provider"], "provider");
+    assert_eq!(value["agent"]["model"]["provider"], "provider");
 }
 
 #[test]
@@ -105,10 +109,33 @@ fn set_appearance_theme_updates_only_the_raw_theme_field() {
     set_appearance_theme(&paths, "new").unwrap();
 
     let value = read_settings_value(&paths);
-    assert_eq!(value["appearance"]["theme"], "new");
-    assert_eq!(value["appearance"]["reduced_motion"], true);
-    assert_eq!(value["appearance"]["future"], 7);
+    assert_eq!(value["interface"]["appearance"]["theme"], "new");
+    assert_eq!(value["interface"]["appearance"]["reduced_motion"], true);
+    assert_eq!(value["interface"]["appearance"]["future"], 7);
     assert_eq!(value["future_global"], true);
+}
+
+#[test]
+fn set_appearance_theme_rejects_invalid_legacy_appearance_without_repair() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    fs::create_dir_all(&paths.root).unwrap();
+    let original = br#"{"appearance":{"theme":123}}"#;
+    fs::write(&paths.settings_file, original).unwrap();
+
+    let error = set_appearance_theme(&paths, "new").unwrap_err().to_string();
+
+    assert!(
+        error.contains("invalid settings interface.appearance"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&paths.settings_file).unwrap(), original);
+    assert!(
+        !paths
+            .settings_file
+            .with_file_name("settings.json.pre-v2.bak")
+            .exists()
+    );
 }
 
 #[test]
@@ -233,10 +260,10 @@ fn scoped_project_update_creates_exact_cwd_settings_and_preserves_unknowns() {
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap()).unwrap();
     assert_eq!(value["future"], true);
-    assert_eq!(value["tools"]["future_tool"], true);
-    assert_eq!(value["tools"]["disabled"], json!(["bash"]));
-    assert_eq!(value["subagents"]["future_subagent"], true);
-    assert_eq!(value["subagents"]["disabled"], json!(["reviewer"]));
+    assert_eq!(value["capabilities"]["tools"]["future_tool"], true);
+    assert_eq!(value["capabilities"]["tools"]["disabled"], json!(["bash"]));
+    assert_eq!(value["agent"]["subagents"]["future_subagent"], true);
+    assert_eq!(value["agent"]["subagents"]["disabled"], json!(["reviewer"]));
     assert!(value.get("$schema").is_none());
 }
 
@@ -253,7 +280,7 @@ fn project_disabled_empty_list_overrides_global_disabled() {
 
     let local: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap()).unwrap();
-    assert_eq!(local["tools"]["disabled"], json!([]));
+    assert_eq!(local["capabilities"]["tools"]["disabled"], json!([]));
     assert!(disabled_tool_names_from_settings(&read_settings(&paths).unwrap()).is_empty());
 }
 
@@ -305,9 +332,138 @@ fn project_update_does_not_serialize_full_default_tools_block() {
 
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap()).unwrap();
-    assert_eq!(value["tools"]["disabled"], json!(["bash"]));
-    assert!(value["tools"].get("read").is_none());
-    assert!(value["tools"].get("subagents").is_none());
+    assert_eq!(value["capabilities"]["tools"]["disabled"], json!(["bash"]));
+    assert!(value["capabilities"]["tools"].get("read").is_none());
+    assert!(value["capabilities"]["tools"].get("subagents").is_none());
+}
+
+#[test]
+fn project_update_does_not_emit_default_execution_or_override_global_execution() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let mut paths = McPaths::from_root(temp.path().join("mc"));
+    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+    fs::create_dir_all(&paths.root).unwrap();
+    fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+    fs::write(
+        &paths.settings_file,
+        r#"{"agent":{"subagents":{"execution":{"absolute_paths":false,"max_depth":4}}}}"#,
+    )
+    .unwrap();
+
+    set_tool_disabled(&paths, SettingsScope::Project, "bash", true).unwrap();
+
+    let local: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap()).unwrap();
+    assert!(local.pointer("/agent/subagents/execution").is_none());
+    assert_eq!(local["capabilities"]["tools"]["disabled"], json!(["bash"]));
+
+    let effective = read_settings(&paths).unwrap();
+    assert!(!effective.tools.subagents.absolute_paths);
+    assert_eq!(effective.tools.subagents.max_depth, 4);
+}
+
+#[test]
+fn project_mutation_preserves_partial_custom_provider_override() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (paths, local_settings) = paths_with_local_settings(&temp);
+    fs::write(
+        &paths.settings_file,
+        r#"{
+            "providers": {
+                "custom": {
+                    "shared": {
+                        "label": "Shared",
+                        "base_url": "https://provider.example.test/v1",
+                        "future": {"global": true}
+                    }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        &local_settings,
+        r#"{
+            "providers": {
+                "custom": {
+                    "shared": {
+                        "use_responses_endpoint": true,
+                        "future": {"local": true}
+                    }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+
+    set_tool_disabled(&paths, SettingsScope::Project, "bash", true).unwrap();
+
+    let local: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&local_settings).unwrap()).unwrap();
+    let provider = &local["providers"]["custom"]["shared"];
+    assert!(provider.get("label").is_none());
+    assert!(provider.get("base_url").is_none());
+    assert_eq!(provider["use_responses_endpoint"], true);
+    assert_eq!(provider["future"]["local"], true);
+    assert_eq!(local["capabilities"]["tools"]["disabled"], json!(["bash"]));
+
+    let effective = read_settings(&paths).unwrap();
+    let provider = effective.custom_providers.get("shared").unwrap();
+    assert_eq!(provider.label, "Shared");
+    assert!(provider.use_responses_endpoint);
+}
+
+#[test]
+fn project_mutation_preserves_partial_mcp_server_override() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (paths, local_settings) = paths_with_local_settings(&temp);
+    fs::write(
+        &paths.settings_file,
+        r#"{
+            "capabilities": {
+                "mcp": {
+                    "shared": {
+                        "type": "stdio",
+                        "command": "global-mcp",
+                        "future": {"global": true}
+                    }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        &local_settings,
+        r#"{
+            "capabilities": {
+                "mcp": {
+                    "shared": {
+                        "enabled": false,
+                        "future": {"local": true}
+                    }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+
+    set_tool_disabled(&paths, SettingsScope::Project, "grep", true).unwrap();
+
+    let local: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&local_settings).unwrap()).unwrap();
+    let server = &local["capabilities"]["mcp"]["shared"];
+    assert!(server.get("type").is_none());
+    assert!(server.get("command").is_none());
+    assert_eq!(server["enabled"], false);
+    assert_eq!(server["future"]["local"], true);
+    assert_eq!(local["capabilities"]["tools"]["disabled"], json!(["grep"]));
+
+    let effective = read_settings(&paths).unwrap();
+    let McpServerConfig::Stdio(server) = effective.mcp_servers.get("shared").unwrap() else {
+        panic!("expected stdio MCP server");
+    };
+    assert_eq!(server.command, "global-mcp");
+    assert!(!server.enabled);
 }
 
 #[test]

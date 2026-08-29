@@ -13,13 +13,13 @@ Supported transports:
 
 ## Settings
 
-MCP servers live in non-secret `~/.magi-code/settings.json` under `mcp_servers`.
+MCP servers live in non-secret `~/.magi-code/settings.json` under `capabilities.mcp`.
 
 Stdio server:
 
 ```json
 {
-  "mcp_servers": {
+  "capabilities": { "mcp": {
     "filesystem": {
       "type": "stdio",
       "command": "node",
@@ -29,14 +29,14 @@ Stdio server:
       "timeout": 30
     }
   }
-}
+  } }
 ```
 
 HTTP server with static headers:
 
 ```json
 {
-  "mcp_servers": {
+  "capabilities": { "mcp": {
     "remote_search": {
       "type": "http",
       "url": "https://mcp.example.com/mcp",
@@ -54,15 +54,15 @@ HTTP server with static headers:
       "enabled": true,
       "timeout": 15
     }
-  }
-}
+  } } }
+
 ```
 
 HTTP server with OAuth:
 
 ```json
 {
-  "mcp_servers": {
+  "capabilities": { "mcp": {
     "my_oauth_server": {
       "type": "http",
       "url": "https://mcp.example.com/mcp",
@@ -75,7 +75,7 @@ HTTP server with OAuth:
       "timeout": 30
     }
   }
-}
+} }
 ```
 
 Fields:

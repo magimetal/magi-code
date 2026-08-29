@@ -11,8 +11,14 @@ fn herdr_settings_default_enabled_and_unknown_fields() {
             .unwrap();
     assert!(enabled.integrations.herdr.enabled);
     let value = serde_json::to_value(&enabled).unwrap();
-    assert_eq!(value["integrations"]["herdr"]["enabled"], true);
-    assert_eq!(value["integrations"]["herdr"]["future"], "kept");
+    assert_eq!(
+        value["automation"]["integrations"]["herdr"]["enabled"],
+        true
+    );
+    assert_eq!(
+        value["automation"]["integrations"]["herdr"]["future"],
+        "kept"
+    );
 
     let default_value = serde_json::to_value(Settings::default()).unwrap();
     assert!(default_value.get("integrations").is_none());
@@ -32,8 +38,8 @@ fn auto_compaction_defaults_and_round_trips_json_shape() {
         Some("50% or 10 tokens")
     );
     let json = serde_json::to_value(&settings).unwrap();
-    assert_eq!(json["compaction"]["auto"]["threshold_percent"], 50);
-    assert_eq!(json["compaction"]["auto"]["threshold_tokens"], 10);
+    assert_eq!(json["agent"]["compaction"]["auto"]["threshold_percent"], 50);
+    assert_eq!(json["agent"]["compaction"]["auto"]["threshold_tokens"], 10);
     let round_trip: Settings = serde_json::from_value(json).unwrap();
     validate_settings(&round_trip).unwrap();
     assert_eq!(round_trip, settings);

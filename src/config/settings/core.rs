@@ -8,7 +8,7 @@ use super::{
         CompactionSettings, InstructionsSettings, IntegrationsSettings, ModelsSettings,
         SessionTitleSettings, SkillsSettings, SubagentsSettings, TuiSettings,
     },
-    helpers::{is_false, is_true},
+    helpers::is_false,
     providers::{ProviderStreamSettings, SelectedModelSettings, TtsrSettings},
     services::{LspSettings, McpServersSettings},
     tools::ToolSettings,
@@ -155,12 +155,6 @@ impl Default for AppearanceSettings {
     }
 }
 
-impl AppearanceSettings {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-}
-
 fn default_appearance_theme() -> String {
     crate::appearance::DEFAULT_THEME_ID.to_string()
 }
@@ -169,56 +163,31 @@ fn is_default_appearance_theme(theme: &String) -> bool {
     theme == crate::appearance::DEFAULT_THEME_ID
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
-    #[serde(default, skip_serializing_if = "FastSettings::is_default")]
     pub fast: FastSettings,
-    #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
     pub openai_codex: OpenAiCodexSettings,
-    #[serde(default, skip_serializing_if = "OpenAiResponsesSettings::is_default")]
     pub openai_responses: OpenAiResponsesSettings,
     pub no_color: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anthropic_cache_ttl: Option<AnthropicCacheTtl>,
-    #[serde(
-        default = "super::helpers::default_file_autocomplete_respects_gitignore",
-        skip_serializing_if = "is_true"
-    )]
     pub file_autocomplete_respects_gitignore: bool,
     pub context: Option<crate::context::ContextBudget>,
-    #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
     pub session_titles: SessionTitleSettings,
-    #[serde(default, skip_serializing_if = "CompactionSettings::is_default")]
     pub compaction: CompactionSettings,
-    #[serde(default, skip_serializing_if = "ToolSettings::is_default")]
     pub tools: ToolSettings,
-    #[serde(default, skip_serializing_if = "SubagentsSettings::is_default")]
     pub subagents: SubagentsSettings,
-    #[serde(default, skip_serializing_if = "ModelsSettings::is_default")]
     pub models: ModelsSettings,
-    #[serde(default, skip_serializing_if = "HookSettings::is_default")]
     pub hooks: HookSettings,
-    #[serde(default, skip_serializing_if = "InstructionsSettings::is_default")]
     pub instructions: InstructionsSettings,
-    #[serde(default, skip_serializing_if = "SkillsSettings::is_default")]
     pub skills: SkillsSettings,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: McpServersSettings,
-    #[serde(default, skip_serializing_if = "LspSettings::is_default")]
     pub lsp: LspSettings,
-    #[serde(default, skip_serializing_if = "IntegrationsSettings::is_default")]
     pub integrations: IntegrationsSettings,
-    #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
     pub tui: TuiSettings,
-    #[serde(default, skip_serializing_if = "ProviderStreamSettings::is_default")]
     pub provider_stream: ProviderStreamSettings,
-    #[serde(default, skip_serializing_if = "TtsrSettings::is_default")]
     pub ttsr: TtsrSettings,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_primary_agent: Option<String>,
 }
 

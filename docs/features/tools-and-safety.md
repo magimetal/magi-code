@@ -17,13 +17,13 @@ Built-in tool contracts:
 | `browser` | Control a browser through external `dev-browser` CLI with strict commands, serialized session state, and bounded stdout/stderr. Supports headless/headed managed Chromium and connect mode. |
 | `web_extract` | Conditional static-HTML extraction through a separately installed compatible external `ax`. Accepts typed `url` + `operation` input for outline/locate/CSS text/attribute/count/rows/table operations; the provider schema and prompt mention it only when compatibility probes accept `ax` for the current provider-run invocation and the tool is enabled. |
 | `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Use for anchored changes to existing files. |
-| `write` | Create or fully replace a file; both `path` and `content` are required. Empty content is allowed, replacement is atomic, parent directories are created recursively, UTF-8 content is capped at 1 MiB, and final symlink targets are rejected. Relative paths resolve from cwd; absolute behavior follows `tools.write.absolute_paths`. Use for new files or complete replacements. |
+| `write` | Create or fully replace a file; both `path` and `content` are required. Empty content is allowed, replacement is atomic, parent directories are created recursively, UTF-8 content is capped at 1 MiB, and final symlink targets are rejected. Relative paths resolve from cwd; absolute behavior follows `capabilities.tools.write.absolute_paths`. Use for new files or complete replacements. |
 | `grep` | Search file contents with fully in-process Rust engine using `grep-regex`, `grep-searcher`, and `ignore`; no external `rg` process. Chooses bounded search strategy, rejects special files, sanitizes regex mistakes, falls back to literal matching, and shares workspace traversal with Perforce ignore support. |
 | `find` | Search cwd-relative file and directory paths through shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. Walker also honors Perforce ignore files: default `.p4ignore`/`p4ignore.txt`, semicolon-separated `P4IGNORE`, nested files, and values from `P4CONFIG`/`P4ENVIRO`. |
 | `list_files` | Return raw shallow direct child files/directories; does not read or honor ignore files. `find`, `grep`, and `repo_map` use shared git/P4-aware traversal where applicable. |
 | `ast_grep` | Run external ast-grep. Explicit single-file paths pass through directly. Directory paths are expanded to visible regular files by shared git/P4-aware workspace walking, then passed explicitly after `--`; ignored files, including P4IGNORE files, are never scanned or rewritten. Empty visible worksets return successful no-match. |
 | `repo_map` | Return a compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. `path` is optional (defaults to cwd); `query` is optional and provides a case-insensitive substring ranking boost for symbol names and relative paths, not a filter; `maxTokens` is optional, 512–20,000 (default 4,096), approximate, and may truncate at roughly four UTF-8 bytes per token. Schema `maxLength` is 512 characters; runtime also rejects values exceeding 512 UTF-8 bytes. Uses Git/P4-aware traversal, explicitly skips `.git`, `target`, `node_modules`, `.venv`, `dist`, and `build`, caps 1,000 files at 512 KiB each, 200 symbols per file, and 2,000 references per file, and mutates nothing. |
-| `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
+| `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `capabilities.tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
 | `subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 | `web_search` | Search current public web information through EXA REST `/search`. Requires `queries` with 1–5 trimmed, nonblank strings; each query item is at most 512 characters. Use one item for a single search or multiple items to batch, processed sequentially in input order. Also accepts `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare ASCII domains (domain.com includes; -domain.com excludes). A domain portion is at most 253 characters; an optional leading `-` makes an exclusion item up to 254 characters. Inline source content is capped at 2,000 UTF-8 bytes/source and 8,000 UTF-8 bytes/query; output is capped at 48 KiB. Requires `EXA_API_KEY`. |
 | `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and approximate `maxTokens` 1,000–10,000 (default 5,000); each unit is roughly 4 UTF-8 bytes and output may truncate. Query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
@@ -44,7 +44,7 @@ Choose the narrowest URL-capable tool:
 
 ## `web_extract` contract
 
-`web_extract` is conditional. If `tools.web_extract.ax_path` is set, that configured path is authoritative and magi-code does not fall back to `PATH`; if unset, it searches `PATH`. Blank or whitespace-only values are invalid. Absolute paths are recommended; relative configured paths are accepted and resolved/canonicalized during provider-run setup. Compatibility is probed with `ax --version` and `ax --help`; accepted output must report a version in the supported range `>=0.1.25,<0.2.0`, identify `ax`, support source/stdin input, and advertise the required extraction capabilities. Detection runs once per provider-run invocation, caching the resolved path and version for that invocation and inherited subagents; it does not copy, hash, or cryptographically pin the binary. If no compatible `ax` is available or `web_extract` is in `tools.disabled`, the runtime tool and every provider-visible routing mention are omitted.
+`web_extract` is conditional. If `capabilities.tools.web_extract.ax_path` is set, that configured path is authoritative and magi-code does not fall back to `PATH`; if unset, it searches `PATH`. Blank or whitespace-only values are invalid. Absolute paths are recommended; relative configured paths are accepted and resolved/canonicalized during provider-run setup. Compatibility is probed with `ax --version` and `ax --help`; accepted output must report a version in the supported range `>=0.1.25,<0.2.0`, identify `ax`, support source/stdin input, and advertise the required extraction capabilities. Detection runs once per provider-run invocation, caching the resolved path and version for that invocation and inherited subagents; it does not copy, hash, or cryptographically pin the binary. If no compatible `ax` is available or `web_extract` is in `capabilities.tools.disabled`, the runtime tool and every provider-visible routing mention are omitted.
 
 The provider-facing input is strict: `url`, `operation`, `query`, `selector`, `attribute`, `fields`, `limit`, and `offset` are all required schema properties. Arguments unused by the selected operation must be `null`, allowing strict provider tool schemas without sending values that runtime validation rejects. Each `fields` item requires `name`, `selector`, and nullable `attribute`. Runtime validation rejects unknown fields and invalid operation combinations. Examples:
 
@@ -237,14 +237,16 @@ Rules:
 
 ```json
 {
-  "tools": {
-    "view_image": {
-      "vision_model": {
-        "provider": "local-vision",
-        "model": "vision-model-id"
-      },
-      "absolute_paths": true,
-      "max_image_bytes": 5242880
+  "capabilities": {
+    "tools": {
+      "view_image": {
+        "vision_model": {
+          "provider": "local-vision",
+          "model": "vision-model-id"
+        },
+        "absolute_paths": true,
+        "max_image_bytes": 5242880
+      }
     }
   }
 }
@@ -252,10 +254,10 @@ Rules:
 
 Rules:
 
-- `path` must be an absolute path to one existing regular local image. The path is canonicalized; supported formats are PNG, JPEG, GIF, and WebP, with case-insensitive extensions that must match the file signature. Outside-cwd access follows `tools.view_image.absolute_paths`.
+- `path` must be an absolute path to one existing regular local image. The path is canonicalized; supported formats are PNG, JPEG, GIF, and WebP, with case-insensitive extensions that must match the file signature. Outside-cwd access follows `capabilities.tools.view_image.absolute_paths`.
 - `prompt` is required and should name the exact visual details to inspect.
 - Image bytes go only to the explicitly configured vision model; there is no active-chat-model fallback.
-- `tools.view_image.max_image_bytes` defaults to 5 MiB and is configurable from 1 byte through 20 MiB. Returned text is capped at 64 KiB.
+- `capabilities.tools.view_image.max_image_bytes` defaults to 5 MiB and is configurable from 1 byte through 20 MiB. Returned text is capped at 64 KiB.
 
 
 LSP edit diagnostics are opt-in and workspace-bound. Missing, slow, crashed, stale, or indexing servers skip injection without changing `write` or `hash_edit` success. They complement project checks and do not replace `cargo check`, tests, linters, or repository-specific verification.
@@ -264,7 +266,7 @@ Safety boundaries:
 
 - Tool calls and effects are represented in the session transcript.
 - Relative paths resolve from active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior. LSP edit-diagnostic injection remains workspace-bound because it has no caller path argument.
-- `bash` / `shell` allows shell expansion by default. Set `tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
+- `bash` / `shell` allows shell expansion by default. Set `capabilities.tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
 - `read`, `grep`, and `find` are read-only; legacy `ffgrep` and `fffind` aliases remain accepted.
 - `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
@@ -279,13 +281,13 @@ Safety boundaries:
 
 ## Token-triggered streaming reminders
 
-TTSR is disabled by default. When `ttsr.enabled` is `true`, rules inspect assistant streaming deltas and completed tool-call arguments mid-turn. Regex rules stay dormant until a match; on match, magi-code aborts the current stream, records hidden local `ttsr_injection` JSONL event, injects the configured system reminder, and retries the turn.
+TTSR is disabled by default. When `agent.reminders.enabled` is `true`, rules inspect assistant streaming deltas and completed tool-call arguments mid-turn. Regex rules stay dormant until a match; on match, magi-code aborts the current stream, records hidden local `ttsr_injection` JSONL event, injects the configured system reminder, and retries the turn.
 
-Built-in rules cover destructive commands, secret exfiltration, credential routing, cwd widening, and force push patterns when TTSR is enabled. User rules live in `ttsr.rules` settings as `{ "pattern": "...", "reminder": "..." }` objects. TTSR is separate from hooks: hooks run at phase boundaries around tool/assistant events, while TTSR can interrupt provider streaming before a tool executes or assistant text completes.
+Built-in rules cover destructive commands, secret exfiltration, credential routing, cwd widening, and force push patterns when TTSR is enabled. User rules live in `agent.reminders.rules` settings as `{ "pattern": "...", "reminder": "..." }` objects. TTSR is separate from hooks: hooks run at phase boundaries around tool/assistant events, while TTSR can interrupt provider streaming before a tool executes or assistant text completes.
 
 ## Provider-visible tool output compression
 
-`tools.output_compression.enabled` defaults to `false`. When enabled, recognized `bash` and `shell` dispatch calls send deterministic curated summaries to the provider for short/porcelain `git status`, supported patch-shaped `git diff` including only the strict `git -C <path> diff`, `git -C <path> --no-pager diff`, and `git --no-pager -C <path> diff` prefixes with one unquoted ASCII path token using only letters, digits, `/`, `.`, `_`, or `-` and not starting with `-`, plain `git log --oneline`, and human-readable `cargo check` / `cargo test` with optional strict `cargo +<toolchain> check/test` qualification. Qualified Git status/log and Cargo clippy/build forms are not recognized. Bare or long-form status, incompatible Git output forms (including diff output indicators), Git log patch/stat/format/decorate/parent/child forms, Cargo machine-readable formats, Cargo `-h`/`--help`, `--timings` and equal forms, `--future-incompat-report`, `--color=always` or split `--color always`, Cargo test `--list`, all libtest `--format` forms (split/equal, including after `--`), literal pipelines, and Cargo test `--nocapture` / `--show-output` / `--no-capture` (including after `--`) pass through unchanged. Exact fd redirects remain supported. Commands containing quotes, backslash escapes, parameter/command/brace/tilde expansion, glob syntax, or other uncertain shell syntax pass through unchanged. Git diff validation stops at the first exact `--`, so later option-looking tokens are pathspecs. Local display and JSONL session tool results stay raw. A separate failed empty `grep`/`ffgrep` diagnostic normalization path is not compression. See [Tool output compression](tool-output-compression.md) for rule format, examples, and extension guidance.
+`capabilities.tools.output_compression.enabled` defaults to `false`. When enabled, recognized `bash` and `shell` dispatch calls send deterministic curated summaries to the provider for short/porcelain `git status`, supported patch-shaped `git diff` including only the strict `git -C <path> diff`, `git -C <path> --no-pager diff`, and `git --no-pager -C <path> diff` prefixes with one unquoted ASCII path token using only letters, digits, `/`, `.`, `_`, or `-` and not starting with `-`, plain `git log --oneline`, and human-readable `cargo check` / `cargo test` with optional strict `cargo +<toolchain> check/test` qualification. Qualified Git status/log and Cargo clippy/build forms are not recognized. Bare or long-form status, incompatible Git output forms (including diff output indicators), Git log patch/stat/format/decorate/parent/child forms, Cargo machine-readable formats, Cargo `-h`/`--help`, `--timings` and equal forms, `--future-incompat-report`, `--color=always` or split `--color always`, Cargo test `--list`, all libtest `--format` forms (split/equal, including after `--`), literal pipelines, and Cargo test `--nocapture` / `--show-output` / `--no-capture` (including after `--`) pass through unchanged. Exact fd redirects remain supported. Commands containing quotes, backslash escapes, parameter/command/brace/tilde expansion, glob syntax, or other uncertain shell syntax pass through unchanged. Git diff validation stops at the first exact `--`, so later option-looking tokens are pathspecs. Local display and JSONL session tool results stay raw. A separate failed empty `grep`/`ffgrep` diagnostic normalization path is not compression. See [Tool output compression](tool-output-compression.md) for rule format, examples, and extension guidance.
 
 ## Related docs
 

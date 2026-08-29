@@ -14,15 +14,31 @@ use crate::{
 };
 
 use super::{
-    core::{Settings, SettingsListKind, SettingsScope},
-    helpers::has_path,
+    core::{AppearanceSettings, Settings, SettingsListKind, SettingsScope},
+    json::{has_path, set_path},
     persistence::{
         preserve_explicit_empty_disabled_list, read_settings, read_settings_for_scope,
         update_settings_for_scope_preserving_unknown_top_level_fields,
         update_settings_preserving_unknown_top_level_fields,
     },
-    validation::validate_mcp_server_name,
+    validation::{validate_mcp_server_name, validate_settings},
+    wire::migrate_settings_value,
 };
+
+fn validate_global_appearance(raw: &serde_json::Value) -> anyhow::Result<()> {
+    let Some(interface) = raw.get("interface") else {
+        return Ok(());
+    };
+    let interface = interface
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("settings interface must be a JSON object"))?;
+    let Some(appearance) = interface.get("appearance") else {
+        return Ok(());
+    };
+    serde_json::from_value::<AppearanceSettings>(appearance.clone())
+        .map(|_| ())
+        .map_err(|error| anyhow::anyhow!("invalid settings interface.appearance: {error}"))
+}
 
 pub(crate) fn upsert_custom_provider(
     paths: &McPaths,
@@ -207,9 +223,9 @@ fn update_disabled_name_for_scope(
     if name.is_empty() {
         anyhow::bail!("setting name must be non-empty");
     }
-    let seed_from_effective =
-        scope == SettingsScope::Project && !scope_has_disabled_list(paths, scope, kind)?;
-    let mut effective = if seed_from_effective {
+    let mut effective = if scope == SettingsScope::Project {
+        // A project file can be a partial override, so derive the list from
+        // the validated effective settings even when the local list exists.
         disabled_names_from_settings(&read_settings(paths)?, kind)
     } else {
         disabled_names_from_settings(&read_settings_for_scope(paths, scope)?, kind)
@@ -242,10 +258,14 @@ pub(crate) fn disabled_names_for_modal_scope(
     if scope == SettingsScope::Project && !scope_has_disabled_list(paths, scope, kind)? {
         return Ok(disabled_names_from_settings(&read_settings(paths)?, kind));
     }
-    Ok(disabled_names_from_settings(
-        &read_settings_for_scope(paths, scope)?,
-        kind,
-    ))
+    let settings = if scope == SettingsScope::Project {
+        // Read the effective project settings so a partial local override is
+        // not required to be valid without its global base.
+        read_settings(paths)?
+    } else {
+        read_settings_for_scope(paths, scope)?
+    };
+    Ok(disabled_names_from_settings(&settings, kind))
 }
 
 pub(crate) fn scope_has_disabled_list(
@@ -253,12 +273,20 @@ pub(crate) fn scope_has_disabled_list(
     scope: SettingsScope,
     kind: SettingsListKind,
 ) -> anyhow::Result<bool> {
-    let raw = read_settings_json_or_empty(&settings_path_for_scope(paths, scope))?;
+    let raw = migrate_settings_value(read_settings_json_or_empty(&settings_path_for_scope(
+        paths, scope,
+    ))?)?;
     Ok(match kind {
-        SettingsListKind::Skills => has_path(raw.as_object(), &["skills", "disabled"]),
-        SettingsListKind::Tools => has_path(raw.as_object(), &["tools", "disabled"]),
-        SettingsListKind::Subagents => has_path(raw.as_object(), &["subagents", "disabled"]),
-        SettingsListKind::Models => has_path(raw.as_object(), &["models", "disabled"]),
+        SettingsListKind::Skills => has_path(raw.as_object(), &["knowledge", "skills", "disabled"]),
+        SettingsListKind::Tools => {
+            has_path(raw.as_object(), &["capabilities", "tools", "disabled"])
+        }
+        SettingsListKind::Subagents => {
+            has_path(raw.as_object(), &["agent", "subagents", "disabled"])
+        }
+        SettingsListKind::Models => {
+            has_path(raw.as_object(), &["providers", "catalog", "disabled"])
+        }
     })
 }
 
@@ -298,21 +326,17 @@ pub(crate) fn set_appearance_theme(paths: &McPaths, theme_id: &str) -> anyhow::R
         anyhow::bail!("theme ID must not be empty");
     }
     update_settings_json(paths, SettingsScope::Global, |raw| {
-        let object = raw.as_object_mut().expect("settings raw object");
-        let appearance = object
-            .entry("appearance".to_string())
-            .or_insert_with(|| serde_json::json!({}));
-        if !appearance.is_object() {
-            *appearance = serde_json::json!({});
-        }
-        appearance
-            .as_object_mut()
-            .expect("appearance raw object")
-            .insert(
-                "theme".to_string(),
-                serde_json::Value::String(theme_id.to_string()),
-            );
+        validate_global_appearance(raw)?;
+        set_path(
+            raw,
+            &["interface", "appearance", "theme"],
+            serde_json::Value::String(theme_id.to_string()),
+        )?;
+        validate_global_appearance(raw)?;
         insert_default_schema_ref_if_absent(raw);
+        let settings: Settings = serde_json::from_value(raw.clone())?;
+        validate_settings(&settings)?;
         Ok(())
-    })
+    })?;
+    Ok(())
 }

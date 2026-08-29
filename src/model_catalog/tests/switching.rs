@@ -178,10 +178,10 @@ fn model_catalog_switch_preserves_unknown_top_level_settings_fields() {
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
     assert_eq!(
-        value["selected_model"]["provider"],
+        value["agent"]["model"]["provider"],
         providers::OPENAI_CODEX_PROVIDER
     );
-    assert_eq!(value["selected_model"]["model"], "gpt-next");
+    assert_eq!(value["agent"]["model"]["model"], "gpt-next");
     assert_eq!(value["future_setting"]["keep"], true);
 }
 

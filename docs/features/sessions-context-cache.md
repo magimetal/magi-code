@@ -16,10 +16,10 @@ Default context budget:
 
 | Setting | Default |
 | --- | ---: |
-| `context.enabled` | `true` |
-| `context.max_tokens` | `128000` |
-| `context.reserve_tokens` | `16384` |
-| `context.keep_recent_tokens` | `20000` (legacy; not used for active provider replay) |
+| `agent.context.enabled` | `true` |
+| `agent.context.max_tokens` | `128000` |
+| `agent.context.reserve_tokens` | `16384` |
+| `agent.context.keep_recent_tokens` | `20000` (legacy; not used for active provider replay) |
 
 Active session continuity replays full provider-visible JSONL history as ordered structured conversation records before the current user prompt until a valid `/compact` checkpoint exists. Prior user turns, assistant text, provider response items, tool calls, and tool results remain distinct; local telemetry such as hook diagnostics, hook lifecycle records, session titles, and context-cache events is excluded.
 
@@ -35,23 +35,23 @@ Background retention cleanup is scheduled before TUI entry on an unjoined backgr
 
 Session storage trust boundary: configured session root must be a non-symlink, owner-private directory on Unix (`0700` or stricter). Top-level primary JSONL and metadata sidecar files must be owner-private regular files (`0600` or stricter), use names derived from validated session IDs, and reject symlinks, directories, replacements, unsafe owners, or unsafe permissions. Opens use no-follow protection on Unix and bind opened objects to expected paths. Windows reports permission repair as unsupported. Existing unsafe objects are rejected rather than followed. For recognized broad legacy layouts, run `magi-code sessions repair-permissions`; it resolves `MC_HOME`, prompts by default, supports `--yes` and `--dry-run`, never recurses or follows links, and fails closed on unknown or unsafe entries. Unsafe layouts require manual inspection.
 
-Compaction uses the active provider/model by default. To override, set both non-blank `compaction.provider` and `compaction.model` in `settings.json`; partial or blank override fails without writing a checkpoint. Use `/new` when you want a clean session instead of a summarized continuation boundary.
+Compaction uses the active provider/model by default. To override, set both non-blank `agent.compaction.provider` and `agent.compaction.model` in `settings.json`; partial or blank override fails without writing a checkpoint. Use `/new` when you want a clean session instead of a summarized continuation boundary.
 
-Automatic compaction is disabled when `compaction.auto` is missing or `compaction.auto.enabled` is false. Enable it with one or both triggers:
+Automatic compaction is disabled when `agent.compaction.auto` is missing or `agent.compaction.auto.enabled` is false. Enable it with one or both triggers:
 
 ```json
 {
-  "compaction": {
+  "agent": { "compaction": {
     "auto": {
       "enabled": true,
       "threshold_percent": 80,
       "threshold_tokens": 100000
     }
   }
-}
+  } }
 ```
 
-`threshold_percent` accepts `1` through `100`; `threshold_tokens` accepts any value greater than `0`. Enabling without either trigger is invalid, while both triggers are valid. With both set, the first reached condition triggers compaction; the effective continuation cutoff is the lower of the percentage-derived ceiling (`ceil(max_tokens * percent / 100)`) and fixed token value. Percentage mode compares projected next-request tokens with active model maximum, and token mode compares projection with fixed count. This trigger is independent of `context.max_tokens - context.reserve_tokens`, though automatic scheduling still requires context budgeting enabled.
+`threshold_percent` accepts `1` through `100`; `threshold_tokens` accepts any value greater than `0`. Enabling without either trigger is invalid, while both triggers are valid. With both set, the first reached condition triggers compaction; the effective continuation cutoff is the lower of the percentage-derived ceiling (`ceil(max_tokens * percent / 100)`) and fixed token value. Percentage mode compares projected next-request tokens with active model maximum, and token mode compares projection with fixed count. This trigger is independent of `agent.context.max_tokens - agent.context.reserve_tokens`, though automatic scheduling still requires context budgeting enabled.
 
 Automatic scheduling runs for normal persisted primary sessions and persisted child-agent sessions at clean successful boundaries: completed turns or settled tool continuations after required session writes and cancellation checks. It does not run while tools are active or during incomplete-stream, reasoning-only, TTSR, cancelled, failed, partial, or unsafe-tool-progress recovery. It also excludes `--no-session`, title/vision/tool-internal provider jobs, and compaction requests. Child compaction is strictly scoped to that child's JSONL under `sessions/subagents/`; it never rotates the parent session.
 
@@ -63,13 +63,13 @@ Failure stops automatic continuation. Before checkpoint commit, the existing act
 
 Incomplete provider streams in primary and child agent loops receive one ephemeral automatic continuation when recoverable partial assistant text or parser-only partial tool-call progress exists and no completed tool call or provider function-response item entered agent state. This includes transport/body failures: incomplete tool arguments are abandoned and never executed or reconstructed. Recovery appends available partial assistant text plus `Continue` only to in-memory provider replay, emits `AutomaticUserPrompt`, and does not persist synthetic `user_input`; completed tool/protocol items, cancellation, and a second failure remain terminal.
 
-Context budget resolution starts from the global/default `context` settings, then uses cached model-catalog context-window metadata when available, then applies `context.model_overrides["provider/model"]` when the active provider/model key matches exactly. Explicit overrides win over cached catalog metadata and affect normal runs, context usage display, and `/compact` request-fit checks. They are local budget settings only; setting a larger limit than the provider really supports can still produce a provider-side rejection.
+Context budget resolution starts from the global/default `agent.context` settings, then uses cached model-catalog context-window metadata when available, then applies `agent.context.model_overrides["provider/model"]` when the active provider/model key matches exactly. Explicit overrides win over cached catalog metadata and affect normal runs, context usage display, and `/compact` request-fit checks. They are local budget settings only; setting a larger limit than the provider really supports can still produce a provider-side rejection.
 
 Token counting is local. The agent loop uses `tiktoken-rs` with embedded `o200k_base` and `cl100k_base` tokenizer tables, selects by model family, and projects token budget without a provider round-trip.
 
-If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, an eligible persisted primary or child run preflights automatic compaction before recording or sending current input. This hard-budget rescue is independent of configured post-turn trigger. It preserves expanded prompt injections, verifies current input fits after compaction, then sends original input once; no automatic `continue` follows. Child preflight rotates only that child session. Preflight does not run when automatic compaction is disabled, the relevant session is absent, cancellation is already active, or prompt plus static request content exceeds hard budget even without history. Current remediation is run `/compact` for a primary session, choose a larger compaction model/context override, shorten current input, or start `/new`.
+If full assembled request exceeds `agent.context.max_tokens - agent.context.reserve_tokens` while `agent.context.enabled` is `true`, an eligible persisted primary or child run preflights automatic compaction before recording or sending current input. This hard-budget rescue is independent of configured post-turn trigger. It preserves expanded prompt injections, verifies current input fits after compaction, then sends original input once; no automatic `continue` follows. Child preflight rotates only that child session. Preflight does not run when automatic compaction is disabled, the relevant session is absent, cancellation is already active, or prompt plus static request content exceeds hard budget even without history. Current remediation is run `/compact` for a primary session, choose a larger compaction model/context override, shorten current input, or start `/new`.
 
-`context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
+`agent.context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
 
 Reusable context diagnostics may be cached under `~/.magi-code/cache`. Cache keys are SHA-256 hex digests over provider, model, stable system prompt, ordered structured conversation input, and file fingerprints when present. These are local diagnostics only; provider-side cache hits are opportunistic and not promised.
 
