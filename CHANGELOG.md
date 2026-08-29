@@ -10,6 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
 - Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
+- Added optional `SKILL.md` `argument-hint` helper text to Mission Control `$skill` autocomplete while keeping insertion and provider behavior unchanged.
 
 ## [0.71.0] - 2026-08-28
 
