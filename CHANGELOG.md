@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
+- Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
 
 ## [0.71.0] - 2026-08-28
 

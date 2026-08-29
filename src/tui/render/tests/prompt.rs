@@ -52,7 +52,7 @@ fn render_prompt_shows_compact_provider_model_and_reasoning_on_bottom_right_bord
     let buffer = terminal.backend().buffer();
     let metadata = find_text(
         buffer,
-        "[Alt-M] openai-codex/gpt-5.5 (High) • Fast: Off [Alt-T]",
+        "[Alt-M] openai-codex/gpt-5.5 (High) [Alt-T] • Fast: Off",
     )
     .unwrap();
     let alt_t = find_text(buffer, "[Alt-T]").unwrap();
