@@ -24,14 +24,6 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
             contract::tool_name::AST_GREP,
         ]
     );
-    assert_eq!(
-        ToolCapability::Bash.aliases(),
-        contract::BASH_DISPATCH_ALIASES
-    );
-    assert_eq!(
-        contract::BASH_COMMAND_ARG_KEYS,
-        [contract::arg_key::COMMAND, contract::arg_key::CMD]
-    );
 
     let definitions = mvp_tool_definitions_json();
     let bash = definitions

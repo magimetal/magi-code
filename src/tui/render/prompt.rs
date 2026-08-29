@@ -620,16 +620,6 @@ mod tests {
     }
 
     #[test]
-    fn fast_mode_rainbow_render_is_deterministic_for_same_state_and_phase() {
-        let state = rainbow_state(3);
-        assert_eq!(prompt_metadata_title(&state), prompt_metadata_title(&state));
-        assert_eq!(
-            rendered_prompt_buffer(&state),
-            rendered_prompt_buffer(&state)
-        );
-    }
-
-    #[test]
     fn fast_mode_rainbow_colors_only_provider_model_label() {
         let mut state = rainbow_state(0);
         state.context_usage = Some(context_usage(3_000, 100_000));

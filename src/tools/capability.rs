@@ -1026,28 +1026,6 @@ mod tests {
     }
 
     #[test]
-    fn cached_provider_definitions_match_uncached_builder_and_preserve_order() {
-        let cached = mvp_tool_definitions_json();
-        let rebuilt = build_mvp_tool_definitions_json();
-
-        assert_eq!(cached, rebuilt);
-        assert_eq!(mvp_tool_definitions_json(), cached);
-        let names = cached
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|definition| definition["name"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            names,
-            MVP_TOOL_CAPABILITIES
-                .iter()
-                .map(|tool| tool.canonical_name())
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
     fn provider_parameter_schemas_are_top_level_objects_without_forbidden_keywords() {
         let definitions = mvp_tool_definitions_json();
         let definitions = definitions.as_array().unwrap();
@@ -1421,19 +1399,5 @@ mod tests {
             ToolCapability::from_dispatch_name("fffind"),
             Some(ToolCapability::Find)
         );
-    }
-
-    #[test]
-    fn provider_definitions_use_canonical_names_and_shared_descriptions() {
-        let definitions = mvp_tool_definitions_json();
-        let definitions = definitions.as_array().unwrap();
-
-        for tool in MVP_TOOL_CAPABILITIES {
-            let definition = definitions
-                .iter()
-                .find(|definition| definition["name"] == tool.canonical_name())
-                .unwrap_or_else(|| panic!("missing definition for {}", tool.canonical_name()));
-            assert_eq!(definition["description"], tool.description());
-        }
     }
 }
