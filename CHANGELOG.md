@@ -11,6 +11,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
 - Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
 
+### Fixed
+
+- Fixed `/sessions` history restoration so subagent cards, tasks, and statuses are rebuilt from durable session events, including interrupted and partially damaged records.
+
 ## [0.71.0] - 2026-08-28
 
 ### Changed
