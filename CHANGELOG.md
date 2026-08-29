@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
+
 ## [0.71.0] - 2026-08-28
 
 ### Changed

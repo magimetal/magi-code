@@ -185,6 +185,8 @@ fn prompt_metadata_title_with_theme(
             format!(" ({})", state.thinking_label()),
             muted,
         ));
+        spans.push(Span::styled(" ", muted));
+        spans.push(hotkey_span_with_theme(theme, "[Alt-T]"));
         let fast_display_state =
             state.fast_display_state(state.fast_mode_enabled, &state.fast_mode_request_state);
         spans.push(Span::styled(PADDED_INLINE_SEPARATOR, muted));
@@ -202,8 +204,6 @@ fn prompt_metadata_title_with_theme(
             format!("Fast: {}", fast_display_state.label()),
             fast_style,
         ));
-        spans.push(Span::styled(" ", muted));
-        spans.push(hotkey_span_with_theme(theme, "[Alt-T]"));
     }
     spans.push(Span::styled(" ", muted));
     Line::from(spans)
@@ -478,7 +478,7 @@ mod tests {
 
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] openai-codex/gpt-5.5 (default) • Fast: Off [Alt-T] "
+            " [Alt-M] openai-codex/gpt-5.5 (default) [Alt-T] • Fast: Off "
         );
     }
 
@@ -509,7 +509,7 @@ mod tests {
 
         let text = metadata_text(&state);
         assert!(!text.contains("[Alt-M]"));
-        assert!(text.contains("openai-codex/gpt-5.5 (default) • Fast: WillRequest [Alt-T]"));
+        assert!(text.contains("openai-codex/gpt-5.5 (default) [Alt-T] • Fast: WillRequest"));
         assert!(state.fast_mode_rainbow_active());
     }
 
@@ -605,7 +605,7 @@ mod tests {
         );
         assert_eq!(
             metadata_text(&state),
-            " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 (default) • Fast: WillRequest [Alt-T] "
+            " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 (default) [Alt-T] • Fast: WillRequest "
         );
         let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
         assert_eq!(
@@ -684,7 +684,7 @@ mod tests {
         assert!(label.style.add_modifier.contains(Modifier::UNDERLINED));
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] openai-codex/gpt-5.5 (default) • Fast: WillRequest [Alt-T] "
+            " [Alt-M] openai-codex/gpt-5.5 (default) [Alt-T] • Fast: WillRequest "
         );
     }
 }
