@@ -63,7 +63,7 @@ impl Default for HookSettings {
 }
 
 impl HookSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 

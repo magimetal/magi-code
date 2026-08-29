@@ -12,7 +12,7 @@ MCP client boundary: stdio and Streamable HTTP transports, JSON-RPC, OAuth 2.1 P
 | Protocol | `protocol.rs`, `jsonrpc.rs` | Versioned params/results and request ids. |
 | Stdio | `stdio.rs` | Child process, newline JSON-RPC, bounded stderr, reader shutdown. |
 | HTTP | `http.rs`, `sse.rs` | POST JSON/SSE, best-effort GET SSE, session id, DELETE. |
-| OAuth/headers | `oauth.rs`, `headers.rs` | PKCE/token files, env header references, redaction. |
+| OAuth/headers | `oauth.rs`, `oauth/`, `headers.rs` | OAuth is a private facade with discovery, login, storage, and token helpers; keep PKCE/token files, env header references, and redaction behind it. |
 | Schemas | `tool_schema.rs` | Name validation and provider JSON schema conversion. |
 
 ## CONVENTIONS
@@ -23,6 +23,7 @@ MCP client boundary: stdio and Streamable HTTP transports, JSON-RPC, OAuth 2.1 P
 - GET-SSE runs in an isolated Tokio current-thread runtime/thread because the core stays blocking. Cancellation and shutdown stop it; teardown sends DELETE for the HTTP session.
 - Request loops check `AgentCancellation`; configured timeout failure terminates the connection. OAuth token files use `$MC_HOME/mcp-tokens/`, locks, and `0600` permissions.
 - Sensitive headers require `{env:VAR}` references. Sanitize URL userinfo/query/fragment and header/token values in errors and debug output.
+- Keep the OAuth child modules private and never expose credentials, verifier/state values, or token contents through public MCP types or diagnostics.
 
 ## ANTI-PATTERNS
 - Do not bypass route validation, name/length checks, server isolation, cancellation, or connection teardown.

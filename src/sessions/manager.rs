@@ -33,7 +33,7 @@ impl SessionManager {
         Self { root }
     }
 
-    pub fn create(&self) -> anyhow::Result<Session> {
+    pub(crate) fn create(&self) -> anyhow::Result<Session> {
         prepare_session_root(&self.root)?;
         let id = Uuid::new_v4().to_string();
         let path = self.path_for_valid_id(&id)?;
@@ -53,7 +53,8 @@ impl SessionManager {
         Ok(session)
     }
 
-    pub fn list(&self) -> anyhow::Result<Vec<Session>> {
+    #[cfg(test)]
+    pub(crate) fn list(&self) -> anyhow::Result<Vec<Session>> {
         Ok(self
             .list_metadata_summaries()?
             .into_iter()
@@ -61,7 +62,7 @@ impl SessionManager {
             .collect())
     }
 
-    pub fn most_recent(&self) -> anyhow::Result<Option<Session>> {
+    pub(crate) fn most_recent(&self) -> anyhow::Result<Option<Session>> {
         let report = self.list_metadata_report()?;
         if !report.diagnostics.is_empty() {
             anyhow::bail!("session discovery found unreadable or unsafe history");
@@ -225,7 +226,7 @@ impl Session {
         &self.id
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
@@ -255,7 +256,6 @@ impl Session {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use std::path::Component;
     use tempfile::TempDir;
 
     fn valid_session_id_strategy() -> impl Strategy<Value = String> {
@@ -274,22 +274,6 @@ mod tests {
         ]
     }
 
-    fn lexical_normalize(path: &Path) -> PathBuf {
-        let mut normalized = PathBuf::new();
-        for component in path.components() {
-            match component {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    normalized.pop();
-                }
-                Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                    normalized.push(component.as_os_str());
-                }
-            }
-        }
-        normalized
-    }
-
     proptest! {
         #[test]
         fn path_for_valid_id_keeps_valid_ids_under_session_root(id in valid_session_id_strategy()) {
@@ -297,8 +281,8 @@ mod tests {
             let root = temp.path().join("sessions");
             let manager = SessionManager::new(root.clone());
             let path = manager.path_for_valid_id(&id).unwrap();
-            let normalized_root = lexical_normalize(&root);
-            let normalized_path = lexical_normalize(&path);
+            let normalized_root = crate::path_utils::lexical_normalize(&root);
+            let normalized_path = crate::path_utils::lexical_normalize(&path);
             let expected_file_name = format!("{id}.jsonl");
 
             prop_assert!(normalized_path.starts_with(&normalized_root));

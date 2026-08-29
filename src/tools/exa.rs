@@ -6,7 +6,7 @@ use super::{
     },
     contract::{metadata_key as meta, tool_name},
 };
-use crate::{agent::cancellation::AgentCancellation, output::redact_sensitive_text};
+use crate::{cancellation::AgentCancellation, output::redact_sensitive_text};
 use chrono::{Duration as ChronoDuration, Utc};
 use reqwest::{StatusCode, blocking::Client};
 use serde::{Deserialize, Serialize};

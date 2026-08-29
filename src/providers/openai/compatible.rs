@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     model_catalog::types::ModelCatalogEntry,
     providers::{
         HttpRequest, HttpTransport, ProviderEvent, ProviderRequest,

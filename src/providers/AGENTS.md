@@ -2,12 +2,13 @@
 # src/providers KNOWLEDGE BASE
 
 ## OVERVIEW
-Provider boundary for Codex OAuth, Anthropic API-key Messages API, and configured OpenAI-compatible/no-auth endpoints. Owns request bodies, headers, stream parsing, retry/cancel behavior, model catalogs, and redacted diagnostics.
+Provider boundary for Codex OAuth, Anthropic API-key Messages API, and configured OpenAI-compatible/no-auth endpoints. The agent runner preparation path resolves provider selection and invokes the factory; this layer validates selections, constructs concrete providers, and owns request bodies, headers, stream parsing, retry/cancel behavior, model catalogs, and redacted diagnostics.
 
 ## STRUCTURE
 ```text
 src/providers/
-├── mod.rs, request.rs       # provider trait/types, conversation/tool items
+├── mod.rs, request.rs       # provider exports/types, conversation/tool items
+├── factory.rs               # validate selections and construct concrete providers
 ├── openai/                  # Codex Responses and compatible endpoint logic
 ├── stream/                  # stream parsers and event assembly
 ├── openai_stream.rs         # OpenAI-family attempts and semantic timeout
@@ -20,6 +21,7 @@ src/providers/
 | Need | Location | Contract |
 |------|----------|----------|
 | Request shape | `request.rs`, `openai/`, `anthropic.rs` | Provider-specific conversation/tool/body fields. |
+| Selection validation/construction | `factory.rs` | Validates runner-provided selection and constructs concrete providers with provider-keyed auth. |
 | Stream events | `stream/`, `openai_stream.rs` | Text/reasoning/tool/usage/done ordering and assembly. |
 | HTTP | `transport.rs` | Blocking reqwest, read-idle watchdog, bounded error body. |
 | Auth/catalog | provider modules | Provider-keyed credentials and model fetches. |

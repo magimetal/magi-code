@@ -204,7 +204,7 @@ impl MissionControlApp {
                 settings,
                 session: session.clone(),
                 cwd: cwd.clone(),
-                cancellation: crate::agent::cancellation::AgentCancellation::new(Arc::clone(
+                cancellation: crate::cancellation::AgentCancellation::new(Arc::clone(
                     &worker_cancel,
                 )),
                 custom_instructions,

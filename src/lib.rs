@@ -1,6 +1,7 @@
 mod agent;
 mod appearance;
 mod bash_mode;
+mod cancellation;
 mod checkpoints;
 mod cli;
 mod commands;
@@ -19,11 +20,13 @@ mod lsp;
 mod mcp;
 mod model_catalog;
 mod output;
+mod path_utils;
 mod persistence;
 mod primary_agents;
 mod prompt_file;
 mod providers;
 mod rendering;
+mod session_titles;
 pub mod sessions;
 mod shell;
 mod skills;
@@ -36,15 +39,14 @@ mod tool_output_measurement;
 mod tools;
 mod tui;
 
-// Intentional public API surface for the CLI crate. Keep this surface non-breaking unless a
-// SemVer-major plan explicitly changes it:
-// - `run_from_env()` is the supported binary entrypoint used by `src/bin/magi-code.rs`.
-// - `config`, `context`, and `sessions` stay public because they expose durable settings,
-//   context-budget/token helpers, and JSONL session IDs used by integration coverage.
-// - `ChatMessage`, `MessageRole`, `Usage`, and `ThinkingLevel` stay public because public
-//   config/context types use them directly.
-// Command, instruction, skill, provider, agent, shell, subagent, TUI, rendering, and tool
-// runtime internals stay private to the crate.
+// Intentional public API surface for the CLI crate. Keep additions and removals explicit:
+// - `run_from_env()` and `run_from_env_with_exit_code()` are the supported binary entrypoints.
+// - `config` exposes durable paths, settings, hooks, and custom-provider data.
+// - `context` exposes context-budget and token-estimation helpers.
+// - `sessions` exposes session managers, session IDs, and latest-title lookup.
+// - `ChatMessage`, `MessageRole`, `Usage`, and `ThinkingLevel` are shared data contracts.
+// Provider, auth, command, instruction, skill, agent, shell, subagent, TUI, rendering, and
+// persistence internals stay private to the crate.
 
 pub use providers::{ChatMessage, MessageRole, Usage};
 pub use thinking::ThinkingLevel;

@@ -3,10 +3,8 @@ use super::{
     turn_state::AgentTurnState, util::AssistantChunkBatch,
 };
 use crate::{
-    agent::cancellation::{
-        AgentCancellation, AgentCancellationHandle, AgentRunCanceled, is_run_canceled,
-    },
     agent::ttsr::{TtsrInterrupted, TtsrMatch, TtsrRuleSet},
+    cancellation::{AgentCancellation, AgentCancellationHandle, AgentRunCanceled, is_run_canceled},
     context::{project_text_tokens, usage_input_tokens},
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text, sanitize_display_text},
     providers::{

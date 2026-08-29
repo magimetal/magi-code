@@ -7,7 +7,7 @@ use super::{
     contract::{metadata_key as meta, tool_name},
     fs::ExistingPathPolicy,
 };
-use crate::agent::cancellation::AgentCancellation;
+use crate::cancellation::AgentCancellation;
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},

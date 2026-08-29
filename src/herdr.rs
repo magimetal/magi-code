@@ -444,9 +444,7 @@ impl HerdrTurnReporter {
     pub(crate) fn finish_result<T>(&mut self, result: &anyhow::Result<T>) {
         match result {
             Ok(_) => self.finish_done(),
-            Err(error) if crate::agent::cancellation::is_run_canceled(error) => {
-                self.finish_cancelled()
-            }
+            Err(error) if crate::cancellation::is_run_canceled(error) => self.finish_cancelled(),
             Err(_) => self.finish_blocked(),
         }
     }
@@ -460,9 +458,7 @@ impl HerdrTurnReporter {
                 self.finish_done()
             }
             Ok(_) => self.finish_blocked(),
-            Err(error) if crate::agent::cancellation::is_run_canceled(error) => {
-                self.finish_cancelled()
-            }
+            Err(error) if crate::cancellation::is_run_canceled(error) => self.finish_cancelled(),
             Err(_) => self.finish_blocked(),
         }
     }

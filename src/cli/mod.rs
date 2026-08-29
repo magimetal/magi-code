@@ -556,7 +556,8 @@ fn print_summary(
 mod tests {
     use super::*;
     use crate::{
-        agent::{AgentSession, cancellation::AgentCancellation},
+        agent::AgentSession,
+        cancellation::AgentCancellation,
         providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},
         shell::{ShellState, run_repl},
     };

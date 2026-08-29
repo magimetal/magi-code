@@ -4,11 +4,14 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     fs,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read},
     path::PathBuf,
+};
+#[cfg(test)]
+use std::{
+    io::{Seek, SeekFrom},
     time::SystemTime,
 };
-
 pub fn validate_session_id(id: String) -> anyhow::Result<String> {
     if id.is_empty() {
         anyhow::bail!("session id must not be empty");
@@ -79,15 +82,15 @@ fn budget_error(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(BoundedReadError::BudgetExceeded(message.into()))
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionReadDiagnostic {
-    pub line: usize,
-    pub message: String,
+pub(crate) struct SessionReadDiagnostic {
+    pub(crate) line: usize,
+    pub(crate) message: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TolerantSessionEvents {
-    pub events: Vec<SessionEvent>,
-    pub diagnostics: Vec<SessionReadDiagnostic>,
+pub(crate) struct TolerantSessionEvents {
+    pub(crate) events: Vec<SessionEvent>,
+    pub(crate) diagnostics: Vec<SessionReadDiagnostic>,
     pub(crate) cutoff_bytes: u64,
 }
 
@@ -135,7 +138,8 @@ pub(crate) const MAX_METADATA_VISIT_LINES: usize = 100_000;
 pub(crate) const MAX_METADATA_VISIT_BYTES: usize = 64 * 1024 * 1024;
 
 impl Session {
-    pub fn read_events(&self) -> anyhow::Result<Vec<SessionEvent>> {
+    #[cfg(test)]
+    pub(crate) fn read_events(&self) -> anyhow::Result<Vec<SessionEvent>> {
         validate_session_id(self.id.clone())?;
         if !self.path.exists() {
             return Ok(Vec::new());
@@ -145,7 +149,8 @@ impl Session {
             .collect()
     }
 
-    pub fn read_recent_events(
+    #[cfg(test)]
+    pub(crate) fn read_recent_events(
         &self,
         max_events: usize,
         max_bytes: usize,
@@ -172,7 +177,8 @@ impl Session {
         Ok(retained.into_iter().map(|(event, _)| event).collect())
     }
 
-    pub fn read_events_tolerant(&self) -> anyhow::Result<TolerantSessionEvents> {
+    #[cfg(test)]
+    pub(crate) fn read_events_tolerant(&self) -> anyhow::Result<TolerantSessionEvents> {
         self.read_events_tolerant_bounded(usize::MAX, usize::MAX)
     }
 
@@ -342,7 +348,7 @@ impl Session {
         ))
     }
 
-    pub fn read_recent_events_tolerant(
+    pub(crate) fn read_recent_events_tolerant(
         &self,
         max_events: usize,
         max_bytes: usize,
@@ -363,6 +369,7 @@ impl Session {
         self.collect_recent_events_tolerant_lines(lines, max_events, max_bytes)
     }
 
+    #[cfg(test)]
     pub(crate) fn read_recent_events_tolerant_tail(
         &self,
         max_events: usize,
@@ -486,7 +493,8 @@ impl Session {
         })
     }
 
-    pub fn latest_event_timestamp_bounded(&self) -> anyhow::Result<Option<SystemTime>> {
+    #[cfg(test)]
+    pub(crate) fn latest_event_timestamp_bounded(&self) -> anyhow::Result<Option<SystemTime>> {
         validate_session_id(self.id.clone())?;
         if !self.path.exists() {
             return Ok(None);
@@ -499,6 +507,7 @@ impl Session {
         Ok(latest)
     }
 
+    #[cfg(test)]
     fn read_event_lines_streaming(
         &self,
     ) -> anyhow::Result<impl Iterator<Item = anyhow::Result<(SessionEvent, usize)>> + '_> {

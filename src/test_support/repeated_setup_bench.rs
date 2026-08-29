@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::{
         CliConfigOverrides, CustomProviderConfig, McPaths, Settings, ensure_settings_schema_files,
         load_config_with_settings, load_effective_provider_selection,

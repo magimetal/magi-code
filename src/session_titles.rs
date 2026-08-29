@@ -1,10 +1,13 @@
 use crate::{
-    agent::cancellation::{AgentCancellation, is_run_canceled},
+    cancellation::{AgentCancellation, is_run_canceled},
     config::{McPaths, SessionTitleConfig, load_effective_provider_selection},
-    providers::{ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection},
+    providers::{
+        ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection,
+        provider_from_selection_with_settings_for_workload,
+    },
     sessions::{
-        Session, SessionEventKind, record_session_title, session_title_metadata,
-        try_record_session_event,
+        SESSION_TITLE_MAX_CHARS, Session, SessionEventKind, record_session_title,
+        session_title_metadata, try_record_session_event,
     },
 };
 use std::{
@@ -14,7 +17,6 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SESSION_TITLE_MAX_CHARS: usize = 50;
 const TITLE_CONTEXT_MAX_CHARS: usize = 2000;
 const TITLE_OUTPUT_MAX_CHARS: usize = 512;
 const TITLE_OVERALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -97,7 +99,7 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         job.config.model.as_str(),
     )?;
     let selection = ProviderSelection::from_config(&config)?;
-    let provider = crate::agent::runner::provider_from_selection_with_settings_for_workload(
+    let provider = provider_from_selection_with_settings_for_workload(
         &config,
         &selection,
         &job.cwd,
@@ -555,7 +557,7 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(crate::agent::cancellation::is_run_canceled(&error));
+        assert!(crate::cancellation::is_run_canceled(&error));
     }
 
     #[test]
@@ -588,6 +590,6 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(crate::agent::cancellation::is_run_canceled(&error));
+        assert!(crate::cancellation::is_run_canceled(&error));
     }
 }

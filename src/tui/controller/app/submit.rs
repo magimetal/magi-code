@@ -1,6 +1,6 @@
 use super::super::*;
 use super::MissionControlApp;
-use crate::agent::{cancellation::is_run_canceled, steering::SteeringRejected};
+use crate::{agent::steering::SteeringRejected, cancellation::is_run_canceled};
 
 impl MissionControlApp {
     fn restore_prompt_input(ui_state: &mut state::MissionControlState, prompt: String) {
@@ -570,7 +570,7 @@ impl MissionControlApp {
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
             let title_sender = sender.clone();
-            let title_notifier: crate::sessions::titles::SessionTitleNotifier =
+            let title_notifier: crate::session_titles::SessionTitleNotifier =
                 Arc::new(move |update| {
                     let _ = send_critical(
                         &title_sender,

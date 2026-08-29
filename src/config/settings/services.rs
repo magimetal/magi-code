@@ -39,7 +39,7 @@ impl Default for LspSettings {
 }
 
 impl LspSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -53,11 +53,11 @@ pub struct LspServerConfig {
     pub enabled: bool,
 }
 
-pub fn default_lsp_diagnostics_wait_ms() -> u64 {
+pub(crate) fn default_lsp_diagnostics_wait_ms() -> u64 {
     DEFAULT_LSP_DIAGNOSTICS_WAIT_MS
 }
 
-pub fn default_lsp_idle_shutdown_minutes() -> u64 {
+pub(crate) fn default_lsp_idle_shutdown_minutes() -> u64 {
     DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES
 }
 
@@ -81,14 +81,14 @@ impl std::fmt::Debug for McpServerConfig {
 }
 
 impl McpServerConfig {
-    pub fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         match self {
             Self::Stdio(config) => config.enabled,
             Self::Http(config) => config.enabled,
         }
     }
 
-    pub fn set_enabled(&mut self, enabled: bool) {
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
         match self {
             Self::Stdio(config) => config.enabled = enabled,
             Self::Http(config) => config.enabled = enabled,

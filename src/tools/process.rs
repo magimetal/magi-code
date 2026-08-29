@@ -1,4 +1,4 @@
-use crate::agent::cancellation::AgentCancellation;
+use crate::cancellation::AgentCancellation;
 use std::{
     io::{self, Read},
     process::{Child, Command, ExitStatus},

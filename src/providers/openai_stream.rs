@@ -1,8 +1,6 @@
 use crate::{
-    agent::{
-        cancellation::{AgentCancellation, is_run_canceled},
-        ttsr::TtsrInterrupted,
-    },
+    agent::ttsr::TtsrInterrupted,
+    cancellation::{AgentCancellation, is_run_canceled},
     providers::{
         HttpRequest, HttpTransport, ProviderEvent,
         error::{ProviderError, provider_stream_trace_from_error, retryable_provider_error},

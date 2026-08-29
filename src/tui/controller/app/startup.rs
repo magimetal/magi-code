@@ -118,7 +118,7 @@ fn load_startup_critical_data(
     settings: crate::config::Settings,
     discovered_skills: SkillDiscovery,
     paths: crate::config::McPaths,
-    cancellation: &crate::agent::cancellation::AgentCancellation,
+    cancellation: &crate::cancellation::AgentCancellation,
 ) -> anyhow::Result<TuiStartupCritical> {
     let disabled_tools = crate::config::disabled_tool_names_from_settings(&settings)
         .into_iter()
@@ -262,8 +262,7 @@ impl MissionControlApp {
         let critical_event_sent = Arc::clone(&self.startup_critical_event_sent);
         self.startup_critical_worker = Some(thread::spawn(move || {
             let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                let cancellation =
-                    crate::agent::cancellation::AgentCancellation::new(critical_cancel);
+                let cancellation = crate::cancellation::AgentCancellation::new(critical_cancel);
                 load_startup_critical_data(
                     critical_settings,
                     critical_skills,
@@ -1400,7 +1399,7 @@ mod tests {
             crate::config::Settings::default(),
             SkillDiscovery::default(),
             paths.clone(),
-            &crate::agent::cancellation::AgentCancellation::default(),
+            &crate::cancellation::AgentCancellation::default(),
         )
         .unwrap_err()
         .to_string();
@@ -1417,7 +1416,7 @@ mod tests {
             settings,
             SkillDiscovery::default(),
             paths,
-            &crate::agent::cancellation::AgentCancellation::default(),
+            &crate::cancellation::AgentCancellation::default(),
         )
         .unwrap();
         assert_eq!(loaded.subagent_profile_discovery.diagnostics.len(), 1);
@@ -1754,7 +1753,7 @@ mod tests {
             },
             app.discovered_skills.clone(),
             app.config.paths.clone(),
-            &crate::agent::cancellation::AgentCancellation::default(),
+            &crate::cancellation::AgentCancellation::default(),
         )
         .unwrap_err()
         .to_string();

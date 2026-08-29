@@ -27,7 +27,7 @@ pub(crate) use catalog::{
 pub(crate) use headers::{codex_sse_headers, package_user_agent};
 
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     providers::{ProviderEvent, ProviderRequest},
 };
 

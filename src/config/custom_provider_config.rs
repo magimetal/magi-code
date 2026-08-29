@@ -48,12 +48,6 @@ pub struct CustomProviderConfig {
     pub extra_models: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CustomProviderRegistration {
-    pub id: String,
-    pub config: CustomProviderConfig,
-}
-
 pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::Result<()> {
     for (id, custom) in &settings.custom_providers {
         validate_custom_provider_id(id).map_err(|error| {
@@ -111,7 +105,7 @@ fn looks_like_secret_label(value: &str) -> bool {
                 >= 40)
 }
 
-pub fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
+pub(crate) fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
     let id = id.trim();
     if matches!(
         id,
@@ -137,7 +131,7 @@ pub fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
     Ok(id.to_string())
 }
 
-pub fn looks_like_secret_value(value: &str) -> bool {
+pub(crate) fn looks_like_secret_value(value: &str) -> bool {
     let value = value.trim();
     value.starts_with("sk-")
         || value.starts_with("Bearer ")
@@ -151,7 +145,7 @@ pub fn looks_like_secret_value(value: &str) -> bool {
                 >= 40)
 }
 
-pub fn validate_env_var_name(name: &str) -> anyhow::Result<String> {
+pub(crate) fn validate_env_var_name(name: &str) -> anyhow::Result<String> {
     let name = name.trim();
     if looks_like_secret_value(name) {
         anyhow::bail!(
@@ -169,7 +163,7 @@ pub fn validate_env_var_name(name: &str) -> anyhow::Result<String> {
     Ok(name.to_string())
 }
 
-pub fn validate_optional_env_var_name(name: &str) -> anyhow::Result<Option<String>> {
+pub(crate) fn validate_optional_env_var_name(name: &str) -> anyhow::Result<Option<String>> {
     if name.trim().is_empty() {
         return Ok(None);
     }
@@ -208,7 +202,7 @@ pub(crate) fn normalized_extra_models(extra_models: &[String]) -> anyhow::Result
     Ok(normalized)
 }
 
-pub fn validate_models_dev_provider_namespace(namespace: &str) -> anyhow::Result<String> {
+pub(crate) fn validate_models_dev_provider_namespace(namespace: &str) -> anyhow::Result<String> {
     let namespace = namespace.trim();
     if looks_like_secret_value(namespace) {
         anyhow::bail!(
@@ -230,7 +224,7 @@ pub fn validate_models_dev_provider_namespace(namespace: &str) -> anyhow::Result
     Ok(namespace.to_string())
 }
 
-pub fn derive_custom_provider_id(label: &str) -> anyhow::Result<String> {
+pub(crate) fn derive_custom_provider_id(label: &str) -> anyhow::Result<String> {
     let mut id = String::new();
     let mut last_was_separator = false;
     for ch in label.trim().chars() {
@@ -249,7 +243,7 @@ pub fn derive_custom_provider_id(label: &str) -> anyhow::Result<String> {
         .map_err(|_| anyhow::anyhow!("custom provider label must derive a provider id matching ^[a-z][a-z0-9-]{{0,62}}$ and must not be reserved"))
 }
 
-pub fn normalize_custom_provider_base_url(input: &str) -> anyhow::Result<String> {
+pub(crate) fn normalize_custom_provider_base_url(input: &str) -> anyhow::Result<String> {
     let value = input.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(value)
         .map_err(|_| anyhow::anyhow!("custom provider base URL must be a valid URL"))?;
@@ -273,7 +267,7 @@ pub fn normalize_custom_provider_base_url(input: &str) -> anyhow::Result<String>
     }
 }
 
-pub fn make_custom_provider_config(
+pub(crate) fn make_custom_provider_config(
     label: &str,
     base_url: &str,
     api_key_env_var: &str,
@@ -392,14 +386,14 @@ impl JsonSchema for CustomProviderFastMode {
     }
 }
 
+#[cfg(test)]
 impl CustomProviderFastMode {
-    pub fn supports_model(&self, model: &str) -> bool {
+    pub(crate) fn supports_model(&self, model: &str) -> bool {
         self.models
             .iter()
             .any(|candidate| candidate == "*" || candidate == model)
     }
 }
-
 fn is_gpt_like(value: &CustomReasoningProtocol) -> bool {
     *value == CustomReasoningProtocol::GptLike
 }

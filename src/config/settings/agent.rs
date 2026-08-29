@@ -15,7 +15,7 @@ pub struct SubagentsSettings {
 }
 
 impl SubagentsSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 
@@ -34,7 +34,7 @@ pub struct ModelsSettings {
 }
 
 impl ModelsSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -51,7 +51,7 @@ pub struct IntegrationsSettings {
 }
 
 impl IntegrationsSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -65,7 +65,7 @@ pub struct HerdrSettings {
 }
 
 impl HerdrSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -84,7 +84,7 @@ pub struct TuiSettings {
 }
 
 impl TuiSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 
@@ -105,7 +105,7 @@ pub struct InstructionsSettings {
 }
 
 impl InstructionsSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -121,7 +121,7 @@ pub struct SkillsSettings {
 }
 
 impl SkillsSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -137,7 +137,7 @@ pub struct AutoCompactionSettings {
 }
 
 impl AutoCompactionSettings {
-    pub fn is_enabled(&self) -> bool {
+    pub(crate) fn is_enabled(&self) -> bool {
         self.enabled
     }
 
@@ -145,7 +145,7 @@ impl AutoCompactionSettings {
         self == &Self::default()
     }
 
-    pub fn triggered(&self, projected_tokens: u64, model_max_tokens: u64) -> bool {
+    pub(crate) fn triggered(&self, projected_tokens: u64, model_max_tokens: u64) -> bool {
         if !self.enabled {
             return false;
         }
@@ -156,7 +156,7 @@ impl AutoCompactionSettings {
             .is_some_and(|threshold| projected_tokens >= threshold)
     }
 
-    pub fn threshold_display(&self) -> Option<String> {
+    pub(crate) fn threshold_display(&self) -> Option<String> {
         match (self.threshold_percent, self.threshold_tokens) {
             (Some(percent), Some(tokens)) => Some(format!("{percent}% or {tokens} tokens")),
             (Some(percent), None) => Some(format!("{percent}%")),
@@ -183,7 +183,7 @@ pub(crate) struct CompactionConfig {
 }
 
 impl CompactionSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 
@@ -238,7 +238,7 @@ pub(crate) struct SessionTitleConfig {
 }
 
 impl SessionTitleSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 
