@@ -17,6 +17,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Updated repository, MCP, provider, session, TUI, and transcript-projection agent guides and the feature index for the new module boundaries.
+- Added optional `SKILL.md` `argument-hint` helper text to Mission Control `$skill` autocomplete while keeping insertion and provider behavior unchanged.
+
+### Fixed
+
+- Fixed `/sessions` history restoration so subagent cards, tasks, and statuses are rebuilt from durable session events, including interrupted and partially damaged records.
 
 ## [0.71.0] - 2026-08-28
 

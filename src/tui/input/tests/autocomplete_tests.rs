@@ -144,7 +144,10 @@ fn file_autocomplete_tab_accepts_active_at_token_anywhere_without_toggling_focus
 
 #[test]
 fn skill_autocomplete_accepts_active_dollar_token_anywhere_without_submitting() {
-    let candidates = vec![AutocompleteCandidate::skill_tag("rust-dev")];
+    let candidates = vec![AutocompleteCandidate::skill_tag_with_argument_hint(
+        "rust-dev",
+        Some("path to review"),
+    )];
     let mut state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new(
             "please use $rust",
