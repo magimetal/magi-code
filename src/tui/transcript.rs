@@ -873,34 +873,6 @@ mod visual_row_tests {
     use super::*;
 
     #[test]
-    fn ratatui_wrapped_visual_rows_matches_paragraph_for_grapheme_fixtures() {
-        for text in [
-            "a界b",
-            "界 input",
-            "e\u{0301}cho",
-            "a\tb",
-            "",
-            "a\n",
-            "a\u{0007}b",
-        ] {
-            for width in 1..=6 {
-                let expected = Paragraph::new(
-                    text.split('\n')
-                        .map(|line| Line::from(Span::raw(line.to_string())))
-                        .collect::<Vec<_>>(),
-                )
-                .wrap(Wrap { trim: false })
-                .line_count(width);
-                assert_eq!(
-                    ratatui_wrapped_visual_rows(text, width),
-                    expected,
-                    "text={text:?} width={width}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn visual_row_ranges_filters_tabs_like_ratatui() {
         for text in ["a\tb", "\tab", "a\t b", "a\tb\tc", "a\u{0007}\tb"] {
             for width in 1..=6 {

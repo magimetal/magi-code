@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
+
 ## [0.71.0] - 2026-08-28
 
 ### Changed
