@@ -96,7 +96,7 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         job.config.provider.as_str(),
         job.config.model.as_str(),
     )?;
-    let selection = ProviderSelection::from_config(&config)?;
+    let selection = ProviderSelection::from_config_without_auth(&config);
     let provider = crate::agent::runner::provider_from_selection_with_settings_for_workload(
         &config,
         &selection,

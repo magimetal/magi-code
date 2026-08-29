@@ -333,28 +333,9 @@ impl ToolRuntime {
         if let Some(tool) = crate::tools::ToolCapability::from_dispatch_name(name) {
             return Ok(tool.canonical_name().to_string());
         }
-        let Some(qualified) = name.strip_prefix("mcp__") else {
-            anyhow::bail!("unknown tool '{name}'");
-        };
-        let mut parts = qualified.split("__");
-        let server = parts.next().unwrap_or_default();
-        let tool = parts.next().unwrap_or_default();
-        if parts.next().is_some() {
-            anyhow::bail!(
-                "invalid MCP qualified tool name '{name}'; expected exactly mcp__<server>__<tool> with no extra '__'"
-            );
-        }
-        crate::config::validate_mcp_server_name(server)
-            .map_err(|error| anyhow::anyhow!("invalid MCP server name in '{name}': {error}"))?;
-        crate::mcp::tool_schema::validate_tool_name(tool)
-            .map_err(|error| anyhow::anyhow!("invalid MCP tool name in '{name}': {error}"))?;
-        if name.len() > crate::mcp::manager::MCP_QUALIFIED_NAME_MAX_BYTES {
-            anyhow::bail!(
-                "MCP qualified tool name exceeds {} bytes",
-                crate::mcp::manager::MCP_QUALIFIED_NAME_MAX_BYTES
-            );
-        }
-        Ok(name.to_string())
+        crate::mcp::QualifiedMcpToolName::parse(name)
+            .map(|qualified| qualified.to_string())
+            .map_err(|error| anyhow::anyhow!(error))
     }
 
     #[cfg(test)]

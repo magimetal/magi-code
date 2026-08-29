@@ -198,7 +198,7 @@ impl<'a> InteractivePromptContext<'a> {
                 },
             )
         } else {
-            if !state.auth_state.is_ready() {
+            if !config.can_prepare_provider_auth()? {
                 crate::agent::report_preflight_blocked(
                     crate::output::InvocationMode::Shell,
                     state.herdr_reporter.clone(),

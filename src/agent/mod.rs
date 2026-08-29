@@ -62,7 +62,9 @@ use crate::{
     providers::{
         ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
     },
-    sessions::{Session, SessionEventKind, SessionReadDiagnostic, try_record_session_event},
+    sessions::{
+        Session, SessionEventKind, SessionReadDiagnostic, TurnStatus, try_record_session_event,
+    },
     skills::SkillDiscovery,
     tool_display::format_tool_block,
     tools::{ToolResult, ToolRuntime},
@@ -1347,7 +1349,7 @@ impl AgentSession {
                                 );
                         if is_recoverable_continuation_budget {
                             let _ = state.session_persistence.record_terminal_status(
-                                "compaction_required",
+                                TurnStatus::CompactionRequired,
                                 &state.output.text,
                                 &mut run.output_sink,
                             );
@@ -1568,7 +1570,7 @@ impl AgentSession {
                     );
                 if projection.tokens >= *soft_threshold {
                     let _ = state.session_persistence.record_terminal_status(
-                        "compaction_required",
+                        TurnStatus::CompactionRequired,
                         &state.output.text,
                         &mut run.output_sink,
                     );
@@ -1974,9 +1976,9 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
     ) {
         let status = if failure.cancelled {
-            "cancelled"
+            TurnStatus::Cancelled
         } else {
-            "failed"
+            TurnStatus::Failed
         };
         let _ = state.session_persistence.record_terminal_status(
             status,
@@ -2002,9 +2004,9 @@ impl AgentSession {
         error: &anyhow::Error,
     ) -> anyhow::Result<()> {
         let status = if is_run_canceled(error) {
-            "cancelled"
+            TurnStatus::Cancelled
         } else {
-            "failed"
+            TurnStatus::Failed
         };
         state.session_persistence.record_terminal_status(
             status,
@@ -2019,7 +2021,7 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<()> {
         state.session_persistence.record_terminal_status(
-            "cancelled",
+            TurnStatus::Cancelled,
             &state.output.text,
             &mut run.output_sink,
         )

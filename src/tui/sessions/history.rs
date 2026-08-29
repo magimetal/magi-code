@@ -6,7 +6,7 @@ use crate::{
         ProviderContextInjectionDisplay, redact_sensitive_text,
     },
     providers::ToolCall,
-    sessions::{SessionEvent, SessionEventKind},
+    sessions::{SessionEvent, SessionEventKind, TurnStatus},
     tools::ToolResult,
     tui::{activity::ReasoningSummaryGroup, state},
 };
@@ -25,6 +25,8 @@ pub(crate) fn hydrate_session_history(
     let mut pending_assistant_text = String::new();
     let mut pending_assistant_timestamp = None;
     let mut projected_assistant_chunk_text = String::new();
+    let mut assistant_chunks_in_current_response = false;
+    let mut restored_terminal_assistant_text = false;
     let mut prior_assistant_chunk_text = String::new();
     let mut reasoning_group = ReasoningSummaryGroup::default();
     let mut reasoning_turn_sequence = 0usize;
@@ -42,17 +44,28 @@ pub(crate) fn hydrate_session_history(
                 prior_assistant_chunk_text.clear();
                 reasoning_group.reset();
                 reasoning_turn_sequence = reasoning_turn_sequence.saturating_add(1);
+                assistant_chunks_in_current_response = false;
+                restored_terminal_assistant_text = false;
                 if let Some(text) = event
                     .payload
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
-                    ui_state.apply_output_event_at(
-                        &OutputEvent::UserPrompt {
+                    let output_event = if event
+                        .payload
+                        .get("origin")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("automatic_compaction")
+                    {
+                        OutputEvent::AutomaticUserPrompt {
                             text: text.to_string(),
-                        },
-                        Some(event.timestamp),
-                    );
+                        }
+                    } else {
+                        OutputEvent::UserPrompt {
+                            text: text.to_string(),
+                        }
+                    };
+                    ui_state.apply_output_event_at(&output_event, Some(event.timestamp));
                 }
             }
             Some(SessionEventKind::AssistantChunk) => {
@@ -61,6 +74,9 @@ pub(crate) fn hydrate_session_history(
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
+                    if !text.trim().is_empty() {
+                        assistant_chunks_in_current_response = true;
+                    }
                     if !text.is_empty() {
                         pending_assistant_timestamp.get_or_insert(event.timestamp);
                     }
@@ -230,13 +246,29 @@ pub(crate) fn hydrate_session_history(
                 }
             }
             Some(SessionEventKind::TurnStatus) => {
-                let status = match event
-                    .payload
-                    .get("status")
-                    .and_then(serde_json::Value::as_str)
+                let Some(payload) = event.turn_status_payload() else {
+                    continue;
+                };
+                if matches!(
+                    payload.status,
+                    TurnStatus::Cancelled | TurnStatus::Failed | TurnStatus::CompactionRequired
+                ) && !assistant_chunks_in_current_response
+                    && pending_assistant_text.trim().is_empty()
+                    && !restored_terminal_assistant_text
+                    && let Some(text) = payload.assistant_text.as_deref()
+                    && !text.trim().is_empty()
                 {
-                    Some("cancelled") => Some(ActivityStatus::Canceled),
-                    Some("failed") => Some(ActivityStatus::Failed),
+                    ui_state.apply_output_event_at(
+                        &OutputEvent::AssistantComplete {
+                            text: text.to_string(),
+                        },
+                        Some(event.timestamp),
+                    );
+                    restored_terminal_assistant_text = true;
+                }
+                let status = match payload.status {
+                    TurnStatus::Cancelled => Some(ActivityStatus::Canceled),
+                    TurnStatus::Failed => Some(ActivityStatus::Failed),
                     _ => None,
                 };
                 if let Some(status) = status {
@@ -594,9 +626,8 @@ fn provider_context_injection_activity_id(
 ) -> ActivityId {
     let phase = injection.phase.as_str();
     if let Some(parent_activity_id) = parent_activity_id {
-        ActivityId::new(format!(
-            "{}/{phase}-provider-context-injection-{}",
-            parent_activity_id.as_str(),
+        parent_activity_id.child(format!(
+            "{phase}-provider-context-injection-{}",
             injection.content_key()
         ))
     } else {
@@ -1270,7 +1301,7 @@ mod tests {
     }
 
     #[test]
-    fn hydrate_interrupted_tool_uses_terminal_status_and_keeps_params() {
+    fn hydrate_interrupted_tool_accepts_legacy_canceled_status_and_keeps_params() {
         let temp = tempfile::TempDir::new().unwrap();
         let events = vec![
             crate::sessions::SessionEvent::new(
@@ -1283,7 +1314,7 @@ mod tests {
                 "turn_status",
                 "interrupted".to_string(),
                 temp.path().to_path_buf(),
-                serde_json::json!({"status":"cancelled","assistant_text":""}),
+                serde_json::json!({"status":"canceled","assistant_text":""}),
             ),
         ];
         let mut ui_state = state::MissionControlState::default();
@@ -1297,6 +1328,50 @@ mod tests {
         assert!(detail.contains("\"metadata\": {}"), "{detail}");
         let (_, output) = detail.split_once("Sanitized Output:").unwrap();
         assert!(output.trim().is_empty(), "{detail}");
+    }
+
+    #[test]
+    fn hydrate_interrupted_tools_close_with_malformed_assistant_text() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for (status, expected_status, expected_label) in [
+            ("failed", ActivityStatus::Failed, "Status: FAILED"),
+            ("cancelled", ActivityStatus::Canceled, "Status: CANCELED"),
+        ] {
+            let session_id = format!("interrupted-{status}");
+            let events = vec![
+                crate::sessions::SessionEvent::new(
+                    "tool_call",
+                    session_id.clone(),
+                    temp.path().to_path_buf(),
+                    serde_json::json!({
+                        "id":"call_interrupted",
+                        "name":"write",
+                        "arguments":{"path":"a.txt","content":"draft"}
+                    }),
+                ),
+                crate::sessions::SessionEvent::new(
+                    "turn_status",
+                    session_id,
+                    temp.path().to_path_buf(),
+                    serde_json::json!({
+                        "status":status,
+                        "assistant_text":{"not":"text"}
+                    }),
+                ),
+            ];
+            let mut ui_state = state::MissionControlState::default();
+
+            hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+            let node = ui_state
+                .nodes
+                .get(&ActivityId::new("call_interrupted"))
+                .unwrap();
+            assert_eq!(node.status, expected_status, "{status}: {node:?}");
+            let detail = ui_state.selected_activity_text();
+            assert!(detail.contains(expected_label), "{status}: {detail}");
+            assert!(detail.contains("\"path\": \"a.txt\""), "{status}: {detail}");
+        }
     }
 
     #[test]
@@ -1679,6 +1754,154 @@ mod tests {
                 ("bytes".to_string(), "1234".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn hydrate_automatic_compaction_prompt_preserves_legacy_display_provenance() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut event = crate::sessions::SessionEvent::new(
+            "user_input",
+            "automatic-prompt".to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({
+                "text":"continue after compaction",
+                "origin":"automatic_compaction"
+            }),
+        );
+        event.timestamp =
+            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 3, 4, 5).unwrap();
+        let timestamp = event.timestamp;
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &[event], &InjectedContentSettings::default());
+
+        assert_eq!(
+            ui_state.transcript.get(0).unwrap().kind(),
+            &crate::tui::transcript::TranscriptEntryKind::UserPrompt { automatic: true }
+        );
+        let card = &crate::tui::transcript_cards::project_cards(&ui_state)[0];
+        assert_eq!(
+            card.role,
+            crate::tui::transcript_cards::TranscriptCardRole::Diagnostic
+        );
+        assert_eq!(card.body, "you [automatic]: continue after compaction");
+        assert!(
+            crate::tui::transcript_cards::visual_text(&ui_state)
+                .contains("you [automatic]: continue after compaction")
+        );
+        assert_eq!(
+            ui_state.transcript_timestamp(0),
+            Some(timestamp.with_timezone(&chrono::Local))
+        );
+    }
+
+    #[test]
+    fn hydrate_terminal_status_restores_chunkless_assistant_text_once() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for wire_status in ["cancelled", "failed", "compaction_required"] {
+            let session_id = format!("terminal-{wire_status}");
+            let event = |event_type, payload| {
+                crate::sessions::SessionEvent::new(
+                    event_type,
+                    session_id.clone(),
+                    temp.path().to_path_buf(),
+                    payload,
+                )
+            };
+            let user = event("user_input", serde_json::json!({"text":"prompt"}));
+            let mut terminal = event(
+                "turn_status",
+                serde_json::json!({
+                    "status":wire_status,
+                    "assistant_text":"partial answer"
+                }),
+            );
+            terminal.timestamp =
+                chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 3, 4, 6).unwrap();
+            let terminal_timestamp = terminal.timestamp;
+            let repeated = event(
+                "turn_status",
+                serde_json::json!({
+                    "status":wire_status,
+                    "assistant_text":"different duplicate"
+                }),
+            );
+            let mut ui_state = state::MissionControlState::default();
+
+            hydrate_session_history(
+                &mut ui_state,
+                &[user, terminal, repeated],
+                &InjectedContentSettings::default(),
+            );
+
+            assert_eq!(
+                ui_state.transcript,
+                vec![
+                    "you: prompt".to_string(),
+                    "assistant: partial answer".to_string(),
+                ],
+                "{wire_status}"
+            );
+            assert_eq!(
+                ui_state.transcript.get(1).unwrap().kind(),
+                &crate::tui::transcript::TranscriptEntryKind::Assistant
+            );
+            assert_eq!(
+                ui_state.transcript_timestamp(1),
+                Some(terminal_timestamp.with_timezone(&chrono::Local)),
+                "{wire_status}"
+            );
+        }
+    }
+
+    #[test]
+    fn hydrate_terminal_status_skips_existing_chunks_and_malformed_text() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                "terminal-chunk".to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let mut with_chunk = state::MissionControlState::default();
+        hydrate_session_history(
+            &mut with_chunk,
+            &[
+                event("user_input", serde_json::json!({"text":"prompt"})),
+                event("assistant_chunk", serde_json::json!({"text":"streamed"})),
+                event(
+                    "turn_status",
+                    serde_json::json!({
+                        "status":"failed",
+                        "assistant_text":"fallback must not duplicate"
+                    }),
+                ),
+            ],
+            &InjectedContentSettings::default(),
+        );
+        assert_eq!(
+            with_chunk.transcript,
+            vec!["you: prompt".to_string(), "assistant: streamed".to_string()]
+        );
+
+        let mut malformed = state::MissionControlState::default();
+        hydrate_session_history(
+            &mut malformed,
+            &[
+                event("user_input", serde_json::json!({"text":"prompt"})),
+                event(
+                    "turn_status",
+                    serde_json::json!({
+                        "status":"failed",
+                        "assistant_text":{"not":"text"}
+                    }),
+                ),
+            ],
+            &InjectedContentSettings::default(),
+        );
+        assert_eq!(malformed.transcript, vec!["you: prompt".to_string()]);
     }
 
     fn provider_context_injection_event(

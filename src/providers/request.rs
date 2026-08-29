@@ -21,6 +21,14 @@ pub struct ProviderSelection {
 
 impl ProviderSelection {
     pub fn from_config(config: &EffectiveConfig) -> Result<Self, ConfigError> {
+        let selection = Self::from_config_without_auth(config);
+        if !config.auth_state().is_ready() {
+            return Err(config.missing_auth_error());
+        }
+        Ok(selection)
+    }
+
+    pub(crate) fn from_config_without_auth(config: &EffectiveConfig) -> Self {
         let provider = config
             .provider
             .clone()
@@ -29,10 +37,7 @@ impl ProviderSelection {
             .model
             .clone()
             .unwrap_or_else(|| default_model_for_provider(&provider).to_string());
-        if !config.auth_state().is_ready() {
-            return Err(config.missing_auth_error());
-        }
-        Ok(Self { provider, model })
+        Self { provider, model }
     }
 }
 

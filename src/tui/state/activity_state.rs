@@ -30,11 +30,8 @@ pub(super) struct ActiveSubagentTask {
 }
 
 impl ActiveToolTranscript {
-    pub(super) fn render_line(&self) -> String {
-        let mut line = format!(
-            "tool: ● {}{PADDED_INLINE_SEPARATOR}{}",
-            self.label, self.activity
-        );
+    pub(super) fn render_body(&self) -> String {
+        let mut line = format!("● {}{PADDED_INLINE_SEPARATOR}{}", self.label, self.activity);
         if let Some(subagents) = &self.subagents {
             for task in &subagents.tasks {
                 let branch = if subagents
@@ -64,6 +61,9 @@ impl ActiveToolTranscript {
         }
         transcript::sanitize_preview(&line)
     }
+    pub(super) fn render_entry(&self) -> transcript::TranscriptEntry {
+        transcript::TranscriptEntry::tool(self.render_body())
+    }
 }
 
 impl ActiveSubagentTranscript {
@@ -78,7 +78,7 @@ impl ActiveSubagentTranscript {
                     .map(|(index, task)| {
                         let task_key = format!("g{}", index + 1);
                         ActiveSubagentTask {
-                            id: ActivityId::new(format!("{}/{task_key}", parent_id.as_str())),
+                            id: parent_id.child(&task_key),
                             label: task_label(&task_key, task),
                             status: ActivityStatus::Queued,
                             usage: None,
@@ -95,15 +95,15 @@ impl ActiveSubagentTranscript {
         &mut self,
         id: &ActivityId,
     ) -> Option<&mut ActiveSubagentTask> {
-        self.tasks.iter_mut().find(|task| {
-            id == &task.id || id.as_str().starts_with(&format!("{}/", task.id.as_str()))
-        })
+        self.tasks
+            .iter_mut()
+            .find(|task| id == &task.id || id.is_path_descendant_of(&task.id))
     }
 
     pub(super) fn task_for_descendant(&self, id: &ActivityId) -> Option<&ActiveSubagentTask> {
-        self.tasks.iter().find(|task| {
-            id == &task.id || id.as_str().starts_with(&format!("{}/", task.id.as_str()))
-        })
+        self.tasks
+            .iter()
+            .find(|task| id == &task.id || id.is_path_descendant_of(&task.id))
     }
 
     pub(super) fn task_id_from_prefixed_descendant(
@@ -111,27 +111,22 @@ impl ActiveSubagentTranscript {
         parent_id: &ActivityId,
         id: &ActivityId,
     ) -> Option<ActivityId> {
-        let rest = id
-            .as_str()
-            .strip_prefix(&format!("{}/", parent_id.as_str()))?;
-        let task_key = rest.split('/').next().filter(|key| !key.is_empty())?;
-        Some(ActivityId::new(format!(
-            "{}/{task_key}",
-            parent_id.as_str()
-        )))
+        let task_key = id
+            .path_suffix_after(parent_id)?
+            .split('/')
+            .next()
+            .filter(|key| !key.is_empty())?;
+        Some(parent_id.child(task_key))
     }
 
     pub(super) fn ensure_task_from_descendant(&mut self, parent_id: &ActivityId, id: &ActivityId) {
-        let Some(rest) = id
-            .as_str()
-            .strip_prefix(&format!("{}/", parent_id.as_str()))
+        let Some(task_key) = id
+            .path_suffix_after(parent_id)
+            .and_then(|rest| rest.split('/').next().filter(|key| !key.is_empty()))
         else {
             return;
         };
-        let Some(task_key) = rest.split('/').next().filter(|key| !key.is_empty()) else {
-            return;
-        };
-        let task_id = ActivityId::new(format!("{}/{task_key}", parent_id.as_str()));
+        let task_id = parent_id.child(task_key);
         if self.tasks.iter().any(|task| task.id == task_id) {
             return;
         }
@@ -277,14 +272,8 @@ fn root_activity_text(status: ActivityStatus, metadata: &ActivityMetadata) -> St
 }
 
 use super::MissionControlState;
-use crate::tui::activity::{self, ActivityNode};
+use crate::tui::activity::{self, ActivityNode, ActivityParentProvenance};
 use std::collections::HashSet;
-
-fn activity_id_has_path_ancestor(id: &ActivityId, ancestor: &ActivityId) -> bool {
-    id.as_str()
-        .strip_prefix(ancestor.as_str())
-        .is_some_and(|rest| rest.starts_with('/'))
-}
 
 impl MissionControlState {
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
@@ -310,10 +299,7 @@ impl MissionControlState {
 
         let previous_visible_len = self.visible_node_count();
         let previous_selected = self.selected_activity_id();
-        let was_following_activity_tail = previous_visible_len == 0
-            || self.selected >= previous_visible_len.saturating_sub(1)
-            || (self.activity_follow_tail
-                && self.activity_scroll_offset() != usize::from(u16::MAX));
+        let was_following_activity_tail = previous_visible_len == 0 || self.activity_follow_tail;
 
         let mut invalidate_visible_nodes = false;
         let mut invalidate_selected_detail = false;
@@ -329,6 +315,10 @@ impl MissionControlState {
                 unreachable!("Fast activity was handled above")
             }
         };
+        let previous_transcript_activity_entries = match &event {
+            ActivityEvent::Started { id, .. } => self.transcript_activity_entries_for_event(id),
+            _ => Vec::new(),
+        };
 
         match event {
             ActivityEvent::Started {
@@ -342,19 +332,38 @@ impl MissionControlState {
                 invalidate_visible_nodes |= new_node;
                 invalidate_selected_detail |=
                     self.activity_update_affects_selected_detail(&previous_selected, &id);
-                let attached_parent_id =
-                    parent_id.filter(|parent_id| self.nodes.contains_key(parent_id));
+                let requested_parent_id = parent_id
+                    .as_ref()
+                    .filter(|parent_id| self.nodes.contains_key(*parent_id))
+                    .cloned();
+                let incoming_parent_provenance = match &parent_id {
+                    Some(parent_id) => ActivityParentProvenance::Declared(parent_id.clone()),
+                    None => ActivityParentProvenance::ExplicitRoot,
+                };
+                let (previous_parent_id, previous_parent_provenance) = self
+                    .nodes
+                    .get(&id)
+                    .map(|node| (node.parent_id.clone(), node.parent_provenance.clone()))
+                    .unwrap_or((None, ActivityParentProvenance::Unavailable));
+                let parent_assignment_rejected = requested_parent_id
+                    .as_ref()
+                    .is_some_and(|parent_id| self.parent_assignment_would_cycle(&id, parent_id));
+                let (attached_parent_id, parent_provenance) = if parent_assignment_rejected {
+                    if new_node {
+                        (None, incoming_parent_provenance)
+                    } else {
+                        (previous_parent_id.clone(), previous_parent_provenance)
+                    }
+                } else {
+                    (requested_parent_id, incoming_parent_provenance)
+                };
                 if new_node {
                     self.attach(&id, attached_parent_id.as_ref());
                     self.expanded.insert(id.clone());
-                } else {
-                    let previous_parent_id =
-                        self.nodes.get(&id).and_then(|node| node.parent_id.clone());
-                    if previous_parent_id != attached_parent_id {
-                        self.detach(&id, previous_parent_id.as_ref());
-                        self.attach(&id, attached_parent_id.as_ref());
-                        invalidate_visible_nodes = true;
-                    }
+                } else if previous_parent_id != attached_parent_id {
+                    self.detach(&id, previous_parent_id.as_ref());
+                    self.attach(&id, attached_parent_id.as_ref());
+                    invalidate_visible_nodes = true;
                 }
                 let (preview, preview_truncated) = self
                     .nodes
@@ -376,6 +385,7 @@ impl MissionControlState {
                     ActivityNode {
                         id: id.clone(),
                         parent_id: attached_parent_id,
+                        parent_provenance,
                         kind: kind.clone(),
                         status,
                         metadata,
@@ -394,6 +404,7 @@ impl MissionControlState {
                         },
                     },
                 );
+                invalidate_visible_nodes |= self.reattach_waiting_children(&id);
                 if let Some(parent_id) = parent_for_transcript.as_ref() {
                     self.update_tool_transcript(parent_id, &format!("current: {metadata_label}"));
                 } else if let Some(root_activity) = root_activity {
@@ -415,6 +426,7 @@ impl MissionControlState {
                         ActivityNode {
                             id: id.clone(),
                             parent_id: None,
+                            parent_provenance: ActivityParentProvenance::Unavailable,
                             kind: ActivityKind::Diagnostic,
                             status: ActivityStatus::Running,
                             metadata: ActivityMetadata::new(id.as_str()),
@@ -463,6 +475,7 @@ impl MissionControlState {
                         ActivityNode {
                             id: id.clone(),
                             parent_id: None,
+                            parent_provenance: ActivityParentProvenance::Unavailable,
                             kind: ActivityKind::Tool,
                             status: detail.status,
                             metadata: ActivityMetadata::new(detail.label.as_ref()),
@@ -528,6 +541,7 @@ impl MissionControlState {
                         ActivityNode {
                             id: id.clone(),
                             parent_id: None,
+                            parent_provenance: ActivityParentProvenance::Unavailable,
                             kind: ActivityKind::Diagnostic,
                             status,
                             metadata: metadata
@@ -577,11 +591,15 @@ impl MissionControlState {
 
         if invalidate_visible_nodes {
             self.invalidate_activity_visible_nodes_cache();
+            self.normalize_selection_after_visible_change(previous_selected.clone());
         }
         if invalidate_selected_detail {
             self.invalidate_selected_activity_detail_cache();
         }
-        self.invalidate_transcript_activity_caches_for_event(&activity_event_id);
+        self.invalidate_transcript_activity_caches_for_event(
+            &activity_event_id,
+            previous_transcript_activity_entries,
+        );
         self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
     }
 
@@ -604,7 +622,7 @@ impl MissionControlState {
         }
         for node in self.nodes.values() {
             if matches!(node.kind, ActivityKind::SubagentTask)
-                && (node.id == *id || activity_id_has_path_ancestor(id, &node.id))
+                && (node.id == *id || self.activity_is_descendant_of(id, &node.id))
             {
                 affected.insert(node.id.clone());
             }
@@ -627,33 +645,75 @@ impl MissionControlState {
         selected == id || self.activity_is_descendant_of(id, selected)
     }
 
-    pub(super) fn activity_is_descendant_of(&self, id: &ActivityId, ancestor: &ActivityId) -> bool {
-        let mut parent = self.nodes.get(id).and_then(|node| node.parent_id.clone());
-        while let Some(parent_id) = parent {
-            if &parent_id == ancestor {
+    pub(crate) fn activity_is_descendant_of(&self, id: &ActivityId, ancestor: &ActivityId) -> bool {
+        // Visual parent links are authoritative when present. Path-shaped ids
+        // are only a fallback for nodes whose creator did not provide parent
+        // information or for ids not yet present in the graph. Explicit roots
+        // and unresolved declared parents must not inherit path ancestry.
+        if id == ancestor {
+            return false;
+        }
+        let Some(_) = self.nodes.get(id) else {
+            return id.is_path_descendant_of(ancestor);
+        };
+
+        let mut current = id;
+        let mut visited = HashSet::new();
+        let mut has_visual_parent = false;
+        loop {
+            if !visited.insert(current.clone()) {
+                return false;
+            }
+            let Some(node) = self.nodes.get(current) else {
+                return false;
+            };
+            let Some(parent_id) = node.parent_id.as_ref() else {
+                return !has_visual_parent
+                    && matches!(
+                        &node.parent_provenance,
+                        ActivityParentProvenance::Unavailable
+                    )
+                    && id.is_path_descendant_of(ancestor);
+            };
+            has_visual_parent = true;
+            if parent_id == ancestor {
                 return true;
             }
-            parent = self
-                .nodes
-                .get(&parent_id)
-                .and_then(|node| node.parent_id.clone());
+            if !self.nodes.contains_key(parent_id) {
+                return false;
+            }
+            current = parent_id;
         }
-        false
     }
 
-    fn invalidate_transcript_activity_caches_for_event(&self, id: &ActivityId) {
+    fn transcript_activity_entries_for_event(&self, id: &ActivityId) -> Vec<usize> {
         if self.transcript_activity_links.is_empty() {
-            return;
+            return Vec::new();
         }
-        let affected_entries = self
-            .transcript_activity_links
+        self.transcript_activity_links
             .iter()
             .filter_map(|(index, link)| {
                 self.activity_event_affects_transcript_link(id, &link.activity_id)
                     .then(|| self.transcript_local_index(*index))
                     .flatten()
             })
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    fn invalidate_transcript_activity_caches_for_event(
+        &self,
+        id: &ActivityId,
+        previous_entries: Vec<usize>,
+    ) {
+        let current_entries = self.transcript_activity_entries_for_event(id);
+        if previous_entries.is_empty() {
+            self.invalidate_transcript_entries_cache(current_entries);
+            return;
+        }
+        let mut affected_entries = previous_entries;
+        affected_entries.extend(current_entries);
+        affected_entries.sort_unstable();
+        affected_entries.dedup();
         self.invalidate_transcript_entries_cache(affected_entries);
     }
 
@@ -665,8 +725,6 @@ impl MissionControlState {
         event_id == linked_id
             || self.activity_is_descendant_of(event_id, linked_id)
             || self.activity_is_descendant_of(linked_id, event_id)
-            || activity_id_has_path_ancestor(event_id, linked_id)
-            || activity_id_has_path_ancestor(linked_id, event_id)
     }
 
     fn follow_activity_tail_after_append(
@@ -678,11 +736,18 @@ impl MissionControlState {
             return;
         }
         let visible_len = self.visible_node_count();
-        if visible_len <= previous_visible_len {
+        if visible_len == 0 {
+            self.selected = 0;
+            self.set_scroll_offset(&self.scroll_views.activity_tree, 0);
+            return;
+        }
+
+        let tail = visible_len.saturating_sub(1);
+        if visible_len <= previous_visible_len && self.selected == tail {
             return;
         }
         let previous = self.selected;
-        self.selected = visible_len.saturating_sub(1);
+        self.selected = tail;
         if previous_visible_len > 0 {
             self.set_scroll_offset(&self.scroll_views.activity_tree, usize::MAX);
         }
@@ -692,9 +757,63 @@ impl MissionControlState {
         }
     }
 
+    fn parent_assignment_would_cycle(&self, id: &ActivityId, parent: &ActivityId) -> bool {
+        let mut current = parent;
+        let mut visited = HashSet::new();
+        loop {
+            if current == id || !visited.insert(current.clone()) {
+                return true;
+            }
+            let Some(node) = self.nodes.get(current) else {
+                return false;
+            };
+            let Some(next) = node.parent_id.as_ref() else {
+                return false;
+            };
+            current = next;
+        }
+    }
+
+    fn reattach_waiting_children(&mut self, parent_id: &ActivityId) -> bool {
+        let waiting_children = self
+            .nodes
+            .iter()
+            .filter(|(_, node)| {
+                node.parent_id.is_none()
+                    && matches!(
+                        &node.parent_provenance,
+                        ActivityParentProvenance::Declared(declared_parent)
+                            if declared_parent == parent_id
+                    )
+            })
+            .map(|(child_id, _)| child_id.clone())
+            .collect::<Vec<_>>();
+        let mut changed = false;
+        for child_id in waiting_children {
+            if self.parent_assignment_would_cycle(&child_id, parent_id) {
+                continue;
+            }
+            self.attach(&child_id, Some(parent_id));
+            changed |= self
+                .nodes
+                .get(&child_id)
+                .is_some_and(|node| node.parent_id.as_ref() == Some(parent_id));
+        }
+        changed
+    }
+
     pub(super) fn attach(&mut self, id: &ActivityId, parent: Option<&ActivityId>) {
-        match parent.filter(|parent| self.nodes.contains_key(*parent)) {
+        let parent = parent
+            .filter(|parent| self.nodes.contains_key(*parent))
+            .cloned();
+        if let Some(parent) = parent.as_ref()
+            && self.parent_assignment_would_cycle(id, parent)
+        {
+            return;
+        }
+        match parent.as_ref() {
             Some(parent) => {
+                self.roots.retain(|root| root != id);
                 let children = self.children.entry(parent.clone()).or_default();
                 if !children.contains(id) {
                     children.push(id.clone());
@@ -706,6 +825,9 @@ impl MissionControlState {
                 }
             }
         }
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.parent_id = parent;
+        }
     }
 
     fn detach(&mut self, id: &ActivityId, parent: Option<&ActivityId>) {
@@ -715,11 +837,18 @@ impl MissionControlState {
         {
             children.retain(|child| child != id);
         }
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.parent_id = None;
+        }
     }
 
     fn aggregate_parent_status(&mut self, id: &ActivityId) {
         let mut parent = self.nodes.get(id).and_then(|node| node.parent_id.clone());
+        let mut visited = HashSet::new();
         while let Some(parent_id) = parent {
+            if !visited.insert(parent_id.clone()) {
+                break;
+            }
             let statuses = self.children.get(&parent_id).cloned().unwrap_or_default();
             let failed = statuses.iter().any(|child| {
                 self.nodes.get(child).is_some_and(|node| {
@@ -856,16 +985,53 @@ impl MissionControlState {
             let is_task = task.id == *id;
             let update = update.take()?;
             update(task, is_task);
-            Some((active.index, active.render_line()))
+            Some((active.index, active.render_entry()))
         });
 
-        if let Some((absolute_index, line)) = rendered
+        if let Some((absolute_index, entry)) = rendered
             && let Some(index) = self.transcript_local_index(absolute_index)
-            && let Some(transcript_line) = self.transcript.get_mut(index)
+            && let Some(transcript_entry) = self.transcript.get_mut(index)
         {
-            *transcript_line = line;
+            *transcript_entry = entry;
             self.invalidate_transcript_entry_cache(index);
         }
+    }
+
+    fn has_complete_activity_parent_graph(&self, id: &ActivityId) -> bool {
+        let Some(_) = self.nodes.get(id) else {
+            return false;
+        };
+        let mut current = id;
+        let mut visited = HashSet::new();
+        loop {
+            if !visited.insert(current.clone()) {
+                return true;
+            }
+            let Some(node) = self.nodes.get(current) else {
+                return false;
+            };
+            match &node.parent_provenance {
+                ActivityParentProvenance::Unavailable => return false,
+                ActivityParentProvenance::ExplicitRoot => return true,
+                ActivityParentProvenance::Declared(declared_parent) => {
+                    if node.parent_id.as_ref() != Some(declared_parent)
+                        || !self.nodes.contains_key(declared_parent)
+                    {
+                        return false;
+                    }
+                    current = declared_parent;
+                }
+            }
+        }
+    }
+
+    fn activity_path_fallback_allowed(&self, id: &ActivityId) -> bool {
+        self.nodes.get(id).is_none_or(|node| {
+            matches!(
+                &node.parent_provenance,
+                ActivityParentProvenance::Unavailable
+            )
+        })
     }
 
     fn resolve_subagent_transcript_task(
@@ -877,39 +1043,20 @@ impl MissionControlState {
         if let Some(task) = subagents.tasks.iter().find(|task| task.id == *id) {
             return Some(task.id.clone());
         }
+        if let Some(task) = subagents
+            .tasks
+            .iter()
+            .find(|task| self.activity_is_descendant_of(id, &task.id))
+        {
+            return Some(task.id.clone());
+        }
+        if self.has_complete_activity_parent_graph(id) || !self.activity_path_fallback_allowed(id) {
+            return None;
+        }
         if let Some(task) = subagents.task_for_descendant(id) {
             return Some(task.id.clone());
         }
-        if let Some(task_id) = subagents.task_id_from_prefixed_descendant(parent_id, id) {
-            return Some(task_id);
-        }
-
-        let mut ancestor = self.nodes.get(id).and_then(|node| node.parent_id.clone());
-        let mut visited = HashSet::new();
-        while let Some(ancestor_id) = ancestor {
-            if !visited.insert(ancestor_id.clone()) {
-                break;
-            }
-            if let Some(task) = subagents.tasks.iter().find(|task| task.id == ancestor_id) {
-                return Some(task.id.clone());
-            }
-            if let Some(task) = subagents.task_for_descendant(&ancestor_id) {
-                return Some(task.id.clone());
-            }
-            if let Some(task_id) =
-                subagents.task_id_from_prefixed_descendant(parent_id, &ancestor_id)
-            {
-                return Some(task_id);
-            }
-            if ancestor_id == *parent_id {
-                break;
-            }
-            ancestor = self
-                .nodes
-                .get(&ancestor_id)
-                .and_then(|node| node.parent_id.clone());
-        }
-        None
+        subagents.task_id_from_prefixed_descendant(parent_id, id)
     }
 
     fn activity_child_progress(&self, parent_id: &ActivityId) -> String {
@@ -971,5 +1118,137 @@ mod tests {
     fn bounded_transcript_label_keeps_ascii_truncation_shape() {
         assert_eq!(bounded_transcript_label("abcdef", 3), "ab…");
         assert_eq!(bounded_transcript_label("abc", 3), "abc");
+    }
+    #[test]
+    fn explicit_activity_parent_graph_wins_over_conflicting_id_path() {
+        let mut state = MissionControlState::default();
+        let path_parent = ActivityId::new("batch");
+        let graph_parent = ActivityId::new("other");
+        let child = path_parent.child("g1");
+
+        for (id, parent_id) in [
+            (path_parent.clone(), None),
+            (graph_parent.clone(), None),
+            (child.clone(), Some(graph_parent.clone())),
+        ] {
+            state.apply_activity_event(ActivityEvent::Started {
+                id,
+                parent_id,
+                kind: ActivityKind::SubagentTask,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new("activity"),
+            });
+        }
+
+        assert!(state.activity_is_descendant_of(&child, &graph_parent));
+        assert!(!state.activity_is_descendant_of(&child, &path_parent));
+        assert!(!state.activity_event_affects_transcript_link(&child, &path_parent));
+    }
+
+    #[test]
+    fn explicit_activity_root_does_not_inherit_path_ancestry() {
+        let mut state = MissionControlState::default();
+        let path_parent = ActivityId::new("batch");
+        let explicit_root = path_parent.child("g1");
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: path_parent.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentBatch,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("batch"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: explicit_root.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("root task"),
+        });
+
+        assert_eq!(state.nodes[&explicit_root].parent_id, None);
+        assert_eq!(
+            &state.nodes[&explicit_root].parent_provenance,
+            &ActivityParentProvenance::ExplicitRoot
+        );
+        assert!(!state.activity_is_descendant_of(&explicit_root, &path_parent));
+    }
+
+    #[test]
+    fn declared_activity_parent_reattaches_when_parent_arrives() {
+        let mut state = MissionControlState::default();
+        let parent = ActivityId::new("batch");
+        let child = parent.child("g1");
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: child.clone(),
+            parent_id: Some(parent.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("child"),
+        });
+        assert_eq!(state.roots, vec![child.clone()]);
+        assert_eq!(state.nodes[&child].parent_id, None);
+        assert_eq!(
+            &state.nodes[&child].parent_provenance,
+            &ActivityParentProvenance::Declared(parent.clone())
+        );
+        assert!(!state.activity_is_descendant_of(&child, &parent));
+        assert!(!state.activity_event_affects_transcript_link(&child, &parent));
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentBatch,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("parent"),
+        });
+
+        assert_eq!(state.roots, vec![parent.clone()]);
+        assert_eq!(state.children.get(&parent), Some(&vec![child.clone()]));
+        assert_eq!(state.nodes[&child].parent_id, Some(parent.clone()));
+        assert!(state.activity_is_descendant_of(&child, &parent));
+        assert!(state.activity_event_affects_transcript_link(&child, &parent));
+        assert_eq!(state.visible_nodes(), vec![(0, parent), (1, child)]);
+    }
+
+    #[test]
+    fn cyclic_activity_parent_assignment_preserves_existing_tree() {
+        let mut state = MissionControlState::default();
+        let root = ActivityId::new("cycle/root");
+        let child = root.child("child");
+        let path_root = ActivityId::new("cycle");
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: root.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("root"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: child.clone(),
+            parent_id: Some(root.clone()),
+            kind: ActivityKind::Assistant,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("child"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: root.clone(),
+            parent_id: Some(child.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("root"),
+        });
+
+        assert_eq!(state.roots, vec![root.clone()]);
+        assert_eq!(state.children.get(&root), Some(&vec![child.clone()]));
+        assert_eq!(state.nodes[&root].parent_id, None);
+        assert_eq!(
+            &state.nodes[&root].parent_provenance,
+            &ActivityParentProvenance::ExplicitRoot
+        );
+        assert!(!state.activity_is_descendant_of(&child, &path_root));
+        assert_eq!(state.visible_nodes(), vec![(0, root), (1, child)]);
     }
 }

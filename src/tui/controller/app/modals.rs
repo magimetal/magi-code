@@ -82,11 +82,8 @@ impl MissionControlApp {
                     .list_tool_definitions()
                     .into_iter()
                     .map(|(name, _)| {
-                        let server = name
-                            .strip_prefix("mcp__")
-                            .and_then(|rest| rest.split("__").next())
-                            .unwrap_or("unknown")
-                            .to_string();
+                        let server = name.server().to_string();
+                        let name = name.to_string();
                         state::ToolToggleRow {
                             enabled: !disabled.contains(&name),
                             name,

@@ -38,15 +38,36 @@ pub(crate) enum WebExtractOperation {
 }
 
 impl WebExtractOperation {
+    pub(crate) const OUTLINE_NAME: &'static str = "outline";
+    pub(crate) const LOCATE_NAME: &'static str = "locate";
+    pub(crate) const TEXT_NAME: &'static str = "text";
+    pub(crate) const ATTRIBUTE_NAME: &'static str = "attribute";
+    pub(crate) const COUNT_NAME: &'static str = "count";
+    pub(crate) const ROWS_NAME: &'static str = "rows";
+    pub(crate) const TABLE_NAME: &'static str = "table";
+    pub(crate) const EXTERNAL_NAMES: &'static [&'static str] = &[
+        Self::OUTLINE_NAME,
+        Self::LOCATE_NAME,
+        Self::TEXT_NAME,
+        Self::ATTRIBUTE_NAME,
+        Self::COUNT_NAME,
+        Self::ROWS_NAME,
+        Self::TABLE_NAME,
+    ];
+
+    pub(crate) fn external_names() -> impl Iterator<Item = &'static str> {
+        Self::EXTERNAL_NAMES.iter().copied()
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::Outline => "outline",
-            Self::Locate => "locate",
-            Self::Text => "text",
-            Self::Attribute => "attribute",
-            Self::Count => "count",
-            Self::Rows => "rows",
-            Self::Table => "table",
+            Self::Outline => Self::OUTLINE_NAME,
+            Self::Locate => Self::LOCATE_NAME,
+            Self::Text => Self::TEXT_NAME,
+            Self::Attribute => Self::ATTRIBUTE_NAME,
+            Self::Count => Self::COUNT_NAME,
+            Self::Rows => Self::ROWS_NAME,
+            Self::Table => Self::TABLE_NAME,
         }
     }
 }
@@ -153,57 +174,58 @@ impl WebExtractArgs {
             anyhow::bail!("offset must be at most {WEB_EXTRACT_MAX_OFFSET}");
         }
 
+        let operation_name = self.operation.as_str();
         match self.operation {
             WebExtractOperation::Outline => {
-                reject_present(self.query.is_some(), "outline", "query")?;
-                reject_present(self.selector.is_some(), "outline", "selector")?;
-                reject_present(self.attribute.is_some(), "outline", "attribute")?;
-                reject_present(self.fields.is_some(), "outline", "fields")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
             WebExtractOperation::Locate => {
-                require_present(self.query.is_some(), "locate", "query")?;
-                reject_present(self.selector.is_some(), "locate", "selector")?;
-                reject_present(self.attribute.is_some(), "locate", "attribute")?;
-                reject_present(self.fields.is_some(), "locate", "fields")?;
+                require_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
             WebExtractOperation::Text => {
-                require_present(self.selector.is_some(), "text", "selector")?;
-                reject_present(self.query.is_some(), "text", "query")?;
-                reject_present(self.attribute.is_some(), "text", "attribute")?;
-                reject_present(self.fields.is_some(), "text", "fields")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
             WebExtractOperation::Attribute => {
-                require_present(self.selector.is_some(), "attribute", "selector")?;
-                require_present(self.attribute.is_some(), "attribute", "attribute")?;
-                reject_present(self.query.is_some(), "attribute", "query")?;
-                reject_present(self.fields.is_some(), "attribute", "fields")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
+                require_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
             WebExtractOperation::Count => {
-                require_present(self.selector.is_some(), "count", "selector")?;
-                reject_present(self.query.is_some(), "count", "query")?;
-                reject_present(self.attribute.is_some(), "count", "attribute")?;
-                reject_present(self.fields.is_some(), "count", "fields")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
                 if self.limit.is_some() || self.offset.is_some() {
-                    anyhow::bail!("count does not support limit or offset");
+                    anyhow::bail!("{operation_name} does not support limit or offset");
                 }
             }
             WebExtractOperation::Rows => {
-                require_present(self.selector.is_some(), "rows", "selector")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
                 require_present(
                     self.fields
                         .as_ref()
                         .is_some_and(|fields| !fields.is_empty()),
-                    "rows",
+                    operation_name,
                     "at least one field",
                 )?;
-                reject_present(self.query.is_some(), "rows", "query")?;
-                reject_present(self.attribute.is_some(), "rows", "attribute")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
             }
             WebExtractOperation::Table => {
-                require_present(self.selector.is_some(), "table", "selector")?;
-                reject_present(self.query.is_some(), "table", "query")?;
-                reject_present(self.attribute.is_some(), "table", "attribute")?;
-                reject_present(self.fields.is_some(), "table", "fields")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
         }
         Ok(self)
@@ -439,6 +461,26 @@ pub(crate) enum BrowserModeArg {
     Connect,
 }
 
+impl BrowserModeArg {
+    pub(crate) const HEADLESS_NAME: &'static str = "headless";
+    pub(crate) const HEADED_NAME: &'static str = "headed";
+    pub(crate) const CONNECT_NAME: &'static str = "connect";
+    pub(crate) const EXTERNAL_NAMES: &'static [&'static str] =
+        &[Self::HEADLESS_NAME, Self::HEADED_NAME, Self::CONNECT_NAME];
+
+    pub(crate) fn external_names() -> impl Iterator<Item = &'static str> {
+        Self::EXTERNAL_NAMES.iter().copied()
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Headless => Self::HEADLESS_NAME,
+            Self::Headed => Self::HEADED_NAME,
+            Self::Connect => Self::CONNECT_NAME,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BrowserArgs {
@@ -464,13 +506,22 @@ impl BrowserArgs {
             }
         }
         if self.connect_url.is_some() && self.mode != Some(BrowserModeArg::Connect) {
-            anyhow::bail!("connectUrl requires mode \"connect\"");
+            anyhow::bail!(
+                "connectUrl requires mode \"{}\"",
+                BrowserModeArg::CONNECT_NAME
+            );
         }
         if self.mode == Some(BrowserModeArg::Connect) && self.connect_url.is_none() {
-            anyhow::bail!("connectUrl is required when mode is 'connect'");
+            anyhow::bail!(
+                "connectUrl is required when mode is '{}'",
+                BrowserModeArg::CONNECT_NAME
+            );
         }
         if self.mode == Some(BrowserModeArg::Connect) && self.ignore_https_errors == Some(true) {
-            anyhow::bail!("ignoreHttpsErrors cannot be enabled with mode \"connect\"");
+            anyhow::bail!(
+                "ignoreHttpsErrors cannot be enabled with mode \"{}\"",
+                BrowserModeArg::CONNECT_NAME
+            );
         }
         Ok(self)
     }

@@ -116,3 +116,26 @@ fn grouped_tail_scrollbar_estimate_scales_by_consumed_source_rows() {
         visible.scrollbar.content_length
     );
 }
+
+#[test]
+fn automatic_prompt_uses_legacy_diagnostic_projection_and_full_line_copy() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AutomaticUserPrompt {
+        text: "continue after compaction".to_string(),
+    });
+
+    let card = &project_cards(&state)[0];
+    assert_eq!(card.role, TranscriptCardRole::Diagnostic);
+    assert_eq!(card.title, "Legacy diagnostic");
+    assert_eq!(card.body, "you [automatic]: continue after compaction");
+
+    let copied = visual_text(&state);
+    assert!(
+        copied.contains("you [automatic]: continue after compaction"),
+        "{copied}"
+    );
+    assert!(
+        !copied.contains("User: continue after compaction"),
+        "{copied}"
+    );
+}

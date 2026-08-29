@@ -16,6 +16,7 @@ use super::{
 use crate::{
     agent::cancellation::AgentCancellation,
     output::{is_credential_like_key, sanitize_display_text},
+    process_environment::{self, SubprocessEnvProfile},
 };
 use serde_json::{Value, json};
 use std::{
@@ -149,16 +150,6 @@ fn row_spec(fields: &[WebExtractField]) -> String {
         .join(", ")
 }
 
-fn apply_ax_execution_env(command: &mut Command) {
-    command.env_clear();
-    #[cfg(windows)]
-    for key in ["ComSpec", "PATHEXT", "SystemRoot", "WINDIR"] {
-        if let Some(value) = std::env::var_os(key) {
-            command.env(key, value);
-        }
-    }
-}
-
 fn run_ax_process(
     ax: &AxExecutable,
     command_args: &[String],
@@ -177,7 +168,7 @@ fn run_ax_process(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    apply_ax_execution_env(&mut command);
+    process_environment::apply_profile(&mut command, SubprocessEnvProfile::WebExtractAx);
     #[cfg(unix)]
     command.process_group(0);
 
@@ -775,6 +766,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn fake_ax_receives_exact_args_bounded_html_and_no_ambient_credentials() {
+        let env = crate::test_support::env::env_lock();
+        let key = "MAGI_CODE_WEB_EXTRACT_TEST_SECRET";
+        let _saved_env = env.save(key);
+        env.set_var(key, "leaked");
         let temp = TempDir::new().unwrap();
         let args_path = temp.path().join("args");
         let stdin_path = temp.path().join("stdin");

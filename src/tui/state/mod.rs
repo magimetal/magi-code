@@ -1,6 +1,4 @@
 #[cfg(test)]
-pub(crate) use super::TranscriptDequeExt;
-#[cfg(test)]
 pub(crate) use super::prompt_editor::MAX_PROMPT_BYTES;
 pub(crate) use super::prompt_editor::{
     PROMPT_MOVEMENT_FAILED_STATUS, PROMPT_TOO_LARGE_STATUS, PromptEditResult, PromptEditor,
@@ -37,7 +35,7 @@ use std::time::Instant;
 pub(crate) use super::activity::activity_status_mark;
 #[cfg(test)]
 pub(crate) use super::activity::compact_activity_metadata;
-pub(crate) use super::transcript::TranscriptRenderCache;
+pub(crate) use super::transcript::{TranscriptEntries, TranscriptRenderCache};
 #[cfg(test)]
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
 pub(crate) use super::transcript_cards::TranscriptActivityLink;
@@ -260,7 +258,7 @@ pub(crate) struct MissionControlState {
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
-    pub(crate) transcript: VecDeque<String>,
+    pub(crate) transcript: TranscriptEntries,
     pub(crate) transcript_index_base: usize,
     pub(crate) transcript_timestamps: HashMap<usize, DateTime<Local>>,
     pub(crate) transcript_timestamp_context: Option<DateTime<Local>>,
@@ -407,7 +405,11 @@ impl MissionControlState {
             .nodes
             .get(&task_id)
             .and_then(|node| node.parent_id.clone());
+        let mut visited = HashSet::new();
         while let Some(parent) = ancestor {
+            if !visited.insert(parent.clone()) {
+                break;
+            }
             self.expanded.insert(parent.clone());
             ancestor = self
                 .nodes

@@ -24,7 +24,7 @@ pub use write::{
     record_session_title, sanitize_session_title, try_record_session_event,
 };
 
-pub(crate) use event::SessionEventKind;
+pub(crate) use event::{SessionEventKind, TurnStatus, TurnStatusPayload};
 #[cfg(test)]
 pub(crate) use metadata::latest_valid_compaction_checkpoint;
 pub(crate) use metadata::{

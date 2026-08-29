@@ -25,6 +25,36 @@ fn modal_helpers_preserve_existing_centered_geometry() {
 }
 
 #[test]
+fn logout_confirmation_action_row_tracks_complete_target_geometry() {
+    let label = "OpenAI Codex";
+    let provider_id = "openai-codex";
+    assert_eq!(
+        logout_confirmation_action_row_area(Rect::new(0, 0, 11, 4), label, provider_id),
+        None
+    );
+    assert_eq!(
+        logout_confirmation_action_row_area(Rect::new(0, 0, 12, 7), label, provider_id),
+        None
+    );
+    assert_eq!(
+        logout_confirmation_action_row_area(Rect::new(0, 0, 89, 7), label, provider_id),
+        None
+    );
+    assert_eq!(
+        logout_confirmation_action_row_area(Rect::new(0, 0, 90, 7), label, provider_id),
+        Some(Rect::new(20, 4, 50, 1))
+    );
+    assert_eq!(
+        logout_confirmation_action_row_area(
+            Rect::new(0, 0, 90, 7),
+            "A very long provider label that wraps",
+            "a-provider-id-that-also-wraps",
+        ),
+        None
+    );
+}
+
+#[test]
 fn render_has_header_transcript_tree_detail_prompt_and_help() {
     let mut state = MissionControlState {
         status: "ready".to_string(),

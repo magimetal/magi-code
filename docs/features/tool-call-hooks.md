@@ -540,10 +540,10 @@ A hook failure means non-zero exit, timeout, runner/preflight error, stdin write
 
 ### Command safety and cwd
 
-Hook commands run through the platform shell with cwd set to the agent cwd:
+Hook commands run through the platform shell with cwd set to the agent cwd and a sanitized environment:
 
-- Unix-like hosts: `/bin/bash -lc <command>`
-- Windows hosts: PowerShell (`pwsh` or `powershell.exe`) when available
+- On Unix: `/bin/bash --noprofile --norc -c <command>`
+- On Windows: PowerShell (`pwsh`, then `powershell.exe`) with `-NoProfile -NonInteractive -Command <command>`
 
 Before spawning, magi-code rejects hook command strings containing shell expansion characters that make cwd-scoping ambiguous:
 

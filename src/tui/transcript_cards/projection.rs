@@ -3,10 +3,11 @@ use crate::{
     hash::stable_hash,
     output::{ActivityId, ActivityStatus, redact_sensitive_text, sanitize_display_controls},
     rendering::{DisplayLine, RenderInputKind, render},
+    tools::ToolCapability,
     tui::{
         INLINE_SEPARATOR_CHAR, normalize_inline_separators, rsplit_once_inline_separator,
         state::MissionControlState,
-        transcript::{self},
+        transcript::{self, TranscriptEntry, TranscriptEntryKind},
     },
 };
 #[cfg(test)]
@@ -152,17 +153,13 @@ fn project_card_span(
     first: usize,
     end: usize,
 ) -> ProjectedTranscriptCard {
-    let mut content_marker = transcript_card_content_marker(state, first, &state.transcript[first]);
-    let mut card = cached_project_entry(state, first, &state.transcript[first]);
+    let first_entry = state.transcript.get(first).expect("transcript entry");
+    let mut content_marker = transcript_card_content_marker(state, first, first_entry);
+    let mut card = cached_project_entry(state, first, first_entry);
     if card.role == TranscriptCardRole::Reasoning && end > first + 1 {
         Arc::make_mut(&mut card).body = (first..end)
             .filter_map(|index| state.transcript.get(index))
-            .map(|entry| {
-                entry
-                    .strip_prefix("thinking: ")
-                    .unwrap_or(entry)
-                    .trim_end_matches('\n')
-            })
+            .map(|entry| entry.body().trim_end_matches('\n'))
             .collect::<Vec<_>>()
             .join("\n\n");
         for index in first + 1..end {
@@ -182,7 +179,7 @@ fn next_forward_span(state: &MissionControlState, first: usize) -> usize {
     if !state
         .transcript
         .get(first)
-        .is_some_and(|entry| entry.starts_with("thinking: "))
+        .is_some_and(|entry| entry.kind().is_thinking())
     {
         return first + 1;
     }
@@ -190,7 +187,7 @@ fn next_forward_span(state: &MissionControlState, first: usize) -> usize {
     while state
         .transcript
         .get(end)
-        .is_some_and(|entry| entry.starts_with("thinking: "))
+        .is_some_and(|entry| entry.kind().is_thinking())
     {
         end += 1;
     }
@@ -225,11 +222,11 @@ pub(crate) fn project_card_spans_reverse(
             && state
                 .transcript
                 .get(first - 1)
-                .is_some_and(|entry| entry.starts_with("thinking: "))
+                .is_some_and(|entry| entry.kind().is_thinking())
             && state
                 .transcript
                 .get(first)
-                .is_some_and(|entry| entry.starts_with("thinking: "))
+                .is_some_and(|entry| entry.kind().is_thinking())
         {
             first -= 1;
         }
@@ -242,7 +239,7 @@ pub(crate) fn project_card_spans_reverse(
 pub(super) fn cached_project_entry(
     state: &MissionControlState,
     entry_index: usize,
-    entry: &str,
+    entry: &TranscriptEntry,
 ) -> Arc<TranscriptCard> {
     let content_marker = transcript_card_content_marker(state, entry_index, entry);
     let cache_index = state
@@ -277,14 +274,14 @@ pub(crate) fn cached_card_ptr_for_test(
     Arc::as_ptr(&cached_project_entry(
         state,
         entry_index,
-        &state.transcript[entry_index],
+        state.transcript.get(entry_index).expect("transcript entry"),
     ))
 }
 
 pub(super) fn transcript_card_content_marker(
     state: &MissionControlState,
     entry_index: usize,
-    _entry: &str,
+    _entry: &TranscriptEntry,
 ) -> u64 {
     let mut hash = hash_combine(
         0x6a09_e667_f3bc_c909,
@@ -313,11 +310,13 @@ pub(super) fn transcript_card_content_marker(
     {
         hash = hash_combine(hash, stable_hash(link.activity_id.as_str().as_bytes()));
         hash = hash_combine(hash, stable_hash(link.tool_name.as_bytes()));
-        if matches!(link.tool_name.as_str(), "bash" | "shell") {
+        let tool_capability = ToolCapability::from_dispatch_name(&link.tool_name);
+        if tool_capability == Some(ToolCapability::Bash) {
             // A shell result is rendered as a full bash-mode response only when its
             // preceding transcript row is a bash command. Include that derived bit so
             // front-pruning (which changes the local predecessor) cannot reuse a stale card.
-            let bash_mode_response = is_bash_mode_response_card(state, entry_index, Some(link));
+            let bash_mode_response =
+                is_bash_mode_response_card(state, entry_index, tool_capability);
             hash = hash_combine(hash, if bash_mode_response { 1 } else { 0 });
         }
     }
@@ -330,8 +329,11 @@ pub(super) fn hash_combine(left: u64, right: u64) -> u64 {
         .wrapping_add(left << 6)
         .wrapping_add(left >> 2)
 }
-
-fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -> TranscriptCard {
+fn project_entry(
+    state: &MissionControlState,
+    entry_index: usize,
+    entry: &TranscriptEntry,
+) -> TranscriptCard {
     #[cfg(any(test, debug_assertions))]
     state.perf.increment_projected_cards();
     #[cfg(not(any(test, debug_assertions)))]
@@ -343,126 +345,93 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
         .transcript_absolute_index(entry_index)
         .and_then(|index| state.transcript_activity_links.get(&index))
         .cloned();
+    let tool_capability = link
+        .as_ref()
+        .and_then(|link| ToolCapability::from_dispatch_name(&link.tool_name));
     let id = TranscriptCardId { entry_index };
     let active_assistant = state.active_assistant_transcript_index() == Some(entry_index);
+    let body = entry.body();
 
-    if let Some((_, kind, body)) = transcript::transcript_entry_parts(entry) {
-        let card = match kind {
-            "you" => basic_card(id, TranscriptCardRole::UserPrompt, "", body),
-            "bash" => basic_card(id, TranscriptCardRole::Bash, "Bash", body),
-            "thinking" => basic_card(id, TranscriptCardRole::Reasoning, "Reasoning", body),
-            "assistant" => assistant_card(
-                id,
-                body,
-                active_assistant,
-                !state.transcript_selection_active()
-                    && state.final_assistant_plain_first_marker(entry_index) == 1,
-            ),
-            "tool" => {
-                if link
-                    .as_ref()
-                    .is_some_and(|link| link.tool_name == "view_image")
-                {
-                    view_image_card(state, id, link, body)
-                } else if link.as_ref().is_some_and(|link| link.tool_name == "write") {
-                    write_card(state, id, link, body)
-                } else if link
-                    .as_ref()
-                    .is_some_and(|link| link.tool_name == "hash_edit")
-                {
-                    hash_edit_card(state, id, link, body)
-                } else if link.as_ref().is_some_and(|link| link.tool_name == "read") {
-                    read_card(state, id, link, body)
-                } else if link
-                    .as_ref()
-                    .is_some_and(|link| matches!(link.tool_name.as_str(), "bash" | "shell"))
-                    && !is_bash_mode_response_card(state, entry_index, link.as_ref())
-                {
-                    bash_card(state, id, link, body)
-                } else if link.as_ref().is_some_and(|link| {
-                    link.tool_name == crate::tools::contract::tool_name::BROWSER
-                }) {
-                    browser_card(state, id, link, body)
-                } else if link.as_ref().is_some_and(|link| {
-                    link.tool_name == crate::tools::contract::tool_name::AST_GREP
-                }) {
-                    ast_grep_card(state, id, link, body)
-                } else if link.as_ref().is_some_and(|link| {
-                    link.tool_name == crate::tools::contract::tool_name::CODE_SEARCH
-                }) {
-                    search_card(
-                        state,
-                        id,
-                        link,
-                        body,
-                        TranscriptCardRole::CodeSearch,
-                        "Code Search",
-                    )
-                } else if link.as_ref().is_some_and(|link| {
-                    link.tool_name == crate::tools::contract::tool_name::WEB_SEARCH
-                }) {
-                    search_card(
-                        state,
-                        id,
-                        link,
-                        body,
-                        TranscriptCardRole::WebSearch,
-                        "Web Search",
-                    )
-                } else if link
-                    .as_ref()
-                    .is_some_and(|link| matches!(link.tool_name.as_str(), "grep" | "ffgrep"))
-                {
-                    grep_card(state, id, link, body)
-                } else if link
-                    .as_ref()
-                    .is_some_and(|link| link.tool_name == "list_files")
-                {
-                    list_files_card(state, id, link, body)
-                } else if link.as_ref().is_some_and(|link| {
-                    link.tool_name == crate::tools::contract::tool_name::REPO_MAP
-                }) {
-                    repo_map_card(state, id, link, body)
-                } else if link
-                    .as_ref()
-                    .is_some_and(|link| matches!(link.tool_name.as_str(), "find" | "fffind"))
-                {
-                    find_card(state, id, link, body)
+    let card = match entry.kind() {
+        TranscriptEntryKind::UserPrompt { automatic: true } => {
+            legacy_diagnostic_card(id, entry.rendered())
+        }
+        TranscriptEntryKind::UserPrompt { automatic: false } => {
+            basic_card(id, TranscriptCardRole::UserPrompt, "", body)
+        }
+        TranscriptEntryKind::Bash => basic_card(id, TranscriptCardRole::Bash, "Bash", body),
+        TranscriptEntryKind::Thinking => {
+            basic_card(id, TranscriptCardRole::Reasoning, "Reasoning", body)
+        }
+        TranscriptEntryKind::Assistant => assistant_card(
+            id,
+            body,
+            active_assistant,
+            !state.transcript_selection_active()
+                && state.final_assistant_plain_first_marker(entry_index) == 1,
+        ),
+        // Keep this match exhaustive: adding a capability must choose a card route here.
+        TranscriptEntryKind::Tool => match tool_capability {
+            Some(ToolCapability::Read) => read_card(state, id, link, body),
+            Some(ToolCapability::ViewImage) => view_image_card(state, id, link, body),
+            Some(ToolCapability::Bash) => {
+                if is_bash_mode_response_card(state, entry_index, tool_capability) {
+                    tool_card(state, id, link, body, tool_capability)
                 } else {
-                    tool_card(state, id, link, body)
+                    bash_card(state, id, link, body)
                 }
             }
-            "error" => basic_card(id, TranscriptCardRole::Error, "Error", body),
-            "session" => basic_card(id, TranscriptCardRole::Session, "Session", body),
-            "compact" => basic_card(id, TranscriptCardRole::Compaction, "Compaction", body),
-            _ => legacy_diagnostic_card(id, entry),
-        };
-        return normalize_projected_card(card);
-    }
-
-    if let Some(body) = entry.strip_prefix("hook: ") {
-        return basic_card(id, TranscriptCardRole::Diagnostic, "Hook diagnostic", body);
-    }
-    if let Some(body) = entry
-        .strip_prefix("canceled: ")
-        .or_else(|| entry.strip_prefix("cancelled: "))
-    {
-        return TranscriptCard {
+            Some(ToolCapability::HashEdit) => hash_edit_card(state, id, link, body),
+            Some(ToolCapability::Write) => write_card(state, id, link, body),
+            Some(ToolCapability::Grep) => grep_card(state, id, link, body),
+            Some(ToolCapability::Find) => find_card(state, id, link, body),
+            Some(ToolCapability::ListFiles) => list_files_card(state, id, link, body),
+            Some(ToolCapability::RepoMap) => repo_map_card(state, id, link, body),
+            Some(ToolCapability::Subagents) => tool_card(state, id, link, body, tool_capability),
+            Some(ToolCapability::Browser) => browser_card(state, id, link, body),
+            Some(ToolCapability::WebSearch) => search_card(
+                state,
+                id,
+                link,
+                body,
+                TranscriptCardRole::WebSearch,
+                "Web Search",
+            ),
+            Some(ToolCapability::CodeSearch) => search_card(
+                state,
+                id,
+                link,
+                body,
+                TranscriptCardRole::CodeSearch,
+                "Code Search",
+            ),
+            Some(ToolCapability::AstGrep) => ast_grep_card(state, id, link, body),
+            Some(ToolCapability::WebExtract) => tool_card(state, id, link, body, tool_capability),
+            None => tool_card(state, id, link, body, tool_capability),
+        },
+        TranscriptEntryKind::Error => basic_card(id, TranscriptCardRole::Error, "Error", body),
+        TranscriptEntryKind::Session => {
+            basic_card(id, TranscriptCardRole::Session, "Session", body)
+        }
+        TranscriptEntryKind::Compaction => {
+            basic_card(id, TranscriptCardRole::Compaction, "Compaction", body)
+        }
+        TranscriptEntryKind::Canceled => TranscriptCard {
             status: TranscriptCardStatus::Canceled,
             subagent_card: None,
             ..basic_card(id, TranscriptCardRole::Diagnostic, "Canceled", body)
-        };
-    }
-    if let Some((level, body)) = entry.split_once(": ") {
-        let normalized = level.trim().to_ascii_lowercase();
-        if matches!(normalized.as_str(), "info" | "warn" | "warning") {
-            return basic_card(id, TranscriptCardRole::Diagnostic, level.trim(), body);
+        },
+        TranscriptEntryKind::HookDiagnostic => {
+            basic_card(id, TranscriptCardRole::Diagnostic, "Hook diagnostic", body)
         }
-        if normalized == "error" {
-            return basic_card(id, TranscriptCardRole::Error, "Error", body);
+        TranscriptEntryKind::Diagnostic { level } => {
+            basic_card(id, TranscriptCardRole::Diagnostic, level, body)
         }
-    }
-    legacy_diagnostic_card(id, entry)
+        TranscriptEntryKind::ProviderContextInjection
+        | TranscriptEntryKind::SubdirInstruction
+        | TranscriptEntryKind::LegacyDiagnostic => legacy_diagnostic_card(id, entry.rendered()),
+    };
+    normalize_projected_card(card)
 }
 
 fn basic_card(
@@ -1642,7 +1611,9 @@ fn bash_command_from_preview(preview: &str) -> Option<String> {
 
 fn bash_command_from_activity_label(label: &str) -> Option<String> {
     let label = label.trim();
-    ["bash", "shell"].iter().find_map(|prefix| {
+    let mut prefixes = std::iter::once(ToolCapability::Bash.canonical_name())
+        .chain(ToolCapability::Bash.aliases().iter().copied());
+    prefixes.find_map(|prefix| {
         label
             .strip_prefix(prefix)
             .map(str::trim)
@@ -2653,20 +2624,19 @@ fn tool_card(
     id: TranscriptCardId,
     link: Option<TranscriptActivityLink>,
     body: &str,
+    tool_capability: Option<ToolCapability>,
 ) -> TranscriptCard {
     let activity = link
         .as_ref()
         .and_then(|link| state.nodes.get(&link.activity_id).map(|node| (link, node)));
-    let role = if link
-        .as_ref()
-        .is_some_and(|link| link.tool_name == "subagents")
-        || body.contains("subagents")
+    let role = if tool_capability == Some(ToolCapability::Subagents)
+        || (link.is_none() && body.contains(ToolCapability::Subagents.canonical_name()))
     {
         TranscriptCardRole::SubagentBatch
     } else {
         TranscriptCardRole::Tool
     };
-    let bash_mode_response = is_bash_mode_response_card(state, id.entry_index, link.as_ref());
+    let bash_mode_response = is_bash_mode_response_card(state, id.entry_index, tool_capability);
     let title = if bash_mode_response {
         BASH_MODE_RESPONSE_TITLE.to_string()
     } else {
@@ -2736,14 +2706,13 @@ fn tool_card(
 fn is_bash_mode_response_card(
     state: &MissionControlState,
     entry_index: usize,
-    link: Option<&TranscriptActivityLink>,
+    tool_capability: Option<ToolCapability>,
 ) -> bool {
-    link.is_some_and(|link| matches!(link.tool_name.as_str(), "bash" | "shell"))
+    tool_capability == Some(ToolCapability::Bash)
         && entry_index
             .checked_sub(1)
             .and_then(|index| state.transcript.get(index))
-            .and_then(|entry| transcript::transcript_entry_parts(entry))
-            .is_some_and(|(_, kind, _)| kind == "bash")
+            .is_some_and(|entry| matches!(entry.kind(), TranscriptEntryKind::Bash))
 }
 
 fn full_activity_preview(text: &str) -> String {
@@ -2763,7 +2732,7 @@ fn tool_title(
         .map(str::to_string)
         .unwrap_or_else(|| {
             if role == TranscriptCardRole::SubagentBatch {
-                "subagents".to_string()
+                ToolCapability::Subagents.canonical_name().to_string()
             } else {
                 "Tool".to_string()
             }
@@ -2946,7 +2915,7 @@ fn task_live_tail(state: &MissionControlState, task_id: &ActivityId) -> Vec<Stri
     let mut events = state
         .nodes
         .values()
-        .filter(|node| node.id == *task_id || activity_is_descendant_of(state, &node.id, task_id))
+        .filter(|node| node.id == *task_id || state.activity_is_descendant_of(&node.id, task_id))
         .collect::<Vec<_>>();
     events.sort_by(|left, right| {
         right
@@ -2968,30 +2937,6 @@ fn task_live_tail(state: &MissionControlState, task_id: &ActivityId) -> Vec<Stri
     lines.reverse();
     lines
 }
-
-fn activity_is_descendant_of(
-    state: &MissionControlState,
-    id: &ActivityId,
-    ancestor: &ActivityId,
-) -> bool {
-    let mut parent = state.nodes.get(id).and_then(|node| node.parent_id.as_ref());
-    let mut remaining = state.nodes.len();
-    while let Some(parent_id) = parent {
-        if parent_id == ancestor {
-            return true;
-        }
-        if remaining == 0 {
-            break;
-        }
-        remaining -= 1;
-        parent = state
-            .nodes
-            .get(parent_id)
-            .and_then(|node| node.parent_id.as_ref());
-    }
-    false
-}
-
 fn subagent_card_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
     match node.kind {
         crate::output::ActivityKind::SubagentTask if node.preview.trim().is_empty() => Vec::new(),
@@ -3164,10 +3109,10 @@ fn subagent_card_summary_from_children(
             children.first()
         };
         pinned.or(candidate).and_then(|child| {
-            child.activity_id.clone().or_else(|| {
-                (!child.task_id.is_empty())
-                    .then(|| ActivityId::new(format!("{}/{}", batch_id.as_str(), child.task_id)))
-            })
+            child
+                .activity_id
+                .clone()
+                .or_else(|| (!child.task_id.is_empty()).then(|| batch_id.child(&child.task_id)))
         })
     });
 

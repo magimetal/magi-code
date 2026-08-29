@@ -218,8 +218,8 @@ fn read_settings_local_vec_replaces_global_vec() {
 #[test]
 fn scoped_project_update_creates_exact_cwd_settings_and_preserves_unknowns() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.project_settings_file,
@@ -243,8 +243,8 @@ fn scoped_project_update_creates_exact_cwd_settings_and_preserves_unknowns() {
 #[test]
 fn project_disabled_empty_list_overrides_global_disabled() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(&paths.settings_file, r#"{"tools":{"disabled":["bash"]}}"#).unwrap();
@@ -260,7 +260,6 @@ fn project_disabled_empty_list_overrides_global_disabled() {
 #[test]
 fn scoped_project_update_rejects_magi_code_symlink_escape() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
     let project = temp.path().join("project");
     let outside = temp.path().join("outside");
     fs::create_dir_all(&project).unwrap();
@@ -269,7 +268,7 @@ fn scoped_project_update_rejects_magi_code_symlink_escape() {
     std::os::unix::fs::symlink(&outside, project.join(".magi-code")).unwrap();
     #[cfg(windows)]
     std::os::windows::fs::symlink_dir(&outside, project.join(".magi-code")).unwrap();
-    paths.project_settings_file = project.join(".magi-code/settings.json");
+    let paths = McPaths::from_root_and_project_dir(temp.path().join("mc"), project);
 
     let error = set_skill_disabled_for_scope(&paths, SettingsScope::Project, "review", true)
         .unwrap_err()
@@ -281,8 +280,8 @@ fn scoped_project_update_rejects_magi_code_symlink_escape() {
 #[test]
 fn project_modal_scope_inherits_effective_until_local_list_exists() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(&paths.settings_file, r#"{"skills":{"disabled":["audit"]}}"#).unwrap();
 
@@ -297,8 +296,8 @@ fn project_modal_scope_inherits_effective_until_local_list_exists() {
 #[test]
 fn project_update_does_not_serialize_full_default_tools_block() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
 
     set_tool_disabled(&paths, SettingsScope::Project, "bash", true).unwrap();

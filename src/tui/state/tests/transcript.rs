@@ -43,6 +43,73 @@ fn tool_activity_started_before_tool_started_links_row_to_existing_node() {
 }
 
 #[test]
+fn live_output_events_keep_typed_kinds_through_streaming_and_tool_updates() {
+    use crate::tui::transcript::TranscriptEntryKind;
+
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "prompt".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AutomaticUserPrompt {
+        text: "continue".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::BashCommand {
+        command: "printf hi".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "plan".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: " more".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "draft".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: " answer".to_string(),
+    });
+
+    let call = test_tool_call(
+        "typed-tool",
+        "read",
+        serde_json::json!({"path":"src/lib.rs"}),
+    );
+    apply_tool_started(&mut state, call.clone(), "src/lib.rs");
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result("read", true, "contents", serde_json::json!({})),
+    );
+
+    assert_eq!(state.transcript.len(), 6);
+    assert_eq!(
+        state.transcript.get(0).unwrap().kind(),
+        &TranscriptEntryKind::UserPrompt { automatic: false }
+    );
+    assert_eq!(
+        state.transcript.get(1).unwrap().kind(),
+        &TranscriptEntryKind::UserPrompt { automatic: true }
+    );
+    assert_eq!(
+        state.transcript.get(2).unwrap().kind(),
+        &TranscriptEntryKind::Bash
+    );
+    assert_eq!(
+        state.transcript.get(3).unwrap().kind(),
+        &TranscriptEntryKind::Thinking
+    );
+    assert_eq!(
+        state.transcript.get(4).unwrap().kind(),
+        &TranscriptEntryKind::Assistant
+    );
+    assert_eq!(
+        state.transcript.get(5).unwrap().kind(),
+        &TranscriptEntryKind::Tool
+    );
+    assert!(state.transcript[3].contains("plan more"));
+    assert!(state.transcript[4].contains("draft answer"));
+}
+#[test]
 fn interleaved_thinking_and_assistant_complete_update_existing_cards() {
     let mut state = MissionControlState::default();
 
@@ -412,7 +479,9 @@ fn identified_completion_does_not_overwrite_non_thinking_identity_target() {
         turn_id: Some("turn_1".to_string()),
     };
     state.apply_output_event(&event());
-    state.transcript[0] = "warning: replaced externally".to_string();
+    state
+        .transcript
+        .replace(0, "warning: replaced externally".to_string());
     state.apply_output_event(&event());
 
     assert_eq!(
@@ -1085,6 +1154,7 @@ fn activity_tree_append_preserves_manual_selection() {
         });
     }
     state.selected = 1;
+    state.activity_follow_tail = false;
 
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("tool-4"),

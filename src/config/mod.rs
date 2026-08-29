@@ -1,4 +1,5 @@
 mod auth;
+mod codex_auth;
 mod custom_provider_config;
 mod hooks;
 mod paths;
@@ -16,7 +17,17 @@ pub use auth::{
     remove_provider_auth, resolve_provider_credential,
 };
 pub(crate) use auth::{
-    extract_chatgpt_account_id_from_jwt, extract_oauth_account_id_from_jwt, update_auth,
+    CredentialReadiness, classify_provider_auth_record, custom_provider_auth_readiness,
+    extract_chatgpt_account_id_from_jwt,
+};
+#[cfg(test)]
+pub(crate) use auth::{classify_codex_oauth_record, extract_oauth_account_id_from_jwt};
+pub(crate) use codex_auth::{
+    NormalizedToken, OPENAI_CODEX_CLIENT_ID, OPENAI_CODEX_REDIRECT_URI,
+    OPENAI_CODEX_RELOGIN_GUIDANCE, codex_credential_from_store,
+    codex_credential_from_store_with_exchange, exchange_codex_code,
+    force_refresh_codex_credential_from_store, persist_codex_token, refresh_codex_token,
+    refreshed_codex_auth_state,
 };
 pub(crate) use custom_provider_config::normalized_extra_models;
 pub use custom_provider_config::{
@@ -198,6 +209,51 @@ impl EffectiveConfig {
             .credential()
             .cloned()
             .ok_or_else(|| self.missing_auth_error())
+    }
+
+    pub(crate) fn can_prepare_provider_auth(&self) -> anyhow::Result<bool> {
+        if self.auth_state().is_ready() {
+            return Ok(true);
+        }
+        if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
+            return Ok(false);
+        }
+        let auth = read_auth(&self.paths)?;
+        Ok(matches!(
+            classify_provider_auth_record(
+                self.provider_id(),
+                auth.providers.get(self.provider_id()),
+                chrono::Utc::now().timestamp(),
+            ),
+            CredentialReadiness::Ready | CredentialReadiness::Refreshable
+        ))
+    }
+
+    pub(crate) fn resolve_provider_auth_for_runtime(&self) -> anyhow::Result<ProviderCredential> {
+        self.resolve_provider_auth_for_runtime_with(codex_credential_from_store)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resolve_provider_auth_for_runtime_with_exchange(
+        &self,
+        exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
+    ) -> anyhow::Result<ProviderCredential> {
+        self.resolve_provider_auth_for_runtime_with(|paths| {
+            codex_credential_from_store_with_exchange(paths, exchange)
+        })
+    }
+
+    fn resolve_provider_auth_for_runtime_with(
+        &self,
+        prepare_codex_auth: impl FnOnce(&McPaths) -> anyhow::Result<ProviderCredential>,
+    ) -> anyhow::Result<ProviderCredential> {
+        if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
+            return self.require_auth().map_err(Into::into);
+        }
+
+        // ProviderCredential intentionally omits expiry, so Codex runtime auth must come from
+        // the current store and be classified/refreshed before provider construction.
+        prepare_codex_auth(&self.paths)
     }
 
     pub(crate) fn missing_auth_error(&self) -> ConfigError {
@@ -388,6 +444,19 @@ mod tests {
         settings::validate_settings(&settings)?;
         Ok(settings)
     }
+    #[test]
+    fn mcp_server_name_validation_rejects_ambiguous_trailing_underscore() {
+        for valid in ["_leading", "interior_name"] {
+            validate_mcp_server_name(valid).unwrap();
+        }
+
+        let error = validate_mcp_server_name("bad_").unwrap_err().to_string();
+        assert!(error.contains("bad_"), "{error}");
+        assert!(error.contains("must not end with '_'"), "{error}");
+        assert!(error.contains("mcp__<server>__<tool>"), "{error}");
+        assert!(error.contains("ambiguous"), "{error}");
+    }
+
     #[test]
     fn tool_output_compression_settings_default_and_serde_round_trip() {
         assert!(!ToolOutputCompressionSettings::default().enabled);
@@ -1962,6 +2031,256 @@ mod tests {
     }
 
     #[test]
+    fn anthropic_stored_api_key_resolves_without_other_provider_keys() {
+        let _env = isolate_env();
+        let _guard = crate::test_support::env::env_lock();
+        let auth = Auth {
+            providers: BTreeMap::from([(
+                crate::providers::ANTHROPIC_PROVIDER.to_string(),
+                AuthProviderRecord::ApiKey {
+                    key: "stored-anthropic-key".to_string(),
+                },
+            )]),
+            ..Auth::default()
+        };
+
+        let credential = resolve_provider_credential(
+            crate::providers::ANTHROPIC_PROVIDER,
+            &auth,
+            Some("ignored-cli-key".to_string()),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            credential,
+            Some(ProviderCredential::ApiKey {
+                key: "stored-anthropic-key".to_string()
+            })
+        );
+        assert!(
+            AuthState::for_provider(crate::providers::ANTHROPIC_PROVIDER, credential.as_ref())
+                .is_ready()
+        );
+    }
+
+    #[test]
+    fn custom_provider_auth_readiness_matches_named_env_and_no_auth_modes() {
+        let _env = isolate_env();
+        let env = crate::test_support::env::env_lock();
+        let named = make_custom_provider_config(
+            "Local AI",
+            "http://localhost:8080/v1",
+            "CUSTOM_PROVIDER_API_KEY",
+        )
+        .unwrap();
+        let custom_providers = BTreeMap::from([("local-ai".to_string(), named.clone())]);
+        let auth = Auth::default();
+
+        assert_eq!(
+            custom_provider_auth_readiness(&named),
+            CredentialReadiness::Missing
+        );
+        assert_eq!(
+            resolve_provider_credential("local-ai", &auth, None, &custom_providers).unwrap(),
+            None
+        );
+
+        env.set_var("CUSTOM_PROVIDER_API_KEY", "custom-provider-key");
+        assert_eq!(
+            custom_provider_auth_readiness(&named),
+            CredentialReadiness::Ready
+        );
+        let credential =
+            resolve_provider_credential("local-ai", &auth, None, &custom_providers).unwrap();
+        assert_eq!(
+            credential,
+            Some(ProviderCredential::ApiKey {
+                key: "custom-provider-key".to_string()
+            })
+        );
+        assert!(
+            AuthState::for_provider_with_custom("local-ai", credential.as_ref(), &custom_providers)
+                .is_ready()
+        );
+
+        let no_auth =
+            make_custom_provider_config("Local No Auth", "http://localhost:8081/v1", "").unwrap();
+        let no_auth_providers = BTreeMap::from([("local-no-auth".to_string(), no_auth.clone())]);
+        assert_eq!(
+            custom_provider_auth_readiness(&no_auth),
+            CredentialReadiness::Ready
+        );
+        let credential =
+            resolve_provider_credential("local-no-auth", &auth, None, &no_auth_providers).unwrap();
+        assert_eq!(credential, Some(ProviderCredential::NoAuth));
+        assert!(
+            AuthState::for_provider_with_custom(
+                "local-no-auth",
+                credential.as_ref(),
+                &no_auth_providers
+            )
+            .is_ready()
+        );
+    }
+
+    #[test]
+    fn provider_auth_readiness_enforces_provider_specific_credential_matrix() {
+        let now = 1_000;
+        let ready_codex = AuthProviderRecord::OAuth {
+            access: "access".to_string(),
+            refresh: None,
+            expires: Some(now + 3_600),
+            account_id: Some("account".to_string()),
+        };
+        let refreshable_codex = AuthProviderRecord::OAuth {
+            access: String::new(),
+            refresh: Some("refresh".to_string()),
+            expires: Some(now - 1),
+            account_id: Some("account".to_string()),
+        };
+        let expired_without_refresh = AuthProviderRecord::OAuth {
+            access: "expired".to_string(),
+            refresh: None,
+            expires: Some(now - 1),
+            account_id: Some("account".to_string()),
+        };
+        let missing_account = AuthProviderRecord::OAuth {
+            access: "access".to_string(),
+            refresh: Some("refresh".to_string()),
+            expires: Some(now + 3_600),
+            account_id: None,
+        };
+
+        assert_eq!(
+            classify_codex_oauth_record("access", None, Some(now + 3_600), Some("account"), now,),
+            CredentialReadiness::Ready
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&ready_codex),
+                now,
+            ),
+            CredentialReadiness::Ready
+        );
+        assert_eq!(
+            classify_codex_oauth_record("", Some("refresh"), Some(now - 1), Some("account"), now,),
+            CredentialReadiness::Refreshable
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&refreshable_codex),
+                now,
+            ),
+            CredentialReadiness::Refreshable
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&expired_without_refresh),
+                now,
+            ),
+            CredentialReadiness::Invalid
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&missing_account),
+                now,
+            ),
+            CredentialReadiness::Refreshable
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&AuthProviderRecord::ApiKey {
+                    key: "not-oauth".to_string(),
+                }),
+                now,
+            ),
+            CredentialReadiness::Invalid
+        );
+        assert_eq!(
+            classify_provider_auth_record(crate::providers::OPENAI_CODEX_PROVIDER, None, now,),
+            CredentialReadiness::Missing
+        );
+
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::ANTHROPIC_PROVIDER,
+                Some(&AuthProviderRecord::ApiKey {
+                    key: "anthropic-key".to_string(),
+                }),
+                now,
+            ),
+            CredentialReadiness::Ready
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::ANTHROPIC_PROVIDER,
+                Some(&AuthProviderRecord::ApiKey { key: String::new() }),
+                now,
+            ),
+            CredentialReadiness::Invalid
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::ANTHROPIC_PROVIDER,
+                Some(&ready_codex),
+                now,
+            ),
+            CredentialReadiness::Invalid
+        );
+    }
+
+    #[test]
+    fn refreshable_codex_oauth_is_hidden_from_public_auth_state_until_runtime_refresh() {
+        let mut auth = Auth::default();
+        auth.providers.insert(
+            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: String::new(),
+                refresh: Some("refresh".to_string()),
+                expires: Some(1),
+                account_id: None,
+            },
+        );
+
+        let credential = resolve_provider_credential(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &auth,
+            None,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+
+        assert_eq!(credential, None);
+        assert!(
+            !AuthState::for_provider(crate::providers::OPENAI_CODEX_PROVIDER, credential.as_ref())
+                .is_ready()
+        );
+    }
+
+    #[test]
+    fn manually_constructed_empty_codex_oauth_is_not_auth_ready() {
+        let credential = ProviderCredential::OAuth {
+            access: String::new(),
+            account_id: Some("account".to_string()),
+        };
+        let state =
+            AuthState::for_provider(crate::providers::OPENAI_CODEX_PROVIDER, Some(&credential));
+
+        assert_eq!(
+            state,
+            AuthState::Missing {
+                provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            }
+        );
+    }
+
+    #[test]
     fn openai_env_and_legacy_api_keys_do_not_create_builtin_auth() {
         let _env = isolate_env();
         let env = crate::test_support::env::env_lock();
@@ -2028,7 +2347,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         write_auth_fixture(
             &paths.auth_file,
-            r#"{"openai-codex":{"type":"oauth","access":"codex-access","refresh":"refresh","expires":123,"accountId":"acct"}}"#,
+            r#"{"openai-codex":{"type":"oauth","access":"codex-access","refresh":"refresh","expires":4102444800,"accountId":"acct"}}"#,
         );
         env.set_var("OPENAI_API_KEY", "must-not-use");
 
@@ -2474,22 +2793,8 @@ mod tests {
     #[test]
     fn disabled_model_settings_scope_and_unknown_fields() {
         let temp = TempDir::new().unwrap();
-        let paths = McPaths {
-            root: temp.path().join("mc"),
-            cache: temp.path().join("mc/cache"),
-            state: temp.path().join("mc/state"),
-            sessions: temp.path().join("mc/sessions"),
-            checkpoints: temp.path().join("mc/checkpoints"),
-            skills: temp.path().join("mc/skills"),
-            prompts: temp.path().join("mc/prompts"),
-            subagents: temp.path().join("mc/subagents"),
-            primary_agents: temp.path().join("mc/primary-agents"),
-            user_agents: temp.path().join("mc/agents"),
-            settings_file: temp.path().join("mc/settings.json"),
-            project_settings_file: temp.path().join("repo/.magi-code/settings.json"),
-            local_settings_file: None,
-            auth_file: temp.path().join("mc/auth.json"),
-        };
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
         fs::create_dir_all(&paths.root).unwrap();
         fs::create_dir_all(temp.path().join("repo")).unwrap();
         fs::write(

@@ -7,7 +7,7 @@ use crate::{
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult},
     sessions::{
         BoundedReadError, Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
-        SessionReadStats, latest_valid_compaction_checkpoint_for_replay,
+        SessionReadStats, TurnStatus, latest_valid_compaction_checkpoint_for_replay,
     },
 };
 use serde_json::{Value, json};
@@ -420,39 +420,39 @@ impl ConversationReplayBuilder {
                 }
             }
             Some(SessionEventKind::TurnStatus) => {
-                if let Some(turn) = self.active_turn.as_mut() {
-                    match event.payload.get("status").and_then(Value::as_str) {
-                        Some("incomplete") => turn.saw_turn_incomplete_marker = true,
-                        Some("cancelled" | "canceled") => {
+                if let Some(payload) = event.turn_status_payload()
+                    && let Some(turn) = self.active_turn.as_mut()
+                {
+                    let restore_assistant_text = match payload.status {
+                        TurnStatus::Incomplete => {
+                            turn.saw_turn_incomplete_marker = true;
+                            false
+                        }
+                        TurnStatus::Cancelled => {
                             turn.saw_turn_cancelled_marker = true;
-                            if !self.assistant_chunks_in_current_response
-                                && self.pending_assistant.trim().is_empty()
-                                && let Some(text) =
-                                    event.payload.get("assistant_text").and_then(Value::as_str)
-                                && !text.trim().is_empty()
-                            {
-                                self.pending_assistant.push_str(text);
-                                self.assistant_chunks_in_current_response = true;
-                            }
+                            true
                         }
-                        Some(status @ ("failed" | "compaction_required")) => {
-                            if status == "failed" {
-                                turn.saw_turn_failed_marker = true;
-                            } else {
-                                turn.saw_turn_compaction_marker = true;
-                            }
-                            if !self.assistant_chunks_in_current_response
-                                && self.pending_assistant.trim().is_empty()
-                                && let Some(text) =
-                                    event.payload.get("assistant_text").and_then(Value::as_str)
-                                && !text.trim().is_empty()
-                            {
-                                self.pending_assistant.push_str(text);
-                                self.assistant_chunks_in_current_response = true;
-                            }
+                        TurnStatus::Failed => {
+                            turn.saw_turn_failed_marker = true;
+                            true
                         }
-                        Some("complete") => turn.saw_turn_complete_marker = true,
-                        _ => {}
+                        TurnStatus::CompactionRequired => {
+                            turn.saw_turn_compaction_marker = true;
+                            true
+                        }
+                        TurnStatus::Complete => {
+                            turn.saw_turn_complete_marker = true;
+                            false
+                        }
+                    };
+                    if restore_assistant_text
+                        && !self.assistant_chunks_in_current_response
+                        && self.pending_assistant.trim().is_empty()
+                        && let Some(text) = payload.assistant_text.as_deref()
+                        && !text.trim().is_empty()
+                    {
+                        self.pending_assistant.push_str(text);
+                        self.assistant_chunks_in_current_response = true;
                     }
                 }
             }

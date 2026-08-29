@@ -41,6 +41,25 @@ pub(crate) fn key_viewports(
             visible_rows: area.height.max(1),
             wrap_width: render::scroll_view_content_width(area).max(1),
         });
+    let connect_provider_modal_visible = render::connect_provider_modal_visible(terminal_area);
+    let connect_provider_custom_field_visible =
+        render::connect_provider_custom_field_visible(terminal_area);
+    let connect_provider_oauth_controls_visible =
+        render::connect_provider_oauth_controls_visible(terminal_area);
+    let connect_provider_oauth_fallback_visible =
+        render::connect_provider_oauth_fallback_visible(terminal_area);
+    let logout_confirmation_action_row =
+        state
+            .modals
+            .logout_confirmation
+            .as_ref()
+            .and_then(|confirmation| {
+                render::logout_confirmation_action_row_area(
+                    terminal_area,
+                    &confirmation.label,
+                    &confirmation.provider_id,
+                )
+            });
     let connect_provider_viewport = state.modals.connect_provider.as_ref().and_then(|connect| {
         if connect.stage == state::ConnectProviderStage::ChooseProvider {
             picker_viewport(render::connect_provider_choice_list_area(terminal_area))
@@ -60,7 +79,19 @@ pub(crate) fn key_viewports(
             picker.notice.is_some(),
         ))
     });
+    let skills_modal_viewport = picker_viewport(render::skills_modal_list_area(terminal_area));
+    let skills_scope_visible = render::settings_scope_visible(terminal_area);
+    let mcp_modal_viewport = picker_viewport(render::mcp_modal_list_area(terminal_area));
+    let tools_modal_viewport = picker_viewport(render::tools_modal_list_area(terminal_area));
+    let tools_scope_visible = render::settings_scope_visible(terminal_area);
+    let subagents_modal_viewport =
+        picker_viewport(render::subagents_modal_list_area(terminal_area));
+    let subagents_scope_visible = render::settings_scope_visible(terminal_area);
     let session_picker_viewport_value = session_picker_viewport(terminal_area);
+    let models_modal_viewport = picker_viewport(render::models_modal_list_area(terminal_area));
+    let models_scope_visible = render::settings_scope_visible(terminal_area);
+    let theme_picker_viewport = picker_viewport(render::theme_picker_list_area(terminal_area));
+    let theme_query_visible = render::theme_picker_query_visible(terminal_area);
     input::KeyViewports {
         prompt: prompt_viewport,
         transcript: transcript_viewport,
@@ -80,11 +111,25 @@ pub(crate) fn key_viewports(
             }
         }),
         connect_provider: connect_provider_viewport,
+        connect_provider_modal_visible,
+        connect_provider_custom_field_visible,
+        connect_provider_oauth_controls_visible,
+        connect_provider_oauth_fallback_visible,
         logout_picker: logout_picker_viewport,
+        logout_confirmation_action_row,
         model_picker: model_picker_viewport,
         sessions_modal: session_picker_viewport_value,
-        models_modal: picker_viewport(render::models_modal_list_area(terminal_area)),
-        theme_picker: picker_viewport(render::theme_picker_list_area(terminal_area)),
+        skills_modal: skills_modal_viewport,
+        skills_scope_visible,
+        mcp_modal: mcp_modal_viewport,
+        tools_modal: tools_modal_viewport,
+        tools_scope_visible,
+        subagents_modal: subagents_modal_viewport,
+        subagents_scope_visible,
+        models_modal: models_modal_viewport,
+        models_scope_visible,
+        theme_picker: theme_picker_viewport,
+        theme_query_visible,
     }
 }
 
@@ -92,10 +137,7 @@ pub(crate) fn paste_viewports(
     terminal_area: ratatui::layout::Rect,
     state: &state::MissionControlState,
 ) -> input::KeyViewports {
-    input::KeyViewports {
-        prompt: key_viewports(terminal_area, state).prompt,
-        ..input::KeyViewports::default()
-    }
+    key_viewports(terminal_area, state)
 }
 
 fn picker_viewport(list_area: Option<ratatui::layout::Rect>) -> Option<input::PickerViewport> {

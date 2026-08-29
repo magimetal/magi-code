@@ -2,6 +2,47 @@ use crate::config::SettingsScope;
 use crate::tui::single_line_field::SingleLineField;
 
 use unicode_segmentation::UnicodeSegmentation;
+
+fn clamp_picker_selection(selected: &mut usize, item_count: usize) {
+    *selected = (*selected).min(item_count.saturating_sub(1));
+}
+
+fn keep_picker_selection_visible(
+    selected: usize,
+    item_count: usize,
+    visible_rows: usize,
+    offset: &mut usize,
+) {
+    let visible_rows = visible_rows.max(1);
+    let max_offset = item_count.saturating_sub(visible_rows);
+    *offset = (*offset).min(max_offset);
+    if selected < *offset {
+        *offset = selected;
+    } else if selected >= (*offset).saturating_add(visible_rows) {
+        *offset = selected
+            .saturating_add(1)
+            .saturating_sub(visible_rows)
+            .min(max_offset);
+    }
+}
+
+fn picker_selection_after_move(
+    selected: usize,
+    item_count: usize,
+    amount: usize,
+    down: bool,
+    visible_rows: usize,
+    mut offset: usize,
+) -> (usize, usize) {
+    let last = item_count.saturating_sub(1);
+    let selected = if down {
+        selected.saturating_add(amount).min(last)
+    } else {
+        selected.saturating_sub(amount).min(last)
+    };
+    keep_picker_selection_visible(selected, item_count, visible_rows, &mut offset);
+    (selected, offset)
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoginProviderEntry {
     pub(crate) id: String,
@@ -180,11 +221,8 @@ impl ConnectProviderState {
     }
 
     fn clamp(&mut self) {
-        if self.entries.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.entries.len() - 1);
-        }
+        let item_count = self.entries.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 
     fn selected_provider_id(&self) -> Option<String> {
@@ -219,11 +257,8 @@ impl ConnectProviderState {
 }
 impl LogoutPickerState {
     pub(super) fn clamp(&mut self) {
-        if self.entries.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.entries.len() - 1);
-        }
+        let item_count = self.entries.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 }
 
@@ -237,11 +272,8 @@ pub(crate) struct ModelPickerState {
 
 impl ModelPickerState {
     pub(super) fn clamp(&mut self) {
-        if self.entries.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.entries.len() - 1);
-        }
+        let item_count = self.entries.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 }
 
@@ -303,11 +335,8 @@ impl ThemePickerState {
     }
 
     fn clamp(&mut self) {
-        if self.filtered_indices.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.filtered_indices.len() - 1);
-        }
+        let item_count = self.filtered_indices.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 
     fn refilter(&mut self) {
@@ -448,11 +477,8 @@ pub(crate) struct SessionPickerState {
 }
 impl SessionPickerState {
     pub(super) fn clamp(&mut self) {
-        if self.rows.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.rows.len() - 1);
-        }
+        let item_count = self.rows.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 }
 
@@ -502,11 +528,8 @@ pub(crate) struct SkillsModalState {
 
 impl SkillsModalState {
     pub(super) fn clamp(&mut self) {
-        if self.rows.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.rows.len() - 1);
-        }
+        let item_count = self.rows.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 }
 
@@ -518,11 +541,8 @@ pub(crate) struct McpModalState {
 
 impl McpModalState {
     pub(super) fn clamp(&mut self) {
-        if self.rows.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.rows.len() - 1);
-        }
+        let item_count = self.rows.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 }
 
@@ -536,11 +556,8 @@ pub(crate) struct ToolsModalState {
 
 impl ToolsModalState {
     pub(super) fn clamp(&mut self) {
-        if self.rows.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.rows.len() - 1);
-        }
+        let item_count = self.rows.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 }
 
@@ -554,11 +571,8 @@ pub(crate) struct SubagentsModalState {
 
 impl SubagentsModalState {
     pub(super) fn clamp(&mut self) {
-        if self.rows.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.rows.len() - 1);
-        }
+        let item_count = self.rows.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 }
 
@@ -572,11 +586,8 @@ pub(crate) struct ModelsModalState {
 }
 impl ModelsModalState {
     pub(super) fn clamp(&mut self) {
-        if self.rows.is_empty() {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.rows.len() - 1);
-        }
+        let item_count = self.rows.len();
+        clamp_picker_selection(&mut self.selected, item_count);
     }
 }
 
@@ -879,17 +890,14 @@ impl MissionControlState {
         let Some(picker) = &self.modals.theme_picker else {
             return;
         };
-        let visible_rows = visible_rows.max(1);
-        let max_offset = picker.filtered_indices.len().saturating_sub(visible_rows);
-        let mut offset = self
-            .scroll_offset(&self.scroll_views.theme_modal)
-            .min(max_offset);
-        if picker.selected < offset {
-            offset = picker.selected;
-        } else if picker.selected >= offset.saturating_add(visible_rows) {
-            offset = picker.selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.theme_modal, offset.min(max_offset));
+        let mut offset = self.scroll_offset(&self.scroll_views.theme_modal);
+        keep_picker_selection_visible(
+            picker.selected,
+            picker.filtered_indices.len(),
+            visible_rows,
+            &mut offset,
+        );
+        self.set_scroll_offset(&self.scroll_views.theme_modal, offset);
     }
 }
 
@@ -920,78 +928,42 @@ impl MissionControlState {
     }
 
     pub(crate) fn session_picker_up(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = self.modals.session_picker.as_mut() else {
-            return false;
-        };
-        let before_selected = picker.selected;
-        picker.selected = picker.selected.saturating_sub(1);
-        picker.clamp();
-        let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.session_list);
-        self.clamp_session_picker_scroll(visible_rows);
-        let changed = before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.session_list);
-        if changed && before_selected != selected {
-            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
-        }
-        changed
+        self.move_session_picker(1, false, visible_rows)
     }
 
     pub(crate) fn session_picker_down(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = self.modals.session_picker.as_mut() else {
-            return false;
-        };
-        let before_selected = picker.selected;
-        if !picker.rows.is_empty() {
-            picker.selected = picker.selected.saturating_add(1).min(picker.rows.len() - 1);
-        }
-        picker.clamp();
-        let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.session_list);
-        self.clamp_session_picker_scroll(visible_rows);
-        let changed = before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.session_list);
-        if changed && before_selected != selected {
-            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
-        }
-        changed
+        self.move_session_picker(1, true, visible_rows)
     }
 
     pub(crate) fn session_picker_page_up(&mut self, visible_rows: usize) -> bool {
         let rows = visible_rows.max(1);
-        let Some(picker) = self.modals.session_picker.as_mut() else {
-            return false;
-        };
-        let before_selected = picker.selected;
-        picker.selected = picker.selected.saturating_sub(rows);
-        picker.clamp();
-        let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.session_list);
-        self.clamp_session_picker_scroll(rows);
-        let changed = before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.session_list);
-        if changed && before_selected != selected {
-            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
-        }
-        changed
+        self.move_session_picker(rows, false, rows)
     }
 
     pub(crate) fn session_picker_page_down(&mut self, visible_rows: usize) -> bool {
         let rows = visible_rows.max(1);
-        let Some(picker) = self.modals.session_picker.as_mut() else {
-            return false;
-        };
-        let before_selected = picker.selected;
-        if !picker.rows.is_empty() {
-            picker.selected = picker
-                .selected
-                .saturating_add(rows)
-                .min(picker.rows.len() - 1);
-        }
-        picker.clamp();
-        let selected = picker.selected;
+        self.move_session_picker(rows, true, rows)
+    }
+
+    fn move_session_picker(&mut self, amount: usize, down: bool, visible_rows: usize) -> bool {
         let before_offset = self.scroll_offset(&self.scroll_views.session_list);
-        self.clamp_session_picker_scroll(rows);
+        let (before_selected, selected, offset) = {
+            let Some(picker) = self.modals.session_picker.as_mut() else {
+                return false;
+            };
+            let before_selected = picker.selected;
+            let (selected, offset) = picker_selection_after_move(
+                picker.selected,
+                picker.rows.len(),
+                amount,
+                down,
+                visible_rows,
+                before_offset,
+            );
+            picker.selected = selected;
+            (before_selected, selected, offset)
+        };
+        self.set_scroll_offset(&self.scroll_views.session_list, offset);
         let changed = before_selected != selected
             || before_offset != self.scroll_offset(&self.scroll_views.session_list);
         if changed && before_selected != selected {
@@ -1093,22 +1065,6 @@ impl MissionControlState {
             .and_then(|picker| picker.rows.get(picker.selected))
             .filter(|row| row.preview.is_none())
             .map(|row| row.id.clone())
-    }
-    fn clamp_session_picker_scroll(&self, visible_rows: usize) {
-        let Some(picker) = &self.modals.session_picker else {
-            return;
-        };
-        let visible_rows = visible_rows.max(1);
-        let max_offset = picker.rows.len().saturating_sub(visible_rows);
-        let mut offset = self
-            .scroll_offset(&self.scroll_views.session_list)
-            .min(max_offset);
-        if picker.selected < offset {
-            offset = picker.selected;
-        } else if picker.selected >= offset.saturating_add(visible_rows) {
-            offset = picker.selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.session_list, offset.min(max_offset));
     }
 
     pub(crate) fn session_picker_select_visible_row(
@@ -1252,27 +1208,25 @@ impl MissionControlState {
     }
     fn move_skill_selection(&mut self, down: bool, visible_rows: usize) -> bool {
         let before_offset = self.scroll_offset(&self.scroll_views.skills_modal);
-        let Some(m) = &mut self.modals.skills_modal else {
-            return false;
+        let (before_selected, selected, offset) = {
+            let Some(modal) = self.modals.skills_modal.as_mut() else {
+                return false;
+            };
+            let before_selected = modal.selected;
+            let (selected, offset) = picker_selection_after_move(
+                modal.selected,
+                modal.rows.len(),
+                1,
+                down,
+                visible_rows,
+                before_offset,
+            );
+            modal.selected = selected;
+            (before_selected, selected, offset)
         };
-        let before = m.selected;
-        if down && !m.rows.is_empty() {
-            m.selected = m.selected.saturating_add(1).min(m.rows.len() - 1);
-        } else if !down {
-            m.selected = m.selected.saturating_sub(1);
-        }
-        m.clamp();
-        let selected = m.selected;
-        let visible_rows = visible_rows.max(1);
-        let max_offset = m.rows.len().saturating_sub(visible_rows);
-        let mut offset = before_offset.min(max_offset);
-        if selected < offset {
-            offset = selected;
-        } else if selected >= offset + visible_rows {
-            offset = selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.skills_modal, offset.min(max_offset));
-        before != selected || before_offset != self.scroll_offset(&self.scroll_views.skills_modal)
+        self.set_scroll_offset(&self.scroll_views.skills_modal, offset);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.skills_modal)
     }
     pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
         if let Some(m) = &mut self.modals.skills_modal
@@ -1303,27 +1257,25 @@ impl MissionControlState {
     }
     fn move_mcp_selection(&mut self, down: bool, visible_rows: usize) -> bool {
         let before_offset = self.scroll_offset(&self.scroll_views.mcp_modal);
-        let Some(m) = &mut self.modals.mcp_modal else {
-            return false;
+        let (before_selected, selected, offset) = {
+            let Some(modal) = self.modals.mcp_modal.as_mut() else {
+                return false;
+            };
+            let before_selected = modal.selected;
+            let (selected, offset) = picker_selection_after_move(
+                modal.selected,
+                modal.rows.len(),
+                1,
+                down,
+                visible_rows,
+                before_offset,
+            );
+            modal.selected = selected;
+            (before_selected, selected, offset)
         };
-        let before = m.selected;
-        if down && !m.rows.is_empty() {
-            m.selected = m.selected.saturating_add(1).min(m.rows.len() - 1);
-        } else if !down {
-            m.selected = m.selected.saturating_sub(1);
-        }
-        m.clamp();
-        let selected = m.selected;
-        let visible_rows = visible_rows.max(1);
-        let max_offset = m.rows.len().saturating_sub(visible_rows);
-        let mut offset = before_offset.min(max_offset);
-        if selected < offset {
-            offset = selected;
-        } else if selected >= offset + visible_rows {
-            offset = selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.mcp_modal, offset.min(max_offset));
-        before != selected || before_offset != self.scroll_offset(&self.scroll_views.mcp_modal)
+        self.set_scroll_offset(&self.scroll_views.mcp_modal, offset);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.mcp_modal)
     }
     pub(crate) fn set_mcp_server_row_enabled(&mut self, name: &str, enabled: bool) {
         if let Some(m) = &mut self.modals.mcp_modal
@@ -1365,27 +1317,25 @@ impl MissionControlState {
     }
     fn move_tools_selection(&mut self, down: bool, visible_rows: usize) -> bool {
         let before_offset = self.scroll_offset(&self.scroll_views.tools_modal);
-        let Some(m) = &mut self.modals.tools_modal else {
-            return false;
+        let (before_selected, selected, offset) = {
+            let Some(modal) = self.modals.tools_modal.as_mut() else {
+                return false;
+            };
+            let before_selected = modal.selected;
+            let (selected, offset) = picker_selection_after_move(
+                modal.selected,
+                modal.rows.len(),
+                1,
+                down,
+                visible_rows,
+                before_offset,
+            );
+            modal.selected = selected;
+            (before_selected, selected, offset)
         };
-        let before = m.selected;
-        if down && !m.rows.is_empty() {
-            m.selected = m.selected.saturating_add(1).min(m.rows.len() - 1);
-        } else if !down {
-            m.selected = m.selected.saturating_sub(1);
-        }
-        m.clamp();
-        let selected = m.selected;
-        let visible_rows = visible_rows.max(1);
-        let max_offset = m.rows.len().saturating_sub(visible_rows);
-        let mut offset = before_offset.min(max_offset);
-        if selected < offset {
-            offset = selected;
-        } else if selected >= offset + visible_rows {
-            offset = selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.tools_modal, offset.min(max_offset));
-        before != selected || before_offset != self.scroll_offset(&self.scroll_views.tools_modal)
+        self.set_scroll_offset(&self.scroll_views.tools_modal, offset);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.tools_modal)
     }
     #[cfg(test)]
     pub(crate) fn toggle_selected_tool(&mut self) -> Option<(String, bool)> {
@@ -1437,27 +1387,24 @@ impl MissionControlState {
     }
     fn move_subagents_selection(&mut self, down: bool, visible_rows: usize) -> bool {
         let before_offset = self.scroll_offset(&self.scroll_views.subagents_modal);
-        let Some(m) = &mut self.modals.subagents_modal else {
-            return false;
+        let (before_selected, selected, offset) = {
+            let Some(modal) = self.modals.subagents_modal.as_mut() else {
+                return false;
+            };
+            let before_selected = modal.selected;
+            let (selected, offset) = picker_selection_after_move(
+                modal.selected,
+                modal.rows.len(),
+                1,
+                down,
+                visible_rows,
+                before_offset,
+            );
+            modal.selected = selected;
+            (before_selected, selected, offset)
         };
-        let before = m.selected;
-        if down && !m.rows.is_empty() {
-            m.selected = m.selected.saturating_add(1).min(m.rows.len() - 1);
-        } else if !down {
-            m.selected = m.selected.saturating_sub(1);
-        }
-        m.clamp();
-        let selected = m.selected;
-        let visible_rows = visible_rows.max(1);
-        let max_offset = m.rows.len().saturating_sub(visible_rows);
-        let mut offset = before_offset.min(max_offset);
-        if selected < offset {
-            offset = selected;
-        } else if selected >= offset + visible_rows {
-            offset = selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.subagents_modal, offset.min(max_offset));
-        before != selected
+        self.set_scroll_offset(&self.scroll_views.subagents_modal, offset);
+        before_selected != selected
             || before_offset != self.scroll_offset(&self.scroll_views.subagents_modal)
     }
     pub(crate) fn set_subagent_profile_row_enabled(&mut self, id: &str, enabled: bool) {
@@ -1521,29 +1468,32 @@ impl MissionControlState {
     }
 
     pub(crate) fn models_modal_up(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.models_modal else {
-            return false;
-        };
-        let before_selected = modal.selected;
-        modal.selected = modal.selected.saturating_sub(1);
-        modal.clamp();
-        let selected = modal.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.models_modal);
-        self.clamp_models_modal_scroll(visible_rows);
-        before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.models_modal)
+        self.move_models_modal(false, visible_rows)
     }
 
     pub(crate) fn models_modal_down(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.models_modal else {
-            return false;
-        };
-        let before_selected = modal.selected;
-        modal.selected = modal.selected.saturating_add(1);
-        modal.clamp();
-        let selected = modal.selected;
+        self.move_models_modal(true, visible_rows)
+    }
+
+    fn move_models_modal(&mut self, down: bool, visible_rows: usize) -> bool {
         let before_offset = self.scroll_offset(&self.scroll_views.models_modal);
-        self.clamp_models_modal_scroll(visible_rows);
+        let (before_selected, selected, offset) = {
+            let Some(modal) = self.modals.models_modal.as_mut() else {
+                return false;
+            };
+            let before_selected = modal.selected;
+            let (selected, offset) = picker_selection_after_move(
+                modal.selected,
+                modal.rows.len(),
+                1,
+                down,
+                visible_rows,
+                before_offset,
+            );
+            modal.selected = selected;
+            (before_selected, selected, offset)
+        };
+        self.set_scroll_offset(&self.scroll_views.models_modal, offset);
         before_selected != selected
             || before_offset != self.scroll_offset(&self.scroll_views.models_modal)
     }
@@ -1552,17 +1502,9 @@ impl MissionControlState {
         let Some(modal) = &self.modals.models_modal else {
             return;
         };
-        let visible_rows = visible_rows.max(1);
-        let max_offset = modal.rows.len().saturating_sub(visible_rows);
-        let mut offset = self
-            .scroll_offset(&self.scroll_views.models_modal)
-            .min(max_offset);
-        if modal.selected < offset {
-            offset = modal.selected;
-        } else if modal.selected >= offset.saturating_add(visible_rows) {
-            offset = modal.selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.models_modal, offset.min(max_offset));
+        let mut offset = self.scroll_offset(&self.scroll_views.models_modal);
+        keep_picker_selection_visible(modal.selected, modal.rows.len(), visible_rows, &mut offset);
+        self.set_scroll_offset(&self.scroll_views.models_modal, offset);
     }
 
     #[cfg(test)]
@@ -2321,48 +2263,34 @@ impl MissionControlState {
     }
 
     pub(crate) fn logout_picker_up(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.modals.logout_picker else {
-            return false;
-        };
-        let before_selected = picker.selected;
-        picker.selected = picker.selected.saturating_sub(1);
-        picker.clamp();
-        let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.logout_picker);
-        self.clamp_logout_picker_scroll(visible_rows);
-        before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.logout_picker)
+        self.move_logout_picker(false, visible_rows)
     }
 
     pub(crate) fn logout_picker_down(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.modals.logout_picker else {
-            return false;
-        };
-        let before_selected = picker.selected;
-        picker.selected = picker.selected.saturating_add(1);
-        picker.clamp();
-        let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.logout_picker);
-        self.clamp_logout_picker_scroll(visible_rows);
-        before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.logout_picker)
+        self.move_logout_picker(true, visible_rows)
     }
 
-    fn clamp_logout_picker_scroll(&self, visible_rows: usize) {
-        let Some(picker) = &self.modals.logout_picker else {
-            return;
+    fn move_logout_picker(&mut self, down: bool, visible_rows: usize) -> bool {
+        let before_offset = self.scroll_offset(&self.scroll_views.logout_picker);
+        let (before_selected, selected, offset) = {
+            let Some(picker) = self.modals.logout_picker.as_mut() else {
+                return false;
+            };
+            let before_selected = picker.selected;
+            let (selected, offset) = picker_selection_after_move(
+                picker.selected,
+                picker.entries.len(),
+                1,
+                down,
+                visible_rows,
+                before_offset,
+            );
+            picker.selected = selected;
+            (before_selected, selected, offset)
         };
-        let visible_rows = visible_rows.max(1);
-        let max_offset = picker.entries.len().saturating_sub(visible_rows);
-        let mut offset = self
-            .scroll_offset(&self.scroll_views.logout_picker)
-            .min(max_offset);
-        if picker.selected < offset {
-            offset = picker.selected;
-        } else if picker.selected >= offset.saturating_add(visible_rows) {
-            offset = picker.selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.logout_picker, offset.min(max_offset));
+        self.set_scroll_offset(&self.scroll_views.logout_picker, offset);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.logout_picker)
     }
 
     pub(crate) fn selected_logout_provider_id(&self) -> Option<String> {
@@ -2406,48 +2334,34 @@ impl MissionControlState {
     }
 
     pub(crate) fn model_picker_up(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.modals.model_picker else {
-            return false;
-        };
-        let before_selected = picker.selected;
-        picker.selected = picker.selected.saturating_sub(1);
-        picker.clamp();
-        let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.model_picker);
-        self.clamp_model_picker_scroll(visible_rows);
-        before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.model_picker)
+        self.move_model_picker(false, visible_rows)
     }
 
     pub(crate) fn model_picker_down(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.modals.model_picker else {
-            return false;
-        };
-        let before_selected = picker.selected;
-        picker.selected = picker.selected.saturating_add(1);
-        picker.clamp();
-        let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.model_picker);
-        self.clamp_model_picker_scroll(visible_rows);
-        before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.model_picker)
+        self.move_model_picker(true, visible_rows)
     }
 
-    fn clamp_model_picker_scroll(&self, visible_rows: usize) {
-        let Some(picker) = &self.modals.model_picker else {
-            return;
+    fn move_model_picker(&mut self, down: bool, visible_rows: usize) -> bool {
+        let before_offset = self.scroll_offset(&self.scroll_views.model_picker);
+        let (before_selected, selected, offset) = {
+            let Some(picker) = self.modals.model_picker.as_mut() else {
+                return false;
+            };
+            let before_selected = picker.selected;
+            let (selected, offset) = picker_selection_after_move(
+                picker.selected,
+                picker.entries.len(),
+                1,
+                down,
+                visible_rows,
+                before_offset,
+            );
+            picker.selected = selected;
+            (before_selected, selected, offset)
         };
-        let visible_rows = visible_rows.max(1);
-        let max_offset = picker.entries.len().saturating_sub(visible_rows);
-        let mut offset = self
-            .scroll_offset(&self.scroll_views.model_picker)
-            .min(max_offset);
-        if picker.selected < offset {
-            offset = picker.selected;
-        } else if picker.selected >= offset.saturating_add(visible_rows) {
-            offset = picker.selected + 1 - visible_rows;
-        }
-        self.set_scroll_offset(&self.scroll_views.model_picker, offset.min(max_offset));
+        self.set_scroll_offset(&self.scroll_views.model_picker, offset);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.model_picker)
     }
 
     pub(crate) fn selected_model_picker_id(&self) -> Option<String> {
@@ -2457,6 +2371,7 @@ impl MissionControlState {
             .and_then(|picker| picker.entries.get(picker.selected))
             .map(|entry| entry.id.clone())
     }
+
     pub(crate) fn open_models_modal_scoped(
         &mut self,
         rows: Vec<ModelToggleRow>,

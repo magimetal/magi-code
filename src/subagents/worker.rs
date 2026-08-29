@@ -62,7 +62,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         reporter,
         finisher,
     } = input;
-    let task_activity_id = ActivityId::new(format!("{}/{}", batch_id.as_str(), id));
+    let task_activity_id = batch_id.child(&id);
     finisher.try_start(config, || ActivityEvent::Started {
         id: task_activity_id.clone(),
         parent_id: Some(batch_id.clone()),
@@ -229,7 +229,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     let mut child_sink = SubagentActivitySink {
         parent_id: task_activity_id.clone(),
         activity_sender: config.activity_sender.clone(),
-        assistant_id: ActivityId::new(format!("{}/assistant", task_activity_id.as_str())),
+        assistant_id: task_activity_id.child("assistant"),
         assistant_started: false,
         reasoning_summary_group_count: 0,
         reasoning_summary_group_lines: Vec::new(),

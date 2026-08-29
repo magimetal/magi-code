@@ -1,12 +1,13 @@
-use super::{PICKER_MODAL, draw_modal_panel, picker_modal_list_area};
+use super::{
+    PICKER_MODAL, draw_modal_panel, picker_list_area, picker_modal_list_area, render_picker_list,
+};
 use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
-    layout::{Rect, Size},
+    layout::Rect,
     text::Line,
-    widgets::{List, ListItem, ListState, Paragraph},
+    widgets::{ListItem, Paragraph},
 };
-use tui_scrollview::{ScrollView, ScrollbarVisibility};
 pub(crate) fn tools_modal_list_area(area: Rect) -> Option<Rect> {
     picker_modal_list_area(area, "Tools", 2)
 }
@@ -38,23 +39,16 @@ pub(in crate::tui::render) fn draw_tools_modal(
         Paragraph::new(format!("Scope: {}", m.scope_label)).style(theme.pane()),
         Rect::new(a.x, a.y + 1, a.width, 1),
     );
-    let y = a.y + 2;
-    let h = a.y + a.height - y;
-    if h == 0 {
+    let Some(list_area) = picker_list_area(a, 2) else {
         return;
     };
     if m.rows.is_empty() {
         frame.render_widget(
             Paragraph::new("No tools available").style(theme.pane()),
-            Rect::new(a.x, y, a.width, h),
+            list_area,
         );
         return;
-    };
-    let ch = super::super::usize_to_u16_saturating(m.rows.len().max(usize::from(h)));
-    let content_width = super::super::scroll_view_content_width(Rect::new(0, 0, a.width, h));
-    let mut v = ScrollView::new(Size::new(content_width, ch))
-        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    }
     let items = m
         .rows
         .iter()
@@ -67,18 +61,12 @@ pub(in crate::tui::render) fn draw_tools_modal(
             )))
         })
         .collect::<Vec<_>>();
-    let mut ls = ListState::default().with_selected(Some(m.selected));
-    v.render_stateful_widget(
-        List::new(items)
-            .style(theme.pane())
-            .highlight_style(theme.selection())
-            .highlight_symbol("> "),
-        Rect::new(0, 0, content_width, ch),
-        &mut ls,
-    );
-    frame.render_stateful_widget(
-        v,
-        Rect::new(a.x, y, a.width, h),
-        &mut *state.scroll_views.tools_modal.borrow_mut(),
+    render_picker_list(
+        frame,
+        list_area,
+        items,
+        m.selected,
+        &state.scroll_views.tools_modal,
+        theme,
     );
 }

@@ -1,12 +1,13 @@
-use super::{PICKER_MODAL, draw_modal_panel, picker_modal_list_area};
+use super::{
+    PICKER_MODAL, draw_modal_panel, picker_list_area, picker_modal_list_area, render_picker_list,
+};
 use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
-    layout::{Rect, Size},
+    layout::Rect,
     text::{Line, Span},
-    widgets::{List, ListItem, ListState, Paragraph},
+    widgets::{ListItem, Paragraph},
 };
-use tui_scrollview::{ScrollView, ScrollbarVisibility};
 
 pub(crate) fn model_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
     let header_rows = 1 + u16::from(has_notice);
@@ -33,30 +34,19 @@ pub(in crate::tui::render) fn draw_model_picker(
         Paragraph::new(header).style(theme.pane()),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
-    let mut list_y = text_area.y.saturating_add(1);
+    let header_rows = 1 + u16::from(picker.notice.is_some());
+    let notice_y = text_area.y.saturating_add(1);
     if let Some(notice) = &picker.notice
-        && list_y < text_area.y.saturating_add(text_area.height)
+        && notice_y < text_area.y.saturating_add(text_area.height)
     {
         frame.render_widget(
             Paragraph::new(notice.clone()).style(theme.muted(false)),
-            Rect::new(text_area.x, list_y, text_area.width, 1),
+            Rect::new(text_area.x, notice_y, text_area.width, 1),
         );
-        list_y = list_y.saturating_add(1);
     }
-    let list_height = text_area
-        .y
-        .saturating_add(text_area.height)
-        .saturating_sub(list_y);
-    if list_height == 0 {
+    let Some(list_area) = picker_list_area(text_area, header_rows) else {
         return;
-    }
-    let content_height =
-        super::super::usize_to_u16_saturating(picker.entries.len().max(usize::from(list_height)));
-    let content_width =
-        super::super::scroll_view_content_width(Rect::new(0, 0, text_area.width, list_height));
-    let mut view = ScrollView::new(Size::new(content_width, content_height))
-        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    };
     let items = picker
         .entries
         .iter()
@@ -76,18 +66,12 @@ pub(in crate::tui::render) fn draw_model_picker(
             ListItem::new(Line::from(parts))
         })
         .collect::<Vec<_>>();
-    let mut list_state = ListState::default().with_selected(Some(picker.selected));
-    view.render_stateful_widget(
-        List::new(items)
-            .style(theme.pane())
-            .highlight_style(theme.selection())
-            .highlight_symbol("> "),
-        Rect::new(0, 0, content_width, content_height),
-        &mut list_state,
-    );
-    frame.render_stateful_widget(
-        view,
-        Rect::new(text_area.x, list_y, text_area.width, list_height),
-        &mut *state.scroll_views.model_picker.borrow_mut(),
+    render_picker_list(
+        frame,
+        list_area,
+        items,
+        picker.selected,
+        &state.scroll_views.model_picker,
+        theme,
     );
 }

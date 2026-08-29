@@ -106,22 +106,10 @@ pub(super) fn herdr_statuses(
 }
 
 pub(super) fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
-    crate::config::McPaths {
-        root: root.join("mc"),
-        cache: root.join("mc/cache"),
-        state: root.join("mc/state"),
-        sessions: root.join("mc/sessions"),
-        checkpoints: root.join("mc/checkpoints"),
-        skills: root.join("mc/skills"),
-        prompts: root.join("mc/prompts"),
-        subagents: root.join("mc/subagents"),
-        primary_agents: root.join("mc/primary-agents"),
-        user_agents: root.join("mc/agents"),
-        settings_file: root.join("mc/settings.json"),
-        project_settings_file: root.join("project/.magi-code/settings.json"),
-        local_settings_file: None,
-        auth_file: root.join("mc/auth.json"),
-    }
+    let mut paths =
+        crate::config::McPaths::from_root_and_project_dir(root.join("mc"), root.join("project"));
+    paths.user_agents = root.join("mc/agents");
+    paths
 }
 
 pub(super) fn start_sse_server(summary: &'static str) -> String {

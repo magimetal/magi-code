@@ -265,12 +265,67 @@ pub(crate) fn provider_from_selection_with_settings(
         FastWorkload::Primary,
     )
 }
+
 pub(crate) fn provider_from_selection_with_settings_for_workload(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+    cwd: &Path,
+    settings: &Settings,
+    workload: FastWorkload,
+) -> Result<Arc<dyn Provider>> {
+    provider_from_selection_with_settings_for_workload_with_auth(
+        config,
+        selection,
+        cwd,
+        settings,
+        workload,
+        |config| config.resolve_provider_auth_for_runtime(),
+    )
+}
+
+pub(super) fn provider_from_selection_with_settings_for_workload_with_resolved_auth(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+    cwd: &Path,
+    settings: &Settings,
+    workload: FastWorkload,
+    auth: ProviderCredential,
+) -> Result<Arc<dyn Provider>> {
+    provider_from_selection_with_settings_for_workload_with_auth(
+        config,
+        selection,
+        cwd,
+        settings,
+        workload,
+        move |_| Ok(auth),
+    )
+}
+
+#[cfg(test)]
+fn provider_from_selection_with_settings_with_codex_exchange(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+    cwd: &Path,
+    settings: &Settings,
+    exchange: impl FnOnce(&str) -> anyhow::Result<crate::config::NormalizedToken>,
+) -> Result<Arc<dyn Provider>> {
+    provider_from_selection_with_settings_for_workload_with_auth(
+        config,
+        selection,
+        cwd,
+        settings,
+        FastWorkload::Primary,
+        move |config| config.resolve_provider_auth_for_runtime_with_exchange(exchange),
+    )
+}
+
+fn provider_from_selection_with_settings_for_workload_with_auth(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
     _cwd: &Path,
     settings: &Settings,
     workload: FastWorkload,
+    resolve_auth: impl FnOnce(&EffectiveConfig) -> Result<ProviderCredential>,
 ) -> Result<Arc<dyn Provider>> {
     let selected_custom_provider = supported_custom_provider(config, selection)?;
     let fast = crate::fast::resolve_fast_capability(
@@ -281,7 +336,7 @@ pub(crate) fn provider_from_selection_with_settings_for_workload(
         selected_custom_provider,
         workload,
     );
-    let auth = config.require_auth()?;
+    let auth = resolve_auth(config)?;
     match (selection.provider.as_str(), auth) {
         (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => {
             let paths = config.paths.clone();
@@ -296,7 +351,7 @@ pub(crate) fn provider_from_selection_with_settings_for_workload(
                 .with_auth_refresh(move |cancellation| {
                     cancellation.check()?;
                     let ProviderCredential::OAuth { access, account_id } =
-                        crate::login::force_refresh_codex_credential_from_store(&paths)?
+                        crate::config::force_refresh_codex_credential_from_store(&paths)?
                     else {
                         unreachable!("openai-codex forced refresh returns OAuth credentials")
                     };
@@ -930,6 +985,22 @@ mod primary_agent_tests {
         }]);
         crate::model_catalog::write_catalog_cache(&paths, OPENAI_CODEX_PROVIDER, &[entry]).unwrap();
         crate::config::set_fast_mode(&paths, false).unwrap();
+        crate::config::write_auth(
+            &paths,
+            &crate::config::Auth {
+                providers: BTreeMap::from([(
+                    OPENAI_CODEX_PROVIDER.to_string(),
+                    crate::config::AuthProviderRecord::OAuth {
+                        access: "test-token".to_string(),
+                        refresh: Some("test-refresh".to_string()),
+                        expires: Some(4102444800),
+                        account_id: Some("acct".to_string()),
+                    },
+                )]),
+                ..crate::config::Auth::default()
+            },
+        )
+        .unwrap();
         let config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
         let selection = ProviderSelection {
             provider: OPENAI_CODEX_PROVIDER.to_string(),
@@ -993,6 +1064,244 @@ mod primary_agent_tests {
             &Settings::default(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn codex_runtime_refresh_completes_before_provider_construction() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "current-access".into(),
+                refresh: Some("stored-refresh".into()),
+                expires: Some(chrono::Utc::now().timestamp() + 3600),
+                account_id: None,
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+
+        let mut config = base_config(paths, OPENAI_CODEX_PROVIDER, "gpt-5.5");
+        config.auth = None;
+        assert!(!config.auth_state().is_ready());
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.5".to_string(),
+        };
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_exchange = std::sync::Arc::clone(&calls);
+        let provider = provider_from_selection_with_settings_with_codex_exchange(
+            &config,
+            &selection,
+            temp.path(),
+            &Settings::default(),
+            |refresh| {
+                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(refresh, "stored-refresh");
+                Ok(crate::config::NormalizedToken {
+                    access: "refreshed-access".into(),
+                    refresh: None,
+                    expires: Some(4102444800),
+                    account_id: "refreshed-account".into(),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(provider.service_tier_for_test().is_none());
+
+        let stored = crate::config::read_auth(&config.paths).unwrap();
+        let Some(crate::config::AuthProviderRecord::OAuth {
+            access, account_id, ..
+        }) = stored.providers.get(OPENAI_CODEX_PROVIDER)
+        else {
+            panic!("missing codex oauth record")
+        };
+        assert_eq!(access, "refreshed-access");
+        assert_eq!(account_id.as_deref(), Some("refreshed-account"));
+
+        let request = crate::providers::ProviderRequest::new(
+            "gpt-5.5",
+            vec![crate::providers::ChatMessage::user("hello")],
+        );
+        let http =
+            OpenAiCodexProvider::new("gpt-5.5", access.clone(), account_id.clone(), NoopTransport)
+                .build_http_request(&request)
+                .unwrap();
+        assert_eq!(
+            http.headers.get("chatgpt-account-id").map(String::as_str),
+            Some("refreshed-account")
+        );
+
+        let pending_temp = tempfile::TempDir::new().unwrap();
+        let pending_config = base_config(
+            McPaths::from_root(pending_temp.path().join("mc")),
+            OPENAI_CODEX_PROVIDER,
+            "gpt-5.5",
+        );
+        let mut pending_config = pending_config;
+        pending_config.auth = Some(ProviderCredential::OAuth {
+            access: "unrefreshed-access".into(),
+            account_id: None,
+        });
+        let error = match provider_from_selection_with_settings(
+            &pending_config,
+            &selection,
+            pending_temp.path(),
+            &Settings::default(),
+        ) {
+            Ok(_) => panic!("provider construction accepted an unrefreshed OAuth credential"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("missing OAuth auth for provider 'openai-codex'"),
+            "{error}"
+        );
+        assert!(
+            OpenAiCodexProvider::new("gpt-5.5", "unrefreshed-access", None, NoopTransport)
+                .build_http_request(&request)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn codex_runtime_refresh_does_not_trust_cached_config_auth() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "expired-stored-access".into(),
+                refresh: Some("stored-refresh".into()),
+                expires: Some(1),
+                account_id: Some("stored-account".into()),
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+
+        let mut config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
+        config.auth = Some(ProviderCredential::OAuth {
+            access: "cached-access".into(),
+            account_id: Some("cached-account".into()),
+        });
+        assert!(config.auth_state().is_ready());
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.5".to_string(),
+        };
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_exchange = std::sync::Arc::clone(&calls);
+        let provider = provider_from_selection_with_settings_with_codex_exchange(
+            &config,
+            &selection,
+            temp.path(),
+            &Settings::default(),
+            |refresh| {
+                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(refresh, "stored-refresh");
+                Ok(crate::config::NormalizedToken {
+                    access: "refreshed-access".into(),
+                    refresh: None,
+                    expires: Some(4102444800),
+                    account_id: "refreshed-account".into(),
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(provider.service_tier_for_test().is_none());
+        let stored = crate::config::read_auth(&paths).unwrap();
+        let Some(crate::config::AuthProviderRecord::OAuth {
+            access, account_id, ..
+        }) = stored.providers.get(OPENAI_CODEX_PROVIDER)
+        else {
+            panic!("missing codex oauth record")
+        };
+        assert_eq!(access, "refreshed-access");
+        assert_eq!(account_id.as_deref(), Some("refreshed-account"));
+    }
+
+    #[test]
+    fn preparation_reuses_refreshed_credential_when_expiry_is_unknown() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "expired-access".into(),
+                refresh: Some("stored-refresh".into()),
+                expires: Some(1),
+                account_id: Some("stored-account".into()),
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+
+        let mut config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
+        config.auth = None;
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_exchange = std::sync::Arc::clone(&calls);
+        let mut options = ProviderRunOptions {
+            settings: Some(Settings::default()),
+            prompt: "hello",
+            session: None,
+            cwd: temp.path(),
+            output_sink: None,
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            herdr_reporter: None,
+            invocation_mode: InvocationMode::Print,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        };
+        let prepared = preparation::prepare_with_codex_exchange(
+            &config,
+            &[],
+            &SkillDiscovery::default(),
+            &mut options,
+            crate::agent::cancellation::AgentCancellation::default(),
+            |refresh| {
+                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(refresh, "stored-refresh");
+                Ok(crate::config::NormalizedToken {
+                    access: "refreshed-access".into(),
+                    refresh: None,
+                    expires: None,
+                    account_id: "refreshed-account".into(),
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            prepared.active_config.auth,
+            Some(ProviderCredential::OAuth {
+                access: "refreshed-access".into(),
+                account_id: Some("refreshed-account".into()),
+            })
+        );
+        assert!(prepared.provider.service_tier_for_test().is_none());
+        let stored = crate::config::read_auth(&paths).unwrap();
+        let Some(crate::config::AuthProviderRecord::OAuth {
+            access,
+            refresh,
+            expires,
+            account_id,
+        }) = stored.providers.get(OPENAI_CODEX_PROVIDER)
+        else {
+            panic!("missing codex oauth record")
+        };
+        assert_eq!(access, "refreshed-access");
+        assert_eq!(refresh.as_deref(), Some("stored-refresh"));
+        assert_eq!(*expires, None);
+        assert_eq!(account_id.as_deref(), Some("refreshed-account"));
     }
 
     #[test]

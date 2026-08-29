@@ -1,8 +1,10 @@
+#[cfg(test)]
+pub(crate) use crate::mcp::names::MCP_QUALIFIED_NAME_MAX_BYTES;
 use crate::{
     agent::cancellation::AgentCancellation,
     config::{McpServerConfig, McpServersSettings, validate_mcp_server_name},
-    mcp::tool_schema::{provider_tool_definition, validate_tool_name},
-    mcp::{CallToolResult, McpClient, McpError, McpResult, Tool},
+    mcp::tool_schema::provider_tool_definition,
+    mcp::{CallToolResult, McpClient, McpError, McpResult, QualifiedMcpToolName, Tool},
 };
 use serde_json::Value;
 use std::{
@@ -11,19 +13,16 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub(crate) const MCP_QUALIFIED_NAME_MAX_BYTES: usize = 64;
-
 #[derive(Debug)]
 pub(crate) struct McpManager {
     servers: Vec<McpServerHandle>,
-    routes: HashMap<String, (usize, String)>,
+    routes: HashMap<QualifiedMcpToolName, (usize, String)>,
     statuses: HashMap<String, McpServerStatus>,
     shutting_down: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct McpServerHandle {
-    pub(crate) server_name: String,
     client: Arc<Mutex<McpClient>>,
     pub(crate) tools: Vec<Tool>,
 }
@@ -92,7 +91,6 @@ impl McpManager {
                     match route_result {
                         Ok(routes) => {
                             manager.servers.push(McpServerHandle {
-                                server_name: server_name.clone(),
                                 client: Arc::new(Mutex::new(client)),
                                 tools,
                             });
@@ -178,7 +176,6 @@ impl McpManager {
                 }
             };
             manager.servers.push(McpServerHandle {
-                server_name: server_name.clone(),
                 client: Arc::new(Mutex::new(client)),
                 tools,
             });
@@ -243,15 +240,14 @@ impl McpManager {
         server_index: usize,
         server_name: &str,
         tools: &[Tool],
-    ) -> McpResult<HashMap<String, (usize, String)>> {
+    ) -> McpResult<HashMap<QualifiedMcpToolName, (usize, String)>> {
         let mut routes = HashMap::new();
         for tool in tools {
-            validate_tool_name(&tool.name)?;
-            let qualified = qualified_name(server_name, &tool.name);
-            validate_qualified_name(&qualified)?;
+            let qualified = QualifiedMcpToolName::new(server_name, &tool.name)?;
             if self.routes.contains_key(&qualified) || routes.contains_key(&qualified) {
                 return Err(McpError::Config(format!(
-                    "duplicate MCP tool route '{qualified}'"
+                    "duplicate MCP tool route '{}'",
+                    qualified
                 )));
             }
             routes.insert(qualified, (server_index, tool.name.clone()));
@@ -299,16 +295,20 @@ impl McpManager {
         })
     }
 
-    pub(crate) fn list_tool_definitions(&self) -> Vec<(String, Tool)> {
-        let mut definitions = Vec::new();
-        for handle in &self.servers {
-            for tool in &handle.tools {
-                definitions.push((
-                    qualified_name(&handle.server_name, &tool.name),
-                    tool.clone(),
-                ));
-            }
-        }
+    pub(crate) fn list_tool_definitions(&self) -> Vec<(QualifiedMcpToolName, Tool)> {
+        let mut definitions = self
+            .routes
+            .iter()
+            .filter_map(|(qualified, (server_index, _raw_tool_name))| {
+                let tool = self
+                    .servers
+                    .get(*server_index)?
+                    .tools
+                    .iter()
+                    .find(|tool| tool.name == qualified.tool())?;
+                Some((qualified.clone(), tool.clone()))
+            })
+            .collect::<Vec<_>>();
         definitions.sort_by(|left, right| left.0.cmp(&right.0));
         definitions
     }
@@ -317,10 +317,7 @@ impl McpManager {
         let mut definitions = self
             .list_tool_definitions()
             .into_iter()
-            .filter_map(|(qualified, tool)| {
-                let server_name = qualified.strip_prefix("mcp__")?.split("__").next()?;
-                provider_tool_definition(server_name, &tool).ok()
-            })
+            .map(|(qualified, tool)| provider_tool_definition(&qualified, &tool))
             .collect::<Vec<_>>();
         definitions.sort_by(|left, right| {
             left.get("name")
@@ -329,7 +326,6 @@ impl McpManager {
         });
         definitions
     }
-
     #[cfg(test)]
     pub(crate) fn call_tool(
         &self,
@@ -359,19 +355,10 @@ impl Drop for McpManager {
     }
 }
 
-pub(crate) fn qualified_name(server: &str, tool: &str) -> String {
-    format!("mcp__{server}__{tool}")
+#[cfg(test)]
+fn qualified_name(server: &str, tool: &str) -> String {
+    QualifiedMcpToolName::new(server, tool).unwrap().to_string()
 }
-
-fn validate_qualified_name(name: &str) -> McpResult<()> {
-    if name.len() > MCP_QUALIFIED_NAME_MAX_BYTES {
-        return Err(McpError::Config(format!(
-            "MCP qualified tool name exceeds {MCP_QUALIFIED_NAME_MAX_BYTES} bytes"
-        )));
-    }
-    Ok(())
-}
-
 fn bounded_error(mut error: String) -> String {
     const MAX_ERROR_BYTES: usize = 512;
     if error.len() > MAX_ERROR_BYTES {

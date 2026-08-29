@@ -506,7 +506,7 @@ impl MissionControlApp {
             let auth_state = if is_bash_mode || worker_cancel.load(Ordering::SeqCst) {
                 auth_snapshot
             } else {
-                match crate::login::refreshed_auth_state(&run_config.paths, &auth_snapshot) {
+                match crate::config::refreshed_codex_auth_state(&run_config.paths, &auth_snapshot) {
                     Ok(auth_state) => auth_state,
                     Err(_) if worker_cancel.load(Ordering::SeqCst) => {
                         crate::agent::report_preflight_cancelled(

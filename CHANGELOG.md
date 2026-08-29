@@ -8,8 +8,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Centralized typed runtime, session, transcript, activity, MCP, settings, path, and subprocess boundaries; consolidated Mission Control picker, input, and render ownership.
 - Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
 - Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
+
+### Fixed
+
+- Made Codex OAuth refresh and provider-readiness checks race-safe, with sanitized child-process environments.
+- Hardened settings, MCP, and subprocess security boundaries, including path, permission, validation, and cleanup handling.
+- Corrected Mission Control transcript, activity, and picker state, rendering, and input behavior.
+
+### Documentation
+
+- Updated the README and durable configuration, provider-authentication, security, MCP, hook, tool-safety, and Codex OAuth lifecycle documentation.
 
 ## [0.71.0] - 2026-08-28
 
