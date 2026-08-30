@@ -8,8 +8,8 @@ use std::{
 };
 
 use super::super::settings_storage::{
-    SETTINGS_SCHEMA_RELATIVE_REF, deep_merge_json, settings_file_lock, with_settings_file_lock,
-    write_file_if_changed,
+    SETTINGS_SCHEMA_RELATIVE_REF, deep_merge_json, settings_file_lock, update_settings_json,
+    with_settings_file_lock, write_file_if_changed, write_migrated_file_if_snapshot_matches,
 };
 use super::super::{CliConfigOverrides, CustomProviderConfig, McPaths};
 use super::persistence::{

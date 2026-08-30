@@ -15,10 +15,6 @@ pub struct SubagentsSettings {
 }
 
 impl SubagentsSettings {
-    pub(crate) fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-
     pub(crate) fn schema_validation_max_retries(&self) -> u64 {
         self.schema_validation_max_retries
             .unwrap_or(DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES)

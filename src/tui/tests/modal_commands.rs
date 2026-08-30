@@ -236,7 +236,7 @@ fn set_mcp_server_enabled_persists_setting_without_reloading_runtime_manager() {
     let raw: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&app.config.paths.settings_file).unwrap())
             .unwrap();
-    assert_eq!(raw["mcp_servers"]["alpha"]["enabled"], false);
+    assert_eq!(raw["capabilities"]["mcp"]["alpha"]["enabled"], false);
 }
 
 #[test]

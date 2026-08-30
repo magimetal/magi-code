@@ -14,7 +14,7 @@ LSP is disabled by default. Enable it in non-secret `settings.json` only when th
 
 ```json
 {
-  "lsp": {
+  "capabilities": { "lsp": {
     "enabled": true,
     "inject_diagnostics_on_edit": true,
     "diagnostics_wait_ms": 2000,
@@ -24,7 +24,7 @@ LSP is disabled by default. Enable it in non-secret `settings.json` only when th
       "typescript-language-server": { "command": "typescript-language-server", "args": ["--stdio"] }
     }
   }
-}
+} }
 ```
 
 Fields:
@@ -102,9 +102,9 @@ LSP output follows normal tool-output privacy rules:
 
 Missing server:
 
-- Confirm `lsp.enabled=true`.
+- Confirm `capabilities.lsp.enabled=true`.
 - Install the needed language server and confirm its command is on `PATH`.
-- Override `lsp.servers.<server>.command` and `args` only when the default command differs.
+- Override `capabilities.lsp.servers.<server>.command` and `args` only when the default command differs.
 
 Indexing delay:
 

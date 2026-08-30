@@ -1,6 +1,7 @@
 mod agent;
 mod core;
 mod helpers;
+mod json;
 mod mutations;
 mod persistence;
 mod providers;
@@ -51,6 +52,10 @@ pub(crate) use tools::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IM
 pub(crate) use agent::{CompactionConfig, SessionTitleConfig};
 pub(crate) use core::AppearanceSettings;
 #[allow(unused_imports)]
+pub(crate) use json::{
+    has_path, remove_path, set_path, value_at_path, value_at_path_mut_or_create,
+};
+#[allow(unused_imports)]
 pub(crate) use mutations::{
     disabled_model_ids_from_settings, disabled_names_for_modal_scope,
     disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
@@ -78,7 +83,7 @@ pub(crate) use validation::{
     validate_mcp_servers_settings, validate_settings,
 };
 #[allow(unused_imports)]
-pub(crate) use wire::SettingsDocument;
+pub(crate) use wire::{SettingsDocument, migrate_settings_value, session_settings_from_value};
 
 #[cfg(test)]
 pub(crate) use mutations::{disabled_skill_names, selected_primary_agent, set_skill_disabled};

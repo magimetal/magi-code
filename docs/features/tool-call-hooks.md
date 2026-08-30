@@ -12,9 +12,9 @@ Hooks are optional local shell commands that run immediately before or after bui
 
 Hook facts:
 
-- Disabled by default. No hook process starts unless `hooks.enabled` is `true` and at least one matching hook is configured.
-- Successful hook visibility in Mission Control is separate and off by default. Set `hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
-- Provider context injection visibility in Mission Control uses separate `hooks.injected_content.*` settings. `hooks.show_in_tui` does not control injected-content transcript or activity-tree rows.
+- Disabled by default. No hook process starts unless `automation.hooks.enabled` is `true` and at least one matching hook is configured.
+- Successful hook visibility in Mission Control is separate and off by default. Set `automation.hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
+- Provider context injection visibility in Mission Control uses separate `automation.hooks.injected_content.*` settings. `automation.hooks.show_in_tui` does not control injected-content transcript or activity-tree rows.
 - Hooks wrap built-in tools only: `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, and `code_search`.
 - Each hook receives one JSON payload on stdin and runs in the active agent cwd. For subagent child tool calls, inherited hooks run in the child task cwd, not the parent cwd.
 - Hook stdout/stderr is local diagnostic material by default. It is not sent to providers and cannot rewrite tool arguments or results. Exception: successful `after_tool`, `after_assistant`, and `after_reasoning` hooks can opt in to provider-visible context injection with `provider_context_injection: true` and a bounded `context_items` JSON stdout contract.
@@ -23,16 +23,16 @@ Hook facts:
 - Hook execution is separate from the provider-callable `bash` tool, so hooks do not recurse through tool calls.
 - Hook processes are bounded. On supported platforms, magi-code cleans up the hook's process tree after the shell exits, including successful exits, and after timeout or cancellation. Do not use hooks to launch background jobs that must outlive the hook invocation.
 - Hook diagnostics and hook lifecycle records are recorded as local-only session events. They are excluded from provider replay. A blocked tool result is still returned to the assistant, but with a sanitized message only.
-- Successful hook lifecycle records persist to active session JSONL as `hook_lifecycle` events even when `hooks.show_in_tui` is `false`; that setting controls live TUI rows only.
+- Successful hook lifecycle records persist to active session JSONL as `hook_lifecycle` events even when `automation.hooks.show_in_tui` is `false`; that setting controls live TUI rows only.
 - `subagents` is wrapped as one top-level parent tool call. Parent hooks can match `subagents`. Child subagent tool calls automatically inherit the parent hook configuration when hooks are enabled and non-inert; child hook lifecycle/diagnostic records persist only in child session JSONL under `sessions/subagents/` and are excluded from parent provider replay and parent `subagents` results.
 
 ## Quick start
 
-Add this to `~/.magi-code/settings.json`:
+Add this to `~/.magi-code/settings.json` under `automation.hooks`:
 
 ```json
 {
-  "hooks": {
+  "automation": { "hooks": {
     "enabled": true,
     "show_in_tui": true,
     "injected_content": {
@@ -56,7 +56,7 @@ Add this to `~/.magi-code/settings.json`:
       }
     ]
   }
-}
+  }}
 ```
 
 Create scripts in the repository where you launch `magi-code`:
@@ -86,7 +86,7 @@ Configured hook command strings must pass magi-code's conservative preflight. Pr
 
 ### Configuration schema
 
-Global settings under `hooks`:
+Global settings under `automation.hooks`:
 
 | Field | Type | Default | Bounds / values | Meaning |
 | --- | --- | --- | --- | --- |
@@ -113,13 +113,13 @@ Hook definition fields inside `before_tool` or `after_tool`:
 | --- | --- | --- | --- |
 | `label` | string | `"hook"` | Local diagnostic label. Empty labels become `"hook"`. |
 | `command` | string | required | Shell command to run after safety preflight. |
-| `payload` | string | global `hooks.payload` | Override payload mode for this hook. |
-| `failure_policy` | string | global `hooks.failure_policy` | Override failure policy for this hook. `block` only works in `before_tool`. |
-| `timeout_seconds` | integer | global `hooks.timeout_seconds` | Override timeout, `1` to `60`. |
-| `stdout_max_bytes` | integer | global `hooks.stdout_max_bytes` | Override stdout cap, `1` to `65536`. |
-| `stderr_max_bytes` | integer | global `hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
-| `provider_context_injection` | boolean | global `hooks.provider_context_injection` | Per-hook override for `after_tool` provider context injection. Has no runtime effect for `before_tool`. |
-| `provider_context_max_bytes` | integer | global `hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
+| `payload` | string | global `automation.hooks.payload` | Override payload mode for this hook. |
+| `failure_policy` | string | global `automation.hooks.failure_policy` | Override failure policy for this hook. `block` only works in `before_tool`. |
+| `timeout_seconds` | integer | global `automation.hooks.timeout_seconds` | Override timeout, `1` to `60`. |
+| `stdout_max_bytes` | integer | global `automation.hooks.stdout_max_bytes` | Override stdout cap, `1` to `65536`. |
+| `stderr_max_bytes` | integer | global `automation.hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
+| `provider_context_injection` | boolean | global `automation.hooks.provider_context_injection` | Per-hook override for `after_tool` provider context injection. Has no runtime effect for `before_tool`. |
+| `provider_context_max_bytes` | integer | global `automation.hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
 | `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, `code_search`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
@@ -131,7 +131,7 @@ Complete example:
 
 ```json
 {
-  "hooks": {
+  "automation": { "hooks": {
     "enabled": true,
     "show_in_tui": true,
     "injected_content": {
@@ -167,7 +167,7 @@ Complete example:
       }
     ]
   }
-}
+  }}
 ```
 
 ### Lifecycle
@@ -198,27 +198,27 @@ Hook failure categories are `exit`, `timeout`, `runner`, `stdin`, and `output-li
 
 ### Mission Control visibility
 
-`hooks.show_in_tui` is an opt-in display setting for `magi-code --tui`:
+`automation.hooks.show_in_tui` is an opt-in display setting for `magi-code --tui`:
 
 ```json
 {
-  "hooks": {
+  "automation": { "hooks": {
     "enabled": true,
     "show_in_tui": true,
     "before_tool": [
       { "label": "audit", "command": "./scripts/magi-hooks/audit-jsonl.sh" }
     ]
   }
-}
+  }}
 ```
 
-When enabled, matching hooks appear live as child rows under the related tool activity with phase, label, target tool, running/success/failure status, and failure category/policy when relevant. Successful live hook rows do not create `hook_diagnostic` session JSONL and are not provider-visible. Inherited subagent hook rows may appear under the child task/tool activity; this is local Mission Control activity only and is not parent provider replay or parent tool-result material. If `hooks.enabled` is `false`, `show_in_tui` alone does nothing.
+When enabled, matching hooks appear live as child rows under the related tool activity with phase, label, target tool, running/success/failure status, and failure category/policy when relevant. Successful live hook rows do not create `hook_diagnostic` session JSONL and are not provider-visible. Inherited subagent hook rows may appear under the child task/tool activity; this is local Mission Control activity only and is not parent provider replay or parent tool-result material. If `automation.hooks.enabled` is `false`, `show_in_tui` alone does nothing.
 
-Provider context injection visibility is controlled by `hooks.injected_content`, not `hooks.show_in_tui`:
+Provider context injection visibility is controlled by `automation.hooks.injected_content`, not `automation.hooks.show_in_tui`:
 
 ```json
 {
-  "hooks": {
+  "automation": { "hooks": {
     "enabled": true,
     "provider_context_injection": true,
     "injected_content": {
@@ -227,12 +227,12 @@ Provider context injection visibility is controlled by `hooks.injected_content`,
       "style": "metadata"
     }
   }
-}
+  }}
 ```
 
 `show_in_transcript` adds a distinct local/system transcript row such as `provider context injection · memory-after · success · 1 item · 42 bytes`. `show_in_activity_tree` adds a child row under the related tool/message activity when available, or a root row when no parent exists. Both gates default to `false` and are independent from each other. Default `style` is `content`, which shows redacted/truncated injected content when a surface gate is enabled; `style: "metadata"` hides injected content and shows only label, status, item count, and byte count. These settings do not enable provider context injection and do not change provider-visible injected content.
 
-Persisted `hook_lifecycle` history is independent of `hooks.show_in_tui`: resumed Mission Control session history displays recorded hook rows from JSONL without rerunning hook commands. Provider context injection display also hydrates from session JSONL when `hooks.injected_content.show_in_transcript` or `hooks.injected_content.show_in_activity_tree` is enabled.
+Persisted `hook_lifecycle` history is independent of `automation.hooks.show_in_tui`: resumed Mission Control session history displays recorded hook rows from JSONL without rerunning hook commands. Provider context injection display also hydrates from session JSONL when `automation.hooks.injected_content.show_in_transcript` or `automation.hooks.injected_content.show_in_activity_tree` is enabled.
 
 ### Payloads
 
@@ -422,18 +422,20 @@ Provider context injection is disabled by default. Enable it globally or per `af
 
 ```json
 {
-  "hooks": {
-    "enabled": true,
-    "provider_context_injection": false,
-    "provider_context_max_bytes": 4096,
-    "after_tool": [
-      {
-        "label": "memory-after",
-        "command": "./scripts/magi-hooks/memory-after.sh",
-        "provider_context_injection": true,
-        "provider_context_max_bytes": 4096
-      }
-    ]
+  "automation": {
+    "hooks": {
+      "enabled": true,
+      "provider_context_injection": false,
+      "provider_context_max_bytes": 4096,
+      "after_tool": [
+        {
+          "label": "memory-after",
+          "command": "./scripts/magi-hooks/memory-after.sh",
+          "provider_context_injection": true,
+          "provider_context_max_bytes": 4096
+        }
+      ]
+    }
   }
 }
 ```
@@ -465,27 +467,28 @@ These phases fire outside tool dispatch and give trusted local scripts two addit
 
 ```json
 {
-  "hooks": {
-    "enabled": true,
-    "after_assistant": [
-      {
-        "label": "memory-inject-assistant",
-        "command": "./scripts/magi-hooks/memory-after-assistant.sh",
-        "provider_context_injection": true,
-        "provider_context_max_bytes": 4096
-      }
-    ],
-    "after_reasoning": [
-      {
-        "label": "memory-inject-reasoning",
-        "command": "./scripts/magi-hooks/memory-after-reasoning.sh",
-        "provider_context_injection": true,
-        "provider_context_max_bytes": 4096
-      }
-    ]
+  "automation": {
+    "hooks": {
+      "enabled": true,
+      "after_assistant": [
+        {
+          "label": "memory-inject-assistant",
+          "command": "./scripts/magi-hooks/memory-after-assistant.sh",
+          "provider_context_injection": true,
+          "provider_context_max_bytes": 4096
+        }
+      ],
+      "after_reasoning": [
+        {
+          "label": "memory-inject-reasoning",
+          "command": "./scripts/magi-hooks/memory-after-reasoning.sh",
+          "provider_context_injection": true,
+          "provider_context_max_bytes": 4096
+        }
+      ]
+    }
   }
 }
-```
 
 Payload shape for `after_assistant`:
 
@@ -551,7 +554,7 @@ Before spawning, magi-code rejects hook command strings containing shell expansi
 $  ~  `  {  }
 ```
 
-It also rejects `cd`, parent-directory path components such as `..`, and absolute paths when `tools.bash.absolute_paths` is `false`. With the default `tools.bash.absolute_paths: true`, absolute hook command paths may pass preflight, but script paths inside the repository are easier to review and move across machines.
+It also rejects `cd`, parent-directory path components such as `..`, and absolute paths when `capabilities.tools.bash.absolute_paths` is `false`. With the default `capabilities.tools.bash.absolute_paths: true`, absolute hook command paths may pass preflight, but script paths inside the repository are easier to review and move across machines.
 
 Safe command examples:
 
@@ -661,25 +664,26 @@ Include/exclude tools example:
 
 ```json
 {
-  "hooks": {
-    "enabled": true,
-    "before_tool": [
-      {
-        "label": "mutating-tools-only",
-        "command": "./scripts/magi-hooks/mutation-gate.sh",
-        "include_tools": ["write", "hash_edit", "bash"]
-      }
-    ],
-    "after_tool": [
-      {
-        "label": "everything-except-noisy-readers",
-        "command": "./scripts/magi-hooks/after-summary.sh",
-        "exclude_tools": ["read", "grep"]
-      }
-    ]
+  "automation": {
+    "hooks": {
+      "enabled": true,
+      "before_tool": [
+        {
+          "label": "mutating-tools-only",
+          "command": "./scripts/magi-hooks/mutation-gate.sh",
+          "include_tools": ["write", "hash_edit", "bash"]
+        }
+      ],
+      "after_tool": [
+        {
+          "label": "everything-except-noisy-readers",
+          "command": "./scripts/magi-hooks/after-summary.sh",
+          "exclude_tools": ["read", "grep"]
+        }
+      ]
+    }
   }
 }
-```
 
 ### Privacy and sessions
 
@@ -698,8 +702,8 @@ Include/exclude tools example:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Hook never runs | `hooks.enabled` is `false`, arrays are empty, or filters do not match tool name. | Enable hooks and check exact names in `include_tools` / `exclude_tools`. |
-| Hooks run but no successful live rows appear in Mission Control | `hooks.show_in_tui` is `false`, Mission Control is not active, or no matching hook ran. Session `hook_lifecycle` records still persist when hooks run and sessions are enabled. | Set `"show_in_tui": true` under `hooks` for live rows, keep `hooks.enabled: true`, and run `magi-code --tui`. |
+| Hook never runs | `automation.hooks.enabled` is `false`, arrays are empty, or filters do not match tool name. | Enable hooks and check exact names in `include_tools` / `exclude_tools`. |
+| Hooks run but no successful live rows appear in Mission Control | `automation.hooks.show_in_tui` is `false`, Mission Control is not active, or no matching hook ran. Session `hook_lifecycle` records still persist when hooks run and sessions are enabled. | Set `"show_in_tui": true` under `automation.hooks` for live rows, keep `automation.hooks.enabled: true`, and run `magi-code --tui`. |
 | Settings fail to load with `block` error | `after_tool`, `after_assistant`, or `after_reasoning` hook inherits or sets `failure_policy: "block"`. | Set that after hook to `ignore`, `warn`, or `fail`. |
 | Command rejected before spawn | Command string contains `$`, `~`, backticks, `{}`, `cd`, `..`, or disallowed absolute path. | Move logic into a script and configure a simple script path. |
 | Hook times out | Script exceeds `timeout_seconds` or waits for interactive input. | Read stdin once, avoid prompts, increase timeout up to `60`. |

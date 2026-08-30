@@ -150,21 +150,27 @@ fn normalized_settings_update_preserves_nested_unknowns_and_removes_legacy_keys(
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
     assert_eq!(value["future_setting"], true);
-    assert_eq!(value["selected_model"]["provider"], "new-provider");
-    assert_eq!(value["selected_model"]["model"], "new-model");
-    assert_eq!(value["selected_model"]["thinking_level"], "high");
-    assert_eq!(value["selected_model"]["future"], "keep");
+    assert_eq!(value["agent"]["model"]["provider"], "new-provider");
+    assert_eq!(value["agent"]["model"]["model"], "new-model");
+    assert_eq!(value["agent"]["model"]["thinking_level"], "high");
+    assert_eq!(value["agent"]["model"]["future"], "keep");
     assert_eq!(
-        value["instructions"]["additional_markdown_paths"][0],
+        value["knowledge"]["instructions"]["additional_markdown_paths"][0],
         "/opt/team.md"
     );
-    assert_eq!(value["instructions"]["future"], "keep");
-    assert_eq!(value["skills"]["disabled"][0], "legacy-skill");
-    assert_eq!(value["skills"]["future"], "keep");
-    assert_eq!(value["integrations"]["future"], "keep");
-    assert_eq!(value["integrations"]["herdr"]["enabled"], false);
-    assert_eq!(value["integrations"]["herdr"]["future"], "keep");
-    assert_eq!(value["tui"]["future"], "keep");
+    assert_eq!(value["knowledge"]["instructions"]["future"], "keep");
+    assert_eq!(value["knowledge"]["skills"]["disabled"][0], "legacy-skill");
+    assert_eq!(value["knowledge"]["skills"]["future"], "keep");
+    assert_eq!(value["automation"]["integrations"]["future"], "keep");
+    assert_eq!(
+        value["automation"]["integrations"]["herdr"]["enabled"],
+        false
+    );
+    assert_eq!(
+        value["automation"]["integrations"]["herdr"]["future"],
+        "keep"
+    );
+    assert_eq!(value["interface"]["tui"]["future"], "keep");
     for legacy_key in [
         "provider",
         "model",
@@ -186,12 +192,13 @@ fn settings_update_treats_repo_map_as_known_tool_key() {
         "selected_primary_agent": "old"
     });
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+    let before = settings.clone();
     settings.selected_primary_agent = Some("new".to_string());
 
-    update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+    update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
 
     assert!(raw.get("tools").is_none());
-    assert_eq!(raw["selected_primary_agent"], "new");
+    assert_eq!(raw["agent"]["primary_agent"], "new");
     assert!(KNOWN_TOOL_KEYS.contains(&"repo_map"));
 }
 
@@ -209,9 +216,9 @@ fn hook_settings_preserve_unknown_fields_on_settings_update() {
     set_selected_model(&paths, "provider", "model").unwrap();
 
     let value = read_settings_value(&paths);
-    assert_eq!(value["hooks"]["future"]["keep"], true);
-    assert_eq!(value["selected_model"]["provider"], "provider");
-    assert_eq!(value["selected_model"]["model"], "model");
+    assert_eq!(value["automation"]["hooks"]["future"]["keep"], true);
+    assert_eq!(value["agent"]["model"]["provider"], "provider");
+    assert_eq!(value["agent"]["model"]["model"], "model");
 }
 
 #[test]
@@ -244,6 +251,224 @@ fn hook_settings_known_fields_override_old_raw_values_on_settings_update() {
     .unwrap();
 
     let value = read_settings_value(&paths);
-    assert_eq!(value["hooks"]["enabled"], true);
-    assert_eq!(value["hooks"]["future"]["keep"], true);
+    assert_eq!(value["automation"]["hooks"]["enabled"], true);
+    assert_eq!(value["automation"]["hooks"]["future"]["keep"], true);
+}
+#[test]
+fn settings_migration_canonical_values_win_recursively_over_tool_aliases() {
+    let migrated = migrate_settings_value(json!({
+        "schema_version": 2,
+        "agent": {
+            "model": {
+                "provider": "canonical-provider",
+                "future": {
+                    "shared": "canonical",
+                    "canonical_only": true
+                }
+            },
+            "subagents": {
+                "execution": {
+                    "absolute_paths": false,
+                    "max_depth": 4,
+                    "future": {"shared": "canonical"}
+                }
+            }
+        },
+        "capabilities": {
+            "tools": {
+                "grep": {
+                    "absolute_paths": false,
+                    "future": {"shared": "canonical"}
+                },
+                "subagents": {
+                    "absolute_paths": false,
+                    "max_depth": 4,
+                    "future": {"shared": "canonical"}
+                }
+            }
+        },
+        "selected_model": {
+            "provider": "legacy-provider",
+            "future": {
+                "shared": "legacy",
+                "legacy_only": true
+            }
+        },
+        "tools": {
+            "ffgrep": {
+                "absolute_paths": true,
+                "future": {"shared": "alias", "alias_only": true}
+            },
+            "parallel_subagents": {
+                "absolute_paths": true,
+                "max_depth": 3,
+                "future": {"shared": "alias", "alias_only": true}
+            }
+        }
+    }))
+    .unwrap();
+
+    assert_eq!(migrated["schema_version"], 2);
+    assert_eq!(migrated["agent"]["model"]["provider"], "canonical-provider");
+    assert_eq!(migrated["agent"]["model"]["future"]["shared"], "canonical");
+    assert_eq!(migrated["agent"]["model"]["future"]["canonical_only"], true);
+    assert_eq!(migrated["agent"]["model"]["future"]["legacy_only"], true);
+    assert_eq!(
+        migrated["capabilities"]["tools"]["grep"]["absolute_paths"],
+        false
+    );
+    assert_eq!(
+        migrated["capabilities"]["tools"]["grep"]["future"]["shared"],
+        "canonical"
+    );
+    assert_eq!(
+        migrated["capabilities"]["tools"]["grep"]["future"]["alias_only"],
+        true
+    );
+    assert_eq!(
+        migrated["agent"]["subagents"]["execution"]["absolute_paths"],
+        false
+    );
+    assert_eq!(migrated["agent"]["subagents"]["execution"]["max_depth"], 4);
+    assert_eq!(
+        migrated["agent"]["subagents"]["execution"]["future"]["shared"],
+        "canonical"
+    );
+    assert_eq!(
+        migrated["agent"]["subagents"]["execution"]["future"]["alias_only"],
+        true
+    );
+    assert!(migrated["capabilities"]["tools"].get("ffgrep").is_none());
+    assert!(
+        migrated["capabilities"]["tools"]
+            .get("parallel_subagents")
+            .is_none()
+    );
+    assert!(migrated.get("selected_model").is_none());
+    assert!(migrated.get("tools").is_none());
+}
+
+#[test]
+fn settings_migration_does_not_fill_explicit_empty_agent_from_tool_alias() {
+    for agent in [json!({}), json!({"subagents": {}})] {
+        let migrated = migrate_settings_value(json!({
+            "schema_version": 2,
+            "agent": agent.clone(),
+            "capabilities": {
+                "tools": {
+                    "parallel_subagents": {"absolute_paths": false, "max_depth": 3}
+                }
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(migrated["agent"], agent);
+        assert_eq!(migrated["capabilities"]["tools"], json!({}));
+    }
+}
+
+#[test]
+fn settings_migration_keeps_malformed_canonical_containers_instead_of_using_aliases() {
+    let migrated = migrate_settings_value(json!({
+        "schema_version": 2,
+        "agent": {"model": []},
+        "capabilities": {"tools": {"grep": null}},
+        "selected_model": {"provider": "legacy-provider"},
+        "tools": {"ffgrep": {"absolute_paths": false}}
+    }))
+    .unwrap();
+
+    assert_eq!(migrated["agent"]["model"], json!([]));
+    assert_eq!(
+        migrated["capabilities"]["tools"]["grep"],
+        serde_json::Value::Null
+    );
+    assert!(migrated.get("selected_model").is_none());
+    assert!(migrated.get("tools").is_none());
+}
+
+#[test]
+fn settings_update_preserves_explicit_default_groups_and_null_values() {
+    let mut raw = json!({
+        "schema_version": 2,
+        "agent": {
+            "model": {"provider": "provider"},
+            "fast": {"enabled": false},
+            "context": null,
+            "subagents": {}
+        },
+        "providers": {"custom": {}},
+        "capabilities": {"tools": {"read": {}}, "mcp": {}},
+        "interface": {
+            "appearance": {"theme": "matrix-green", "future": null},
+            "no_color": null
+        },
+        "future": null
+    });
+    let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+    let before = settings.clone();
+    settings.selected_model.model = Some("model".to_string());
+
+    update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
+
+    assert_eq!(raw["agent"]["model"]["model"], "model");
+    assert_eq!(raw["agent"]["fast"], json!({"enabled": false}));
+    assert_eq!(raw["agent"]["context"], serde_json::Value::Null);
+    assert_eq!(raw["agent"]["subagents"], json!({}));
+    assert_eq!(raw["providers"]["custom"], json!({}));
+    assert_eq!(raw["capabilities"]["tools"]["read"], json!({}));
+    assert_eq!(raw["capabilities"]["mcp"], json!({}));
+    assert_eq!(
+        raw["interface"]["appearance"]["future"],
+        serde_json::Value::Null
+    );
+    assert_eq!(raw["interface"]["no_color"], serde_json::Value::Null);
+    assert_eq!(raw["future"], serde_json::Value::Null);
+}
+
+#[test]
+fn settings_update_removes_last_entries_from_dynamic_maps() {
+    let mut raw = json!({
+        "schema_version": 2,
+        "agent": {"context": {
+            "enabled": true,
+            "max_tokens": 128000,
+            "reserve_tokens": 16384,
+            "keep_recent_tokens": 20000,
+            "model_overrides": {
+                "provider/model": {"max_tokens": 1000, "future": null}
+            }
+        }},
+        "providers": {"custom": {
+            "old": {
+                "label": "Old",
+                "base_url": "http://127.0.0.1:8080/v1",
+                "future": {"keep": true}
+            }
+        }},
+        "capabilities": {
+            "mcp": {
+                "old": {"type": "stdio", "command": "old-mcp", "future": {"keep": true}}
+            },
+            "lsp": {
+                "enabled": true,
+                "servers": {"rust": {"command": "rust-analyzer", "future": {"keep": true}}}
+            }
+        },
+        "future_root": {"keep": true}
+    });
+    let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+    let before = settings.clone();
+    settings.custom_providers.clear();
+    settings.mcp_servers.clear();
+    settings.lsp.servers.clear();
+    settings.context.as_mut().unwrap().model_overrides.clear();
+
+    update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
+
+    assert!(raw.pointer("/providers/custom").is_none());
+    assert!(raw.pointer("/capabilities/mcp").is_none());
+    assert!(raw.pointer("/capabilities/lsp/servers").is_none());
+    assert!(raw.pointer("/agent/context/model_overrides").is_none());
+    assert_eq!(raw["future_root"]["keep"], true);
 }

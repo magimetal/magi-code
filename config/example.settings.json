@@ -1,129 +1,182 @@
 {
-  "selected_model": {
-    "provider": "openai-codex",
-    "model": "gpt-5.5",
-    "thinking_level": "default"
-  },
+  "schema_version": 2,
   "selected_model_examples": [
     {
       "provider": "anthropic",
       "model": "claude-sonnet-4-5-20250929"
     }
   ],
-  "no_color": false,
-  "fast": {
-    "enabled": false
-  },
-  "openai_responses": {
-    "text_verbosity": "medium"
-  },
-  "file_autocomplete_respects_gitignore": true,
-  "integrations": {
-    "herdr": {
+  "agent": {
+    "model": {
+      "provider": "openai-codex",
+      "model": "gpt-5.5",
+      "thinking_level": "default"
+    },
+    "fast": {
       "enabled": false
+    },
+    "primary_agent": null,
+    "compaction": {
+      "provider": "openai-codex",
+      "model": "gpt-5.5",
+      "auto": {
+        "enabled": true,
+        "threshold_percent": 80,
+        "threshold_tokens": 100000
+      }
+    },
+    "context": {
+      "enabled": true,
+      "max_tokens": 128000,
+      "reserve_tokens": 16384,
+      "keep_recent_tokens": 20000,
+      "model_overrides": {
+        "openai-codex/gpt-5.5": {
+          "max_tokens": 400000
+        },
+        "hosted-provider/unlisted-model-name": {
+          "max_tokens": 256000,
+          "reserve_tokens": 32768
+        }
+      }
+    },
+    "subagents": {
+      "execution": {
+        "absolute_paths": true,
+        "max_depth": 2
+      }
     }
   },
-  "tui": {
-    "subagent_card_rows": 5
+  "providers": {
+    "openai_responses": {
+      "text_verbosity": "medium"
+    },
+    "custom": {
+      "hosted-provider": {
+        "label": "Hosted Provider",
+        "base_url": "https://provider.example/v1",
+        "api_key_env_var": "HOSTED_PROVIDER_API_KEY",
+        "models_dev_provider": "openrouter",
+        "use_responses_endpoint": true,
+        "supports_text_verbosity": true,
+        "reasoning_protocol": "gpt-like",
+        "extra_models": [
+          "unlisted-model-name"
+        ]
+      }
+    }
   },
-  "selected_primary_agent": null,
-  "session_titles": {
-    "enabled": false,
-    "provider": "local-provider",
-    "model": "small-title-model"
+  "capabilities": {
+    "tools": {
+      "read": {
+        "absolute_paths": true
+      },
+      "view_image": {
+        "absolute_paths": true
+      },
+      "hash_edit": {
+        "absolute_paths": true
+      },
+      "write": {
+        "absolute_paths": true
+      },
+      "grep": {
+        "absolute_paths": true
+      },
+      "find": {
+        "absolute_paths": true
+      },
+      "list_files": {
+        "absolute_paths": true
+      },
+      "repo_map": {
+        "absolute_paths": true
+      },
+      "ast_grep": {
+        "absolute_paths": true
+      },
+      "bash": {
+        "absolute_paths": true
+      },
+      "web_extract": {},
+      "output_compression": {
+        "enabled": false
+      }
+    }
+  },
+  "knowledge": {
+    "skills": {
+      "additional_paths": [
+        "/Users/example/Dev/magi-skills/skills"
+      ],
+      "disabled": [
+        "example-skill-name"
+      ]
+    },
+    "instructions": {
+      "subdir_discovery": true,
+      "additional_markdown_paths": [
+        "/Users/example/.magi-code/prompt-packs/team-rules.md",
+        "/Users/example/Dev/shared-instructions/review-checklist.md"
+      ]
+    }
+  },
+  "automation": {
+    "integrations": {
+      "herdr": {
+        "enabled": false
+      }
+    },
+    "hooks": {
+      "enabled": false,
+      "show_in_tui": false,
+      "injected_content": {
+        "show_in_transcript": false,
+        "show_in_activity_tree": false,
+        "style": "content"
+      },
+      "payload": "redacted",
+      "timeout_seconds": 5,
+      "stdout_max_bytes": 8192,
+      "stderr_max_bytes": 8192,
+      "provider_context_injection": false,
+      "provider_context_max_bytes": 4096,
+      "failure_policy": "warn",
+      "before_tool": [
+        {
+          "label": "audit-before",
+          "command": "./scripts/magi-hook-before.sh",
+          "include_tools": [
+            "bash",
+            "write"
+          ]
+        }
+      ],
+      "after_tool": [
+        {
+          "label": "audit-after",
+          "command": "./scripts/magi-hook-after.sh",
+          "failure_policy": "ignore",
+          "provider_context_injection": false
+        }
+      ]
+    }
   },
   "sessions": {
-    "retention_days": 30
-  },
-  "compaction": {
-    "provider": "openai-codex",
-    "model": "gpt-5.5",
-    "auto": {
-      "enabled": true,
-      "threshold_percent": 80,
-      "threshold_tokens": 100000
+    "retention_days": 30,
+    "titles": {
+      "enabled": false,
+      "provider": "local-provider",
+      "model": "small-title-model"
     }
   },
-  "skills": {
-    "additional_paths": ["/Users/example/Dev/magi-skills/skills"],
-    "disabled": ["example-skill-name"]
-  },
-  "instructions": {
-    "subdir_discovery": true,
-    "additional_markdown_paths": [
-      "/Users/example/.magi-code/prompt-packs/team-rules.md",
-      "/Users/example/Dev/shared-instructions/review-checklist.md"
-    ]
-  },
-  "custom_providers": {
-    "hosted-provider": {
-      "label": "Hosted Provider",
-      "base_url": "https://provider.example/v1",
-      "api_key_env_var": "HOSTED_PROVIDER_API_KEY",
-      "models_dev_provider": "openrouter",
-      "use_responses_endpoint": true,
-      "supports_text_verbosity": true,
-      "reasoning_protocol": "gpt-like",
-      "extra_models": ["unlisted-model-name"]
-    }
-  },
-  "context": {
-    "enabled": true,
-    "max_tokens": 128000,
-    "reserve_tokens": 16384,
-    "keep_recent_tokens": 20000,
-    "model_overrides": {
-      "openai-codex/gpt-5.5": { "max_tokens": 400000 },
-      "hosted-provider/unlisted-model-name": {
-        "max_tokens": 256000,
-        "reserve_tokens": 32768
+  "interface": {
+    "no_color": false,
+    "tui": {
+      "subagent_card_rows": 5,
+      "autocomplete": {
+        "respects_gitignore": true
       }
     }
-  },
-  "tools": {
-    "read": { "absolute_paths": true },
-    "view_image": { "absolute_paths": true },
-    "hash_edit": { "absolute_paths": true },
-    "write": { "absolute_paths": true },
-    "grep": { "absolute_paths": true },
-    "find": { "absolute_paths": true },
-    "list_files": { "absolute_paths": true },
-    "repo_map": { "absolute_paths": true },
-    "ast_grep": { "absolute_paths": true },
-    "bash": { "absolute_paths": true },
-    "web_extract": {},
-    "subagents": { "absolute_paths": true },
-    "output_compression": { "enabled": false }
-  },
-  "hooks": {
-    "enabled": false,
-    "show_in_tui": false,
-    "injected_content": {
-      "show_in_transcript": false,
-      "show_in_activity_tree": false,
-      "style": "content"
-    },
-    "payload": "redacted",
-    "timeout_seconds": 5,
-    "stdout_max_bytes": 8192,
-    "stderr_max_bytes": 8192,
-    "provider_context_injection": false,
-    "provider_context_max_bytes": 4096,
-    "failure_policy": "warn",
-    "before_tool": [
-      {
-        "label": "audit-before",
-        "command": "./scripts/magi-hook-before.sh",
-        "include_tools": ["bash", "write"]
-      }
-    ],
-    "after_tool": [
-      {
-        "label": "audit-after",
-        "command": "./scripts/magi-hook-after.sh",
-        "failure_policy": "ignore",
-        "provider_context_injection": false
-      }
-    ]
   }
 }

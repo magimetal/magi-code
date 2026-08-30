@@ -3,118 +3,130 @@
   "title": "Settings",
   "type": "object",
   "properties": {
-    "anthropic_cache_ttl": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/AnthropicCacheTtl"
-        },
-        {
-          "type": "null"
-        }
-      ]
+    "agent": {
+      "$ref": "#/$defs/AgentSettingsSchema"
     },
-    "appearance": {
-      "$ref": "#/$defs/AppearanceSettings"
+    "automation": {
+      "$ref": "#/$defs/AutomationSettingsSchema"
     },
-    "compaction": {
-      "$ref": "#/$defs/CompactionSettings"
+    "capabilities": {
+      "$ref": "#/$defs/CapabilitiesSettingsSchema"
     },
-    "context": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/ContextBudget"
-        },
-        {
-          "type": "null"
-        }
-      ]
+    "interface": {
+      "$ref": "#/$defs/InterfaceSettingsSchema"
     },
-    "custom_providers": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/CustomProviderConfig"
-      }
+    "knowledge": {
+      "$ref": "#/$defs/KnowledgeSettingsSchema"
     },
-    "fast": {
-      "$ref": "#/$defs/FastSettings"
+    "providers": {
+      "$ref": "#/$defs/ProvidersSettingsSchema"
     },
-    "file_autocomplete_respects_gitignore": {
-      "type": "boolean"
-    },
-    "hooks": {
-      "$ref": "#/$defs/HookSettings"
-    },
-    "instructions": {
-      "$ref": "#/$defs/InstructionsSettings"
-    },
-    "integrations": {
-      "$ref": "#/$defs/IntegrationsSettings"
-    },
-    "lsp": {
-      "$ref": "#/$defs/LspSettings"
-    },
-    "mcp_servers": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/McpServerConfig"
-      }
-    },
-    "models": {
-      "$ref": "#/$defs/ModelsSettings"
-    },
-    "no_color": {
-      "type": [
-        "boolean",
-        "null"
-      ]
-    },
-    "openai_codex": {
-      "$ref": "#/$defs/OpenAiCodexSettings"
-    },
-    "openai_responses": {
-      "$ref": "#/$defs/OpenAiResponsesSettings"
-    },
-    "provider_stream": {
-      "$ref": "#/$defs/ProviderStreamSettings"
-    },
-    "selected_model": {
-      "$ref": "#/$defs/SelectedModelSettings"
-    },
-    "selected_primary_agent": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "session_titles": {
-      "$ref": "#/$defs/SessionTitleSettings"
+    "schema_version": {
+      "type": "integer",
+      "format": "uint64",
+      "maximum": 2,
+      "minimum": 2
     },
     "sessions": {
-      "$ref": "#/$defs/SessionSettings"
-    },
-    "skills": {
-      "$ref": "#/$defs/SkillsSettings"
-    },
-    "subagents": {
-      "$ref": "#/$defs/SubagentsSettings"
-    },
-    "tools": {
-      "$ref": "#/$defs/ToolSettings"
-    },
-    "ttsr": {
-      "$ref": "#/$defs/TtsrSettings"
-    },
-    "tui": {
-      "$ref": "#/$defs/TuiSettings"
+      "$ref": "#/$defs/SessionsSettingsSchema"
     }
   },
+  "required": [
+    "schema_version"
+  ],
   "$defs": {
+    "AgentSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "compaction": {
+          "$ref": "#/$defs/CompactionSettings",
+          "default": {}
+        },
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContextBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fast": {
+          "$ref": "#/$defs/FastSettings",
+          "default": {}
+        },
+        "model": {
+          "$ref": "#/$defs/SelectedModelSettings",
+          "default": {}
+        },
+        "primary_agent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "reminders": {
+          "$ref": "#/$defs/TtsrSettings",
+          "default": {}
+        },
+        "subagents": {
+          "$ref": "#/$defs/AgentSubagentsSettingsSchema"
+        }
+      }
+    },
+    "AgentSubagentsSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "disabled": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "execution": {
+          "$ref": "#/$defs/SubagentsToolSettings",
+          "default": {
+            "absolute_paths": true,
+            "max_depth": 2
+          }
+        },
+        "schema_validation_max_retries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        }
+      }
+    },
     "AnthropicCacheTtl": {
       "type": "string",
       "enum": [
         "5m",
         "1h"
       ]
+    },
+    "AnthropicProviderSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnthropicCacheTtl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      }
     },
     "AppearanceSettings": {
       "type": "object",
@@ -161,6 +173,47 @@
         }
       }
     },
+    "AutocompleteSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "respects_gitignore": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "AutomationSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "hooks": {
+          "$ref": "#/$defs/HookSettings",
+          "default": {
+            "after_assistant": [],
+            "after_reasoning": [],
+            "after_tool": [],
+            "before_tool": [],
+            "enabled": false,
+            "failure_policy": "warn",
+            "injected_content": {
+              "show_in_activity_tree": false,
+              "show_in_transcript": false,
+              "style": "content"
+            },
+            "payload": "redacted",
+            "provider_context_injection": false,
+            "provider_context_max_bytes": 4096,
+            "show_in_tui": false,
+            "stderr_max_bytes": 8192,
+            "stdout_max_bytes": 8192,
+            "timeout_seconds": 5
+          }
+        },
+        "integrations": {
+          "$ref": "#/$defs/IntegrationsSettings",
+          "default": {}
+        }
+      }
+    },
     "BashToolSettings": {
       "type": "object",
       "properties": {
@@ -171,6 +224,30 @@
         "shell_expansion": {
           "type": "boolean",
           "default": true
+        }
+      }
+    },
+    "CapabilitiesSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "lsp": {
+          "$ref": "#/$defs/LspSettings",
+          "default": {
+            "diagnostics_wait_ms": 2000,
+            "enabled": false,
+            "idle_shutdown_minutes": 10,
+            "inject_diagnostics_on_edit": true
+          }
+        },
+        "mcp": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/McpServerConfig"
+          },
+          "default": {}
+        },
+        "tools": {
+          "$ref": "#/$defs/ToolCapabilitiesSettingsSchema"
         }
       }
     },
@@ -635,6 +712,56 @@
       },
       "additionalProperties": true
     },
+    "InterfaceSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "appearance": {
+          "$ref": "#/$defs/AppearanceSettings",
+          "default": {}
+        },
+        "no_color": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "tui": {
+          "$ref": "#/$defs/InterfaceTuiSettingsSchema"
+        }
+      }
+    },
+    "InterfaceTuiSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "autocomplete": {
+          "$ref": "#/$defs/AutocompleteSettingsSchema"
+        },
+        "subagent_card_rows": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "default": null,
+          "maximum": 50,
+          "minimum": 1
+        }
+      }
+    },
+    "KnowledgeSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "instructions": {
+          "$ref": "#/$defs/InstructionsSettings",
+          "default": {}
+        },
+        "skills": {
+          "$ref": "#/$defs/SkillsSettings",
+          "default": {}
+        }
+      }
+    },
     "ListFilesToolSettings": {
       "type": "object",
       "properties": {
@@ -880,6 +1007,39 @@
         }
       }
     },
+    "ProvidersSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "anthropic": {
+          "$ref": "#/$defs/AnthropicProviderSettingsSchema"
+        },
+        "catalog": {
+          "$ref": "#/$defs/ModelsSettings",
+          "default": {}
+        },
+        "custom": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CustomProviderConfig"
+          },
+          "default": {}
+        },
+        "openai_codex": {
+          "$ref": "#/$defs/OpenAiCodexSettings",
+          "default": {
+            "text_verbosity": "low"
+          }
+        },
+        "openai_responses": {
+          "$ref": "#/$defs/OpenAiResponsesSettings",
+          "default": {}
+        },
+        "streaming": {
+          "$ref": "#/$defs/ProviderStreamSettings",
+          "default": {}
+        }
+      }
+    },
     "ReadToolSettings": {
       "type": "object",
       "properties": {
@@ -926,17 +1086,6 @@
       },
       "additionalProperties": true
     },
-    "SessionSettings": {
-      "type": "object",
-      "properties": {
-        "retention_days": {
-          "type": "integer",
-          "format": "uint64",
-          "default": 30,
-          "minimum": 0
-        }
-      }
-    },
     "SessionTitleSettings": {
       "type": "object",
       "properties": {
@@ -958,6 +1107,23 @@
         }
       }
     },
+    "SessionsSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 30,
+          "minimum": 0
+        },
+        "titles": {
+          "$ref": "#/$defs/SessionTitleSettings",
+          "default": {
+            "enabled": false
+          }
+        }
+      }
+    },
     "SkillsSettings": {
       "type": "object",
       "properties": {
@@ -972,26 +1138,6 @@
           "items": {
             "type": "string"
           }
-        }
-      },
-      "additionalProperties": true
-    },
-    "SubagentsSettings": {
-      "type": "object",
-      "properties": {
-        "disabled": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "schema_validation_max_retries": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0
         }
       },
       "additionalProperties": true
@@ -1030,62 +1176,96 @@
         "max"
       ]
     },
+    "ToolCapabilitiesSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "ast_grep": {
+          "$ref": "#/$defs/AstGrepToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "bash": {
+          "$ref": "#/$defs/BashToolSettings",
+          "default": {
+            "absolute_paths": true,
+            "shell_expansion": true
+          }
+        },
+        "disabled": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "find": {
+          "$ref": "#/$defs/FindToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "grep": {
+          "$ref": "#/$defs/GrepToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "hash_edit": {
+          "$ref": "#/$defs/HashEditToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "list_files": {
+          "$ref": "#/$defs/ListFilesToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "output_compression": {
+          "$ref": "#/$defs/ToolOutputCompressionSettings",
+          "default": {
+            "enabled": false
+          }
+        },
+        "read": {
+          "$ref": "#/$defs/ReadToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "repo_map": {
+          "$ref": "#/$defs/RepoMapToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "view_image": {
+          "$ref": "#/$defs/ViewImageToolSettings",
+          "default": {
+            "absolute_paths": true,
+            "max_image_bytes": 5242880
+          }
+        },
+        "web_extract": {
+          "$ref": "#/$defs/WebExtractToolSettings",
+          "default": {}
+        },
+        "write": {
+          "$ref": "#/$defs/WriteToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        }
+      }
+    },
     "ToolOutputCompressionSettings": {
       "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean",
           "default": false
-        }
-      }
-    },
-    "ToolSettings": {
-      "type": "object",
-      "properties": {
-        "ast_grep": {
-          "$ref": "#/$defs/AstGrepToolSettings"
-        },
-        "bash": {
-          "$ref": "#/$defs/BashToolSettings"
-        },
-        "disabled": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "find": {
-          "$ref": "#/$defs/FindToolSettings"
-        },
-        "grep": {
-          "$ref": "#/$defs/GrepToolSettings"
-        },
-        "hash_edit": {
-          "$ref": "#/$defs/HashEditToolSettings"
-        },
-        "list_files": {
-          "$ref": "#/$defs/ListFilesToolSettings"
-        },
-        "output_compression": {
-          "$ref": "#/$defs/ToolOutputCompressionSettings"
-        },
-        "read": {
-          "$ref": "#/$defs/ReadToolSettings"
-        },
-        "repo_map": {
-          "$ref": "#/$defs/RepoMapToolSettings"
-        },
-        "subagents": {
-          "$ref": "#/$defs/SubagentsToolSettings"
-        },
-        "view_image": {
-          "$ref": "#/$defs/ViewImageToolSettings"
-        },
-        "web_extract": {
-          "$ref": "#/$defs/WebExtractToolSettings"
-        },
-        "write": {
-          "$ref": "#/$defs/WriteToolSettings"
         }
       }
     },
@@ -1117,21 +1297,6 @@
           }
         }
       }
-    },
-    "TuiSettings": {
-      "type": "object",
-      "properties": {
-        "subagent_card_rows": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "maximum": 50,
-          "minimum": 1
-        }
-      },
-      "additionalProperties": true
     },
     "ViewImageToolSettings": {
       "type": "object",

@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Reorganized settings into grouped schema v2, updating active documentation, examples, and schema references; global and exact-cwd project settings now migrate automatically while preserving existing project override semantics and unknown fields.
 - Centralized typed runtime, session, transcript, activity, MCP, settings, path, and subprocess boundaries; consolidated Mission Control picker, input, and render ownership.
 - Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
 - Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
@@ -20,20 +21,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Updated repository, MCP, provider, session, TUI, and transcript-projection agent guides and the feature index for the new module boundaries.
 - Added optional `SKILL.md` `argument-hint` helper text to Mission Control `$skill` autocomplete while keeping insertion and provider behavior unchanged.
+- Updated the README and durable configuration, provider-authentication, security, MCP, hook, tool-safety, and Codex OAuth lifecycle documentation.
 
 ### Fixed
 
+- Preserved exact setting-file bytes in adjacent `.pre-v2.bak` backups during migration and avoided clobbering existing backup files.
 - Fixed `/sessions` history restoration so subagent cards, tasks, and statuses are rebuilt from durable session events, including interrupted and partially damaged records.
-
-### Fixed
-
 - Made Codex OAuth refresh and provider-readiness checks race-safe, with sanitized child-process environments.
 - Hardened settings, MCP, and subprocess security boundaries, including path, permission, validation, and cleanup handling.
 - Corrected Mission Control transcript, activity, and picker state, rendering, and input behavior.
-
-### Documentation
-
-- Updated the README and durable configuration, provider-authentication, security, MCP, hook, tool-safety, and Codex OAuth lifecycle documentation.
 
 ## [0.71.0] - 2026-08-28
 

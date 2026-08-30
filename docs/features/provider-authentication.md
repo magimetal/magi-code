@@ -35,11 +35,11 @@ Non-secret selected model example:
 
 ```json
 {
-  "selected_model": {
+  "agent": { "model": {
     "provider": "anthropic",
     "model": "claude-sonnet-4-5-20250929"
   }
-}
+  } }
 ```
 
 Use `/setmodel anthropic/<model-name>` after model catalog discovery. Missing Anthropic auth does not block Codex or custom provider catalogs.
@@ -52,11 +52,11 @@ The `claude-code` provider and Claude Code subscription/OAuth support are retire
 
 Setup stores only non-secret metadata in `~/.magi-code/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, optional provider-local `use_responses_endpoint` endpoint mode, optional `supports_text_verbosity` capability, optional nested `fast_mode` capability metadata, and optional `extra_models` catalog override ids.
 
-Custom providers use `{base_url}/chat/completions` by default. Set non-secret `custom_providers.<id>.use_responses_endpoint` to `true` in `settings.json` to use `{base_url}/responses` instead; model discovery still uses `{base_url}/models`. Set `supports_text_verbosity` to `true` only when provider accepts OpenAI Responses `text.verbosity`; capability defaults false. Shared `openai_responses.text_verbosity` must also be set for field emission. `/login custom-provider` does not prompt for these in v1, and there is no automatic endpoint detection. `openai-codex` remains separate and unaffected.
+Custom providers use `{base_url}/chat/completions` by default. Set non-secret `providers.custom.<id>.use_responses_endpoint` to `true` in `settings.json` to use `{base_url}/responses` instead; model discovery still uses `{base_url}/models`. Set `supports_text_verbosity` to `true` only when provider accepts OpenAI Responses `text.verbosity`; capability defaults false. Shared `providers.openai_responses.text_verbosity` must also be set for field emission. `/login custom-provider` does not prompt for these fields, and there is no automatic endpoint detection. `openai-codex` remains separate and unaffected.
 
-Custom providers support Fast only through explicit nested `custom_providers.<id>.fast_mode` metadata, for example `"fast_mode":{"service_tier":"priority","models":["model-name"]}`. Models match exact IDs or the sole wildcard `"*"`; capability is never inferred from provider or model names. The service tier is trimmed of outer whitespace when loaded. Model IDs are preserved exactly, are not trimmed, and leading, trailing, or internal whitespace is invalid. IDs are limited to 200 Unicode characters; runtime also rejects control characters and secret-like values, which remain runtime-only checks.
+Custom providers support Fast only through explicit nested `providers.custom.<id>.fast_mode` metadata, for example `"fast_mode":{"service_tier":"priority","models":["model-name"]}`. Models match exact IDs or the sole wildcard `"*"`; capability is never inferred from provider or model names. The service tier is trimmed of outer whitespace when loaded. Model IDs are preserved exactly, are not trimmed, and leading, trailing, or internal whitespace is invalid. IDs are limited to 200 Unicode characters; runtime also rejects control characters and secret-like values, which remain runtime-only checks.
 
-`openai_responses.text_verbosity` is optional and accepts `low`, `medium`, or `high`. Codex uses the shared value first and otherwise falls back to legacy `openai_codex.text_verbosity`; custom Responses providers never inherit the legacy Codex value and emit `text.verbosity` only when the shared value exists, `use_responses_endpoint` is enabled, and `supports_text_verbosity` is true. When no applicable value is set, the request field stays omitted. Verbosity controls visible answer detail and may affect output size, latency, and cost; it does not control reasoning effort, hidden chain-of-thought, tool calls, or hard output-token limits.
+`providers.openai_responses.text_verbosity` is optional and accepts `low`, `medium`, or `high`. Codex uses the shared value first and otherwise falls back to legacy `providers.openai_codex.text_verbosity`; custom Responses providers never inherit the legacy Codex value and emit `text.verbosity` only when the shared value exists, `providers.custom.<id>.use_responses_endpoint` is enabled, and `supports_text_verbosity` is true. When no applicable value is set, the request field stays omitted. Verbosity controls visible answer detail and may affect output size, latency, and cost; it does not control reasoning effort, hidden chain-of-thought, tool calls, or hard output-token limits.
 
 Provider ids use lowercase slug syntax such as `local-provider`; `openai-codex` is reserved. You may use a custom provider id such as `openai` if you want to configure OpenAI through the custom-provider workflow. If an API-key env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
 
@@ -64,7 +64,7 @@ If provider `/models` omits a working model, add provider-local non-secret `extr
 
 ```json
 {
-  "custom_providers": {
+  "providers": { "custom": {
     "zai": {
       "label": "Z.ai",
       "base_url": "https://api.z.ai/api/coding/paas/v4",
@@ -72,12 +72,12 @@ If provider `/models` omits a working model, add provider-local non-secret `extr
       "extra_models": ["glm-5.2"]
     }
   }
-}
+  } }
 ```
 
 `extra_models` augments discovered `/models` results and dedupes if upstream later lists same model. It does not store API keys, does not accept `zai/glm-5.2` qualified ids, and does not change chat-completions vs responses endpoint behavior.
 
-`models_dev_provider` is not auth. It is optional non-secret exact `models.dev` provider namespace metadata, for example `openrouter`, used only to enrich matching custom model ids with context/reasoning/output-token metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires exact namespace and model id matches, with no label, host, model-prefix, or base-URL inference. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata.
+`models_dev_provider` is not auth. It is optional non-secret exact `models.dev` provider namespace metadata, for example `openrouter`, used only to enrich matching custom model ids with context/reasoning/output-token metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`providers.custom.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires exact namespace and model id matches, with no label, host, model-prefix, or base-URL inference. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata.
 
 ```sh
 # No-auth local provider:
@@ -124,7 +124,7 @@ magi-code --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
 
 #### Fast mode
 
-Set non-secret `fast.enabled` in global settings or use `/fast`. When enabled, eligible `openai-codex` Responses requests include `service_tier` with the exact catalog-advertised Fast service-tier ID. Codex catalog discovery reads current `service_tiers` and legacy `additional_speed_tiers`; the Fast display/name match is case-insensitive, and the matched tier ID is sent unchanged.
+Set non-secret `agent.fast.enabled` in global settings or use `/fast`. When enabled, eligible `openai-codex` Responses requests include `service_tier` with the exact catalog-advertised Fast service-tier ID. Codex catalog discovery reads current `service_tiers` and legacy `additional_speed_tiers`; the Fast display/name match is case-insensitive, and the matched tier ID is sent unchanged.
 
 If explicit service-tier metadata is present but has no Fast entry, the request stays Standard. With missing service-tier metadata or no matching catalog entry, the compatibility fallback applies only to strictly normalized Codex GPT versions `>=5.4` and uses `fast`. Unsupported providers or models do not request a Fast service tier.
 

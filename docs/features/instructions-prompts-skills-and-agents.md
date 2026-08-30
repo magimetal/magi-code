@@ -12,19 +12,19 @@ Instruction files are discovered from:
 
 - `~/.magi-code/AGENTS.md`
 - `AGENTS.md` in the active working directory
-- absolute UTF-8 `.md` files listed in `settings.json` at `instructions.additional_markdown_paths`
-- opt-in runtime subdirectory `AGENTS.md` discovery when `instructions.subdir_discovery: true`
+- absolute UTF-8 `.md` files listed in `settings.json` at `knowledge.instructions.additional_markdown_paths`
+- opt-in runtime subdirectory `AGENTS.md` discovery when `knowledge.instructions.subdir_discovery: true`
 
 Configured additional markdown files append after both startup `AGENTS.md` files, preserve settings array order, and are inherited by subagents. Entries must be absolute paths to readable `.md` files; relative paths, directories, non-markdown files, missing files, unreadable files, and invalid UTF-8 fail locally before provider requests. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
 
 Provider-visible local markdown reads are bounded at 256 KiB per startup instruction or prompt template, 64 KiB per profile, 1 MiB per skill, and 256 KiB per runtime subdirectory instruction. Startup user, repository, and configured instruction files also share a 1 MiB aggregate byte budget. Reads reject oversize and invalid UTF-8 content without loading unbounded file bodies. Profile and skill files reject direct symlinks; instruction and template files preserve their existing caller-selected symlink behavior.
 
-When `instructions.subdir_discovery` is true, path-aware built-in tools (`read`, `view_image`, `hash_edit`, `write`, `list_files`, plus explicit-path `grep`, `find`, and `ast_grep`) load newly discovered subdirectory `AGENTS.md` files after tool touches. Discovery walks upward from touched path nearest-first, stays inside active project root, stops before root `AGENTS.md`, is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Excludes `bash`, browser, web/code search, MCP, skills, and subagents.
+When `knowledge.instructions.subdir_discovery` is true, path-aware built-in tools (`read`, `view_image`, `hash_edit`, `write`, `list_files`, plus explicit-path `grep`, `find`, and `ast_grep`) load newly discovered subdirectory `AGENTS.md` files after tool touches. Discovery walks upward from touched path nearest-first, stays inside active project root, stops before root `AGENTS.md`, is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Excludes `bash`, browser, web/code search, MCP, skills, and subagents.
 
 Startup instruction precedence:
 
 ```text
-product/system defaults < ~/.magi-code/AGENTS.md < active-working-directory AGENTS.md < instructions.additional_markdown_paths[] < current user prompt
+product/system defaults < ~/.magi-code/AGENTS.md < active-working-directory AGENTS.md < knowledge.instructions.additional_markdown_paths[] < current user prompt
 ```
 
 Runtime assistant prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled assistant defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.magi-code/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.
@@ -56,13 +56,13 @@ description: Deadpan tactical engineering assistant.
 You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.
 ```
 
-Mission Control restores a valid `selected_primary_agent` id from `~/.magi-code/settings.json` after profile discovery; otherwise it starts with `Agent: None` in the prompt border and records a sanitized diagnostic for invalid or unavailable saved ids. `Shift-Tab` cycles through `None` plus valid discovered profiles and persists each change immediately, storing only the selected id or `null` for no selection. The selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
+Mission Control restores a valid `agent.primary_agent` id from `~/.magi-code/settings.json` after profile discovery; otherwise it starts with `Agent: None` in the prompt border and records a sanitized diagnostic for invalid or unavailable saved ids. `Shift-Tab` cycles through `None` plus valid discovered profiles and persists each change immediately, storing only the selected id or `null` for no selection. The selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
 
 Skills are discovered from these roots and layouts:
 
 - `~/.magi-code/skills/<skill-name>/SKILL.md`
 - `~/.magi-code/skills/<folder>/<skill-name>/SKILL.md`
-- absolute `skills.additional_paths` entries from `~/.magi-code/settings.json`, each containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` groups
+- absolute `knowledge.skills.additional_paths` entries from `~/.magi-code/settings.json`, each containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` groups
 - active-working-directory `.agents/skills/<skill-name>/SKILL.md`
 - active-working-directory `.agents/skills/<folder>/<skill-name>/SKILL.md`
 - `~/.agents/skills/<skill-name>/SKILL.md`
@@ -72,7 +72,7 @@ Skill name is always the directory immediately containing `SKILL.md`; the option
 
 The canonical skill identity—and the `$skill-name` autocomplete tag—comes from that directory name. A frontmatter `name` value does not override it. Frontmatter `description` remains provider-list metadata used for `{{SKILLS_LIST}}`; it does not affect autocomplete insertion.
 
-Active-working-directory skills override configured additional paths, `~/.magi-code` skills, and legacy `~/.agents` skills with the same name. Configured additional paths override `~/.magi-code` and legacy roots; later configured paths override earlier configured paths. Relative `skills.additional_paths` entries are skipped with diagnostics. Discovery retains only each selected path and parsed frontmatter; it does not retain skill bodies. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. `$skill-name` is prompt guidance, not a separate loader. Detailed content is read from the current file on demand through `read` targets `skill://<name>` and `skill://<name>/<relative-reference>`. Primary skill reads use one bounded, no-follow file handle, while reference reads keep their existing containment, traversal, file-type, symlink, UTF-8, and size checks.
+Active-working-directory skills override configured additional paths, `~/.magi-code` skills, and legacy `~/.agents` skills with the same name. Configured additional paths override `~/.magi-code` and legacy roots; later configured paths override earlier configured paths. Relative `knowledge.skills.additional_paths` entries are skipped with diagnostics. Discovery retains only each selected path and parsed frontmatter; it does not retain skill bodies. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. `$skill-name` is prompt guidance, not a separate loader. Detailed content is read from the current file on demand through `read` targets `skill://<name>` and `skill://<name>/<relative-reference>`. Primary skill reads use one bounded, no-follow file handle, while reference reads keep their existing containment, traversal, file-type, symlink, UTF-8, and size checks.
 
 For Mission Control skill autocomplete, a top-level `argument-hint` is a display-only helper beside `$skill-name`. Under the current flat frontmatter parser it must be a single-line scalar; matching single- or double-quote wrappers are supported. Multiline or block YAML values are unsupported and are not interpreted as argument hints. The value is sanitized, collapsed to one line, and width-bounded to 160 display columns before display. Missing or blank values keep the `skill` helper. The provider prompt, accepted insertion (`$skill-name`, with its existing trailing-space behavior), and skill loading semantics are unchanged.
 

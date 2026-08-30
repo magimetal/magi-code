@@ -21,7 +21,7 @@ fn mcp_servers_parse_defaults_validate_and_serialize() {
     let absent: Settings = serde_json::from_str("{}").unwrap();
     assert!(absent.mcp_servers.is_empty());
     let serialized = serde_json::to_value(settings).unwrap();
-    assert_eq!(serialized["mcp_servers"]["mock"]["type"], "stdio");
+    assert_eq!(serialized["capabilities"]["mcp"]["mock"]["type"], "stdio");
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn mcp_http_servers_parse_defaults_validate_serialize_and_redact_debug() {
         McpServerConfig::Stdio(_) => panic!("expected http config"),
     }
     let serialized = serde_json::to_value(settings).unwrap();
-    assert_eq!(serialized["mcp_servers"]["remote"]["type"], "http");
+    assert_eq!(serialized["capabilities"]["mcp"]["remote"]["type"], "http");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn mcp_http_oauth_config_parses_validates_serializes_and_redacts_debug() {
 
     let serialized = serde_json::to_value(settings).unwrap();
     assert_eq!(
-        serialized["mcp_servers"]["remote"]["oauth"]["client_id"],
+        serialized["capabilities"]["mcp"]["remote"]["oauth"]["client_id"],
         "public-client"
     );
 }
@@ -203,9 +203,9 @@ fn lsp_settings_parse_defaults_validate_and_serialize() {
     assert!(!rust_analyzer.enabled);
 
     let serialized = serde_json::to_value(settings).unwrap();
-    assert_eq!(serialized["lsp"]["enabled"], true);
+    assert_eq!(serialized["capabilities"]["lsp"]["enabled"], true);
     assert_eq!(
-        serialized["lsp"]["servers"]["rust-analyzer"]["command"],
+        serialized["capabilities"]["lsp"]["servers"]["rust-analyzer"]["command"],
         "rust-analyzer"
     );
 }
@@ -235,19 +235,21 @@ fn lsp_settings_preserved_and_removed_by_settings_update() {
         "selected_primary_agent": "old"
     });
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+    let before = settings.clone();
     settings.selected_primary_agent = Some("new".to_string());
 
-    update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+    update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
 
-    assert_eq!(raw["lsp"]["enabled"], true);
+    assert_eq!(raw["capabilities"]["lsp"]["enabled"], true);
     assert_eq!(
-        raw["lsp"]["servers"]["rust-analyzer"]["command"],
+        raw["capabilities"]["lsp"]["servers"]["rust-analyzer"]["command"],
         "rust-analyzer"
     );
-    assert_eq!(raw["selected_primary_agent"], "new");
+    assert_eq!(raw["agent"]["primary_agent"], "new");
 
+    let before = settings.clone();
     settings.lsp = LspSettings::default();
-    update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+    update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
     assert!(raw.get("lsp").is_none());
 }
 
@@ -266,7 +268,7 @@ fn mcp_servers_preserved_by_settings_update() {
 
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-    assert_eq!(value["mcp_servers"]["mock"]["command"], "node");
+    assert_eq!(value["capabilities"]["mcp"]["mock"]["command"], "node");
     assert_eq!(value["future_setting"], true);
 }
 
@@ -292,8 +294,8 @@ fn set_mcp_server_enabled_updates_stdio_http_and_preserves_unknowns() {
 
     let value = read_settings_value(&paths);
     assert_eq!(value["future_setting"]["keep"], true);
-    assert_eq!(value["mcp_servers"]["mock"]["enabled"], false);
-    assert_eq!(value["mcp_servers"]["remote"]["enabled"], true);
+    assert_eq!(value["capabilities"]["mcp"]["mock"]["enabled"], false);
+    assert_eq!(value["capabilities"]["mcp"]["remote"]["enabled"], true);
 }
 
 #[test]

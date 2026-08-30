@@ -465,7 +465,10 @@ mod tests {
         assert!(enabled.tools.output_compression.enabled);
 
         let serialized = serde_json::to_value(&enabled).unwrap();
-        assert_eq!(serialized["tools"]["output_compression"]["enabled"], true);
+        assert_eq!(
+            serialized["capabilities"]["tools"]["output_compression"]["enabled"],
+            true
+        );
     }
 
     struct EnvSnapshot(Vec<(&'static str, Option<std::ffi::OsString>)>);
@@ -584,8 +587,8 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"]["keep"], true);
-        assert_eq!(value["compaction"]["provider"], "new");
-        assert_eq!(value["compaction"]["model"], "new-model");
+        assert_eq!(value["agent"]["compaction"]["provider"], "new");
+        assert_eq!(value["agent"]["compaction"]["model"], "new-model");
         assert!(!value.to_string().contains("api_key"));
     }
 
@@ -765,8 +768,8 @@ mod tests {
         assert!(settings.hooks.after_tool.is_empty());
 
         let serialized = serde_json::to_value(&settings).unwrap();
-        assert_eq!(serialized["hooks"]["enabled"], false);
-        assert_eq!(serialized["hooks"]["show_in_tui"], true);
+        assert_eq!(serialized["automation"]["hooks"]["enabled"], false);
+        assert_eq!(serialized["automation"]["hooks"]["show_in_tui"], true);
     }
 
     #[test]
@@ -813,11 +816,14 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"], true);
-        assert_eq!(value["hooks"]["enabled"], false);
-        assert_eq!(value["hooks"]["show_in_tui"], true);
-        assert_eq!(value["hooks"]["before_tool"][0]["label"], "audit");
-        assert_eq!(value["hooks"]["future"]["keep"], true);
-        assert_eq!(value["selected_primary_agent"], "tars_1");
+        assert_eq!(value["automation"]["hooks"]["enabled"], false);
+        assert_eq!(value["automation"]["hooks"]["show_in_tui"], true);
+        assert_eq!(
+            value["automation"]["hooks"]["before_tool"][0]["label"],
+            "audit"
+        );
+        assert_eq!(value["automation"]["hooks"]["future"]["keep"], true);
+        assert_eq!(value["agent"]["primary_agent"], "tars_1");
     }
 
     #[test]
@@ -838,8 +844,8 @@ mod tests {
 
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-        assert_eq!(value["hooks"]["enabled"], true);
-        assert_eq!(value["hooks"]["future"]["keep"], true);
+        assert_eq!(value["automation"]["hooks"]["enabled"], true);
+        assert_eq!(value["automation"]["hooks"]["future"]["keep"], true);
     }
 
     #[test]
@@ -857,9 +863,15 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"], true);
-        assert_eq!(value["integrations"]["herdr"]["enabled"], true);
-        assert_eq!(value["integrations"]["herdr"]["future"], "keep");
-        assert_eq!(value["selected_primary_agent"], "tars_1");
+        assert_eq!(
+            value["automation"]["integrations"]["herdr"]["enabled"],
+            true
+        );
+        assert_eq!(
+            value["automation"]["integrations"]["herdr"]["future"],
+            "keep"
+        );
+        assert_eq!(value["agent"]["primary_agent"], "tars_1");
     }
 
     #[test]
@@ -916,7 +928,7 @@ mod tests {
         set_thinking_level(&paths, ThinkingLevel::Medium).unwrap();
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-        assert_eq!(value["selected_model"]["thinking_level"], "medium");
+        assert_eq!(value["agent"]["model"]["thinking_level"], "medium");
         assert_eq!(value["future_setting"]["keep"], true);
         assert_eq!(value["auth"]["access"], "do-not-copy");
         assert!(!value.to_string().contains("sk-secret"));
@@ -938,7 +950,7 @@ mod tests {
             Some("orchestrator")
         );
         let serialized = serde_json::to_string(&valid).unwrap();
-        assert!(serialized.contains("selected_primary_agent"));
+        assert!(serialized.contains("primary_agent"));
         assert!(serialized.contains("orchestrator"));
     }
 
@@ -957,15 +969,20 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"]["keep"], true);
-        assert_eq!(value["selected_model"]["provider"], "openai-codex");
-        assert_eq!(value["selected_primary_agent"], "tars_1");
+        assert_eq!(value["agent"]["model"]["provider"], "openai-codex");
+        assert_eq!(value["agent"]["primary_agent"], "tars_1");
         assert!(!value.to_string().contains("profile body"));
         assert!(!value.to_string().contains("sk-secret"));
 
         set_selected_primary_agent(&paths, None).unwrap();
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-        assert_eq!(value["selected_primary_agent"], serde_json::Value::Null);
+        assert_eq!(
+            value
+                .get("agent")
+                .and_then(|agent| agent.get("primary_agent")),
+            Some(&serde_json::Value::Null)
+        );
         assert_eq!(value["future_setting"]["keep"], true);
     }
 
@@ -1443,7 +1460,7 @@ mod tests {
         .unwrap();
         upsert_custom_provider(&paths, "local-provider", cfg).unwrap();
         let text = fs::read_to_string(&paths.settings_file).unwrap();
-        assert!(text.contains("custom_providers"));
+        assert!(text.contains("custom"));
         assert!(text.contains("base_url"));
         assert!(text.contains("api_key_env_var"));
         assert!(!text.contains("use_responses_endpoint"));
@@ -1470,9 +1487,9 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"]["keep"], true);
-        assert_eq!(value["selected_model"]["provider"], "openai-codex");
+        assert_eq!(value["agent"]["model"]["provider"], "openai-codex");
         assert_eq!(
-            value["custom_providers"]["local-provider"]["label"],
+            value["providers"]["custom"]["local-provider"]["label"],
             "Local"
         );
     }
@@ -2772,9 +2789,9 @@ mod tests {
         let raw = fs::read_to_string(&paths.settings_file).unwrap();
         let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(value["future_setting"], true);
-        assert_eq!(value["selected_model"]["provider"], "openai");
+        assert_eq!(value["agent"]["model"]["provider"], "openai");
         assert_eq!(
-            value["skills"]["disabled"],
+            value["knowledge"]["skills"]["disabled"],
             serde_json::json!(["lint", "review"])
         );
         assert!(value.get("disabled_skills").is_none());
@@ -2857,7 +2874,7 @@ mod tests {
         );
         let serialized = serde_json::to_value(&absent).unwrap();
         assert!(
-            serialized["custom_providers"]["local"]
+            serialized["providers"]["custom"]["local"]
                 .get("reasoning_protocol")
                 .is_none()
         );
@@ -2882,12 +2899,12 @@ mod tests {
             );
             if expected == CustomReasoningProtocol::AnthropicLike {
                 assert_eq!(
-                    serde_json::to_value(&settings).unwrap()["custom_providers"]["local"]["reasoning_protocol"],
+                    serde_json::to_value(&settings).unwrap()["providers"]["custom"]["local"]["reasoning_protocol"],
                     raw
                 );
             } else {
                 assert!(
-                    serde_json::to_value(&settings).unwrap()["custom_providers"]["local"]
+                    serde_json::to_value(&settings).unwrap()["providers"]["custom"]["local"]
                         .get("reasoning_protocol")
                         .is_none()
                 );

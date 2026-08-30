@@ -36,12 +36,6 @@ pub struct ToolSettings {
     pub disabled: Vec<String>,
 }
 
-impl ToolSettings {
-    pub(crate) fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct WebExtractToolSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
