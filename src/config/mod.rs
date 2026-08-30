@@ -65,7 +65,7 @@ pub use settings::{
     TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
     ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
-pub(crate) use settings::{AppearanceSettings, set_appearance_theme};
+pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, validate_mcp_http_url_field,
     validate_mcp_server_name, validate_view_image_identifier, validate_view_image_max_image_bytes,

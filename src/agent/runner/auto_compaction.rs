@@ -1,11 +1,9 @@
-use super::{
-    MAX_AUTO_COMPACTIONS_PER_RUN, ProviderRunOptions, bounded_auto_compaction_diagnostic,
-    reborrow_output_sink,
-};
+use super::{ProviderRunOptions, bounded_auto_compaction_diagnostic, reborrow_output_sink};
 use crate::{
     agent::steering::AgentSteering,
     agent::{AgentRunOutput, AgentRunRequest, AgentSession},
     cancellation::is_run_canceled,
+    config::AutoCompactionLimit,
     output::{OutputEvent, UserPromptOrigin},
 };
 use anyhow::Result;
@@ -40,6 +38,7 @@ pub(super) fn run(
     let mut effective_prompt: Option<String> = None;
     let mut combined = AgentRunOutput::default();
     let mut auto_compaction_count = 0_usize;
+    let compaction_limit: AutoCompactionLimit = auto.compaction_limit();
     let mut preflight_compaction_used = false;
     let request_sequence = Arc::new(AtomicU64::new(0));
     let mut projected_candidate: Option<(String, String)> = None;
@@ -58,7 +57,7 @@ pub(super) fn run(
         let static_tokens = parent_agent_for_provider
             .project_prompt_input_tokens_without_session(&effective_current_prompt, Some(&tools))?;
         effective_prompt = Some(effective_current_prompt.clone());
-        if static_tokens <= hard_threshold {
+        if static_tokens <= hard_threshold && compaction_limit.allows(auto_compaction_count) {
             let current_tokens = parent_agent_for_provider.project_prompt_input_tokens(
                 &effective_current_prompt,
                 session,
@@ -181,9 +180,9 @@ pub(super) fn run(
             ttsr: settings.ttsr.clone(),
             herdr_reporter: herdr_reporter.clone(),
             continuation_auto_compaction_policy: (auto_eligible
-                && auto_compaction_count < MAX_AUTO_COMPACTIONS_PER_RUN)
-                .then(|| auto_policy.clone())
-                .flatten(),
+                && compaction_limit.allows(auto_compaction_count))
+            .then(|| auto_policy.clone())
+            .flatten(),
         };
         let output_result = match steering.as_ref() {
             Some(steering) if auto_eligible => parent_agent_for_provider
@@ -216,7 +215,7 @@ pub(super) fn run(
             Ok(output) => output,
             Err(error)
                 if auto_eligible
-                    && auto_compaction_count < MAX_AUTO_COMPACTIONS_PER_RUN
+                    && compaction_limit.allows(auto_compaction_count)
                     && error
                         .downcast_ref::<crate::agent::ContextBudgetError>()
                         .is_some_and(|budget| {
@@ -296,7 +295,7 @@ pub(super) fn run(
         combined.recovered_incomplete_stream |= recovered_incomplete_stream;
         combined.auto_compaction_blocked_by_recovery |= auto_compaction_blocked_by_recovery;
 
-        if !auto_eligible || auto_compaction_count >= MAX_AUTO_COMPACTIONS_PER_RUN {
+        if !auto_eligible || !compaction_limit.allows(auto_compaction_count) {
             return Ok(combined);
         }
         if persistence_degraded || auto_compaction_blocked_by_recovery {

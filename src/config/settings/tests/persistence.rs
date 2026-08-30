@@ -157,7 +157,12 @@ fn settings_schema_generation_writes_state_schema_with_core_properties() {
             .and_then(serde_json::Value::as_str),
         Some("#/$defs/AutoCompactionSettings")
     );
-    for field in ["enabled", "threshold_percent", "threshold_tokens"] {
+    for field in [
+        "enabled",
+        "threshold_percent",
+        "threshold_tokens",
+        "max_compactions_per_run",
+    ] {
         let pointer = format!("/$defs/AutoCompactionSettings/properties/{field}");
         assert!(
             schema.pointer(&pointer).is_some(),

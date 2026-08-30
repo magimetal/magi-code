@@ -12,14 +12,16 @@ mod tools;
 mod validation;
 mod wire;
 
-#[cfg(test)]
-pub(crate) use agent::DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES;
-pub(crate) use agent::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
+pub(crate) use agent::{AutoCompactionLimit, DEFAULT_TUI_SUBAGENT_CARD_ROWS};
 #[allow(unused_imports)]
 pub use agent::{
     AutoCompactionSettings, CompactionSettings, HerdrSettings, InstructionsSettings,
     IntegrationsSettings, ModelsSettings, SessionTitleSettings, SkillsSettings, SubagentsSettings,
     TuiSettings,
+};
+#[cfg(test)]
+pub(crate) use agent::{
+    DEFAULT_AUTO_COMPACTIONS_PER_RUN, DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES,
 };
 #[cfg(test)]
 pub(crate) use core::SessionSettings;
