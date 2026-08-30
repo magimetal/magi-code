@@ -107,6 +107,10 @@ impl McpClient {
         config: &McpServerConfig,
         mc_home: Option<&Path>,
     ) -> McpResult<Self> {
+        if let Some(server_name) = server_name {
+            crate::config::validate_mcp_server_name(server_name)
+                .map_err(|error| McpError::Config(error.to_string()))?;
+        }
         match config {
             McpServerConfig::Stdio(config) => Self::connect_stdio(config),
             McpServerConfig::Http(config) => Ok(Self {

@@ -40,6 +40,7 @@ pub(super) fn state_with_activity() -> MissionControlState {
         metadata: ActivityMetadata::new("failed"),
     });
     state.selected = 0;
+    state.activity_follow_tail = false;
     state
 }
 

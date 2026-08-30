@@ -242,7 +242,7 @@ fn custom_provider_catalog_api_key(
     match credential {
         Some(ProviderCredential::ApiKey { key }) => Ok(Some(key.clone())),
         Some(ProviderCredential::NoAuth) => Ok(None),
-        Some(ProviderCredential::OAuth { .. }) => Err(format!(
+        Some(_) => Err(format!(
             "provider '{provider}' requires custom-provider auth mode, not OAuth token"
         )),
         None => Err(format!(
@@ -363,7 +363,7 @@ fn load_openai_codex_catalog_with_models_dev(
         });
     }
 
-    let live_result = crate::login::refreshed_auth_state(paths, auth_state)
+    let live_result = crate::config::refreshed_codex_auth_state(paths, auth_state)
         .map_err(|error| format!("credential refresh failed: {error}"))
         .and_then(|refreshed_auth_state| {
             fetch_live_openai_codex_catalog_with_models_dev(&refreshed_auth_state, models_dev)

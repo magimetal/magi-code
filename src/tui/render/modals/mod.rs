@@ -2,7 +2,13 @@ use super::super::theme::MissionControlTheme;
 use super::{
     bordered_block, overlay_block_with_theme, overlay_text_area, render_overlay_fill_with_theme,
 };
-use ratatui::{Frame, layout::Rect, widgets::Clear};
+use ratatui::{
+    Frame,
+    layout::{Rect, Size},
+    widgets::{Clear, List, ListItem, ListState},
+};
+use std::cell::RefCell;
+use tui_scrollview::{ScrollView, ScrollbarVisibility};
 
 pub(super) mod auth;
 pub(super) mod mcp;
@@ -17,8 +23,12 @@ pub(super) mod theme;
 pub(super) mod tools;
 pub(super) mod usage;
 
-pub(crate) use auth::connect_provider_choice_list_area;
-pub(crate) use auth::logout_picker_list_area;
+pub(crate) use auth::{
+    connect_provider_choice_list_area, connect_provider_custom_field_visible,
+    connect_provider_modal_visible, connect_provider_oauth_controls_visible,
+    connect_provider_oauth_fallback_visible, logout_confirmation_action_row_area,
+    logout_picker_list_area,
+};
 pub(super) use auth::{draw_connect_provider, draw_logout_confirmation, draw_logout_picker};
 pub(super) use mcp::draw_mcp_modal;
 pub(crate) use mcp::mcp_modal_list_area;
@@ -39,7 +49,7 @@ pub(crate) use subagents::subagents_modal_list_area;
 pub(super) use system_prompt::draw_system_prompt_modal;
 pub(crate) use system_prompt::system_prompt_text_area;
 pub(super) use theme::draw_theme_picker;
-pub(crate) use theme::theme_picker_list_area;
+pub(crate) use theme::{theme_picker_list_area, theme_picker_query_visible};
 pub(super) use tools::draw_tools_modal;
 pub(crate) use tools::tools_modal_list_area;
 pub(super) use usage::draw_usage_modal;
@@ -144,13 +154,8 @@ pub(super) fn block_inner(area: Rect) -> Rect {
     )
 }
 
-pub(super) fn picker_modal_list_area(
-    area: Rect,
-    title: &'static str,
-    header_rows: u16,
-) -> Option<Rect> {
-    let text_area = modal_text_area(area, title, PICKER_MODAL)?;
-    if text_area.height == 0 {
+pub(super) fn picker_list_area(text_area: Rect, header_rows: u16) -> Option<Rect> {
+    if text_area.width == 0 || text_area.height == 0 {
         return None;
     }
     let list_y = text_area.y.saturating_add(header_rows);
@@ -159,4 +164,50 @@ pub(super) fn picker_modal_list_area(
         .saturating_add(text_area.height)
         .saturating_sub(list_y);
     (list_height > 0).then_some(Rect::new(text_area.x, list_y, text_area.width, list_height))
+}
+
+pub(super) fn picker_modal_list_area(
+    area: Rect,
+    title: &'static str,
+    header_rows: u16,
+) -> Option<Rect> {
+    let text_area = modal_text_area(area, title, PICKER_MODAL)?;
+    picker_list_area(text_area, header_rows)
+}
+
+pub(crate) fn settings_scope_visible(area: ratatui::layout::Rect) -> bool {
+    modal_text_area(area, "Settings", PICKER_MODAL)
+        .is_some_and(|text_area| text_area.width > 0 && text_area.height >= 2)
+}
+
+pub(super) fn render_picker_list(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    items: Vec<ListItem<'static>>,
+    selected: usize,
+    scroll_state: &RefCell<tui_scrollview::ScrollViewState>,
+    theme: MissionControlTheme,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let content_height = super::usize_to_u16_saturating(items.len().max(usize::from(area.height)));
+    let content_width = super::scroll_view_content_width(area);
+    if content_width == 0 {
+        return;
+    }
+    let mut view = ScrollView::new(Size::new(content_width, content_height))
+        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
+        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    let mut list_state = ListState::default().with_selected(Some(selected));
+    view.render_stateful_widget(
+        List::new(items)
+            .style(theme.pane())
+            .highlight_style(theme.selection())
+            .highlight_symbol("> "),
+        Rect::new(0, 0, content_width, content_height),
+        &mut list_state,
+    );
+    let mut local_scroll_state = *scroll_state.borrow();
+    frame.render_stateful_widget(view, area, &mut local_scroll_state);
 }

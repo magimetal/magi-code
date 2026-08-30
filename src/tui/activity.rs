@@ -60,10 +60,23 @@ impl ReasoningSummaryGroup {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ActivityParentProvenance {
+    /// The activity explicitly declared `parent_id: None`.
+    ExplicitRoot,
+    /// The activity explicitly declared a parent, which may not have arrived yet.
+    Declared(ActivityId),
+    /// The event that created the node did not carry parent information.
+    Unavailable,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ActivityNode {
     pub(crate) id: ActivityId,
+    /// Parent used by the visible tree. This is `None` while a declared parent is unresolved.
     pub(crate) parent_id: Option<ActivityId>,
+    /// Source-of-truth parent provenance; unlike `parent_id`, this preserves unresolved links.
+    pub(crate) parent_provenance: ActivityParentProvenance,
     pub(crate) kind: ActivityKind,
     pub(crate) status: ActivityStatus,
     pub(crate) started_at: chrono::DateTime<chrono::Local>,
@@ -944,6 +957,7 @@ mod tests {
         ActivityNode {
             id: ActivityId::new("activity"),
             parent_id: None,
+            parent_provenance: ActivityParentProvenance::Unavailable,
             kind,
             status: ActivityStatus::Success,
             started_at: chrono::Local::now(),

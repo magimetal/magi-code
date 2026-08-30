@@ -294,3 +294,108 @@ fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
     assert_eq!(state.prompt_cursor(), prompt_cursor);
     assert_eq!(state.transcript_scroll_offset(), transcript_scroll_offset);
 }
+
+#[test]
+fn picker_viewports_follow_each_modal_list_header() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let state = MissionControlState::default();
+    let viewports = crate::tui::viewports::key_viewports(area, &state);
+    let mcp_rows = viewports.mcp_modal.expect("MCP viewport").visible_rows;
+
+    for rows in [
+        viewports
+            .skills_modal
+            .expect("skills viewport")
+            .visible_rows,
+        viewports.tools_modal.expect("tools viewport").visible_rows,
+        viewports
+            .subagents_modal
+            .expect("subagents viewport")
+            .visible_rows,
+        viewports
+            .models_modal
+            .expect("models viewport")
+            .visible_rows,
+    ] {
+        assert_eq!(mcp_rows, rows.saturating_add(1));
+    }
+}
+
+#[test]
+fn picker_viewports_are_safe_at_and_below_modal_minimum() {
+    let state = MissionControlState::default();
+    let below_minimum =
+        crate::tui::viewports::key_viewports(ratatui::layout::Rect::new(0, 0, 10, 4), &state);
+    assert!(below_minimum.skills_modal.is_none());
+    assert!(below_minimum.mcp_modal.is_none());
+    assert!(below_minimum.tools_modal.is_none());
+    assert!(below_minimum.subagents_modal.is_none());
+    assert!(below_minimum.models_modal.is_none());
+
+    let usable =
+        crate::tui::viewports::key_viewports(ratatui::layout::Rect::new(0, 0, 12, 12), &state);
+    for viewport in [
+        usable.skills_modal,
+        usable.mcp_modal,
+        usable.tools_modal,
+        usable.subagents_modal,
+        usable.models_modal,
+    ] {
+        assert!(viewport.is_some_and(|viewport| viewport.visible_rows > 0));
+    }
+}
+
+#[test]
+fn picker_viewports_match_rendered_list_area_at_minimum_sizes() {
+    let state = MissionControlState::default();
+    let exact_minimum =
+        crate::tui::viewports::key_viewports(ratatui::layout::Rect::new(0, 0, 12, 5), &state);
+    for viewport in [
+        exact_minimum.skills_modal,
+        exact_minimum.mcp_modal,
+        exact_minimum.tools_modal,
+        exact_minimum.subagents_modal,
+        exact_minimum.models_modal,
+        exact_minimum.theme_picker,
+    ] {
+        assert!(viewport.is_none());
+    }
+
+    type ListArea = fn(ratatui::layout::Rect) -> Option<ratatui::layout::Rect>;
+
+    let cases: [(&str, ListArea); 5] = [
+        ("skills", crate::tui::render::skills_modal_list_area),
+        ("mcp", crate::tui::render::mcp_modal_list_area),
+        ("tools", crate::tui::render::tools_modal_list_area),
+        ("subagents", crate::tui::render::subagents_modal_list_area),
+        ("models", crate::tui::render::models_modal_list_area),
+    ];
+    for (name, list_area) in cases {
+        let (first_height, rendered_area) = (5..=40)
+            .find_map(|height| {
+                list_area(ratatui::layout::Rect::new(0, 0, 12, height)).map(|area| (height, area))
+            })
+            .unwrap_or_else(|| panic!("{name} never gets a rendered list area"));
+        assert!(rendered_area.width > 0);
+        assert!(rendered_area.height > 0);
+        assert!(list_area(ratatui::layout::Rect::new(0, 0, 12, first_height - 1,)).is_none());
+
+        let viewports = crate::tui::viewports::key_viewports(
+            ratatui::layout::Rect::new(0, 0, 12, first_height),
+            &state,
+        );
+        let viewport = match name {
+            "skills" => viewports.skills_modal,
+            "mcp" => viewports.mcp_modal,
+            "tools" => viewports.tools_modal,
+            "subagents" => viewports.subagents_modal,
+            "models" => viewports.models_modal,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            viewport.map(|viewport| viewport.visible_rows),
+            Some(rendered_area.height),
+            "{name} viewport does not match its rendered list area",
+        );
+    }
+}

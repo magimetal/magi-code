@@ -44,6 +44,11 @@ fn theme_picker_geometry(area: Rect) -> Option<ThemePickerGeometry> {
     })
 }
 
+pub(crate) fn theme_picker_query_visible(area: Rect) -> bool {
+    theme_picker_geometry(area)
+        .is_some_and(|geometry| geometry.query.width > 0 && geometry.query.height > 0)
+}
+
 pub(crate) fn theme_picker_list_area(area: Rect) -> Option<Rect> {
     theme_picker_geometry(area)
         .and_then(|geometry| (geometry.list.height > 0).then_some(geometry.list))

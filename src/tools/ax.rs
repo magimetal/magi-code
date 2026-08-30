@@ -1,5 +1,6 @@
 use crate::{
     cancellation::AgentCancellation,
+    process_environment::{self, SubprocessEnvProfile},
     tools::process::{
         BoundedChildProcessLimits, BoundedChildProcessOutput, run_bounded_child_process,
     },
@@ -109,7 +110,7 @@ fn run_probe(path: &Path, argument: &str) -> Option<BoundedChildProcessOutput> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    apply_ax_probe_env_allowlist(&mut command);
+    process_environment::apply_profile(&mut command, SubprocessEnvProfile::AxProbe);
     #[cfg(unix)]
     command.process_group(0);
 
@@ -133,31 +134,6 @@ fn probe_succeeded(probe: &BoundedChildProcessOutput) -> bool {
         && !probe.stderr_truncated
         && probe.cleanup_warning.is_none()
         && probe.status.is_some_and(|status| status.success())
-}
-
-// Probes are deny-by-default: retain only variables needed by the executable and its OS.
-fn apply_ax_probe_env_allowlist(command: &mut Command) {
-    command.env_clear();
-    for (key, value) in std::env::vars_os() {
-        if allowed_ax_probe_env(&key) {
-            command.env(key, value);
-        }
-    }
-}
-
-fn allowed_ax_probe_env(key: &OsStr) -> bool {
-    let Some(key) = key.to_str() else {
-        return false;
-    };
-    if matches!(key, "PATH" | "HOME" | "TMPDIR" | "LANG") || key.starts_with("LC_") {
-        return true;
-    }
-
-    #[cfg(windows)]
-    return matches!(key, "ComSpec" | "PATHEXT" | "SystemRoot" | "WINDIR");
-
-    #[cfg(not(windows))]
-    false
 }
 
 fn parse_supported_version(output: &str) -> Option<String> {

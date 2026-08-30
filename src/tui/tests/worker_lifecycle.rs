@@ -4,22 +4,10 @@ use super::*;
 #[test]
 fn worker_handle_is_joined_after_run_finished() {
     let temp = tempfile::TempDir::new().unwrap();
-    let paths = crate::config::McPaths {
-        root: temp.path().join("mc"),
-        cache: temp.path().join("mc/cache"),
-        state: temp.path().join("mc/state"),
-        sessions: temp.path().join("mc/sessions"),
-        checkpoints: temp.path().join("mc/checkpoints"),
-        skills: temp.path().join("mc/skills"),
-        prompts: temp.path().join("mc/prompts"),
-        subagents: temp.path().join("mc/subagents"),
-        primary_agents: temp.path().join("mc/primary-agents"),
-        user_agents: temp.path().join("mc/agents"),
-        settings_file: temp.path().join("mc/settings.json"),
-        project_settings_file: temp.path().join("project/.magi-code/settings.json"),
-        local_settings_file: None,
-        auth_file: temp.path().join("mc/auth.json"),
-    };
+    let paths = crate::config::McPaths::from_root_and_project_dir(
+        temp.path().join("mc"),
+        temp.path().join("project"),
+    );
     let (sender, _receiver) = bounded::<TuiEvent>(2);
     let mut app = MissionControlApp::new(
         TuiSessionConfig {

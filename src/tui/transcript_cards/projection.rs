@@ -3,10 +3,11 @@ use crate::{
     hash::stable_hash,
     output::{ActivityId, ActivityStatus, redact_sensitive_text, sanitize_display_controls},
     rendering::{DisplayLine, RenderInputKind, render},
+    tools::ToolCapability,
     tui::{
         INLINE_SEPARATOR_CHAR, normalize_inline_separators, rsplit_once_inline_separator,
         state::MissionControlState,
-        transcript::{self},
+        transcript::{self, TranscriptEntry, TranscriptEntryKind},
     },
 };
 #[cfg(test)]
@@ -150,7 +151,11 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
         .collect()
 }
 
-fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -> TranscriptCard {
+fn project_entry(
+    state: &MissionControlState,
+    entry_index: usize,
+    entry: &TranscriptEntry,
+) -> TranscriptCard {
     #[cfg(any(test, debug_assertions))]
     state.perf.increment_projected_cards();
     #[cfg(not(any(test, debug_assertions)))]
@@ -164,51 +169,50 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
         .cloned();
     let id = TranscriptCardId { entry_index };
     let active_assistant = state.active_assistant_transcript_index() == Some(entry_index);
+    let body = entry.body();
 
-    if let Some((_, kind, body)) = transcript::transcript_entry_parts(entry) {
-        let card = match kind {
-            "you" => basic_card(id, TranscriptCardRole::UserPrompt, "", body),
-            "bash" => basic_card(id, TranscriptCardRole::Bash, "Bash", body),
-            "thinking" => basic_card(id, TranscriptCardRole::Reasoning, "Reasoning", body),
-            "assistant" => assistant_card(
-                id,
-                body,
-                active_assistant,
-                !state.transcript_selection_active()
-                    && state.final_assistant_plain_first_marker(entry_index) == 1,
-            ),
-            "tool" => tool_adapters::project_tool_card(state, id, link, body),
-            "error" => basic_card(id, TranscriptCardRole::Error, "Error", body),
-            "session" => basic_card(id, TranscriptCardRole::Session, "Session", body),
-            "compact" => basic_card(id, TranscriptCardRole::Compaction, "Compaction", body),
-            _ => legacy_diagnostic_card(id, entry),
-        };
-        return normalize_projected_card(card);
-    }
-
-    if let Some(body) = entry.strip_prefix("hook: ") {
-        return basic_card(id, TranscriptCardRole::Diagnostic, "Hook diagnostic", body);
-    }
-    if let Some(body) = entry
-        .strip_prefix("canceled: ")
-        .or_else(|| entry.strip_prefix("cancelled: "))
-    {
-        return TranscriptCard {
+    let card = match entry.kind() {
+        TranscriptEntryKind::UserPrompt { automatic: true } => {
+            legacy_diagnostic_card(id, entry.rendered())
+        }
+        TranscriptEntryKind::UserPrompt { automatic: false } => {
+            basic_card(id, TranscriptCardRole::UserPrompt, "", body)
+        }
+        TranscriptEntryKind::Bash => basic_card(id, TranscriptCardRole::Bash, "Bash", body),
+        TranscriptEntryKind::Thinking => {
+            basic_card(id, TranscriptCardRole::Reasoning, "Reasoning", body)
+        }
+        TranscriptEntryKind::Assistant => assistant_card(
+            id,
+            body,
+            active_assistant,
+            !state.transcript_selection_active()
+                && state.final_assistant_plain_first_marker(entry_index) == 1,
+        ),
+        TranscriptEntryKind::Tool => tool_adapters::project_tool_card(state, id, link, body),
+        TranscriptEntryKind::Error => basic_card(id, TranscriptCardRole::Error, "Error", body),
+        TranscriptEntryKind::Session => {
+            basic_card(id, TranscriptCardRole::Session, "Session", body)
+        }
+        TranscriptEntryKind::Compaction => {
+            basic_card(id, TranscriptCardRole::Compaction, "Compaction", body)
+        }
+        TranscriptEntryKind::Canceled => TranscriptCard {
             status: TranscriptCardStatus::Canceled,
             subagent_card: None,
             ..basic_card(id, TranscriptCardRole::Diagnostic, "Canceled", body)
-        };
-    }
-    if let Some((level, body)) = entry.split_once(": ") {
-        let normalized = level.trim().to_ascii_lowercase();
-        if matches!(normalized.as_str(), "info" | "warn" | "warning") {
-            return basic_card(id, TranscriptCardRole::Diagnostic, level.trim(), body);
+        },
+        TranscriptEntryKind::HookDiagnostic => {
+            basic_card(id, TranscriptCardRole::Diagnostic, "Hook diagnostic", body)
         }
-        if normalized == "error" {
-            return basic_card(id, TranscriptCardRole::Error, "Error", body);
+        TranscriptEntryKind::Diagnostic { level } => {
+            basic_card(id, TranscriptCardRole::Diagnostic, level, body)
         }
-    }
-    legacy_diagnostic_card(id, entry)
+        TranscriptEntryKind::ProviderContextInjection
+        | TranscriptEntryKind::SubdirInstruction
+        | TranscriptEntryKind::LegacyDiagnostic => legacy_diagnostic_card(id, entry.rendered()),
+    };
+    normalize_projected_card(card)
 }
 
 fn basic_card(
@@ -315,14 +319,13 @@ fn assistant_card(
 fn is_bash_mode_response_card(
     state: &MissionControlState,
     entry_index: usize,
-    link: Option<&TranscriptActivityLink>,
+    tool_capability: Option<ToolCapability>,
 ) -> bool {
-    link.is_some_and(|link| matches!(link.tool_name.as_str(), "bash" | "shell"))
+    tool_capability == Some(ToolCapability::Bash)
         && entry_index
             .checked_sub(1)
             .and_then(|index| state.transcript.get(index))
-            .and_then(|entry| transcript::transcript_entry_parts(entry))
-            .is_some_and(|(_, kind, _)| kind == "bash")
+            .is_some_and(|entry| matches!(entry.kind(), TranscriptEntryKind::Bash))
 }
 
 fn full_activity_preview(text: &str) -> String {
@@ -361,7 +364,7 @@ fn tool_title(
         .map(str::to_string)
         .unwrap_or_else(|| {
             if role == TranscriptCardRole::SubagentBatch {
-                "subagents".to_string()
+                ToolCapability::Subagents.canonical_name().to_string()
             } else {
                 "Tool".to_string()
             }

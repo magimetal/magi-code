@@ -245,6 +245,11 @@ pub(crate) fn validate_mcp_server_name(name: &str) -> anyhow::Result<()> {
     if name.contains("__") {
         anyhow::bail!("mcp server name '{name}' must not contain '__'");
     }
+    if name.ends_with('_') {
+        anyhow::bail!(
+            "mcp server name '{name}' must not end with '_' because mcp__<server>__<tool> would be ambiguous; choose a name that does not end with '_'"
+        );
+    }
     if !name
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')

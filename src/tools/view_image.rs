@@ -6,8 +6,7 @@ use super::{
 };
 use crate::{
     cancellation::AgentCancellation,
-    config::{ProviderCredential, ViewImageVisionModelSettings},
-    login::OPENAI_CODEX_RELOGIN_GUIDANCE,
+    config::{OPENAI_CODEX_RELOGIN_GUIDANCE, ProviderCredential, ViewImageVisionModelSettings},
     output::redact_sensitive_text,
     providers::{
         ANTHROPIC_PROVIDER, CODEX_RESPONSES_URL, OPENAI_CODEX_PROVIDER, ProviderEvent,
@@ -243,7 +242,7 @@ impl ToolRuntime {
         let api_key = match credential {
             ProviderCredential::ApiKey { key } => Some(key),
             ProviderCredential::NoAuth => None,
-            ProviderCredential::OAuth { .. } => {
+            _ => {
                 anyhow::bail!("view_image custom provider '{provider}' requires API key or no-auth")
             }
         };
@@ -305,12 +304,15 @@ impl ToolRuntime {
 fn resolve_openai_codex_view_image_credential(
     paths: &crate::config::McPaths,
 ) -> anyhow::Result<ProviderCredential> {
-    resolve_openai_codex_view_image_credential_with_exchange(paths, crate::login::refresh_token)
+    resolve_openai_codex_view_image_credential_with_exchange(
+        paths,
+        crate::config::refresh_codex_token,
+    )
 }
 
 fn resolve_openai_codex_view_image_credential_with_exchange(
     paths: &crate::config::McPaths,
-    exchange: impl FnOnce(&str) -> anyhow::Result<crate::login::NormalizedToken>,
+    exchange: impl FnOnce(&str) -> anyhow::Result<crate::config::NormalizedToken>,
 ) -> anyhow::Result<ProviderCredential> {
     let auth = crate::config::read_auth(paths)?;
     let Some(record) = auth.providers.get(OPENAI_CODEX_PROVIDER).cloned() else {
@@ -329,7 +331,7 @@ fn resolve_openai_codex_view_image_credential_with_exchange(
     if !near_expiry && !access.is_empty() {
         return Ok(ProviderCredential::OAuth { access, account_id });
     }
-    crate::login::codex_credential_from_store_with_exchange(paths, exchange).map_err(|error| {
+    crate::config::codex_credential_from_store_with_exchange(paths, exchange).map_err(|error| {
         anyhow::anyhow!(
             "view_image provider 'openai-codex' OAuth refresh failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"
         )
@@ -1626,7 +1628,7 @@ mod tests {
             resolve_openai_codex_view_image_credential_with_exchange(&paths, |refresh| {
                 *calls_for_exchange.lock().unwrap() += 1;
                 assert_eq!(refresh, "codex-refresh");
-                Ok(crate::login::NormalizedToken {
+                Ok(crate::config::NormalizedToken {
                     access: "codex-new".to_string(),
                     refresh: None,
                     expires: Some(4102444800),

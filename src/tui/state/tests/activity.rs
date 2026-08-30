@@ -39,6 +39,204 @@ fn repeated_started_reparents_existing_root_without_stale_topology() {
 }
 
 #[test]
+fn late_parent_attachment_preserves_selected_child_identity_and_detail() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("late-parent");
+    let child = parent.child("child");
+    let other = ActivityId::new("other-root");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("selected child"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: other.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("other root"),
+    });
+    state.selected = state
+        .visible_activity_ids()
+        .iter()
+        .position(|id| id == &child)
+        .expect("unresolved child is visible");
+    state.activity_follow_tail = false;
+    let detail_before = state.selected_activity_cached_text();
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("late parent"),
+    });
+
+    assert_eq!(state.selected_activity_id(), Some(child));
+    assert_eq!(state.selected_activity_cached_text(), detail_before);
+    assert_eq!(
+        state.visible_activity_ids(),
+        vec![other, parent, ActivityId::new("late-parent/child")]
+    );
+}
+
+#[test]
+fn reparenting_preserves_selected_activity_identity_and_refreshes_detail() {
+    let mut state = MissionControlState::default();
+    let first_parent = ActivityId::new("first-parent");
+    let second_parent = ActivityId::new("second-parent");
+    let child = ActivityId::new("moving-child");
+
+    for (id, kind, metadata) in [
+        (
+            first_parent.clone(),
+            ActivityKind::SubagentBatch,
+            "first parent",
+        ),
+        (
+            second_parent.clone(),
+            ActivityKind::SubagentBatch,
+            "second parent",
+        ),
+    ] {
+        state.apply_activity_event(ActivityEvent::Started {
+            id,
+            parent_id: None,
+            kind,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(metadata),
+        });
+    }
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(first_parent.clone()),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("child before move"),
+    });
+    state.selected = state
+        .visible_activity_ids()
+        .iter()
+        .position(|id| id == &child)
+        .expect("child is visible");
+    state.activity_follow_tail = false;
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(second_parent.clone()),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("child after move"),
+    });
+
+    assert_eq!(state.selected_activity_id(), Some(child.clone()));
+    assert!(
+        state
+            .selected_activity_cached_text()
+            .contains("child after move")
+    );
+    assert_eq!(
+        state.visible_activity_ids(),
+        vec![first_parent, second_parent, child]
+    );
+}
+
+#[test]
+fn active_tail_follow_tracks_tail_after_reparenting_reorders_nodes() {
+    let mut state = MissionControlState::default();
+    let first_parent = ActivityId::new("tail-first-parent");
+    let child = ActivityId::new("tail-child");
+    let second_parent = ActivityId::new("tail-second-parent");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: first_parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("first parent"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(first_parent.clone()),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("child"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: second_parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("second parent"),
+    });
+    assert_eq!(state.selected_activity_id(), Some(second_parent.clone()));
+    assert!(state.activity_follow_tail);
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(second_parent),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("child moved to tail"),
+    });
+
+    assert_eq!(state.selected_activity_id(), Some(child));
+    assert!(state.activity_follow_tail);
+}
+
+#[test]
+fn inactive_selection_does_not_follow_tail_after_reparenting() {
+    let mut state = MissionControlState::default();
+    let first_parent = ActivityId::new("inactive-first-parent");
+    let child = ActivityId::new("inactive-child");
+    let second_parent = ActivityId::new("inactive-second-parent");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: first_parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("first parent"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(first_parent),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("child"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: second_parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("second parent"),
+    });
+
+    let first_parent = ActivityId::new("inactive-first-parent");
+    state.selected = state
+        .visible_activity_ids()
+        .iter()
+        .position(|id| id == &first_parent)
+        .expect("first parent is visible");
+    state.activity_follow_tail = false;
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child,
+        parent_id: Some(second_parent),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("child moved"),
+    });
+
+    assert_eq!(state.selected_activity_id(), Some(first_parent));
+    assert!(!state.activity_follow_tail);
+}
+
+#[test]
 fn repeated_primary_reasoning_started_keeps_one_root_and_stable_order() {
     let mut state = MissionControlState::default();
     let reasoning = ActivityId::new("run-1/reasoning/1");
@@ -591,6 +789,12 @@ fn provider_context_injection_missing_parent_becomes_root() {
 
     assert_eq!(state.roots, vec![injection.clone()]);
     assert_eq!(state.nodes[&injection].parent_id, None);
+    assert_eq!(
+        &state.nodes[&injection].parent_provenance,
+        &crate::tui::activity::ActivityParentProvenance::Declared(ActivityId::new(
+            "missing-parent",
+        ))
+    );
 }
 
 #[test]

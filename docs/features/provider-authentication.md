@@ -56,7 +56,7 @@ Custom providers use `{base_url}/chat/completions` by default. Set non-secret `c
 
 Custom providers support Fast only through explicit nested `custom_providers.<id>.fast_mode` metadata, for example `"fast_mode":{"service_tier":"priority","models":["model-name"]}`. Models match exact IDs or the sole wildcard `"*"`; capability is never inferred from provider or model names. The service tier is trimmed of outer whitespace when loaded. Model IDs are preserved exactly, are not trimmed, and leading, trailing, or internal whitespace is invalid. IDs are limited to 200 Unicode characters; runtime also rejects control characters and secret-like values, which remain runtime-only checks.
 
-`openai_responses.text_verbosity` accepts `low`, `medium`, or `high`. Shared setting overrides legacy Codex setting; custom providers never inherit legacy Codex value. Omitted shared setting preserves custom request shape. Verbosity controls visible answer detail and may affect output size, latency, and cost; it does not control reasoning effort, hidden chain-of-thought, tool calls, or hard output-token limits.
+`openai_responses.text_verbosity` is optional and accepts `low`, `medium`, or `high`. Codex uses the shared value first and otherwise falls back to legacy `openai_codex.text_verbosity`; custom Responses providers never inherit the legacy Codex value and emit `text.verbosity` only when the shared value exists, `use_responses_endpoint` is enabled, and `supports_text_verbosity` is true. When no applicable value is set, the request field stays omitted. Verbosity controls visible answer detail and may affect output size, latency, and cost; it does not control reasoning effort, hidden chain-of-thought, tool calls, or hard output-token limits.
 
 Provider ids use lowercase slug syntax such as `local-provider`; `openai-codex` is reserved. You may use a custom provider id such as `openai` if you want to configure OpenAI through the custom-provider workflow. If an API-key env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
 
@@ -111,6 +111,10 @@ Logout is local-only:
 ```
 
 It removes the local OpenAI Codex OAuth record from `auth.json`; it does not revoke remote provider tokens or sign out browser sessions.
+
+`auth.json` remains private and owner-only on Unix. It may contain non-secret internal `revision` and `provider_generations` metadata alongside provider records for refresh coordination. Users must not edit this metadata. Provider generations survive logout, so a delayed refresh cannot mistake a removed and later recreated record for the same provider record (same-provider ABA protection).
+
+Before Codex use, near-expired or expired credentials are refreshed when a refresh token is available. Applicable auxiliary work, including model discovery, uses the same refresh-before-use path. Network token exchange runs outside the auth locks. The commit reacquires the in-process lock and then the cross-process file lock, and succeeds only when the same provider generation and full source record still match. Stale or competing refresh responses cannot overwrite newer auth; stale refresh errors are checked against current state so a newer usable credential can win. Auth writes preserve unrelated provider records.
 
 Live smoke after authentication:
 

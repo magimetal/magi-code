@@ -1,5 +1,7 @@
 use crate::{
-    config::{McPaths, McpServerConfig, McpServersSettings, read_settings},
+    config::{
+        McPaths, McpServerConfig, McpServersSettings, read_settings, validate_mcp_server_name,
+    },
     mcp::{
         McpClient,
         manager::{McpManager, McpServerStatus},
@@ -66,6 +68,7 @@ pub(crate) fn run_login(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<()> {
+    validate_mcp_server_name(server)?;
     let paths = McPaths::resolve()?;
     let settings = read_settings(&paths)?;
     let config = settings
@@ -144,6 +147,7 @@ pub(crate) fn run_logout(
     stdout: &mut impl Write,
     _stderr: &mut impl Write,
 ) -> Result<()> {
+    validate_mcp_server_name(server)?;
     let paths = McPaths::resolve()?;
     oauth::delete_token(&paths.root, server).map_err(|e| anyhow::anyhow!(e))?;
     writeln!(stdout, "Logged out from {server}")?;
@@ -155,6 +159,7 @@ pub(crate) fn run_test(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<()> {
+    validate_mcp_server_name(server)?;
     let paths = McPaths::resolve()?;
     let settings = read_settings(&paths)?;
     let config = settings
@@ -202,6 +207,7 @@ fn connect_selected(
     paths: &McPaths,
     stderr: &mut impl Write,
 ) -> Result<McpClient> {
+    validate_mcp_server_name(server)?;
     let config = settings
         .get(server)
         .expect("server presence validated before connect");

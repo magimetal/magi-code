@@ -112,6 +112,37 @@ impl AsRef<str> for SessionEventKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TurnStatus {
+    Incomplete,
+    #[serde(alias = "canceled")]
+    Cancelled,
+    Failed,
+    CompactionRequired,
+    Complete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct TurnStatusPayload {
+    pub(crate) status: TurnStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) assistant_text: Option<String>,
+}
+
+impl TurnStatusPayload {
+    pub(crate) fn new(status: TurnStatus, assistant_text: Option<&str>) -> Self {
+        Self {
+            status,
+            assistant_text: assistant_text.map(str::to_string),
+        }
+    }
+
+    pub(crate) fn into_value(self) -> serde_json::Result<Value> {
+        serde_json::to_value(self)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct SessionEvent {
     pub(crate) event_type: String,
@@ -151,6 +182,26 @@ impl SessionEvent {
 
     pub(crate) fn kind(&self) -> Option<SessionEventKind> {
         SessionEventKind::parse(&self.event_type)
+    }
+
+    pub(crate) fn turn_status_payload(&self) -> Option<TurnStatusPayload> {
+        if self.kind() != Some(SessionEventKind::TurnStatus) {
+            return None;
+        }
+        let status = self
+            .payload
+            .get("status")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<TurnStatus>(value).ok())?;
+        let assistant_text = self
+            .payload
+            .get("assistant_text")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Some(TurnStatusPayload {
+            status,
+            assistant_text,
+        })
     }
 }
 
@@ -258,6 +309,120 @@ mod tests {
         });
         let parsed: SessionEvent = serde_json::from_value(legacy).unwrap();
         assert_eq!(parsed.session_path, None);
+    }
+
+    #[test]
+    fn turn_status_uses_canonical_strings_and_accepts_legacy_canceled() {
+        for (status, wire) in [
+            (TurnStatus::Incomplete, "incomplete"),
+            (TurnStatus::Cancelled, "cancelled"),
+            (TurnStatus::Failed, "failed"),
+            (TurnStatus::CompactionRequired, "compaction_required"),
+            (TurnStatus::Complete, "complete"),
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), json!(wire));
+            assert_eq!(
+                serde_json::from_value::<TurnStatus>(json!(wire)).unwrap(),
+                status
+            );
+        }
+
+        assert_eq!(
+            serde_json::from_value::<TurnStatus>(json!("canceled")).unwrap(),
+            TurnStatus::Cancelled
+        );
+        assert_eq!(
+            serde_json::to_value(TurnStatus::Cancelled).unwrap(),
+            json!("cancelled")
+        );
+    }
+
+    #[test]
+    fn turn_status_payload_preserves_optional_assistant_text() {
+        let incomplete: TurnStatusPayload =
+            serde_json::from_value(json!({"status":"incomplete"})).unwrap();
+        assert_eq!(incomplete.status, TurnStatus::Incomplete);
+        assert_eq!(incomplete.assistant_text, None);
+        assert_eq!(
+            serde_json::to_value(&incomplete).unwrap(),
+            json!({"status":"incomplete"})
+        );
+
+        let cancelled = TurnStatusPayload::new(TurnStatus::Cancelled, Some(""));
+        assert_eq!(
+            serde_json::to_value(&cancelled).unwrap(),
+            json!({"status":"cancelled","assistant_text":""})
+        );
+
+        let failed = TurnStatusPayload::new(TurnStatus::Failed, Some("partial answer"));
+        assert_eq!(
+            serde_json::to_value(&failed).unwrap(),
+            json!({"status":"failed","assistant_text":"partial answer"})
+        );
+    }
+
+    #[test]
+    fn session_event_parses_only_typed_turn_status_payloads() {
+        let temp = TempDir::new().unwrap();
+        let event = SessionEvent::new_kind(
+            SessionEventKind::TurnStatus,
+            "session".to_string(),
+            temp.path().to_path_buf(),
+            json!({"status":"canceled","assistant_text":"partial"}),
+        );
+        assert_eq!(
+            event.turn_status_payload(),
+            Some(TurnStatusPayload::new(
+                TurnStatus::Cancelled,
+                Some("partial"),
+            ))
+        );
+        let other = SessionEvent::new(
+            "assistant_output",
+            "session".to_string(),
+            temp.path().to_path_buf(),
+            json!({"status":"failed"}),
+        );
+        assert_eq!(other.turn_status_payload(), None);
+    }
+
+    #[test]
+    fn turn_status_payload_ignores_malformed_assistant_text_but_rejects_malformed_status() {
+        let temp = TempDir::new().unwrap();
+        for (status, wire_status) in [
+            (TurnStatus::Cancelled, "cancelled"),
+            (TurnStatus::Failed, "failed"),
+        ] {
+            let event = SessionEvent::new_kind(
+                SessionEventKind::TurnStatus,
+                "session".to_string(),
+                temp.path().to_path_buf(),
+                json!({"status": wire_status, "assistant_text": {"not": "text"}}),
+            );
+            assert_eq!(
+                event.turn_status_payload(),
+                Some(TurnStatusPayload::new(status, None))
+            );
+        }
+
+        let missing_text = SessionEvent::new_kind(
+            SessionEventKind::TurnStatus,
+            "session".to_string(),
+            temp.path().to_path_buf(),
+            json!({"status": "failed"}),
+        );
+        assert_eq!(
+            missing_text.turn_status_payload(),
+            Some(TurnStatusPayload::new(TurnStatus::Failed, None))
+        );
+
+        let malformed_status = SessionEvent::new_kind(
+            SessionEventKind::TurnStatus,
+            "session".to_string(),
+            temp.path().to_path_buf(),
+            json!({"status": "not_a_status", "assistant_text": "partial"}),
+        );
+        assert_eq!(malformed_status.turn_status_payload(), None);
     }
 
     #[test]

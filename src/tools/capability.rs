@@ -5,23 +5,24 @@ use super::{
         AST_GREP_DEFAULT_LIMIT, AST_GREP_MAX_LIMIT, AST_GREP_STDERR_MAX_BYTES,
         AST_GREP_STDOUT_MAX_BYTES, AST_GREP_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES,
         BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES, BROWSER_STDOUT_MAX_BYTES,
-        BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS, CODE_SEARCH_MAX_MAX_TOKENS,
-        CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
-        FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT,
-        GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET,
-        GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS, GREP_MAX_PATTERN_TOTAL_BYTES,
-        GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES, GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE,
-        REPO_MAP_DEFAULT_MAX_TOKENS, REPO_MAP_MAX_FILE_BYTES, REPO_MAP_MAX_FILES,
-        REPO_MAP_MAX_MAX_TOKENS, REPO_MAP_MAX_REFS_PER_FILE, REPO_MAP_MAX_SYMBOLS_PER_FILE,
-        REPO_MAP_MIN_MAX_TOKENS, VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_EXTRACT_MAX_ATTRIBUTE_CHARS,
+        BROWSER_TIMEOUT_SECS, BrowserModeArg, CODE_SEARCH_DEFAULT_MAX_TOKENS,
+        CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_TARGET_MAX_BYTES,
+        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
+        FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, GREP_DEADLINE_SECS,
+        GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT,
+        GREP_MAX_OFFSET, GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS,
+        GREP_MAX_PATTERN_TOTAL_BYTES, GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES,
+        GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE, REPO_MAP_DEFAULT_MAX_TOKENS,
+        REPO_MAP_MAX_FILE_BYTES, REPO_MAP_MAX_FILES, REPO_MAP_MAX_MAX_TOKENS,
+        REPO_MAP_MAX_REFS_PER_FILE, REPO_MAP_MAX_SYMBOLS_PER_FILE, REPO_MAP_MIN_MAX_TOKENS,
+        VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_EXTRACT_MAX_ATTRIBUTE_CHARS,
         WEB_EXTRACT_MAX_FIELD_NAME_CHARS, WEB_EXTRACT_MAX_FIELDS, WEB_EXTRACT_MAX_INPUT_BYTES,
         WEB_EXTRACT_MAX_LIMIT, WEB_EXTRACT_MAX_OFFSET, WEB_EXTRACT_MAX_QUERY_CHARS,
         WEB_EXTRACT_MAX_SELECTOR_CHARS, WEB_EXTRACT_MAX_URL_CHARS, WEB_EXTRACT_STDERR_MAX_BYTES,
         WEB_EXTRACT_STDOUT_MAX_BYTES, WEB_EXTRACT_TIMEOUT_SECS, WEB_SEARCH_DEFAULT_INCLUDE_CONTENT,
         WEB_SEARCH_DEFAULT_RESULTS, WEB_SEARCH_MAX_DOMAIN_CHARS,
         WEB_SEARCH_MAX_DOMAIN_FILTER_ITEM_CHARS, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
-        WEB_SEARCH_MAX_RESULTS,
+        WEB_SEARCH_MAX_RESULTS, WebExtractOperation,
     },
     contract::{
         BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
@@ -213,7 +214,7 @@ impl ToolCapability {
                             "One command: open <url>; snapshot; click <@ref>; fill|type <@ref> <text>; select <@ref> <value>; press <key>; scroll <up|down|left|right> [px]; get text [@ref]|url|title; wait <@ref|ms>; screenshot [--full]; close. Use snapshot refs for actions and re-snapshot after page changes. Page state persists across calls. Screenshots return a path; inspect it with view_image. Close managed pages, but do not close an attached browser unless requested."
                         }
                     },
-                    (arg_key::MODE): {"type": ["string", "null"], "enum": ["headless", "headed", "connect", null], "description": "Transport for this call. Use null for the default headless mode, headed for requested visible UI, or connect for an existing browser. Repeat non-default transport settings on follow-up calls."},
+                    (arg_key::MODE): {"type": ["string", "null"], "enum": BrowserModeArg::external_names().map(Value::from).chain(std::iter::once(Value::Null)).collect::<Vec<_>>(), "description": "Transport for this call. Use null for the default headless mode, headed for requested visible UI, or connect for an existing browser. Repeat non-default transport settings on follow-up calls."},
                     (arg_key::CONNECT_URL): {"type": ["string", "null"], "minLength": 1, "description": "Existing CDP http(s) or ws(s) endpoint. Use a URL with connect mode and null otherwise; repeat the URL on every connect call."},
                     (arg_key::IGNORE_HTTPS_ERRORS): {"type": ["boolean", "null"], "description": "Ignore certificate errors in managed headless or headed mode. Use true to enable and false or null for the default. Connect mode accepts false or null; true is invalid."}
                 },
@@ -410,7 +411,7 @@ impl ToolCapability {
                     },
                     (arg_key::OPERATION): {
                         "type": "string",
-                        "enum": ["outline", "locate", "text", "attribute", "count", "rows", "table"],
+                        "enum": WebExtractOperation::external_names().collect::<Vec<_>>(),
                         "description": "Extraction operation. Runtime enforces which query, selector, attribute, fields, limit, and offset combinations each operation accepts."
                     },
                     (arg_key::QUERY): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_QUERY_CHARS, "description": "Text query for locate; use null for other operations."},
@@ -810,6 +811,107 @@ mod tests {
         );
         let disabled_text = disabled_definitions.to_string();
         assert!(!disabled_text.contains("web_extract"), "{disabled_text}");
+    }
+
+    #[test]
+    fn web_extract_schema_names_map_to_exact_runtime_variants() {
+        let definition =
+            ToolCapability::WebExtract.provider_definition_json_with_web_extract_available(true);
+        let operation_enum = &definition["parameters"]["properties"]["operation"]["enum"];
+        let expected = [
+            ("outline", WebExtractOperation::Outline),
+            ("locate", WebExtractOperation::Locate),
+            ("text", WebExtractOperation::Text),
+            ("attribute", WebExtractOperation::Attribute),
+            ("count", WebExtractOperation::Count),
+            ("rows", WebExtractOperation::Rows),
+            ("table", WebExtractOperation::Table),
+        ];
+
+        assert_eq!(
+            operation_enum,
+            &json!([
+                "outline",
+                "locate",
+                "text",
+                "attribute",
+                "count",
+                "rows",
+                "table"
+            ])
+        );
+        let expected_names = expected.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+        let canonical_names = WebExtractOperation::external_names().collect::<Vec<_>>();
+        assert_eq!(canonical_names, expected_names);
+        let schema_names = operation_enum
+            .as_array()
+            .expect("operation enum array")
+            .iter()
+            .map(|value| value.as_str().expect("operation enum string"))
+            .collect::<Vec<_>>();
+        assert_eq!(schema_names, expected_names);
+
+        for &(name, expected_variant) in &expected {
+            let actual = serde_json::from_value::<WebExtractOperation>(json!(name)).unwrap();
+            assert_eq!(
+                actual, expected_variant,
+                "wrong operation variant for {name:?}"
+            );
+            assert_eq!(
+                expected_variant.as_str(),
+                name,
+                "wrong external name for {name:?}"
+            );
+        }
+        assert!(
+            serde_json::from_value::<WebExtractOperation>(json!("unknown")).is_err(),
+            "unknown operation names must be rejected"
+        );
+    }
+
+    #[test]
+    fn browser_mode_schema_names_map_to_exact_runtime_variants_and_preserve_null() {
+        let definition = ToolCapability::Browser.provider_definition_json();
+        let mode_enum = &definition["parameters"]["properties"]["mode"]["enum"];
+        let expected = [
+            ("headless", BrowserModeArg::Headless),
+            ("headed", BrowserModeArg::Headed),
+            ("connect", BrowserModeArg::Connect),
+        ];
+
+        assert_eq!(mode_enum, &json!(["headless", "headed", "connect", null]));
+        let values = mode_enum.as_array().expect("browser mode enum array");
+        let expected_names = expected.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+        let canonical_names = BrowserModeArg::external_names().collect::<Vec<_>>();
+        assert_eq!(canonical_names, expected_names);
+        let schema_names = values
+            .iter()
+            .take(expected.len())
+            .map(|value| value.as_str().expect("browser mode enum string"))
+            .collect::<Vec<_>>();
+        assert_eq!(schema_names, expected_names);
+        assert_eq!(values.len(), expected.len() + 1);
+        assert_eq!(values.last(), Some(&Value::Null));
+
+        for &(name, expected_variant) in &expected {
+            let actual = serde_json::from_value::<BrowserModeArg>(json!(name)).unwrap();
+            assert_eq!(
+                actual, expected_variant,
+                "wrong browser mode variant for {name:?}"
+            );
+            assert_eq!(
+                expected_variant.as_str(),
+                name,
+                "wrong external name for {name:?}"
+            );
+        }
+        assert!(
+            serde_json::from_value::<BrowserModeArg>(json!("unknown")).is_err(),
+            "unknown browser mode names must be rejected"
+        );
+        assert!(serde_json::from_value::<BrowserModeArg>(Value::Null).is_err());
+        let mode: Option<BrowserModeArg> = serde_json::from_value(Value::Null).unwrap();
+        assert_eq!(mode, None);
     }
 
     #[test]

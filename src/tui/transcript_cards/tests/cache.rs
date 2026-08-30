@@ -31,6 +31,55 @@ fn unchanged_projection_reuses_shared_card_and_thinking_invalidates_only_changed
 }
 
 #[test]
+fn topology_change_invalidates_old_ancestor_subagent_card_cache() {
+    let mut state = MissionControlState::default();
+    let ancestor = ActivityId::new("cache-batch");
+    let descendant = ancestor.child("g1");
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: ancestor.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ancestor.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("subagents"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: descendant.clone(),
+        parent_id: Some(ancestor.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 old branch"),
+    });
+
+    assert_eq!(project_cards(&state)[0].children.len(), 1);
+    reset_project_entry_count_for_test();
+    let old_card = cached_card_ptr_for_test(&state, 0);
+    assert_eq!(project_entry_count_for_test(), 0);
+    assert_eq!(old_card, cached_card_ptr_for_test(&state, 0));
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: descendant.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 new root"),
+    });
+
+    let cards = project_cards(&state);
+    assert!(cards[0].children.is_empty(), "old ancestor retained child");
+    assert_eq!(project_entry_count_for_test(), 1);
+}
+
+#[test]
 #[ignore = "release-mode transcript projection measurement; run with --release --ignored --nocapture"]
 fn transcript_projection_and_thinking_measurement() {
     let mut state = MissionControlState::default();
@@ -158,7 +207,9 @@ fn unchanged_scrollback_reuses_visual_blocks_and_wrapped_rows() {
     assert!(visual_block_rebuild_count_for_test() > 0);
     assert!(visual_row_measurement_count_for_test() > 0);
 
-    state.transcript[0] = "session: changed content".to_string();
+    state
+        .transcript
+        .replace(0, "session: changed content".to_string());
     state.invalidate_transcript_cache();
     reset_visual_cache_counters_for_test();
     let changed = visible_scrollback_visual_lines(&state, 41, u16::MAX, 0);

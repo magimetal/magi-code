@@ -12,17 +12,13 @@ fn project_card_span(
     first: usize,
     end: usize,
 ) -> ProjectedTranscriptCard {
-    let mut content_marker = transcript_card_content_marker(state, first, &state.transcript[first]);
-    let mut card = cached_project_entry(state, first, &state.transcript[first]);
+    let first_entry = state.transcript.get(first).expect("transcript entry");
+    let mut content_marker = transcript_card_content_marker(state, first, first_entry);
+    let mut card = cached_project_entry(state, first, first_entry);
     if card.role == TranscriptCardRole::Reasoning && end > first + 1 {
         Arc::make_mut(&mut card).body = (first..end)
             .filter_map(|index| state.transcript.get(index))
-            .map(|entry| {
-                entry
-                    .strip_prefix("thinking: ")
-                    .unwrap_or(entry)
-                    .trim_end_matches('\n')
-            })
+            .map(|entry| entry.body().trim_end_matches('\n'))
             .collect::<Vec<_>>()
             .join("\n\n");
         for index in first + 1..end {
@@ -42,7 +38,7 @@ fn next_forward_span(state: &MissionControlState, first: usize) -> usize {
     if !state
         .transcript
         .get(first)
-        .is_some_and(|entry| entry.starts_with("thinking: "))
+        .is_some_and(|entry| entry.kind().is_thinking())
     {
         return first + 1;
     }
@@ -50,7 +46,7 @@ fn next_forward_span(state: &MissionControlState, first: usize) -> usize {
     while state
         .transcript
         .get(end)
-        .is_some_and(|entry| entry.starts_with("thinking: "))
+        .is_some_and(|entry| entry.kind().is_thinking())
     {
         end += 1;
     }
@@ -85,11 +81,11 @@ pub(crate) fn project_card_spans_reverse(
             && state
                 .transcript
                 .get(first - 1)
-                .is_some_and(|entry| entry.starts_with("thinking: "))
+                .is_some_and(|entry| entry.kind().is_thinking())
             && state
                 .transcript
                 .get(first)
-                .is_some_and(|entry| entry.starts_with("thinking: "))
+                .is_some_and(|entry| entry.kind().is_thinking())
         {
             first -= 1;
         }
@@ -102,7 +98,7 @@ pub(crate) fn project_card_spans_reverse(
 fn cached_project_entry(
     state: &MissionControlState,
     entry_index: usize,
-    entry: &str,
+    entry: &TranscriptEntry,
 ) -> Arc<TranscriptCard> {
     let content_marker = transcript_card_content_marker(state, entry_index, entry);
     let cache_index = state
@@ -137,14 +133,14 @@ pub(crate) fn cached_card_ptr_for_test(
     Arc::as_ptr(&cached_project_entry(
         state,
         entry_index,
-        &state.transcript[entry_index],
+        state.transcript.get(entry_index).expect("transcript entry"),
     ))
 }
 
 fn transcript_card_content_marker(
     state: &MissionControlState,
     entry_index: usize,
-    _entry: &str,
+    _entry: &TranscriptEntry,
 ) -> u64 {
     let mut hash = hash_combine(
         0x6a09_e667_f3bc_c909,
@@ -173,11 +169,13 @@ fn transcript_card_content_marker(
     {
         hash = hash_combine(hash, stable_hash(link.activity_id.as_str().as_bytes()));
         hash = hash_combine(hash, stable_hash(link.tool_name.as_bytes()));
-        if matches!(link.tool_name.as_str(), "bash" | "shell") {
+        let tool_capability = ToolCapability::from_dispatch_name(&link.tool_name);
+        if tool_capability == Some(ToolCapability::Bash) {
             // A shell result is rendered as a full bash-mode response only when its
             // preceding transcript row is a bash command. Include that derived bit so
             // front-pruning (which changes the local predecessor) cannot reuse a stale card.
-            let bash_mode_response = is_bash_mode_response_card(state, entry_index, Some(link));
+            let bash_mode_response =
+                is_bash_mode_response_card(state, entry_index, tool_capability);
             hash = hash_combine(hash, if bash_mode_response { 1 } else { 0 });
         }
     }

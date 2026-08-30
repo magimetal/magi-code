@@ -1,10 +1,11 @@
-use crate::config::{self, AuthProviderRecord, AuthState, McPaths, ProviderCredential};
-use crate::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
+use crate::config::{
+    self, AuthProviderRecord, CredentialReadiness, McPaths, OPENAI_CODEX_CLIENT_ID,
+    OPENAI_CODEX_REDIRECT_URI as REDIRECT_URI,
+};
 use crate::providers::{ANTHROPIC_PROVIDER, OPENAI_CODEX_PROVIDER};
 use anyhow::Context;
 use base64::Engine;
 use chrono::Utc;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::io::{Read, Write};
@@ -16,15 +17,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-pub(crate) const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-pub(crate) const OPENAI_CODEX_RELOGIN_GUIDANCE: &str =
-    "openai-codex OAuth credentials need re-login; run /login openai-codex";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
-const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
-const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
 const CALLBACK_ADDR: &str = "127.0.0.1:1455";
 const SCOPE: &str = "openid profile email offline_access";
-const REFRESH_SKEW_SECS: i64 = 300;
 const LOGIN_WAIT_TIMEOUT: Duration = Duration::from_secs(300);
 #[cfg(not(test))]
 const CALLBACK_STREAM_TIMEOUT: Duration = Duration::from_secs(5);
@@ -94,37 +89,28 @@ pub(crate) fn provider_status(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LoginProviderStatus> {
-    if provider_id == ANTHROPIC_PROVIDER {
-        if std::env::var("ANTHROPIC_API_KEY")
+    if provider_id == ANTHROPIC_PROVIDER
+        && std::env::var("ANTHROPIC_API_KEY")
             .ok()
-            .is_some_and(|v| !v.is_empty())
-        {
-            return Ok(LoginProviderStatus::Configured);
-        }
-        let auth = config::read_auth(paths)
-            .map_err(|error| anyhow::anyhow!("could not read auth store: {error}"))?;
-        return Ok(match auth.providers.get(provider_id) {
-            Some(AuthProviderRecord::ApiKey { key }) if !key.is_empty() => {
-                LoginProviderStatus::Configured
-            }
-            Some(_) => LoginProviderStatus::NeedsRelogin,
-            None => LoginProviderStatus::Missing,
-        });
+            .is_some_and(|value| !value.is_empty())
+    {
+        return Ok(LoginProviderStatus::Configured);
     }
     let auth = config::read_auth(paths)
         .map_err(|error| anyhow::anyhow!("could not read auth store: {error}"))?;
-    Ok(match auth.providers.get(provider_id) {
-        Some(AuthProviderRecord::OAuth {
-            access,
-            refresh,
-            expires,
-            account_id,
-        }) if oauth_record_is_configured_or_refreshable(access, refresh, *expires, account_id) => {
-            LoginProviderStatus::Configured
-        }
-        Some(_) => LoginProviderStatus::NeedsRelogin,
-        None => LoginProviderStatus::Missing,
-    })
+    Ok(
+        match config::classify_provider_auth_record(
+            provider_id,
+            auth.providers.get(provider_id),
+            Utc::now().timestamp(),
+        ) {
+            CredentialReadiness::Missing => LoginProviderStatus::Missing,
+            CredentialReadiness::Ready | CredentialReadiness::Refreshable => {
+                LoginProviderStatus::Configured
+            }
+            CredentialReadiness::Invalid => LoginProviderStatus::NeedsRelogin,
+        },
+    )
 }
 
 pub(crate) fn login_provider_status_label(
@@ -146,22 +132,6 @@ pub(crate) fn login_provider_status_label(
     Ok(status.label())
 }
 
-fn oauth_record_is_configured_or_refreshable(
-    access: &str,
-    refresh: &Option<String>,
-    expires: Option<i64>,
-    account_id: &Option<String>,
-) -> bool {
-    if account_id.as_ref().is_none_or(|id| id.is_empty()) {
-        return false;
-    }
-    if refresh.as_ref().is_some_and(|value| !value.is_empty()) {
-        return true;
-    }
-    !access.is_empty()
-        && expires.is_some_and(|expires| expires > Utc::now().timestamp() + REFRESH_SKEW_SECS)
-}
-
 pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     let mut out = String::from("login providers:\n");
     let mut auth_error = None;
@@ -180,12 +150,15 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     }
     if let Ok(settings) = config::read_settings(paths) {
         for (id, provider) in settings.custom_providers {
-            let (status, auth_description) = match &provider.api_key_env_var {
-                Some(env_var) if std::env::var(env_var).ok().is_some_and(|v| !v.is_empty()) => {
-                    ("ready", format!("using {env_var}"))
-                }
-                Some(env_var) => ("configured; missing env", format!("using {env_var}")),
-                None => ("ready", "API key not required".to_string()),
+            let readiness = config::custom_provider_auth_readiness(&provider);
+            let status = if readiness.is_ready() {
+                "ready"
+            } else {
+                "configured; missing env"
+            };
+            let auth_description = match &provider.api_key_env_var {
+                Some(env_var) => format!("using {env_var}"),
+                None => "API key not required".to_string(),
             };
             out.push_str(&format!(
                 "- {} ({}) [{status}]: custom OpenAI-compatible provider; {auth_description}\n",
@@ -412,112 +385,14 @@ pub(crate) fn login_openai_codex_with_controls(
     if cancel.load(Ordering::Relaxed) {
         anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
     }
-    let token = exchange_code(&attempt, &code)?;
+    let token = config::exchange_codex_code(&attempt.verifier, &code)?;
     if cancel.load(Ordering::Relaxed) {
         anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
     }
-    persist_token(paths, token)?;
+    config::persist_codex_token(paths, token)?;
     Ok(LoginResult {
         message: "OpenAI Codex configured".to_string(),
     })
-}
-
-pub(crate) fn codex_credential_from_store(paths: &McPaths) -> anyhow::Result<ProviderCredential> {
-    codex_credential_from_store_with_exchange(paths, refresh_token)
-}
-
-pub(crate) fn codex_credential_from_store_with_exchange(
-    paths: &McPaths,
-    exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
-) -> anyhow::Result<ProviderCredential> {
-    let auth = config::read_auth(paths)?;
-    let Some(record) = auth.providers.get(OPENAI_CODEX_PROVIDER).cloned() else {
-        anyhow::bail!("missing OAuth auth for provider 'openai-codex'; run /login openai-codex")
-    };
-    let AuthProviderRecord::OAuth {
-        access,
-        refresh,
-        expires,
-        account_id,
-    } = record
-    else {
-        anyhow::bail!("provider 'openai-codex' requires OAuth auth; run /login openai-codex")
-    };
-    let now = Utc::now().timestamp();
-    let near_expiry = expires.is_none_or(|expires| expires <= now + REFRESH_SKEW_SECS);
-    if !near_expiry && !access.is_empty() && account_id.as_ref().is_some_and(|id| !id.is_empty()) {
-        return Ok(ProviderCredential::OAuth { access, account_id });
-    }
-    let refresh = refresh
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow::anyhow!(OPENAI_CODEX_RELOGIN_GUIDANCE))?;
-    let token = exchange(&refresh)?;
-    persist_token(paths, token.clone())?;
-    Ok(ProviderCredential::OAuth {
-        access: token.access,
-        account_id: Some(token.account_id),
-    })
-}
-
-pub(crate) fn force_refresh_codex_credential_from_store(
-    paths: &McPaths,
-) -> anyhow::Result<ProviderCredential> {
-    force_refresh_codex_credential_from_store_with_exchange(paths, refresh_token)
-}
-
-fn force_refresh_codex_credential_from_store_with_exchange(
-    paths: &McPaths,
-    exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
-) -> anyhow::Result<ProviderCredential> {
-    let auth = config::read_auth(paths)?;
-    let Some(record) = auth.providers.get(OPENAI_CODEX_PROVIDER).cloned() else {
-        anyhow::bail!(OPENAI_CODEX_RELOGIN_GUIDANCE)
-    };
-    let AuthProviderRecord::OAuth { refresh, .. } = record else {
-        anyhow::bail!(OPENAI_CODEX_RELOGIN_GUIDANCE)
-    };
-    let refresh = refresh
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow::anyhow!(OPENAI_CODEX_RELOGIN_GUIDANCE))?;
-    let token = exchange(&refresh)?;
-    persist_token(paths, token.clone())?;
-    Ok(ProviderCredential::OAuth {
-        access: token.access,
-        account_id: Some(token.account_id),
-    })
-}
-
-pub(crate) fn refreshed_auth_state(
-    paths: &McPaths,
-    current: &AuthState,
-) -> anyhow::Result<AuthState> {
-    if current.provider() != OPENAI_CODEX_PROVIDER {
-        return Ok(current.clone());
-    }
-    let credential = codex_credential_from_store(paths)?;
-    Ok(AuthState::Ready {
-        provider: OPENAI_CODEX_PROVIDER.to_string(),
-        credential,
-    })
-}
-
-fn persist_token(paths: &McPaths, token: NormalizedToken) -> anyhow::Result<()> {
-    config::update_auth(paths, |auth| {
-        let previous_refresh = match auth.providers.get(OPENAI_CODEX_PROVIDER) {
-            Some(AuthProviderRecord::OAuth { refresh, .. }) => refresh.clone(),
-            _ => None,
-        };
-        auth.providers.insert(
-            OPENAI_CODEX_PROVIDER.to_string(),
-            AuthProviderRecord::OAuth {
-                access: token.access,
-                refresh: token.refresh.or(previous_refresh),
-                expires: token.expires,
-                account_id: Some(token.account_id),
-            },
-        );
-    })?;
-    Ok(())
 }
 
 fn capture_loopback_or_manual_code(
@@ -671,96 +546,6 @@ fn parse_redirect_target(target: &str, expected_state: &str) -> anyhow::Result<S
         .ok_or_else(|| anyhow::anyhow!("OAuth callback did not include an authorization code"))
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct NormalizedToken {
-    pub(crate) access: String,
-    pub(crate) refresh: Option<String>,
-    pub(crate) expires: Option<i64>,
-    pub(crate) account_id: String,
-}
-
-#[derive(Deserialize)]
-struct TokenResponse {
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    expires_in: Option<i64>,
-    #[serde(rename = "accountId")]
-    account_id_camel: Option<String>,
-    account_id: Option<String>,
-    id_token: Option<String>,
-}
-
-fn exchange_code(attempt: &OAuthAttempt, code: &str) -> anyhow::Result<NormalizedToken> {
-    let body = [
-        ("grant_type", "authorization_code"),
-        ("client_id", OPENAI_CODEX_CLIENT_ID),
-        ("redirect_uri", REDIRECT_URI),
-        ("code", code),
-        ("code_verifier", attempt.verifier.as_str()),
-    ];
-    post_token_form(&body)
-}
-
-pub(crate) fn refresh_token(refresh: &str) -> anyhow::Result<NormalizedToken> {
-    let body = [
-        ("grant_type", "refresh_token"),
-        ("client_id", OPENAI_CODEX_CLIENT_ID),
-        ("refresh_token", refresh),
-    ];
-    post_token_form(&body)
-}
-
-fn post_token_form(body: &[(&str, &str)]) -> anyhow::Result<NormalizedToken> {
-    let response = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?
-        .post(TOKEN_URL)
-        .form(body)
-        .send()?;
-    let status = response.status();
-    if !status.is_success() {
-        anyhow::bail!("OpenAI Codex OAuth token exchange failed with status {status}")
-    }
-    let text = read_bounded_response_text(response, DEFAULT_BOUNDED_BODY_MAX_BYTES)
-        .with_context(|| "OpenAI Codex OAuth token response body read failed")?;
-    let response = serde_json::from_str::<TokenResponse>(&text)?;
-    normalize_token_response(response)
-}
-
-fn normalize_token_response(response: TokenResponse) -> anyhow::Result<NormalizedToken> {
-    let access = response
-        .access_token
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("OAuth token response missing access token"))?;
-    let account_id = response
-        .account_id_camel
-        .or(response.account_id)
-        .or_else(|| config::extract_oauth_account_id_from_jwt(&access))
-        .or_else(|| {
-            response
-                .id_token
-                .as_deref()
-                .and_then(config::extract_oauth_account_id_from_jwt)
-        })
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("OAuth token response missing ChatGPT account id"))?;
-    let expires = response
-        .expires_in
-        .map(|seconds| {
-            Utc::now()
-                .timestamp()
-                .checked_add(seconds)
-                .ok_or_else(|| anyhow::anyhow!("OAuth token response expires_in is too large"))
-        })
-        .transpose()?;
-    Ok(NormalizedToken {
-        access,
-        refresh: response.refresh_token.filter(|value| !value.is_empty()),
-        expires,
-        account_id,
-    })
-}
-
 pub(crate) fn redact_oauth_text(text: &str) -> String {
     crate::output::redact_sensitive_text(text)
         .split("code=")
@@ -851,8 +636,8 @@ mod tests {
     #[test]
     fn custom_provider_reconfiguration_preserves_advanced_fields() {
         let temp = TempDir::new().unwrap();
-        let mut paths = McPaths::from_root(temp.path().join("mc"));
-        paths.project_settings_file = temp.path().join("repo/.magi-code/settings.json");
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
         configure_custom_provider(&paths, "local", "Initial", "http://one.test/v1", "KEY").unwrap();
         let mut settings = config::read_settings(&paths).unwrap();
         let provider = settings.custom_providers.get_mut("local").unwrap();
@@ -883,8 +668,8 @@ mod tests {
     #[test]
     fn custom_provider_reconfiguration_does_not_copy_project_overrides() {
         let temp = TempDir::new().unwrap();
-        let mut paths = McPaths::from_root(temp.path().join("mc"));
-        paths.project_settings_file = temp.path().join("repo/.magi-code/settings.json");
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
         configure_custom_provider(&paths, "local", "Initial", "http://one.test/v1", "KEY").unwrap();
         std::fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
         std::fs::write(
@@ -1176,176 +961,6 @@ mod tests {
         );
     }
 
-    fn fake_jwt(payload_json: &str) -> String {
-        let header = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#);
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload_json);
-        format!("{header}.{payload}.")
-    }
-
-    #[test]
-    fn token_response_extracts_nested_pi_chatgpt_account_id_from_access_token() {
-        let token = normalize_token_response(TokenResponse {
-            access_token: Some(fake_jwt(
-                r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"acct_pi"}}"#,
-            )),
-            refresh_token: None,
-            expires_in: None,
-            account_id_camel: None,
-            account_id: None,
-            id_token: None,
-        })
-        .unwrap();
-
-        assert_eq!(token.account_id, "acct_pi");
-    }
-
-    #[test]
-    fn token_response_rejects_expiry_overflow() {
-        let error = normalize_token_response(TokenResponse {
-            access_token: Some(fake_jwt(
-                r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"acct_pi"}}"#,
-            )),
-            refresh_token: None,
-            expires_in: Some(i64::MAX),
-            account_id_camel: None,
-            account_id: None,
-            id_token: None,
-        })
-        .unwrap_err()
-        .to_string();
-
-        assert!(
-            error.contains("OAuth token response expires_in is too large"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn auth_persist_preserves_unrelated_records() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut auth = config::Auth::default();
-        auth.providers.insert(
-            "openai".to_string(),
-            AuthProviderRecord::ApiKey {
-                key: "secret".into(),
-            },
-        );
-        config::write_auth(&paths, &auth).unwrap();
-        persist_token(
-            &paths,
-            NormalizedToken {
-                access: "access".into(),
-                refresh: Some("refresh".into()),
-                expires: Some(9),
-                account_id: "acct".into(),
-            },
-        )
-        .unwrap();
-        let auth = config::read_auth(&paths).unwrap();
-        assert!(matches!(
-            auth.providers.get("openai"),
-            Some(AuthProviderRecord::ApiKey { .. })
-        ));
-        assert!(matches!(
-            auth.providers.get(OPENAI_CODEX_PROVIDER),
-            Some(AuthProviderRecord::OAuth { .. })
-        ));
-    }
-
-    #[test]
-    fn persist_token_preserves_previous_refresh_when_response_omits_replacement() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut auth = config::Auth::default();
-        auth.providers.insert(
-            OPENAI_CODEX_PROVIDER.to_string(),
-            AuthProviderRecord::OAuth {
-                access: "old-access".into(),
-                refresh: Some("old-refresh".into()),
-                expires: Some(1),
-                account_id: Some("acct".into()),
-            },
-        );
-        config::write_auth(&paths, &auth).unwrap();
-
-        persist_token(
-            &paths,
-            NormalizedToken {
-                access: "new-access".into(),
-                refresh: None,
-                expires: Some(2),
-                account_id: "acct".into(),
-            },
-        )
-        .unwrap();
-
-        let auth = config::read_auth(&paths).unwrap();
-        let Some(AuthProviderRecord::OAuth {
-            access, refresh, ..
-        }) = auth.providers.get(OPENAI_CODEX_PROVIDER)
-        else {
-            panic!("missing codex oauth record")
-        };
-        assert_eq!(access, "new-access");
-        assert_eq!(refresh.as_deref(), Some("old-refresh"));
-    }
-
-    #[test]
-    fn force_refresh_codex_credential_bypasses_future_expiry_and_persists_returned_identity() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut auth = config::Auth::default();
-        auth.providers.insert(
-            OPENAI_CODEX_PROVIDER.to_string(),
-            AuthProviderRecord::OAuth {
-                access: "old-access".into(),
-                refresh: Some("old-refresh".into()),
-                expires: Some(Utc::now().timestamp() + 3600),
-                account_id: Some("old-acct".into()),
-            },
-        );
-        config::write_auth(&paths, &auth).unwrap();
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let calls_for_exchange = std::sync::Arc::clone(&calls);
-
-        let credential =
-            force_refresh_codex_credential_from_store_with_exchange(&paths, |refresh| {
-                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                assert_eq!(refresh, "old-refresh");
-                Ok(NormalizedToken {
-                    access: "new-access".into(),
-                    refresh: None,
-                    expires: Some(123),
-                    account_id: "new-acct".into(),
-                })
-            })
-            .unwrap();
-
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(
-            credential,
-            ProviderCredential::OAuth {
-                access: "new-access".into(),
-                account_id: Some("new-acct".into())
-            }
-        );
-        let auth = config::read_auth(&paths).unwrap();
-        let Some(AuthProviderRecord::OAuth {
-            access,
-            refresh,
-            expires,
-            account_id,
-        }) = auth.providers.get(OPENAI_CODEX_PROVIDER)
-        else {
-            panic!("missing codex oauth record")
-        };
-        assert_eq!(access, "new-access");
-        assert_eq!(refresh.as_deref(), Some("old-refresh"));
-        assert_eq!(*expires, Some(123));
-        assert_eq!(account_id.as_deref(), Some("new-acct"));
-    }
-
     #[test]
     fn provider_status_expired_without_refresh_needs_relogin() {
         let temp = TempDir::new().unwrap();
@@ -1365,6 +980,28 @@ mod tests {
         assert_eq!(
             provider_status(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
             LoginProviderStatus::NeedsRelogin
+        );
+    }
+
+    #[test]
+    fn provider_status_reports_refreshable_codex_as_configured() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: String::new(),
+                refresh: Some("refresh".into()),
+                expires: Some(Utc::now().timestamp() - 60),
+                account_id: Some("acct".into()),
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+
+        assert_eq!(
+            provider_status(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
+            LoginProviderStatus::Configured
         );
     }
 

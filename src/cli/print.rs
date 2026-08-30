@@ -43,7 +43,7 @@ pub(super) fn run_print_mode(
     if prompt.trim().is_empty() {
         anyhow::bail!("print mode requires a prompt");
     }
-    if !config.auth_state().is_ready() {
+    if !config.can_prepare_provider_auth()? {
         crate::agent::report_preflight_blocked(
             crate::output::InvocationMode::Print,
             herdr_reporter.clone(),

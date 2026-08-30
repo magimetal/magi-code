@@ -509,6 +509,35 @@ fn render_logout_confirmation_shows_provider_and_keyboard_controls() {
 }
 
 #[test]
+fn render_logout_confirmation_requires_complete_target_before_action_row() {
+    let mut state = MissionControlState::default();
+    let label = "OpenAI Codex";
+    let provider_id = "openai-codex";
+    state.open_logout_confirmation(provider_id.to_string(), label.to_string());
+
+    for (width, action_visible) in [(12, false), (89, false), (90, true)] {
+        let area = Rect::new(0, 0, width, 7);
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+        let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
+        assert!(rendered.contains("Remove"), "{width}x7: {rendered}");
+        let action_area = logout_confirmation_action_row_area(area, label, provider_id);
+        if action_visible {
+            let action_area = action_area.expect("action row geometry at the visible boundary");
+            assert!(
+                rendered_text_in_area(terminal.backend().buffer(), action_area).contains("[Enter]"),
+                "{width}x7: {rendered}"
+            );
+        } else {
+            assert!(action_area.is_none());
+            assert!(!rendered.contains("[Enter] remove local auth"));
+        }
+    }
+}
+
+#[test]
 fn render_model_picker_modal_shows_current_model_and_available_models() {
     let mut state = MissionControlState {
         provider: "openai-codex".to_string(),
@@ -621,4 +650,39 @@ fn models_modal_renders_title_help_scope_states_rows_and_selection() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(rendered.contains("No models discovered"), "{rendered}");
+}
+
+#[test]
+fn picker_redraw_preserves_scroll_state_and_keeps_offset_visible() {
+    let mut state = MissionControlState::default();
+    state.open_skills_modal(
+        (0..12)
+            .map(|index| crate::tui::state::SkillToggleRow {
+                name: format!("skill-{index}"),
+                source: "test".to_string(),
+                enabled: true,
+            })
+            .collect(),
+        TEST_PICKER_VISIBLE_ROWS,
+    );
+    state.modals.skills_modal.as_mut().unwrap().selected = 3;
+    state.set_scroll_offset(&state.scroll_views.skills_modal, 3);
+
+    let before = *state.scroll_views.skills_modal.borrow();
+    let backend = TestBackend::new(100, 24);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    assert_eq!(*state.scroll_views.skills_modal.borrow(), before);
+
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("> [x] skill-3 (test)"), "{rendered}");
+
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    assert_eq!(*state.scroll_views.skills_modal.borrow(), before);
 }

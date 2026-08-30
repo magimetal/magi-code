@@ -370,10 +370,10 @@ pub(super) fn subagent_card_summary_from_children(
             children.first()
         };
         pinned.or(candidate).and_then(|child| {
-            child.activity_id.clone().or_else(|| {
-                (!child.task_id.is_empty())
-                    .then(|| ActivityId::new(format!("{}/{}", batch_id.as_str(), child.task_id)))
-            })
+            child
+                .activity_id
+                .clone()
+                .or_else(|| (!child.task_id.is_empty()).then(|| batch_id.child(&child.task_id)))
         })
     });
 

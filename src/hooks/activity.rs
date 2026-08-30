@@ -25,7 +25,7 @@ pub(super) fn hook_activity_id(
 ) -> ActivityId {
     let phase = phase.as_str();
     if let Some(parent_id) = parent_id {
-        return ActivityId::new(format!("{}/{phase}-hook-{index}", parent_id.as_str()));
+        return parent_id.child(format!("{phase}-hook-{index}"));
     }
     let call_key = if call.id.trim().is_empty() {
         call.name.as_str()

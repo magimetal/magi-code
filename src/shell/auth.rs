@@ -280,7 +280,7 @@ pub(super) fn refresh_codex_auth_state(state: &mut ShellState) {
     let Some(config) = &mut state.config else {
         return;
     };
-    if let Ok(credential) = crate::login::codex_credential_from_store(&config.paths) {
+    if let Ok(credential) = crate::config::codex_credential_from_store(&config.paths) {
         state.auth_state = AuthState::Ready {
             provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
             credential: credential.clone(),

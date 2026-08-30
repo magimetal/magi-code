@@ -3,18 +3,33 @@ use super::{
 };
 use crate::tui::state::{ConnectProviderStage, MissionControlState};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ModalKeyViewports {
     pub(super) system_prompt: SystemPromptViewport,
     pub(super) rewind_modal: SystemPromptViewport,
     pub(super) usage_modal: SystemPromptViewport,
-    pub(super) connect_provider: PickerViewport,
-    pub(super) logout_picker: PickerViewport,
-    pub(super) model_picker: PickerViewport,
-    pub(super) sessions_modal: SessionPickerViewport,
-    pub(super) models_modal: PickerViewport,
-    pub(super) theme_picker: PickerViewport,
+    pub(super) connect_provider: Option<PickerViewport>,
+    pub(super) connect_provider_modal_visible: bool,
+    pub(super) connect_provider_custom_field_visible: bool,
+    pub(super) connect_provider_oauth_controls_visible: bool,
+    pub(super) connect_provider_oauth_fallback_visible: bool,
+    pub(super) logout_picker: Option<PickerViewport>,
+    pub(super) logout_confirmation_action_row: Option<Rect>,
+    pub(super) model_picker: Option<PickerViewport>,
+    pub(super) sessions_modal: Option<SessionPickerViewport>,
+    pub(super) skills_modal: Option<PickerViewport>,
+    pub(super) skills_scope_visible: bool,
+    pub(super) mcp_modal: Option<PickerViewport>,
+    pub(super) tools_modal: Option<PickerViewport>,
+    pub(super) tools_scope_visible: bool,
+    pub(super) subagents_modal: Option<PickerViewport>,
+    pub(super) subagents_scope_visible: bool,
+    pub(super) models_modal: Option<PickerViewport>,
+    pub(super) models_scope_visible: bool,
+    pub(super) theme_picker: Option<PickerViewport>,
+    pub(super) theme_query_visible: bool,
 }
 
 pub(super) fn classify_modal_key(
@@ -35,7 +50,8 @@ pub(super) fn classify_modal_key(
             key,
             state,
             super::SettingsModalKind::Skills,
-            viewports.models_modal,
+            viewports.skills_modal,
+            viewports.skills_scope_visible,
         ));
     }
     if state.mcp_modal_visible() {
@@ -43,7 +59,8 @@ pub(super) fn classify_modal_key(
             key,
             state,
             super::SettingsModalKind::Mcp,
-            viewports.models_modal,
+            viewports.mcp_modal,
+            false,
         ));
     }
     if state.tools_modal_visible() {
@@ -51,7 +68,8 @@ pub(super) fn classify_modal_key(
             key,
             state,
             super::SettingsModalKind::Tools,
-            viewports.models_modal,
+            viewports.tools_modal,
+            viewports.tools_scope_visible,
         ));
     }
     if state.subagents_modal_visible() {
@@ -59,7 +77,8 @@ pub(super) fn classify_modal_key(
             key,
             state,
             super::SettingsModalKind::Subagents,
-            viewports.models_modal,
+            viewports.subagents_modal,
+            viewports.subagents_scope_visible,
         ));
     }
     if state.models_modal_visible() {
@@ -68,6 +87,7 @@ pub(super) fn classify_modal_key(
             state,
             super::SettingsModalKind::Models,
             viewports.models_modal,
+            viewports.models_scope_visible,
         ));
     }
 
@@ -100,11 +120,19 @@ pub(super) fn classify_modal_key(
             key,
             state,
             viewports.connect_provider,
+            viewports.connect_provider_modal_visible,
+            viewports.connect_provider_custom_field_visible,
+            viewports.connect_provider_oauth_controls_visible,
+            viewports.connect_provider_oauth_fallback_visible,
         ));
     }
 
     if state.modals.logout_confirmation.is_some() {
-        return Some(classify_logout_confirmation_key(key, state));
+        return Some(classify_logout_confirmation_key(
+            key,
+            state,
+            viewports.logout_confirmation_action_row,
+        ));
     }
 
     if state.modals.logout_picker.is_some() {
@@ -128,6 +156,7 @@ pub(super) fn classify_modal_key(
             key,
             state,
             viewports.theme_picker,
+            viewports.theme_query_visible,
         ));
     }
 
@@ -137,7 +166,11 @@ pub(super) fn classify_modal_key(
 fn handle_connect_provider_key(
     key: KeyEvent,
     state: &MissionControlState,
-    viewport: PickerViewport,
+    viewport: Option<PickerViewport>,
+    modal_visible: bool,
+    custom_field_visible: bool,
+    oauth_controls_visible: bool,
+    oauth_fallback_visible: bool,
 ) -> super::InputCommand {
     let Some(stage) = state
         .modals
@@ -150,53 +183,79 @@ fn handle_connect_provider_key(
     let action = match stage {
         ConnectProviderStage::ChooseProvider => match (key.code, key.modifiers) {
             (KeyCode::Up, KeyModifiers::NONE) => {
-                super::InputAction::MoveConnectProviderUp(viewport.visible_rows as usize)
+                viewport.map_or(super::InputAction::None, |viewport| {
+                    super::InputAction::MoveConnectProviderUp(viewport.visible_rows as usize)
+                })
             }
             (KeyCode::Down, KeyModifiers::NONE) => {
-                super::InputAction::MoveConnectProviderDown(viewport.visible_rows as usize)
+                viewport.map_or(super::InputAction::None, |viewport| {
+                    super::InputAction::MoveConnectProviderDown(viewport.visible_rows as usize)
+                })
             }
-            (KeyCode::Enter, KeyModifiers::NONE) => state.selected_connect_provider_id().map_or(
-                super::InputAction::None,
-                super::InputAction::SelectConnectProvider,
-            ),
+            (KeyCode::Enter, KeyModifiers::NONE) if viewport.is_some() => {
+                state.selected_connect_provider_id().map_or(
+                    super::InputAction::None,
+                    super::InputAction::SelectConnectProvider,
+                )
+            }
             (KeyCode::Esc, KeyModifiers::NONE) => super::InputAction::CancelConnectProvider,
             _ => super::InputAction::None,
         },
         ConnectProviderStage::ConfigureCustom => match (key.code, key.modifiers) {
-            (KeyCode::Tab, KeyModifiers::NONE) => super::InputAction::FocusNextConnectProviderField,
+            (KeyCode::Tab, KeyModifiers::NONE) if custom_field_visible => {
+                super::InputAction::FocusNextConnectProviderField
+            }
             (KeyCode::BackTab, modifiers)
-                if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+                if custom_field_visible
+                    && (modifiers.is_empty() || modifiers == KeyModifiers::SHIFT) =>
             {
                 super::InputAction::FocusPreviousConnectProviderField
             }
-            (KeyCode::Enter, KeyModifiers::NONE) => super::InputAction::SubmitConnectProviderStep,
+            (KeyCode::Enter, KeyModifiers::NONE) if custom_field_visible => {
+                super::InputAction::SubmitConnectProviderStep
+            }
             (KeyCode::Esc, KeyModifiers::NONE) => super::InputAction::CancelConnectProvider,
-            (KeyCode::Backspace, KeyModifiers::NONE) => {
+            (KeyCode::Backspace, KeyModifiers::NONE) if custom_field_visible => {
                 super::InputAction::BackspaceConnectProviderField
             }
-            (KeyCode::Delete, KeyModifiers::NONE) => super::InputAction::DeleteConnectProviderField,
-            (KeyCode::Left, KeyModifiers::NONE) => super::InputAction::MoveConnectProviderFieldLeft,
-            (KeyCode::Right, KeyModifiers::NONE) => {
+            (KeyCode::Delete, KeyModifiers::NONE) if custom_field_visible => {
+                super::InputAction::DeleteConnectProviderField
+            }
+            (KeyCode::Left, KeyModifiers::NONE) if custom_field_visible => {
+                super::InputAction::MoveConnectProviderFieldLeft
+            }
+            (KeyCode::Right, KeyModifiers::NONE) if custom_field_visible => {
                 super::InputAction::MoveConnectProviderFieldRight
             }
-            (KeyCode::Home, KeyModifiers::NONE) => super::InputAction::MoveConnectProviderFieldHome,
-            (KeyCode::End, KeyModifiers::NONE) => super::InputAction::MoveConnectProviderFieldEnd,
-            (KeyCode::Char(_), _) => printable_char_for_text_input(key).map_or(
-                super::InputAction::None,
-                super::InputAction::InsertConnectProviderChar,
-            ),
+            (KeyCode::Home, KeyModifiers::NONE) if custom_field_visible => {
+                super::InputAction::MoveConnectProviderFieldHome
+            }
+            (KeyCode::End, KeyModifiers::NONE) if custom_field_visible => {
+                super::InputAction::MoveConnectProviderFieldEnd
+            }
+            (KeyCode::Char(_), _) if custom_field_visible => printable_char_for_text_input(key)
+                .map_or(
+                    super::InputAction::None,
+                    super::InputAction::InsertConnectProviderChar,
+                ),
             _ => super::InputAction::None,
         },
         ConnectProviderStage::AnthropicGuidance => match (key.code, key.modifiers) {
-            (KeyCode::Enter, KeyModifiers::NONE) => super::InputAction::BackConnectProvider,
+            (KeyCode::Enter, KeyModifiers::NONE) if modal_visible => {
+                super::InputAction::BackConnectProvider
+            }
             (KeyCode::Esc, KeyModifiers::NONE) => super::InputAction::CancelConnectProvider,
             _ => super::InputAction::None,
         },
         ConnectProviderStage::OAuth => match (key.code, key.modifiers) {
             (KeyCode::Esc, KeyModifiers::NONE) => super::InputAction::CancelConnectProvider,
-            (KeyCode::Char('y'), KeyModifiers::CONTROL) => super::InputAction::CopyOAuthUrl,
-            (KeyCode::Char('o'), KeyModifiers::CONTROL) => super::InputAction::OpenOAuthUrl,
-            (KeyCode::Enter, KeyModifiers::NONE) => state
+            (KeyCode::Char('y'), KeyModifiers::CONTROL) if oauth_controls_visible => {
+                super::InputAction::CopyOAuthUrl
+            }
+            (KeyCode::Char('o'), KeyModifiers::CONTROL) if oauth_controls_visible => {
+                super::InputAction::OpenOAuthUrl
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) if oauth_fallback_visible => state
                 .modals
                 .connect_provider
                 .as_ref()
@@ -204,24 +263,33 @@ fn handle_connect_provider_key(
                 .map_or(super::InputAction::None, |_| {
                     super::InputAction::SubmitOAuthFallback
                 }),
-            (KeyCode::Backspace, KeyModifiers::NONE) => {
+            (KeyCode::Backspace, KeyModifiers::NONE) if oauth_fallback_visible => {
                 super::InputAction::BackspaceConnectProviderField
             }
-            (KeyCode::Delete, KeyModifiers::NONE) => super::InputAction::DeleteConnectProviderField,
-            (KeyCode::Left, KeyModifiers::NONE) => super::InputAction::MoveConnectProviderFieldLeft,
-            (KeyCode::Right, KeyModifiers::NONE) => {
+            (KeyCode::Delete, KeyModifiers::NONE) if oauth_fallback_visible => {
+                super::InputAction::DeleteConnectProviderField
+            }
+            (KeyCode::Left, KeyModifiers::NONE) if oauth_fallback_visible => {
+                super::InputAction::MoveConnectProviderFieldLeft
+            }
+            (KeyCode::Right, KeyModifiers::NONE) if oauth_fallback_visible => {
                 super::InputAction::MoveConnectProviderFieldRight
             }
-            (KeyCode::Home, KeyModifiers::NONE) => super::InputAction::MoveConnectProviderFieldHome,
-            (KeyCode::End, KeyModifiers::NONE) => super::InputAction::MoveConnectProviderFieldEnd,
-            (KeyCode::Char(_), _) => printable_char_for_text_input(key).map_or(
-                super::InputAction::None,
-                super::InputAction::InsertConnectProviderChar,
-            ),
+            (KeyCode::Home, KeyModifiers::NONE) if oauth_fallback_visible => {
+                super::InputAction::MoveConnectProviderFieldHome
+            }
+            (KeyCode::End, KeyModifiers::NONE) if oauth_fallback_visible => {
+                super::InputAction::MoveConnectProviderFieldEnd
+            }
+            (KeyCode::Char(_), _) if oauth_fallback_visible => printable_char_for_text_input(key)
+                .map_or(
+                    super::InputAction::None,
+                    super::InputAction::InsertConnectProviderChar,
+                ),
             _ => super::InputAction::None,
         },
         ConnectProviderStage::ReplacementConfirmation => match (key.code, key.modifiers) {
-            (KeyCode::Enter, KeyModifiers::NONE) => {
+            (KeyCode::Enter, KeyModifiers::NONE) if modal_visible => {
                 super::InputAction::ConfirmConnectProviderReplacement
             }
             (KeyCode::Esc, KeyModifiers::NONE) => {
@@ -231,14 +299,17 @@ fn handle_connect_provider_key(
         },
         ConnectProviderStage::Saving => super::InputAction::None,
         ConnectProviderStage::Success => match (key.code, key.modifiers) {
-            (KeyCode::Enter | KeyCode::Esc, KeyModifiers::NONE) => {
+            (KeyCode::Enter, KeyModifiers::NONE) if modal_visible => {
                 super::InputAction::CloseConnectProvider
             }
+            (KeyCode::Esc, KeyModifiers::NONE) => super::InputAction::CloseConnectProvider,
             _ => super::InputAction::None,
         },
         ConnectProviderStage::Error => match (key.code, key.modifiers) {
-            (KeyCode::Enter, KeyModifiers::NONE) => super::InputAction::RetryConnectProvider,
-            (KeyCode::Backspace | KeyCode::Left, KeyModifiers::NONE) => {
+            (KeyCode::Enter, KeyModifiers::NONE) if modal_visible => {
+                super::InputAction::RetryConnectProvider
+            }
+            (KeyCode::Backspace | KeyCode::Left, KeyModifiers::NONE) if modal_visible => {
                 super::InputAction::BackConnectProvider
             }
             (KeyCode::Esc, KeyModifiers::NONE) => super::InputAction::CancelConnectProvider,
@@ -251,7 +322,8 @@ fn handle_connect_provider_key(
 fn classify_theme_picker_key(
     key: KeyEvent,
     state: &MissionControlState,
-    viewport: PickerViewport,
+    viewport: Option<PickerViewport>,
+    query_visible: bool,
 ) -> super::InputCommand {
     if state.theme_picker_save_pending() {
         return super::InputCommand::None;
@@ -263,68 +335,88 @@ fn classify_theme_picker_key(
         }
         None => super::InputCommand::display(display),
     };
-    let visible_rows = viewport.visible_rows as usize;
+    let visible_rows = viewport.map(|viewport| viewport.visible_rows as usize);
     match (key.code, key.modifiers) {
-        (KeyCode::Up, KeyModifiers::NONE) => preview(
-            theme_selected_id_after_move(state, 1, false),
-            super::DisplayCommand::Modal(super::ModalCommand::ThemeMove {
-                amount: 1,
-                down: false,
-                visible_rows,
-            }),
-        ),
-        (KeyCode::Down, KeyModifiers::NONE) => preview(
-            theme_selected_id_after_move(state, 1, true),
-            super::DisplayCommand::Modal(super::ModalCommand::ThemeMove {
-                amount: 1,
-                down: true,
-                visible_rows,
-            }),
-        ),
-        (KeyCode::PageUp, KeyModifiers::NONE) => preview(
-            theme_selected_id_after_move(state, visible_rows.max(1), false),
-            super::DisplayCommand::Modal(super::ModalCommand::ThemeMove {
-                amount: visible_rows.max(1),
-                down: false,
-                visible_rows,
-            }),
-        ),
-        (KeyCode::PageDown, KeyModifiers::NONE) => preview(
-            theme_selected_id_after_move(state, visible_rows.max(1), true),
-            super::DisplayCommand::Modal(super::ModalCommand::ThemeMove {
-                amount: visible_rows.max(1),
-                down: true,
-                visible_rows,
-            }),
-        ),
-        (KeyCode::Enter, KeyModifiers::NONE) => {
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            let Some(visible_rows) = visible_rows else {
+                return super::InputCommand::None;
+            };
+            preview(
+                theme_selected_id_after_move(state, 1, false),
+                super::DisplayCommand::Modal(super::ModalCommand::ThemeMove {
+                    amount: 1,
+                    down: false,
+                    visible_rows,
+                }),
+            )
+        }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            let Some(visible_rows) = visible_rows else {
+                return super::InputCommand::None;
+            };
+            preview(
+                theme_selected_id_after_move(state, 1, true),
+                super::DisplayCommand::Modal(super::ModalCommand::ThemeMove {
+                    amount: 1,
+                    down: true,
+                    visible_rows,
+                }),
+            )
+        }
+        (KeyCode::PageUp, KeyModifiers::NONE) => {
+            let Some(visible_rows) = visible_rows else {
+                return super::InputCommand::None;
+            };
+            preview(
+                theme_selected_id_after_move(state, visible_rows.max(1), false),
+                super::DisplayCommand::Modal(super::ModalCommand::ThemeMove {
+                    amount: visible_rows.max(1),
+                    down: false,
+                    visible_rows,
+                }),
+            )
+        }
+        (KeyCode::PageDown, KeyModifiers::NONE) => {
+            let Some(visible_rows) = visible_rows else {
+                return super::InputCommand::None;
+            };
+            preview(
+                theme_selected_id_after_move(state, visible_rows.max(1), true),
+                super::DisplayCommand::Modal(super::ModalCommand::ThemeMove {
+                    amount: visible_rows.max(1),
+                    down: true,
+                    visible_rows,
+                }),
+            )
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) if viewport.is_some() => {
             super::InputCommand::action(super::InputAction::ConfirmTheme)
         }
         (KeyCode::Esc, KeyModifiers::NONE) => {
             super::InputCommand::action(super::InputAction::CancelTheme)
         }
-        (KeyCode::Backspace, KeyModifiers::NONE) => preview(
+        (KeyCode::Backspace, KeyModifiers::NONE) if query_visible => preview(
             theme_selected_id_after_edit(state, ThemeQueryEdit::Backspace),
             super::DisplayCommand::Modal(super::ModalCommand::ThemeBackspace),
         ),
-        (KeyCode::Delete, KeyModifiers::NONE) => preview(
+        (KeyCode::Delete, KeyModifiers::NONE) if query_visible => preview(
             theme_selected_id_after_edit(state, ThemeQueryEdit::Delete),
             super::DisplayCommand::Modal(super::ModalCommand::ThemeDelete),
         ),
-        (KeyCode::Left, KeyModifiers::NONE) => super::InputCommand::display(
+        (KeyCode::Left, KeyModifiers::NONE) if query_visible => super::InputCommand::display(
             super::DisplayCommand::Modal(super::ModalCommand::ThemeCursorLeft),
         ),
-        (KeyCode::Right, KeyModifiers::NONE) => super::InputCommand::display(
+        (KeyCode::Right, KeyModifiers::NONE) if query_visible => super::InputCommand::display(
             super::DisplayCommand::Modal(super::ModalCommand::ThemeCursorRight),
         ),
-        (KeyCode::Home, KeyModifiers::NONE) => super::InputCommand::display(
+        (KeyCode::Home, KeyModifiers::NONE) if query_visible => super::InputCommand::display(
             super::DisplayCommand::Modal(super::ModalCommand::ThemeCursorHome),
         ),
-        (KeyCode::End, KeyModifiers::NONE) => super::InputCommand::display(
+        (KeyCode::End, KeyModifiers::NONE) if query_visible => super::InputCommand::display(
             super::DisplayCommand::Modal(super::ModalCommand::ThemeCursorEnd),
         ),
         (KeyCode::Char(ch), modifiers)
-            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+            if query_visible && (modifiers.is_empty() || modifiers == KeyModifiers::SHIFT) =>
         {
             preview(
                 theme_selected_id_after_edit(state, ThemeQueryEdit::Insert(ch)),
@@ -338,28 +430,34 @@ fn classify_theme_picker_key(
 fn classify_logout_picker_key(
     key: KeyEvent,
     state: &MissionControlState,
-    viewport: PickerViewport,
+    viewport: Option<PickerViewport>,
 ) -> super::InputCommand {
     let display = |command| super::InputCommand::display(super::DisplayCommand::Modal(command));
     match (key.code, key.modifiers) {
-        (KeyCode::Up, KeyModifiers::NONE) => display(super::ModalCommand::LogoutPickerMove {
-            down: false,
-            visible_rows: viewport.visible_rows as usize,
-        }),
-        (KeyCode::Down, KeyModifiers::NONE) => display(super::ModalCommand::LogoutPickerMove {
-            down: true,
-            visible_rows: viewport.visible_rows as usize,
-        }),
-        (KeyCode::Enter, KeyModifiers::NONE) => {
-            state
-                .selected_logout_provider_id()
-                .map_or(super::InputCommand::None, |provider_id| {
-                    super::InputCommand::action_with_display(
-                        super::InputAction::SelectLogoutProvider(provider_id),
-                        super::DisplayCommand::Modal(super::ModalCommand::CloseLogoutPicker),
-                    )
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            viewport.map_or(super::InputCommand::None, |viewport| {
+                display(super::ModalCommand::LogoutPickerMove {
+                    down: false,
+                    visible_rows: viewport.visible_rows as usize,
                 })
+            })
         }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            viewport.map_or(super::InputCommand::None, |viewport| {
+                display(super::ModalCommand::LogoutPickerMove {
+                    down: true,
+                    visible_rows: viewport.visible_rows as usize,
+                })
+            })
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) if viewport.is_some() => state
+            .selected_logout_provider_id()
+            .map_or(super::InputCommand::None, |provider_id| {
+                super::InputCommand::action_with_display(
+                    super::InputAction::SelectLogoutProvider(provider_id),
+                    super::DisplayCommand::Modal(super::ModalCommand::CloseLogoutPicker),
+                )
+            }),
         (KeyCode::Esc, KeyModifiers::NONE) => display(super::ModalCommand::CloseLogoutPicker),
         _ => super::InputCommand::None,
     }
@@ -460,8 +558,15 @@ fn theme_selected_id_after_edit(
 fn classify_session_picker_key(
     key: KeyEvent,
     state: &MissionControlState,
-    viewport: SessionPickerViewport,
+    viewport: Option<SessionPickerViewport>,
 ) -> super::InputCommand {
+    let display = |command| super::InputCommand::display(super::DisplayCommand::Modal(command));
+    let Some(viewport) = viewport else {
+        return match (key.code, key.modifiers) {
+            (KeyCode::Esc, KeyModifiers::NONE) => display(super::ModalCommand::CloseSessionPicker),
+            _ => super::InputCommand::None,
+        };
+    };
     let focus = state
         .modals
         .session_picker
@@ -473,7 +578,7 @@ fn classify_session_picker_key(
     } else {
         crate::tui::state::SessionPickerFocus::List
     };
-    let display = |command| super::InputCommand::display(super::DisplayCommand::Modal(command));
+
     match (key.code, key.modifiers) {
         (KeyCode::Tab, KeyModifiers::NONE) if viewport.preview_visible => {
             display(super::ModalCommand::SessionPickerFocusNext)
@@ -587,20 +692,34 @@ fn classify_settings_modal_key(
     key: KeyEvent,
     state: &MissionControlState,
     kind: super::SettingsModalKind,
-    viewport: PickerViewport,
+    viewport: Option<PickerViewport>,
+    scope_visible: bool,
 ) -> super::InputCommand {
     let display = |command| super::InputCommand::display(super::DisplayCommand::Modal(command));
     match (key.code, key.modifiers) {
-        (KeyCode::Tab, KeyModifiers::NONE) => super::InputCommand::action(match kind {
-            super::SettingsModalKind::Skills => super::InputAction::ToggleSkillsSettingsScope,
-            super::SettingsModalKind::Mcp => super::InputAction::None,
-            super::SettingsModalKind::Tools => super::InputAction::ToggleToolsSettingsScope,
-            super::SettingsModalKind::Subagents => super::InputAction::ToggleSubagentsSettingsScope,
-            super::SettingsModalKind::Models => super::InputAction::ToggleModelsSettingsScope,
-        }),
-        (KeyCode::Up, KeyModifiers::NONE) => display(settings_move_command(kind, false, viewport)),
-        (KeyCode::Down, KeyModifiers::NONE) => display(settings_move_command(kind, true, viewport)),
+        (KeyCode::Tab, KeyModifiers::NONE) if scope_visible => {
+            super::InputCommand::action(match kind {
+                super::SettingsModalKind::Skills => super::InputAction::ToggleSkillsSettingsScope,
+                super::SettingsModalKind::Mcp => super::InputAction::None,
+                super::SettingsModalKind::Tools => super::InputAction::ToggleToolsSettingsScope,
+                super::SettingsModalKind::Subagents => {
+                    super::InputAction::ToggleSubagentsSettingsScope
+                }
+                super::SettingsModalKind::Models => super::InputAction::ToggleModelsSettingsScope,
+            })
+        }
+        (KeyCode::Up, KeyModifiers::NONE) => viewport
+            .map_or(super::InputCommand::None, |viewport| {
+                display(settings_move_command(kind, false, viewport))
+            }),
+        (KeyCode::Down, KeyModifiers::NONE) => viewport
+            .map_or(super::InputCommand::None, |viewport| {
+                display(settings_move_command(kind, true, viewport))
+            }),
         (KeyCode::Enter, KeyModifiers::NONE) => {
+            if viewport.is_none() {
+                return super::InputCommand::None;
+            }
             let toggle = match kind {
                 super::SettingsModalKind::Skills => state
                     .modals
@@ -783,9 +902,10 @@ fn classify_rewind_modal_key(
 fn classify_logout_confirmation_key(
     key: KeyEvent,
     state: &MissionControlState,
+    action_row: Option<Rect>,
 ) -> super::InputCommand {
     match (key.code, key.modifiers) {
-        (KeyCode::Enter, KeyModifiers::NONE) => state
+        (KeyCode::Enter, KeyModifiers::NONE) if action_row.is_some() => state
             .modals
             .logout_confirmation
             .as_ref()
@@ -807,28 +927,34 @@ fn classify_logout_confirmation_key(
 fn classify_model_picker_key(
     key: KeyEvent,
     state: &MissionControlState,
-    viewport: PickerViewport,
+    viewport: Option<PickerViewport>,
 ) -> super::InputCommand {
     let display = |command| super::InputCommand::display(super::DisplayCommand::Modal(command));
     match (key.code, key.modifiers) {
-        (KeyCode::Up, KeyModifiers::NONE) => display(super::ModalCommand::ModelPickerMove {
-            down: false,
-            visible_rows: viewport.visible_rows as usize,
-        }),
-        (KeyCode::Down, KeyModifiers::NONE) => display(super::ModalCommand::ModelPickerMove {
-            down: true,
-            visible_rows: viewport.visible_rows as usize,
-        }),
-        (KeyCode::Enter, KeyModifiers::NONE) => {
-            state
-                .selected_model_picker_id()
-                .map_or(super::InputCommand::None, |model_id| {
-                    super::InputCommand::action_with_display(
-                        super::InputAction::SelectModel(model_id),
-                        super::DisplayCommand::Modal(super::ModalCommand::CloseModelPicker),
-                    )
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            viewport.map_or(super::InputCommand::None, |viewport| {
+                display(super::ModalCommand::ModelPickerMove {
+                    down: false,
+                    visible_rows: viewport.visible_rows as usize,
                 })
+            })
         }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            viewport.map_or(super::InputCommand::None, |viewport| {
+                display(super::ModalCommand::ModelPickerMove {
+                    down: true,
+                    visible_rows: viewport.visible_rows as usize,
+                })
+            })
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) if viewport.is_some() => state
+            .selected_model_picker_id()
+            .map_or(super::InputCommand::None, |model_id| {
+                super::InputCommand::action_with_display(
+                    super::InputAction::SelectModel(model_id),
+                    super::DisplayCommand::Modal(super::ModalCommand::CloseModelPicker),
+                )
+            }),
         (KeyCode::Esc, KeyModifiers::NONE) => display(super::ModalCommand::CloseModelPicker),
         _ => super::InputCommand::None,
     }

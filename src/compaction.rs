@@ -94,7 +94,8 @@ pub(crate) fn refresh_active_auth_for_compaction_if_inherited(
     if !compaction_inherits_active_provider(settings) {
         return Ok(None);
     }
-    let auth_state = crate::login::refreshed_auth_state(&active_config.paths, current_auth_state)?;
+    let auth_state =
+        crate::config::refreshed_codex_auth_state(&active_config.paths, current_auth_state)?;
     active_config.auth = auth_state.credential().cloned();
     Ok(Some(auth_state))
 }

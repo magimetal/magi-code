@@ -12,11 +12,14 @@ pub(in crate::tui::render) use modals::{
     CONNECT_PROVIDER_MODAL, PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect,
 };
 pub(crate) use modals::{
-    connect_provider_choice_list_area, logout_picker_list_area, mcp_modal_list_area,
-    model_picker_list_area, models_modal_list_area, rewind_modal_text_area, sessions_modal_areas,
-    sessions_modal_list_area, sessions_modal_preview_area, skills_modal_list_area,
+    connect_provider_choice_list_area, connect_provider_custom_field_visible,
+    connect_provider_modal_visible, connect_provider_oauth_controls_visible,
+    connect_provider_oauth_fallback_visible, logout_confirmation_action_row_area,
+    logout_picker_list_area, mcp_modal_list_area, model_picker_list_area, models_modal_list_area,
+    rewind_modal_text_area, sessions_modal_areas, sessions_modal_list_area,
+    sessions_modal_preview_area, settings_scope_visible, skills_modal_list_area,
     subagents_modal_list_area, system_prompt_text_area, theme_picker_list_area,
-    tools_modal_list_area, usage_modal_text_area,
+    theme_picker_query_visible, tools_modal_list_area, usage_modal_text_area,
 };
 use ratatui::{
     Frame,
@@ -169,11 +172,11 @@ fn render_scroll_view_persistent_impl<W: Widget>(
         .vertical_scrollbar_visibility(tui_scrollview::ScrollbarVisibility::Always)
         .horizontal_scrollbar_visibility(tui_scrollview::ScrollbarVisibility::Never);
     view.render_widget(widget, Rect::new(0, 0, size.width, size.height));
-    let mut scroll_state = scroll_state.borrow_mut();
-    if scroll_state.offset() == Position::ORIGIN && offset != 0 {
-        scroll_state.set_offset(Position::new(0, offset));
+    let mut local_scroll_state = *scroll_state.borrow();
+    if local_scroll_state.offset() == Position::ORIGIN && offset != 0 {
+        local_scroll_state.set_offset(Position::new(0, offset));
     }
-    frame.render_stateful_widget(view, area, &mut *scroll_state);
+    frame.render_stateful_widget(view, area, &mut local_scroll_state);
     if content_width < area.width {
         frame.render_widget(
             Block::default().style(Style::new().bg(theme.surface_background())),
@@ -193,7 +196,7 @@ fn render_scroll_view_persistent_impl<W: Widget>(
         } else {
             let overflow = content_height.saturating_sub(area.height);
             ScrollbarState::new(usize::from(overflow.max(1)))
-                .position(usize::from(scroll_state.offset().y.min(overflow)))
+                .position(usize::from(local_scroll_state.offset().y.min(overflow)))
         };
     let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
         .symbols(Set {

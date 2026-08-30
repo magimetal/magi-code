@@ -181,6 +181,12 @@ pub(super) fn update_raw_from_settings(
         &settings.openai_codex,
         KNOWN_OPENAI_CODEX_KEYS,
     )?;
+    let openai_responses = group_value_preserving_unknowns_except(
+        raw,
+        "openai_responses",
+        &settings.openai_responses,
+        KNOWN_OPENAI_RESPONSES_KEYS,
+    )?;
     let selected_model = serde_json::to_value(&settings.selected_model)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
@@ -203,6 +209,8 @@ pub(super) fn update_raw_from_settings(
     let preserve_fast = raw_group_has_unknown_fields(raw, "fast", KNOWN_FAST_KEYS);
     let preserve_openai_codex =
         raw_group_has_unknown_fields(raw, "openai_codex", KNOWN_OPENAI_CODEX_KEYS);
+    let preserve_openai_responses =
+        raw_group_has_unknown_fields(raw, "openai_responses", KNOWN_OPENAI_RESPONSES_KEYS);
     let preserve_tools = raw_group_has_unknown_fields(raw, "tools", KNOWN_TOOL_KEYS);
     let preserve_subagents = raw_group_has_unknown_fields(raw, "subagents", KNOWN_SUBAGENTS_KEYS);
     let preserve_models = raw_group_has_unknown_fields(raw, "models", KNOWN_MODELS_KEYS);
@@ -234,6 +242,11 @@ pub(super) fn update_raw_from_settings(
         object.remove("openai_codex");
     } else {
         object.insert("openai_codex".to_string(), openai_codex);
+    }
+    if settings.openai_responses.is_default() && !preserve_openai_responses {
+        object.remove("openai_responses");
+    } else {
+        object.insert("openai_responses".to_string(), openai_responses);
     }
     if let Some(no_color) = settings.no_color {
         object.insert("no_color".to_string(), serde_json::to_value(no_color)?);
@@ -370,6 +383,7 @@ pub(super) fn preserve_explicit_empty_disabled_list(
 
 pub(super) const KNOWN_FAST_KEYS: &[&str] = &["enabled"];
 pub(super) const KNOWN_OPENAI_CODEX_KEYS: &[&str] = &["text_verbosity", "fast_mode"];
+pub(super) const KNOWN_OPENAI_RESPONSES_KEYS: &[&str] = &["text_verbosity"];
 pub(super) const KNOWN_TOOL_KEYS: &[&str] = &[
     "read",
     "view_image",

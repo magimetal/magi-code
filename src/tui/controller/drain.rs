@@ -248,6 +248,7 @@ fn activity_node_eq(
 ) -> bool {
     left.id == right.id
         && left.parent_id == right.parent_id
+        && left.parent_provenance == right.parent_provenance
         && left.kind == right.kind
         && left.status == right.status
         && left.started_at == right.started_at

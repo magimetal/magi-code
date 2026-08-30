@@ -74,9 +74,63 @@ pub(crate) fn provider_from_selection_with_settings(
 pub(crate) fn provider_from_selection_with_settings_for_workload(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
+    cwd: &Path,
+    settings: &Settings,
+    workload: FastWorkload,
+) -> Result<Arc<dyn Provider>> {
+    provider_from_selection_with_settings_for_workload_with_auth(
+        config,
+        selection,
+        cwd,
+        settings,
+        workload,
+        |config| config.resolve_provider_auth_for_runtime(),
+    )
+}
+
+pub(crate) fn provider_from_selection_with_settings_for_workload_with_resolved_auth(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+    cwd: &Path,
+    settings: &Settings,
+    workload: FastWorkload,
+    auth: ProviderCredential,
+) -> Result<Arc<dyn Provider>> {
+    provider_from_selection_with_settings_for_workload_with_auth(
+        config,
+        selection,
+        cwd,
+        settings,
+        workload,
+        move |_| Ok(auth),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn provider_from_selection_with_settings_with_codex_exchange(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+    cwd: &Path,
+    settings: &Settings,
+    exchange: impl FnOnce(&str) -> anyhow::Result<crate::config::NormalizedToken>,
+) -> Result<Arc<dyn Provider>> {
+    provider_from_selection_with_settings_for_workload_with_auth(
+        config,
+        selection,
+        cwd,
+        settings,
+        FastWorkload::Primary,
+        move |config| config.resolve_provider_auth_for_runtime_with_exchange(exchange),
+    )
+}
+
+fn provider_from_selection_with_settings_for_workload_with_auth(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
     _cwd: &Path,
     settings: &Settings,
     workload: FastWorkload,
+    resolve_auth: impl FnOnce(&EffectiveConfig) -> Result<ProviderCredential>,
 ) -> Result<Arc<dyn Provider>> {
     let selected_custom_provider = supported_custom_provider(config, selection)?;
     let fast = crate::fast::resolve_fast_capability(
@@ -87,7 +141,7 @@ pub(crate) fn provider_from_selection_with_settings_for_workload(
         selected_custom_provider,
         workload,
     );
-    let auth = config.require_auth()?;
+    let auth = resolve_auth(config)?;
     match (selection.provider.as_str(), auth) {
         (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => {
             let paths = config.paths.clone();
@@ -102,7 +156,7 @@ pub(crate) fn provider_from_selection_with_settings_for_workload(
                 .with_auth_refresh(move |cancellation| {
                     cancellation.check()?;
                     let ProviderCredential::OAuth { access, account_id } =
-                        crate::login::force_refresh_codex_credential_from_store(&paths)?
+                        crate::config::force_refresh_codex_credential_from_store(&paths)?
                     else {
                         unreachable!("openai-codex forced refresh returns OAuth credentials")
                     };
@@ -423,18 +477,31 @@ mod tests {
             model: "gpt-5.5".to_string(),
         };
 
+        let auth = config.auth.clone().expect("test config has OAuth auth");
         let mut settings = Settings::default();
         settings.fast.enabled = true;
-        let provider =
-            provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
-                .unwrap();
+        let provider = provider_from_selection_with_settings_for_workload_with_resolved_auth(
+            &config,
+            &selection,
+            temp.path(),
+            &settings,
+            FastWorkload::Primary,
+            auth.clone(),
+        )
+        .unwrap();
         assert_eq!(provider.service_tier_for_test(), Some("priority"));
 
         crate::config::set_fast_mode(&paths, true).unwrap();
         settings.fast.enabled = false;
-        let provider =
-            provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
-                .unwrap();
+        let provider = provider_from_selection_with_settings_for_workload_with_resolved_auth(
+            &config,
+            &selection,
+            temp.path(),
+            &settings,
+            FastWorkload::Primary,
+            auth.clone(),
+        )
+        .unwrap();
         assert_eq!(provider.service_tier_for_test(), None);
 
         let unsupported = ModelCatalogEntry::new_codex("gpt-5.3");
@@ -445,11 +512,13 @@ mod tests {
             model: "gpt-5.3".to_string(),
         };
         settings.fast.enabled = true;
-        let provider = provider_from_selection_with_settings(
+        let provider = provider_from_selection_with_settings_for_workload_with_resolved_auth(
             &config,
             &unsupported_selection,
             temp.path(),
             &settings,
+            FastWorkload::Primary,
+            auth,
         )
         .unwrap();
         assert_eq!(provider.service_tier_for_test(), None);

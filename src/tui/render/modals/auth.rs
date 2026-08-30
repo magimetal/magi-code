@@ -14,6 +14,99 @@ use ratatui::{
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
 use tui_scrollview::{ScrollView, ScrollbarVisibility};
+pub(crate) fn connect_provider_modal_visible(area: Rect) -> bool {
+    modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL).is_some()
+}
+
+pub(crate) fn connect_provider_custom_field_visible(area: Rect) -> bool {
+    connect_provider_custom_field_area(area).is_some()
+}
+
+fn connect_provider_custom_field_area(area: Rect) -> Option<Rect> {
+    let text_area = modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)?;
+    if text_area.width == 0 || text_area.height < 3 {
+        return None;
+    }
+    let bottom = text_area.y.saturating_add(text_area.height);
+    let status_y = bottom.saturating_sub(2);
+    let fields_y = text_area.y.saturating_add(1);
+    let available = status_y.saturating_sub(fields_y);
+    (available > 0).then_some(Rect::new(
+        text_area.x,
+        fields_y,
+        text_area.width,
+        available.min(3),
+    ))
+}
+
+pub(crate) fn connect_provider_oauth_controls_visible(area: Rect) -> bool {
+    modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)
+        .is_some_and(|text_area| text_area.width > 0 && text_area.height >= 2)
+}
+
+pub(crate) fn connect_provider_oauth_fallback_visible(area: Rect) -> bool {
+    modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)
+        .is_some_and(|text_area| text_area.width > 0 && text_area.height >= 6)
+}
+
+const LOGOUT_CONFIRMATION_SPACING_ROWS: u16 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LogoutConfirmationLayout {
+    target_area: Rect,
+    action_row_area: Rect,
+}
+
+/// Returns the drawable row for the logout confirmation action.
+///
+/// The target is wrapped using the same paragraph geometry as the renderer.
+/// Confirmation stays disabled unless the complete target, spacing row, and
+/// action row fit in the modal text area.
+pub(crate) fn logout_confirmation_action_row_area(
+    area: Rect,
+    label: &str,
+    provider_id: &str,
+) -> Option<Rect> {
+    logout_confirmation_layout(area, label, provider_id).map(|layout| layout.action_row_area)
+}
+
+fn logout_confirmation_layout(
+    area: Rect,
+    label: &str,
+    provider_id: &str,
+) -> Option<LogoutConfirmationLayout> {
+    let text_area = modal_text_area(area, "Confirm Logout", CONFIRMATION_MODAL)?;
+    if text_area.width == 0 || text_area.height == 0 {
+        return None;
+    }
+
+    let target = logout_confirmation_target_paragraph(label, provider_id);
+    let target_rows = target.line_count(text_area.width);
+    let required_rows = target_rows
+        .saturating_add(usize::from(LOGOUT_CONFIRMATION_SPACING_ROWS))
+        .saturating_add(1);
+    if required_rows > usize::from(text_area.height) {
+        return None;
+    }
+
+    let target_height = target_rows as u16;
+    let action_y = text_area
+        .y
+        .saturating_add(target_height)
+        .saturating_add(LOGOUT_CONFIRMATION_SPACING_ROWS);
+    Some(LogoutConfirmationLayout {
+        target_area: Rect::new(text_area.x, text_area.y, text_area.width, target_height),
+        action_row_area: Rect::new(text_area.x, action_y, text_area.width, 1),
+    })
+}
+
+fn logout_confirmation_target_paragraph(label: &str, provider_id: &str) -> Paragraph<'static> {
+    Paragraph::new(Line::from(Span::raw(format!(
+        "Remove local auth for {label} ({provider_id})?"
+    ))))
+    .wrap(Wrap { trim: false })
+}
+
 pub(crate) fn connect_provider_choice_list_area(area: Rect) -> Option<Rect> {
     let text_area = modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)?;
     if text_area.height <= 2 {
@@ -175,11 +268,8 @@ fn draw_connect_provider_choice(
         Rect::new(0, 0, content_width, content_height),
         &mut list_state,
     );
-    frame.render_stateful_widget(
-        view,
-        list_area,
-        &mut *state.scroll_views.connect_provider.borrow_mut(),
-    );
+    let mut local_scroll_state = *state.scroll_views.connect_provider.borrow();
+    frame.render_stateful_widget(view, list_area, &mut local_scroll_state);
 }
 
 fn draw_connect_provider_custom(
@@ -592,10 +682,11 @@ pub(in crate::tui::render) fn draw_logout_picker(
         Rect::new(0, 0, content_width, content_height),
         &mut list_state,
     );
+    let mut local_scroll_state = *state.scroll_views.logout_picker.borrow();
     frame.render_stateful_widget(
         view,
         Rect::new(text_area.x, list_y, text_area.width, list_height),
-        &mut *state.scroll_views.logout_picker.borrow_mut(),
+        &mut local_scroll_state,
     );
 }
 
@@ -613,24 +704,24 @@ pub(in crate::tui::render) fn draw_logout_confirmation(
     else {
         return;
     };
-    let lines = vec![
-        Line::from(Span::raw(format!(
-            "Remove local auth for {} ({})?",
-            confirmation.label, confirmation.provider_id
-        ))),
-        Line::from(Span::raw("")),
-        super::super::hotkey_line_with_theme(
-            theme,
-            "[Enter] remove local auth   [Esc] cancel",
-            theme.pane(),
-        ),
-    ];
+    let layout = logout_confirmation_layout(area, &confirmation.label, &confirmation.provider_id);
+    let target_area = layout.map(|layout| layout.target_area).unwrap_or(text_area);
     frame.render_widget(
-        Paragraph::new(lines)
-            .style(theme.pane())
-            .wrap(Wrap { trim: false }),
-        text_area,
+        logout_confirmation_target_paragraph(&confirmation.label, &confirmation.provider_id)
+            .style(theme.pane()),
+        target_area,
     );
+    if let Some(layout) = layout {
+        frame.render_widget(
+            Paragraph::new(super::super::hotkey_line_with_theme(
+                theme,
+                "[Enter] remove local auth   [Esc] cancel",
+                theme.pane(),
+            ))
+            .style(theme.pane()),
+            layout.action_row_area,
+        );
+    }
 }
 
 fn wrapped_prefixed_lines(prefix: &str, text: &str, width: u16) -> Vec<Line<'static>> {

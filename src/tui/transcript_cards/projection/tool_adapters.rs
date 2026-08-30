@@ -2168,82 +2168,46 @@ pub(super) fn project_tool_card(
     link: Option<TranscriptActivityLink>,
     body: &str,
 ) -> TranscriptCard {
-    if link
+    let tool_capability = link
         .as_ref()
-        .is_some_and(|link| link.tool_name == "view_image")
-    {
-        view_image_card(state, id, link, body)
-    } else if link.as_ref().is_some_and(|link| link.tool_name == "write") {
-        write_card(state, id, link, body)
-    } else if link
-        .as_ref()
-        .is_some_and(|link| link.tool_name == "hash_edit")
-    {
-        hash_edit_card(state, id, link, body)
-    } else if link.as_ref().is_some_and(|link| link.tool_name == "read") {
-        read_card(state, id, link, body)
-    } else if link
-        .as_ref()
-        .is_some_and(|link| matches!(link.tool_name.as_str(), "bash" | "shell"))
-        && !is_bash_mode_response_card(state, id.entry_index, link.as_ref())
-    {
-        bash_card(state, id, link, body)
-    } else if link
-        .as_ref()
-        .is_some_and(|link| link.tool_name == crate::tools::contract::tool_name::BROWSER)
-    {
-        browser_card(state, id, link, body)
-    } else if link
-        .as_ref()
-        .is_some_and(|link| link.tool_name == crate::tools::contract::tool_name::AST_GREP)
-    {
-        ast_grep_card(state, id, link, body)
-    } else if link
-        .as_ref()
-        .is_some_and(|link| link.tool_name == crate::tools::contract::tool_name::CODE_SEARCH)
-    {
-        search_card(
+        .and_then(|link| ToolCapability::from_dispatch_name(&link.tool_name));
+    match tool_capability {
+        Some(ToolCapability::ViewImage) => view_image_card(state, id, link, body),
+        Some(ToolCapability::Write) => write_card(state, id, link, body),
+        Some(ToolCapability::HashEdit) => hash_edit_card(state, id, link, body),
+        Some(ToolCapability::Read) => read_card(state, id, link, body),
+        Some(ToolCapability::Bash) => {
+            if is_bash_mode_response_card(state, id.entry_index, tool_capability) {
+                generic_tool_card(state, id, link, body)
+            } else {
+                bash_card(state, id, link, body)
+            }
+        }
+        Some(ToolCapability::Browser) => browser_card(state, id, link, body),
+        Some(ToolCapability::AstGrep) => ast_grep_card(state, id, link, body),
+        Some(ToolCapability::CodeSearch) => search_card(
             state,
             id,
             link,
             body,
             TranscriptCardRole::CodeSearch,
             "Code Search",
-        )
-    } else if link
-        .as_ref()
-        .is_some_and(|link| link.tool_name == crate::tools::contract::tool_name::WEB_SEARCH)
-    {
-        search_card(
+        ),
+        Some(ToolCapability::WebSearch) => search_card(
             state,
             id,
             link,
             body,
             TranscriptCardRole::WebSearch,
             "Web Search",
-        )
-    } else if link
-        .as_ref()
-        .is_some_and(|link| matches!(link.tool_name.as_str(), "grep" | "ffgrep"))
-    {
-        grep_card(state, id, link, body)
-    } else if link
-        .as_ref()
-        .is_some_and(|link| link.tool_name == "list_files")
-    {
-        list_files_card(state, id, link, body)
-    } else if link
-        .as_ref()
-        .is_some_and(|link| link.tool_name == crate::tools::contract::tool_name::REPO_MAP)
-    {
-        repo_map_card(state, id, link, body)
-    } else if link
-        .as_ref()
-        .is_some_and(|link| matches!(link.tool_name.as_str(), "find" | "fffind"))
-    {
-        find_card(state, id, link, body)
-    } else {
-        generic_tool_card(state, id, link, body)
+        ),
+        Some(ToolCapability::Grep) => grep_card(state, id, link, body),
+        Some(ToolCapability::ListFiles) => list_files_card(state, id, link, body),
+        Some(ToolCapability::RepoMap) => repo_map_card(state, id, link, body),
+        Some(ToolCapability::Find) => find_card(state, id, link, body),
+        Some(ToolCapability::Subagents | ToolCapability::WebExtract) | None => {
+            generic_tool_card(state, id, link, body)
+        }
     }
 }
 
@@ -2256,16 +2220,17 @@ fn generic_tool_card(
     let activity = link
         .as_ref()
         .and_then(|link| state.nodes.get(&link.activity_id).map(|node| (link, node)));
-    let role = if link
+    let tool_capability = link
         .as_ref()
-        .is_some_and(|link| link.tool_name == "subagents")
-        || body.contains("subagents")
+        .and_then(|link| ToolCapability::from_dispatch_name(&link.tool_name));
+    let role = if tool_capability == Some(ToolCapability::Subagents)
+        || (link.is_none() && body.contains(ToolCapability::Subagents.canonical_name()))
     {
         TranscriptCardRole::SubagentBatch
     } else {
         TranscriptCardRole::Tool
     };
-    let bash_mode_response = is_bash_mode_response_card(state, id.entry_index, link.as_ref());
+    let bash_mode_response = is_bash_mode_response_card(state, id.entry_index, tool_capability);
     let title = if bash_mode_response {
         BASH_MODE_RESPONSE_TITLE.to_string()
     } else {

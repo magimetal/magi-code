@@ -1,6 +1,6 @@
 use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
-    login::OPENAI_CODEX_RELOGIN_GUIDANCE,
+    config::OPENAI_CODEX_RELOGIN_GUIDANCE,
     model_catalog::types::ModelCatalogEntry,
     providers::{
         CODEX_MODELS_URL, CODEX_RESPONSES_URL, HttpRequest, HttpTransport, ProviderEvent,
