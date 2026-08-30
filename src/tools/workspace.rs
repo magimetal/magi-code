@@ -1,5 +1,5 @@
 use super::p4ignore::{P4Environment, P4Matcher};
-use crate::agent::cancellation::AgentCancellation;
+use crate::cancellation::AgentCancellation;
 use ignore::WalkBuilder;
 use std::{
     collections::HashSet,

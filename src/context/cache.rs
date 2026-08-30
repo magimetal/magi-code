@@ -2,20 +2,21 @@ use super::canonical_json;
 use crate::{
     hex::lower_hex,
     output::redact_sensitive_text,
+    path_utils::lexical_normalize,
     persistence::atomic_write,
     providers::{ChatMessage, ProviderConversationItem},
 };
 use serde::{Deserialize, Serialize, de};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
-};
+#[cfg(test)]
+use std::io::Read;
+#[cfg(test)]
+use std::path::Path;
+use std::{fs, path::PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FileFingerprint {
+pub(crate) struct FileFingerprint {
     pub path: PathBuf,
     pub len: u64,
     pub modified_nanos: u128,
@@ -23,7 +24,8 @@ pub struct FileFingerprint {
 }
 
 impl FileFingerprint {
-    pub fn from_path(path: impl AsRef<Path>) -> anyhow::Result<Self> {
+    #[cfg(test)]
+    pub(crate) fn from_path(path: impl AsRef<Path>) -> anyhow::Result<Self> {
         let path = path.as_ref();
         let metadata = fs::metadata(path)?;
         let modified_nanos = metadata
@@ -51,7 +53,7 @@ impl FileFingerprint {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ContextCacheEntry {
+pub(crate) struct ContextCacheEntry {
     pub key: String,
     pub token_estimate: usize,
     #[serde(default)]
@@ -117,16 +119,17 @@ impl ContextCacheEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContextCache {
+pub(crate) struct ContextCache {
     root: PathBuf,
 }
 
 impl ContextCache {
-    pub fn new(root: PathBuf) -> Self {
+    pub(crate) fn new(root: PathBuf) -> Self {
         Self { root }
     }
 
-    pub fn key(
+    #[cfg(test)]
+    pub(crate) fn key(
         provider: &str,
         model: &str,
         system_prompt: &str,
@@ -141,7 +144,8 @@ impl ContextCache {
         Self::key_for_conversation(provider, model, system_prompt, &items, files)
     }
 
-    pub fn key_for_conversation(
+    #[cfg(test)]
+    pub(crate) fn key_for_conversation(
         provider: &str,
         model: &str,
         system_prompt: &str,
@@ -173,7 +177,8 @@ impl ContextCache {
         digest_material(&data)
     }
 
-    pub fn read(&self, key: &str) -> anyhow::Result<Option<ContextCacheEntry>> {
+    #[cfg(test)]
+    pub(crate) fn read(&self, key: &str) -> anyhow::Result<Option<ContextCacheEntry>> {
         let path = self.path_for_key(key)?;
         if !path.exists() {
             return Ok(None);
@@ -191,7 +196,7 @@ impl ContextCache {
         Ok(true)
     }
 
-    pub fn write(&self, entry: &ContextCacheEntry) -> anyhow::Result<()> {
+    pub(crate) fn write(&self, entry: &ContextCacheEntry) -> anyhow::Result<()> {
         fs::create_dir_all(&self.root)?;
         let path = self.path_for_key(&entry.key)?;
         let sanitized = entry.redacted_for_persistence();
@@ -227,21 +232,7 @@ fn validate_cache_key(key: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
-}
-
-pub fn conversation_cache_material(
+pub(crate) fn conversation_cache_material(
     provider: &str,
     model: &str,
     system_prompt: &str,

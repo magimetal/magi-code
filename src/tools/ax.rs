@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     tools::process::{
         BoundedChildProcessLimits, BoundedChildProcessOutput, run_bounded_child_process,
     },

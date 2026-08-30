@@ -11,7 +11,7 @@ use crate::tools::{
     process::{recv_pipe_reader_with_timeout, spawn_blocking_test_pipe_reader},
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,

@@ -1,6 +1,12 @@
 use crate::tui::prompt_editor::{self, PromptEditResult, PromptEditor};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 const MAX_AUTOCOMPLETE_MATCHES: usize = 50;
+const MAX_ARGUMENT_HINT_DISPLAY_WIDTH: usize = 160;
+// Display width bounds normal text; this byte cap also keeps zero-width grapheme clusters bounded.
+const MAX_ARGUMENT_HINT_BYTES: usize = MAX_ARGUMENT_HINT_DISPLAY_WIDTH * 4;
+const ELLIPSIS: &str = "…";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AutocompleteKind {
@@ -42,6 +48,21 @@ impl AutocompleteCandidate {
         }
     }
 
+    pub(crate) fn skill_tag_with_argument_hint(
+        name: impl Into<String>,
+        argument_hint: Option<&str>,
+    ) -> Self {
+        let name = name.into();
+        let Some(argument_hint) = argument_hint.and_then(sanitize_argument_hint) else {
+            return Self::skill_tag(name);
+        };
+        Self {
+            name,
+            description: argument_hint,
+            kind: AutocompleteKind::SkillTag,
+        }
+    }
+
     pub(crate) fn context_injection(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -66,7 +87,120 @@ impl AutocompleteCandidate {
         self.insertion()
     }
 }
+// Strip formatting-only scalars before redaction so they cannot split a credential key.
+fn is_default_ignorable(character: char) -> bool {
+    matches!(
+        character,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0001}'
+            | '\u{e0020}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}'
+    )
+}
 
+fn sanitize_argument_hint(argument_hint: &str) -> Option<String> {
+    let controls_sanitized = crate::output::sanitize_display_controls(argument_hint);
+    let scalar_normalized: String = controls_sanitized
+        .chars()
+        .filter(|character| !is_default_ignorable(*character))
+        .collect();
+    let visible: String = scalar_normalized
+        .graphemes(true)
+        .filter(|grapheme| {
+            let grapheme = *grapheme;
+            UnicodeWidthStr::width(grapheme) > 0 || grapheme.chars().any(char::is_whitespace)
+        })
+        .collect();
+    let normalized = visible.split_whitespace().collect::<Vec<_>>().join(" ");
+    let redacted = crate::output::redact_sensitive_text(&normalized);
+    let mut helper = String::with_capacity(MAX_ARGUMENT_HINT_BYTES.min(redacted.len()));
+    let mut graphemes = Vec::new();
+    let mut display_width = 0;
+    let mut byte_len = 0;
+    let mut needs_separator = false;
+    let mut truncated = false;
+
+    // `split_whitespace` trims and collapses all whitespace, including newlines, to one space.
+    'words: for word in redacted.split_whitespace() {
+        if needs_separator
+            && !append_argument_hint_grapheme(
+                &mut helper,
+                &mut graphemes,
+                " ",
+                &mut display_width,
+                &mut byte_len,
+            )
+        {
+            truncated = true;
+            break;
+        }
+        for grapheme in word.graphemes(true) {
+            if !append_argument_hint_grapheme(
+                &mut helper,
+                &mut graphemes,
+                grapheme,
+                &mut display_width,
+                &mut byte_len,
+            ) {
+                truncated = true;
+                break 'words;
+            }
+        }
+        needs_separator = true;
+    }
+
+    if helper.is_empty() {
+        return None;
+    }
+    if truncated {
+        while (display_width + UnicodeWidthStr::width(ELLIPSIS) > MAX_ARGUMENT_HINT_DISPLAY_WIDTH
+            || byte_len + ELLIPSIS.len() > MAX_ARGUMENT_HINT_BYTES)
+            && let Some((grapheme, width)) = graphemes.pop()
+        {
+            helper.truncate(helper.len() - grapheme.len());
+            display_width -= width;
+            byte_len -= grapheme.len();
+        }
+        helper.push_str(ELLIPSIS);
+    }
+    Some(helper)
+}
+
+fn append_argument_hint_grapheme<'a>(
+    output: &mut String,
+    graphemes: &mut Vec<(&'a str, usize)>,
+    grapheme: &'a str,
+    display_width: &mut usize,
+    byte_len: &mut usize,
+) -> bool {
+    let width = UnicodeWidthStr::width(grapheme);
+    if display_width.saturating_add(width) > MAX_ARGUMENT_HINT_DISPLAY_WIDTH
+        || byte_len.saturating_add(grapheme.len()) > MAX_ARGUMENT_HINT_BYTES
+    {
+        return false;
+    }
+    output.push_str(grapheme);
+    graphemes.push((grapheme, width));
+    *display_width += width;
+    *byte_len += grapheme.len();
+    true
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AutocompleteState {
     pub(crate) candidates: Vec<AutocompleteCandidate>,
@@ -424,6 +558,100 @@ mod tests {
         assert_eq!(context.display(), "#tree");
         assert_eq!(skill.display(), "$rust-dev");
         assert_eq!(skill.description, "skill");
+    }
+
+    #[test]
+    fn invisible_argument_hint_falls_back_and_formatting_cannot_change_output() {
+        let invisible = AutocompleteCandidate::skill_tag_with_argument_hint(
+            "rust-dev",
+            Some("\u{200b}\u{202e}\u{2066}\u{2069}"),
+        );
+        let formatted = AutocompleteCandidate::skill_tag_with_argument_hint(
+            "rust-dev",
+            Some("path\u{200b}\u{202e} to"),
+        );
+
+        assert_eq!(invisible.description, "skill");
+        assert_eq!(formatted.description, "path to");
+    }
+
+    #[test]
+    fn skill_argument_hint_at_display_limit_is_not_truncated() {
+        let candidate = AutocompleteCandidate::skill_tag_with_argument_hint(
+            "rust-dev",
+            Some(&"界".repeat(MAX_ARGUMENT_HINT_DISPLAY_WIDTH / 2)),
+        );
+
+        assert_eq!(
+            candidate.description,
+            "界".repeat(MAX_ARGUMENT_HINT_DISPLAY_WIDTH / 2)
+        );
+    }
+
+    #[test]
+    fn skill_argument_hint_byte_limit_backtracks_graphemes() {
+        let combining = "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}";
+        let candidate = AutocompleteCandidate::skill_tag_with_argument_hint(
+            "rust-dev",
+            Some(&combining.repeat(MAX_ARGUMENT_HINT_DISPLAY_WIDTH)),
+        );
+        let complete_graphemes = (MAX_ARGUMENT_HINT_BYTES - ELLIPSIS.len()) / combining.len();
+
+        assert_eq!(complete_graphemes, 57);
+        assert_eq!(
+            candidate.description,
+            format!("{}{}", combining.repeat(complete_graphemes), ELLIPSIS)
+        );
+    }
+
+    #[test]
+    fn skill_argument_hint_removes_zwj_before_redaction() {
+        let candidate = AutocompleteCandidate::skill_tag_with_argument_hint(
+            "rust-dev",
+            Some("api_\u{200d}key=secret-value"),
+        );
+
+        assert_eq!(candidate.description, "api_key=<redacted>");
+    }
+    #[test]
+    fn skill_argument_hint_sanitizes_controls_hidden_format_redacts_and_collapses_whitespace() {
+        let candidate = AutocompleteCandidate::skill_tag_with_argument_hint(
+            "rust-dev",
+            Some("  inspect\n\x1b[31mfiles\x1b[0m\tapi_\u{200b}key=secret-value  "),
+        );
+
+        assert_eq!(candidate.description, "inspect files api_key=<redacted>");
+    }
+
+    #[test]
+    fn skill_argument_hint_is_bounded_by_display_width_without_splitting_unicode() {
+        let candidate = AutocompleteCandidate::skill_tag_with_argument_hint(
+            "rust-dev",
+            Some(&"界".repeat(200)),
+        );
+
+        assert!(
+            UnicodeWidthStr::width(candidate.description.as_str())
+                <= MAX_ARGUMENT_HINT_DISPLAY_WIDTH
+        );
+        assert!(candidate.description.ends_with('…'));
+        assert!(candidate.description.len() <= MAX_ARGUMENT_HINT_BYTES);
+        assert!(
+            candidate
+                .description
+                .chars()
+                .all(|character| character == '界' || character == '…')
+        );
+    }
+
+    #[test]
+    fn blank_argument_hint_uses_skill_helper_and_does_not_change_insertion() {
+        let blank = AutocompleteCandidate::skill_tag_with_argument_hint("rust-dev", Some(" \n\t "));
+        let hinted =
+            AutocompleteCandidate::skill_tag_with_argument_hint("rust-dev", Some("path to review"));
+
+        assert_eq!(blank.description, "skill");
+        assert_eq!(hinted.insertion(), "$rust-dev");
     }
 
     #[test]

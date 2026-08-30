@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text},
     model_catalog::types::{ModelCatalogEntry, ModelCatalogServiceTier},
     providers::{

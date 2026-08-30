@@ -10,7 +10,7 @@ use super::headers::{
     codex_model_catalog_headers, codex_sse_headers, model_catalog_headers, sse_json_headers,
 };
 use super::*;
-use crate::agent::cancellation::{AgentCancellationHandle, is_run_canceled};
+use crate::cancellation::{AgentCancellationHandle, is_run_canceled};
 use crate::config::TextVerbosity;
 use crate::providers::openai_stream::{
     PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, sleep_cancellable, stream_with_transport,

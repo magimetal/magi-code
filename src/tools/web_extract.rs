@@ -14,7 +14,7 @@ use super::{
     url_fetch::{StaticHtmlFetchOutput, fetch_static_html},
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     output::{is_credential_like_key, sanitize_display_text},
 };
 use serde_json::{Value, json};

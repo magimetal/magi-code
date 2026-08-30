@@ -3,7 +3,7 @@ mod stream;
 use self::stream::AnthropicStreamParser;
 use crate::tools::mvp_tool_definitions_json_with_subagents;
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::AnthropicCacheTtl,
     model_catalog::types::ModelCatalogEntry,
     providers::{

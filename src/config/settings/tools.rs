@@ -13,7 +13,7 @@ pub struct ToolOutputCompressionSettings {
 }
 
 impl ToolOutputCompressionSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -36,31 +36,10 @@ pub struct ToolSettings {
     pub disabled: Vec<String>,
 }
 
-#[allow(deprecated)]
 impl ToolSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
-    #[deprecated(
-        note = "provider diagnostics tools were removed; retained only for source compatibility"
-    )]
-    pub fn diagnostics(&self) -> DiagnosticsToolSettings {
-        DiagnosticsToolSettings::default()
-    }
-    #[deprecated(
-        note = "provider references tools were removed; retained only for source compatibility"
-    )]
-    pub fn references(&self) -> ReferencesToolSettings {
-        ReferencesToolSettings::default()
-    }
-    #[deprecated(
-        note = "provider diagnostics tools were removed; retained only for source compatibility"
-    )]
-    pub fn set_diagnostics(&mut self, _settings: DiagnosticsToolSettings) {}
-    #[deprecated(
-        note = "provider references tools were removed; retained only for source compatibility"
-    )]
-    pub fn set_references(&mut self, _settings: ReferencesToolSettings) {}
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -71,60 +50,8 @@ pub struct WebExtractToolSettings {
 }
 
 impl WebExtractToolSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
-    }
-}
-
-#[allow(deprecated)]
-#[deprecated(
-    note = "provider diagnostics tools were removed; retained only for source compatibility"
-)]
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct DiagnosticsToolSettings {
-    #[serde(default = "default_true")]
-    pub absolute_paths: bool,
-}
-
-#[allow(deprecated)]
-impl Default for DiagnosticsToolSettings {
-    fn default() -> Self {
-        Self {
-            absolute_paths: true,
-        }
-    }
-}
-
-#[allow(deprecated)]
-impl DiagnosticsToolSettings {
-    pub fn is_default(&self) -> bool {
-        self.absolute_paths
-    }
-}
-
-#[allow(deprecated)]
-#[deprecated(
-    note = "provider references tools were removed; retained only for source compatibility"
-)]
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct ReferencesToolSettings {
-    #[serde(default = "default_true")]
-    pub absolute_paths: bool,
-}
-
-#[allow(deprecated)]
-impl Default for ReferencesToolSettings {
-    fn default() -> Self {
-        Self {
-            absolute_paths: true,
-        }
-    }
-}
-
-#[allow(deprecated)]
-impl ReferencesToolSettings {
-    pub fn is_default(&self) -> bool {
-        self.absolute_paths
     }
 }
 
@@ -262,7 +189,7 @@ macro_rules! absolute_path_tool_settings {
                 }
             }
             impl $name {
-                pub fn is_default(&self) -> bool {
+                pub(crate) fn is_default(&self) -> bool {
                     self == &Self::default()
                 }
             }
@@ -299,7 +226,7 @@ impl Default for SubagentsToolSettings {
 }
 
 impl SubagentsToolSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -326,7 +253,7 @@ impl Default for BashToolSettings {
 }
 
 impl BashToolSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -351,7 +278,7 @@ pub struct ViewImageVisionModelSettings {
 }
 
 impl ViewImageToolSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -366,11 +293,11 @@ impl Default for ViewImageToolSettings {
     }
 }
 
-pub fn default_view_image_max_image_bytes() -> u64 {
+pub(crate) fn default_view_image_max_image_bytes() -> u64 {
     DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES
 }
 
-pub fn validate_view_image_identifier(field: &str, value: &str) -> anyhow::Result<String> {
+pub(crate) fn validate_view_image_identifier(field: &str, value: &str) -> anyhow::Result<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         anyhow::bail!("tools.view_image.vision_model.{field} must not be empty");
@@ -389,7 +316,7 @@ pub fn validate_view_image_identifier(field: &str, value: &str) -> anyhow::Resul
     Ok(trimmed.to_string())
 }
 
-pub fn validate_view_image_max_image_bytes(value: u64) -> anyhow::Result<u64> {
+pub(crate) fn validate_view_image_max_image_bytes(value: u64) -> anyhow::Result<u64> {
     if !(1..=MAX_VIEW_IMAGE_MAX_IMAGE_BYTES).contains(&value) {
         anyhow::bail!(
             "tools.view_image.max_image_bytes must be between 1 and {MAX_VIEW_IMAGE_MAX_IMAGE_BYTES}"

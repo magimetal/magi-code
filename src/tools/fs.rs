@@ -14,10 +14,11 @@ use super::{
     url_fetch::{UrlFetchInput, fetch_url},
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     checkpoints::{
         SnapshotEligibility, SnapshotTool, capture_file_snapshot, classify_snapshot_eligibility,
     },
+    path_utils::lexical_normalize,
     persistence::{CrossProcessFileLock, atomic_write},
 };
 use serde_json::{Map, Value, json};
@@ -959,20 +960,6 @@ fn nearest_existing_ancestor(path: &Path) -> anyhow::Result<PathBuf> {
             .parent()
             .ok_or_else(|| anyhow::anyhow!("no existing ancestor for '{}'", path.display()))?;
     }
-}
-
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
 }
 
 #[cfg(test)]

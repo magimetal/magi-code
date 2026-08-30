@@ -1,6 +1,6 @@
 use super::{matcher::build_matchers, reader};
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     tools::workspace::{WorkspaceWalkOptions, WorkspaceWalker},
 };
 use grep_matcher::Matcher;

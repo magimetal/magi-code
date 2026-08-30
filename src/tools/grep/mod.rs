@@ -6,7 +6,7 @@ use super::{
     args::{GrepArgs, GrepMode},
     contract::tool_name,
 };
-use crate::agent::cancellation::AgentCancellation;
+use crate::cancellation::AgentCancellation;
 use serde_json::json;
 impl ToolRuntime {
     pub(super) fn grep(

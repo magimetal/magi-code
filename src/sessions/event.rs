@@ -113,18 +113,18 @@ impl AsRef<str> for SessionEventKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct SessionEvent {
-    pub event_type: String,
-    pub timestamp: DateTime<Utc>,
-    pub session_id: String,
-    pub cwd: PathBuf,
+pub(crate) struct SessionEvent {
+    pub(crate) event_type: String,
+    pub(crate) timestamp: DateTime<Utc>,
+    pub(crate) session_id: String,
+    pub(crate) cwd: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_path: Option<PathBuf>,
-    pub payload: Value,
+    pub(crate) session_path: Option<PathBuf>,
+    pub(crate) payload: Value,
 }
 
 impl SessionEvent {
-    pub fn new(
+    pub(crate) fn new(
         event_type: impl Into<String>,
         session_id: String,
         cwd: PathBuf,

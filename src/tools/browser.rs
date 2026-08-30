@@ -7,7 +7,7 @@ use super::{
     contract::{metadata_key as meta, tool_name},
     process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
-use crate::agent::cancellation::AgentCancellation;
+use crate::cancellation::AgentCancellation;
 use regex::Regex;
 use serde_json::json;
 use std::{

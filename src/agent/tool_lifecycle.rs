@@ -6,7 +6,7 @@ use super::{
     turn_state::AgentTurnState,
 };
 use crate::{
-    agent::cancellation::{AgentCancellation, AgentRunCanceled},
+    cancellation::{AgentCancellation, AgentRunCanceled},
     config::{InjectedContentSettings, InjectedContentStyle},
     herdr::HerdrReporter,
     hooks::{

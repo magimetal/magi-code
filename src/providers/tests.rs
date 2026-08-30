@@ -3,7 +3,7 @@ use super::openai::{
     parse_codex_model_catalog_response,
 };
 use super::*;
-use crate::agent::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
+use crate::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
 use base64::Engine;
 use serde_json::{Value, json};
 use std::{

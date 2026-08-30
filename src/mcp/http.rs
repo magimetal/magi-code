@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::{DEFAULT_MCP_TIMEOUT_SECONDS, McpHttpServerConfig},
     mcp::{
         McpError, McpResult,
@@ -919,7 +919,7 @@ fn bound_text(text: &str, max: usize) -> String {
 mod tests {
     use super::*;
     use crate::{
-        agent::cancellation::AgentCancellation,
+        cancellation::AgentCancellation,
         config::McpServerConfig,
         mcp::{ContentBlock, McpClient},
     };

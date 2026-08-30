@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::{AgentCancellation, is_run_canceled},
+    cancellation::{AgentCancellation, is_run_canceled},
     login::OPENAI_CODEX_RELOGIN_GUIDANCE,
     model_catalog::types::ModelCatalogEntry,
     providers::{
