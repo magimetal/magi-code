@@ -1,11 +1,19 @@
-use super::state::{MissionControlState, TuiLayoutMode};
+use super::state::{MissionControlState, RightColumnTab, TuiLayoutMode};
 use ratatui::layout::{Constraint, Direction, Flex, Layout, Rect};
+
+pub(crate) const RIGHT_COLUMN_RAIL_WIDTH: u16 = 3;
+pub(crate) const MIN_RIGHT_COLUMN_CONTENT_WIDTH: u16 = 20;
+const ACTIVITY_RAIL_LABEL: &str = "Activity";
+const SUMMARY_RAIL_LABEL: &str = "Summary";
+const RIGHT_COLUMN_RAIL_SEPARATOR_ROWS: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TuiPane {
     Transcript,
     ActivityTree,
     Detail,
+    Summary,
+    RightColumnRail,
     Prompt,
     Status,
     Help,
@@ -16,6 +24,8 @@ pub(crate) struct TuiLayout {
     pub(super) transcript: Rect,
     pub(super) activity_tree: Option<Rect>,
     pub(super) detail: Option<Rect>,
+    pub(super) summary: Option<Rect>,
+    pub(super) right_column_rail: Option<Rect>,
     pub(super) prompt: Rect,
     pub(super) status: Rect,
     pub(super) help: Option<Rect>,
@@ -30,6 +40,8 @@ impl TuiLayout {
             (TuiPane::Transcript, Some(self.transcript)),
             (TuiPane::ActivityTree, self.activity_tree),
             (TuiPane::Detail, self.detail),
+            (TuiPane::Summary, self.summary),
+            (TuiPane::RightColumnRail, self.right_column_rail),
             (TuiPane::Prompt, Some(self.prompt)),
             (TuiPane::Status, Some(self.status)),
         ]
@@ -45,11 +57,85 @@ impl TuiLayout {
             TuiPane::Transcript => Some(self.transcript),
             TuiPane::ActivityTree => self.activity_tree,
             TuiPane::Detail => self.detail,
+            TuiPane::Summary => self.summary,
+            TuiPane::RightColumnRail => self.right_column_rail,
             TuiPane::Prompt => Some(self.prompt),
             TuiPane::Status => Some(self.status),
             TuiPane::Help => self.help,
         }
     }
+
+    pub(crate) fn right_column_tab_at(&self, column: u16, row: u16) -> Option<RightColumnTab> {
+        [RightColumnTab::Activity, RightColumnTab::Summary]
+            .into_iter()
+            .find(|&tab| {
+                self.right_column_tab_area(tab)
+                    .is_some_and(|area| contains(area, column, row))
+            })
+    }
+
+    pub(crate) fn right_column_tab_area(&self, tab: RightColumnTab) -> Option<Rect> {
+        let rail = self.right_column_rail?;
+        let y = match tab {
+            RightColumnTab::Activity => rail.y,
+            RightColumnTab::Summary => rail
+                .y
+                .saturating_add(ACTIVITY_RAIL_LABEL.chars().count() as u16)
+                .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS),
+        };
+        let height = right_column_tab_label(tab).chars().count() as u16;
+        Some(Rect::new(rail.x, y, rail.width, height))
+    }
+}
+
+pub(crate) fn right_column_tab_label(tab: RightColumnTab) -> &'static str {
+    match tab {
+        RightColumnTab::Activity => ACTIVITY_RAIL_LABEL,
+        RightColumnTab::Summary => SUMMARY_RAIL_LABEL,
+    }
+}
+
+fn right_column_rail_height() -> u16 {
+    (ACTIVITY_RAIL_LABEL.chars().count() + SUMMARY_RAIL_LABEL.chars().count()) as u16
+        + RIGHT_COLUMN_RAIL_SEPARATOR_ROWS
+}
+
+fn right_column_rail_usable(area: Rect) -> bool {
+    area.width >= RIGHT_COLUMN_RAIL_WIDTH.saturating_add(MIN_RIGHT_COLUMN_CONTENT_WIDTH)
+        && area.height >= right_column_rail_height()
+}
+
+fn split_body(area: Rect, constraints: [Constraint; 2]) -> [Rect; 2] {
+    Layout::horizontal(constraints).areas(area)
+}
+
+fn split_body_with_optional_rail(
+    area: Rect,
+    constraints: [Constraint; 2],
+) -> ([Rect; 2], Option<Rect>) {
+    let body = split_body(area, constraints);
+    if !right_column_rail_usable(body[1]) {
+        return (body, None);
+    }
+
+    let content_area = Rect::new(
+        area.x,
+        area.y,
+        area.width.saturating_sub(RIGHT_COLUMN_RAIL_WIDTH),
+        area.height,
+    );
+    let body = split_body(content_area, constraints);
+    if body[1].width < MIN_RIGHT_COLUMN_CONTENT_WIDTH {
+        return (split_body(area, constraints), None);
+    }
+
+    let rail = Rect::new(
+        body[1].x.saturating_add(body[1].width),
+        area.y,
+        RIGHT_COLUMN_RAIL_WIDTH,
+        area.height,
+    );
+    (body, Some(rail))
 }
 
 pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
@@ -64,35 +150,51 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
             Constraint::Length(1),
         ])
         .split(area);
-    let (transcript, activity_tree, detail) = if state.activity_column_visible() {
-        let body_constraints = match state.layout_mode {
-            TuiLayoutMode::TranscriptFocused => {
-                [Constraint::Percentage(60), Constraint::Percentage(40)]
+    let (transcript, activity_tree, detail, summary, right_column_rail) =
+        if state.activity_column_visible() {
+            let body_constraints = match state.layout_mode {
+                TuiLayoutMode::TranscriptFocused => {
+                    [Constraint::Percentage(60), Constraint::Percentage(40)]
+                }
+                TuiLayoutMode::ActivityFocused => {
+                    [Constraint::Percentage(40), Constraint::Percentage(60)]
+                }
+            };
+            let (body, rail) = split_body_with_optional_rail(root[0], body_constraints);
+            let right_content = body[1];
+            match state.right_column_tab {
+                RightColumnTab::Activity => {
+                    let activity = Layout::default()
+                        .direction(Direction::Vertical)
+                        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
+                        .split(right_content);
+                    (
+                        body[0],
+                        non_empty(activity[0]),
+                        non_empty(activity[1]),
+                        None,
+                        rail,
+                    )
+                }
+                RightColumnTab::Summary => (body[0], None, None, non_empty(right_content), rail),
             }
-            TuiLayoutMode::ActivityFocused => {
-                [Constraint::Percentage(40), Constraint::Percentage(60)]
-            }
+        } else {
+            (root[0], None, None, None, None)
         };
-        let body = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints(body_constraints)
-            .split(root[0]);
-        let activity = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
-            .split(body[1]);
-        (body[0], Some(activity[0]), Some(activity[1]))
-    } else {
-        (root[0], None, None)
-    };
     TuiLayout {
         transcript,
         activity_tree,
         detail,
+        summary,
+        right_column_rail,
         prompt: root[1],
         status: root[2],
         help: state.show_help.then_some(centered_rect(70, 60, area)),
     }
+}
+
+fn non_empty(area: Rect) -> Option<Rect> {
+    (area.width > 0 && area.height > 0).then_some(area)
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
@@ -154,6 +256,49 @@ mod tests {
         assert_eq!(
             activity_tree.y.saturating_add(activity_tree.height),
             detail.y
+        );
+    }
+
+    #[test]
+    fn right_column_rail_requires_minimum_content_and_label_height() {
+        let width = RIGHT_COLUMN_RAIL_WIDTH + MIN_RIGHT_COLUMN_CONTENT_WIDTH;
+        let height = right_column_rail_height();
+
+        assert!(!right_column_rail_usable(Rect::new(
+            0,
+            0,
+            width - 1,
+            height
+        )));
+        assert!(right_column_rail_usable(Rect::new(0, 0, width, height)));
+        assert!(!right_column_rail_usable(Rect::new(
+            0,
+            0,
+            width,
+            height - 1
+        )));
+    }
+
+    #[test]
+    fn right_column_rail_falls_back_for_short_zero_and_tiny_layouts() {
+        let state = MissionControlState::default();
+        for area in [
+            Rect::new(0, 0, 0, 0),
+            Rect::new(0, 0, 3, 30),
+            Rect::new(0, 0, 40, 30),
+            Rect::new(0, 0, 100, 14),
+        ] {
+            assert_eq!(
+                layout_for(area, &state).right_column_rail,
+                None,
+                "rail should be omitted for {area:?}"
+            );
+        }
+
+        assert!(
+            layout_for(Rect::new(0, 0, 100, 30), &state)
+                .right_column_rail
+                .is_some()
         );
     }
 

@@ -1,5 +1,6 @@
 use super::*;
 
+use ratatui::Terminal;
 #[test]
 fn modal_helpers_preserve_existing_centered_geometry() {
     let area = Rect::new(0, 0, 100, 30);
@@ -85,7 +86,7 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(!rendered.contains("Header"));
     assert!(!rendered.contains("Mission Control"));
     assert!(rendered.contains("Session:"));
-    assert!(rendered.contains("Activity Tree [Alt-A] hide"));
+    assert!(rendered.contains("Activity Tree [Alt-A] hide right"));
     assert!(rendered.contains("Selected Activity Detail"));
     assert!(rendered.contains("Prompt"));
 
@@ -123,10 +124,299 @@ fn hidden_activity_column_renders_only_full_width_transcript() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
-    assert!(rendered.contains("[Alt-A] show Activity"), "{rendered}");
+    assert!(rendered.contains("[Alt-A] show right column"), "{rendered}");
     assert!(!rendered.contains("Activity Tree"), "{rendered}");
     assert!(!rendered.contains("Selected Activity Detail"), "{rendered}");
     assert!(!rendered.contains("hidden activity label"), "{rendered}");
+}
+
+#[test]
+fn default_right_column_starts_on_activity_with_tree_and_detail() {
+    let state = MissionControlState::default();
+    let area = Rect::new(0, 0, 100, 30);
+    let layout = layout_for(area, &state);
+
+    assert_eq!(state.right_column_tab, RightColumnTab::Activity);
+    assert!(layout.activity_tree.is_some());
+    assert!(layout.detail.is_some());
+    assert_eq!(layout.summary, None);
+
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(rendered.contains("Activity Tree"), "{rendered}");
+    assert!(rendered.contains("Selected Activity Detail"), "{rendered}");
+    assert!(
+        !rendered.contains("Summary functionality coming soon"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn summary_renders_exact_placeholder_without_activity_panes() {
+    let mut state = MissionControlState::default();
+    state.focus_summary();
+    let area = Rect::new(0, 0, 100, 30);
+    let layout = layout_for(area, &state);
+
+    assert_eq!(layout.activity_tree, None);
+    assert_eq!(layout.detail, None);
+    let summary = layout.summary.expect("summary pane");
+
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), summary);
+    assert_eq!(
+        rendered
+            .matches("Summary functionality coming soon")
+            .count(),
+        1,
+        "{rendered}"
+    );
+    assert!(rendered.contains("[Alt-A] hide right"), "{rendered}");
+
+    let whole_screen = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(!whole_screen.contains("Activity Tree"), "{whole_screen}");
+    assert!(
+        !whole_screen.contains("Selected Activity Detail"),
+        "{whole_screen}"
+    );
+}
+
+#[test]
+fn right_column_rail_is_far_right_and_does_not_overlap_content() {
+    let area = Rect::new(7, 4, 100, 30);
+    let state = MissionControlState::default();
+    let layout = layout_for(area, &state);
+    let rail = layout.right_column_rail.expect("right-column rail");
+    let tree = layout.activity_tree.expect("activity tree");
+    let detail = layout.detail.expect("activity detail");
+
+    let right = |rect: Rect| rect.x.saturating_add(rect.width);
+    assert_eq!(right(rail), right(area));
+    assert_eq!(right(tree), rail.x);
+    assert_eq!(right(detail), rail.x);
+    assert_eq!(tree.x, detail.x);
+    assert_eq!(
+        tree.x,
+        layout.transcript.x.saturating_add(layout.transcript.width)
+    );
+}
+
+#[test]
+fn right_column_rail_marker_tracks_selected_tab_and_preserves_vertical_labels() {
+    let area = Rect::new(0, 0, 100, 30);
+    let mut state = MissionControlState::default();
+    let mut tab_areas = None;
+
+    for selected in [RightColumnTab::Activity, RightColumnTab::Summary] {
+        state.right_column_tab = selected;
+        let layout = layout_for(area, &state);
+        let rail = layout.right_column_rail.expect("right-column rail");
+        let current_areas = (
+            layout.right_column_tab_area(RightColumnTab::Activity),
+            layout.right_column_tab_area(RightColumnTab::Summary),
+        );
+        if let Some(previous) = tab_areas {
+            assert_eq!(current_areas, previous);
+        } else {
+            tab_areas = Some(current_areas);
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+
+        for (tab, label) in [
+            (RightColumnTab::Activity, "Activity"),
+            (RightColumnTab::Summary, "Summary"),
+        ] {
+            let tab_area = layout.right_column_tab_area(tab).expect("tab area");
+            for (row, character) in label.chars().enumerate() {
+                let character = character.to_string();
+                let position = find_text_in_area(
+                    buffer,
+                    Rect::new(tab_area.x, tab_area.y + row as u16, tab_area.width, 1),
+                    &character,
+                )
+                .unwrap_or_else(|| panic!("missing {character:?} in {tab:?}"));
+                assert_eq!(position.1, tab_area.y + row as u16);
+                assert!(position.0 > rail.x);
+                assert_eq!(
+                    buffer[(position.0 - 1, position.1)].symbol(),
+                    if tab == selected { "▌" } else { " " }
+                );
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RenderedRailStyles {
+    selected_tab: ratatui::style::Style,
+    unselected_tab: ratatui::style::Style,
+    separator: ratatui::style::Style,
+    background: ratatui::style::Style,
+}
+
+fn custom_right_column_theme(seed: u8) -> MissionControlTheme {
+    let appearance = crate::appearance::RuntimeAppearance::default();
+    let mut resolved = (*appearance.theme).clone();
+    let color = |red: u8, green: u8, blue: u8| {
+        opaline::OpalineColor::new(
+            seed.saturating_add(red),
+            seed.saturating_add(green),
+            seed.saturating_add(blue),
+        )
+    };
+    let roles = &mut resolved.roles;
+    roles.surface_background = color(1, 2, 3);
+    roles.text_primary = color(4, 5, 6);
+    roles.surface_selection = color(7, 8, 9);
+
+    let mut selected = opaline::OpalineStyle::new()
+        .with_fg(color(10, 11, 12))
+        .with_bg(color(13, 14, 15));
+    selected.underline = true;
+    roles.standard_styles.selected = selected;
+
+    let mut dimmed = opaline::OpalineStyle::new()
+        .with_fg(color(16, 17, 18))
+        .with_bg(color(19, 20, 21));
+    dimmed.italic = true;
+    dimmed.reversed = true;
+    roles.standard_styles.dimmed = dimmed;
+
+    let appearance = appearance.with_resolved_theme(resolved);
+    MissionControlTheme::from_runtime_appearance(&appearance, u64::from(seed))
+}
+
+fn rendered_right_column_rail_styles(
+    theme: MissionControlTheme,
+    selected: RightColumnTab,
+) -> RenderedRailStyles {
+    let area = Rect::new(0, 0, 100, 30);
+    let state = MissionControlState {
+        right_column_tab: selected,
+        theme,
+        ..Default::default()
+    };
+    let layout = layout_for(area, &state);
+    let rail = layout.right_column_rail.expect("right-column rail");
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+
+    let tab_position = |tab: RightColumnTab| {
+        let tab_area = layout.right_column_tab_area(tab).expect("right-column tab");
+        let label = match tab {
+            RightColumnTab::Activity => "A",
+            RightColumnTab::Summary => "S",
+        };
+        find_text_in_area(
+            buffer,
+            Rect::new(tab_area.x, tab_area.y, tab_area.width, 1),
+            label,
+        )
+        .expect("right-column tab label")
+    };
+    let selected_position = tab_position(selected);
+    let unselected_position = tab_position(match selected {
+        RightColumnTab::Activity => RightColumnTab::Summary,
+        RightColumnTab::Summary => RightColumnTab::Activity,
+    });
+    let activity_area = layout
+        .right_column_tab_area(RightColumnTab::Activity)
+        .expect("activity tab");
+
+    RenderedRailStyles {
+        selected_tab: buffer[selected_position].style(),
+        unselected_tab: buffer[unselected_position].style(),
+        separator: buffer[(rail.x, activity_area.y + activity_area.height)].style(),
+        background: buffer[(rail.x + rail.width - 1, rail.y + rail.height - 1)].style(),
+    }
+}
+
+fn assert_rendered_style(
+    actual: ratatui::style::Style,
+    expected: ratatui::style::Style,
+    label: &str,
+) {
+    assert_eq!(actual.fg, expected.fg, "{label} foreground");
+    assert_eq!(actual.bg, expected.bg, "{label} background");
+    assert_eq!(
+        actual.add_modifier, expected.add_modifier,
+        "{label} modifiers"
+    );
+    assert_eq!(
+        actual.sub_modifier, expected.sub_modifier,
+        "{label} removed modifiers"
+    );
+}
+
+fn assert_right_column_rail_styles(
+    theme: MissionControlTheme,
+    selected: RightColumnTab,
+    rendered: RenderedRailStyles,
+) {
+    assert_rendered_style(
+        rendered.selected_tab,
+        theme.right_column_rail_active_tab(),
+        &format!("selected {selected:?} tab style"),
+    );
+    assert_rendered_style(
+        rendered.unselected_tab,
+        theme.right_column_rail_inactive_tab(),
+        &format!("unselected {selected:?} tab style"),
+    );
+    assert_rendered_style(
+        rendered.separator,
+        theme.right_column_rail_separator(),
+        "separator style",
+    );
+    assert_rendered_style(
+        rendered.background,
+        theme.right_column_rail_background(),
+        "rail background style",
+    );
+}
+
+#[test]
+fn right_column_rail_uses_theme_styles_for_each_runtime_theme_and_selection() {
+    let first_theme = custom_right_column_theme(10);
+    let second_theme = custom_right_column_theme(100);
+
+    let first_activity = rendered_right_column_rail_styles(first_theme, RightColumnTab::Activity);
+    assert_right_column_rail_styles(first_theme, RightColumnTab::Activity, first_activity);
+    let first_summary = rendered_right_column_rail_styles(first_theme, RightColumnTab::Summary);
+    assert_right_column_rail_styles(first_theme, RightColumnTab::Summary, first_summary);
+    let second_activity = rendered_right_column_rail_styles(second_theme, RightColumnTab::Activity);
+    assert_right_column_rail_styles(second_theme, RightColumnTab::Activity, second_activity);
+
+    assert_ne!(
+        first_activity.selected_tab, first_activity.unselected_tab,
+        "active and inactive tabs should render differently"
+    );
+    assert_ne!(
+        first_activity.selected_tab, first_summary.unselected_tab,
+        "changing the selected tab should change the style at the selected label"
+    );
+    assert_ne!(
+        first_activity.selected_tab, second_activity.selected_tab,
+        "runtime theme should change the active tab style"
+    );
+    assert_ne!(
+        first_activity.unselected_tab, second_activity.unselected_tab,
+        "runtime theme should change the inactive tab style"
+    );
+    assert_ne!(
+        first_activity.separator, second_activity.separator,
+        "runtime theme should change the separator style"
+    );
+    assert_ne!(
+        first_activity.background, second_activity.background,
+        "runtime theme should change the rail background style"
+    );
 }
 
 #[test]
@@ -172,7 +462,7 @@ fn narrow_titles_keep_activity_toggle_affordance_visible() {
             let buffer = terminal.backend().buffer();
             let layout = layout_for(area, &state);
             let title_area = transcript_title_area_for_pane(layout.transcript);
-            let hotkey = find_text_in_area(buffer, title_area, "[Alt-A] show Activity")
+            let hotkey = find_text_in_area(buffer, title_area, "[Alt-A] show right column")
                 .unwrap_or_else(|| panic!("missing Transcript toggle at width {width}"));
             assert_eq!(
                 layout.pane_at(hotkey.0, hotkey.1),
@@ -180,7 +470,7 @@ fn narrow_titles_keep_activity_toggle_affordance_visible() {
             );
             assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
             assert!(
-                find_text_in_area(buffer, title_area, "Activity • Session:").is_some(),
+                find_text_in_area(buffer, title_area, "Session:").is_some(),
                 "hidden title lost separator/session label at width {width}"
             );
         }
@@ -241,7 +531,7 @@ fn render_body_starts_with_transcript_title_strip() {
         " ".repeat(layout.transcript.width as usize),
         "row below the session title is not blank"
     );
-    assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
+    assert!(find_text(buffer, "Transcript ").is_none());
     assert!(find_text(buffer, "MAGI-CODE").is_some());
     assert_ne!(
         buffer[(layout.transcript.x, layout.transcript.y)].symbol(),

@@ -82,11 +82,37 @@ pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 #[cfg(test)]
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 1;
 
+pub(crate) const SUMMARY_TEXT: &str = "Summary functionality coming soon";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RightColumnTab {
+    #[default]
+    Activity,
+    Summary,
+}
+
+impl RightColumnTab {
+    pub(crate) fn toggled(self) -> Self {
+        match self {
+            Self::Activity => Self::Summary,
+            Self::Summary => Self::Activity,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ActivityFocusPane {
+    #[default]
+    Tree,
+    Detail,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum TuiFocusPane {
     Transcript,
     ActivityTree,
     ActivityDetail,
+    Summary,
     #[default]
     Prompt,
 }
@@ -254,6 +280,7 @@ pub(crate) struct MissionControlState {
     // layout/activity tree
     pub(crate) layout_mode: TuiLayoutMode,
     pub(crate) activity_column_hidden: bool,
+    pub(crate) right_column_tab: RightColumnTab,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
@@ -300,9 +327,9 @@ pub(crate) struct MissionControlState {
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
     pub(crate) prompt_editor: PromptEditor,
-
     // focus and layout state
     pub(crate) focus_pane: TuiFocusPane,
+    pub(crate) last_activity_focus: ActivityFocusPane,
     pub(crate) last_standalone_ctrl: Option<Instant>,
     // Display-only session state; Fast observations are never serialized.
     pub(crate) fast_observations: HashMap<(String, String), StoredFastObservation>,
@@ -477,6 +504,7 @@ impl MissionControlState {
         self.detail_scroll_offset.set(0);
         self.set_scroll_offset(&self.scroll_views.help, 0);
     }
+
     pub(crate) fn refresh_thinking_levels(
         &mut self,
         selected: crate::thinking::ThinkingLevel,
@@ -647,6 +675,7 @@ impl MissionControlState {
         true
     }
 
+    #[allow(dead_code)]
     pub(crate) fn next_thinking_level(&self) -> Option<crate::thinking::ThinkingLevel> {
         crate::thinking::next_thinking_level(&self.thinking_levels, self.thinking_level)
     }

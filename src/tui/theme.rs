@@ -696,6 +696,22 @@ impl MissionControlTheme {
         self.styles.selected
     }
 
+    pub(crate) fn right_column_rail_background(self) -> Style {
+        self.app()
+    }
+
+    pub(crate) fn right_column_rail_active_tab(self) -> Style {
+        self.selection().add_modifier(Modifier::BOLD)
+    }
+
+    pub(crate) fn right_column_rail_inactive_tab(self) -> Style {
+        self.dim(false)
+    }
+
+    pub(crate) fn right_column_rail_separator(self) -> Style {
+        self.dim(false)
+    }
+
     pub(crate) fn status_line(self) -> Style {
         Style::new()
             .fg(self.text_status())
@@ -998,6 +1014,42 @@ mod tests {
         let theme = MissionControlTheme::from_runtime_appearance(&appearance, 1);
         let style = theme.display_role(DisplayRole::InlineCode);
         assert_eq!(style.bg, Some(theme.surface_code()));
+    }
+
+    #[test]
+    fn right_column_rail_styles_preserve_custom_semantic_modifiers_and_backgrounds() {
+        let appearance = RuntimeAppearance::default();
+        let mut resolved = (*appearance.theme).clone();
+        let selected_fg = OpalineColor::new(1, 2, 3);
+        let selected_bg = OpalineColor::new(4, 5, 6);
+        let dimmed_fg = OpalineColor::new(7, 8, 9);
+        let dimmed_bg = OpalineColor::new(10, 11, 12);
+
+        let mut selected = OpalineStyle::new()
+            .with_fg(selected_fg)
+            .with_bg(selected_bg);
+        selected.underline = true;
+        resolved.roles.standard_styles.selected = selected;
+
+        let mut dimmed = OpalineStyle::new().with_fg(dimmed_fg).with_bg(dimmed_bg);
+        dimmed.italic = true;
+        dimmed.reversed = true;
+        resolved.roles.standard_styles.dimmed = dimmed;
+
+        let appearance = appearance.with_resolved_theme(resolved);
+        let theme = MissionControlTheme::from_runtime_appearance(&appearance, 1);
+        let active = theme.right_column_rail_active_tab();
+        let inactive = theme.right_column_rail_inactive_tab();
+
+        assert_eq!(active.fg, Some(Color::Rgb(1, 2, 3)));
+        assert_eq!(active.bg, Some(Color::Rgb(4, 5, 6)));
+        assert!(active.add_modifier.contains(Modifier::BOLD));
+        assert!(active.add_modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(inactive.fg, Some(Color::Rgb(7, 8, 9)));
+        assert_eq!(inactive.bg, Some(Color::Rgb(10, 11, 12)));
+        assert!(inactive.add_modifier.contains(Modifier::ITALIC));
+        assert!(inactive.add_modifier.contains(Modifier::REVERSED));
+        assert_eq!(theme.right_column_rail_separator(), inactive);
     }
 
     #[test]

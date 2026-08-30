@@ -7,6 +7,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 ### Changed
 
+- Changed Mission Control to use a vertical Activity/Summary right-column rail with Tab/mouse navigation and whole-column Alt-A toggling; centralized rail styling in semantic theme methods, while Summary remains a placeholder. Removed Alt-1/Alt-2/Alt-T shortcuts.
 - Made the automatic-compaction per-run cap configurable: it defaults to `4`, while `0` removes only the count cap.
 
 ### Removed

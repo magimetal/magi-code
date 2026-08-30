@@ -505,7 +505,6 @@ fn render_logout_confirmation_shows_provider_and_keyboard_controls() {
     assert!(rendered.contains("[Enter] remove local auth"));
     assert!(rendered.contains("[Esc] cancel"));
     assert!(rendered.contains("openai-codex/gpt-5.5 (default)"));
-    assert!(rendered.contains("[Alt-T]"));
 }
 
 #[test]

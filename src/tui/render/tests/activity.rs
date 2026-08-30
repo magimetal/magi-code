@@ -317,7 +317,7 @@ fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_wi
         summary: Box::new(summary),
     });
 
-    for width in [80, 120] {
+    for width in [80 + RIGHT_COLUMN_RAIL_WIDTH, 120 + RIGHT_COLUMN_RAIL_WIDTH] {
         let backend = TestBackend::new(width, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -386,12 +386,13 @@ fn render_hash_edit_activity_tree_uses_operation_first_summary() {
         label: "hash_edit".to_string(),
     });
 
+    let width = 200 + RIGHT_COLUMN_RAIL_WIDTH;
     let render_tree = |state: &MissionControlState| {
-        let backend = TestBackend::new(200, 20);
+        let backend = TestBackend::new(width, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, state)).unwrap();
         let buffer = terminal.backend().buffer();
-        let layout = layout_for(Rect::new(0, 0, 200, 20), state);
+        let layout = layout_for(Rect::new(0, 0, width, 20), state);
         rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"))
     };
     let expected = "hash_edit 3 files • Move old.rs → new.rs, Update tests.rs … +1";

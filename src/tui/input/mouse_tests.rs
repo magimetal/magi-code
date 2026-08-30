@@ -752,7 +752,7 @@ fn mouse_detail_wrapped_metadata_heading_accepts_continuation_row_click() {
         .pane_area(render::TuiPane::Detail)
         .unwrap();
     let text = render::content_text_area_for_pane(render::TuiPane::Detail, detail);
-    let wrap_width = 8;
+    let wrap_width = render::scroll_view_content_width(text).max(1);
     let header_rows = state
         .detail_metadata_header_viewport_rows(text.height, wrap_width)
         .unwrap();
@@ -1470,4 +1470,177 @@ fn subagent_card_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
             follow_live: false,
         }
     );
+}
+
+#[test]
+fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState::default();
+    state.focus_activity_detail();
+    let layout = render::layout_for(area, &state);
+    let rail = layout
+        .pane_area(render::TuiPane::RightColumnRail)
+        .expect("right-column rail");
+
+    for tab in [
+        crate::tui::state::RightColumnTab::Activity,
+        crate::tui::state::RightColumnTab::Summary,
+    ] {
+        let tab_area = layout.right_column_tab_area(tab).expect("tab area");
+        for (column, row) in [
+            (tab_area.x, tab_area.y),
+            (
+                tab_area.x + tab_area.width - 1,
+                tab_area.y + tab_area.height - 1,
+            ),
+        ] {
+            assert_eq!(
+                classify_mouse_event(
+                    mouse(
+                        crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                        column,
+                        row,
+                    ),
+                    area,
+                    &state,
+                    1,
+                ),
+                Some(input::DisplayCommand::Focus(
+                    input::FocusCommand::RightColumnTab(tab),
+                ))
+            );
+        }
+    }
+
+    let activity_tab = layout
+        .right_column_tab_area(crate::tui::state::RightColumnTab::Activity)
+        .expect("activity tab area");
+    let separator_row = activity_tab.y + activity_tab.height;
+    assert_eq!(
+        classify_mouse_event(
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                rail.x,
+                separator_row,
+            ),
+            area,
+            &state,
+            1,
+        ),
+        Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+    );
+    for kind in [
+        crossterm::event::MouseEventKind::ScrollDown,
+        crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
+        crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+    ] {
+        assert_eq!(
+            classify_mouse_event(mouse(kind, rail.x, separator_row), area, &state, 1),
+            Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+        );
+    }
+
+    let summary_tab = layout
+        .right_column_tab_area(crate::tui::state::RightColumnTab::Summary)
+        .expect("summary tab area");
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            summary_tab.x,
+            summary_tab.y,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(state.is_summary_focused());
+
+    let summary = render::layout_for(area, &state)
+        .pane_area(render::TuiPane::Summary)
+        .expect("summary pane");
+    for kind in [
+        crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        crossterm::event::MouseEventKind::ScrollDown,
+        crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
+        crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+    ] {
+        assert_eq!(
+            classify_mouse_event(mouse(kind, summary.x, summary.y), area, &state, 1),
+            Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+        );
+    }
+
+    let activity_tab = render::layout_for(area, &state)
+        .right_column_tab_area(crate::tui::state::RightColumnTab::Activity)
+        .expect("activity tab area");
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            activity_tab.x,
+            activity_tab.y,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(state.is_activity_detail_focused());
+}
+
+fn assert_modal_owns_right_column_rail_click(
+    state: &mut state::MissionControlState,
+    area: ratatui::layout::Rect,
+) {
+    let tab_area = render::layout_for(area, state)
+        .right_column_tab_area(crate::tui::state::RightColumnTab::Summary)
+        .expect("summary rail tab area");
+    let column = tab_area.x;
+    let row = tab_area.y;
+    let before = (state.right_column_tab, state.focus_pane);
+
+    assert_eq!(
+        classify_mouse_event(
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column,
+                row,
+            ),
+            area,
+            state,
+            1,
+        ),
+        Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+    );
+    let result = handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        state,
+    );
+    assert!(!result.changed);
+    assert_eq!((state.right_column_tab, state.focus_pane), before);
+}
+
+#[test]
+fn modal_mouse_owns_right_column_rail_clicks_without_changing_focus() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+
+    let mut system_prompt = state::MissionControlState::default();
+    system_prompt.open_system_prompt_modal("system prompt".to_string());
+    assert_modal_owns_right_column_rail_click(&mut system_prompt, area);
+
+    let mut usage = state::MissionControlState::default();
+    usage.open_usage_modal_loading();
+    assert_modal_owns_right_column_rail_click(&mut usage, area);
+
+    let mut model_picker = state::MissionControlState::default();
+    model_picker.open_model_picker(
+        vec![crate::model_catalog::ModelCatalogEntry::new_codex(
+            "gpt-test",
+        )],
+        std::collections::BTreeSet::new(),
+        None,
+        10,
+    );
+    assert_modal_owns_right_column_rail_click(&mut model_picker, area);
 }

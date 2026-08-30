@@ -115,6 +115,8 @@ pub(crate) fn mouse_scroll_batch(
         render::TuiPane::Transcript => MouseScrollTarget::Transcript,
         render::TuiPane::ActivityTree => MouseScrollTarget::ActivityTree,
         render::TuiPane::Detail => MouseScrollTarget::Detail,
+        render::TuiPane::Summary => return None,
+        render::TuiPane::RightColumnRail => return None,
         render::TuiPane::Prompt => return None,
         render::TuiPane::Help => MouseScrollTarget::Help,
         render::TuiPane::Status => return None,
@@ -232,7 +234,25 @@ pub(crate) fn classify_mouse_event(
             });
     }
 
+    if state.any_modal_visible() {
+        return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
+    }
+
     let layout = render::layout_for(terminal_area, state);
+    if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+        && let Some(tab) = layout.right_column_tab_at(mouse.column, mouse.row)
+    {
+        return Some(input::DisplayCommand::Focus(
+            input::FocusCommand::RightColumnTab(tab),
+        ));
+    }
+    if matches!(
+        layout.pane_at(mouse.column, mouse.row),
+        Some(render::TuiPane::RightColumnRail | render::TuiPane::Summary)
+    ) {
+        return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
+    }
+
     let pane = layout.pane_at(mouse.column, mouse.row).filter(|pane| {
         layout.pane_area(*pane).is_none_or(|area| {
             let text_area = render::content_text_area_for_pane(*pane, area);
@@ -302,6 +322,10 @@ pub(crate) fn classify_mouse_event(
                     wrap_width: render::scroll_view_content_width(text_area).max(1),
                 })
             })
+        }
+        (Some(render::TuiPane::Summary), MouseEventKind::ScrollUp)
+        | (Some(render::TuiPane::Summary), MouseEventKind::ScrollDown) => {
+            Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
         }
         (Some(render::TuiPane::Prompt), MouseEventKind::Down(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Prompt)

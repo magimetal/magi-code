@@ -276,6 +276,13 @@ pub(crate) fn resolve_thinking_level(
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "thinking-level cycling remains available for a future shortcut"
+    )
+)]
 pub(crate) fn next_thinking_level(
     available: &[ThinkingLevel],
     selected: ThinkingLevel,

@@ -72,33 +72,21 @@ fn alt_a_toggles_activity_column_without_editing_or_losing_state() {
 }
 
 #[test]
-fn activity_focus_shortcuts_reveal_hidden_column() {
+fn removed_activity_focus_shortcuts_do_not_reveal_hidden_column() {
     let mut state = state_with_activity();
     state.toggle_activity_column();
     assert!(!state.activity_column_visible());
+    assert!(state.is_prompt_focused());
 
-    handle_key(
+    for key in [
         modified_key(KeyCode::Char('1'), KeyModifiers::ALT),
-        &mut state,
-    );
-    assert!(state.activity_column_visible());
-    assert!(state.is_activity_tree_focused());
-
-    handle_key(
-        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
-        &mut state,
-    );
-    handle_key(
         modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
-        &mut state,
-    );
-    assert!(state.activity_column_visible());
-    assert!(state.is_activity_detail_focused());
+    ] {
+        assert_eq!(handle_key(key, &mut state), InputAction::None);
+        assert!(!state.activity_column_visible());
+        assert!(state.is_prompt_focused());
+    }
 
-    handle_key(
-        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
-        &mut state,
-    );
     handle_key(
         modified_key(KeyCode::Char('t'), KeyModifiers::CONTROL),
         &mut state,
@@ -131,49 +119,41 @@ fn activity_layout_shortcuts_reveal_hidden_column_without_changing_focus() {
 }
 
 #[test]
-fn alt_number_focuses_panes_without_side_effects() {
+fn removed_alt_number_shortcuts_do_not_change_focus_or_state() {
     let mut state = state_with_activity();
     state.focus_prompt();
     state.set_prompt_text("draft", 3);
     state.set_scroll_offset(&state.scroll_views.transcript, 4);
     state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
     state.set_scroll_offset(&state.scroll_views.detail, 6);
-    let selected = state.selected;
-
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('1'), KeyModifiers::ALT),
-            &mut state
-        ),
-        InputAction::None
+    let before = (
+        state.focus_pane,
+        state.prompt_plain_text(),
+        state.prompt_cursor(),
+        state.selected,
+        state.transcript_scroll_offset(),
+        state.activity_scroll_offset(),
+        state.detail_offset(),
     );
-    assert!(state.is_activity_tree_focused());
-    assert_eq!(state.prompt_plain_text(), "draft");
-    assert_eq!(state.prompt_cursor(), 3);
-    assert_eq!(state.selected, selected);
-    assert_eq!(state.transcript_scroll_offset(), 4);
-    assert_eq!(state.detail_offset(), 6);
 
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
-            &mut state
-        ),
-        InputAction::None
-    );
-    assert!(state.is_activity_detail_focused());
-    assert_eq!(state.selected, selected);
-    assert_eq!(state.activity_scroll_offset(), 5);
-
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('3'), KeyModifiers::ALT),
-            &mut state
-        ),
-        InputAction::None
-    );
-    assert!(state.is_activity_detail_focused());
-    assert_eq!(state.prompt_plain_text(), "draft");
+    for key in [
+        modified_key(KeyCode::Char('1'), KeyModifiers::ALT),
+        modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
+    ] {
+        assert_eq!(handle_key(key, &mut state), InputAction::None);
+        assert_eq!(
+            (
+                state.focus_pane,
+                state.prompt_plain_text(),
+                state.prompt_cursor(),
+                state.selected,
+                state.transcript_scroll_offset(),
+                state.activity_scroll_offset(),
+                state.detail_offset(),
+            ),
+            before
+        );
+    }
 }
 
 #[test]
@@ -212,5 +192,154 @@ fn shift_tab_still_cycles_primary_agent_not_right_tab() {
             &mut state
         ),
         InputAction::PrimaryAgentSelectionChanged(Some("tars".to_string()))
+    );
+}
+
+#[test]
+fn plain_tab_toggles_right_column_tab_and_restores_activity_focus() {
+    let mut state = state_with_activity();
+    state.focus_activity_detail();
+
+    assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
+    assert_eq!(
+        state.right_column_tab,
+        crate::tui::state::RightColumnTab::Summary
+    );
+    assert!(state.is_summary_focused());
+
+    assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
+    assert_eq!(
+        state.right_column_tab,
+        crate::tui::state::RightColumnTab::Activity
+    );
+    assert!(state.is_activity_detail_focused());
+}
+
+#[test]
+fn plain_tab_selects_hidden_column_tab_without_revealing_or_changing_focus() {
+    let mut state = state_with_activity();
+    state.focus_transcript();
+    state.toggle_activity_column();
+    assert!(!state.activity_column_visible());
+
+    assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
+    assert_eq!(
+        state.right_column_tab,
+        crate::tui::state::RightColumnTab::Summary
+    );
+    assert!(!state.activity_column_visible());
+    assert!(state.is_transcript_focused());
+}
+
+#[test]
+fn plain_tab_restores_last_activity_tree_or_detail_focus() {
+    for (start_in_tree, expected_focus) in [
+        (true, crate::tui::state::TuiFocusPane::ActivityTree),
+        (false, crate::tui::state::TuiFocusPane::ActivityDetail),
+    ] {
+        let mut state = state_with_activity();
+        if start_in_tree {
+            state.focus_activity_tree();
+        } else {
+            state.focus_activity_detail();
+        }
+
+        handle_key(key(KeyCode::Tab), &mut state);
+        assert!(state.is_summary_focused());
+        handle_key(key(KeyCode::Tab), &mut state);
+
+        assert_eq!(
+            state.right_column_tab,
+            crate::tui::state::RightColumnTab::Activity
+        );
+        assert_eq!(state.focus_pane, expected_focus);
+    }
+}
+
+#[test]
+fn alt_a_preserves_selected_tab_and_hides_or_restores_its_rail() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state_with_activity();
+    state.focus_summary();
+    assert!(
+        crate::tui::render::layout_for(area, &state)
+            .pane_area(crate::tui::render::TuiPane::RightColumnRail)
+            .is_some()
+    );
+
+    handle_key(
+        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+        &mut state,
+    );
+    assert!(!state.activity_column_visible());
+    assert_eq!(
+        state.right_column_tab,
+        crate::tui::state::RightColumnTab::Summary
+    );
+    assert!(
+        crate::tui::render::layout_for(area, &state)
+            .pane_area(crate::tui::render::TuiPane::RightColumnRail)
+            .is_none()
+    );
+
+    handle_key(
+        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+        &mut state,
+    );
+    let layout = crate::tui::render::layout_for(area, &state);
+    assert!(state.activity_column_visible());
+    assert_eq!(
+        state.right_column_tab,
+        crate::tui::state::RightColumnTab::Summary
+    );
+    assert!(
+        layout
+            .pane_area(crate::tui::render::TuiPane::Summary)
+            .is_some()
+    );
+    assert!(
+        layout
+            .pane_area(crate::tui::render::TuiPane::RightColumnRail)
+            .is_some()
+    );
+}
+
+#[test]
+fn summary_focus_ignores_activity_arrows_and_scroll_keys() {
+    let mut state = state_with_activity();
+    state.focus_activity_tree();
+    state.selected = 1;
+    state
+        .expanded
+        .insert(crate::output::ActivityId::new("running"));
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 1);
+    state.set_scroll_offset(&state.scroll_views.detail, 2);
+    state.focus_summary();
+    let before = (
+        state.selected,
+        state.expanded.clone(),
+        state.activity_scroll_offset(),
+        state.detail_offset(),
+    );
+
+    for code in [
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+    ] {
+        assert_eq!(handle_key(key(code), &mut state), InputAction::None);
+    }
+
+    assert_eq!(
+        (
+            state.selected,
+            state.expanded.clone(),
+            state.activity_scroll_offset(),
+            state.detail_offset(),
+        ),
+        before
     );
 }

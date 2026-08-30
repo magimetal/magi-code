@@ -261,14 +261,13 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
 
     let transcript = rendered_text_in_area(buffer, layout.transcript);
     assert!(transcript.contains("Session:"));
-    assert!(!transcript.contains("Transcript [Alt-1]"));
+    assert!(!transcript.contains("[Alt-A]"));
     assert!(!transcript.contains(" Recent action/status "));
     assert!(
-        rendered_text_in_area(buffer, activity_tree)
-            .contains(" Activity Tree [Alt-A] hide [Alt-1] ")
+        rendered_text_in_area(buffer, activity_tree).contains(" Activity Tree [Alt-A] hide right")
     );
     assert!(!rendered_text_in_area(buffer, activity_tree).contains(" 0 Activities "));
-    assert!(rendered_text_in_area(buffer, detail).contains(" Selected Activity Detail [Alt-2] "));
+    assert!(rendered_text_in_area(buffer, detail).contains(" Selected Activity Detail "));
     let prompt = rendered_text_in_area(buffer, layout.prompt);
     assert!(prompt.contains(" Prompt [Alt-P] • [Shift-Tab] Agent: None "));
     assert!(!prompt.contains(" [Enter] Submit • [Shift-Enter] Newline "));
@@ -281,7 +280,7 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
     assert!(prompt.contains(" Recent action/status "));
     assert!(
-        prompt.contains(" [Alt-M] provider/model (default) [Alt-T] • Fast: Off "),
+        prompt.contains(" [Alt-M] provider/model (default) • Fast: Off "),
         "{prompt}"
     );
 }

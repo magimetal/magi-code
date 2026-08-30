@@ -197,3 +197,31 @@ fn production_classifier_and_reducer_apply_prompt_edit_matrix() {
         assert_eq!(state.prompt_cursor(), expected_cursor);
     }
 }
+
+#[test]
+fn plain_tab_classifier_emits_toggled_right_column_tab_command() {
+    let state = MissionControlState::default();
+    let (action, display) = classify_key_at(
+        key(KeyCode::Tab),
+        &state,
+        KeyViewports::default(),
+        &[],
+        Instant::now(),
+    )
+    .into_parts();
+
+    assert_eq!(action, InputAction::None);
+    let Some(DisplayCommand::Batch(commands)) = display else {
+        panic!("expected standalone-control prefix and tab command");
+    };
+    assert!(matches!(
+        commands.last(),
+        Some(DisplayCommand::Focus(FocusCommand::RightColumnTab(
+            crate::tui::state::RightColumnTab::Summary
+        )))
+    ));
+    assert_eq!(
+        state.right_column_tab,
+        crate::tui::state::RightColumnTab::Activity
+    );
+}

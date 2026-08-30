@@ -156,196 +156,107 @@ fn ctrl_shift_left_right_switch_layout_without_changing_prompt_or_scroll_state()
 }
 
 #[test]
-fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_shift_tab() {
+fn removed_alt_shortcuts_are_ignored_without_mutating_normal_state() {
+    for focus_pane in [
+        crate::tui::state::TuiFocusPane::Prompt,
+        crate::tui::state::TuiFocusPane::Transcript,
+        crate::tui::state::TuiFocusPane::ActivityTree,
+        crate::tui::state::TuiFocusPane::ActivityDetail,
+        crate::tui::state::TuiFocusPane::Summary,
+    ] {
+        let mut state = state_with_activity();
+        state.set_prompt_text("draft", 3);
+        state.selected = 1;
+        state
+            .expanded
+            .insert(crate::output::ActivityId::new("running"));
+        state.set_scroll_offset(&state.scroll_views.transcript, 4);
+        state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
+        state.set_scroll_offset(&state.scroll_views.detail, 6);
+        state.refresh_thinking_levels(
+            crate::thinking::ThinkingLevel::Medium,
+            crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
+        );
+        state.layout_mode = crate::tui::state::TuiLayoutMode::ActivityFocused;
+        state.status = "ready".to_string();
+
+        match focus_pane {
+            crate::tui::state::TuiFocusPane::Prompt => state.focus_prompt(),
+            crate::tui::state::TuiFocusPane::Transcript => state.focus_transcript(),
+            crate::tui::state::TuiFocusPane::ActivityTree => state.focus_activity_tree(),
+            crate::tui::state::TuiFocusPane::ActivityDetail => state.focus_activity_detail(),
+            crate::tui::state::TuiFocusPane::Summary => state.focus_summary(),
+        }
+
+        let snapshot = |state: &MissionControlState| {
+            (
+                (
+                    state.prompt_plain_text(),
+                    state.prompt_cursor(),
+                    state.prompt_content_revision(),
+                    state.prompt_cursor_visible(),
+                    state.focus_pane,
+                    state.layout_mode,
+                    state.activity_column_visible(),
+                    state.right_column_tab,
+                    state.selected,
+                    state.expanded.clone(),
+                    state.transcript_scroll_offset(),
+                    state.activity_scroll_offset(),
+                ),
+                (
+                    state.detail_offset(),
+                    state.thinking_levels.clone(),
+                    state.thinking_level,
+                    state.effective_thinking_level,
+                    state.status.clone(),
+                ),
+            )
+        };
+        let before = snapshot(&state);
+
+        for (label, key) in [
+            ("Alt-1", modified_key(KeyCode::Char('1'), KeyModifiers::ALT)),
+            ("Alt-2", modified_key(KeyCode::Char('2'), KeyModifiers::ALT)),
+            ("Alt-T", modified_key(KeyCode::Char('t'), KeyModifiers::ALT)),
+        ] {
+            assert_eq!(handle_key(key, &mut state), InputAction::None, "{label}");
+            assert_eq!(snapshot(&state), before, "{label} changed state");
+        }
+    }
+}
+
+#[test]
+fn plain_thinking_text_and_shift_tab_remain_available_after_alt_t_removal() {
     let mut state = MissionControlState {
-        provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-        model: "gpt-5".to_string(),
-        prompt_editor: crate::tui::state::PromptEditor::new("draft", "draft".len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 5),
         ..Default::default()
     };
     state.refresh_thinking_levels(
-        crate::thinking::ThinkingLevel::Default,
-        state.thinking_levels.clone(),
+        crate::thinking::ThinkingLevel::Medium,
+        crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
     );
+    state.set_primary_agents(vec![crate::tui::state::PrimaryAgentEntry {
+        id: "tars".to_string(),
+        name: "TARS".to_string(),
+        description: "tactical unit".to_string(),
+        prompt: "stay alive".to_string(),
+    }]);
 
     assert_eq!(
         handle_key(key(KeyCode::Char('t')), &mut state),
         InputAction::None
     );
     assert_eq!(state.prompt_plain_text(), "draftt");
-    assert_eq!(
-        state.thinking_level,
-        crate::thinking::ThinkingLevel::Default
-    );
-    assert_eq!(
-        state.effective_thinking_level,
-        crate::thinking::ThinkingLevel::Default
-    );
-
+    assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Medium);
     assert_eq!(
         handle_key(
-            modified_key(KeyCode::Char('T'), KeyModifiers::SHIFT),
-            &mut state
-        ),
-        InputAction::None
-    );
-    assert_eq!(state.prompt_plain_text(), "drafttT");
-    assert_eq!(
-        state.thinking_level,
-        crate::thinking::ThinkingLevel::Default
-    );
-    assert_eq!(
-        state.effective_thinking_level,
-        crate::thinking::ThinkingLevel::Default
-    );
-
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
-            &mut state
-        ),
-        InputAction::ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel::Low)
-    );
-    assert_eq!(state.prompt_plain_text(), "drafttT");
-    assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Low);
-    assert_eq!(
-        state.effective_thinking_level,
-        crate::thinking::ThinkingLevel::Low
-    );
-
-    assert_eq!(
-        action_for_key(
-            modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
-            KeyContext::Prompt
-        ),
-        Some(KeyCommand::CycleThinkingLevel)
-    );
-    assert_eq!(
-        action_for_key(
-            modified_key(
-                KeyCode::Char('T'),
-                KeyModifiers::CONTROL | KeyModifiers::SHIFT
-            ),
-            KeyContext::Prompt
-        ),
-        None
-    );
-    assert_eq!(
-        action_for_key(
-            modified_key(KeyCode::Char('T'), KeyModifiers::SHIFT),
-            KeyContext::Prompt
-        ),
-        None
-    );
-    assert_eq!(
-        action_for_key(
             modified_key(KeyCode::BackTab, KeyModifiers::SHIFT),
-            KeyContext::Prompt
-        ),
-        Some(KeyCommand::CyclePrimaryAgent)
-    );
-}
-
-#[test]
-fn alt_m_opens_set_model_picker() {
-    assert_eq!(
-        action_for_key(
-            modified_key(KeyCode::Char('m'), KeyModifiers::ALT),
-            KeyContext::Prompt
-        ),
-        Some(KeyCommand::OpenSetModel)
-    );
-}
-
-#[test]
-fn alt_t_on_unsupported_model_reports_bounded_diagnostic() {
-    let mut state = MissionControlState {
-        provider: "local-ai".to_string(),
-        model: "gpt-5".to_string(),
-        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
-    state.refresh_thinking_levels(
-        crate::thinking::ThinkingLevel::High,
-        state.thinking_levels.clone(),
-    );
-
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
             &mut state
         ),
-        InputAction::None
+        InputAction::PrimaryAgentSelectionChanged(Some("tars".to_string()))
     );
-    assert_eq!(state.prompt_plain_text(), "draft");
-    assert_eq!(
-        state.effective_thinking_level,
-        crate::thinking::ThinkingLevel::Default
-    );
-    assert!(state.status.contains("not configurable"));
-}
-
-#[test]
-fn alt_t_uses_cached_custom_provider_reasoning_support() {
-    let mut state = MissionControlState {
-        provider: "local-ai".to_string(),
-        model: "gpt-5".to_string(),
-        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
-        ..Default::default()
-    };
-    state.refresh_thinking_levels(
-        crate::thinking::ThinkingLevel::Default,
-        state.thinking_levels.clone(),
-    );
-
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
-            &mut state
-        ),
-        InputAction::ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel::Low)
-    );
-    assert_eq!(state.prompt_plain_text(), "draft");
-    assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Low);
-    assert_eq!(
-        state.effective_thinking_level,
-        crate::thinking::ThinkingLevel::Low
-    );
-}
-
-#[test]
-fn alt_t_uses_cached_custom_provider_reasoning_unsupported_metadata() {
-    let mut state = MissionControlState {
-        provider: "local-ai".to_string(),
-        model: "gpt-5".to_string(),
-        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        thinking_levels: vec![crate::thinking::ThinkingLevel::Default],
-        ..Default::default()
-    };
-    state.refresh_thinking_levels(
-        crate::thinking::ThinkingLevel::High,
-        state.thinking_levels.clone(),
-    );
-
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
-            &mut state
-        ),
-        InputAction::None
-    );
-    assert_eq!(state.prompt_plain_text(), "draft");
-    assert_eq!(
-        state.effective_thinking_level,
-        crate::thinking::ThinkingLevel::Default
-    );
-    assert!(state.status.contains("not configurable"));
 }
 
 #[test]
@@ -381,7 +292,11 @@ fn help_text_is_generated_from_keymap_and_mentions_auth_commands() {
     assert!(help.contains("/logout openai-codex removes local auth"));
     assert!(help.contains("/new starts a fresh session"));
     assert!(help.contains("/quit exits"));
-    assert!(help.contains("[Alt-T] cycles thinking level"));
+    assert!(help.contains("[Ctrl-T] focuses activity tree"));
+    assert!(help.contains("[Tab] switches the visible right-column tab"));
+    assert!(!help.contains("[Alt-1]"));
+    assert!(!help.contains("[Alt-2]"));
+    assert!(!help.contains("[Alt-T]"));
     assert!(!help.contains("Ctrl-Shift-T"));
     assert!(!help.contains("future work in TUI mode"));
 }

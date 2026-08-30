@@ -673,6 +673,22 @@ fn format_preview_message(message: &PreviewMessage) -> String {
 }
 
 impl MissionControlState {
+    pub(crate) fn any_modal_visible(&self) -> bool {
+        self.modals.model_picker.is_some()
+            || self.modals.connect_provider.is_some()
+            || self.modals.logout_picker.is_some()
+            || self.modals.logout_confirmation.is_some()
+            || self.modals.system_prompt_modal.is_some()
+            || self.modals.usage_modal.is_some()
+            || self.modals.rewind_modal.is_some()
+            || self.modals.skills_modal.is_some()
+            || self.modals.mcp_modal.is_some()
+            || self.modals.tools_modal.is_some()
+            || self.modals.subagents_modal.is_some()
+            || self.modals.models_modal.is_some()
+            || self.modals.session_picker.is_some()
+            || self.modals.theme_picker.is_some()
+    }
     pub(crate) fn theme_picker_preview_id(&self) -> Option<&str> {
         self.modals
             .theme_picker
