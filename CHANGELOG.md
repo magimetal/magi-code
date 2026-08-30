@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Made the automatic-compaction per-run cap configurable: it defaults to `4`, while `0` removes only the count cap.
+
 ### Removed
 
 - Removed the standalone eval subsystem and dedicated root `--dump-prompt` CLI mode ([ADR-0063](docs/adr/0063-remove-prompt-guidance-eval-harness.md)).

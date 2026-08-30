@@ -199,6 +199,37 @@ fn read_settings_local_omission_keeps_global_nested_values() {
 }
 
 #[test]
+fn read_settings_project_compaction_limit_inherits_and_zero_overrides_global() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (paths, local_settings) = paths_with_local_settings(&temp);
+    fs::write(
+        &paths.settings_file,
+        r#"{"compaction":{"auto":{"threshold_tokens":1,"max_compactions_per_run":7}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &local_settings,
+        r#"{"compaction":{"auto":{"threshold_tokens":2}}}"#,
+    )
+    .unwrap();
+
+    let inherited = read_settings(&paths).unwrap();
+    assert_eq!(inherited.compaction.auto.max_compactions_per_run, Some(7));
+
+    fs::write(
+        &local_settings,
+        r#"{"compaction":{"auto":{"max_compactions_per_run":0}}}"#,
+    )
+    .unwrap();
+    let overridden = read_settings(&paths).unwrap();
+    assert_eq!(overridden.compaction.auto.max_compactions_per_run, Some(0));
+    assert_eq!(
+        overridden.compaction.auto.compaction_limit(),
+        AutoCompactionLimit::NoCountCap
+    );
+}
+
+#[test]
 fn read_settings_local_map_union_and_key_override() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);

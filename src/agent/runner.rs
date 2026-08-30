@@ -71,7 +71,6 @@ fn emit_compaction_fast_observation(
 }
 
 pub(crate) const AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS: usize = 512;
-pub(crate) const MAX_AUTO_COMPACTIONS_PER_RUN: usize = 4;
 
 pub(crate) fn auto_compaction_policy(
     auto: &crate::config::AutoCompactionSettings,
@@ -872,6 +871,7 @@ mod primary_agent_tests {
             enabled: true,
             threshold_percent: Some(50),
             threshold_tokens: Some(900),
+            max_compactions_per_run: None,
         };
         assert_eq!(
             auto_compaction_policy(&percent_first, 1_001),
@@ -882,6 +882,7 @@ mod primary_agent_tests {
             enabled: true,
             threshold_percent: Some(80),
             threshold_tokens: Some(300),
+            max_compactions_per_run: None,
         };
         assert_eq!(
             auto_compaction_policy(&token_first, 1_000),
@@ -892,6 +893,7 @@ mod primary_agent_tests {
             enabled: true,
             threshold_percent: Some(50),
             threshold_tokens: Some(500),
+            max_compactions_per_run: None,
         };
         assert_eq!(
             auto_compaction_policy(&tie, 1_000),
@@ -902,6 +904,7 @@ mod primary_agent_tests {
             enabled: true,
             threshold_percent: Some(1),
             threshold_tokens: None,
+            max_compactions_per_run: None,
         };
         assert_eq!(
             auto_compaction_policy(&percent_only, 101),
@@ -911,6 +914,7 @@ mod primary_agent_tests {
             enabled: true,
             threshold_percent: None,
             threshold_tokens: Some(300),
+            max_compactions_per_run: None,
         };
         assert_eq!(
             auto_compaction_policy(&token_only, 1_000),
@@ -921,6 +925,7 @@ mod primary_agent_tests {
             enabled: false,
             threshold_percent: Some(50),
             threshold_tokens: Some(300),
+            max_compactions_per_run: None,
         };
         assert_eq!(auto_compaction_policy(&disabled, 1_000), None);
 
@@ -928,6 +933,7 @@ mod primary_agent_tests {
             enabled: true,
             threshold_percent: None,
             threshold_tokens: None,
+            max_compactions_per_run: None,
         };
         assert_eq!(
             auto_compaction_policy(&enabled_without_thresholds, 1_000),
@@ -938,6 +944,7 @@ mod primary_agent_tests {
             enabled: true,
             threshold_percent: Some(100),
             threshold_tokens: Some(u64::MAX),
+            max_compactions_per_run: None,
         };
         assert_eq!(
             auto_compaction_policy(&large, 1_000_001),
@@ -1205,6 +1212,7 @@ mod primary_agent_tests {
                     enabled: true,
                     threshold_percent: None,
                     threshold_tokens: Some(threshold_tokens),
+                    max_compactions_per_run: None,
                 },
                 ..crate::config::CompactionSettings::default()
             },
@@ -1816,6 +1824,156 @@ mod primary_agent_tests {
         assert_eq!(output.tool_results.len(), 2);
         assert!(output.text.contains("final done"));
         assert_no_failed_turn_status(&session);
+    }
+
+    #[test]
+    fn auto_compaction_zero_allows_more_than_five_compactions_after_new_tool_growth() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_large_context_fixture(&temp);
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("__read_large_tool__"),
+                Ok("first summary"),
+                Ok("__read_large_tool__"),
+                Ok("second summary"),
+                Ok("__read_large_tool__"),
+                Ok("third summary"),
+                Ok("__read_large_tool__"),
+                Ok("fourth summary"),
+                Ok("__read_large_tool__"),
+                Ok("fifth summary"),
+                Ok("__read_large_tool__"),
+                Ok("sixth summary"),
+                Ok("final done"),
+            ],
+            false,
+        );
+        let (config, settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 70_000, 100);
+        let mut settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 300_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        settings.compaction.auto.max_compactions_per_run = Some(0);
+        let mut sink = AutoCompactSink::default();
+
+        let output =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap();
+
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 13);
+        assert!(String::from_utf8_lossy(&requests[11]).contains("IN_TURN_CONTEXT_OVERFLOW_MARKER"));
+        assert_eq!(
+            sink.events
+                .iter()
+                .filter(|event| matches!(event, OutputEvent::CompactionStarted))
+                .count(),
+            6
+        );
+        assert_eq!(
+            sink.events
+                .iter()
+                .filter(|event| matches!(event, OutputEvent::CompactionCompleted { .. }))
+                .count(),
+            6
+        );
+        assert_eq!(output.tool_results.len(), 6);
+        assert!(output.text.contains("final done"));
+        assert_no_failed_turn_status(&session);
+    }
+
+    #[test]
+    fn auto_compaction_respects_configured_limit_after_new_tool_growth() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_large_context_fixture(&temp);
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("__read_large_tool__"),
+                Ok("first summary"),
+                Ok("__read_large_tool__"),
+                Ok("final done"),
+            ],
+            false,
+        );
+        let (config, settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 70_000, 100);
+        let mut settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 300_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        settings.compaction.auto.max_compactions_per_run = Some(1);
+        let mut sink = AutoCompactSink::default();
+
+        let output =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap();
+
+        assert_eq!(server.join().unwrap().unwrap().len(), 4);
+        assert_eq!(
+            sink.events
+                .iter()
+                .filter(|event| matches!(event, OutputEvent::CompactionStarted))
+                .count(),
+            1
+        );
+        assert_eq!(output.tool_results.len(), 2);
+        assert!(output.text.contains("final done"));
+        assert_no_failed_turn_status(&session);
+    }
+
+    #[test]
+    fn auto_compaction_preflight_consumes_configured_limit() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_large_context_fixture(&temp);
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("preflight summary"),
+                Ok("__read_large_tool__"),
+                Ok("post-tool compaction must not run"),
+            ],
+            true,
+        );
+        let (config, settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 390_000, 200_000);
+        let prompt = format!("PREFLIGHT_LIMIT_MARKER\n{}", "x".repeat(1_500_000));
+        let mut settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 400_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        settings.compaction.auto.max_compactions_per_run = Some(1);
+        let mut sink = AutoCompactSink::default();
+
+        let error = run_auto_compact_fixture_with_prompt(
+            &temp, &config, settings, &session, &mut sink, &prompt, None,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("full session history request is estimated"),
+            "{error}"
+        );
+        assert_eq!(server.join().unwrap().unwrap().len(), 2);
+        assert_eq!(
+            sink.events
+                .iter()
+                .filter(|event| matches!(event, OutputEvent::CompactionStarted))
+                .count(),
+            1
+        );
     }
 
     #[cfg(unix)]

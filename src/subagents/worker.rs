@@ -13,6 +13,7 @@ use crate::{
         ContextBudgetPhase,
     },
     cancellation::AgentCancellation,
+    config::AutoCompactionLimit,
     hooks::{HookPolicyError, HookRuntime},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityStatus, OutputEvent, redact_sensitive_text,
@@ -407,6 +408,8 @@ fn run_child_turn_with_auto_compaction(
         );
     };
 
+    let compaction_limit: AutoCompactionLimit = auto.compaction_limit();
+
     let mut prompt = initial_prompt;
     let mut prompt_origin = crate::output::UserPromptOrigin::User;
     let mut combined = AgentRunOutput::default();
@@ -422,7 +425,7 @@ fn run_child_turn_with_auto_compaction(
     let hard_threshold = run.agent.context_threshold_tokens();
     if static_tokens <= hard_threshold
         && current_tokens > hard_threshold
-        && run.auto_compaction_state.count < crate::agent::runner::MAX_AUTO_COMPACTIONS_PER_RUN
+        && compaction_limit.allows(run.auto_compaction_state.count)
     {
         compact_child_session(
             &mut run,
@@ -444,16 +447,14 @@ fn run_child_turn_with_auto_compaction(
 
     loop {
         run.cancellation.check()?;
-        let policy = (run.auto_compaction_state.count
-            < crate::agent::runner::MAX_AUTO_COMPACTIONS_PER_RUN)
+        let policy = (compaction_limit.allows(run.auto_compaction_state.count))
             .then_some(auto_policy.clone());
         let output_result = run_child_agent_once(&mut run, &prompt, prompt_origin, policy);
         let mut continuation_overflow = None;
         let output = match output_result {
             Ok(output) => output,
             Err(error)
-                if run.auto_compaction_state.count
-                    < crate::agent::runner::MAX_AUTO_COMPACTIONS_PER_RUN
+                if compaction_limit.allows(run.auto_compaction_state.count)
                     && error
                         .downcast_ref::<ContextBudgetError>()
                         .is_some_and(|budget| {
@@ -489,7 +490,7 @@ fn run_child_turn_with_auto_compaction(
             }
             return Ok(combined);
         }
-        if run.auto_compaction_state.count >= crate::agent::runner::MAX_AUTO_COMPACTIONS_PER_RUN {
+        if !compaction_limit.allows(run.auto_compaction_state.count) {
             return Ok(combined);
         }
 

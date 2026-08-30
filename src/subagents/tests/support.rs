@@ -149,12 +149,14 @@ impl Provider for AutoContinueChildProvider {
 
 pub(super) struct ChildCompactionProvider {
     pub(super) requests: Mutex<Vec<ProviderRequest>>,
+    tool_call_count: usize,
 }
 
 impl ChildCompactionProvider {
-    pub(super) fn new() -> Self {
+    pub(super) fn new_with_tool_call_count(tool_call_count: usize) -> Self {
         Self {
             requests: Mutex::new(Vec::new()),
+            tool_call_count,
         }
     }
 }
@@ -171,9 +173,14 @@ impl Provider for ChildCompactionProvider {
             requests.push(request);
             requests.len()
         };
-        if attempt == 1 {
+        if attempt <= self.tool_call_count {
+            let id = match attempt {
+                1 => "child_compaction_read".to_string(),
+                2 => "child_limit_read".to_string(),
+                attempt => format!("child_limit_read_{attempt}"),
+            };
             on_event(ProviderEvent::ToolCall(ToolCall {
-                id: "child_compaction_read".to_string(),
+                id,
                 name: "read".to_string(),
                 arguments: json!({"paths":["large-child.txt"]}),
             }))?;
@@ -186,58 +193,79 @@ impl Provider for ChildCompactionProvider {
     }
 }
 
-pub(super) fn start_child_compaction_server()
--> (String, std::thread::JoinHandle<anyhow::Result<()>>) {
+pub(super) fn start_child_compaction_server_for_requests(
+    expected_requests: usize,
+) -> (String, std::thread::JoinHandle<anyhow::Result<()>>) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
     let handle = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept()?;
-        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut request = Vec::new();
-        let mut buffer = [0_u8; 8192];
-        let body_end = loop {
-            let count = stream.read(&mut buffer)?;
-            if count == 0 {
-                anyhow::bail!("child compaction test server received premature EOF");
-            }
-            request.extend_from_slice(&buffer[..count]);
-            let Some(header_end) = request.windows(4).position(|part| part == b"\r\n\r\n") else {
-                continue;
+        for _ in 0..expected_requests {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let connection = loop {
+                match listener.accept() {
+                    Ok(connection) => break Some(connection),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if std::time::Instant::now() >= deadline {
+                            break None;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             };
-            let headers = std::str::from_utf8(&request[..header_end])?;
-            let content_length = headers
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())
-                        .flatten()
-                })
-                .ok_or_else(|| anyhow::anyhow!("missing Content-Length"))?;
-            break header_end + 4 + content_length;
-        };
-        while request.len() < body_end {
-            let count = stream.read(&mut buffer)?;
-            if count == 0 {
-                anyhow::bail!("child compaction test server received truncated body");
+            let Some((mut stream, _)) = connection else {
+                break;
+            };
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 8192];
+            let body_end = loop {
+                let count = stream.read(&mut buffer)?;
+                if count == 0 {
+                    anyhow::bail!("child compaction test server received premature EOF");
+                }
+                request.extend_from_slice(&buffer[..count]);
+                let Some(header_end) = request.windows(4).position(|part| part == b"\r\n\r\n")
+                else {
+                    continue;
+                };
+                let headers = std::str::from_utf8(&request[..header_end])?;
+                let content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("missing Content-Length"))?;
+                break header_end + 4 + content_length;
+            };
+            while request.len() < body_end {
+                let count = stream.read(&mut buffer)?;
+                if count == 0 {
+                    anyhow::bail!("child compaction test server received truncated body");
+                }
+                request.extend_from_slice(&buffer[..count]);
             }
-            request.extend_from_slice(&buffer[..count]);
+            let payload = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"child compact summary\"}}]}\n\n",
+                "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            stream.write_all(response.as_bytes())?;
+            stream.flush()?;
         }
-        let payload = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"child compact summary\"}}]}\n\n",
-            "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            payload.len(),
-            payload
-        );
-        stream.write_all(response.as_bytes())?;
-        stream.flush()?;
         Ok(())
     });
     (format!("http://{address}/v1"), handle)

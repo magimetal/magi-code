@@ -1,4 +1,5 @@
 use super::support::*;
+use crate::sessions::Session;
 
 #[test]
 fn subagent_schema_valid_output_sets_structured_output() {
@@ -251,8 +252,16 @@ fn subagent_incomplete_stream_auto_continues_once() {
     );
 }
 
-#[test]
-fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
+fn run_persisted_child_auto_compaction_fixture(
+    tool_call_count: usize,
+    max_compactions_per_run: u8,
+) -> (
+    tempfile::TempDir,
+    SubagentsOutput,
+    Arc<ChildCompactionProvider>,
+    crate::sessions::Session,
+    Vec<u8>,
+) {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(
         temp.path().join("large-child.txt"),
@@ -272,7 +281,9 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
         .unwrap();
     let parent_before = std::fs::read(parent_session.path()).unwrap();
 
-    let provider = Arc::new(ChildCompactionProvider::new());
+    let provider = Arc::new(ChildCompactionProvider::new_with_tool_call_count(
+        tool_call_count,
+    ));
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let context_budget = crate::context::ContextBudget {
         max_tokens: 500_000,
@@ -290,7 +301,13 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
         .project_prompt_input_tokens_without_session("continue", Some(&tools))
         .unwrap();
     let threshold_tokens = u64::try_from(static_tokens.saturating_add(3_000)).unwrap();
-    let (base_url, compaction_server) = start_child_compaction_server();
+    let expected_compaction_requests = if max_compactions_per_run == 0 {
+        tool_call_count
+    } else {
+        tool_call_count.min(usize::from(max_compactions_per_run))
+    };
+    let (base_url, compaction_server) =
+        start_child_compaction_server_for_requests(expected_compaction_requests);
     let custom = crate::config::make_custom_provider_config("Local child", &base_url, "").unwrap();
     let settings = crate::config::Settings {
         context: Some(context_budget),
@@ -299,6 +316,7 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
                 enabled: true,
                 threshold_percent: Some(90),
                 threshold_tokens: Some(threshold_tokens),
+                max_compactions_per_run: Some(max_compactions_per_run),
             },
             ..crate::config::CompactionSettings::default()
         },
@@ -342,6 +360,18 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
     .unwrap();
     compaction_server.join().unwrap().unwrap();
 
+    (temp, output, provider, parent_session, parent_before)
+}
+
+fn assert_child_auto_compaction_run(
+    output: &SubagentsOutput,
+    provider: &ChildCompactionProvider,
+    parent_session: &Session,
+    parent_before: &[u8],
+    expected_compactions: usize,
+    expected_tool_results: usize,
+    expected_provider_requests: usize,
+) {
     let result = &output.results[0];
     assert_eq!(
         result.status,
@@ -350,22 +380,100 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
         result.error
     );
     assert!(result.output.contains("child continued after compaction"));
-    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        expected_provider_requests
+    );
     let child_session_path = result.session_path.as_ref().expect("child session path");
     assert_ne!(child_session_path, parent_session.path());
     let child_session_text = std::fs::read_to_string(child_session_path).unwrap();
-    assert!(child_session_text.contains("\"event_type\":\"compaction\""));
     assert!(child_session_text.contains("child compact summary"));
-    let child_events = child_session_text
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .collect::<Vec<_>>();
-    assert!(child_events.iter().any(|event| {
-        event["event_type"] == "user_input"
-            && event["payload"]["origin"] == "automatic_compaction"
-            && event["payload"]["text"] == "continue"
-    }));
+    let child_events = child_session_events(child_session_path);
+    assert_eq!(
+        child_events
+            .iter()
+            .filter(|event| event["event_type"] == "compaction")
+            .count(),
+        expected_compactions
+    );
+    assert_eq!(
+        child_events
+            .iter()
+            .filter(|event| event["event_type"] == "tool_result")
+            .count(),
+        expected_tool_results
+    );
+    assert_eq!(
+        child_events
+            .iter()
+            .filter(|event| {
+                event["event_type"] == "user_input"
+                    && event["payload"]["origin"] == "automatic_compaction"
+                    && event["payload"]["text"] == "continue"
+            })
+            .count(),
+        expected_compactions
+    );
     assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
+}
+
+fn child_session_events(path: &Path) -> Vec<Value> {
+    let mut events = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let history_path = path
+        .parent()
+        .unwrap()
+        .join(".history")
+        .join(path.file_stem().unwrap());
+    if let Ok(entries) = std::fs::read_dir(history_path) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|extension| extension.to_str()) == Some("jsonl") {
+                events.extend(
+                    std::fs::read_to_string(path)
+                        .unwrap()
+                        .lines()
+                        .map(|line| serde_json::from_str::<Value>(line).unwrap()),
+                );
+            }
+        }
+    }
+    events
+}
+
+#[test]
+fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
+    let (_temp, output, provider, parent_session, parent_before) =
+        run_persisted_child_auto_compaction_fixture(2, 1);
+
+    assert_child_auto_compaction_run(
+        &output,
+        provider.as_ref(),
+        &parent_session,
+        &parent_before,
+        1,
+        2,
+        3,
+    );
+}
+
+#[test]
+fn subagent_auto_compaction_zero_removes_the_count_cap_after_new_tool_growth() {
+    let (_temp, output, provider, parent_session, parent_before) =
+        run_persisted_child_auto_compaction_fixture(6, 0);
+
+    assert_child_auto_compaction_run(
+        &output,
+        provider.as_ref(),
+        &parent_session,
+        &parent_before,
+        6,
+        6,
+        7,
+    );
 }
 
 #[test]
