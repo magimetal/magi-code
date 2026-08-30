@@ -8,7 +8,7 @@ use super::{
     process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     process_environment::{self, SubprocessEnvProfile},
 };
 use regex::Regex;

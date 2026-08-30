@@ -3,6 +3,7 @@ use super::{
     parser::parse_patch,
     tokenizer::{TokenKind, Tokenizer, try_parse_header},
 };
+use crate::path_utils::lexical_normalize;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -199,8 +200,8 @@ fn normalize_hashline_path(raw_path: &str, cwd: Option<&Path>) -> String {
     if !path.is_absolute() {
         return unquoted;
     }
-    let cwd = normalize_path_lexical(cwd);
-    let path = normalize_path_lexical(path);
+    let cwd = lexical_normalize(cwd);
+    let path = lexical_normalize(path);
     let Ok(relative) = path.strip_prefix(&cwd) else {
         return unquoted;
     };
@@ -212,20 +213,6 @@ fn normalize_hashline_path(raw_path: &str, cwd: Option<&Path>) -> String {
     } else {
         relative
     }
-}
-
-fn normalize_path_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            component => out.push(component.as_os_str()),
-        }
-    }
-    out
 }
 
 fn unquote_hashline_path(path_text: &str) -> String {

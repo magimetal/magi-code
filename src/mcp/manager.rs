@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(crate) use crate::mcp::names::MCP_QUALIFIED_NAME_MAX_BYTES;
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::{McpServerConfig, McpServersSettings, validate_mcp_server_name},
     mcp::tool_schema::provider_tool_definition,
     mcp::{CallToolResult, McpClient, McpError, McpResult, QualifiedMcpToolName, Tool},
@@ -576,7 +576,7 @@ mod tests {
         settings.insert("hang".to_string(), mock_config("hang", 5));
         let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cancellation =
-            crate::agent::cancellation::AgentCancellation::new(std::sync::Arc::clone(&cancel_flag));
+            crate::cancellation::AgentCancellation::new(std::sync::Arc::clone(&cancel_flag));
         let canceler = {
             let cancel_flag = std::sync::Arc::clone(&cancel_flag);
             std::thread::spawn(move || {
@@ -615,7 +615,7 @@ mod tests {
 
         let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cancellation =
-            crate::agent::cancellation::AgentCancellation::new(std::sync::Arc::clone(&cancel_flag));
+            crate::cancellation::AgentCancellation::new(std::sync::Arc::clone(&cancel_flag));
         let canceler = {
             let cancel_flag = std::sync::Arc::clone(&cancel_flag);
             let second_request_file = second_request_file.clone();

@@ -3,7 +3,7 @@ use super::openai::{
     parse_codex_model_catalog_response,
 };
 use super::*;
-use crate::agent::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
+use crate::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
 use base64::Engine;
 use serde_json::{Value, json};
 use std::{
@@ -1034,7 +1034,24 @@ fn assert_tool_schema_contract(tools: &Value) {
             .get("maxLength")
             .is_none()
     );
-    assert_eq!(tools[6]["parameters"]["required"], json!(["pattern"]));
+    assert_eq!(tools[6]["parameters"]["required"], json!(["patterns"]));
+    assert_eq!(
+        tools[6]["parameters"]["properties"]["patterns"]["minItems"],
+        1
+    );
+    assert_eq!(
+        tools[6]["parameters"]["properties"]["patterns"]["maxItems"],
+        8
+    );
+    assert_eq!(
+        tools[6]["parameters"]["properties"]["patterns"]["items"]["maxLength"],
+        512
+    );
+    assert!(
+        tools[6]["parameters"]["properties"]
+            .get("pattern")
+            .is_none()
+    );
     assert_eq!(
         tools[6]["parameters"]["properties"]["context"]["minimum"],
         0

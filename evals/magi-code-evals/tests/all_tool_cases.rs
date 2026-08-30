@@ -282,11 +282,11 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
         )]
     } else if instruction.contains("TODO comments") && instruction.contains("unwrap() calls") {
         vec![
-            ("grep", json!({"pattern": "TODO"})),
+            ("grep", json!({"patterns": ["TODO"]})),
             ("ast_grep", json!({"pattern": "unwrap()"})),
         ]
     } else if instruction.contains("TODO/FIXME") {
-        vec![("grep", json!({"pattern": "TODO|FIXME"}))]
+        vec![("grep", json!({"patterns": ["TODO|FIXME"]}))]
     } else if instruction.contains("src directory structure") {
         vec![("repo_map", json!({"path": "src"}))]
     } else if instruction.contains("related to AgentSession") {
@@ -299,18 +299,18 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
     } else if instruction.contains("repository structure") && instruction.contains("repo_map") {
         vec![("repo_map", json!({}))]
     } else if instruction.contains("AgentSession") {
-        vec![("grep", json!({"pattern": "AgentSession"}))]
+        vec![("grep", json!({"patterns": ["AgentSession"]}))]
     } else if instruction.contains("ToolRuntime") {
-        vec![("grep", json!({"pattern": "ToolRuntime"}))]
+        vec![("grep", json!({"patterns": ["ToolRuntime"]}))]
     } else if instruction.contains("ProviderEvent") {
         vec![(
             "grep",
-            json!({"pattern": "ProviderEvent", "path": "src", "limit": 5, "context": 2}),
+            json!({"patterns": ["ProviderEvent"], "path": "src", "limit": 5, "context": 2}),
         )]
     } else if instruction.contains("NoError") {
         vec![(
             "grep",
-            json!({"pattern": "NoError", "path": "tests", "limit": 1, "context": 0}),
+            json!({"patterns": ["NoError"], "path": "tests", "limit": 1, "context": 0}),
         )]
     } else if instruction.contains("matching settings") {
         vec![("find", json!({"query": "settings"}))]

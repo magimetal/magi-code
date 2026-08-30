@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::LspServerConfig,
     mcp::jsonrpc::{
         ErrorData, JsonRpcError, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest,

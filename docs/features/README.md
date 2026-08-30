@@ -26,7 +26,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md) | AGENTS.md precedence, prompt overrides, skill roots, primary-agent profiles. |
 | [Prompt construction](prompt-construction.md) | System prompt assembly, delimiters, dynamic context files, tool/skill/subagent injection, provider request mapping. |
 | [Tools and safety model](tools-and-safety.md) | Built-in and MCP tool contracts, visibility, path/symlink boundaries, search-tool credential model. |
-| [MCP stdio tools](mcp-stdio-tools.md) | `mcp_servers` settings, `mcp__server__tool` names, CLI diagnostics, stdio-only Phase 1 limits. |
+| [MCP stdio and HTTP tools](mcp-stdio-tools.md) | `mcp_servers` settings, stdio and Streamable HTTP transports, OAuth/security limits, namespaced tool names, and CLI diagnostics. |
 | [LSP diagnostics](lsp-diagnostics.md) | Opt-in language-server diagnostics injection after file edits, caps, degradation, and privacy boundaries. |
 | [Tool output compression](tool-output-compression.md) | Opt-in provider-visible curated summaries for recognized bash outputs while raw local/session results stay preserved. |
 | [Tool-call bash hooks](tool-call-hooks.md) | Before/after hook settings, payloads, failure policies, script examples, privacy. |

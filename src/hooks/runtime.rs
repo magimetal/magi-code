@@ -370,7 +370,7 @@ impl HookRuntime {
                     }
                 }
                 Err(error) => {
-                    if crate::agent::cancellation::is_run_canceled(&error) {
+                    if crate::cancellation::is_run_canceled(&error) {
                         let diagnostic = self.diagnostic(
                             phase,
                             call,
@@ -607,7 +607,7 @@ impl HookRuntime {
         command: &str,
         stdin_json: &str,
         hook: &HookDefinition,
-        cancellation: Option<&crate::agent::cancellation::AgentCancellation>,
+        cancellation: Option<&crate::cancellation::AgentCancellation>,
     ) -> anyhow::Result<HookRun> {
         if stdin_json.len() > HOOK_MAX_STDIN_BYTES {
             return Ok(HookRun::stdin_error(io::Error::new(
@@ -770,7 +770,7 @@ impl HookRuntime {
         if cancellation.is_some_and(|cancellation| cancellation.is_canceled())
             && !completed_before_cancellation
         {
-            let error: anyhow::Error = crate::agent::cancellation::AgentRunCanceled.into();
+            let error: anyhow::Error = crate::cancellation::AgentRunCanceled.into();
             return Err(match cleanup_warning {
                 Some(warning) => error.context(format!(
                     "hook cleanup diagnostics: {}",

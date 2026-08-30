@@ -1,17 +1,21 @@
 use super::{
     ProviderRunOptions, append_primary_agent_to_main_prompt, auto_compaction_eligible,
-    auto_compaction_policy, provider_from_selection_with_settings_for_workload,
-    provider_from_selection_with_settings_for_workload_with_resolved_auth,
-    supported_custom_provider,
+    auto_compaction_policy,
 };
 use crate::{
-    agent::{AgentSession, AgentSessionConfig, cancellation::AgentCancellation},
+    agent::{AgentSession, AgentSessionConfig},
+    cancellation::AgentCancellation,
     config::{AutoCompactionSettings, EffectiveConfig, Settings},
     context::ContextBudget,
     fast::FastWorkload,
     instructions::InstructionFile,
     output::OutputEvent,
-    providers::{OPENAI_CODEX_PROVIDER, Provider, ProviderSelection},
+    providers::{
+        OPENAI_CODEX_PROVIDER, Provider, ProviderSelection,
+        provider_from_selection_with_settings_for_workload,
+        provider_from_selection_with_settings_for_workload_with_resolved_auth,
+        supported_custom_provider,
+    },
     skills::SkillDiscovery,
     tools::ToolRuntime,
 };
@@ -31,7 +35,7 @@ pub(super) struct PreparedRun<'config> {
     pub(super) provider: Arc<dyn Provider>,
     pub(super) hooks: crate::hooks::HookRuntime,
     pub(super) tools: ToolRuntime,
-    pub(super) title_job: Option<crate::sessions::titles::SessionTitleJob>,
+    pub(super) title_job: Option<crate::session_titles::SessionTitleJob>,
     pub(super) auto: AutoCompactionSettings,
     pub(super) auto_eligible: bool,
     pub(super) auto_policy: Option<(usize, String)>,
@@ -287,7 +291,7 @@ fn prepare_with_codex_auth<'config>(
             options
                 .session
                 .cloned()
-                .map(|session| crate::sessions::titles::SessionTitleJob {
+                .map(|session| crate::session_titles::SessionTitleJob {
                     paths: config.paths.clone(),
                     session,
                     cwd: options.cwd.to_path_buf(),

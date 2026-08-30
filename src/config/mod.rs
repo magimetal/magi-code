@@ -8,13 +8,17 @@ mod settings_storage;
 
 use crate::thinking::ThinkingLevel;
 pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
-use std::{collections::BTreeMap, env, fmt, io::IsTerminal, path::PathBuf};
+#[cfg(test)]
+use std::path::PathBuf;
+use std::{collections::BTreeMap, env, fmt, io::IsTerminal};
 
 #[cfg(test)]
+pub(crate) use auth::Auth;
+#[cfg(test)]
 pub(crate) use auth::write_auth;
-pub use auth::{
-    Auth, AuthProviderRecord, AuthState, LogoutAuthRemoval, ProviderCredential, read_auth,
-    remove_provider_auth, resolve_provider_credential,
+pub(crate) use auth::{
+    AuthProviderRecord, AuthState, ProviderCredential, read_auth, remove_provider_auth,
+    resolve_provider_credential,
 };
 pub(crate) use auth::{
     CredentialReadiness, classify_provider_auth_record, custom_provider_auth_readiness,
@@ -29,12 +33,13 @@ pub(crate) use codex_auth::{
     force_refresh_codex_credential_from_store, persist_codex_token, refresh_codex_token,
     refreshed_codex_auth_state,
 };
-pub(crate) use custom_provider_config::normalized_extra_models;
 pub use custom_provider_config::{
-    CustomProviderConfig, CustomProviderFastMode, CustomProviderRegistration,
-    CustomReasoningProtocol, derive_custom_provider_id, looks_like_secret_value,
-    make_custom_provider_config, normalize_custom_provider_base_url, validate_custom_provider_id,
-    validate_env_var_name, validate_optional_env_var_name,
+    CustomProviderConfig, CustomProviderFastMode, CustomReasoningProtocol,
+};
+pub(crate) use custom_provider_config::{
+    derive_custom_provider_id, looks_like_secret_value, make_custom_provider_config,
+    normalize_custom_provider_base_url, normalized_extra_models, validate_custom_provider_id,
+    validate_optional_env_var_name,
 };
 pub use hooks::{
     HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings, InjectedContentSettings,
@@ -44,32 +49,35 @@ pub use paths::McPaths;
 #[cfg(test)]
 pub(crate) use settings::ensure_settings_schema_files;
 #[cfg(test)]
+pub(crate) use settings::load_config_with_settings;
+#[cfg(test)]
 pub(crate) use settings::selected_primary_agent;
 pub(crate) use settings::set_selected_model;
-#[allow(deprecated)]
 pub use settings::{
-    AnthropicCacheTtl, AutoCompactionSettings, BashToolSettings, CompactionSettings,
-    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, DiagnosticsToolSettings,
-    FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
-    InstructionsSettings, IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings,
-    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
-    OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings, ReferencesToolSettings,
-    RepoMapToolSettings, SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings,
-    SettingsListKind, SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
-    TextVerbosity, ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings,
-    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings,
-    WriteToolSettings,
+    AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashToolSettings,
+    CompactionSettings, FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings,
+    HerdrSettings, InstructionsSettings, IntegrationsSettings, ListFilesToolSettings,
+    LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,
+    McpServerConfig, McpServersSettings, McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings,
+    OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, RepoMapToolSettings,
+    SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings, SubagentsSettings,
+    SubagentsToolSettings, TextVerbosity, ToolOutputCompressionSettings, ToolSettings,
+    TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, set_appearance_theme};
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, validate_mcp_http_url_field,
     validate_mcp_server_name, validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
+pub(crate) use settings::{
+    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope,
+};
 pub(crate) use settings::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 pub(crate) use settings::{
     disabled_model_ids_from_settings, disabled_skill_names_from_settings,
     disabled_subagent_profile_names_from_settings, disabled_tool_names_from_settings,
-    load_config_with_settings, load_startup_config_with_settings,
+    load_startup_config_with_settings,
 };
 pub(crate) use settings::{
     disabled_names_for_modal_scope, fast_mode_enabled, read_settings, remove_custom_provider,
@@ -84,7 +92,7 @@ pub(crate) use settings::{
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
-pub enum ColorChoice {
+pub(crate) enum ColorChoice {
     #[default]
     Auto,
     Always,
@@ -92,25 +100,25 @@ pub enum ColorChoice {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CliConfigOverrides {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub api_key: Option<String>,
-    pub color: Option<ColorChoice>,
+pub(crate) struct CliConfigOverrides {
+    pub(crate) provider: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) api_key: Option<String>,
+    pub(crate) color: Option<ColorChoice>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct EffectiveConfig {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub no_color: bool,
-    pub file_autocomplete_respects_gitignore: bool,
-    pub custom_providers: BTreeMap<String, CustomProviderConfig>,
-    pub thinking_level: ThinkingLevel,
+pub(crate) struct EffectiveConfig {
+    pub(crate) provider: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) no_color: bool,
+    pub(crate) file_autocomplete_respects_gitignore: bool,
+    pub(crate) custom_providers: BTreeMap<String, CustomProviderConfig>,
+    pub(crate) thinking_level: ThinkingLevel,
     /// Deprecated compatibility surface. Present only when resolved auth is an API key.
-    pub api_key: Option<String>,
-    pub auth: Option<ProviderCredential>,
-    pub paths: McPaths,
+    pub(crate) api_key: Option<String>,
+    pub(crate) auth: Option<ProviderCredential>,
+    pub(crate) paths: McPaths,
 }
 
 impl fmt::Debug for EffectiveConfig {
@@ -133,7 +141,8 @@ impl fmt::Debug for EffectiveConfig {
 }
 
 impl EffectiveConfig {
-    pub fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
+    #[cfg(test)]
+    pub(crate) fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
         let (config, _, _, _) = load_config_with_settings(paths, cli)?;
         Ok(config)
     }
@@ -181,7 +190,8 @@ impl EffectiveConfig {
         })
     }
 
-    pub fn validate_provider_ready(&self) -> Result<(), ConfigError> {
+    #[cfg(test)]
+    pub(crate) fn validate_provider_ready(&self) -> Result<(), ConfigError> {
         if self.provider.as_deref().unwrap_or_default().is_empty() {
             return Err(ConfigError::MissingProvider {
                 settings_path: self.paths.settings_file.clone(),
@@ -196,7 +206,7 @@ impl EffectiveConfig {
         Ok(())
     }
 
-    pub fn auth_state(&self) -> AuthState {
+    pub(crate) fn auth_state(&self) -> AuthState {
         AuthState::for_provider_with_custom(
             self.provider_id(),
             self.auth.as_ref(),
@@ -204,7 +214,7 @@ impl EffectiveConfig {
         )
     }
 
-    pub fn require_auth(&self) -> Result<ProviderCredential, ConfigError> {
+    pub(crate) fn require_auth(&self) -> Result<ProviderCredential, ConfigError> {
         self.auth_state()
             .credential()
             .cloned()
@@ -264,7 +274,7 @@ impl EffectiveConfig {
         )
     }
 
-    pub fn provider_id(&self) -> &str {
+    pub(crate) fn provider_id(&self) -> &str {
         self.provider
             .as_deref()
             .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER)
@@ -285,7 +295,7 @@ pub(crate) fn reject_retired_provider_selection(provider: &str, model: &str) -> 
     );
 }
 
-pub fn load_effective_provider_selection(
+pub(crate) fn load_effective_provider_selection(
     paths: &McPaths,
     provider: &str,
     model: &str,
@@ -381,36 +391,22 @@ pub(crate) fn resolve_output_style_for_stdout(
     );
     (policy.color_enabled, policy.unicode_enabled)
 }
-
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum ConfigError {
+pub(crate) enum ConfigError {
+    #[cfg(test)]
     #[error(
         "missing provider; set --provider, MC_PROVIDER, or selected_model.provider in {settings_path}"
     )]
     MissingProvider { settings_path: PathBuf },
+    #[cfg(test)]
     #[error("missing model; set --model, MC_MODEL, or selected_model.model in {settings_path}")]
     MissingModel { settings_path: PathBuf },
     #[error("{message}")]
     MissingAuth { provider: String, message: String },
 }
 
-pub fn is_custom_provider_id(provider: &str, settings: &Settings) -> bool {
-    settings.custom_providers.contains_key(provider)
-}
-
-pub fn custom_provider(
-    paths: &McPaths,
-    provider: &str,
-) -> anyhow::Result<Option<CustomProviderConfig>> {
-    let settings = read_settings(paths)?;
-    Ok(settings.custom_providers.get(provider).cloned())
-}
-
-pub fn clear_provider_auth(config: &EffectiveConfig) -> anyhow::Result<Auth> {
-    Ok(remove_provider_auth(&config.paths, config.provider_id())?.auth)
-}
-
-pub fn load_context_budget(
+pub(crate) fn load_context_budget(
     config: &EffectiveConfig,
 ) -> anyhow::Result<crate::context::ContextBudget> {
     let settings = read_settings(&config.paths)?;

@@ -118,7 +118,7 @@ impl StdioConnection {
         id: RequestId,
         method: &str,
         params: Option<Value>,
-        cancellation: Option<&crate::agent::cancellation::AgentCancellation>,
+        cancellation: Option<&crate::cancellation::AgentCancellation>,
     ) -> McpResult<Value> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(McpError::Transport("MCP server is closed".to_string()));

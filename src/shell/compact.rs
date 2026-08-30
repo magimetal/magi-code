@@ -31,7 +31,7 @@ pub(super) fn handle_compact_builtin(
         settings,
         session,
         cwd: state.cwd.clone(),
-        cancellation: crate::agent::cancellation::AgentCancellation::default(),
+        cancellation: crate::cancellation::AgentCancellation::default(),
         custom_instructions: arg.map(str::to_string),
     })?;
     match result {

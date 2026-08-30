@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     agent::AgentOutputSink,
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         OutputEvent, ToolStatus,

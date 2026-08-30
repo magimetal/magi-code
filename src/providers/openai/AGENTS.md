@@ -2,12 +2,12 @@
 # src/providers/openai KNOWLEDGE BASE
 
 ## OVERVIEW
-OpenAI-family provider implementations: Codex Responses with OAuth/account headers and configured OpenAI-compatible chat/responses endpoints with named env-var or no-auth configuration.
+OpenAI-family provider implementations: Codex Responses with OAuth/account headers and configured OpenAI-compatible chat/responses endpoints with named env-var or no-auth configuration. This directory provides the family facade and shared `Provider` trait; the agent runner preparation path resolves selection, while `../factory.rs` validates and constructs providers.
 
 ## STRUCTURE
 ```text
 src/providers/openai/
-├── mod.rs        # family boundary and provider selection
+├── mod.rs        # OpenAI-family facade and shared `Provider` trait
 ├── codex.rs      # Codex Responses request/stream lifecycle
 ├── compatible.rs # configured compatible endpoint behavior
 ├── bodies.rs     # provider-specific request bodies
@@ -19,6 +19,7 @@ src/providers/openai/
 ## WHERE TO LOOK
 | Need | File | Notes |
 |------|------|-------|
+| Provider facade/trait | `mod.rs` | OpenAI-family re-exports and shared `Provider` trait; selection is resolved by the agent runner, not here. |
 | Codex request | `codex.rs`, `bodies.rs` | OAuth Responses body and replay item shaping. |
 | Compatible request | `compatible.rs`, `bodies.rs` | Chat-completions/responses mode and configured auth. |
 | Headers | `headers.rs` | Provider-specific credential lane and redaction. |

@@ -6,7 +6,7 @@ use super::{
     worker::{SubagentRunInput, failed_result_with_session, format_duration, run_one_subagent},
 };
 use crate::{
-    agent::cancellation::{AgentCancellation, AgentCancellationHandle},
+    cancellation::{AgentCancellation, AgentCancellationHandle},
     output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus},
 };
 use std::{

@@ -855,10 +855,11 @@ mod tests {
     fn skills_list_is_deterministic_and_empty_is_none() {
         let mut skills = SkillDiscovery::default();
         skills.skills.insert("zeta".to_string(), skill("zeta"));
-        skills.skills.insert(
-            "alpha".to_string(),
-            skill_with_description("alpha", "Alpha skill"),
-        );
+        let mut alpha = skill_with_description("alpha", "Alpha skill");
+        alpha
+            .frontmatter
+            .insert("argument-hint".to_string(), "path to files".to_string());
+        skills.skills.insert("alpha".to_string(), alpha);
 
         assert_eq!(render_skills_list(&SkillDiscovery::default()), "- none");
         assert_eq!(render_skills_list(&skills), "- alpha: Alpha skill\n- zeta");

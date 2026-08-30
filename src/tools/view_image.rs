@@ -5,7 +5,7 @@ use super::{
     fs::ExistingPathPolicy,
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::{OPENAI_CODEX_RELOGIN_GUIDANCE, ProviderCredential, ViewImageVisionModelSettings},
     output::redact_sensitive_text,
     providers::{
@@ -1041,7 +1041,7 @@ fn truncate_utf8_response(text: &str) -> (String, bool) {
 mod tests {
     use super::*;
     use crate::{
-        agent::cancellation::{AgentCancellation, AgentCancellationHandle},
+        cancellation::{AgentCancellation, AgentCancellationHandle},
         config::{CustomProviderConfig, ToolSettings, ViewImageToolSettings},
         tools::ToolRuntime,
     };

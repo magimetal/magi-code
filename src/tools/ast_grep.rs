@@ -9,7 +9,7 @@ use super::{
     workspace::WorkspaceWalkOptions,
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     process_environment::{self, SubprocessEnvProfile},
 };
 use serde_json::json;
@@ -352,7 +352,7 @@ fn ast_grep_failure_result(message: &str) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::cancellation::AgentCancellation;
+    use crate::cancellation::AgentCancellation;
     use serde_json::json;
     use std::{
         fs,

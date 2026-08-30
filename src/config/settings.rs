@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 mod agent;
 mod core;
 mod helpers;
@@ -13,45 +11,42 @@ mod tools;
 mod validation;
 mod wire;
 
+#[cfg(test)]
+pub(crate) use agent::DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES;
+pub(crate) use agent::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
 #[allow(unused_imports)]
 pub use agent::{
-    AutoCompactionSettings, CompactionSettings, DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES,
-    DEFAULT_TUI_SUBAGENT_CARD_ROWS, HerdrSettings, InstructionsSettings, IntegrationsSettings,
-    MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES, MAX_TUI_SUBAGENT_CARD_ROWS,
-    MIN_TUI_SUBAGENT_CARD_ROWS, ModelsSettings, SessionTitleSettings, SkillsSettings,
-    SubagentsSettings, TuiSettings,
+    AutoCompactionSettings, CompactionSettings, HerdrSettings, InstructionsSettings,
+    IntegrationsSettings, ModelsSettings, SessionTitleSettings, SkillsSettings, SubagentsSettings,
+    TuiSettings,
 };
-#[allow(unused_imports)]
+#[cfg(test)]
+pub(crate) use core::SessionSettings;
 pub use core::{
-    AnthropicCacheTtl, DEFAULT_SESSION_RETENTION_DAYS, FastSettings, OpenAiCodexSettings,
-    OpenAiResponsesSettings, SessionSettings, Settings, SettingsListKind, SettingsScope,
+    AnthropicCacheTtl, FastSettings, OpenAiCodexSettings, OpenAiResponsesSettings, Settings,
     TextVerbosity,
 };
-#[allow(unused_imports)]
-pub use providers::{
+pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
+#[cfg(test)]
+pub(crate) use providers::{
     DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS,
     DEFAULT_SUBAGENT_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS,
-    MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS, ProviderStreamSettings,
-    SelectedModelSettings, TtsrRuleSetting, TtsrSettings,
 };
-#[allow(unused_imports)]
+pub use providers::{ProviderStreamSettings, SelectedModelSettings, TtsrRuleSetting, TtsrSettings};
+pub(crate) use services::DEFAULT_MCP_TIMEOUT_SECONDS;
+#[cfg(test)]
+pub(crate) use services::{DEFAULT_LSP_DIAGNOSTICS_WAIT_MS, DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES};
 pub use services::{
-    DEFAULT_LSP_DIAGNOSTICS_WAIT_MS, DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES,
-    DEFAULT_MCP_TIMEOUT_SECONDS, LspServerConfig, LspServersSettings, LspSettings,
-    MAX_LSP_DIAGNOSTICS_WAIT_MS, MAX_LSP_IDLE_SHUTDOWN_MINUTES, MAX_MCP_TIMEOUT_SECONDS,
-    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
-    default_lsp_diagnostics_wait_ms, default_lsp_idle_shutdown_minutes,
+    LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,
+    McpServerConfig, McpServersSettings, McpStdioServerConfig,
 };
-#[allow(unused_imports)]
 pub use tools::{
-    AstGrepToolSettings, BashToolSettings, DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES,
-    DiagnosticsToolSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings,
-    ListFilesToolSettings, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES, ReadToolSettings,
-    ReferencesToolSettings, RepoMapToolSettings, SubagentsToolSettings,
-    ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings,
+    AstGrepToolSettings, BashToolSettings, FindToolSettings, GrepToolSettings,
+    HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, RepoMapToolSettings,
+    SubagentsToolSettings, ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings,
     ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
-    default_view_image_max_image_bytes,
 };
+pub(crate) use tools::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 
 pub(crate) use agent::{CompactionConfig, SessionTitleConfig};
 pub(crate) use core::AppearanceSettings;
@@ -65,11 +60,12 @@ pub(crate) use mutations::{
     set_skill_disabled_for_scope, set_subagent_profile_disabled, set_thinking_level,
     set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
 };
+#[cfg(test)]
+pub(crate) use persistence::load_config_with_settings;
 #[allow(unused_imports)]
 pub(crate) use persistence::{
-    load_config_with_settings, load_startup_config_with_settings, read_settings,
-    read_settings_document, read_settings_for_scope,
-    update_settings_for_scope_preserving_unknown_top_level_fields,
+    load_startup_config_with_settings, read_settings, read_settings_document,
+    read_settings_for_scope, update_settings_for_scope_preserving_unknown_top_level_fields,
     update_settings_preserving_unknown_top_level_fields,
 };
 #[allow(unused_imports)]

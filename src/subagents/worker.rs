@@ -8,11 +8,11 @@ use super::{
     scheduler::{SchedulerTaskReporter, TaskActivityFinisher},
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
     agent::{
         AgentOutputSink, AgentRunOutput, AgentRunRequest, AgentSession, ContextBudgetError,
         ContextBudgetPhase,
     },
+    cancellation::AgentCancellation,
     hooks::{HookPolicyError, HookRuntime},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityStatus, OutputEvent, redact_sensitive_text,
@@ -592,7 +592,7 @@ fn compact_child_session(
         Ok(None) => anyhow::bail!(
             "automatic subagent compaction produced no usable summary; the child session remains authoritative; no child continuation was sent"
         ),
-        Err(error) if crate::agent::cancellation::is_run_canceled(&error) => Err(error),
+        Err(error) if crate::cancellation::is_run_canceled(&error) => Err(error),
         Err(error) => {
             if error
                 .downcast_ref::<crate::sessions::CompactionRotationError>()

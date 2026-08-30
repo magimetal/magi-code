@@ -2,7 +2,7 @@
 # src/sessions KNOWLEDGE BASE
 
 ## OVERVIEW
-JSONL session boundary: ids, durable append, tolerant/strict replay, metadata cache, pruning, compaction checkpoints, titles, and git-worktree scope.
+JSONL session boundary: ids, durable append, tolerant/strict replay, metadata cache, pruning, compaction checkpoints, and git-worktree scope. Title-provider/background orchestration lives in `../session_titles.rs`; this directory owns durable recording.
 
 ## STRUCTURE
 ```text
@@ -14,7 +14,7 @@ src/sessions/
 ├── metadata.rs    # sidecar cache/rebuild and compaction lookup
 ├── prune.rs       # retention parsing/deletion
 ├── scope.rs       # primary worktree normalization
-└── titles.rs      # background title job/update
+└── store.rs       # secure session-root preparation and repair
 ```
 
 ## WHERE TO LOOK
@@ -24,7 +24,8 @@ src/sessions/
 | Append | `write.rs` | Lock, redact, append, flush/sync, rollback, metadata update. |
 | Replay | `read.rs`, `event.rs` | Bounded bytes, tolerant diagnostics, local-only filtering. |
 | Metadata | `metadata.rs` | Marker validation; JSONL remains source of truth. |
-| Prune/title/scope | `prune.rs`, `titles.rs`, `scope.rs` | Retention, background title, linked worktree rules. |
+| Title persistence | `write.rs`, `metadata.rs`; orchestration in `../session_titles.rs` | Bounded title events and latest-title metadata. |
+| Prune/scope/store | `prune.rs`, `scope.rs`, `store.rs` | Retention, linked worktree rules, and secure root preparation. |
 
 ## CONVENTIONS
 - Validate ids before path access: no empty, absolute, separator, `..`, dot-extension, or invalid characters.
@@ -32,7 +33,7 @@ src/sessions/
 - Metadata is a cache and invalidates on JSONL length/mtime/schema/id marker mismatch. Replay byte budgets use original line bytes, not reserialized values.
 - Tolerant reads report line number and safe error only; never include malformed line text. Keep diagnostic caps bounded.
 - Unknown event types remain replay-tolerated. Local-only events stay out of provider replay unless explicitly selected. Cancelled/failed partial assistant text remains replayable with terminal status.
-- Primary worktree scope is recorded for linked worktrees. Title input/output stays bounded; title failure is best effort.
+- Primary worktree scope is recorded for linked worktrees. Title persistence is bounded and best effort; title provider orchestration is outside this module.
 
 ## ANTI-PATTERNS
 - Do not bypass `Session::append_with_outcome`, locks, atomic/durable semantics, redaction, or id validation.

@@ -98,11 +98,11 @@ pub(crate) fn codex_oauth_requires_refresh(expires: Option<i64>, now: i64) -> bo
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Auth {
+pub(crate) struct Auth {
     #[serde(default)]
-    pub api_key: Option<String>,
+    pub(crate) api_key: Option<String>,
     #[serde(flatten)]
-    pub providers: BTreeMap<String, AuthProviderRecord>,
+    pub(crate) providers: BTreeMap<String, AuthProviderRecord>,
 }
 
 impl fmt::Debug for Auth {
@@ -175,7 +175,7 @@ impl AuthStore {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type")]
-pub enum AuthProviderRecord {
+pub(crate) enum AuthProviderRecord {
     #[serde(rename = "api_key")]
     ApiKey { key: String },
     #[serde(rename = "oauth")]
@@ -211,7 +211,7 @@ impl fmt::Debug for AuthProviderRecord {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub enum ProviderCredential {
+pub(crate) enum ProviderCredential {
     ApiKey {
         key: String,
     },
@@ -240,22 +240,6 @@ impl fmt::Debug for ProviderCredential {
 }
 
 impl ProviderCredential {
-    pub fn is_configured(&self) -> bool {
-        match self {
-            Self::ApiKey { key } => !key.is_empty(),
-            Self::OAuth { access, .. } => !access.is_empty(),
-            Self::NoAuth => true,
-        }
-    }
-
-    pub fn is_supported_for_provider(&self, provider: &str) -> bool {
-        matches!(
-            (provider, self),
-            (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { .. })
-                | (crate::providers::ANTHROPIC_PROVIDER, Self::ApiKey { .. })
-        )
-    }
-
     pub(crate) fn readiness_for_provider(
         &self,
         provider: &str,
@@ -292,7 +276,7 @@ pub(crate) struct ResolvedAuth {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub enum AuthState {
+pub(crate) enum AuthState {
     Ready {
         provider: String,
         credential: ProviderCredential,
@@ -322,11 +306,14 @@ impl fmt::Debug for AuthState {
 }
 
 impl AuthState {
-    pub fn for_provider(provider: impl Into<String>, auth: Option<&ProviderCredential>) -> Self {
+    pub(crate) fn for_provider(
+        provider: impl Into<String>,
+        auth: Option<&ProviderCredential>,
+    ) -> Self {
         Self::for_provider_with_custom(provider, auth, &BTreeMap::new())
     }
 
-    pub fn for_provider_with_custom(
+    pub(crate) fn for_provider_with_custom(
         provider: impl Into<String>,
         auth: Option<&ProviderCredential>,
         custom_providers: &BTreeMap<String, CustomProviderConfig>,
@@ -347,17 +334,17 @@ impl AuthState {
         }
     }
 
-    pub fn is_ready(&self) -> bool {
+    pub(crate) fn is_ready(&self) -> bool {
         matches!(self, Self::Ready { .. })
     }
 
-    pub fn provider(&self) -> &str {
+    pub(crate) fn provider(&self) -> &str {
         match self {
             Self::Ready { provider, .. } | Self::Missing { provider } => provider,
         }
     }
 
-    pub fn credential(&self) -> Option<&ProviderCredential> {
+    pub(crate) fn credential(&self) -> Option<&ProviderCredential> {
         match self {
             Self::Ready { credential, .. } => Some(credential),
             Self::Missing { .. } => None,
@@ -365,7 +352,7 @@ impl AuthState {
     }
 }
 
-pub fn resolve_provider_credential(
+pub(crate) fn resolve_provider_credential(
     provider: &str,
     auth: &Auth,
     cli_api_key: Option<String>,
@@ -505,7 +492,7 @@ fn standard_chatgpt_account_id_claim(value: &Value) -> Option<&str> {
         })
 }
 
-pub fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {
+pub(crate) fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {
     Ok(read_auth_store(paths)?.auth().clone())
 }
 
@@ -734,13 +721,13 @@ pub(crate) fn replace_provider_auth_if_matches(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogoutAuthRemoval {
-    pub provider_id: String,
-    pub removed: bool,
-    pub auth: Auth,
+pub(crate) struct LogoutAuthRemoval {
+    pub(crate) provider_id: String,
+    pub(crate) removed: bool,
+    pub(crate) auth: Auth,
 }
 
-pub fn remove_provider_auth(
+pub(crate) fn remove_provider_auth(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LogoutAuthRemoval> {

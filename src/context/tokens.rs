@@ -63,7 +63,7 @@ fn default_keep_recent_tokens() -> usize {
 }
 
 impl ContextBudgetOverride {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.max_tokens.is_none()
             && self.reserve_tokens.is_none()
             && self.keep_recent_tokens.is_none()
@@ -71,11 +71,11 @@ impl ContextBudgetOverride {
 }
 
 impl ContextBudget {
-    pub fn threshold_tokens(&self) -> usize {
+    pub(crate) fn threshold_tokens(&self) -> usize {
         self.max_tokens.saturating_sub(self.reserve_tokens)
     }
 
-    pub fn apply_model_override(&mut self, provider: &str, model: &str) {
+    pub(crate) fn apply_model_override(&mut self, provider: &str, model: &str) {
         let key = format!("{provider}/{model}");
         let Some(model_override) = self.model_overrides.get(&key) else {
             return;
@@ -92,7 +92,7 @@ impl ContextBudget {
     }
 }
 
-pub fn estimate_text_tokens(text: &str) -> usize {
+pub(crate) fn estimate_text_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(4).max(1)
 }
 

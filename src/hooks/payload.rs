@@ -9,6 +9,7 @@ use crate::{
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode},
     hex::lower_hex,
     output::{ToolDispatchContext, is_credential_like_key, redact_sensitive_text},
+    path_utils::lexical_normalize,
     providers::{ChatMessage, ProviderConversationItem, ToolCall},
     tools::ToolResult,
 };
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -848,20 +849,6 @@ fn nearest_existing_ancestor(path: &Path) -> anyhow::Result<PathBuf> {
             .parent()
             .ok_or_else(|| anyhow::anyhow!("no existing ancestor for '{}'", path.display()))?;
     }
-}
-
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
 }
 
 fn redact_json(value: &Value, redact_large_or_sensitive_content: bool) -> Value {

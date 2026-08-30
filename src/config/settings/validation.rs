@@ -75,14 +75,12 @@ fn validate_context_model_overrides(
 pub(crate) fn validate_lsp_settings(settings: &LspSettings) -> anyhow::Result<()> {
     if !(1..=MAX_LSP_DIAGNOSTICS_WAIT_MS).contains(&settings.diagnostics_wait_ms) {
         anyhow::bail!(
-            "lsp.diagnostics_wait_ms must be between 1 and {} milliseconds",
-            MAX_LSP_DIAGNOSTICS_WAIT_MS
+            "lsp.diagnostics_wait_ms must be between 1 and {MAX_LSP_DIAGNOSTICS_WAIT_MS} milliseconds"
         );
     }
     if !(1..=MAX_LSP_IDLE_SHUTDOWN_MINUTES).contains(&settings.idle_shutdown_minutes) {
         anyhow::bail!(
-            "lsp.idle_shutdown_minutes must be between 1 and {} minutes",
-            MAX_LSP_IDLE_SHUTDOWN_MINUTES
+            "lsp.idle_shutdown_minutes must be between 1 and {MAX_LSP_IDLE_SHUTDOWN_MINUTES} minutes"
         );
     }
     for (name, config) in &settings.servers {
@@ -125,8 +123,7 @@ fn validate_mcp_timeout(name: &str, timeout: Option<u64>) -> anyhow::Result<()> 
         && !(1..=MAX_MCP_TIMEOUT_SECONDS).contains(&timeout)
     {
         anyhow::bail!(
-            "mcp_servers.{name}.timeout must be between 1 and {} seconds",
-            MAX_MCP_TIMEOUT_SECONDS
+            "mcp_servers.{name}.timeout must be between 1 and {MAX_MCP_TIMEOUT_SECONDS} seconds"
         );
     }
     Ok(())
@@ -282,8 +279,7 @@ fn validate_provider_stream_timeout(field: &str, value: Option<u64>) -> anyhow::
         && !(1..=MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS).contains(&value)
     {
         anyhow::bail!(
-            "{field} must be between 1 and {} seconds",
-            MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS
+            "{field} must be between 1 and {MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS} seconds"
         );
     }
     Ok(())
@@ -315,8 +311,7 @@ impl SubagentsSettings {
             && retries > MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES
         {
             anyhow::bail!(
-                "subagents.schema_validation_max_retries must be between 0 and {}",
-                MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES
+                "subagents.schema_validation_max_retries must be between 0 and {MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES}"
             );
         }
         Ok(())
@@ -329,9 +324,7 @@ impl TuiSettings {
             && !(MIN_TUI_SUBAGENT_CARD_ROWS..=MAX_TUI_SUBAGENT_CARD_ROWS).contains(&rows)
         {
             anyhow::bail!(
-                "tui.subagent_card_rows must be between {} and {}",
-                MIN_TUI_SUBAGENT_CARD_ROWS,
-                MAX_TUI_SUBAGENT_CARD_ROWS,
+                "tui.subagent_card_rows must be between {MIN_TUI_SUBAGENT_CARD_ROWS} and {MAX_TUI_SUBAGENT_CARD_ROWS}"
             );
         }
         Ok(())

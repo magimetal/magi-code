@@ -133,6 +133,18 @@ impl ToolRuntime {
         let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(&settings)));
         Self::new_with_settings_and_disabled_tools(cwd, settings, disabled_tools, true)
     }
+    #[cfg(test)]
+    pub(super) fn with_forced_workspace_walk_diagnostics(
+        mut self,
+        walk_errors: usize,
+        entries_omitted: usize,
+    ) -> Self {
+        self.workspace_walker = Arc::new(workspace::WorkspaceWalker::with_forced_diagnostics(
+            walk_errors,
+            entries_omitted,
+        ));
+        self
+    }
 
     #[cfg(test)]
     fn settings_disabled_tool_names(settings: &crate::config::ToolSettings) -> HashSet<String> {
@@ -201,7 +213,7 @@ impl ToolRuntime {
             path_search: Arc::new(find::FindSearchService),
             fs_cache: Arc::new(fs_cache::FsCache::default()),
             hashline_snapshots: Arc::new(Mutex::new(HashlineSnapshotStore::default())),
-            workspace_walker: Arc::new(workspace::WorkspaceWalker),
+            workspace_walker: Arc::new(workspace::WorkspaceWalker::default()),
             skills: Arc::new(BTreeMap::new()),
             subagents: None,
             browser_state,
