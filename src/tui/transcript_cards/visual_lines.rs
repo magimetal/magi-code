@@ -441,10 +441,19 @@ pub(crate) fn visible_scrollback_visual_lines(
     let total_rows = {
         let mut cache = state.transcript_cache.borrow_mut();
         cache.touch_visual_width(width);
-        *cache
-            .scrollbar_rows
-            .entry(width)
-            .or_insert(estimated_total_rows)
+        // Refine windowed estimates while scrolling, then keep the exact full-range
+        // measurement once the start of the transcript has been reached.
+        let measurement = cache.scrollbar_rows.entry(width).or_insert(
+            transcript::CachedTranscriptScrollbarRows {
+                rows: estimated_total_rows,
+                exact: reached_start,
+            },
+        );
+        if !measurement.exact {
+            measurement.rows = estimated_total_rows;
+            measurement.exact = reached_start;
+        }
+        measurement.rows
     };
     let viewport_length = visible_rows;
     let position = total_rows

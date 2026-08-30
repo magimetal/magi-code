@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Corrected Mission Control transcript scrollbar measurement so the indicator refines with the visible scroll window and remains exact after reaching the transcript start.
+
 ## [0.72.0] - 2026-08-29
 
 ### Changed
