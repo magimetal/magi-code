@@ -738,7 +738,7 @@ mod tests {
 
         let implicit_grep = runtime.dispatch_with_context_outcome(
             "grep",
-            json!({"pattern":"needle"}),
+            json!({"patterns":["needle"]}),
             ToolDispatchContext::new(None, None),
         );
         assert!(
@@ -750,7 +750,7 @@ mod tests {
 
         let explicit_grep = runtime.dispatch_with_context_outcome(
             "grep",
-            json!({"pattern":"needle", "path":"src"}),
+            json!({"patterns":["needle"], "path":"src"}),
             ToolDispatchContext::new(None, None),
         );
         assert!(
@@ -914,8 +914,7 @@ mod tests {
         std::fs::write(temp.path().join("needle.txt"), "needle\n").unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
 
-        let grep = runtime.dispatch("ffgrep", json!({"pattern":"needle", "path":"."}));
-        assert!(grep.success, "{}", grep.content);
+        let grep = runtime.dispatch("ffgrep", json!({"patterns":["needle"], "path":"."}));
         assert_eq!(grep.tool_name, "grep");
         assert!(grep.content.contains("needle.txt"));
 

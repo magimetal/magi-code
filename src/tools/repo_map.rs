@@ -888,7 +888,7 @@ mod tests {
         fs::write(temp.path().join(".gitignore"), "ignored.rs\n").unwrap();
         fs::write(temp.path().join("ignored.rs"), "fn ignored() {}").unwrap();
         fs::write(temp.path().join("visible.rs"), "fn visible() {}").unwrap();
-        let walker = super::super::workspace::WorkspaceWalker;
+        let walker = super::super::workspace::WorkspaceWalker::default();
         let mut stats = RepoMapStats::default();
 
         let files = collect_files(
@@ -910,7 +910,7 @@ mod tests {
         fs::write(temp.path().join(".p4ignore"), "ignored.rs\n").unwrap();
         fs::write(temp.path().join("ignored.rs"), "fn ignored() {}").unwrap();
         fs::write(temp.path().join("visible.rs"), "fn visible() {}").unwrap();
-        let walker = super::super::workspace::WorkspaceWalker;
+        let walker = super::super::workspace::WorkspaceWalker::default();
         let mut stats = RepoMapStats::default();
 
         let files = collect_files(

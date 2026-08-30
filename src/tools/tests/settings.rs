@@ -178,7 +178,7 @@ gamma
     );
     assert!(written.success, "{}", written.content);
 
-    let grep = runtime.dispatch("grep", json!({"pattern":"find", "path": outside.path()}));
+    let grep = runtime.dispatch("grep", json!({"patterns":["find"], "path": outside.path()}));
     assert!(grep.success, "{}", grep.content);
 
     let restricted = ToolRuntime::new_with_settings(
@@ -217,7 +217,7 @@ SWAP 2.=2:
     );
     assert!(
         !restricted
-            .dispatch("grep", json!({"pattern":"find", "path": outside.path()}))
+            .dispatch("grep", json!({"patterns":["find"], "path": outside.path()}))
             .success
     );
     assert!(
@@ -282,7 +282,7 @@ fn search_tools_preserve_find_cwd_policy_and_grep_absolute_policy() {
 
     let grep_outside = runtime.dispatch(
         "grep",
-        json!({"pattern":"needle", "path": outside.path(), "limit": 1}),
+        json!({"patterns":["needle"], "path": outside.path(), "limit": 1}),
     );
     assert!(grep_outside.success, "{}", grep_outside.content);
 
@@ -301,7 +301,7 @@ fn search_tools_preserve_find_cwd_policy_and_grep_absolute_policy() {
     .unwrap();
     let blocked = restricted.dispatch(
         "grep",
-        json!({"pattern":"needle", "path": outside.path(), "limit": 1}),
+        json!({"patterns":["needle"], "path": outside.path(), "limit": 1}),
     );
     assert!(!blocked.success);
     assert!(blocked.content.contains("tools.grep.absolute_paths"));

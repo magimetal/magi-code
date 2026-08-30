@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(write.metadata, vec![("bytes".to_string(), "6".to_string())]);
 
         let grep = tool_display_summary(
-            &call("grep", json!({"pattern":"TODO","path":"src","limit":5})),
+            &call("grep", json!({"patterns":["TODO"],"path":"src","limit":5})),
             &result(
                 "grep",
                 true,

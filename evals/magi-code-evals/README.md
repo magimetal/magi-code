@@ -450,7 +450,7 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `bash` | 4 | Tool selection, `command` arg, `timeout`, canonical name vs `cmd` alias |
 | `browser` | 4 | Tool selection, `command` arg, `mode` |
 | `write` | 3 | Tool selection and `path`; `content` is intentionally not exact-matched because models often add conventional trailing newlines |
-| `grep` | 6 | Tool selection, `pattern`, `path`/`limit`/`context`, TODO/FIXME markers, mixed-search split with `ast_grep` |
+| `grep` | 6 | Tool selection, canonical `patterns[]`, `path`/`limit`/`context`, TODO/FIXME markers, mixed-search split with `ast_grep` |
 | `find` | 4 | Tool selection, `query`, `kind`/`limit` |
 | `hash_edit` | 3 | Tool selection for existing-file hashline edits, tail insertion, and move operations; multiline `input` is intentionally not exact-matched |
 | `list_files` | 3 | Tool selection, `path`, `include_directories`, direct non-recursive directory listing vs search |

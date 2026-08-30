@@ -518,7 +518,7 @@ mod tests {
 
         let result = service
             .path_search(
-                &workspace::WorkspaceWalker,
+                &workspace::WorkspaceWalker::default(),
                 FindPathSearchRequest {
                     cwd,
                     query: "outside".to_string(),
@@ -554,7 +554,7 @@ mod tests {
 
         let result = service
             .path_search(
-                &workspace::WorkspaceWalker,
+                &workspace::WorkspaceWalker::default(),
                 FindPathSearchRequest {
                     cwd,
                     query: "target".to_string(),
@@ -591,7 +591,7 @@ mod tests {
 
         let scoped = service
             .path_search(
-                &workspace::WorkspaceWalker,
+                &workspace::WorkspaceWalker::default(),
                 FindPathSearchRequest {
                     cwd: temp.path().to_path_buf(),
                     query: "target".to_string(),
@@ -623,7 +623,7 @@ mod tests {
 
         let result = service
             .path_search(
-                &workspace::WorkspaceWalker,
+                &workspace::WorkspaceWalker::default(),
                 FindPathSearchRequest {
                     cwd: temp.path().to_path_buf(),
                     query: "src target_file".to_string(),

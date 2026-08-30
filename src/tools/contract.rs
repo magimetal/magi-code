@@ -11,6 +11,7 @@ pub(crate) mod arg_key {
     pub(crate) const CONTENT: &str = "content";
     pub(crate) const INPUT: &str = "input";
     pub(crate) const PATTERN: &str = "pattern";
+    pub(crate) const PATTERNS: &str = "patterns";
     pub(crate) const LANGUAGE: &str = "language";
     pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const CONTEXT: &str = "context";
@@ -114,13 +115,9 @@ pub(crate) mod metadata_key {
     pub(crate) const LANGUAGE: &str = "language";
     pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
-    pub(crate) const OUTPUT_LINES_RETURNED: &str = "output_lines_returned";
     pub(crate) const TOTAL_MATCHED: &str = "total_matched";
     pub(crate) const INDEX_READY: &str = "index_ready";
     pub(crate) const FILES_SCANNED: &str = "files_scanned";
-    pub(crate) const BYTES_SCANNED: &str = "bytes_scanned";
-    pub(crate) const MATCH_LIMIT_REACHED: &str = "match_limit_reached";
-    pub(crate) const BYTE_LIMIT_REACHED: &str = "byte_limit_reached";
     pub(crate) const LIMIT_REASON: &str = "limit_reason";
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const KIND: &str = "kind";

@@ -520,19 +520,81 @@ impl HashEditArgs {
     }
 }
 
+pub(crate) const GREP_MAX_PATTERNS: usize = 8;
+pub(crate) const GREP_MAX_PATTERN_CHARS: usize = 512;
+pub(crate) const GREP_MAX_PATTERN_BYTES: usize = 1024;
+pub(crate) const GREP_MAX_PATTERN_TOTAL_BYTES: usize = 4096;
+pub(crate) const GREP_DEFAULT_LIMIT: usize = 50;
+pub(crate) const GREP_MAX_LIMIT: usize = 200;
+pub(crate) const GREP_MAX_OFFSET: usize = 10_000;
+pub(crate) const GREP_MAX_CONTEXT: usize = 20;
+pub(crate) const GREP_MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const GREP_MAX_SCAN_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const GREP_MAX_FILES: usize = 10_000;
+pub(crate) const GREP_DEADLINE_SECS: u64 = 10;
+pub(crate) const GREP_RANKED_PER_FILE: usize = 5;
+pub(crate) const GREP_OUTPUT_MAX_BYTES: usize = 65_536;
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum GrepMode {
+    Ranked,
+    Raw,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GrepArgs {
-    pub(crate) pattern: String,
+    pub(crate) patterns: Option<Vec<String>>,
+    pub(crate) pattern: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) limit: Option<usize>,
+    pub(crate) offset: Option<usize>,
     pub(crate) context: Option<usize>,
+    pub(crate) mode: Option<GrepMode>,
 }
 
 impl GrepArgs {
-    pub(crate) fn validate(self) -> anyhow::Result<Self> {
-        if self.limit == Some(0) {
-            anyhow::bail!("limit must be at least 1");
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        if self.patterns.is_some() && self.pattern.is_some() {
+            anyhow::bail!("provide either patterns or legacy pattern, not both");
+        }
+        if self.patterns.is_none() {
+            self.patterns = self.pattern.as_ref().map(|p| vec![p.clone()]);
+        }
+        let patterns = self
+            .patterns
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("patterns is required"))?;
+        if patterns.is_empty() || patterns.len() > GREP_MAX_PATTERNS {
+            anyhow::bail!("patterns must contain 1 to {GREP_MAX_PATTERNS} items");
+        }
+        let mut total = 0;
+        for (index, pattern) in patterns.iter().enumerate() {
+            if pattern.trim().is_empty() {
+                anyhow::bail!("patterns[{index}] must not be blank");
+            }
+            if pattern.chars().any(char::is_control) {
+                anyhow::bail!("patterns[{index}] must not contain control characters");
+            }
+            if pattern.chars().count() > GREP_MAX_PATTERN_CHARS
+                || pattern.len() > GREP_MAX_PATTERN_BYTES
+            {
+                anyhow::bail!("patterns[{index}] exceeds pattern bounds");
+            }
+            total += pattern.len();
+        }
+        if total > GREP_MAX_PATTERN_TOTAL_BYTES {
+            anyhow::bail!("patterns exceed 4096 UTF-8 bytes");
+        }
+        if self.limit.is_some_and(|n| n == 0 || n > GREP_MAX_LIMIT) {
+            anyhow::bail!("limit must be 1..{GREP_MAX_LIMIT}");
+        }
+        if self.offset.is_some_and(|n| n > GREP_MAX_OFFSET) {
+            anyhow::bail!("offset must be at most {GREP_MAX_OFFSET}");
+        }
+        if self.context.is_some_and(|n| n > GREP_MAX_CONTEXT) {
+            anyhow::bail!("context must be at most {GREP_MAX_CONTEXT}");
         }
         Ok(self)
     }

@@ -1,14 +1,63 @@
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 
-pub(super) fn build_matcher(pattern: &str) -> anyhow::Result<RegexMatcher> {
+#[derive(Debug)]
+pub(super) struct MatcherBuildResult {
+    pub(super) matchers: Vec<RegexMatcher>,
+    pub(super) patterns_adjusted: usize,
+    pub(super) literal_fallbacks: usize,
+}
+
+pub(super) fn build_matchers(patterns: &[String]) -> anyhow::Result<MatcherBuildResult> {
+    let mut result = MatcherBuildResult {
+        matchers: Vec::with_capacity(patterns.len()),
+        patterns_adjusted: 0,
+        literal_fallbacks: 0,
+    };
+
+    for pattern in patterns {
+        let built = build_matcher_with_stats(pattern)?;
+        result.patterns_adjusted += usize::from(built.adjusted);
+        result.literal_fallbacks += usize::from(built.literal_fallback);
+        result.matchers.push(built.matcher);
+    }
+
+    Ok(result)
+}
+
+struct BuiltMatcher {
+    matcher: RegexMatcher,
+    adjusted: bool,
+    literal_fallback: bool,
+}
+
+fn build_matcher_with_stats(pattern: &str) -> anyhow::Result<BuiltMatcher> {
     let sanitized = sanitize_braces(pattern);
     match compile(&sanitized) {
-        Ok(matcher) => Ok(matcher),
+        Ok(matcher) => Ok(BuiltMatcher {
+            matcher,
+            adjusted: sanitized != pattern,
+            literal_fallback: false,
+        }),
         Err(error) if is_group_error(&error.to_string()) => {
             let escaped = escape_unescaped_parentheses(&sanitized);
-            compile(&escaped).or_else(|_| compile(&regex::escape(pattern)))
+            match compile(&escaped) {
+                Ok(matcher) => Ok(BuiltMatcher {
+                    matcher,
+                    adjusted: escaped != pattern,
+                    literal_fallback: false,
+                }),
+                Err(_) => Ok(BuiltMatcher {
+                    matcher: compile(&regex::escape(pattern))?,
+                    adjusted: true,
+                    literal_fallback: true,
+                }),
+            }
         }
-        Err(_) => compile(&regex::escape(pattern)),
+        Err(_) => Ok(BuiltMatcher {
+            matcher: compile(&regex::escape(pattern))?,
+            adjusted: true,
+            literal_fallback: true,
+        }),
     }
 }
 
@@ -142,8 +191,11 @@ mod tests {
     use grep_matcher::Matcher;
 
     fn is_match(pattern: &str, haystack: &str) -> bool {
-        build_matcher(pattern)
+        build_matchers(&[pattern.to_owned()])
             .unwrap()
+            .matchers
+            .first()
+            .expect("one matcher")
             .is_match(haystack.as_bytes())
             .unwrap()
     }
@@ -180,5 +232,13 @@ mod tests {
     fn line_anchor_pattern_compiles() {
         assert!(is_match("^needle$", "needle"));
         assert!(!is_match("^needle$", "xneedle"));
+    }
+
+    #[test]
+    fn matcher_builder_reports_adjustments_and_fallbacks() {
+        let result = build_matchers(&["needle".into(), "${x}".into(), "[".into()]).unwrap();
+        assert_eq!(result.matchers.len(), 3);
+        assert_eq!(result.patterns_adjusted, 2);
+        assert_eq!(result.literal_fallbacks, 1);
     }
 }

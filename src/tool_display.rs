@@ -638,7 +638,7 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             }
         }
         Some(ToolCapability::Grep) => {
-            push_arg_string(lines, label::PATTERN, &call.arguments, arg_key::PATTERN);
+            push_grep_patterns(lines, &call.arguments);
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
             push_arg_or_meta_usize(
                 lines,
@@ -928,6 +928,39 @@ fn push_arg_or_meta_string_array(
     }
 }
 
+fn push_grep_patterns(lines: &mut Vec<String>, args: &Value) {
+    let patterns = args
+        .get(arg_key::PATTERNS)
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(redact_sensitive_text)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !patterns.is_empty() {
+        lines.push(format!("{}: {}", label::PATTERN, patterns.join(", ")));
+    } else {
+        push_arg_string(lines, label::PATTERN, args, arg_key::PATTERN);
+    }
+}
+
+fn grep_pattern_label(call: &ToolCall) -> String {
+    let patterns = call
+        .arguments
+        .get(arg_key::PATTERNS)
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+        .filter(|patterns| !patterns.is_empty())
+        .map(|patterns| patterns.join(", "))
+        .or_else(|| string_arg(&call.arguments, arg_key::PATTERN));
+    patterns
+        .map(|patterns| format!("{} {patterns}", call.name))
+        .unwrap_or_else(|| call.name.clone())
+}
+
 fn push_arg_or_meta_usize(
     lines: &mut Vec<String>,
     label: &str,
@@ -1050,11 +1083,10 @@ fn tool_label(call: &ToolCall) -> String {
                 })
                 .unwrap_or_else(|| call.name.clone())
         }
-        Some(ToolCapability::Grep | ToolCapability::AstGrep) => {
-            string_arg(&call.arguments, arg_key::PATTERN)
-                .map(|pattern| format!("{} {pattern}", call.name))
-                .unwrap_or_else(|| call.name.clone())
-        }
+        Some(ToolCapability::Grep) => grep_pattern_label(call),
+        Some(ToolCapability::AstGrep) => string_arg(&call.arguments, arg_key::PATTERN)
+            .map(|pattern| format!("{} {pattern}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::Find) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
             .unwrap_or_else(|| call.name.clone()),
@@ -1975,7 +2007,7 @@ mod tests {
         let grep = format_tool_block(
             &call(
                 "grep",
-                json!({"pattern":"fn main","path":"src","limit":5,"context":2}),
+                json!({"patterns":["fn main"],"path":"src","limit":5,"context":2}),
             ),
             &result(
                 "grep",
@@ -1988,6 +2020,10 @@ mod tests {
         assert!(grep.contains("CONTEXT: 2"));
         assert!(grep.contains("ENGINE: native"));
         assert!(!grep.contains("EXIT_CODE"));
+        assert_eq!(
+            tool_display_label(&call("grep", json!({"patterns":["alpha", "beta"]}))),
+            "grep alpha, beta"
+        );
         let find = format_tool_block(
             &call(
                 "find",
