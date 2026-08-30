@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Corrected Mission Control transcript scrollbar measurement so the indicator refines with the visible scroll window and remains exact after reaching the transcript start.
+- Preserved fresh Codex reasoning options in Mission Control when delayed startup metadata arrives after a model catalog refresh.
 
 ## [0.72.0] - 2026-08-29
 
