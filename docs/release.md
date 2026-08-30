@@ -13,7 +13,7 @@
 7. Verify crates.io exact version and isolated install. Tag only the published commit, push `main` before the immutable tag, then create a reviewed GitHub Release from changelog notes.
 
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
-
+The prompt-guidance evaluation harness and dedicated root `--dump-prompt` mode were retired on 2026-08-30. Historical release entries below retain their original notes.
 
 ## Release `v0.72.0`
 

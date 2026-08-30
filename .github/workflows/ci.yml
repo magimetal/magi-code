@@ -56,10 +56,6 @@ jobs:
           test "${{ steps.test-cli-smoke.outcome }}" = success
           test "${{ steps.test-doc.outcome }}" = success
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      - name: Check evals crate
-        run: |
-          cargo check --manifest-path evals/magi-code-evals/Cargo.toml --locked
-          cargo test --manifest-path evals/magi-code-evals/Cargo.toml --locked --quiet
       - name: Install cargo-deny
         env:
           CARGO_DENY_VERSION: 0.19.8

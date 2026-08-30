@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-08-23
 - **Decision Maker:** Magi Metal
-- **Related:** [CHANGELOG](../../CHANGELOG.md); [Provider authentication](../features/provider-authentication.md); [Troubleshooting](../features/troubleshooting.md); [PRD-0063](../prd/0063-built-in-view-image-tool.md); [PRD-0065](../prd/0065-prompt-guidance-eval-harness.md); [ADR-0043](0043-prompt-guidance-eval-harness-architecture.md); [ADR-0044](0044-view-image-tool-uses-tool-internal-vision-http-requests.md); [historical duplicate view-image ADR-0042](0042-view-image-tool-uses-tool-internal-vision-http-requests.md)
+- **Related:** [CHANGELOG](../../CHANGELOG.md); [Provider authentication](../features/provider-authentication.md); [Troubleshooting](../features/troubleshooting.md); [PRD-0063](../prd/0063-built-in-view-image-tool.md); [PRD-0065](../prd/0065-prompt-guidance-eval-harness.md); [ADR-0043](0043-prompt-guidance-eval-harness-architecture.md); [ADR-0044](0044-view-image-tool-uses-tool-internal-vision-http-requests.md); [ADR-0063](0063-remove-prompt-guidance-eval-harness.md); [historical duplicate view-image ADR-0042](0042-view-image-tool-uses-tool-internal-vision-http-requests.md)
 - **Supersedes:** Claude Code-specific scope in [ADR-0043](0043-prompt-guidance-eval-harness-architecture.md), [ADR-0044](0044-view-image-tool-uses-tool-internal-vision-http-requests.md), and the duplicate historical view-image record [ADR-0042](0042-view-image-tool-uses-tool-internal-vision-http-requests.md)
 
 ## Context
@@ -71,7 +71,7 @@ Users with a stale `claude-code/<model>` selection must explicitly choose `anthr
 
 ## Verification
 
-- **Automated:** Provider validation, model selection, catalog, login, eval, prompt-dump, and `view_image` tests prove `claude-code` is not an active route and that stale selections fail with `anthropic/<model>` and API-key guidance.
+- **Automated (at 2026-08-23 acceptance):** Provider validation, model selection, catalog, login, eval, prompt-dump, and `view_image` tests proved `claude-code` was not an active route and that stale selections failed with `anthropic/<model>` and API-key guidance.
 - **Automated:** Anthropic auth tests prove `ANTHROPIC_API_KEY` and provider-keyed API-key auth work while OAuth, no-auth, OpenAI keys, and Claude OAuth are rejected or unused.
 - **Automated:** Static checks prove no active Claude Code provider, OAuth, alias/catalog, eval, login, or image-request path remains, while historical ADR/PRD text is retained and linked to this ADR.
 - **Documentation:** Verify ADR/PRD indexes, status-history links, provider-authentication migration text, and troubleshooting guidance agree with the active runtime.
@@ -85,3 +85,4 @@ This decision removes a provider boundary, not Anthropic Messages support. The f
 ## Status History
 
 - 2026-08-23: Accepted; removed the Claude Code subscription provider and its provider-specific eval, image, catalog, and login paths; retained Anthropic Messages as API-key-only with a tombstoned `claude-code` id and explicit migration guidance.
+- 2026-08-30: [ADR-0063](0063-remove-prompt-guidance-eval-harness.md) later removed the complete prompt-guidance eval subsystem and dedicated root `--dump-prompt` mode; this ADR remains active for the Claude Code provider tombstone and API-key auth migration decision.

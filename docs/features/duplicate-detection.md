@@ -53,7 +53,7 @@ Generated `jscpd` JSON reports go under `target/duplicate-reports/jscpd/`; do no
 | jscpd | Duplication | 10.00% | 9.08% | -0.92 pp |
 | jscpd | Cloned blocks | 1,499 | 1,508 | +9 |
 
-### Round 2: eval providers + agent test fixtures
+### Round 2 (historical): provider/test fixture deduplication
 
 | Tool | Metric | After round 1 | After round 2 | Change |
 | --- | --- | ---: | ---: | ---: |

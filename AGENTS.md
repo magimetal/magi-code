@@ -21,7 +21,6 @@ magi-code/
 │   └── tui/             # worker-fed Mission Control projection and rendering
 ├── prompts/             # provider-visible prompt templates and tool descriptions
 ├── docs/                # feature contracts, ADRs, RFCs, and plans
-├── evals/               # separate `magi-code-evals` crate and cases
 ├── tests/               # integration and public-API contracts
 └── repos/               # tracked independent reference projects
 ```
@@ -41,7 +40,7 @@ magi-code/
 | Built-in tools and MCP | `src/tools/`, `src/shell/`, `src/mcp/` | Cwd containment, bounded output, process cleanup, routes, and credentials. |
 | Mission Control | `src/tui/` | Read the local guide before changing controller, state, input, or render code. |
 | Provider-visible inputs | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/` | Ordering, filtering, byte caps, and redaction affect model behavior. |
-| Contracts and maintainer checks | `docs/features/`, `docs/adr/`, `docs/rfc/`, `evals/` | Shipped feature docs outrank historical plans. |
+| Contracts and maintainer checks | `docs/features/`, `docs/adr/`, `docs/rfc/` | Shipped feature docs outrank historical plans. |
 
 ## Commands
 
@@ -54,7 +53,7 @@ cargo run --bin magi-code -- --help
 git diff --check
 ```
 
-CI uses locked equivalents, a release-profile check, named root test partitions, the eval crate tests, `cargo-deny`, and dependency inventory generation. The quiet full-suite command is the canonical local test invocation.
+CI uses locked equivalents, a release-profile check, named root test partitions, `cargo-deny`, and dependency inventory generation. The quiet full-suite command is the canonical local test invocation.
 
 ## Conventions
 
@@ -73,7 +72,7 @@ CI uses locked equivalents, a release-profile check, named root test partitions,
 - Do not log or fixture credentials, bearer headers, account identifiers, auth codes, raw session data, or secret provider responses.
 - Do not bypass MCP route validation, auth-token locking/permissions, hook payload redaction, session append boundaries, or tool containment checks.
 - Do not serialize TUI focus, layout, selection, scroll, modal, render-cache, or other display-only state into sessions or provider payloads.
-- Do not add agent guides under `tests/`, test subdirectories, `src/test_support`, `target/`, or generated/eval data directories. Independent projects under `repos/` keep their own local guidance.
+- Do not add agent guides under `tests/`, test subdirectories, `src/test_support`, or `target/`. Independent projects under `repos/` keep their own local guidance.
 - Keep tool-output measurement bounded and offline; it is reporting/measurement, not another tool-execution path.
 
 ## Notes
@@ -81,4 +80,4 @@ CI uses locked equivalents, a release-profile check, named root test partitions,
 - `TestBackend` tests validate Ratatui state/layout projection, not physical-terminal compatibility. TachyonFX is removed and is not an active effects architecture.
 - Live OAuth, provider, and model-catalog smoke tests need credentials and network; ordinary checks should remain credential-free.
 - Public API compatibility is checked with `cargo semver-checks` on pull requests. New public exports need intentional external-use evidence.
-- Regenerate this hierarchy with `$generate-agent-docs --create-new --filename=AGENTS.md --create-symlink=false`.
+- Regenerate this hierarchy with `$generate-agent-docs --mode=update --filename=AGENTS.md --create-symlink=false`.

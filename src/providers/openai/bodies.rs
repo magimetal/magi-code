@@ -389,6 +389,7 @@ fn chat_content_value(content: Option<&Value>) -> Value {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
     codex_responses_body_with_service_tier(model, request, None)
 }

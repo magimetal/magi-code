@@ -2,7 +2,7 @@
 # src/cli KNOWLEDGE BASE
 
 ## OVERVIEW
-CLI boundary for Clap-like argument parsing, validation, mode selection, output selection, sessions, MCP, prompt dumps, and diagnostics. It routes work; runtime modules own behavior.
+CLI boundary for Clap-like argument parsing, validation, mode selection, output selection, sessions, MCP, and diagnostics. It routes work; runtime modules own behavior.
 
 ## STRUCTURE
 ```text
@@ -15,7 +15,6 @@ src/cli/
 ├── sessions.rs     # session list/resume/prune routes
 ├── mcp.rs          # MCP setup route
 ├── diagnostics.rs  # diagnostic commands
-└── dump_prompt.rs  # redacted prompt preview route
 ```
 
 ## WHERE TO LOOK
@@ -25,7 +24,7 @@ src/cli/
 | Interactive run | `interactive.rs` | TUI/non-TUI startup and runtime handoff. |
 | Plain output | `print.rs`, `output.rs` | Transcript mode and renderer selection. |
 | Session/MCP | `sessions.rs`, `mcp.rs` | Command routing into owning managers. |
-| Prompt/diagnostics | `dump_prompt.rs`, `diagnostics.rs` | Bounded, redacted inspection paths. |
+| Diagnostics | `diagnostics.rs` | Bounded, redacted inspection paths. |
 
 ## CONVENTIONS
 - Keep CLI glue thin: parse flags, select mode, construct the runtime boundary, and return user-visible errors.
@@ -36,5 +35,5 @@ src/cli/
 
 ## ANTI-PATTERNS
 - Do not drive provider streams, dispatch tools, or write session JSONL directly from CLI parsing code.
-- Do not expose secrets in `--help`, prompt dumps, errors, or diagnostic output.
+- Do not expose secrets in `--help`, errors, or diagnostic output.
 - Do not add a second binary target or silently reinterpret an invalid flag combination.

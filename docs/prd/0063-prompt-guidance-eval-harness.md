@@ -1,10 +1,11 @@
 # PRD-0063: Prompt-Guidance Eval Harness
 
-- **Status:** Active
+- **Status:** Completed
 - **Date:** 2026-06-20
 - **Author:** Magi Metal
-- **Related:** [ADR-0043](../adr/0043-prompt-guidance-eval-harness-architecture.md); [Implementation Plan](../plans/prompt-guidance-eval-harness.md)
+- **Related:** [ADR-0043](../adr/0043-prompt-guidance-eval-harness-architecture.md); [ADR-0063](../adr/0063-remove-prompt-guidance-eval-harness.md); [Implementation Plan](../plans/prompt-guidance-eval-harness.md)
 - **Supersedes:** N/A
+> **Retirement note (2026-08-30):** This duplicate PRD record mirrors canonical [PRD-0065](0065-prompt-guidance-eval-harness.md). The shipped prompt-guidance eval harness and dedicated root `--dump-prompt` CLI were removed under [ADR-0063](../adr/0063-remove-prompt-guidance-eval-harness.md). This completed record is historical; no replacement was added.
 
 ## Problem Statement
 
@@ -92,3 +93,4 @@ The project needs a credential-controlled eval harness that exercises the actual
 - 2026-06-20: Marked Active after accepted implementation plan.
 - 2026-06-20: Draft created before implementation planning.
 - 2026-08-23: [ADR-0058](../adr/0058-remove-claude-code-subscription-provider.md) supersedes only the Claude Code portions of the original provider-matrix/user-story, adapter, and acceptance requirements above. The original Claude Code-inclusive wording is retained as historical; the current provider matrix is Anthropic API-key, OpenAI Codex, and OpenAI-compatible, and the non-Claude-Code portions remain active.
+- 2026-08-30: The completed prompt-guidance eval scope was retired after shipping; the eval harness and dedicated root `--dump-prompt` CLI were removed under [ADR-0063](../adr/0063-remove-prompt-guidance-eval-harness.md). This duplicate record remains historical and has no replacement.

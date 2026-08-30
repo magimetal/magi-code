@@ -109,7 +109,7 @@ Maintain in `docs/adr/README.md`:
 | 0040 | Remove TachyonFX from Mission Control | Accepted | 2026-06-14 |
 | 0041 | Opt-in Hook Provider Context Injection | Accepted | 2026-06-17 |
 | 0042 | after_assistant and after_reasoning Hook Phases | Accepted | 2026-06-14 |
-| 0043 | Prompt-Guidance Eval Harness Architecture | Accepted; Claude Code scope superseded by ADR-0058 | 2026-06-20 |
+| 0043 | Prompt-Guidance Eval Harness Architecture | Superseded by ADR-0063 | 2026-06-20 |
 | 0044 | View Image Tool Uses Tool-Internal Vision HTTP Requests | Accepted; Claude Code scope superseded by ADR-0058 | 2026-06-20 |
 | 0045 | MCP Stdio Client Tools | Accepted | 2026-06-21 |
 | 0046 | MCP OAuth Token Authentication | Accepted | 2026-06-21 |
@@ -129,6 +129,7 @@ Maintain in `docs/adr/README.md`:
 | 0060 | App-Owned Runtime Theming with Opaline | Accepted | 2026-08-24 | App-owned Opaline facade, bounded custom themes, depth-aware presentation, and reduced-motion policy; linked PRD-0079 |
 | 0061 | Unified Fast Preference and Explicit Custom Provider Capability | Accepted | 2026-08-27 | Global preference, explicit capability, returned-tier status, and session-local observations |
 | 0062 | Native Bounded Ranked/Raw `grep` | Accepted | 2026-08-29 |
+| 0063 | Remove Prompt-Guidance Eval Harness | Accepted | 2026-08-30 |
 ### Historical duplicate identifier
 
 `0042-view-image-tool-uses-tool-internal-vision-http-requests.md` is a retained historical duplicate of canonical [ADR-0044](0044-view-image-tool-uses-tool-internal-vision-http-requests.md), not a second ADR-0042 decision. Its Claude Code-specific scope is superseded by [ADR-0058](0058-remove-claude-code-subscription-provider.md). Canonical [ADR-0042](0042-after-assistant-and-after-reasoning-hook-phases.md) remains the hook-phases decision.
