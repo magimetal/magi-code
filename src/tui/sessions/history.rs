@@ -6,10 +6,17 @@ use crate::{
         ProviderContextInjectionDisplay, redact_sensitive_text,
     },
     providers::ToolCall,
-    sessions::{SessionEvent, SessionEventKind},
-    tools::ToolResult,
+    sessions::{SessionEvent, SessionEventKind, TurnStatus},
+    subagents::{
+        MAX_SUBAGENT_TASKS, SubagentStatus, SubagentTask, SubagentTaskResult, SubagentsArgs,
+        SubagentsOutput,
+    },
+    tools::{ToolResult, contract::tool_name},
     tui::{activity::ReasoningSummaryGroup, state},
 };
+
+const MAX_SUBAGENT_REPLAY_JSON_BYTES: usize = 4 * 1024 * 1024;
+const HYDRATED_SUBAGENT_DEPTH: usize = 1;
 
 pub(crate) fn hydrate_session_history(
     ui_state: &mut state::MissionControlState,
@@ -25,6 +32,8 @@ pub(crate) fn hydrate_session_history(
     let mut pending_assistant_text = String::new();
     let mut pending_assistant_timestamp = None;
     let mut projected_assistant_chunk_text = String::new();
+    let mut assistant_chunks_in_current_response = false;
+    let mut restored_terminal_assistant_text = false;
     let mut prior_assistant_chunk_text = String::new();
     let mut reasoning_group = ReasoningSummaryGroup::default();
     let mut reasoning_turn_sequence = 0usize;
@@ -42,17 +51,28 @@ pub(crate) fn hydrate_session_history(
                 prior_assistant_chunk_text.clear();
                 reasoning_group.reset();
                 reasoning_turn_sequence = reasoning_turn_sequence.saturating_add(1);
+                assistant_chunks_in_current_response = false;
+                restored_terminal_assistant_text = false;
                 if let Some(text) = event
                     .payload
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
-                    ui_state.apply_output_event_at(
-                        &OutputEvent::UserPrompt {
+                    let output_event = if event
+                        .payload
+                        .get("origin")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("automatic_compaction")
+                    {
+                        OutputEvent::AutomaticUserPrompt {
                             text: text.to_string(),
-                        },
-                        Some(event.timestamp),
-                    );
+                        }
+                    } else {
+                        OutputEvent::UserPrompt {
+                            text: text.to_string(),
+                        }
+                    };
+                    ui_state.apply_output_event_at(&output_event, Some(event.timestamp));
                 }
             }
             Some(SessionEventKind::AssistantChunk) => {
@@ -61,6 +81,9 @@ pub(crate) fn hydrate_session_history(
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
+                    if !text.trim().is_empty() {
+                        assistant_chunks_in_current_response = true;
+                    }
                     if !text.is_empty() {
                         pending_assistant_timestamp.get_or_insert(event.timestamp);
                     }
@@ -188,6 +211,7 @@ pub(crate) fn hydrate_session_history(
                     },
                     Some(event.timestamp),
                 );
+                hydrate_subagent_tool_call(&mut *ui_state, &activity_id, &call);
             }
             Some(SessionEventKind::ToolResult | SessionEventKind::ToolDisplayResult) => {
                 flush_pending_assistant_history(
@@ -205,6 +229,14 @@ pub(crate) fn hydrate_session_history(
                             .get(&call.id)
                             .cloned()
                             .unwrap_or_else(|| ActivityId::new(history_tool_activity_id(&call)));
+                        if call.name == tool_name::SUBAGENTS {
+                            hydrate_subagent_tool_result(
+                                &mut *ui_state,
+                                &activity_id,
+                                &call,
+                                &result,
+                            );
+                        }
                         let mut display_call = call.clone();
                         display_call.id = activity_id.as_str().to_string();
                         ui_state.apply_output_event_at(
@@ -230,18 +262,37 @@ pub(crate) fn hydrate_session_history(
                 }
             }
             Some(SessionEventKind::TurnStatus) => {
-                let status = match event
-                    .payload
-                    .get("status")
-                    .and_then(serde_json::Value::as_str)
+                let Some(payload) = event.turn_status_payload() else {
+                    continue;
+                };
+                if matches!(
+                    payload.status,
+                    TurnStatus::Cancelled | TurnStatus::Failed | TurnStatus::CompactionRequired
+                ) && !assistant_chunks_in_current_response
+                    && pending_assistant_text.trim().is_empty()
+                    && !restored_terminal_assistant_text
+                    && let Some(text) = payload.assistant_text.as_deref()
+                    && !text.trim().is_empty()
                 {
-                    Some("cancelled") => Some(ActivityStatus::Canceled),
-                    Some("failed") => Some(ActivityStatus::Failed),
+                    ui_state.apply_output_event_at(
+                        &OutputEvent::AssistantComplete {
+                            text: text.to_string(),
+                        },
+                        Some(event.timestamp),
+                    );
+                    restored_terminal_assistant_text = true;
+                }
+                let status = match payload.status {
+                    TurnStatus::Cancelled => Some(ActivityStatus::Canceled),
+                    TurnStatus::Failed => Some(ActivityStatus::Failed),
                     _ => None,
                 };
                 if let Some(status) = status {
-                    for call_id in tool_calls.keys() {
+                    for (call_id, call) in &tool_calls {
                         if let Some(id) = tool_activity_ids.get(call_id) {
+                            if call.name == tool_name::SUBAGENTS {
+                                finish_outstanding_subagent_tasks(&mut *ui_state, id, status);
+                            }
                             ui_state.apply_activity_event(ActivityEvent::Finished {
                                 id: id.clone(),
                                 status,
@@ -594,9 +645,8 @@ fn provider_context_injection_activity_id(
 ) -> ActivityId {
     let phase = injection.phase.as_str();
     if let Some(parent_activity_id) = parent_activity_id {
-        ActivityId::new(format!(
-            "{}/{phase}-provider-context-injection-{}",
-            parent_activity_id.as_str(),
+        parent_activity_id.child(format!(
+            "{phase}-provider-context-injection-{}",
             injection.content_key()
         ))
     } else {
@@ -709,6 +759,286 @@ fn session_event_tool_result(
             arguments: serde_json::json!({}),
         });
     Ok((call, result))
+}
+
+fn hydrate_subagent_tool_call(
+    ui_state: &mut state::MissionControlState,
+    parent_id: &ActivityId,
+    call: &ToolCall,
+) {
+    if call.name != tool_name::SUBAGENTS {
+        return;
+    }
+    let Some(arguments) = parse_bounded_subagents_args(&call.arguments) else {
+        return;
+    };
+    for (index, task) in arguments.tasks.iter().enumerate() {
+        let task_id = format!("g{}", index + 1);
+        ui_state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(format!("{}/{}", parent_id.as_str(), task_id)),
+            parent_id: Some(parent_id.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: hydrated_subagent_task_metadata(&task_id, task),
+        });
+    }
+}
+
+fn hydrate_subagent_tool_result(
+    ui_state: &mut state::MissionControlState,
+    parent_id: &ActivityId,
+    call: &ToolCall,
+    result: &ToolResult,
+) {
+    let output = parse_bounded_subagents_output(&result.content);
+    if let Some(output) = output.as_ref() {
+        ensure_hydrated_subagent_parent(ui_state, parent_id, call);
+        for task_result in &output.results {
+            let Some(task_activity_id) =
+                hydrated_subagent_task_activity_id(parent_id, &task_result.id)
+            else {
+                continue;
+            };
+            if !ui_state.nodes.contains_key(&task_activity_id) {
+                ui_state.apply_activity_event(ActivityEvent::Started {
+                    id: task_activity_id,
+                    parent_id: Some(parent_id.clone()),
+                    kind: ActivityKind::SubagentTask,
+                    status: ActivityStatus::Running,
+                    metadata: hydrated_subagent_result_metadata(task_result),
+                });
+            }
+        }
+    }
+
+    let task_ids = subagent_task_children(ui_state, parent_id);
+    if task_ids.is_empty() {
+        return;
+    }
+
+    let fallback_status = if result.success {
+        ActivityStatus::Success
+    } else {
+        ActivityStatus::Failed
+    };
+    let mut reconciled = std::collections::HashSet::new();
+    if let Some(output) = output {
+        for task_result in &output.results {
+            let Some(task_activity_id) =
+                hydrated_subagent_task_activity_id(parent_id, &task_result.id)
+            else {
+                continue;
+            };
+            if !task_ids.contains(&task_activity_id) || !reconciled.insert(task_activity_id.clone())
+            {
+                continue;
+            }
+            finish_hydrated_subagent_task(
+                ui_state,
+                task_activity_id,
+                Some(task_result),
+                fallback_status,
+            );
+        }
+    }
+
+    for task_activity_id in task_ids {
+        if !reconciled.contains(&task_activity_id) {
+            finish_hydrated_subagent_task(ui_state, task_activity_id, None, fallback_status);
+        }
+    }
+}
+
+fn ensure_hydrated_subagent_parent(
+    ui_state: &mut state::MissionControlState,
+    parent_id: &ActivityId,
+    call: &ToolCall,
+) {
+    if ui_state.nodes.contains_key(parent_id) {
+        return;
+    }
+    ui_state.apply_activity_event(ActivityEvent::Started {
+        id: parent_id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: crate::output::pending_activity_status(call),
+        metadata: ActivityMetadata::new(crate::output::tool_display_label(call)),
+    });
+}
+
+fn subagent_task_children(
+    ui_state: &state::MissionControlState,
+    parent_id: &ActivityId,
+) -> Vec<ActivityId> {
+    ui_state
+        .children
+        .get(parent_id)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| {
+            ui_state
+                .nodes
+                .get(id)
+                .is_some_and(|node| node.kind == ActivityKind::SubagentTask)
+        })
+        .collect()
+}
+
+fn finish_outstanding_subagent_tasks(
+    ui_state: &mut state::MissionControlState,
+    parent_id: &ActivityId,
+    status: ActivityStatus,
+) {
+    for id in subagent_task_children(ui_state, parent_id) {
+        let outstanding = ui_state.nodes.get(&id).is_some_and(|node| {
+            matches!(
+                node.status,
+                ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing
+            )
+        });
+        if outstanding {
+            ui_state.apply_activity_event(ActivityEvent::Finished {
+                id,
+                status,
+                metadata: None,
+            });
+        }
+    }
+}
+
+fn finish_hydrated_subagent_task(
+    ui_state: &mut state::MissionControlState,
+    id: ActivityId,
+    result: Option<&SubagentTaskResult>,
+    fallback_status: ActivityStatus,
+) {
+    let status = result
+        .map(subagent_result_activity_status)
+        .unwrap_or(fallback_status);
+    if let Some(result) = result {
+        ui_state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: subagent_result_preview(result),
+            metadata: None,
+            status: Some(status),
+        });
+    }
+    ui_state.apply_activity_event(ActivityEvent::Finished {
+        id,
+        status,
+        metadata: None,
+    });
+}
+
+fn parse_bounded_subagents_args(arguments: &serde_json::Value) -> Option<SubagentsArgs> {
+    let serialized = serde_json::to_vec(arguments).ok()?;
+    if serialized.len() > MAX_SUBAGENT_REPLAY_JSON_BYTES {
+        return None;
+    }
+    let arguments: SubagentsArgs = serde_json::from_slice(&serialized).ok()?;
+    arguments.validated_concurrency().ok()?;
+    Some(arguments)
+}
+
+fn parse_bounded_subagents_output(content: &str) -> Option<SubagentsOutput> {
+    if content.len() > MAX_SUBAGENT_REPLAY_JSON_BYTES {
+        return None;
+    }
+    let output: SubagentsOutput = serde_json::from_str(content).ok()?;
+    (output.results.len() <= MAX_SUBAGENT_TASKS).then_some(output)
+}
+
+fn hydrated_subagent_task_metadata(task_id: &str, task: &SubagentTask) -> ActivityMetadata {
+    hydrated_subagent_metadata(
+        task_id,
+        &task.intent,
+        task.identity.as_deref(),
+        task.agent.as_deref(),
+    )
+}
+
+fn hydrated_subagent_result_metadata(result: &SubagentTaskResult) -> ActivityMetadata {
+    hydrated_subagent_metadata(
+        &result.id,
+        &result.intent,
+        result.identity.as_deref(),
+        result.agent.as_deref(),
+    )
+}
+
+fn hydrated_subagent_metadata(
+    task_id: &str,
+    intent: &str,
+    identity: Option<&str>,
+    agent: Option<&str>,
+) -> ActivityMetadata {
+    let intent = bounded_subagent_metadata_value(intent);
+    let intent = if intent.is_empty() {
+        "task"
+    } else {
+        intent.as_str()
+    };
+    let label = format!("{task_id} · depth {HYDRATED_SUBAGENT_DEPTH} · {intent}");
+    let mut metadata = ActivityMetadata::new(bounded_subagent_metadata_value(&label));
+    metadata
+        .fields
+        .push(("depth".to_string(), HYDRATED_SUBAGENT_DEPTH.to_string()));
+    if let Some(identity) = identity {
+        let identity = bounded_subagent_metadata_value(identity);
+        if !identity.is_empty() {
+            metadata.fields.push(("identity".to_string(), identity));
+        }
+    }
+    if let Some(agent) = agent {
+        let agent = bounded_subagent_metadata_value(agent);
+        if !agent.is_empty() {
+            metadata.fields.push(("agent".to_string(), agent));
+        }
+    }
+    metadata
+}
+
+fn bounded_subagent_metadata_value(value: &str) -> String {
+    crate::tui::activity::sanitize_and_bound_preview(value)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn hydrated_subagent_task_activity_id(parent_id: &ActivityId, task_id: &str) -> Option<ActivityId> {
+    let digits = task_id.strip_prefix('g')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let index = digits.parse::<usize>().ok()?;
+    if !(1..=MAX_SUBAGENT_TASKS).contains(&index) || format!("g{index}") != task_id {
+        return None;
+    }
+    Some(ActivityId::new(format!(
+        "{}/{}",
+        parent_id.as_str(),
+        task_id
+    )))
+}
+
+fn subagent_result_activity_status(result: &SubagentTaskResult) -> ActivityStatus {
+    match &result.status {
+        SubagentStatus::Completed => ActivityStatus::Success,
+        SubagentStatus::Failed => ActivityStatus::Failed,
+    }
+}
+
+fn subagent_result_preview(result: &SubagentTaskResult) -> String {
+    let preview = match &result.status {
+        SubagentStatus::Completed => result.output.as_str(),
+        SubagentStatus::Failed => result
+            .error
+            .as_deref()
+            .filter(|error| !error.trim().is_empty())
+            .unwrap_or(result.output.as_str()),
+    };
+    crate::tui::activity::sanitize_and_bound_preview(preview)
 }
 
 fn hydrate_subdir_instruction_load_event(
@@ -1270,7 +1600,7 @@ mod tests {
     }
 
     #[test]
-    fn hydrate_interrupted_tool_uses_terminal_status_and_keeps_params() {
+    fn hydrate_interrupted_tool_accepts_legacy_canceled_status_and_keeps_params() {
         let temp = tempfile::TempDir::new().unwrap();
         let events = vec![
             crate::sessions::SessionEvent::new(
@@ -1283,7 +1613,7 @@ mod tests {
                 "turn_status",
                 "interrupted".to_string(),
                 temp.path().to_path_buf(),
-                serde_json::json!({"status":"cancelled","assistant_text":""}),
+                serde_json::json!({"status":"canceled","assistant_text":""}),
             ),
         ];
         let mut ui_state = state::MissionControlState::default();
@@ -1297,6 +1627,50 @@ mod tests {
         assert!(detail.contains("\"metadata\": {}"), "{detail}");
         let (_, output) = detail.split_once("Sanitized Output:").unwrap();
         assert!(output.trim().is_empty(), "{detail}");
+    }
+
+    #[test]
+    fn hydrate_interrupted_tools_close_with_malformed_assistant_text() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for (status, expected_status, expected_label) in [
+            ("failed", ActivityStatus::Failed, "Status: FAILED"),
+            ("cancelled", ActivityStatus::Canceled, "Status: CANCELED"),
+        ] {
+            let session_id = format!("interrupted-{status}");
+            let events = vec![
+                crate::sessions::SessionEvent::new(
+                    "tool_call",
+                    session_id.clone(),
+                    temp.path().to_path_buf(),
+                    serde_json::json!({
+                        "id":"call_interrupted",
+                        "name":"write",
+                        "arguments":{"path":"a.txt","content":"draft"}
+                    }),
+                ),
+                crate::sessions::SessionEvent::new(
+                    "turn_status",
+                    session_id,
+                    temp.path().to_path_buf(),
+                    serde_json::json!({
+                        "status":status,
+                        "assistant_text":{"not":"text"}
+                    }),
+                ),
+            ];
+            let mut ui_state = state::MissionControlState::default();
+
+            hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+            let node = ui_state
+                .nodes
+                .get(&ActivityId::new("call_interrupted"))
+                .unwrap();
+            assert_eq!(node.status, expected_status, "{status}: {node:?}");
+            let detail = ui_state.selected_activity_text();
+            assert!(detail.contains(expected_label), "{status}: {detail}");
+            assert!(detail.contains("\"path\": \"a.txt\""), "{status}: {detail}");
+        }
     }
 
     #[test]
@@ -1681,6 +2055,154 @@ mod tests {
         );
     }
 
+    #[test]
+    fn hydrate_automatic_compaction_prompt_preserves_legacy_display_provenance() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut event = crate::sessions::SessionEvent::new(
+            "user_input",
+            "automatic-prompt".to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({
+                "text":"continue after compaction",
+                "origin":"automatic_compaction"
+            }),
+        );
+        event.timestamp =
+            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 3, 4, 5).unwrap();
+        let timestamp = event.timestamp;
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &[event], &InjectedContentSettings::default());
+
+        assert_eq!(
+            ui_state.transcript.get(0).unwrap().kind(),
+            &crate::tui::transcript::TranscriptEntryKind::UserPrompt { automatic: true }
+        );
+        let card = &crate::tui::transcript_cards::project_cards(&ui_state)[0];
+        assert_eq!(
+            card.role,
+            crate::tui::transcript_cards::TranscriptCardRole::Diagnostic
+        );
+        assert_eq!(card.body, "you [automatic]: continue after compaction");
+        assert!(
+            crate::tui::transcript_cards::visual_text(&ui_state)
+                .contains("you [automatic]: continue after compaction")
+        );
+        assert_eq!(
+            ui_state.transcript_timestamp(0),
+            Some(timestamp.with_timezone(&chrono::Local))
+        );
+    }
+
+    #[test]
+    fn hydrate_terminal_status_restores_chunkless_assistant_text_once() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for wire_status in ["cancelled", "failed", "compaction_required"] {
+            let session_id = format!("terminal-{wire_status}");
+            let event = |event_type, payload| {
+                crate::sessions::SessionEvent::new(
+                    event_type,
+                    session_id.clone(),
+                    temp.path().to_path_buf(),
+                    payload,
+                )
+            };
+            let user = event("user_input", serde_json::json!({"text":"prompt"}));
+            let mut terminal = event(
+                "turn_status",
+                serde_json::json!({
+                    "status":wire_status,
+                    "assistant_text":"partial answer"
+                }),
+            );
+            terminal.timestamp =
+                chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 3, 4, 6).unwrap();
+            let terminal_timestamp = terminal.timestamp;
+            let repeated = event(
+                "turn_status",
+                serde_json::json!({
+                    "status":wire_status,
+                    "assistant_text":"different duplicate"
+                }),
+            );
+            let mut ui_state = state::MissionControlState::default();
+
+            hydrate_session_history(
+                &mut ui_state,
+                &[user, terminal, repeated],
+                &InjectedContentSettings::default(),
+            );
+
+            assert_eq!(
+                ui_state.transcript,
+                vec![
+                    "you: prompt".to_string(),
+                    "assistant: partial answer".to_string(),
+                ],
+                "{wire_status}"
+            );
+            assert_eq!(
+                ui_state.transcript.get(1).unwrap().kind(),
+                &crate::tui::transcript::TranscriptEntryKind::Assistant
+            );
+            assert_eq!(
+                ui_state.transcript_timestamp(1),
+                Some(terminal_timestamp.with_timezone(&chrono::Local)),
+                "{wire_status}"
+            );
+        }
+    }
+
+    #[test]
+    fn hydrate_terminal_status_skips_existing_chunks_and_malformed_text() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                "terminal-chunk".to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let mut with_chunk = state::MissionControlState::default();
+        hydrate_session_history(
+            &mut with_chunk,
+            &[
+                event("user_input", serde_json::json!({"text":"prompt"})),
+                event("assistant_chunk", serde_json::json!({"text":"streamed"})),
+                event(
+                    "turn_status",
+                    serde_json::json!({
+                        "status":"failed",
+                        "assistant_text":"fallback must not duplicate"
+                    }),
+                ),
+            ],
+            &InjectedContentSettings::default(),
+        );
+        assert_eq!(
+            with_chunk.transcript,
+            vec!["you: prompt".to_string(), "assistant: streamed".to_string()]
+        );
+
+        let mut malformed = state::MissionControlState::default();
+        hydrate_session_history(
+            &mut malformed,
+            &[
+                event("user_input", serde_json::json!({"text":"prompt"})),
+                event(
+                    "turn_status",
+                    serde_json::json!({
+                        "status":"failed",
+                        "assistant_text":{"not":"text"}
+                    }),
+                ),
+            ],
+            &InjectedContentSettings::default(),
+        );
+        assert_eq!(malformed.transcript, vec!["you: prompt".to_string()]);
+    }
+
     fn provider_context_injection_event(
         path: &std::path::Path,
         status: &str,
@@ -1817,6 +2339,373 @@ mod tests {
         hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 
         assert_eq!(ui_state.transcript, vec!["hook: ok".to_string()]);
+    }
+
+    #[test]
+    fn hydrate_session_history_restores_subagent_children_and_card_statuses() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "subagent-history";
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let output = serde_json::json!({
+            "summary": {"total": 2, "completed": 1, "failed": 1},
+            "results": [
+                {
+                    "id": "g1",
+                    "status": "completed",
+                    "intent": "inspect hydration",
+                    "agent": "reviewer",
+                    "identity": null,
+                    "cwd": temp.path().display().to_string(),
+                    "session_id": null,
+                    "session_path": null,
+                    "changed_files": [],
+                    "output": "child completed",
+                    "output_truncated": false,
+                    "error": null
+                },
+                {
+                    "id": "g2",
+                    "status": "failed",
+                    "intent": "check fallback",
+                    "agent": null,
+                    "identity": null,
+                    "cwd": temp.path().display().to_string(),
+                    "session_id": null,
+                    "session_path": null,
+                    "changed_files": [],
+                    "output": "",
+                    "output_truncated": false,
+                    "error": "child failed"
+                }
+            ]
+        });
+        let events = vec![
+            event(
+                "tool_call",
+                serde_json::json!({
+                    "id": "call_subagents",
+                    "name": tool_name::SUBAGENTS,
+                    "arguments": {
+                        "tasks": [
+                            {
+                                "intent": "inspect hydration",
+                                "agent": "reviewer",
+                                "identity": "frontend-dev",
+                                "context": "private child context",
+                                "cwd": null
+                            },
+                            {
+                                "intent": "check fallback",
+                                "agent": null,
+                                "identity": null,
+                                "context": null,
+                                "cwd": null
+                            }
+                        ],
+                        "concurrency": 2
+                    }
+                }),
+            ),
+            event(
+                "tool_result",
+                serde_json::json!({
+                    "call_id": "call_subagents",
+                    "result": {
+                        "tool_name": tool_name::SUBAGENTS,
+                        "success": false,
+                        "content": serde_json::to_string(&output).unwrap(),
+                        "metadata": {}
+                    }
+                }),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        let parent = ActivityId::new("call_subagents");
+        let g1 = ActivityId::new("call_subagents/g1");
+        let g2 = ActivityId::new("call_subagents/g2");
+        assert_eq!(
+            ui_state.children.get(&parent),
+            Some(&vec![g1.clone(), g2.clone()])
+        );
+        assert_eq!(ui_state.nodes[&g1].kind, ActivityKind::SubagentTask);
+        assert_eq!(ui_state.nodes[&g1].status, ActivityStatus::Success);
+        assert_eq!(ui_state.nodes[&g1].preview, "child completed");
+        assert_eq!(
+            ui_state.nodes[&g1].metadata.label,
+            "g1 · depth 1 · inspect hydration"
+        );
+        assert_eq!(
+            ui_state.nodes[&g1].metadata.fields[1],
+            ("identity".to_string(), "frontend-dev".to_string())
+        );
+        assert_eq!(ui_state.nodes[&g2].status, ActivityStatus::Failed);
+        assert_eq!(ui_state.nodes[&g2].preview, "child failed");
+        assert!(ui_state.nodes[&g1].metadata.detail.is_none());
+
+        let card = &crate::tui::transcript_cards::project_cards(&ui_state)[0];
+        assert_eq!(
+            card.role,
+            crate::tui::transcript_cards::TranscriptCardRole::SubagentBatch
+        );
+        assert_eq!(card.children.len(), 2);
+        assert_eq!(card.children[0].task_id, "g1");
+        assert_eq!(
+            card.children[0].status,
+            crate::tui::transcript_cards::TranscriptCardStatus::Success
+        );
+        assert_eq!(card.children[1].task_id, "g2");
+        assert_eq!(
+            card.children[1].status,
+            crate::tui::transcript_cards::TranscriptCardStatus::Failed
+        );
+        let summary = card.subagent_card.as_ref().expect("subagent card summary");
+        assert_eq!(
+            (summary.total, summary.done, summary.failed, summary.running),
+            (2, 1, 1, 0)
+        );
+        assert!(!card.children[0].label.contains("private child context"));
+    }
+
+    #[test]
+    fn hydrate_session_history_falls_back_to_parent_status_for_malformed_subagent_output() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "malformed-subagent-history";
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let events = vec![
+            event(
+                "tool_call",
+                serde_json::json!({
+                    "id": "call_subagents",
+                    "name": tool_name::SUBAGENTS,
+                    "arguments": {
+                        "tasks": [{"intent": "recover child status"}],
+                        "concurrency": 1
+                    }
+                }),
+            ),
+            event(
+                "tool_result",
+                serde_json::json!({
+                    "call_id": "call_subagents",
+                    "result": {
+                        "tool_name": tool_name::SUBAGENTS,
+                        "success": true,
+                        "content": "not structured subagent output",
+                        "metadata": {}
+                    }
+                }),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        let child = ActivityId::new("call_subagents/g1");
+        assert_eq!(ui_state.nodes[&child].status, ActivityStatus::Success);
+        assert!(ui_state.nodes[&child].preview.is_empty());
+        let card = &crate::tui::transcript_cards::project_cards(&ui_state)[0];
+        assert_eq!(card.children.len(), 1);
+        assert_eq!(
+            card.children[0].status,
+            crate::tui::transcript_cards::TranscriptCardStatus::Success
+        );
+    }
+
+    #[test]
+    fn hydrate_session_history_finishes_subagent_children_on_terminal_turn_status() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "interrupted-subagent-history";
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+
+        for (turn_status, expected_status) in [
+            ("cancelled", ActivityStatus::Canceled),
+            ("failed", ActivityStatus::Failed),
+        ] {
+            let events = vec![
+                event(
+                    "tool_call",
+                    serde_json::json!({
+                        "id": "call_subagents",
+                        "name": tool_name::SUBAGENTS,
+                        "arguments": {
+                            "tasks": [{"intent": "first child"}, {"intent": "second child"}],
+                            "concurrency": 2
+                        }
+                    }),
+                ),
+                event("turn_status", serde_json::json!({"status": turn_status})),
+            ];
+            let mut ui_state = state::MissionControlState::default();
+
+            hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+            let parent = ActivityId::new("call_subagents");
+            assert_eq!(ui_state.nodes[&parent].status, expected_status);
+            for task_id in ["g1", "g2"] {
+                let child = ActivityId::new(format!("call_subagents/{task_id}"));
+                assert_eq!(ui_state.nodes[&child].status, expected_status);
+            }
+        }
+    }
+
+    #[test]
+    fn hydrate_session_history_restores_subagents_from_result_without_usable_call() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "result-only-subagent-history";
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let output = serde_json::json!({
+            "summary": {"total": 2, "completed": 1, "failed": 1},
+            "results": [
+                {
+                    "id": "g1",
+                    "status": "completed",
+                    "intent": "recover child",
+                    "agent": "reviewer",
+                    "identity": "frontend-dev",
+                    "cwd": "/private/child",
+                    "session_id": "child-session",
+                    "session_path": "/private/child/session.json",
+                    "changed_files": ["/private/child/file"],
+                    "output": "child completed",
+                    "output_truncated": false,
+                    "error": null
+                },
+                {
+                    "id": "g2",
+                    "status": "failed",
+                    "intent": "recover failed child",
+                    "agent": null,
+                    "identity": null,
+                    "cwd": "/private/child-2",
+                    "session_id": null,
+                    "session_path": "/private/child-2/session.json",
+                    "changed_files": ["/private/child-2/file"],
+                    "output": "",
+                    "output_truncated": false,
+                    "error": "child failed"
+                }
+            ]
+        });
+        let output_content = serde_json::to_string(&output).unwrap();
+
+        for preceding_call in [
+            Some(serde_json::json!({
+                "id": "call_subagents",
+                "name": tool_name::SUBAGENTS,
+                "arguments": {"tasks": "malformed"}
+            })),
+            None,
+        ] {
+            let mut events = Vec::new();
+            if let Some(preceding_call) = preceding_call {
+                events.push(event("tool_call", preceding_call));
+            }
+            events.push(event(
+                "tool_result",
+                serde_json::json!({
+                    "call_id": "call_subagents",
+                    "result": {
+                        "tool_name": tool_name::SUBAGENTS,
+                        "success": false,
+                        "content": output_content.clone(),
+                        "metadata": {}
+                    }
+                }),
+            ));
+            let mut ui_state = state::MissionControlState::default();
+
+            hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+            let parent = ActivityId::new("call_subagents");
+            let g1 = ActivityId::new("call_subagents/g1");
+            let g2 = ActivityId::new("call_subagents/g2");
+            assert_eq!(ui_state.nodes[&parent].kind, ActivityKind::Tool);
+            assert_eq!(
+                ui_state.children.get(&parent),
+                Some(&vec![g1.clone(), g2.clone()])
+            );
+            assert_eq!(ui_state.nodes[&g1].parent_id, Some(parent.clone()));
+            assert_eq!(ui_state.nodes[&g1].status, ActivityStatus::Success);
+            assert_eq!(ui_state.nodes[&g1].preview, "child completed");
+            assert_eq!(ui_state.nodes[&g2].status, ActivityStatus::Failed);
+            assert_eq!(ui_state.nodes[&g2].preview, "child failed");
+            assert_eq!(
+                ui_state.nodes[&g1].metadata.label,
+                "g1 · depth 1 · recover child"
+            );
+            assert_eq!(
+                ui_state.nodes[&g1].metadata.fields,
+                vec![
+                    ("depth".to_string(), "1".to_string()),
+                    ("identity".to_string(), "frontend-dev".to_string()),
+                    ("agent".to_string(), "reviewer".to_string()),
+                ]
+            );
+
+            let link = ui_state
+                .transcript_activity_links
+                .values()
+                .next()
+                .expect("result transcript link");
+            assert_eq!(link.activity_id, parent);
+            assert_eq!(link.tool_name, tool_name::SUBAGENTS);
+            let card = &crate::tui::transcript_cards::project_cards(&ui_state)[0];
+            assert_eq!(
+                card.role,
+                crate::tui::transcript_cards::TranscriptCardRole::SubagentBatch
+            );
+            assert_eq!(card.children.len(), 2);
+            assert_eq!(
+                card.children
+                    .iter()
+                    .map(|child| child.status)
+                    .collect::<Vec<_>>(),
+                vec![
+                    crate::tui::transcript_cards::TranscriptCardStatus::Success,
+                    crate::tui::transcript_cards::TranscriptCardStatus::Failed,
+                ]
+            );
+            assert!(card.children.iter().all(|child| {
+                !child.label.contains("/private") && !child.body.contains("/private")
+            }));
+            assert!(
+                !ui_state
+                    .transcript
+                    .iter()
+                    .any(|line| line.contains("/private"))
+            );
+        }
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::process_environment::{self, SubprocessEnvProfile};
 use std::{
     io,
     path::Path,
@@ -23,19 +24,25 @@ pub(crate) enum ShellStdin {
 pub(crate) enum ShellEnvPolicy {
     /// Inherit ambient environment for user-facing shell tools.
     Ambient,
-    /// Deny by default; keep only PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, LC_*.
+    /// Deny by default and never load shell startup profiles.
     Sanitized,
 }
 #[cfg(unix)]
-fn shell_invocations() -> &'static [ShellInvocation] {
-    &[ShellInvocation {
-        program: "/bin/bash",
-        args: &["-lc"],
-    }]
+fn shell_invocations(env: ShellEnvPolicy) -> &'static [ShellInvocation] {
+    match env {
+        ShellEnvPolicy::Ambient => &[ShellInvocation {
+            program: "/bin/bash",
+            args: &["-lc"],
+        }],
+        ShellEnvPolicy::Sanitized => &[ShellInvocation {
+            program: "/bin/bash",
+            args: &["--noprofile", "--norc", "-c"],
+        }],
+    }
 }
 
 #[cfg(windows)]
-fn shell_invocations() -> &'static [ShellInvocation] {
+fn shell_invocations(_env: ShellEnvPolicy) -> &'static [ShellInvocation] {
     &[
         ShellInvocation {
             program: "pwsh",
@@ -49,7 +56,7 @@ fn shell_invocations() -> &'static [ShellInvocation] {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn shell_invocations() -> &'static [ShellInvocation] {
+fn shell_invocations(_env: ShellEnvPolicy) -> &'static [ShellInvocation] {
     &[]
 }
 
@@ -59,7 +66,7 @@ pub(crate) fn spawn_platform_shell(
     stdin: ShellStdin,
     env: ShellEnvPolicy,
 ) -> io::Result<Child> {
-    try_shell_invocations(shell_invocations(), |invocation| {
+    try_shell_invocations(shell_invocations(env), |invocation| {
         let mut command_builder = Command::new(invocation.program);
         command_builder
             .args(invocation.args)
@@ -72,7 +79,7 @@ pub(crate) fn spawn_platform_shell(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if env == ShellEnvPolicy::Sanitized {
-            apply_sanitized_shell_env(&mut command_builder);
+            process_environment::apply_profile(&mut command_builder, SubprocessEnvProfile::Shell);
         }
         #[cfg(unix)]
         {
@@ -82,25 +89,6 @@ pub(crate) fn spawn_platform_shell(
         }
         command_builder.spawn()
     })
-}
-
-fn apply_sanitized_shell_env(command: &mut Command) {
-    command.env_clear();
-    for (key, value) in std::env::vars_os() {
-        if allowed_sanitized_shell_env(&key) {
-            command.env(key, value);
-        }
-    }
-}
-
-fn allowed_sanitized_shell_env(key: &std::ffi::OsStr) -> bool {
-    let Some(key) = key.to_str() else {
-        return false;
-    };
-    matches!(
-        key,
-        "PATH" | "HOME" | "USER" | "LOGNAME" | "SHELL" | "TMPDIR" | "LANG"
-    ) || key.starts_with("LC_")
 }
 
 fn try_shell_invocations<T>(
@@ -451,13 +439,26 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn shell_env_policy_controls_credential_inheritance() {
+    fn shell_env_policy_controls_credential_inheritance_and_startup_profiles() {
         let temp = tempfile::TempDir::new().unwrap();
-        let key = "MAGI_CODE_TEST_ENV_PROBE_SHELL_POLICY";
-        unsafe { std::env::set_var(key, "leaked") };
+        let inherited_key = "MAGI_CODE_TEST_ENV_PROBE_SHELL_POLICY";
+        let profile_key = "MAGI_CODE_TEST_ENV_PROBE_SHELL_PROFILE";
+        std::fs::write(
+            temp.path().join(".bash_profile"),
+            format!("export {profile_key}=profile-secret\n"),
+        )
+        .unwrap();
+        let env = crate::test_support::env::env_lock();
+        let _saved_home = env.save("HOME");
+        let _saved_inherited = env.save(inherited_key);
+        let _saved_profile = env.save(profile_key);
+        env.set_var("HOME", temp.path());
+        env.set_var(inherited_key, "leaked");
+        env.remove_var(profile_key);
+        let command = format!("printf '%s|%s' \"${inherited_key}\" \"${profile_key}\"");
 
         let sanitized = spawn_platform_shell(
-            &format!("printf '%s' \"${key}\""),
+            &command,
             temp.path(),
             ShellStdin::Null,
             ShellEnvPolicy::Sanitized,
@@ -466,7 +467,7 @@ mod tests {
         .wait_with_output()
         .unwrap();
         let ambient = spawn_platform_shell(
-            &format!("printf '%s' \"${key}\""),
+            &command,
             temp.path(),
             ShellStdin::Null,
             ShellEnvPolicy::Ambient,
@@ -474,20 +475,37 @@ mod tests {
         .unwrap()
         .wait_with_output()
         .unwrap();
-        unsafe { std::env::remove_var(key) };
 
-        assert_eq!(String::from_utf8(sanitized.stdout).unwrap(), "");
-        assert_eq!(String::from_utf8(ambient.stdout).unwrap(), "leaked");
+        assert!(
+            sanitized.status.success(),
+            "sanitized shell failed: {sanitized:?}"
+        );
+        assert!(
+            ambient.status.success(),
+            "ambient shell failed: {ambient:?}"
+        );
+        assert_eq!(String::from_utf8(sanitized.stdout).unwrap(), "|");
+        assert_eq!(
+            String::from_utf8(ambient.stdout).unwrap(),
+            "leaked|profile-secret"
+        );
     }
 
     #[cfg(unix)]
     #[test]
-    fn unix_shell_invocation_uses_bash_lc() {
+    fn unix_shell_invocation_uses_policy_specific_bash_modes() {
         assert_eq!(
-            shell_invocations(),
+            shell_invocations(ShellEnvPolicy::Ambient),
             &[ShellInvocation {
                 program: "/bin/bash",
                 args: &["-lc"],
+            }]
+        );
+        assert_eq!(
+            shell_invocations(ShellEnvPolicy::Sanitized),
+            &[ShellInvocation {
+                program: "/bin/bash",
+                args: &["--noprofile", "--norc", "-c"],
             }]
         );
     }
@@ -496,7 +514,7 @@ mod tests {
     #[test]
     fn windows_shell_invocations_prefer_pwsh_then_windows_powershell() {
         assert_eq!(
-            shell_invocations(),
+            shell_invocations(ShellEnvPolicy::Ambient),
             &[
                 ShellInvocation {
                     program: "pwsh",
@@ -507,6 +525,10 @@ mod tests {
                     args: &["-NoProfile", "-NonInteractive", "-Command"],
                 },
             ]
+        );
+        assert_eq!(
+            shell_invocations(ShellEnvPolicy::Sanitized),
+            shell_invocations(ShellEnvPolicy::Ambient)
         );
     }
 }

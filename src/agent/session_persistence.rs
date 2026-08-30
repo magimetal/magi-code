@@ -2,8 +2,8 @@ use super::{AgentOutputSink, util::safe_error_message};
 use crate::{
     output::OutputEvent,
     sessions::{
-        Session, SessionEventKind, SessionReadDiagnostic, record_session_event,
-        try_record_session_event,
+        Session, SessionEventKind, SessionReadDiagnostic, TurnStatus, TurnStatusPayload,
+        record_session_event, try_record_session_event,
     },
 };
 use serde_json::Value;
@@ -43,7 +43,7 @@ impl<'a> SessionPersistence<'a> {
                 self.session,
                 self.cwd,
                 SessionEventKind::TurnStatus,
-                serde_json::json!({"status":"incomplete"}),
+                TurnStatusPayload::new(TurnStatus::Incomplete, None).into_value()?,
             );
         }
         if self.warning_emitted {
@@ -76,7 +76,7 @@ impl<'a> SessionPersistence<'a> {
 
     pub(super) fn record_terminal_status(
         &mut self,
-        status: &str,
+        status: TurnStatus,
         assistant_text: &str,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
@@ -86,7 +86,7 @@ impl<'a> SessionPersistence<'a> {
         self.terminal_status_recorded = true;
         let _ = self.try_record(
             SessionEventKind::TurnStatus,
-            serde_json::json!({"status": status, "assistant_text": assistant_text}),
+            TurnStatusPayload::new(status, Some(assistant_text)).into_value()?,
             output_sink,
         );
         Ok(())

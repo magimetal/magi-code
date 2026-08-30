@@ -4,6 +4,7 @@ use crate::{
         McpError, McpResult,
         jsonrpc::{ErrorData, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
     },
+    process_environment::{self, SubprocessEnvProfile},
     tools::process::{
         PIPE_READER_JOIN_TIMEOUT, PipeReaderHandle, recv_pipe_reader_with_timeout,
         spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
@@ -12,7 +13,6 @@ use crate::{
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    env,
     io::{BufRead, BufReader, BufWriter, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
@@ -118,7 +118,7 @@ impl StdioConnection {
         id: RequestId,
         method: &str,
         params: Option<Value>,
-        cancellation: Option<&crate::agent::cancellation::AgentCancellation>,
+        cancellation: Option<&crate::cancellation::AgentCancellation>,
     ) -> McpResult<Value> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(McpError::Transport("MCP server is closed".to_string()));
@@ -249,14 +249,12 @@ impl McpStdioTransport {
             .args(&config.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env_clear();
-        if !config.env.contains_key("PATH")
-            && let Some(path) = env::var_os("PATH")
-        {
-            command.env("PATH", path);
-        }
-        command.envs(&config.env);
+            .stderr(Stdio::piped());
+        process_environment::apply_configured_profile(
+            &mut command,
+            SubprocessEnvProfile::McpStdio,
+            &config.env,
+        );
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -404,7 +402,7 @@ mod tests {
             enabled: true,
             timeout,
         };
-        if let Some(path) = env::var_os("PATH") {
+        if let Some(path) = std::env::var_os("PATH") {
             config
                 .env
                 .insert("PATH".to_string(), path.to_string_lossy().into_owned());

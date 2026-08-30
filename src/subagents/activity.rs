@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     agent::AgentOutputSink,
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         OutputEvent, ToolStatus,
@@ -112,11 +112,9 @@ impl SubagentActivitySink {
 
         let metadata = ActivityMetadata::reasoning(&self.reasoning_summary_group_lines);
         self.emit_activity_event_raw(ActivityEvent::Started {
-            id: ActivityId::new(format!(
-                "{}/reasoning/{}",
-                self.parent_id.as_str(),
-                self.reasoning_summary_group_count
-            )),
+            id: self
+                .parent_id
+                .child(format!("reasoning/{}", self.reasoning_summary_group_count)),
             parent_id: Some(self.parent_id.clone()),
             kind: ActivityKind::Assistant,
             status: ActivityStatus::Success,

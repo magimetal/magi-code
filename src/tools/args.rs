@@ -38,15 +38,36 @@ pub(crate) enum WebExtractOperation {
 }
 
 impl WebExtractOperation {
+    pub(crate) const OUTLINE_NAME: &'static str = "outline";
+    pub(crate) const LOCATE_NAME: &'static str = "locate";
+    pub(crate) const TEXT_NAME: &'static str = "text";
+    pub(crate) const ATTRIBUTE_NAME: &'static str = "attribute";
+    pub(crate) const COUNT_NAME: &'static str = "count";
+    pub(crate) const ROWS_NAME: &'static str = "rows";
+    pub(crate) const TABLE_NAME: &'static str = "table";
+    pub(crate) const EXTERNAL_NAMES: &'static [&'static str] = &[
+        Self::OUTLINE_NAME,
+        Self::LOCATE_NAME,
+        Self::TEXT_NAME,
+        Self::ATTRIBUTE_NAME,
+        Self::COUNT_NAME,
+        Self::ROWS_NAME,
+        Self::TABLE_NAME,
+    ];
+
+    pub(crate) fn external_names() -> impl Iterator<Item = &'static str> {
+        Self::EXTERNAL_NAMES.iter().copied()
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::Outline => "outline",
-            Self::Locate => "locate",
-            Self::Text => "text",
-            Self::Attribute => "attribute",
-            Self::Count => "count",
-            Self::Rows => "rows",
-            Self::Table => "table",
+            Self::Outline => Self::OUTLINE_NAME,
+            Self::Locate => Self::LOCATE_NAME,
+            Self::Text => Self::TEXT_NAME,
+            Self::Attribute => Self::ATTRIBUTE_NAME,
+            Self::Count => Self::COUNT_NAME,
+            Self::Rows => Self::ROWS_NAME,
+            Self::Table => Self::TABLE_NAME,
         }
     }
 }
@@ -153,57 +174,58 @@ impl WebExtractArgs {
             anyhow::bail!("offset must be at most {WEB_EXTRACT_MAX_OFFSET}");
         }
 
+        let operation_name = self.operation.as_str();
         match self.operation {
             WebExtractOperation::Outline => {
-                reject_present(self.query.is_some(), "outline", "query")?;
-                reject_present(self.selector.is_some(), "outline", "selector")?;
-                reject_present(self.attribute.is_some(), "outline", "attribute")?;
-                reject_present(self.fields.is_some(), "outline", "fields")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
             WebExtractOperation::Locate => {
-                require_present(self.query.is_some(), "locate", "query")?;
-                reject_present(self.selector.is_some(), "locate", "selector")?;
-                reject_present(self.attribute.is_some(), "locate", "attribute")?;
-                reject_present(self.fields.is_some(), "locate", "fields")?;
+                require_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
             WebExtractOperation::Text => {
-                require_present(self.selector.is_some(), "text", "selector")?;
-                reject_present(self.query.is_some(), "text", "query")?;
-                reject_present(self.attribute.is_some(), "text", "attribute")?;
-                reject_present(self.fields.is_some(), "text", "fields")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
             WebExtractOperation::Attribute => {
-                require_present(self.selector.is_some(), "attribute", "selector")?;
-                require_present(self.attribute.is_some(), "attribute", "attribute")?;
-                reject_present(self.query.is_some(), "attribute", "query")?;
-                reject_present(self.fields.is_some(), "attribute", "fields")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
+                require_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
             WebExtractOperation::Count => {
-                require_present(self.selector.is_some(), "count", "selector")?;
-                reject_present(self.query.is_some(), "count", "query")?;
-                reject_present(self.attribute.is_some(), "count", "attribute")?;
-                reject_present(self.fields.is_some(), "count", "fields")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
                 if self.limit.is_some() || self.offset.is_some() {
-                    anyhow::bail!("count does not support limit or offset");
+                    anyhow::bail!("{operation_name} does not support limit or offset");
                 }
             }
             WebExtractOperation::Rows => {
-                require_present(self.selector.is_some(), "rows", "selector")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
                 require_present(
                     self.fields
                         .as_ref()
                         .is_some_and(|fields| !fields.is_empty()),
-                    "rows",
+                    operation_name,
                     "at least one field",
                 )?;
-                reject_present(self.query.is_some(), "rows", "query")?;
-                reject_present(self.attribute.is_some(), "rows", "attribute")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
             }
             WebExtractOperation::Table => {
-                require_present(self.selector.is_some(), "table", "selector")?;
-                reject_present(self.query.is_some(), "table", "query")?;
-                reject_present(self.attribute.is_some(), "table", "attribute")?;
-                reject_present(self.fields.is_some(), "table", "fields")?;
+                require_present(self.selector.is_some(), operation_name, "selector")?;
+                reject_present(self.query.is_some(), operation_name, "query")?;
+                reject_present(self.attribute.is_some(), operation_name, "attribute")?;
+                reject_present(self.fields.is_some(), operation_name, "fields")?;
             }
         }
         Ok(self)
@@ -439,6 +461,26 @@ pub(crate) enum BrowserModeArg {
     Connect,
 }
 
+impl BrowserModeArg {
+    pub(crate) const HEADLESS_NAME: &'static str = "headless";
+    pub(crate) const HEADED_NAME: &'static str = "headed";
+    pub(crate) const CONNECT_NAME: &'static str = "connect";
+    pub(crate) const EXTERNAL_NAMES: &'static [&'static str] =
+        &[Self::HEADLESS_NAME, Self::HEADED_NAME, Self::CONNECT_NAME];
+
+    pub(crate) fn external_names() -> impl Iterator<Item = &'static str> {
+        Self::EXTERNAL_NAMES.iter().copied()
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Headless => Self::HEADLESS_NAME,
+            Self::Headed => Self::HEADED_NAME,
+            Self::Connect => Self::CONNECT_NAME,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BrowserArgs {
@@ -464,13 +506,22 @@ impl BrowserArgs {
             }
         }
         if self.connect_url.is_some() && self.mode != Some(BrowserModeArg::Connect) {
-            anyhow::bail!("connectUrl requires mode \"connect\"");
+            anyhow::bail!(
+                "connectUrl requires mode \"{}\"",
+                BrowserModeArg::CONNECT_NAME
+            );
         }
         if self.mode == Some(BrowserModeArg::Connect) && self.connect_url.is_none() {
-            anyhow::bail!("connectUrl is required when mode is 'connect'");
+            anyhow::bail!(
+                "connectUrl is required when mode is '{}'",
+                BrowserModeArg::CONNECT_NAME
+            );
         }
         if self.mode == Some(BrowserModeArg::Connect) && self.ignore_https_errors == Some(true) {
-            anyhow::bail!("ignoreHttpsErrors cannot be enabled with mode \"connect\"");
+            anyhow::bail!(
+                "ignoreHttpsErrors cannot be enabled with mode \"{}\"",
+                BrowserModeArg::CONNECT_NAME
+            );
         }
         Ok(self)
     }
@@ -520,19 +571,81 @@ impl HashEditArgs {
     }
 }
 
+pub(crate) const GREP_MAX_PATTERNS: usize = 8;
+pub(crate) const GREP_MAX_PATTERN_CHARS: usize = 512;
+pub(crate) const GREP_MAX_PATTERN_BYTES: usize = 1024;
+pub(crate) const GREP_MAX_PATTERN_TOTAL_BYTES: usize = 4096;
+pub(crate) const GREP_DEFAULT_LIMIT: usize = 50;
+pub(crate) const GREP_MAX_LIMIT: usize = 200;
+pub(crate) const GREP_MAX_OFFSET: usize = 10_000;
+pub(crate) const GREP_MAX_CONTEXT: usize = 20;
+pub(crate) const GREP_MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const GREP_MAX_SCAN_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const GREP_MAX_FILES: usize = 10_000;
+pub(crate) const GREP_DEADLINE_SECS: u64 = 10;
+pub(crate) const GREP_RANKED_PER_FILE: usize = 5;
+pub(crate) const GREP_OUTPUT_MAX_BYTES: usize = 65_536;
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum GrepMode {
+    Ranked,
+    Raw,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GrepArgs {
-    pub(crate) pattern: String,
+    pub(crate) patterns: Option<Vec<String>>,
+    pub(crate) pattern: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) limit: Option<usize>,
+    pub(crate) offset: Option<usize>,
     pub(crate) context: Option<usize>,
+    pub(crate) mode: Option<GrepMode>,
 }
 
 impl GrepArgs {
-    pub(crate) fn validate(self) -> anyhow::Result<Self> {
-        if self.limit == Some(0) {
-            anyhow::bail!("limit must be at least 1");
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        if self.patterns.is_some() && self.pattern.is_some() {
+            anyhow::bail!("provide either patterns or legacy pattern, not both");
+        }
+        if self.patterns.is_none() {
+            self.patterns = self.pattern.as_ref().map(|p| vec![p.clone()]);
+        }
+        let patterns = self
+            .patterns
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("patterns is required"))?;
+        if patterns.is_empty() || patterns.len() > GREP_MAX_PATTERNS {
+            anyhow::bail!("patterns must contain 1 to {GREP_MAX_PATTERNS} items");
+        }
+        let mut total = 0;
+        for (index, pattern) in patterns.iter().enumerate() {
+            if pattern.trim().is_empty() {
+                anyhow::bail!("patterns[{index}] must not be blank");
+            }
+            if pattern.chars().any(char::is_control) {
+                anyhow::bail!("patterns[{index}] must not contain control characters");
+            }
+            if pattern.chars().count() > GREP_MAX_PATTERN_CHARS
+                || pattern.len() > GREP_MAX_PATTERN_BYTES
+            {
+                anyhow::bail!("patterns[{index}] exceeds pattern bounds");
+            }
+            total += pattern.len();
+        }
+        if total > GREP_MAX_PATTERN_TOTAL_BYTES {
+            anyhow::bail!("patterns exceed 4096 UTF-8 bytes");
+        }
+        if self.limit.is_some_and(|n| n == 0 || n > GREP_MAX_LIMIT) {
+            anyhow::bail!("limit must be 1..{GREP_MAX_LIMIT}");
+        }
+        if self.offset.is_some_and(|n| n > GREP_MAX_OFFSET) {
+            anyhow::bail!("offset must be at most {GREP_MAX_OFFSET}");
+        }
+        if self.context.is_some_and(|n| n > GREP_MAX_CONTEXT) {
+            anyhow::bail!("context must be at most {GREP_MAX_CONTEXT}");
         }
         Ok(self)
     }

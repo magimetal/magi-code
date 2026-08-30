@@ -7,7 +7,10 @@ use super::{
     contract::{metadata_key as meta, tool_name},
     process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
-use crate::agent::cancellation::AgentCancellation;
+use crate::{
+    cancellation::AgentCancellation,
+    process_environment::{self, SubprocessEnvProfile},
+};
 use regex::Regex;
 use serde_json::json;
 use std::{
@@ -38,35 +41,6 @@ const DEV_BROWSER_MISSING: &str = "dev-browser is not installed. Install manuall
 const BROWSER_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(unix)]
 const BROWSER_CLEANUP_RESPONSE_MAX_BYTES: u64 = 16 * 1024;
-
-// dev-browser helper env is deny-by-default. Keep browser/display essentials only:
-// PATH, HOME, USER, TMPDIR, LANG, LC_*, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, XAUTHORITY.
-fn apply_dev_browser_env_allowlist(command: &mut Command) {
-    command.env_clear();
-    for (key, value) in std::env::vars_os() {
-        if allowed_dev_browser_env(&key) {
-            command.env(key, value);
-        }
-    }
-}
-
-fn allowed_dev_browser_env(key: &std::ffi::OsStr) -> bool {
-    let Some(key) = key.to_str() else {
-        return false;
-    };
-    matches!(
-        key,
-        "PATH"
-            | "HOME"
-            | "USER"
-            | "TMPDIR"
-            | "LANG"
-            | "DISPLAY"
-            | "WAYLAND_DISPLAY"
-            | "XDG_RUNTIME_DIR"
-            | "XAUTHORITY"
-    ) || key.starts_with("LC_")
-}
 
 #[derive(Debug)]
 pub(crate) struct BrowserRuntimeState {
@@ -478,7 +452,7 @@ impl ToolRuntime {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        apply_dev_browser_env_allowlist(&mut command);
+        process_environment::apply_profile(&mut command, SubprocessEnvProfile::Browser);
         #[cfg(unix)]
         {
             command.process_group(0);
@@ -607,16 +581,6 @@ impl BrowserTransport {
             mode,
             connect_url: args.connect_url.clone(),
             ignore_https_errors: args.ignore_https_errors.unwrap_or(false),
-        }
-    }
-}
-
-impl BrowserModeArg {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Headless => "headless",
-            Self::Headed => "headed",
-            Self::Connect => "connect",
         }
     }
 }
@@ -860,10 +824,12 @@ fn build_dev_browser_args(
         BROWSER_TIMEOUT_SECS.to_string(),
     ];
     match transport.mode {
-        BrowserModeArg::Headless => args.push("--headless".to_string()),
+        BrowserModeArg::Headless => {
+            args.push(format!("--{}", BrowserModeArg::HEADLESS_NAME));
+        }
         BrowserModeArg::Headed => {}
         BrowserModeArg::Connect => {
-            args.push("--connect".to_string());
+            args.push(format!("--{}", BrowserModeArg::CONNECT_NAME));
             if let Some(connect_url) = transport.connect_url.as_ref() {
                 args.push(connect_url.clone());
             }
@@ -1681,7 +1647,10 @@ mod tests {
         .unwrap();
         make_executable(&fake);
         let runtime = ToolRuntime::new(temp.path()).unwrap();
-        unsafe { std::env::set_var("MAGI_CODE_TEST_ENV_PROBE_BROWSER", "leaked") };
+        let key = "MAGI_CODE_TEST_ENV_PROBE_BROWSER";
+        let env = crate::test_support::env::env_lock();
+        let _saved_env = env.save(key);
+        env.set_var(key, "leaked");
 
         let result = runtime
             .browser_with_bin(
@@ -1695,7 +1664,6 @@ mod tests {
                 &AgentCancellation::default(),
             )
             .unwrap();
-        unsafe { std::env::remove_var("MAGI_CODE_TEST_ENV_PROBE_BROWSER") };
 
         assert!(result.success, "{}", result.content);
         assert_eq!(result.content, "(no output)");

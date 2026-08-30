@@ -163,6 +163,7 @@ fn mcp_servers_reject_invalid_names_command_and_timeout() {
     for raw in [
         r#"{"mcp_servers":{"bad/name":{"type":"stdio","command":"node"}}}"#,
         r#"{"mcp_servers":{"bad__name":{"type":"stdio","command":"node"}}}"#,
+        r#"{"mcp_servers":{"bad_":{"type":"stdio","command":"node"}}}"#,
         r#"{"mcp_servers":{"mock":{"type":"stdio","command":" "}}}"#,
         r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":0}}}"#,
         r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":301}}}"#,
@@ -316,4 +317,9 @@ fn set_mcp_server_enabled_rejects_missing_or_invalid_name() {
         .unwrap_err()
         .to_string();
     assert!(invalid.contains("mcp server name"), "{invalid}");
+    let trailing = set_mcp_server_enabled(&paths, "bad_", true)
+        .unwrap_err()
+        .to_string();
+    assert!(trailing.contains("must not end with '_'"), "{trailing}");
+    assert!(trailing.contains("ambiguous"), "{trailing}");
 }

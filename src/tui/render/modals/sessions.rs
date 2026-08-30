@@ -49,9 +49,13 @@ pub(crate) fn sessions_modal_areas(area: Rect) -> Option<SessionModalAreas> {
             });
         }
     }
+    let list = block_inner(content);
+    if list.width == 0 || list.height == 0 {
+        return None;
+    }
     Some(SessionModalAreas {
         help,
-        list: block_inner(content),
+        list,
         preview: None,
     })
 }
@@ -197,9 +201,6 @@ fn draw_session_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         Rect::new(0, 0, content_width, content_height),
         &mut list_state,
     );
-    frame.render_stateful_widget(
-        view,
-        area,
-        &mut *state.scroll_views.session_list.borrow_mut(),
-    );
+    let mut local_scroll_state = *state.scroll_views.session_list.borrow();
+    frame.render_stateful_widget(view, area, &mut local_scroll_state);
 }

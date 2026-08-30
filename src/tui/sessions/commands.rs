@@ -274,30 +274,31 @@ fn preview_message_from_event(event: &SessionEvent) -> Option<state::PreviewMess
         SessionEventKind::TurnStatus => "assistant",
         _ => return None,
     };
-    let field = if kind == SessionEventKind::TurnStatus {
-        "assistant_text"
-    } else {
-        "text"
+    let text = match kind {
+        SessionEventKind::UserInput
+        | SessionEventKind::AssistantOutput
+        | SessionEventKind::AssistantChunk => event.payload.get("text")?.as_str()?.to_string(),
+        SessionEventKind::TurnStatus => event.turn_status_payload()?.assistant_text?,
+        _ => return None,
     };
-    let raw_text = event.payload.get(field)?.as_str()?;
     let text = if kind == SessionEventKind::AssistantChunk {
-        if raw_text.trim().is_empty() {
+        if text.trim().is_empty() {
             return None;
         }
-        raw_text
+        text
     } else {
-        let trimmed = raw_text.trim();
+        let trimmed = text.trim();
         if trimmed.is_empty() {
             return None;
         }
-        trimmed
+        trimmed.to_string()
     };
     Some(state::PreviewMessage {
         role,
         text: if kind == SessionEventKind::AssistantChunk {
-            text.to_string()
+            text
         } else {
-            bounded_preview_text(text)
+            bounded_preview_text(&text)
         },
     })
 }
@@ -330,7 +331,7 @@ pub(crate) const SESSION_SWITCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionHydrationSnapshot {
-    pub(crate) transcript: std::collections::VecDeque<String>,
+    pub(crate) transcript: state::TranscriptEntries,
     pub(crate) transcript_index_base: usize,
     pub(crate) transcript_timestamps:
         std::collections::HashMap<usize, chrono::DateTime<chrono::Local>>,
@@ -1168,11 +1169,7 @@ mod tests {
 
         assert!(status.contains("switched session"));
         assert_eq!(shell_state.active_session_id(), Some(target.id()));
-        assert!(
-            ui_state
-                .transcript
-                .contains(&"you: target prompt".to_string())
-        );
+        assert!(ui_state.transcript.contains("you: target prompt"));
         assert!(
             ui_state
                 .transcript
@@ -1230,11 +1227,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(shell_state.active_session_id(), Some(target.id()));
-        assert!(
-            ui_state
-                .transcript
-                .contains(&"you: target prompt".to_string())
-        );
+        assert!(ui_state.transcript.contains("you: target prompt"));
         let warning_count = ui_state
             .transcript
             .iter()
@@ -1361,7 +1354,7 @@ mod tests {
             },
         );
         let mut ui_state = state::MissionControlState {
-            transcript: vec!["old".into()].into(),
+            transcript: state::TranscriptEntries::from(vec!["old".to_string()]),
             ..Default::default()
         };
         sender
@@ -1424,7 +1417,7 @@ mod tests {
             },
         );
         let mut ui_state = state::MissionControlState {
-            transcript: vec!["keep".into()].into(),
+            transcript: state::TranscriptEntries::from(vec!["keep".to_string()]),
             ..Default::default()
         };
         let error = execute_switch_session_command(
@@ -1459,7 +1452,7 @@ mod tests {
             },
         );
         let mut ui_state = state::MissionControlState {
-            transcript: vec!["keep transcript".into()].into(),
+            transcript: state::TranscriptEntries::from(vec!["keep transcript".to_string()]),
             ..Default::default()
         };
         ui_state.open_session_picker(

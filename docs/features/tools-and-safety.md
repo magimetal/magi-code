@@ -13,12 +13,12 @@ Built-in tool contracts:
 | Tool | Contract |
 | --- | --- |
 | `read` | Read 1 to 8 scoped UTF-8 local files or internal resources with `paths`, each up to 1 MiB, with optional 1-based line offset and maximum line limit of 2,000. Local file output defaults to hashline mode (`[path#TAG]` plus `LINE:TEXT`) for `hash_edit`; selector suffixes support line windows and `:raw`. `skill://<name>`, `skill://<name>/<relative-reference>`, `session://`, `issue://`, `pr://`, and direct `http`/`https` URLs route through bounded internal readers. Native URL reads retain bounded readability extraction for substantial HTML. Output is aggregate-capped at 1 MiB including file headers and errors. |
-| `bash` / `shell` | Run a non-interactive command in the active working directory with configurable cwd preflight, timeout, and bounded captured output. Unix-like hosts use `/bin/bash -lc`; native Windows hosts use PowerShell. |
+| `bash` / `shell` | Run a non-interactive command in the active working directory with configurable cwd preflight, timeout, and bounded captured output. On Unix, ambient user commands use `/bin/bash -lc`; on native Windows, they use PowerShell (`pwsh`, then `powershell.exe`) with `-NoProfile -NonInteractive -Command`. This has no OS-level sandbox. Hooks use the platform's sanitized shell: `/bin/bash --noprofile --norc -c` on Unix and PowerShell with `-NoProfile -NonInteractive -Command` on Windows, plus restricted environment profiles; see [Security notes](security.md) for the exact profiles. |
 | `browser` | Control a browser through external `dev-browser` CLI with strict commands, serialized session state, and bounded stdout/stderr. Supports headless/headed managed Chromium and connect mode. |
 | `web_extract` | Conditional static-HTML extraction through a separately installed compatible external `ax`. Accepts typed `url` + `operation` input for outline/locate/CSS text/attribute/count/rows/table operations; the provider schema and prompt mention it only when compatibility probes accept `ax` for the current provider-run invocation and the tool is enabled. |
 | `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Use for anchored changes to existing files. |
 | `write` | Create or fully replace a file; both `path` and `content` are required. Empty content is allowed, replacement is atomic, parent directories are created recursively, UTF-8 content is capped at 1 MiB, and final symlink targets are rejected. Relative paths resolve from cwd; absolute behavior follows `capabilities.tools.write.absolute_paths`. Use for new files or complete replacements. |
-| `grep` | Search file contents with fully in-process Rust engine using `grep-regex`, `grep-searcher`, and `ignore`; no external `rg` process. Chooses bounded search strategy, rejects special files, sanitizes regex mistakes, falls back to literal matching, and shares workspace traversal with Perforce ignore support. |
+| `grep` | Search file contents with the fully in-process bounded Rust engine using `grep-regex`/`grep-matcher` and the shared ignore/Perforce-aware workspace walker. Canonical `patterns` is a 1–8 item OR list; legacy `pattern` is accepted only by runtime/session replay. Ranked output is grouped and raw output is flat; both have bounded reads, traversal, scan time, pagination, UTF-8-safe excerpts, and explicit partial-scan metadata. |
 | `find` | Search cwd-relative file and directory paths through shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. Walker also honors Perforce ignore files: default `.p4ignore`/`p4ignore.txt`, semicolon-separated `P4IGNORE`, nested files, and values from `P4CONFIG`/`P4ENVIRO`. |
 | `list_files` | Return raw shallow direct child files/directories; does not read or honor ignore files. `find`, `grep`, and `repo_map` use shared git/P4-aware traversal where applicable. |
 | `ast_grep` | Run external ast-grep. Explicit single-file paths pass through directly. Directory paths are expanded to visible regular files by shared git/P4-aware workspace walking, then passed explicitly after `--`; ignored files, including P4IGNORE files, are never scanned or rewritten. Empty visible worksets return successful no-match. |
@@ -205,19 +205,16 @@ Rules:
 `grep` searches file contents (legacy alias: `ffgrep`):
 
 ```json
-{ "pattern": "fn run", "path": "src", "limit": 20, "context": 2 }
+{ "patterns": ["fn run"], "path": "src", "limit": 20, "context": 2 }
 ```
 
-- `grep` is fully in-process Rust search. It does not spawn `rg`.
-- Engine uses `grep-regex` + `grep-searcher` + `ignore`; path traversal shares hidden/`.ignore`/Git/Perforce behavior with `find` and `repo_map`.
-- Strategy selection: parallel for no/small limits, sequential for `limit <= 64`, and 512-file windowed search for larger bounded worksets.
-- File reading uses an in-memory `Vec` for small files under 128 KiB, memory maps large files, and prefix-only reads for oversized files over 4 MiB.
-- Regex input is sanitized for common brace and unescaped-parenthesis mistakes (`sanitize_braces`, `escape_unescaped_parentheses`); if regex compilation/search still fails, literal fallback is used.
-- FIFOs, sockets, and device files are rejected.
-- Output remains newline-separated `path:line:content`, with cwd-relative slash-normalized paths when results are under runtime cwd, a hard visible `limit` after context expansion, and a 64 KiB provider-visible output byte cap.
-- Result ordering depends on selected in-process strategy and should not be treated as stable API.
-- Metadata includes `engine`; success reports the Rust in-process engine.
-
+- `grep` is fully in-process Rust search; it does not spawn `rg` or require search credentials.
+- `patterns` is required in the provider schema, accepts 1–8 exact strings, and uses OR semantics. Runtime/session replay may still use the legacy `pattern` string, but `patterns` and `pattern` cannot be supplied together.
+- Each pattern is matched as a case-sensitive regex after common brace/parenthesis repairs; failed compilation falls back to literal matching. The original pattern bytes are preserved for matching diagnostics and display.
+- Ranked mode is the default: it emits `grouped_v1` path headers, `[def-like]`, `[match]`, and `[import]` primary labels, and deduplicated context rows. Raw mode emits flat deterministic `path:line:content` rows and uses one extra match as a pagination lookahead.
+- `limit` and `offset` apply to primary matching lines; `context` adds at most 20 lines on either side and does not consume the primary limit. Ranked mode keeps at most five primary hits per file and reports omitted hits with `truncated` and `per_file` metadata.
+- Reads are capped at 4 MiB per file and 128 MiB per invocation; traversal is capped at 10,000 files and 10 seconds. The provider-visible output is capped at 65,536 UTF-8 bytes and records are added atomically.
+- Hidden, ignored, `.git`, `target`, binary, special, and unreadable files are skipped as applicable. Metadata reports scan byte/file limits, per-file limits, recovery skips, binary/invalid-UTF-8 counts, matcher adjustments/fallbacks, exact-match status, and truncation reasons.
 
 `hash_edit` applies hashline patches anchored to read tags:
 

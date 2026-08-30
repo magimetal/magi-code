@@ -6,7 +6,7 @@ use super::{
     worker::{SubagentRunInput, failed_result_with_session, format_duration, run_one_subagent},
 };
 use crate::{
-    agent::cancellation::{AgentCancellation, AgentCancellationHandle},
+    cancellation::{AgentCancellation, AgentCancellationHandle},
     output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus},
 };
 use std::{
@@ -620,11 +620,7 @@ impl SubagentScheduler {
         start_task_activity(&config, &batch_id, &state.prepared, &state.finisher);
         state.completed = true;
         state.cancel_handle.cancel();
-        let task_activity_id = ActivityId::new(format!(
-            "{}/{}",
-            batch_id.as_str(),
-            state.prepared.id.as_str()
-        ));
+        let task_activity_id = batch_id.child(&state.prepared.id);
         state
             .finisher
             .finish(&config, task_activity_id, ActivityStatus::Failed);
@@ -716,7 +712,7 @@ fn start_task_activity(
     finisher: &TaskActivityFinisher,
 ) {
     finisher.try_start(config, || ActivityEvent::Started {
-        id: ActivityId::new(format!("{}/{}", batch_id.as_str(), prepared.id)),
+        id: batch_id.child(&prepared.id),
         parent_id: Some(batch_id.clone()),
         kind: ActivityKind::SubagentTask,
         status: ActivityStatus::Running,

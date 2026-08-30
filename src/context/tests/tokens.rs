@@ -131,7 +131,7 @@ fn context_tokenizer_unknown_provider_uses_fallback_estimate() {
 }
 
 #[test]
-fn provider_tool_schemas_cross_projection_boundary_when_conversation_does_not() {
+fn provider_tool_schemas_increase_projected_input_tokens() {
     let items = vec![ProviderConversationItem::Message(ChatMessage::user(
         "hello",
     ))];
@@ -142,10 +142,7 @@ fn provider_tool_schemas_cross_projection_boundary_when_conversation_does_not() 
     let conversation_projection =
         project_provider_request_input_tokens("local-ai", &conversation_only);
     let request_projection = project_provider_request_input_tokens("local-ai", &with_tools);
-    let boundary = request_projection.tokens;
-
-    assert!(conversation_projection.tokens < boundary);
-    assert!(request_projection.tokens >= boundary);
+    assert!(conversation_projection.tokens < request_projection.tokens);
 }
 
 #[test]

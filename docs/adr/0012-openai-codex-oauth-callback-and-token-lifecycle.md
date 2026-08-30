@@ -126,3 +126,11 @@ If implementation verifies that the observed reference parameters are no longer 
 ## Status History
 
 - 2026-05-18: Accepted
+
+## Implementation addendum — 2026-08-29
+
+The shipped implementation keeps the provider-keyed OAuth record shape and adds non-secret internal `revision` and provider-scoped `provider_generations` metadata to the auth-store wire format. Older records default missing metadata and remain readable; the extra metadata is backward-compatible and is not user configuration. Provider generations survive logout and advance on every provider mutation, including same-value replacement, to prevent same-provider ABA refreshes. The auth file remains private/owner-only where supported; users must not edit the metadata.
+
+Refresh uses a provider-scoped generation compare-and-swap (CAS). It reads the source record and generation, performs network token exchange outside the auth locks, then reacquires locks in this order: in-process lock, followed by cross-process file lock. It commits only when both the provider generation and full source record still match. A stale response is discarded or reconciled with the current store instead of overwriting login, logout, or another refresh. A refresh error is checked against newer current state as well: a newer usable credential can win, while the original error is retained when it cannot. Competing refreshes therefore cannot overwrite newer auth, and unrelated provider records are preserved.
+
+Codex refresh-before-use covers provider requests and applicable auxiliary workloads such as model discovery. The provider transport also has a forced-refresh path when needed. These boundaries keep network work outside locks while allowing stale and competing results to reconcile safely.

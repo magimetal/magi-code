@@ -13,6 +13,7 @@ use super::{
     state::{MissionControlState, TuiFocusPane},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
+use ratatui::layout::Rect;
 #[cfg(test)]
 use std::time::Duration;
 use std::{fmt, time::Instant};
@@ -146,10 +147,13 @@ const DEFAULT_SYSTEM_PROMPT_VIEWPORT: SystemPromptViewport = SystemPromptViewpor
 };
 
 pub(crate) const DEFAULT_PICKER_VISIBLE_ROWS: u16 = 10;
+
+#[cfg(test)]
 const DEFAULT_PICKER_VIEWPORT: PickerViewport = PickerViewport {
     visible_rows: DEFAULT_PICKER_VISIBLE_ROWS,
 };
 
+#[cfg(test)]
 const DEFAULT_SESSION_PICKER_VIEWPORT: SessionPickerViewport = SessionPickerViewport {
     list_rows: DEFAULT_PICKER_VISIBLE_ROWS,
     preview_rows: DEFAULT_PICKER_VISIBLE_ROWS,
@@ -544,11 +548,51 @@ pub(crate) struct KeyViewports {
     pub(crate) rewind_modal: Option<SystemPromptViewport>,
     pub(crate) usage_modal: Option<SystemPromptViewport>,
     pub(crate) connect_provider: Option<PickerViewport>,
+    pub(crate) connect_provider_modal_visible: bool,
+    pub(crate) connect_provider_custom_field_visible: bool,
+    pub(crate) connect_provider_oauth_controls_visible: bool,
+    pub(crate) connect_provider_oauth_fallback_visible: bool,
     pub(crate) logout_picker: Option<PickerViewport>,
+    pub(crate) logout_confirmation_action_row: Option<Rect>,
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
     pub(crate) models_modal: Option<PickerViewport>,
+    pub(crate) skills_modal: Option<PickerViewport>,
+    pub(crate) skills_scope_visible: bool,
+    pub(crate) mcp_modal: Option<PickerViewport>,
+    pub(crate) tools_modal: Option<PickerViewport>,
+    pub(crate) tools_scope_visible: bool,
+    pub(crate) subagents_modal: Option<PickerViewport>,
+    pub(crate) subagents_scope_visible: bool,
+    pub(crate) models_scope_visible: bool,
     pub(crate) theme_picker: Option<PickerViewport>,
+    pub(crate) theme_query_visible: bool,
+}
+#[cfg(test)]
+fn test_default_key_viewports() -> KeyViewports {
+    KeyViewports {
+        connect_provider: Some(DEFAULT_PICKER_VIEWPORT),
+        connect_provider_modal_visible: true,
+        connect_provider_custom_field_visible: true,
+        connect_provider_oauth_controls_visible: true,
+        connect_provider_oauth_fallback_visible: true,
+        logout_picker: Some(DEFAULT_PICKER_VIEWPORT),
+        logout_confirmation_action_row: Some(Rect::new(0, 0, 1, 1)),
+        model_picker: Some(DEFAULT_PICKER_VIEWPORT),
+        sessions_modal: Some(DEFAULT_SESSION_PICKER_VIEWPORT),
+        models_modal: Some(DEFAULT_PICKER_VIEWPORT),
+        models_scope_visible: true,
+        skills_modal: Some(DEFAULT_PICKER_VIEWPORT),
+        skills_scope_visible: true,
+        mcp_modal: Some(DEFAULT_PICKER_VIEWPORT),
+        tools_modal: Some(DEFAULT_PICKER_VIEWPORT),
+        tools_scope_visible: true,
+        subagents_modal: Some(DEFAULT_PICKER_VIEWPORT),
+        subagents_scope_visible: true,
+        theme_picker: Some(DEFAULT_PICKER_VIEWPORT),
+        theme_query_visible: true,
+        ..KeyViewports::default()
+    }
 }
 
 pub(crate) fn classify_key_with_all_viewports(
@@ -617,40 +661,40 @@ fn classify_key_inner_at(
         .usage_modal
         .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
         .safe();
-    let connect_provider_viewport = viewports
-        .connect_provider
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
-    let logout_picker_viewport = viewports
-        .logout_picker
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
-    let model_picker_viewport = viewports
-        .model_picker
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
-    let models_modal_viewport = viewports
-        .models_modal
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
-    let sessions_modal_viewport = viewports
-        .sessions_modal
-        .unwrap_or(DEFAULT_SESSION_PICKER_VIEWPORT)
-        .safe();
-    let theme_picker_viewport = viewports
-        .theme_picker
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
+    let connect_provider_viewport = viewports.connect_provider.map(PickerViewport::safe);
+    let logout_picker_viewport = viewports.logout_picker.map(PickerViewport::safe);
+    let model_picker_viewport = viewports.model_picker.map(PickerViewport::safe);
+    let skills_modal_viewport = viewports.skills_modal.map(PickerViewport::safe);
+    let mcp_modal_viewport = viewports.mcp_modal.map(PickerViewport::safe);
+    let tools_modal_viewport = viewports.tools_modal.map(PickerViewport::safe);
+    let subagents_modal_viewport = viewports.subagents_modal.map(PickerViewport::safe);
+    let models_modal_viewport = viewports.models_modal.map(PickerViewport::safe);
+    let sessions_modal_viewport = viewports.sessions_modal.map(SessionPickerViewport::safe);
+    let theme_picker_viewport = viewports.theme_picker.map(PickerViewport::safe);
     let modal_viewports = modal::ModalKeyViewports {
         system_prompt: system_prompt_viewport,
         rewind_modal: rewind_modal_viewport,
         usage_modal: usage_modal_viewport,
         connect_provider: connect_provider_viewport,
+        connect_provider_modal_visible: viewports.connect_provider_modal_visible,
+        connect_provider_custom_field_visible: viewports.connect_provider_custom_field_visible,
+        connect_provider_oauth_controls_visible: viewports.connect_provider_oauth_controls_visible,
+        connect_provider_oauth_fallback_visible: viewports.connect_provider_oauth_fallback_visible,
         logout_picker: logout_picker_viewport,
+        logout_confirmation_action_row: viewports.logout_confirmation_action_row,
         model_picker: model_picker_viewport,
         sessions_modal: sessions_modal_viewport,
+        skills_modal: skills_modal_viewport,
+        skills_scope_visible: viewports.skills_scope_visible,
+        mcp_modal: mcp_modal_viewport,
+        tools_modal: tools_modal_viewport,
+        tools_scope_visible: viewports.tools_scope_visible,
+        subagents_modal: subagents_modal_viewport,
+        subagents_scope_visible: viewports.subagents_scope_visible,
         models_modal: models_modal_viewport,
+        models_scope_visible: viewports.models_scope_visible,
         theme_picker: theme_picker_viewport,
+        theme_query_visible: viewports.theme_query_visible,
     };
 
     let is_alt_c = key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::ALT;
@@ -1298,17 +1342,11 @@ pub(crate) fn handle_key_with_viewports(
     transcript_viewport: Option<TranscriptViewport>,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
+    let mut viewports = test_default_key_viewports();
+    viewports.prompt = prompt_viewport;
+    viewports.transcript = transcript_viewport;
     apply_test_command(
-        classify_key_with_all_viewports(
-            key,
-            state,
-            KeyViewports {
-                prompt: prompt_viewport,
-                transcript: transcript_viewport,
-                ..KeyViewports::default()
-            },
-            autocomplete_candidates,
-        ),
+        classify_key_with_all_viewports(key, state, viewports, autocomplete_candidates),
         state,
         autocomplete_candidates,
     )

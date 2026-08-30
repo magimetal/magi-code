@@ -29,12 +29,12 @@ fn parse_validated_settings(raw: &str) -> anyhow::Result<Settings> {
 }
 
 fn paths_with_local_settings(temp: &tempfile::TempDir) -> (McPaths, PathBuf) {
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
     let local_settings = temp.path().join("project/.magi-code/settings.json");
-    paths.project_settings_file = local_settings.clone();
-    paths.local_settings_file = Some(local_settings.clone());
-    fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(local_settings.parent().unwrap()).unwrap();
+    fs::write(&local_settings, "{}").unwrap();
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
+    fs::create_dir_all(&paths.root).unwrap();
     (paths, local_settings)
 }
 

@@ -8,6 +8,7 @@ use crate::tools::{
 };
 use crate::{
     checkpoints::SnapshotTool,
+    path_utils::lexical_normalize,
     persistence::{CrossProcessFileLock, atomic_write},
 };
 use anyhow::Context;
@@ -126,7 +127,7 @@ fn stale_metadata(stale: &super::recovery::StaleTagError, sections: usize) -> se
 }
 
 fn error_kind_for(error: &anyhow::Error) -> &'static str {
-    if crate::agent::cancellation::is_run_canceled(error) {
+    if crate::cancellation::is_run_canceled(error) {
         "canceled"
     } else if error
         .downcast_ref::<crate::persistence::AtomicWriteCommittedButUndurable>()
@@ -263,7 +264,7 @@ impl ToolRuntime {
     pub(crate) fn hash_edit(
         &self,
         args: HashEditArgs,
-        cancellation: &crate::agent::cancellation::AgentCancellation,
+        cancellation: &crate::cancellation::AgentCancellation,
     ) -> ToolResult {
         match self.hash_edit_inner(args, cancellation) {
             Ok(result) => result,
@@ -275,7 +276,7 @@ impl ToolRuntime {
                     .and_then(|failure| failure.stale.as_ref())
                 {
                     stale_metadata(stale, 0)
-                } else if crate::agent::cancellation::is_run_canceled(&error) {
+                } else if crate::cancellation::is_run_canceled(&error) {
                     json!({
                         "outcome": "canceled", "error_kind": "canceled", "sections": 0,
                         "committed": 0, "changed": 0, "added": 0, "removed": 0,
@@ -298,7 +299,7 @@ impl ToolRuntime {
     fn hash_edit_inner(
         &self,
         args: HashEditArgs,
-        cancellation: &crate::agent::cancellation::AgentCancellation,
+        cancellation: &crate::cancellation::AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         cancellation.check()?;
         if args.input.len() > FILE_EDIT_TEXT_MAX_BYTES {
@@ -570,7 +571,7 @@ impl ToolRuntime {
         &self,
         prepared: &[PreparedSection],
         input_bytes: usize,
-        cancellation: &crate::agent::cancellation::AgentCancellation,
+        cancellation: &crate::cancellation::AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let mut results = Vec::new();
         let mut diff = String::new();
@@ -628,7 +629,7 @@ impl ToolRuntime {
     fn commit_one_hash_edit(
         &self,
         item: &PreparedSection,
-        cancellation: &crate::agent::cancellation::AgentCancellation,
+        cancellation: &crate::cancellation::AgentCancellation,
     ) -> anyhow::Result<SectionCommitResult> {
         match &item.section.file_op {
             Some(FileOp::Remove) => {
@@ -829,20 +830,6 @@ fn candidate_path(cwd: &Path, path: &str) -> PathBuf {
     }
 }
 
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
-}
-
 fn restore_original_shape(raw: &str, normalized_after: &str) -> String {
     let bom = raw.starts_with('\u{FEFF}');
     let without_bom = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
@@ -1021,7 +1008,7 @@ mod tests {
         input::{SplitOptions, parse_input},
     };
     use super::*;
-    use crate::agent::cancellation::AgentCancellation;
+    use crate::cancellation::AgentCancellation;
     use crate::tools::ToolRuntime;
     use serde_json::json;
     use std::fs;
@@ -1076,7 +1063,7 @@ mod tests {
             )
             .unwrap_err();
 
-        assert!(crate::agent::cancellation::is_run_canceled(&error));
+        assert!(crate::cancellation::is_run_canceled(&error));
         assert_eq!(fs::read_to_string(source).unwrap(), "one\n");
         assert!(!dest.exists());
     }
@@ -1381,7 +1368,7 @@ mod tests {
             changed: true,
             touched_paths: vec!["a.txt".to_string()],
         }];
-        let cancellation = anyhow::Error::new(crate::agent::cancellation::AgentRunCanceled);
+        let cancellation = anyhow::Error::new(crate::cancellation::AgentRunCanceled);
 
         let partial = commit_error(&prepared, &results, 1, cancellation);
 

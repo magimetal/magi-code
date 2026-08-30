@@ -1,3 +1,4 @@
+pub(crate) use crate::security::is_credential_like_key;
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -422,48 +423,6 @@ fn pending_may_start_secret(text: &str) -> bool {
     .iter()
     .any(|prefix| prefix.starts_with(normalized.as_str()) || normalized.starts_with(prefix))
 }
-
-pub(crate) fn is_credential_like_key(key: &str) -> bool {
-    let normalized = key.to_ascii_lowercase().replace('-', "_");
-    matches!(
-        normalized.as_str(),
-        "authorization"
-            | "bearer"
-            | "credential"
-            | "credentials"
-            | "aws_secret_access_key"
-            | "aws_session_token"
-            | "session_token"
-            | "secret_key"
-            | "api_key"
-            | "apikey"
-            | "password"
-            | "passwd"
-            | "secret"
-            | "token"
-            | "access_token"
-            | "accesstoken"
-            | "refresh_token"
-            | "refreshtoken"
-            | "auth_token"
-            | "authtoken"
-            | "id_token"
-            | "idtoken"
-            | "client_secret"
-            | "clientsecret"
-            | "account_id"
-            | "accountid"
-            | "chatgpt_account_id"
-    ) || normalized.ends_with("_api_key")
-        || normalized.ends_with("_secret")
-        || normalized.ends_with("_secret_access_key")
-        || normalized.ends_with("_session_token")
-        || normalized.ends_with("_secret_key")
-        || normalized.ends_with("_token")
-        || normalized.ends_with("_credential")
-        || normalized.ends_with("_credentials")
-}
-
 fn pem_private_key_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {

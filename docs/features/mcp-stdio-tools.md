@@ -83,7 +83,7 @@ Fields:
 | Field | Behavior |
 | --- | --- |
 | `type` | `stdio` or `http`. |
-| `command` / `args` / `env` | Stdio only. Command is spawned directly; `env` is a non-secret child-process map. |
+| `command` / `args` / `env` | Stdio only. Command is spawned directly. The child starts with `PATH` plus the Windows startup baseline, then receives the explicit configured `env` overlay; configured values are non-secret. |
 | `url` | HTTP only. Must be `https://...`, except explicit loopback HTTP (`localhost`, `127.0.0.0/8`, or `[::1]`) for local development. URL credentials are rejected. Redirects are never followed. |
 | `headers` | HTTP only. Static headers. Sensitive headers must use `{env:VAR_NAME}`. Mutually exclusive with `oauth` for `Authorization` / `Proxy-Authorization`. |
 | `oauth.client_id` | HTTP OAuth only. Optional public client id. If omitted, dynamic client registration is used when the server advertises it. |
@@ -94,7 +94,7 @@ Fields:
 
 HTTP `timeout` bounds each request. Cancellation is checked before and around an HTTP request, but an in-flight blocking POST/body cannot be interrupted; `notifications/initialized` uses the same path. Stdio and pending-response waits remain cancellation-responsive.
 
-Server ids must use ASCII letters, digits, `_`, or `-`, and cannot contain `__`.
+Server and tool name components must each be non-empty and use only ASCII letters, digits, `_`, or `-`; neither component may contain `__`. A server id may not end with `_`, but a tool name may end with `_`. Qualified names use exactly `mcp__<server>__<tool>` and are limited to 64 bytes total. These restrictions keep the server/tool separator unambiguous.
 
 ## HTTP security rules
 
@@ -149,7 +149,7 @@ Discovered MCP tools are namespaced as:
 mcp__<server>__<tool>
 ```
 
-Example: server `filesystem` tool `read_file` becomes `mcp__filesystem__read_file`. MCP tool names follow the same safe-name rules and cannot contain `__`.
+Example: server `filesystem` tool `read_file` becomes `mcp__filesystem__read_file`. Qualified names must be exactly `mcp__<server>__<tool>` and no more than 64 bytes total (UTF-8; current safe components are ASCII). Both components must be non-empty and use only ASCII letters/digits/`_`/`-`; neither may contain `__`. Only server names cannot end with `_`; tool names may end with `_`. These restrictions keep the server/tool separator unambiguous.
 
 ## Diagnostics
 

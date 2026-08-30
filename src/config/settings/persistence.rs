@@ -12,7 +12,7 @@ use crate::config::{
 
 use super::{
     core::{AppearanceSettings, SessionSettings, Settings, SettingsListKind, SettingsScope},
-    json::{remove_path, set_path, value_at_path_mut_or_create},
+    json::{remove_path, set_path, value_at_path, value_at_path_mut_or_create},
     validation::validate_settings,
     wire::{
         SettingsDocument, canonical_settings_value, migrate_settings_value,
@@ -37,6 +37,7 @@ fn ensure_settings_schema_files_and_load(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn load_config_with_settings(
     paths: McPaths,
     cli: CliConfigOverrides,
@@ -285,6 +286,12 @@ fn remove_canonical_value(raw: &mut Value, value: &Value, path: &[&str]) {
             for (key, value) in object {
                 let child_path = append_path(path, key);
                 remove_canonical_value(raw, value, &child_path);
+            }
+            let is_empty = value_at_path(raw, path)
+                .and_then(Value::as_object)
+                .is_some_and(|object| object.is_empty());
+            if is_empty {
+                remove_path(raw, path);
             }
         }
         _ => remove_path(raw, path),

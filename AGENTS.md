@@ -17,7 +17,7 @@ magi-code/
 │   ├── agent/           # turns, replay, streaming, tools, continuation
 │   ├── config/          # MC_HOME, settings/auth, provider readiness
 │   ├── providers/       # Codex, Anthropic, compatible transports and parsers
-│   ├── sessions/        # JSONL replay, metadata, pruning, compaction
+│   ├── sessions/        # public session API and durable JSONL storage
 │   └── tui/             # worker-fed Mission Control projection and rendering
 ├── prompts/             # provider-visible prompt templates and tool descriptions
 ├── docs/                # feature contracts, ADRs, RFCs, and plans
@@ -35,6 +35,9 @@ magi-code/
 | Provider transport | `src/providers/` | Keep request bodies, auth, SSE parsing, retry, and timeout behavior provider-local. |
 | Configuration and credentials | `src/config/`, `src/persistence.rs`, `src/login.rs` | Resolve `MC_HOME` before settings reads; protect secret writes. |
 | Sessions and context | `src/sessions/`, `src/context/`, `src/compaction.rs` | JSONL is durable truth; metadata and context caches are derived. |
+| Shared runtime helpers | `src/cancellation.rs`, `src/path_utils.rs` | Private cancellation and lexical path utilities shared across runtime subsystems. |
+| Session titles | `src/session_titles.rs`, `src/sessions/` | Title-provider/background orchestration is top-level; `sessions/` owns durable recording. |
+| Tool-output measurement | `src/tool_output_measurement.rs`, `src/tool_output_measurement/` | Bounded offline session scanning and codec measurement behind a private facade. |
 | Built-in tools and MCP | `src/tools/`, `src/shell/`, `src/mcp/` | Cwd containment, bounded output, process cleanup, routes, and credentials. |
 | Mission Control | `src/tui/` | Read the local guide before changing controller, state, input, or render code. |
 | Provider-visible inputs | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/` | Ordering, filtering, byte caps, and redaction affect model behavior. |
@@ -62,6 +65,7 @@ CI uses locked equivalents, a release-profile check, named root test partitions,
 - TUI state is display-only. Workers own execution; bounded events, critical-event reconciliation, and pure render projection must remain separate.
 - Keep provider-visible prompt, skill, and agent sources unique, ordered, and bounded. Local display metadata, hooks, raw outputs, and TUI state stay local.
 - Keep runtime internals crate-private unless integration tests or external use prove a public API is needed.
+- Keep shared helpers neutral and crate-private: reuse the top-level cancellation/path utilities rather than creating subsystem-specific copies.
 
 ## Boundaries
 
@@ -70,6 +74,7 @@ CI uses locked equivalents, a release-profile check, named root test partitions,
 - Do not bypass MCP route validation, auth-token locking/permissions, hook payload redaction, session append boundaries, or tool containment checks.
 - Do not serialize TUI focus, layout, selection, scroll, modal, render-cache, or other display-only state into sessions or provider payloads.
 - Do not add agent guides under `tests/`, test subdirectories, `src/test_support`, `target/`, or generated/eval data directories. Independent projects under `repos/` keep their own local guidance.
+- Keep tool-output measurement bounded and offline; it is reporting/measurement, not another tool-execution path.
 
 ## Notes
 

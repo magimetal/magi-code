@@ -616,10 +616,16 @@ impl MissionControlState {
             return;
         }
 
-        let previous_index = self.selected;
-        self.selected = self.selected.min(visible_len.saturating_sub(1));
+        self.selected = previous_selection
+            .as_ref()
+            .and_then(|previous| {
+                self.cached_visible_nodes()
+                    .iter()
+                    .position(|(_, id)| id == previous)
+            })
+            .unwrap_or_else(|| self.selected.min(visible_len.saturating_sub(1)));
         let current_selection = self.visible_node_id_at(self.selected);
-        if previous_index != self.selected || previous_selection != current_selection {
+        if previous_selection.as_ref() != current_selection.as_ref() {
             self.reset_detail();
         }
     }
@@ -649,8 +655,9 @@ impl MissionControlState {
     pub(crate) fn cached_visible_nodes(&self) -> Ref<'_, Vec<(usize, ActivityId)>> {
         if self.activity_render_cache.borrow().visible_nodes.is_none() {
             let mut out = Vec::new();
+            let mut visited = HashSet::new();
             for root in &self.roots {
-                self.collect_visible(root, 0, &mut out);
+                self.collect_visible(root, 0, &mut out, &mut visited);
             }
             self.activity_render_cache.borrow_mut().visible_nodes = Some(out);
         }
@@ -659,13 +666,22 @@ impl MissionControlState {
         })
     }
 
-    fn collect_visible(&self, id: &ActivityId, depth: usize, out: &mut Vec<(usize, ActivityId)>) {
+    fn collect_visible(
+        &self,
+        id: &ActivityId,
+        depth: usize,
+        out: &mut Vec<(usize, ActivityId)>,
+        visited: &mut HashSet<ActivityId>,
+    ) {
+        if !visited.insert(id.clone()) {
+            return;
+        }
         out.push((depth, id.clone()));
         if self.expanded.contains(id)
             && let Some(children) = self.children.get(id)
         {
             for child in children {
-                self.collect_visible(child, depth + 1, out);
+                self.collect_visible(child, depth + 1, out, visited);
             }
         }
     }

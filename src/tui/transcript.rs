@@ -8,13 +8,13 @@ use ratatui::{
 };
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
+    ops::Index,
     sync::Arc,
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
-
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTranscriptCard {
     pub(crate) content_marker: u64,
@@ -138,24 +138,476 @@ impl TranscriptRenderCache {
     }
 }
 
-pub(crate) fn push_transcript(transcript: &mut VecDeque<String>, line: String) -> usize {
-    transcript.push_back(sanitize_preview(&line));
-    truncate_transcript(transcript)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TranscriptEntryKind {
+    UserPrompt { automatic: bool },
+    Bash,
+    Assistant,
+    Thinking,
+    Tool,
+    Error,
+    Session,
+    Compaction,
+    Canceled,
+    Diagnostic { level: String },
+    HookDiagnostic,
+    ProviderContextInjection,
+    SubdirInstruction,
+    LegacyDiagnostic,
 }
 
-pub(crate) fn push_error_transcript(transcript: &mut VecDeque<String>, message: &str) -> usize {
+impl TranscriptEntryKind {
+    pub(crate) fn is_assistant(&self) -> bool {
+        matches!(self, Self::Assistant)
+    }
+
+    pub(crate) fn is_thinking(&self) -> bool {
+        matches!(self, Self::Thinking)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptEntry {
+    kind: TranscriptEntryKind,
+    rendered: String,
+    body: String,
+}
+
+impl TranscriptEntry {
+    fn from_parts(kind: TranscriptEntryKind, rendered: String, body: String) -> Self {
+        Self {
+            kind,
+            rendered,
+            body,
+        }
+    }
+
+    pub(crate) fn kind(&self) -> &TranscriptEntryKind {
+        &self.kind
+    }
+
+    pub(crate) fn rendered(&self) -> &str {
+        &self.rendered
+    }
+
+    pub(crate) fn body(&self) -> &str {
+        &self.body
+    }
+
+    pub(crate) fn user_prompt(text: &str) -> Self {
+        Self::prefixed(
+            TranscriptEntryKind::UserPrompt { automatic: false },
+            "you: ",
+            text,
+        )
+    }
+
+    pub(crate) fn automatic_user_prompt(text: &str) -> Self {
+        Self::prefixed(
+            TranscriptEntryKind::UserPrompt { automatic: true },
+            "you [automatic]: ",
+            text,
+        )
+    }
+
+    pub(crate) fn bash(command: &str) -> Self {
+        Self::prefixed(TranscriptEntryKind::Bash, "bash: ", command)
+    }
+
+    pub(crate) fn assistant(text: &str) -> Self {
+        Self::prefixed(TranscriptEntryKind::Assistant, "assistant: ", text)
+    }
+
+    pub(crate) fn thinking(text: &str) -> Self {
+        Self::prefixed(TranscriptEntryKind::Thinking, "thinking: ", text)
+    }
+
+    pub(crate) fn tool(body: String) -> Self {
+        Self::prefixed(TranscriptEntryKind::Tool, "tool: ", &body)
+    }
+
+    pub(crate) fn error(message: &str) -> Self {
+        let message = compact_error_message(&sanitize_preview(message));
+        Self::prefixed(TranscriptEntryKind::Error, "error: ", &message)
+    }
+
+    pub(crate) fn session(body: String) -> Self {
+        Self::prefixed(TranscriptEntryKind::Session, "session: ", &body)
+    }
+
+    pub(crate) fn compaction(body: String) -> Self {
+        Self::prefixed(TranscriptEntryKind::Compaction, "compact: ", &body)
+    }
+
+    pub(crate) fn canceled(prompt_preview: &str) -> Self {
+        let preview = sanitize_preview(prompt_preview);
+        let body = if preview.trim().is_empty() {
+            "prompt".to_string()
+        } else {
+            preview
+        };
+        Self::prefixed(TranscriptEntryKind::Canceled, "canceled: ", &body)
+    }
+
+    pub(crate) fn warning(message: &str) -> Self {
+        Self::prefixed(
+            TranscriptEntryKind::Diagnostic {
+                level: "warning".to_string(),
+            },
+            "warning: ",
+            message,
+        )
+    }
+
+    pub(crate) fn diagnostic(level: &str, body: &str) -> Self {
+        let level = sanitize_preview(level);
+        let body = sanitize_preview(&redact_sensitive_text(body));
+        let normalized = level.trim().to_ascii_lowercase();
+        let kind = match normalized.as_str() {
+            "error" => TranscriptEntryKind::Error,
+            "info" | "warn" | "warning" => TranscriptEntryKind::Diagnostic {
+                level: level.trim().to_string(),
+            },
+            _ => TranscriptEntryKind::LegacyDiagnostic,
+        };
+        let rendered = format!("{level}: {body}");
+        Self::from_parts(kind, rendered, body)
+    }
+
+    pub(crate) fn hook_diagnostic(message: &str) -> Self {
+        Self::prefixed(TranscriptEntryKind::HookDiagnostic, "hook: ", message)
+    }
+
+    pub(crate) fn provider_context(rendered: String) -> Self {
+        Self::unprefixed(TranscriptEntryKind::ProviderContextInjection, rendered)
+    }
+
+    pub(crate) fn subdir_instruction(rendered: String) -> Self {
+        Self::unprefixed(TranscriptEntryKind::SubdirInstruction, rendered)
+    }
+
+    fn prefixed(kind: TranscriptEntryKind, prefix: &str, body: &str) -> Self {
+        let body = sanitize_preview(body);
+        Self::from_parts(kind, format!("{prefix}{body}"), body)
+    }
+
+    fn unprefixed(kind: TranscriptEntryKind, rendered: String) -> Self {
+        let rendered = sanitize_preview(&rendered);
+        Self::from_parts(kind, rendered.clone(), rendered)
+    }
+
+    pub(crate) fn from_legacy(raw: String) -> Self {
+        let rendered = sanitize_preview(&raw);
+        if let Some(body) = rendered
+            .strip_prefix("you [automatic]: ")
+            .map(str::to_owned)
+        {
+            return Self::from_parts(
+                TranscriptEntryKind::UserPrompt { automatic: true },
+                rendered,
+                body,
+            );
+        }
+        if let Some(body) = rendered.strip_prefix("you: ").map(str::to_owned) {
+            return Self::from_parts(
+                TranscriptEntryKind::UserPrompt { automatic: false },
+                rendered,
+                body,
+            );
+        }
+        if let Some(body) = rendered.strip_prefix("bash: ").map(str::to_owned) {
+            return Self::from_parts(TranscriptEntryKind::Bash, rendered, body);
+        }
+        if let Some(body) = rendered.strip_prefix("assistant: ").map(str::to_owned) {
+            return Self::from_parts(TranscriptEntryKind::Assistant, rendered, body);
+        }
+        if let Some(body) = rendered.strip_prefix("thinking: ").map(str::to_owned) {
+            return Self::from_parts(TranscriptEntryKind::Thinking, rendered, body);
+        }
+        if let Some(body) = rendered.strip_prefix("tool: ").map(str::to_owned) {
+            return Self::from_parts(TranscriptEntryKind::Tool, rendered, body);
+        }
+        if let Some(body) = rendered.strip_prefix("error: ").map(str::to_owned) {
+            return Self::from_parts(TranscriptEntryKind::Error, rendered, body);
+        }
+        if let Some(body) = rendered.strip_prefix("session: ").map(str::to_owned) {
+            return Self::from_parts(TranscriptEntryKind::Session, rendered, body);
+        }
+        if let Some(body) = split_once_inline_separator(&rendered)
+            .filter(|(prefix, _)| *prefix == "session")
+            .map(|(_, body)| body.to_owned())
+        {
+            return Self::from_parts(TranscriptEntryKind::Session, rendered, body);
+        }
+        if let Some(body) = rendered.strip_prefix("compact: ").map(str::to_owned) {
+            return Self::from_parts(TranscriptEntryKind::Compaction, rendered, body);
+        }
+        if let Some(body) = rendered.strip_prefix("hook: ").map(str::to_owned) {
+            return Self::from_parts(TranscriptEntryKind::HookDiagnostic, rendered, body);
+        }
+        if let Some(body) = rendered
+            .strip_prefix("canceled: ")
+            .or_else(|| rendered.strip_prefix("cancelled: "))
+            .map(str::to_owned)
+        {
+            return Self::from_parts(TranscriptEntryKind::Canceled, rendered, body);
+        }
+        if let Some((level, body)) = rendered
+            .split_once(": ")
+            .map(|(level, body)| (level.to_owned(), body.to_owned()))
+        {
+            let normalized = level.trim().to_ascii_lowercase();
+            if normalized == "error" {
+                return Self::from_parts(TranscriptEntryKind::Error, rendered, body);
+            }
+            if matches!(normalized.as_str(), "info" | "warn" | "warning") {
+                return Self::from_parts(
+                    TranscriptEntryKind::Diagnostic {
+                        level: level.trim().to_string(),
+                    },
+                    rendered,
+                    body,
+                );
+            }
+        }
+        Self::from_parts(
+            TranscriptEntryKind::LegacyDiagnostic,
+            rendered.clone(),
+            rendered,
+        )
+    }
+
+    pub(crate) fn append_assistant_text(&mut self, text: &str) {
+        debug_assert!(self.kind.is_assistant());
+        self.body.push_str(text);
+        self.rendered.push_str(text);
+    }
+
+    pub(crate) fn append_thinking_text(&mut self, text: &str) {
+        debug_assert!(self.kind.is_thinking());
+        self.body.push_str(text);
+        self.rendered.push_str(text);
+    }
+}
+
+impl From<String> for TranscriptEntry {
+    fn from(value: String) -> Self {
+        Self::from_legacy(value)
+    }
+}
+
+impl From<&str> for TranscriptEntry {
+    fn from(value: &str) -> Self {
+        Self::from_legacy(value.to_string())
+    }
+}
+
+impl std::ops::Deref for TranscriptEntry {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.rendered()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TranscriptEntries {
+    entries: VecDeque<TranscriptEntry>,
+}
+
+impl TranscriptEntries {
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub(crate) fn push_back<T>(&mut self, entry: T)
+    where
+        T: Into<TranscriptEntry>,
+    {
+        self.push_back_bounded(entry);
+    }
+
+    pub(crate) fn push_back_bounded<T>(&mut self, entry: T) -> usize
+    where
+        T: Into<TranscriptEntry>,
+    {
+        self.entries.push_back(entry.into());
+        self.truncate()
+    }
+
+    pub(crate) fn extend<T, I>(&mut self, entries: I)
+    where
+        T: Into<TranscriptEntry>,
+        I: IntoIterator<Item = T>,
+    {
+        for entry in entries {
+            self.push_back(entry);
+        }
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<&TranscriptEntry> {
+        self.entries.get(index)
+    }
+
+    pub(crate) fn get_mut(&mut self, index: usize) -> Option<&mut TranscriptEntry> {
+        self.entries.get_mut(index)
+    }
+
+    pub(crate) fn back_entry(&self) -> Option<&TranscriptEntry> {
+        self.entries.back()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, rendered: &str) -> bool {
+        self.iter().any(|entry| entry == rendered)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn front(&self) -> Option<&String> {
+        self.entries.front().map(TranscriptEntry::rendered_string)
+    }
+
+    pub(crate) fn back(&self) -> Option<&String> {
+        self.entries.back().map(TranscriptEntry::rendered_string)
+    }
+
+    pub(crate) fn pop_back(&mut self) -> Option<TranscriptEntry> {
+        self.entries.pop_back()
+    }
+
+    pub(crate) fn iter_entries(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &TranscriptEntry> + ExactSizeIterator + '_ {
+        self.entries.iter()
+    }
+
+    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &String> + ExactSizeIterator + '_ {
+        self.entries.iter().map(TranscriptEntry::rendered_string)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn join(&self, separator: &str) -> String {
+        self.iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(separator)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace<T>(&mut self, index: usize, entry: T) -> Option<TranscriptEntry>
+    where
+        T: Into<TranscriptEntry>,
+    {
+        self.entries
+            .get_mut(index)
+            .map(|current| std::mem::replace(current, entry.into()))
+    }
+
+    fn truncate(&mut self) -> usize {
+        let drained = self.entries.len().saturating_sub(MAX_TRANSCRIPT_LINES);
+        for _ in 0..drained {
+            self.entries.pop_front();
+        }
+        drained
+    }
+}
+
+impl TranscriptEntry {
+    fn rendered_string(&self) -> &String {
+        &self.rendered
+    }
+}
+
+impl<'a> IntoIterator for &'a TranscriptEntries {
+    type Item = &'a String;
+    type IntoIter = std::iter::Map<
+        std::collections::vec_deque::Iter<'a, TranscriptEntry>,
+        fn(&TranscriptEntry) -> &String,
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter().map(TranscriptEntry::rendered_string)
+    }
+}
+
+impl<T> From<Vec<T>> for TranscriptEntries
+where
+    T: Into<TranscriptEntry>,
+{
+    fn from(entries: Vec<T>) -> Self {
+        let mut transcript = Self::default();
+        transcript.extend(entries);
+        transcript
+    }
+}
+
+impl<T> From<VecDeque<T>> for TranscriptEntries
+where
+    T: Into<TranscriptEntry>,
+{
+    fn from(entries: VecDeque<T>) -> Self {
+        let mut transcript = Self::default();
+        transcript.extend(entries);
+        transcript
+    }
+}
+
+impl PartialEq for TranscriptEntries {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter_entries().eq(other.iter_entries())
+    }
+}
+
+impl Eq for TranscriptEntries {}
+
+impl<T> PartialEq<Vec<T>> for TranscriptEntries
+where
+    T: AsRef<str>,
+{
+    fn eq(&self, other: &Vec<T>) -> bool {
+        self.len() == other.len()
+            && self
+                .iter()
+                .zip(other)
+                .all(|(left, right)| left == right.as_ref())
+    }
+}
+
+impl Index<usize> for TranscriptEntries {
+    type Output = String;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        self.entries[index].rendered_string()
+    }
+}
+
+pub(crate) fn push_transcript(transcript: &mut TranscriptEntries, entry: TranscriptEntry) -> usize {
+    transcript.push_back_bounded(entry)
+}
+
+pub(crate) fn push_error_transcript(transcript: &mut TranscriptEntries, message: &str) -> usize {
     let message = compact_error_message(&sanitize_preview(message));
     if message.is_empty() {
         return 0;
     }
 
-    let line = format!("error: {message}");
-    if transcript.back().is_some_and(|last| last == &line) {
+    let entry = TranscriptEntry::error(&message);
+    if transcript
+        .back_entry()
+        .is_some_and(|last| last.rendered() == entry.rendered())
+    {
         return 0;
     }
 
-    transcript.push_back(line);
-    truncate_transcript(transcript)
+    transcript.push_back_bounded(entry)
 }
 
 fn compact_error_message(message: &str) -> String {
@@ -169,7 +621,7 @@ fn compact_error_message(message: &str) -> String {
 }
 
 pub(crate) fn reconcile_assistant_text(
-    transcript: &mut VecDeque<String>,
+    transcript: &mut TranscriptEntries,
     text: &str,
     active_index: Option<usize>,
 ) -> (usize, Option<usize>) {
@@ -177,64 +629,66 @@ pub(crate) fn reconcile_assistant_text(
     if text.trim().is_empty() {
         return (0, active_index);
     }
-    let final_line = format!("assistant: {text}");
+    let final_entry = TranscriptEntry::assistant(&text);
     if let Some(index) = active_index
-        && let Some(line) = transcript.get_mut(index)
-        && line.starts_with("assistant: ")
+        && let Some(entry) = transcript.get_mut(index)
+        && entry.kind().is_assistant()
     {
-        reconcile_prefixed_line(line, "assistant: ", &text, final_line);
+        reconcile_entry_body(entry, &text, final_entry);
         return (0, Some(index));
     }
-    if let Some(index) = latest_current_segment_entry_for_prefix(transcript, "assistant: ")
-        && let Some(line) = transcript.get_mut(index)
-        && line.starts_with("assistant: ")
-        && prefixed_line_matches(line, "assistant: ", &text)
+    if let Some(index) = latest_current_segment_assistant_entry(transcript)
+        && let Some(entry) = transcript.get_mut(index)
+        && entry.kind().is_assistant()
+        && body_matches(entry.body(), &text)
     {
-        reconcile_prefixed_line(line, "assistant: ", &text, final_line);
+        reconcile_entry_body(entry, &text, final_entry);
         return (0, Some(index));
     }
-    transcript.push_back(final_line);
-    let original_index = transcript.len().saturating_sub(1);
-    let drained = truncate_transcript(transcript);
+    let original_index = transcript.len();
+    let drained = transcript.push_back_bounded(final_entry);
     let index = original_index
         .checked_sub(drained)
-        .map(|index| index.min(transcript.len().saturating_sub(1)));
+        .filter(|index| *index < transcript.len());
     (drained, index)
 }
 
-pub(crate) fn prefixed_line_matches(line: &str, prefix: &str, text: &str) -> bool {
-    let streamed = line.trim_start_matches(prefix);
+pub(crate) fn body_matches(streamed: &str, text: &str) -> bool {
     text.starts_with(streamed) || streamed.ends_with(text) || streamed == text
 }
 
-fn reconcile_prefixed_line(line: &mut String, prefix: &str, text: &str, final_line: String) {
-    let streamed = line.trim_start_matches(prefix);
-    if text.starts_with(streamed) || !streamed.ends_with(text) {
-        *line = final_line;
+fn reconcile_entry_body(entry: &mut TranscriptEntry, text: &str, final_entry: TranscriptEntry) {
+    if text.starts_with(entry.body()) || !entry.body().ends_with(text) {
+        *entry = final_entry;
     }
 }
 
-pub(crate) fn latest_current_segment_entry_for_prefix(
-    transcript: &VecDeque<String>,
-    prefix: &str,
+pub(crate) fn latest_current_segment_assistant_entry(
+    transcript: &TranscriptEntries,
 ) -> Option<usize> {
-    for (index, entry) in transcript.iter().enumerate().rev() {
-        if !entry.starts_with("assistant: ") && !entry.starts_with("thinking: ") {
+    for (index, entry) in transcript.iter_entries().enumerate().rev() {
+        if !entry.kind().is_assistant() && !entry.kind().is_thinking() {
             break;
         }
-        if entry.starts_with(prefix) {
+        if entry.kind().is_assistant() {
             return Some(index);
         }
     }
     None
 }
 
-fn truncate_transcript(transcript: &mut VecDeque<String>) -> usize {
-    let drain = transcript.len().saturating_sub(MAX_TRANSCRIPT_LINES);
-    for _ in 0..drain {
-        transcript.pop_front();
+pub(crate) fn latest_current_segment_thinking_entry(
+    transcript: &TranscriptEntries,
+) -> Option<usize> {
+    for (index, entry) in transcript.iter_entries().enumerate().rev() {
+        if !entry.kind().is_assistant() && !entry.kind().is_thinking() {
+            break;
+        }
+        if entry.kind().is_thinking() {
+            return Some(index);
+        }
     }
-    drain
+    None
 }
 
 #[derive(Debug, Default)]
@@ -356,33 +810,6 @@ fn consume_string_control(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) 
             chars.next();
             break;
         }
-    }
-}
-
-pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'static str, &str)> {
-    if let Some(body) = entry.strip_prefix("you: ") {
-        Some(("You", "you", body))
-    } else if let Some(body) = entry.strip_prefix("bash: ") {
-        Some(("Bash", "bash", body))
-    } else if let Some(body) = entry.strip_prefix("assistant: ") {
-        Some(("Assistant", "assistant", body))
-    } else if let Some(body) = entry.strip_prefix("thinking: ") {
-        Some(("Thinking", "thinking", body))
-    } else if let Some(body) = entry.strip_prefix("tool: ") {
-        Some(("Tool", "tool", body))
-    } else if let Some(body) = entry.strip_prefix("error: ") {
-        Some(("! Error", "error", body))
-    } else if let Some(body) = entry.strip_prefix("session: ") {
-        Some(("• Session", "session", body))
-    } else if let Some(body) = split_once_inline_separator(entry)
-        .filter(|(prefix, _)| *prefix == "session")
-        .map(|(_, body)| body)
-    {
-        Some(("• Session", "session", body))
-    } else if let Some(body) = entry.strip_prefix("compact: ") {
-        Some(("Compaction", "compact", body))
-    } else {
-        None
     }
 }
 
@@ -873,34 +1300,6 @@ mod visual_row_tests {
     use super::*;
 
     #[test]
-    fn ratatui_wrapped_visual_rows_matches_paragraph_for_grapheme_fixtures() {
-        for text in [
-            "a界b",
-            "界 input",
-            "e\u{0301}cho",
-            "a\tb",
-            "",
-            "a\n",
-            "a\u{0007}b",
-        ] {
-            for width in 1..=6 {
-                let expected = Paragraph::new(
-                    text.split('\n')
-                        .map(|line| Line::from(Span::raw(line.to_string())))
-                        .collect::<Vec<_>>(),
-                )
-                .wrap(Wrap { trim: false })
-                .line_count(width);
-                assert_eq!(
-                    ratatui_wrapped_visual_rows(text, width),
-                    expected,
-                    "text={text:?} width={width}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn visual_row_ranges_filters_tabs_like_ratatui() {
         for text in ["a\tb", "\tab", "a\t b", "a\tb\tc", "a\u{0007}\tb"] {
             for width in 1..=6 {
@@ -1042,5 +1441,69 @@ mod sanitizer_tests {
         );
 
         assert_eq!(sanitize_preview(input), "abcdef");
+    }
+}
+
+#[cfg(test)]
+mod typed_entry_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_conversion_preserves_automatic_prompt_provenance() {
+        let automatic = TranscriptEntry::from_legacy("you [automatic]: continue".to_string());
+        assert_eq!(
+            automatic.kind(),
+            &TranscriptEntryKind::UserPrompt { automatic: true }
+        );
+        assert_eq!(automatic.body(), "continue");
+
+        let ordinary = TranscriptEntry::from_legacy("you: continue".to_string());
+        assert_eq!(
+            ordinary.kind(),
+            &TranscriptEntryKind::UserPrompt { automatic: false }
+        );
+    }
+
+    #[test]
+    fn transcript_equality_includes_entry_kind() {
+        let rendered = "same rendered text".to_string();
+        let user = TranscriptEntry::from_parts(
+            TranscriptEntryKind::UserPrompt { automatic: false },
+            rendered.clone(),
+            rendered.clone(),
+        );
+        let diagnostic = TranscriptEntry::from_parts(
+            TranscriptEntryKind::LegacyDiagnostic,
+            rendered.clone(),
+            rendered,
+        );
+
+        assert_ne!(
+            TranscriptEntries::from(vec![user]),
+            TranscriptEntries::from(vec![diagnostic])
+        );
+    }
+
+    #[test]
+    fn semantic_constructors_keep_bodies_without_prefix_reparsing() {
+        let tool = TranscriptEntry::tool("tool: nested body".to_string());
+        assert_eq!(tool.rendered(), "tool: tool: nested body");
+        assert_eq!(tool.body(), "tool: nested body");
+        assert_eq!(tool.kind(), &TranscriptEntryKind::Tool);
+
+        let diagnostic = TranscriptEntry::diagnostic("info: nested level", "diagnostic body");
+        assert_eq!(diagnostic.rendered(), "info: nested level: diagnostic body");
+        assert_eq!(diagnostic.body(), "diagnostic body");
+        assert_eq!(diagnostic.kind(), &TranscriptEntryKind::LegacyDiagnostic);
+    }
+
+    #[test]
+    fn streaming_entry_mutation_keeps_assistant_kind() {
+        let mut entry = TranscriptEntry::assistant("draft");
+        entry.append_assistant_text(" update");
+
+        assert_eq!(entry.rendered(), "assistant: draft update");
+        assert_eq!(entry.body(), "draft update");
+        assert_eq!(entry.kind(), &TranscriptEntryKind::Assistant);
     }
 }

@@ -1,4 +1,4 @@
-use crate::{agent::cancellation::AgentCancellation, tools::process};
+use crate::{cancellation::AgentCancellation, tools::process};
 use serde::Deserialize;
 use std::{
     io::ErrorKind,
@@ -365,18 +365,11 @@ mod tests {
     }
 
     #[test]
-    fn usage_visual_rows_matches_wrapped_row_count_for_long_error_line() {
+    fn usage_visual_rows_counts_long_error_message_rows() {
         let long_line = "x".repeat(200);
         let result = UsageLoadResult::Error(long_line);
         let wrap_width = 20;
-        let expected = wrapped_rows(
-            &usage_text_content(false, Some(&result)).unwrap(),
-            wrap_width,
-        );
-        assert_eq!(
-            usage_visual_rows(false, Some(&result), wrap_width),
-            expected
-        );
-        assert!(expected > 1);
+
+        assert_eq!(usage_visual_rows(false, Some(&result), wrap_width), 15);
     }
 }

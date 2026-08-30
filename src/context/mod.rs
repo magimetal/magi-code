@@ -3,7 +3,9 @@ mod replay;
 mod replay_cache;
 mod tokens;
 
-pub use cache::{ContextCache, ContextCacheEntry, FileFingerprint, conversation_cache_material};
+#[cfg(test)]
+pub(crate) use cache::FileFingerprint;
+pub(crate) use cache::{ContextCache, ContextCacheEntry, conversation_cache_material};
 #[cfg(test)]
 pub(crate) use replay::{
     ConversationReplay, REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT, build_conversation_replay,
@@ -18,9 +20,10 @@ pub(crate) use replay_cache::ConversationReplayCache;
 pub(crate) use replay_cache::ReplayCacheMetrics;
 #[cfg(test)]
 pub(crate) use tokens::estimate_provider_request_input_tokens;
+#[cfg(test)]
+pub(crate) use tokens::estimate_text_tokens;
 pub use tokens::{
-    ContextBudget, ContextBudgetOverride, estimate_messages_tokens, estimate_text_tokens,
-    usage_input_tokens,
+    ContextBudget, ContextBudgetOverride, estimate_messages_tokens, usage_input_tokens,
 };
 pub(crate) use tokens::{
     ContextTokenCount, count_supported_provider_conversation_item_tokens,
@@ -30,33 +33,40 @@ pub(crate) use tokens::{
 
 #[cfg(test)]
 pub(crate) use crate::providers::{ChatMessage, ProviderConversationItem, ProviderToolResult};
+#[cfg(test)]
 use crate::sessions::{
-    Session, SessionDiagnosticOperation, SessionEvent, SessionEventKind, SessionReadDiagnostic,
-    report_session_diagnostic,
+    Session, SessionDiagnosticOperation, SessionReadDiagnostic, report_session_diagnostic,
 };
+use crate::sessions::{SessionEvent, SessionEventKind};
 use serde_json::Value;
 #[cfg(test)]
 pub(crate) use serde_json::json;
 
+#[cfg(test)]
 const RECENT_EVENTS_CONTEXT_MAX_EVENTS: usize = 10_000;
+#[cfg(test)]
 const RECENT_EVENTS_CONTEXT_MAX_BYTES: usize = 2 * 1024 * 1024;
 // Tail read cap matches retained-byte budget: one bounded read can fill recent-context window.
+#[cfg(test)]
 const RECENT_EVENTS_CONTEXT_MAX_READ_BYTES: usize = RECENT_EVENTS_CONTEXT_MAX_BYTES;
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecentEventsContext {
+pub(crate) struct RecentEventsContext {
     pub text: String,
     pub diagnostics: Vec<SessionReadDiagnostic>,
 }
 
-pub fn recent_events_context(
+#[cfg(test)]
+pub(crate) fn recent_events_context(
     session: &Session,
     keep_recent_tokens: usize,
 ) -> anyhow::Result<String> {
     Ok(recent_events_context_report(session, keep_recent_tokens)?.text)
 }
 
-pub fn recent_events_context_report(
+#[cfg(test)]
+pub(crate) fn recent_events_context_report(
     session: &Session,
     keep_recent_tokens: usize,
 ) -> anyhow::Result<RecentEventsContext> {
@@ -94,6 +104,7 @@ pub fn recent_events_context_report(
     })
 }
 
+#[cfg(test)]
 fn is_provider_visible_session_event(event: &SessionEvent) -> bool {
     !is_local_only_session_event(event) && event.kind() != Some(SessionEventKind::ReasoningSummary)
 }

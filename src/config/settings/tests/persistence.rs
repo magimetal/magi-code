@@ -186,8 +186,8 @@ fn checked_in_settings_schema_matches_generated_settings_schema() {
 #[test]
 fn fast_mode_helpers_use_global_scope_and_preserve_unknown_fields() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("repo/.magi-code/settings.json");
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
@@ -228,8 +228,8 @@ fn fast_mode_helpers_use_global_scope_and_preserve_unknown_fields() {
 #[test]
 fn project_scope_mutation_removes_global_only_fast_and_preserves_project_settings() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
@@ -425,8 +425,8 @@ fn startup_schema_maintenance_reuses_loaded_global_settings() {
 #[test]
 fn startup_loaded_global_settings_still_apply_project_merge_rules() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("repo/.magi-code/settings.json");
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(&paths.state).unwrap();
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
@@ -525,6 +525,71 @@ fn settings_write_paths_emit_or_preserve_schema_metadata() {
     assert_eq!(value["future_setting"], true);
     assert_eq!(value["agent"]["model"]["provider"], "new-provider");
     assert_eq!(value["agent"]["model"]["model"], "new-model");
+}
+
+#[test]
+fn openai_responses_settings_round_trip_and_omit_default() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    let configured = Settings {
+        openai_responses: OpenAiResponsesSettings {
+            text_verbosity: Some(TextVerbosity::Medium),
+        },
+        ..Settings::default()
+    };
+
+    write_settings(&paths, &configured).unwrap();
+
+    let persisted = read_settings_value(&paths);
+    assert_eq!(
+        persisted["providers"]["openai_responses"]["text_verbosity"],
+        "medium"
+    );
+    assert_eq!(
+        read_settings(&paths)
+            .unwrap()
+            .openai_responses
+            .text_verbosity,
+        Some(TextVerbosity::Medium)
+    );
+
+    write_settings(&paths, &Settings::default()).unwrap();
+
+    let persisted = read_settings_value(&paths);
+    assert!(persisted["providers"].get("openai_responses").is_none());
+    assert_eq!(
+        read_settings(&paths).unwrap().openai_responses,
+        OpenAiResponsesSettings::default()
+    );
+}
+
+#[test]
+fn settings_update_preserves_unknown_openai_responses_fields() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    fs::create_dir_all(&paths.root).unwrap();
+    fs::write(
+        &paths.settings_file,
+        r#"{"openai_responses":{"future_field":{"keep":true}}}"#,
+    )
+    .unwrap();
+
+    set_selected_model(&paths, "provider", "model").unwrap();
+
+    let persisted = read_settings_value(&paths);
+    assert_eq!(
+        persisted["providers"]["openai_responses"]["future_field"]["keep"],
+        true
+    );
+    assert!(
+        persisted["providers"]["openai_responses"]
+            .get("text_verbosity")
+            .is_none()
+    );
+    assert_eq!(
+        read_settings(&paths).unwrap().openai_responses,
+        OpenAiResponsesSettings::default()
+    );
 }
 
 #[test]
@@ -766,7 +831,9 @@ fn startup_migrates_existing_exact_cwd_project_settings_and_is_idempotent() {
 #[test]
 fn startup_does_not_create_an_absent_exact_cwd_project_settings_file() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (paths, project_settings) = paths_with_local_settings(&temp);
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
+    let project_settings = paths.project_settings_file.clone();
     assert!(!project_settings.exists());
 
     load_startup_config_with_settings(paths, CliConfigOverrides::default()).unwrap();

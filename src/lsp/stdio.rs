@@ -1,10 +1,11 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::LspServerConfig,
     mcp::jsonrpc::{
         ErrorData, JsonRpcError, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest,
         METHOD_NOT_FOUND, RequestId,
     },
+    process_environment::{self, SubprocessEnvProfile},
     tools::process::{
         PIPE_READER_JOIN_TIMEOUT, PipeReaderHandle, recv_pipe_reader_with_timeout,
         spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
@@ -14,7 +15,6 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    env,
     io::{BufRead, BufReader, BufWriter, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
@@ -82,11 +82,8 @@ impl LspStdioTransport {
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env_clear();
-        if let Some(path) = env::var_os("PATH") {
-            command.env("PATH", path);
-        }
+            .stderr(Stdio::piped());
+        process_environment::apply_profile(&mut command, SubprocessEnvProfile::Lsp);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

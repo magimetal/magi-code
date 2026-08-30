@@ -22,7 +22,8 @@ pub(super) use super::super::{
     },
 };
 pub(super) use crate::{
-    agent::{AgentOutputSink, AgentSession, cancellation::AgentCancellation},
+    agent::{AgentOutputSink, AgentSession},
+    cancellation::AgentCancellation,
     config::{HookDefinition, HookFailurePolicy, HookSettings},
     hooks::HookRuntime,
     instructions::{InstructionFile, InstructionSourceKind},

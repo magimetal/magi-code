@@ -274,12 +274,25 @@ pub fn parse_skill_frontmatter(text: &str) -> anyhow::Result<BTreeMap<String, St
         let Some((key, value)) = line.split_once(':') else {
             anyhow::bail!("malformed frontmatter line: {line}");
         };
-        frontmatter.insert(
-            key.trim().to_string(),
-            value.trim().trim_matches('"').to_string(),
-        );
+        let key = key.trim();
+        let value = parse_flat_frontmatter_scalar(value.trim())?;
+        frontmatter.insert(key.to_string(), value);
     }
     Ok(frontmatter)
+}
+
+fn parse_flat_frontmatter_scalar(value: &str) -> anyhow::Result<String> {
+    let value = value.trim();
+    let Some(&first) = value.as_bytes().first() else {
+        return Ok(String::new());
+    };
+    if matches!(first, b'"' | b'\'') {
+        if value.len() < 2 || value.as_bytes().last() != Some(&first) {
+            anyhow::bail!("frontmatter scalar has an unmatched quote");
+        }
+        return Ok(value[1..value.len() - 1].to_string());
+    }
+    Ok(value.to_string())
 }
 
 #[cfg(test)]
@@ -323,6 +336,17 @@ mod tests {
     }
 
     #[test]
+    fn parse_skill_frontmatter_supports_matching_quoted_argument_hints() {
+        let parsed = parse_skill_frontmatter(
+            "---\nargument-hint: \"<files with spaces>\"\nother: 'single quoted'\n---\nbody",
+        )
+        .unwrap();
+
+        assert_eq!(parsed["argument-hint"], "<files with spaces>");
+        assert_eq!(parsed["other"], "single quoted");
+    }
+
+    #[test]
     fn legacy_agents_skills_root_without_home_is_not_cwd_relative() {
         let root = legacy_agents_skills_root(None);
 
@@ -345,7 +369,7 @@ mod tests {
         fs::create_dir_all(legacy_skills.join("bad")).unwrap();
         fs::write(
             mc_skills.join("review/SKILL.md"),
-            "---\ndescription: Review code\n---\n# Review\n",
+            "---\ndescription: Review code\nargument-hint: <files>\n---\n# Review\n",
         )
         .unwrap();
         fs::write(repo_skills.join("plan/SKILL.md"), "# Plan\n").unwrap();
@@ -363,6 +387,10 @@ mod tests {
         assert_eq!(
             discovery.skills["review"].frontmatter["description"],
             "Review code"
+        );
+        assert_eq!(
+            discovery.skills["review"].frontmatter["argument-hint"],
+            "<files>"
         );
         assert_eq!(discovery.diagnostics.len(), 1);
     }

@@ -32,8 +32,13 @@ pub(crate) fn tui_skill_autocomplete_candidates(
 ) -> Vec<state::AutocompleteCandidate> {
     skills
         .skills
-        .keys()
-        .map(|name| state::AutocompleteCandidate::skill_tag(name.clone()))
+        .iter()
+        .map(|(name, skill)| {
+            state::AutocompleteCandidate::skill_tag_with_argument_hint(
+                name.clone(),
+                skill.frontmatter.get("argument-hint").map(String::as_str),
+            )
+        })
         .collect()
 }
 
@@ -205,6 +210,43 @@ mod tests {
         assert!(candidates.iter().any(|candidate| {
             candidate.kind == state::AutocompleteKind::SkillTag && candidate.name == "rust-dev"
         }));
+    }
+
+    #[test]
+    fn skill_autocomplete_candidates_use_argument_hint_and_default_for_blank_or_missing() {
+        let mut discovered = SkillDiscovery::default();
+        for (name, argument_hint) in [
+            ("hinted", Some("  path to files  ")),
+            ("blank", Some(" \n\t ")),
+            ("missing", None),
+            ("disabled", Some("not shown")),
+        ] {
+            let frontmatter = argument_hint
+                .map(|hint| ("argument-hint".to_string(), hint.to_string()))
+                .into_iter()
+                .collect();
+            discovered.skills.insert(
+                name.to_string(),
+                crate::skills::DiscoveredSkill {
+                    name: name.to_string(),
+                    path: PathBuf::from(format!("/tmp/{name}/SKILL.md")),
+                    frontmatter,
+                },
+            );
+        }
+        let enabled = crate::skills::filter_enabled_skills(
+            &discovered,
+            &std::collections::BTreeSet::from(["disabled".to_string()]),
+        );
+
+        let candidates = tui_skill_autocomplete_candidates(&enabled);
+        let candidate = |name: &str| candidates.iter().find(|candidate| candidate.name == name);
+
+        assert_eq!(candidates.len(), 3);
+        assert_eq!(candidate("hinted").unwrap().description, "path to files");
+        assert_eq!(candidate("blank").unwrap().description, "skill");
+        assert_eq!(candidate("missing").unwrap().description, "skill");
+        assert!(candidate("disabled").is_none());
     }
 
     #[test]

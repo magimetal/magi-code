@@ -1,18 +1,14 @@
 #[cfg(test)]
-use crate::agent::cancellation::is_run_canceled;
+use crate::cancellation::is_run_canceled;
 use crate::{
     agent::AgentSession,
-    agent::cancellation::AgentCancellation,
     agent::steering::AgentSteering,
-    config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
+    cancellation::AgentCancellation,
+    config::{CustomProviderConfig, EffectiveConfig, Settings},
     context::ContextBudget,
-    fast::FastWorkload,
     output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
-    providers::{
-        AnthropicProvider, CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider,
-        OpenAiCompatibleProvider, Provider, ProviderSelection, ReqwestHttpTransport, ToolCall,
-    },
+    providers::{OPENAI_CODEX_PROVIDER, ProviderSelection, ToolCall},
     sessions::Session,
 };
 use anyhow::Result;
@@ -33,7 +29,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
     pub(crate) cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
-    pub(crate) session_title_notifier: Option<crate::sessions::titles::SessionTitleNotifier>,
+    pub(crate) session_title_notifier: Option<crate::session_titles::SessionTitleNotifier>,
     pub(crate) herdr_reporter: Option<crate::herdr::HerdrReporter>,
 
     pub(crate) invocation_mode: InvocationMode,
@@ -167,26 +163,6 @@ pub(crate) fn append_primary_agent_to_main_prompt(
     }
 }
 
-fn supported_custom_provider<'a>(
-    config: &'a EffectiveConfig,
-    selection: &ProviderSelection,
-) -> Result<Option<&'a CustomProviderConfig>> {
-    crate::config::reject_retired_provider_selection(&selection.provider, &selection.model)?;
-    let selected_custom_provider = config.custom_providers.get(&selection.provider);
-    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER
-        && selection.provider.as_str() != crate::providers::ANTHROPIC_PROVIDER
-        && selected_custom_provider.is_none()
-    {
-        anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}', '{}' and configured custom providers",
-            selection.provider,
-            OPENAI_CODEX_PROVIDER,
-            crate::providers::ANTHROPIC_PROVIDER
-        );
-    }
-    Ok(selected_custom_provider)
-}
-
 fn apply_cached_context_window_if_eligible(
     context_budget: &mut ContextBudget,
     config: &EffectiveConfig,
@@ -223,162 +199,6 @@ pub(crate) fn context_budget_for_selection(
         selected_custom_provider,
     );
     context_budget
-}
-
-fn custom_provider_from_config<T>(
-    paths: &crate::config::McPaths,
-    provider_id: &str,
-    model: &str,
-    api_key: Option<String>,
-    custom: &CustomProviderConfig,
-    transport: T,
-    fast: crate::fast::FastRequestState,
-) -> OpenAiCompatibleProvider<T> {
-    OpenAiCompatibleProvider::custom(
-        provider_id.to_string(),
-        model.to_string(),
-        api_key,
-        custom.base_url.clone(),
-        custom.use_responses_endpoint,
-        transport,
-    )
-    .with_text_verbosity_support(custom.supports_text_verbosity)
-    .with_reasoning_protocol(
-        custom.reasoning_protocol,
-        crate::model_catalog::cached_model_max_output_tokens(paths, provider_id, model),
-    )
-    .with_service_tier(fast.service_tier().map(str::to_string))
-}
-
-#[cfg(test)]
-pub(crate) fn provider_from_selection_with_settings(
-    config: &EffectiveConfig,
-    selection: &ProviderSelection,
-    cwd: &Path,
-    settings: &Settings,
-) -> Result<Arc<dyn Provider>> {
-    provider_from_selection_with_settings_for_workload(
-        config,
-        selection,
-        cwd,
-        settings,
-        FastWorkload::Primary,
-    )
-}
-pub(crate) fn provider_from_selection_with_settings_for_workload(
-    config: &EffectiveConfig,
-    selection: &ProviderSelection,
-    _cwd: &Path,
-    settings: &Settings,
-    workload: FastWorkload,
-) -> Result<Arc<dyn Provider>> {
-    let selected_custom_provider = supported_custom_provider(config, selection)?;
-    let fast = crate::fast::resolve_fast_capability(
-        settings,
-        &selection.provider,
-        &selection.model,
-        &config.paths,
-        selected_custom_provider,
-        workload,
-    );
-    let auth = config.require_auth()?;
-    match (selection.provider.as_str(), auth) {
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => {
-            let paths = config.paths.clone();
-            Ok(Arc::new(
-                OpenAiCodexProvider::new(
-                    selection.model.clone(),
-                    access,
-                    account_id,
-                    ReqwestHttpTransport,
-                )
-                .with_service_tier(fast.service_tier().map(str::to_string))
-                .with_auth_refresh(move |cancellation| {
-                    cancellation.check()?;
-                    let ProviderCredential::OAuth { access, account_id } =
-                        crate::login::force_refresh_codex_credential_from_store(&paths)?
-                    else {
-                        unreachable!("openai-codex forced refresh returns OAuth credentials")
-                    };
-                    cancellation.check()?;
-                    Ok(CodexRefreshedAuth {
-                        access_token: access,
-                        account_id,
-                    })
-                }),
-            ))
-        }
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
-            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"
-        ),
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
-            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
-        ),
-        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => {
-            let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(
-                &config.paths,
-                &selection.provider,
-                &selection.model,
-            );
-            let thinking_level = crate::thinking::resolve_thinking_level(
-                &crate::thinking::available_thinking_levels(
-                    &selection.provider,
-                    &selection.model,
-                    crate::model_catalog::cached_model_thinking_metadata(
-                        &config.paths,
-                        &selection.provider,
-                        &selection.model,
-                    )
-                    .as_ref(),
-                    crate::thinking::ThinkingCapabilityScope::BuiltIn,
-                ),
-                config.thinking_level,
-            );
-            Ok(Arc::new(
-                AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport)
-                    .with_cache_ttl(settings.anthropic_cache_ttl)
-                    .with_max_output_tokens(max_output_tokens)
-                    .with_thinking_level(thinking_level),
-            ))
-        }
-        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::OAuth { .. }) => {
-            anyhow::bail!("provider 'anthropic' requires Anthropic API-key auth, not OAuth token")
-        }
-        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
-            "provider 'anthropic' requires Anthropic API-key auth; refusing no-auth configuration"
-        ),
-        (provider_id, ProviderCredential::ApiKey { key }) => {
-            let Some(custom) = selected_custom_provider else {
-                unreachable!("provider support checked above")
-            };
-            Ok(Arc::new(custom_provider_from_config(
-                &config.paths,
-                provider_id,
-                &selection.model,
-                Some(key),
-                custom,
-                ReqwestHttpTransport,
-                fast.clone(),
-            )))
-        }
-        (provider_id, ProviderCredential::NoAuth) => {
-            let Some(custom) = selected_custom_provider else {
-                unreachable!("provider support checked above")
-            };
-            Ok(Arc::new(custom_provider_from_config(
-                &config.paths,
-                provider_id,
-                &selection.model,
-                None,
-                custom,
-                ReqwestHttpTransport,
-                fast,
-            )))
-        }
-        (provider_id, ProviderCredential::OAuth { .. }) => anyhow::bail!(
-            "provider '{provider_id}' requires custom-provider auth mode, not OAuth token"
-        ),
-    }
 }
 
 pub(crate) fn run_bash_mode_once(
@@ -575,6 +395,10 @@ fn run_provider_once_streaming_inner(
 #[cfg(test)]
 mod primary_agent_tests {
     use super::*;
+    use crate::providers::{
+        OpenAiCodexProvider, provider_from_selection_with_settings,
+        provider_from_selection_with_settings_with_codex_exchange,
+    };
     use crate::{
         config::{McPaths, ProviderCredential},
         context::ContextBudgetOverride,
@@ -583,6 +407,8 @@ mod primary_agent_tests {
         skills::SkillDiscovery,
     };
     use std::{collections::BTreeMap, path::PathBuf};
+    #[derive(Debug, Clone)]
+    struct NoopTransport;
 
     fn profile() -> PrimaryAgentProfile {
         PrimaryAgentProfile {
@@ -593,9 +419,6 @@ mod primary_agent_tests {
             prompt: "PRIMARY BODY".to_string(),
         }
     }
-
-    #[derive(Debug, Clone)]
-    struct NoopTransport;
 
     fn base_agent() -> AgentSession {
         AgentSession::new(
@@ -619,198 +442,6 @@ mod primary_agent_tests {
                 account_id: Some("acct".to_string()),
             }),
             paths,
-        }
-    }
-
-    #[test]
-    fn unsupported_provider_validation_preserves_error_text() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let config = base_config(
-            McPaths::from_root(temp.path().join("mc")),
-            "unsupported",
-            "model-a",
-        );
-        let selection = ProviderSelection {
-            provider: "unsupported".to_string(),
-            model: "model-a".to_string(),
-        };
-
-        let error = supported_custom_provider(&config, &selection)
-            .unwrap_err()
-            .to_string();
-
-        assert_eq!(
-            error,
-            "unsupported provider 'unsupported'; supported providers: 'openai-codex', 'anthropic' and configured custom providers"
-        );
-    }
-
-    #[test]
-    fn retired_provider_cannot_dispatch_matching_custom_config() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mut config = base_config(
-            McPaths::from_root(temp.path().join("mc")),
-            "claude-code",
-            "claude-test",
-        );
-        config.auth = Some(ProviderCredential::NoAuth);
-        config.custom_providers.insert(
-            "claude-code".to_string(),
-            crate::config::make_custom_provider_config(
-                "Retired Claude Code",
-                "https://provider.example/v1",
-                "",
-            )
-            .unwrap(),
-        );
-        let selection = ProviderSelection {
-            provider: "claude-code".to_string(),
-            model: "claude-test".to_string(),
-        };
-
-        let error = match provider_from_selection_with_settings(
-            &config,
-            &selection,
-            temp.path(),
-            &Settings::default(),
-        ) {
-            Ok(_) => panic!("retired provider dispatched through custom config"),
-            Err(error) => error.to_string(),
-        };
-
-        assert!(
-            error.contains("stale provider selection 'claude-code/claude-test'"),
-            "{error}"
-        );
-        assert!(error.contains("anthropic/claude-test"), "{error}");
-        assert!(error.contains("ANTHROPIC_API_KEY"), "{error}");
-        assert!(error.contains("Claude Code OAuth/subscription"), "{error}");
-    }
-
-    #[test]
-    fn custom_provider_from_config_uses_selected_endpoint_mode() {
-        let chat = CustomProviderConfig {
-            label: "Chat Provider".to_string(),
-            base_url: "https://chat.example/v1".to_string(),
-            fast_mode: None,
-            api_key_env_var: None,
-            models_dev_provider: None,
-            use_responses_endpoint: false,
-            supports_text_verbosity: false,
-            reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
-            extra_models: Vec::new(),
-        };
-        let responses = CustomProviderConfig {
-            label: "Responses Provider".to_string(),
-            base_url: "https://responses.example/v1".to_string(),
-            fast_mode: None,
-            api_key_env_var: None,
-            models_dev_provider: None,
-            use_responses_endpoint: true,
-            supports_text_verbosity: false,
-            reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
-            extra_models: Vec::new(),
-        };
-        let request = crate::providers::ProviderRequest::new(
-            "model-a",
-            vec![crate::providers::ChatMessage::user("hello")],
-        );
-
-        let chat_http = custom_provider_from_config(
-            &crate::config::McPaths::from_root(std::env::temp_dir()),
-            "chat-provider",
-            "model-a",
-            None,
-            &chat,
-            NoopTransport,
-            crate::fast::FastRequestState::Standard,
-        )
-        .build_http_request(&request);
-        let responses_http = custom_provider_from_config(
-            &crate::config::McPaths::from_root(std::env::temp_dir()),
-            "responses-provider",
-            "model-a",
-            None,
-            &responses,
-            NoopTransport,
-            crate::fast::FastRequestState::Standard,
-        )
-        .build_http_request(&request);
-
-        assert_eq!(chat_http.url, "https://chat.example/v1/chat/completions");
-        assert_eq!(responses_http.url, "https://responses.example/v1/responses");
-        assert!(chat_http.body.get("messages").is_some());
-        assert!(responses_http.body.get("input").is_some());
-    }
-
-    #[test]
-    fn custom_provider_from_config_uses_selected_reasoning_protocol() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut entry = ModelCatalogEntry::new("anthropic-custom", "model-a");
-        entry.max_output_tokens = Some(32_768);
-        let custom = CustomProviderConfig {
-            label: "Anthropic-like".to_string(),
-            base_url: "https://provider.example/v1".to_string(),
-            fast_mode: None,
-            api_key_env_var: None,
-            models_dev_provider: None,
-            use_responses_endpoint: false,
-            supports_text_verbosity: false,
-            reasoning_protocol: crate::config::CustomReasoningProtocol::AnthropicLike,
-            extra_models: Vec::new(),
-        };
-        crate::config::write_settings(
-            &paths,
-            &crate::config::Settings {
-                custom_providers: BTreeMap::from([(
-                    "anthropic-custom".to_string(),
-                    custom.clone(),
-                )]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        crate::model_catalog::write_catalog_cache_for_configured_provider(
-            &paths,
-            "anthropic-custom",
-            &[entry],
-        )
-        .unwrap();
-        let request = crate::providers::ProviderRequest::new(
-            "model-a",
-            vec![crate::providers::ChatMessage::user("hello")],
-        )
-        .with_thinking_level(crate::thinking::ThinkingLevel::High)
-        .with_default_reasoning_summary(true);
-
-        for use_responses_endpoint in [false, true] {
-            let custom = CustomProviderConfig {
-                use_responses_endpoint,
-                ..custom.clone()
-            };
-            let body = custom_provider_from_config(
-                &paths,
-                "anthropic-custom",
-                "model-a",
-                None,
-                &custom,
-                NoopTransport,
-                crate::fast::FastRequestState::Standard,
-            )
-            .build_http_request(&request)
-            .body;
-
-            assert_eq!(
-                body["thinking"],
-                serde_json::json!({
-                    "type": "enabled",
-                    "budget_tokens": 16_384,
-                })
-            );
-            assert_eq!(body["max_tokens"], 32_768);
-            assert!(body.get("reasoning_effort").is_none());
-            assert!(body.get("reasoning").is_none());
         }
     }
 
@@ -930,6 +561,22 @@ mod primary_agent_tests {
         }]);
         crate::model_catalog::write_catalog_cache(&paths, OPENAI_CODEX_PROVIDER, &[entry]).unwrap();
         crate::config::set_fast_mode(&paths, false).unwrap();
+        crate::config::write_auth(
+            &paths,
+            &crate::config::Auth {
+                providers: BTreeMap::from([(
+                    OPENAI_CODEX_PROVIDER.to_string(),
+                    crate::config::AuthProviderRecord::OAuth {
+                        access: "test-token".to_string(),
+                        refresh: Some("test-refresh".to_string()),
+                        expires: Some(4102444800),
+                        account_id: Some("acct".to_string()),
+                    },
+                )]),
+                ..crate::config::Auth::default()
+            },
+        )
+        .unwrap();
         let config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
         let selection = ProviderSelection {
             provider: OPENAI_CODEX_PROVIDER.to_string(),
@@ -993,6 +640,244 @@ mod primary_agent_tests {
             &Settings::default(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn codex_runtime_refresh_completes_before_provider_construction() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "current-access".into(),
+                refresh: Some("stored-refresh".into()),
+                expires: Some(chrono::Utc::now().timestamp() + 3600),
+                account_id: None,
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+
+        let mut config = base_config(paths, OPENAI_CODEX_PROVIDER, "gpt-5.5");
+        config.auth = None;
+        assert!(!config.auth_state().is_ready());
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.5".to_string(),
+        };
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_exchange = std::sync::Arc::clone(&calls);
+        let provider = provider_from_selection_with_settings_with_codex_exchange(
+            &config,
+            &selection,
+            temp.path(),
+            &Settings::default(),
+            |refresh| {
+                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(refresh, "stored-refresh");
+                Ok(crate::config::NormalizedToken {
+                    access: "refreshed-access".into(),
+                    refresh: None,
+                    expires: Some(4102444800),
+                    account_id: "refreshed-account".into(),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(provider.service_tier_for_test().is_none());
+
+        let stored = crate::config::read_auth(&config.paths).unwrap();
+        let Some(crate::config::AuthProviderRecord::OAuth {
+            access, account_id, ..
+        }) = stored.providers.get(OPENAI_CODEX_PROVIDER)
+        else {
+            panic!("missing codex oauth record")
+        };
+        assert_eq!(access, "refreshed-access");
+        assert_eq!(account_id.as_deref(), Some("refreshed-account"));
+
+        let request = crate::providers::ProviderRequest::new(
+            "gpt-5.5",
+            vec![crate::providers::ChatMessage::user("hello")],
+        );
+        let http =
+            OpenAiCodexProvider::new("gpt-5.5", access.clone(), account_id.clone(), NoopTransport)
+                .build_http_request(&request)
+                .unwrap();
+        assert_eq!(
+            http.headers.get("chatgpt-account-id").map(String::as_str),
+            Some("refreshed-account")
+        );
+
+        let pending_temp = tempfile::TempDir::new().unwrap();
+        let pending_config = base_config(
+            McPaths::from_root(pending_temp.path().join("mc")),
+            OPENAI_CODEX_PROVIDER,
+            "gpt-5.5",
+        );
+        let mut pending_config = pending_config;
+        pending_config.auth = Some(ProviderCredential::OAuth {
+            access: "unrefreshed-access".into(),
+            account_id: None,
+        });
+        let error = match provider_from_selection_with_settings(
+            &pending_config,
+            &selection,
+            pending_temp.path(),
+            &Settings::default(),
+        ) {
+            Ok(_) => panic!("provider construction accepted an unrefreshed OAuth credential"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("missing OAuth auth for provider 'openai-codex'"),
+            "{error}"
+        );
+        assert!(
+            OpenAiCodexProvider::new("gpt-5.5", "unrefreshed-access", None, NoopTransport)
+                .build_http_request(&request)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn codex_runtime_refresh_does_not_trust_cached_config_auth() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "expired-stored-access".into(),
+                refresh: Some("stored-refresh".into()),
+                expires: Some(1),
+                account_id: Some("stored-account".into()),
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+
+        let mut config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
+        config.auth = Some(ProviderCredential::OAuth {
+            access: "cached-access".into(),
+            account_id: Some("cached-account".into()),
+        });
+        assert!(config.auth_state().is_ready());
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.5".to_string(),
+        };
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_exchange = std::sync::Arc::clone(&calls);
+        let provider = provider_from_selection_with_settings_with_codex_exchange(
+            &config,
+            &selection,
+            temp.path(),
+            &Settings::default(),
+            |refresh| {
+                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(refresh, "stored-refresh");
+                Ok(crate::config::NormalizedToken {
+                    access: "refreshed-access".into(),
+                    refresh: None,
+                    expires: Some(4102444800),
+                    account_id: "refreshed-account".into(),
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(provider.service_tier_for_test().is_none());
+        let stored = crate::config::read_auth(&paths).unwrap();
+        let Some(crate::config::AuthProviderRecord::OAuth {
+            access, account_id, ..
+        }) = stored.providers.get(OPENAI_CODEX_PROVIDER)
+        else {
+            panic!("missing codex oauth record")
+        };
+        assert_eq!(access, "refreshed-access");
+        assert_eq!(account_id.as_deref(), Some("refreshed-account"));
+    }
+
+    #[test]
+    fn preparation_reuses_refreshed_credential_when_expiry_is_unknown() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "expired-access".into(),
+                refresh: Some("stored-refresh".into()),
+                expires: Some(1),
+                account_id: Some("stored-account".into()),
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+
+        let mut config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
+        config.auth = None;
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_exchange = std::sync::Arc::clone(&calls);
+        let mut options = ProviderRunOptions {
+            settings: Some(Settings::default()),
+            prompt: "hello",
+            session: None,
+            cwd: temp.path(),
+            output_sink: None,
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            herdr_reporter: None,
+            invocation_mode: InvocationMode::Print,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        };
+        let prepared = preparation::prepare_with_codex_exchange(
+            &config,
+            &[],
+            &SkillDiscovery::default(),
+            &mut options,
+            crate::cancellation::AgentCancellation::default(),
+            |refresh| {
+                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(refresh, "stored-refresh");
+                Ok(crate::config::NormalizedToken {
+                    access: "refreshed-access".into(),
+                    refresh: None,
+                    expires: None,
+                    account_id: "refreshed-account".into(),
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            prepared.active_config.auth,
+            Some(ProviderCredential::OAuth {
+                access: "refreshed-access".into(),
+                account_id: Some("refreshed-account".into()),
+            })
+        );
+        assert!(prepared.provider.service_tier_for_test().is_none());
+        let stored = crate::config::read_auth(&paths).unwrap();
+        let Some(crate::config::AuthProviderRecord::OAuth {
+            access,
+            refresh,
+            expires,
+            account_id,
+        }) = stored.providers.get(OPENAI_CODEX_PROVIDER)
+        else {
+            panic!("missing codex oauth record")
+        };
+        assert_eq!(access, "refreshed-access");
+        assert_eq!(refresh.as_deref(), Some("stored-refresh"));
+        assert_eq!(*expires, None);
+        assert_eq!(account_id.as_deref(), Some("refreshed-account"));
     }
 
     #[test]

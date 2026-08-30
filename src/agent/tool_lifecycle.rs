@@ -6,7 +6,7 @@ use super::{
     turn_state::AgentTurnState,
 };
 use crate::{
-    agent::cancellation::{AgentCancellation, AgentRunCanceled},
+    cancellation::{AgentCancellation, AgentRunCanceled},
     config::{InjectedContentSettings, InjectedContentStyle},
     herdr::HerdrReporter,
     hooks::{
@@ -510,9 +510,8 @@ fn provider_context_injection_activity_id(
 ) -> ActivityId {
     let phase = record.phase.as_str();
     if let Some(parent_activity_id) = parent_activity_id {
-        ActivityId::new(format!(
-            "{}/{phase}-provider-context-injection-{}",
-            parent_activity_id.as_str(),
+        parent_activity_id.child(format!(
+            "{phase}-provider-context-injection-{}",
             record.hook_index
         ))
     } else {
@@ -631,9 +630,8 @@ fn record_subdir_instruction_load(
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         path.hash(&mut hasher);
         let slug = format!("{:x}", hasher.finish());
-        let id = ActivityId::new(format!(
-            "{parent_activity_id}/subdir-instruction-injection-{slug}",
-        ));
+        let parent_id = ActivityId::new(parent_activity_id);
+        let id = parent_id.child(format!("subdir-instruction-injection-{slug}"));
         let metadata = ActivityMetadata {
             label: format!("Loaded subdirectory instructions: {}", path.display()),
             detail: Some(format!(
@@ -650,7 +648,7 @@ fn record_subdir_instruction_load(
         };
         sender(ActivityEvent::Started {
             id: id.clone(),
-            parent_id: Some(ActivityId::new(parent_activity_id.to_string())),
+            parent_id: Some(parent_id),
             kind: ActivityKind::ProviderContextInjection,
             status: ActivityStatus::Running,
             metadata: metadata.clone(),

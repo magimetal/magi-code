@@ -1,16 +1,18 @@
-# ADR-0038: Use `rg`-First `ffgrep` with Rust Fallback
+# ADR-0038: Use `rg`-First `ffgrep` with Rust Fallback (Superseded)
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0062
 - **Date:** 2026-06-14
 - **Decision Maker:** Magi Metal
-- **Related:** [`src/tools/grep.rs`](../../src/tools/grep.rs); [`src/tools/fff.rs`](../../src/tools/fff.rs); [Tools and safety model](../features/tools-and-safety.md); [FFF benchmarks](../features/fff-benchmarks.md)
+- **Related:** [ADR-0034](0034-accept-deterministic-ffgrep-contract-for-future-fff-backend.md); [ADR-0062](0062-native-bounded-ranked-grep.md); [Tools and safety model](../features/tools-and-safety.md); [FFF benchmarks](../features/fff-benchmarks.md)
 - **Supersedes:** ADR-0034
+
+> Historical decision. ADR-0062 defines the current native bounded `grep`/`ffgrep` contract and supersedes this ADR for content-search behavior.
 
 ## Context
 
-Production `ffgrep` no longer uses an FFF content-search backend or a `fff-search` dependency. The shipped implementation in `src/tools/grep.rs` tries `rg` first and falls back to a bounded Rust regex walker when `rg` is unavailable or cannot run.
+At acceptance, production `ffgrep` no longer used an FFF content-search backend or a `fff-search` dependency. The then-shipped implementation tried `rg` first and fell back to a bounded Rust regex walker.
 
-`fffind` remains a separate local bounded Rust path-search tool in `src/tools/fff.rs`. It discovers cwd-relative file and directory paths and does not read file contents.
+`fffind` remains a separate local bounded Rust path-search tool in `src/tools/find.rs`. It discovers cwd-relative file and directory paths and does not read file contents.
 
 ADR-0034 accepted a deterministic contract for a future FFF-backed `ffgrep` path. That backend was removed, so keeping ADR-0034 as the active decision would make prompts, feature docs, and governance contradict the live implementation.
 
@@ -41,9 +43,9 @@ ADR-0034 accepted a deterministic contract for a future FFF-backed `ffgrep` path
 
 ## Decision
 
-Chosen: **Supersede ADR-0034 with the shipped `rg`/Rust-only contract**.
+Chosen: **Supersede ADR-0034 with the shipped `rg`/Rust-only contract**. This remains a historical record; ADR-0062 supersedes it for the current content-search engine.
 
-`ffgrep` uses `rg` first. If `rg` cannot spawn or run, `ffgrep` uses the bounded Rust regex walker. There is no `fff-search` dependency, no FFF content-search backend, and no FFF-first `ffgrep` production path.
+At the time, `ffgrep` used `rg` first and a bounded Rust regex walker when `rg` could not run. There was no `fff-search` dependency, no FFF content-search backend, and no FFF-first `ffgrep` production path.
 
 Accepted contract:
 
@@ -61,20 +63,20 @@ Accepted contract:
 - **Positive:** Crash-prone FFF content-search adapter path stays removed.
 - **Positive:** `ffgrep` fallback behavior remains available without adding dependencies.
 - **Negative:** Any future FFF content-search backend needs a new ADR and fresh verification instead of relying on ADR-0034.
-- **Follow-on constraints:** Keep prompt docs and feature docs clear that `ffgrep` is `rg` first with bounded Rust fallback, while `fffind` is local Rust path search only.
+- **Follow-on constraints:** Keep prompt docs and feature docs clear that the current `grep`/`ffgrep` implementation is defined by ADR-0062, while `fffind` remains local Rust path search only.
 
 ## Implementation Impact
 
-- **Tools:** `src/tools/grep.rs` remains the `ffgrep` implementation boundary: `rg` first, bounded Rust regex fallback.
-- **Path search:** `src/tools/fff.rs` remains `fffind` path discovery only.
+- **Tools:** This historical implementation boundary used `rg` first with a bounded Rust regex fallback; the current boundary is `src/tools/grep/` under ADR-0062.
+- **Path search:** `src/tools/find.rs` remains `fffind` path discovery only.
 - **Dependencies:** Do not add `fff-search` for this crash fix path.
 - **Documentation:** Provider prompt text, feature docs, README references, and ADR index must not describe current `ffgrep` as FFF-first or FFF-backed.
 - **Migration/ops:** No config format, persistence model, or release behavior changes.
 
 ## Verification
 
-- **Automated:** `cargo test ffgrep`; `cargo test fffind`; `cargo clippy --all-targets --all-features -- -D warnings`; targeted `rg` checks for stale FFF-first/`fff-search` claims.
-- **Manual:** Compare prompt/docs wording against `src/tools/grep.rs`, `src/tools/fff.rs`, `Cargo.toml`, and `Cargo.lock` before release.
+- **Automated:** `cargo test grep`; `cargo test find`; `cargo clippy --all-targets --all-features -- -D warnings`; targeted `rg` checks for stale FFF-first/`fff-search` claims.
+- **Manual:** Compare prompt/docs wording against `src/tools/grep/`, `src/tools/find.rs`, `Cargo.toml`, and `Cargo.lock` before release.
 
 ## Notes
 
@@ -83,3 +85,4 @@ ADR-0034 is preserved as superseded history. It is not the current accepted beha
 ## Status History
 
 - 2026-06-14: Accepted; supersedes ADR-0034 after production `ffgrep` settled on `rg` first with bounded Rust fallback and no `fff-search` dependency.
+- 2026-08-29: Superseded by ADR-0062 when content search moved to the native bounded ranked/raw engine.

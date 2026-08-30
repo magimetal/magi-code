@@ -21,14 +21,14 @@ pub enum SettingsScope {
 }
 
 impl SettingsScope {
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Global => "Global",
             Self::Project => "Project",
         }
     }
 
-    pub fn toggle(self) -> Self {
+    pub(crate) fn toggle(self) -> Self {
         match self {
             Self::Global => Self::Project,
             Self::Project => Self::Global,
@@ -54,7 +54,7 @@ pub enum TextVerbosity {
 }
 
 impl TextVerbosity {
-    pub fn as_api_str(self) -> &'static str {
+    pub(crate) fn as_api_str(self) -> &'static str {
         match self {
             Self::Low => "low",
             Self::Medium => "medium",
@@ -71,7 +71,7 @@ pub struct FastSettings {
 }
 
 impl FastSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -83,7 +83,7 @@ pub struct OpenAiResponsesSettings {
 }
 
 impl OpenAiResponsesSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -95,7 +95,7 @@ pub struct OpenAiCodexSettings {
 }
 
 impl OpenAiCodexSettings {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
 }
@@ -126,12 +126,6 @@ impl Default for SessionSettings {
         Self {
             retention_days: DEFAULT_SESSION_RETENTION_DAYS,
         }
-    }
-}
-
-impl SessionSettings {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
     }
 }
 
@@ -224,7 +218,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn text_verbosity_for(&self, provider: &str) -> Option<TextVerbosity> {
+    pub(crate) fn text_verbosity_for(&self, provider: &str) -> Option<TextVerbosity> {
         if provider == crate::providers::OPENAI_CODEX_PROVIDER {
             return Some(
                 self.openai_responses

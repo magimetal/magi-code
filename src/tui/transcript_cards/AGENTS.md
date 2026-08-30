@@ -9,7 +9,7 @@ This directory provides transcript-card primitives: card projection rows, wrappe
 | Need | File | Signal |
 | --- | --- | --- |
 | Card model and facade | `mod.rs` | Card kinds, row identity, and shared projection types. |
-| Card projection | `projection.rs` | Transcript/activity rows into bounded cards and visual regions. |
+| Card projection | `projection.rs`, `projection/` | Facade maps transcript/activity rows; private children handle span caching, subagent aggregation, and tool adapters. |
 | Wrapping and roles | `visual_lines.rs` | Width-aware lines, display roles, and copy boundaries. |
 | Copy mapping | `copy_mapping.rs` | Visible rows/columns to copyable source text. |
 | Selection-aware window | `../transcript_projection.rs` | Coordinates visible rows and overlays active selection using these primitives. |

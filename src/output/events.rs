@@ -1,4 +1,4 @@
-use crate::{agent::cancellation::AgentCancellation, providers::ToolCall, tools::ToolResult};
+use crate::{cancellation::AgentCancellation, providers::ToolCall, tools::ToolResult};
 use std::{path::PathBuf, sync::Arc};
 
 use super::redact_sensitive_text;
@@ -191,8 +191,24 @@ impl ActivityId {
         Self(id.into())
     }
 
+    /// Appends a child segment without validating or splitting it; existing
+    /// activity ids may themselves contain `/`.
+    pub(crate) fn child(&self, segment: impl AsRef<str>) -> Self {
+        Self(format!("{}/{}", self.0, segment.as_ref()))
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn path_suffix_after(&self, ancestor: &Self) -> Option<&str> {
+        self.0
+            .strip_prefix(&ancestor.0)
+            .and_then(|rest| rest.strip_prefix('/'))
+    }
+
+    pub(crate) fn is_path_descendant_of(&self, ancestor: &Self) -> bool {
+        self.path_suffix_after(ancestor).is_some()
     }
 }
 
@@ -459,5 +475,15 @@ mod tests {
             output_mode(true, false, true),
             OutputMode::Rich(RichStyle { unicode: true })
         );
+    }
+
+    #[test]
+    fn activity_id_child_and_path_ancestry_preserve_existing_strings() {
+        let parent = ActivityId::new("a");
+        assert_eq!(parent.child("g1").as_str(), "a/g1");
+        assert_eq!(parent.child("g1/reasoning").as_str(), "a/g1/reasoning");
+        assert!(ActivityId::new("a/b").is_path_descendant_of(&parent));
+        assert!(!ActivityId::new("ab").is_path_descendant_of(&parent));
+        assert!(!parent.is_path_descendant_of(&parent));
     }
 }

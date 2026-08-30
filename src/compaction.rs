@@ -1,6 +1,6 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
     agent::load_compact_prompt,
+    cancellation::AgentCancellation,
     config::{
         AuthState, EffectiveConfig, McPaths, Settings, TextVerbosity,
         load_effective_provider_selection,
@@ -56,7 +56,7 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
         .map_err(|message| anyhow::anyhow!(crate::output::redact_sensitive_text(&message)))?;
     let provider_config = compaction_effective_config(&job.active_config, &compaction_config)?;
     let selection = ProviderSelection::from_config(&provider_config)?;
-    let provider = crate::agent::runner::provider_from_selection_with_settings_for_workload(
+    let provider = crate::providers::provider_from_selection_with_settings_for_workload(
         &provider_config,
         &selection,
         &job.cwd,
@@ -94,7 +94,8 @@ pub(crate) fn refresh_active_auth_for_compaction_if_inherited(
     if !compaction_inherits_active_provider(settings) {
         return Ok(None);
     }
-    let auth_state = crate::login::refreshed_auth_state(&active_config.paths, current_auth_state)?;
+    let auth_state =
+        crate::config::refreshed_codex_auth_state(&active_config.paths, current_auth_state)?;
     active_config.auth = auth_state.credential().cloned();
     Ok(Some(auth_state))
 }
@@ -1095,7 +1096,7 @@ mod tests {
         })
         .unwrap_err();
 
-        assert!(crate::agent::cancellation::is_run_canceled(&error));
+        assert!(crate::cancellation::is_run_canceled(&error));
         assert!(provider.request.lock().unwrap().is_none());
         assert_eq!(session.read_events().unwrap().len(), 1);
     }

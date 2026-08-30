@@ -11,7 +11,7 @@ use crate::tools::{
     process::{recv_pipe_reader_with_timeout, spawn_blocking_test_pipe_reader},
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,
@@ -101,7 +101,9 @@ fn write_stdout_hook(temp: &tempfile::TempDir, stdout: &str) {
 fn hook_shell_does_not_inherit_credential_env() {
     let temp = tempfile::TempDir::new().unwrap();
     let key = "MAGI_CODE_TEST_ENV_PROBE_HOOK";
-    unsafe { std::env::set_var(key, "leaked") };
+    let env = crate::test_support::env::env_lock();
+    let _saved_env = env.save(key);
+    env.set_var(key, "leaked");
     let runtime = HookRuntime::new(
         temp.path(),
         HookSettings {
@@ -118,7 +120,6 @@ fn hook_shell_does_not_inherit_credential_env() {
     .unwrap();
 
     let outcome = runtime.run_before(&call("read", json!({})));
-    unsafe { std::env::remove_var(key) };
 
     assert!(matches!(outcome.action, HookAction::Continue));
     assert!(outcome.diagnostics.is_empty(), "{:?}", outcome.diagnostics);

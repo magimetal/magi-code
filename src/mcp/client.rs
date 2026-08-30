@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    cancellation::AgentCancellation,
     config::{McpServerConfig, McpStdioServerConfig},
     mcp::{
         McpError, McpResult,
@@ -107,6 +107,10 @@ impl McpClient {
         config: &McpServerConfig,
         mc_home: Option<&Path>,
     ) -> McpResult<Self> {
+        if let Some(server_name) = server_name {
+            crate::config::validate_mcp_server_name(server_name)
+                .map_err(|error| McpError::Config(error.to_string()))?;
+        }
         match config {
             McpServerConfig::Stdio(config) => Self::connect_stdio(config),
             McpServerConfig::Http(config) => Ok(Self {
@@ -385,8 +389,7 @@ mod tests {
     fn canceled_call_terminates_hanging_server() {
         let client = McpClient::connect_stdio(&mock_config("hang", 5)).unwrap();
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        let cancellation =
-            crate::agent::cancellation::AgentCancellation::new(Arc::clone(&cancel_flag));
+        let cancellation = crate::cancellation::AgentCancellation::new(Arc::clone(&cancel_flag));
         let canceler = {
             let cancel_flag = Arc::clone(&cancel_flag);
             thread::spawn(move || {
@@ -408,8 +411,7 @@ mod tests {
     fn canceled_initialize_terminates_hanging_server() {
         let client = McpClient::connect_stdio(&mock_config("hang", 5)).unwrap();
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        let cancellation =
-            crate::agent::cancellation::AgentCancellation::new(Arc::clone(&cancel_flag));
+        let cancellation = crate::cancellation::AgentCancellation::new(Arc::clone(&cancel_flag));
         let canceler = {
             let cancel_flag = Arc::clone(&cancel_flag);
             thread::spawn(move || {

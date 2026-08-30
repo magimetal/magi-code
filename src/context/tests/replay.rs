@@ -2486,7 +2486,7 @@ fn conversation_replay_preserves_compaction_required_tool_progress() {
 }
 
 #[test]
-fn conversation_replay_replays_cancelled_partial_assistant_chunk_at_eof() {
+fn conversation_replay_replays_legacy_canceled_partial_assistant_chunk_at_eof() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -2506,7 +2506,7 @@ fn conversation_replay_replays_cancelled_partial_assistant_chunk_at_eof() {
         &session,
         temp.path(),
         "turn_status",
-        json!({"status":"cancelled", "assistant_text":"partial cancelled answer"}),
+        json!({"status":"canceled", "assistant_text":"partial cancelled answer"}),
     );
 
     let replay = build_conversation_replay(Some(&session)).unwrap();
@@ -2518,6 +2518,57 @@ fn conversation_replay_replays_cancelled_partial_assistant_chunk_at_eof() {
         diagnostic.contains("replayed_partial_historical_turn")
             && diagnostic.contains("cancelled=true")
     }));
+}
+
+#[test]
+fn conversation_replay_keeps_terminal_status_with_malformed_assistant_text() {
+    for (status, diagnostic_marker) in [("failed", "failed=true"), ("cancelled", "cancelled=true")]
+    {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let prompt = format!("{status} prompt");
+        append_test_event(&session, temp.path(), "user_input", json!({"text": prompt}));
+        append_test_event(
+            &session,
+            temp.path(),
+            "assistant_chunk",
+            json!({"text":"partial assistant survives"}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "tool_call",
+            json!({"id":"interrupted_call","name":"read","arguments":{"path":"draft.txt"}}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "turn_status",
+            json!({"status": status, "assistant_text": {"not": "text"}}),
+        );
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+
+        assert!(material.contains(&prompt), "{status}: {material}");
+        assert!(
+            material.contains("partial assistant survives"),
+            "{status}: {material}"
+        );
+        assert!(
+            !material.contains("interrupted_call"),
+            "{status}: {material}"
+        );
+        assert!(
+            replay.replay_diagnostics.iter().any(|diagnostic| {
+                diagnostic.contains("replayed_partial_historical_turn")
+                    && diagnostic.contains(diagnostic_marker)
+            }),
+            "{status}: {:?}",
+            replay.replay_diagnostics
+        );
+    }
 }
 
 #[test]

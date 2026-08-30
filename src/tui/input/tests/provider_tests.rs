@@ -207,6 +207,55 @@ fn logout_confirmation_keys_confirm_cancel_and_own_input() {
 }
 
 #[test]
+fn logout_confirmation_requires_drawable_action_row_and_escape_always_closes() {
+    for (width, height) in [(11, 4), (12, 5), (12, 7)] {
+        let mut state = MissionControlState {
+            prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
+            ..Default::default()
+        };
+        state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
+
+        let area = ratatui::layout::Rect::new(0, 0, width, height);
+        let viewports = crate::tui::viewports::key_viewports(area, &state);
+        assert!(
+            viewports.logout_confirmation_action_row.is_none(),
+            "logout action row should be hidden at {width}x{height}"
+        );
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Enter), &mut state, viewports, &[]),
+            InputAction::None
+        );
+        assert!(
+            state.modals.logout_confirmation.is_some(),
+            "hidden logout action must not remove credentials at {width}x{height}"
+        );
+        assert_eq!(state.prompt_plain_text(), "draft");
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Esc), &mut state, viewports, &[]),
+            InputAction::CancelLogout
+        );
+        assert!(state.modals.logout_confirmation.is_none());
+    }
+
+    let mut state = MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
+        ..Default::default()
+    };
+    state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
+    let area = ratatui::layout::Rect::new(0, 0, 90, 7);
+    let viewports = crate::tui::viewports::key_viewports(area, &state);
+    assert_eq!(
+        viewports.logout_confirmation_action_row,
+        Some(ratatui::layout::Rect::new(20, 4, 50, 1))
+    );
+    assert!(matches!(
+        handle_key_with_all_viewports(key(KeyCode::Enter), &mut state, viewports, &[]),
+        InputAction::ConfirmLogout(provider) if provider == "openai-codex"
+    ));
+    assert!(state.modals.logout_confirmation.is_none());
+}
+
+#[test]
 fn connect_provider_replacement_keys_confirm_cancel_and_own_input() {
     let mut state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),

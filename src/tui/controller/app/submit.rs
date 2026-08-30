@@ -1,6 +1,6 @@
 use super::super::*;
 use super::MissionControlApp;
-use crate::agent::{cancellation::is_run_canceled, steering::SteeringRejected};
+use crate::{agent::steering::SteeringRejected, cancellation::is_run_canceled};
 
 impl MissionControlApp {
     fn restore_prompt_input(ui_state: &mut state::MissionControlState, prompt: String) {
@@ -506,7 +506,7 @@ impl MissionControlApp {
             let auth_state = if is_bash_mode || worker_cancel.load(Ordering::SeqCst) {
                 auth_snapshot
             } else {
-                match crate::login::refreshed_auth_state(&run_config.paths, &auth_snapshot) {
+                match crate::config::refreshed_codex_auth_state(&run_config.paths, &auth_snapshot) {
                     Ok(auth_state) => auth_state,
                     Err(_) if worker_cancel.load(Ordering::SeqCst) => {
                         crate::agent::report_preflight_cancelled(
@@ -570,7 +570,7 @@ impl MissionControlApp {
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
             let title_sender = sender.clone();
-            let title_notifier: crate::sessions::titles::SessionTitleNotifier =
+            let title_notifier: crate::session_titles::SessionTitleNotifier =
                 Arc::new(move |update| {
                     let _ = send_critical(
                         &title_sender,

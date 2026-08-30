@@ -1,12 +1,13 @@
-use super::{PICKER_MODAL, draw_modal_panel, picker_modal_list_area};
+use super::{
+    PICKER_MODAL, draw_modal_panel, picker_list_area, picker_modal_list_area, render_picker_list,
+};
 use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
-    layout::{Rect, Size},
+    layout::Rect,
     text::{Line, Span},
-    widgets::{List, ListItem, ListState, Paragraph},
+    widgets::{ListItem, Paragraph},
 };
-use tui_scrollview::{ScrollView, ScrollbarVisibility};
 
 pub(crate) fn models_modal_list_area(area: Rect) -> Option<Rect> {
     picker_modal_list_area(area, "Models", 2)
@@ -45,35 +46,23 @@ pub(in crate::tui::render) fn draw_models_modal(
             1,
         ),
     );
-    let list_y = text_area.y.saturating_add(2);
-    let list_height = text_area
-        .y
-        .saturating_add(text_area.height)
-        .saturating_sub(list_y);
-    if list_height == 0 {
+    let Some(list_area) = picker_list_area(text_area, 2) else {
         return;
-    }
+    };
     if modal_state.loading {
         frame.render_widget(
             Paragraph::new("Loading models...").style(theme.pane()),
-            Rect::new(text_area.x, list_y, text_area.width, list_height),
+            list_area,
         );
         return;
     }
     if modal_state.rows.is_empty() {
         frame.render_widget(
             Paragraph::new("No models discovered").style(theme.pane()),
-            Rect::new(text_area.x, list_y, text_area.width, list_height),
+            list_area,
         );
         return;
     }
-    let content_height =
-        super::super::usize_to_u16_saturating(modal_state.rows.len().max(usize::from(list_height)));
-    let content_width =
-        super::super::scroll_view_content_width(Rect::new(0, 0, text_area.width, list_height));
-    let mut view = ScrollView::new(Size::new(content_width, content_height))
-        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
     let items = modal_state
         .rows
         .iter()
@@ -88,18 +77,12 @@ pub(in crate::tui::render) fn draw_models_modal(
             ListItem::new(Line::from(vec![Span::raw(label)]))
         })
         .collect::<Vec<_>>();
-    let mut list_state = ListState::default().with_selected(Some(modal_state.selected));
-    view.render_stateful_widget(
-        List::new(items)
-            .style(theme.pane())
-            .highlight_style(theme.selection())
-            .highlight_symbol("> "),
-        Rect::new(0, 0, content_width, content_height),
-        &mut list_state,
-    );
-    frame.render_stateful_widget(
-        view,
-        Rect::new(text_area.x, list_y, text_area.width, list_height),
-        &mut *state.scroll_views.models_modal.borrow_mut(),
+    render_picker_list(
+        frame,
+        list_area,
+        items,
+        modal_state.selected,
+        &state.scroll_views.models_modal,
+        theme,
     );
 }

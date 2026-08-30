@@ -7,6 +7,7 @@ use super::{
     store::{CheckpointStore, sha256_hex},
 };
 use crate::output::redact_sensitive_text;
+use crate::path_utils::lexical_normalize;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 #[cfg(unix)]
 use cap_std::fs::{OpenOptionsExt as CapOpenOptionsExt, PermissionsExt as CapPermissionsExt};
@@ -358,21 +359,6 @@ struct TargetSnapshot {
     mode: u32,
 }
 
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                normalized.push(component.as_os_str());
-            }
-        }
-    }
-    normalized
-}
 fn open_target_parent(
     root: &CapDir,
     relative_path: &Path,

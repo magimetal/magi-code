@@ -1,6 +1,6 @@
 # FFF benchmark history
 
-Maintainer-only historical benchmark notes for the removed FFF content-search experiment and current `fffind` path-search comparisons. Current shipped behavior: `ffgrep` uses `rg` first with bounded Rust fallback; `fffind` uses local bounded Rust path search. This page is benchmark history, not shipped tool-contract truth.
+Maintainer-only historical benchmark notes for the removed FFF content-search experiment and current `fffind` path-search comparisons. Current shipped behavior: `grep` and its `ffgrep` alias use the native bounded Rust content-search engine; `fffind` uses local bounded Rust path search. This page is benchmark history, not shipped tool-contract truth.
 
 ## Current status
 
@@ -8,19 +8,19 @@ Maintainer-only historical benchmark notes for the removed FFF content-search ex
 | --- | --- | --- | --- |
 | `fffind` path search | Retained as local Rust path discovery | Third-party focused path runs beat substring-walk baseline in cold, warm, filtered, and repeated scenarios. | Useful for path discovery; not content search. |
 | FFF content-search experiment | Removed from production `ffgrep` | Historical runs showed promising content-search latency, but the adapter/dependency path was removed. | Do not treat FFF as a shipped `ffgrep` backend. |
-| `ffgrep` content search | `rg` first, Rust fallback | Current implementation no longer has an FFF adapter. | README, prompt, and tool docs should describe `rg`/Rust only. |
+| `ffgrep` content search | Native bounded Rust engine | Current implementation no longer has an FFF adapter or external search process. | README, prompt, and tool docs should describe native bounded search only. |
 
 ## Accepted historical contract
 
-ADR-0034 recorded a prior accepted contract for a possible FFF-backed `ffgrep` backend. That contract is historical after removal of the adapter. Current `ffgrep` keeps the same tool name/schema and safety guarantees through `rg` plus bounded Rust fallback.
+ADR-0034 recorded a prior accepted contract for a possible FFF-backed `ffgrep` backend. That contract is historical after removal of the adapter. Current `ffgrep` keeps the same alias and safety goals through the native bounded Rust engine.
 
 Current visible contract:
 
-- Output lines stay `path:line:content`.
+- Output lines stay deterministic `path:line:content` records in raw mode; ranked mode uses grouped path headers and labeled primary rows.
 - Paths are cwd-relative and slash-normalized when results are under runtime cwd.
-- `limit` remains a hard visible-line cap after context expansion.
-- Metadata includes `engine`; current success reports `rg` or `rust`.
-- `fffind` remains separate path discovery; `ffgrep` remains content search.
+- `limit` and `offset` paginate primary matches; context does not consume the primary limit.
+- Metadata includes the native engine, exact/partial scan status, matcher and skip statistics, and truncation reasons.
+- `fffind` remains separate path discovery; `ffgrep` remains the content-search alias.
 
 ## `fffind` path benchmark
 
@@ -149,5 +149,5 @@ Rules:
 ## Interpretation gates
 
 - `ffgrep` FFF backend exploration: historical and no longer production truth.
-- Production `ffgrep`: current implementation is `rg` first with bounded Rust fallback.
+- Production `ffgrep`: native bounded Rust content search with explicit raw/ranked output contracts.
 - TUI autocomplete exploration: use path-search results only. Continue only if warm filtered/mixed p95 and repeated same-query p95 remain low enough for interactive use and cwd-churn resources stay stable.

@@ -8,9 +8,12 @@ fn render_skill_autocomplete_popup_title_and_rows() {
         ..Default::default()
     };
     state.autocomplete = Some(crate::tui::state::AutocompleteState {
-        candidates: vec![crate::tui::state::AutocompleteCandidate::skill_tag(
-            "rust-dev",
-        )],
+        candidates: vec![
+            crate::tui::state::AutocompleteCandidate::skill_tag_with_argument_hint(
+                "rust-dev",
+                Some("path to review"),
+            ),
+        ],
         selected: 0,
         token_start: 0,
         token_end: 3,
@@ -30,7 +33,7 @@ fn render_skill_autocomplete_popup_title_and_rows() {
         .collect::<String>();
     assert!(rendered.contains("Skill tags"), "{rendered}");
     assert!(rendered.contains("$rust-dev"), "{rendered}");
-    assert!(rendered.contains("skill"), "{rendered}");
+    assert!(rendered.contains("$rust-dev  path to review"), "{rendered}");
 }
 
 #[test]
@@ -52,7 +55,7 @@ fn render_prompt_shows_compact_provider_model_and_reasoning_on_bottom_right_bord
     let buffer = terminal.backend().buffer();
     let metadata = find_text(
         buffer,
-        "[Alt-M] openai-codex/gpt-5.5 (High) • Fast: Off [Alt-T]",
+        "[Alt-M] openai-codex/gpt-5.5 (High) [Alt-T] • Fast: Off",
     )
     .unwrap();
     let alt_t = find_text(buffer, "[Alt-T]").unwrap();

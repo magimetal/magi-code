@@ -37,22 +37,22 @@ impl MissionControlState {
                 self.finish_hard_stream_boundary();
                 let model = transcript::sanitize_preview(model);
                 let cwd = transcript::sanitize_preview(&cwd.display().to_string());
-                self.push_transcript(format!(
-                    "session: {model}{PADDED_INLINE_SEPARATOR}{}",
+                self.push_transcript(transcript::TranscriptEntry::session(format!(
+                    "{model}{PADDED_INLINE_SEPARATOR}{}",
                     crate::tui::normalize_inline_separators(&cwd)
-                ));
+                )));
             }
             OutputEvent::UserPrompt { text } => {
                 self.finish_hard_stream_boundary();
                 self.reset_context_for_new_prompt();
                 let text = transcript::sanitize_preview(text);
-                self.push_transcript(format!("you: {text}"));
+                self.push_transcript(transcript::TranscriptEntry::user_prompt(&text));
             }
             OutputEvent::AutomaticUserPrompt { text } => {
                 self.finish_hard_stream_boundary();
                 self.reset_context_for_new_prompt();
                 let text = transcript::sanitize_preview(text);
-                self.push_transcript(format!("you [automatic]: {text}"));
+                self.push_transcript(transcript::TranscriptEntry::automatic_user_prompt(&text));
             }
             OutputEvent::CompactionTriggered {
                 current_tokens,
@@ -60,11 +60,11 @@ impl MissionControlState {
                 threshold,
             } => {
                 self.finish_hard_stream_boundary();
-                self.push_transcript(format!(
-                    "compact: {current_tokens}/{max_tokens}{}{}",
+                self.push_transcript(transcript::TranscriptEntry::compaction(format!(
+                    "{current_tokens}/{max_tokens}{}{}",
                     PADDED_INLINE_SEPARATOR,
                     transcript::sanitize_preview(threshold)
-                ));
+                )));
             }
             OutputEvent::CompactionStarted => self.record_compaction_started_transcript(),
             OutputEvent::CompactionCompleted {
@@ -72,7 +72,9 @@ impl MissionControlState {
                 max_tokens,
             } => {
                 self.finish_hard_stream_boundary();
-                self.push_transcript(format!("compact: complete ({current_tokens}/{max_tokens})"));
+                self.push_transcript(transcript::TranscriptEntry::compaction(format!(
+                    "complete ({current_tokens}/{max_tokens})"
+                )));
             }
             OutputEvent::FastObservation {
                 provider_id,
@@ -94,7 +96,7 @@ impl MissionControlState {
             OutputEvent::BashCommand { command } => {
                 self.finish_hard_stream_boundary();
                 let command = transcript::sanitize_preview(command);
-                self.push_transcript(format!("bash: {command}"));
+                self.push_transcript(transcript::TranscriptEntry::bash(&command));
             }
             OutputEvent::ContextUsage {
                 current_tokens,
@@ -149,26 +151,25 @@ impl MissionControlState {
             }
             OutputEvent::Diagnostic { level, message } => {
                 self.finish_nonsemantic_stream_boundary();
-                self.push_transcript(format!(
-                    "{}: {}",
-                    level,
-                    crate::output::redact_sensitive_text(message)
-                ));
+                self.push_transcript(transcript::TranscriptEntry::diagnostic(level, message));
             }
             OutputEvent::HookDiagnostic { diagnostic } => {
                 self.finish_nonsemantic_stream_boundary();
-                self.push_transcript(format!("hook: {}", diagnostic.sanitized_message()));
+                let message = diagnostic.sanitized_message();
+                self.push_transcript(transcript::TranscriptEntry::hook_diagnostic(&message));
             }
             OutputEvent::ProviderContextInjection { metadata } => {
                 self.finish_nonsemantic_stream_boundary();
-                self.push_transcript(provider_context_injection_transcript_row(metadata));
+                self.push_transcript(transcript::TranscriptEntry::provider_context(
+                    provider_context_injection_transcript_row(metadata),
+                ));
             }
             OutputEvent::SubdirInstructionInjection { path, .. } => {
                 self.finish_nonsemantic_stream_boundary();
-                self.push_transcript(format!(
+                self.push_transcript(transcript::TranscriptEntry::subdir_instruction(format!(
                     "Loaded subdirectory instructions: {}",
                     crate::output::redact_sensitive_text(&path.display().to_string())
-                ));
+                )));
             }
             OutputEvent::ToolStarted { call, label } => {
                 self.finish_hard_stream_boundary();
@@ -260,44 +261,52 @@ impl MissionControlState {
             return;
         }
         self.finish_hard_stream_boundary();
-        self.push_transcript(format!("warning: {message}"));
+        self.push_transcript(transcript::TranscriptEntry::warning(&message));
     }
 
     pub(crate) fn record_canceled_transcript(&mut self, prompt_preview: &str) {
         self.finish_hard_stream_boundary();
-        let preview = transcript::sanitize_preview(prompt_preview);
-        let line = if preview.trim().is_empty() {
-            "canceled: prompt".to_string()
-        } else {
-            format!("canceled: {preview}")
-        };
-        if self.transcript.back().is_some_and(|last| last == &line) {
+        let entry = transcript::TranscriptEntry::canceled(prompt_preview);
+        if self
+            .transcript
+            .back_entry()
+            .is_some_and(|last| last.rendered() == entry.rendered())
+        {
             return;
         }
-        self.push_transcript(line);
+        self.push_transcript(entry);
     }
 
     pub(crate) fn record_compaction_started_transcript(&mut self) {
         self.finish_hard_stream_boundary();
-        let line = "compact: started".to_string();
-        if self.transcript.back().is_some_and(|last| last == &line) {
+        let entry = transcript::TranscriptEntry::compaction("started".to_string());
+        if self
+            .transcript
+            .back_entry()
+            .is_some_and(|last| last.rendered() == entry.rendered())
+        {
             return;
         }
-        self.push_transcript(line);
+        self.push_transcript(entry);
     }
 
     pub(crate) fn record_compaction_complete_transcript(&mut self, summary: Option<&str>) {
         self.finish_hard_stream_boundary();
-        let line = summary
+        let body = summary
             .map(crate::output::redact_sensitive_text)
             .map(|summary| transcript::sanitize_preview(&summary))
             .filter(|summary| !summary.trim().is_empty())
-            .map(|summary| format!("compact: complete{PADDED_INLINE_SEPARATOR}{summary}"))
-            .unwrap_or_else(|| "compact: complete".to_string());
-        if self.transcript.back().is_some_and(|last| last == &line) {
+            .map(|summary| format!("complete{PADDED_INLINE_SEPARATOR}{summary}"))
+            .unwrap_or_else(|| "complete".to_string());
+        let entry = transcript::TranscriptEntry::compaction(body);
+        if self
+            .transcript
+            .back_entry()
+            .is_some_and(|last| last.rendered() == entry.rendered())
+        {
             return;
         }
-        self.push_transcript(line);
+        self.push_transcript(entry);
     }
 
     fn update_context_usage_from_event(
@@ -341,18 +350,24 @@ impl MissionControlState {
         local_index
     }
 
-    fn append_transcript_entry(&mut self, line: String) -> (usize, Option<usize>) {
+    fn append_transcript_entry(
+        &mut self,
+        entry: transcript::TranscriptEntry,
+    ) -> (usize, Option<usize>) {
         let original_index = self.transcript.len();
         let timestamp = self.next_transcript_timestamp();
-        let drained = transcript::push_transcript(&mut self.transcript, line);
+        let drained = transcript::push_transcript(&mut self.transcript, entry);
         let local_index = self.finish_transcript_append(original_index, drained, timestamp);
         self.retain_valid_active_tool_transcripts();
         self.invalidate_transcript_append_cache(drained);
         (drained, local_index)
     }
 
-    pub(super) fn push_transcript(&mut self, line: String) {
-        let _ = self.append_transcript_entry(line);
+    pub(super) fn push_transcript<T>(&mut self, entry: T)
+    where
+        T: Into<transcript::TranscriptEntry>,
+    {
+        let _ = self.append_transcript_entry(entry.into());
     }
 
     fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
@@ -380,7 +395,7 @@ impl MissionControlState {
             activity,
             subagents,
         };
-        let (_, index) = self.append_transcript_entry(active.render_line());
+        let (_, index) = self.append_transcript_entry(active.render_entry());
         let index = index.unwrap_or(self.transcript.len().saturating_sub(1));
         let absolute_index = self
             .transcript_absolute_index(index)
@@ -405,27 +420,27 @@ impl MissionControlState {
         let Some(index) = self.transcript_local_index(active.index) else {
             return;
         };
-        let line = active.render_line();
+        let entry = active.render_entry();
         self.active_tool_transcripts.insert(id.clone(), active);
-        if let Some(transcript_line) = self.transcript.get_mut(index) {
-            *transcript_line = line;
+        if let Some(transcript_entry) = self.transcript.get_mut(index) {
+            *transcript_entry = entry;
             self.invalidate_transcript_entry_cache(index);
         }
     }
 
     fn finish_tool_transcript(&mut self, id: ActivityId, tool_name: String, final_row: String) {
+        let entry = transcript::TranscriptEntry::tool(normalize_inline_separators(
+            &transcript::sanitize_preview(&final_row),
+        ));
         if let Some(active) = self.active_tool_transcripts.remove(&id)
             && let Some(index) = self.transcript_local_index(active.index)
-            && let Some(line) = self.transcript.get_mut(index)
+            && let Some(transcript_entry) = self.transcript.get_mut(index)
         {
-            *line = normalize_inline_separators(&transcript::sanitize_preview(&format!(
-                "tool: {final_row}"
-            )));
+            *transcript_entry = entry;
             self.invalidate_transcript_entry_cache(index);
             return;
         }
-        let (_, normalized_index) = self
-            .append_transcript_entry(normalize_inline_separators(&format!("tool: {final_row}")));
+        let (_, normalized_index) = self.append_transcript_entry(entry);
         if !id.as_str().trim().is_empty() {
             let normalized_index =
                 normalized_index.unwrap_or(self.transcript.len().saturating_sub(1));
@@ -539,12 +554,12 @@ impl MissionControlState {
             && self
                 .transcript
                 .get(index)
-                .is_some_and(|line| line.starts_with("assistant: "))
+                .is_some_and(|entry| entry.kind().is_assistant())
         {
             return;
         }
         self.active_assistant_transcript_index = None;
-        let (_, index) = self.append_transcript_entry("assistant: ".to_string());
+        let (_, index) = self.append_transcript_entry(transcript::TranscriptEntry::assistant(""));
         self.active_assistant_transcript_index = index;
     }
 
@@ -557,15 +572,16 @@ impl MissionControlState {
             return;
         }
         if let Some(index) = self.active_assistant_transcript_index
-            && let Some(line) = self.transcript.get_mut(index)
-            && line.starts_with("assistant: ")
+            && let Some(entry) = self.transcript.get_mut(index)
+            && entry.kind().is_assistant()
         {
-            line.push_str(&visible_delta);
+            entry.append_assistant_text(&visible_delta);
             self.invalidate_transcript_entry_cache(index);
             return;
         }
         self.active_assistant_transcript_index = None;
-        let (_, index) = self.append_transcript_entry(format!("assistant: {visible_delta}"));
+        let (_, index) =
+            self.append_transcript_entry(transcript::TranscriptEntry::assistant(&visible_delta));
         self.active_assistant_transcript_index = index;
     }
 
@@ -625,14 +641,15 @@ impl MissionControlState {
         }
         self.active_thinking_text.push_str(&visible_delta);
         if let Some(index) = self.active_thinking_transcript_index
-            && let Some(line) = self.transcript.get_mut(index)
-            && line.starts_with("thinking: ")
+            && let Some(entry) = self.transcript.get_mut(index)
+            && entry.kind().is_thinking()
         {
-            line.push_str(&visible_delta);
+            entry.append_thinking_text(&visible_delta);
             self.invalidate_transcript_entry_cache(index);
             return;
         }
-        let (_, index) = self.append_transcript_entry(format!("thinking: {visible_delta}"));
+        let (_, index) =
+            self.append_transcript_entry(transcript::TranscriptEntry::thinking(&visible_delta));
         self.active_thinking_transcript_index = index;
     }
 
@@ -651,7 +668,7 @@ impl MissionControlState {
             self.active_thinking_transcript_index = None;
             return;
         }
-        let final_line = format!("thinking: {text}");
+        let final_entry = transcript::TranscriptEntry::thinking(&text);
         let identity_key = identity.map(|item| ThinkingTranscriptIdentity {
             item_id: item.to_string(),
             turn_id: turn_id.map(str::to_string),
@@ -667,7 +684,7 @@ impl MissionControlState {
             && (identity_index..=active_index).all(|index| {
                 self.transcript
                     .get(index)
-                    .is_some_and(|line| line.starts_with("thinking: "))
+                    .is_some_and(|entry| entry.kind().is_thinking())
             })
             && !self
                 .thinking_transcript_identities
@@ -697,10 +714,10 @@ impl MissionControlState {
             if self
                 .transcript
                 .get(index)
-                .is_some_and(|line| line.starts_with("thinking: "))
+                .is_some_and(|entry| entry.kind().is_thinking())
             {
-                if let Some(line) = self.transcript.get_mut(index) {
-                    *line = final_line;
+                if let Some(entry) = self.transcript.get_mut(index) {
+                    *entry = final_entry.clone();
                 }
                 self.active_thinking_transcript_index = None;
                 self.invalidate_transcript_entry_cache(index);
@@ -709,10 +726,10 @@ impl MissionControlState {
             self.thinking_transcript_identities.remove(identity_key);
         }
         if let Some(index) = self.active_thinking_transcript_index
-            && let Some(line) = self.transcript.get_mut(index)
-            && line.starts_with("thinking: ")
+            && let Some(entry) = self.transcript.get_mut(index)
+            && entry.kind().is_thinking()
         {
-            *line = final_line.clone();
+            *entry = final_entry.clone();
             if let Some(identity_key) = identity_key.as_ref() {
                 self.thinking_transcript_identities
                     .insert(identity_key.clone(), index);
@@ -721,16 +738,14 @@ impl MissionControlState {
             self.invalidate_transcript_entry_cache(index);
             return;
         }
-        if let Some(index) =
-            transcript::latest_current_segment_entry_for_prefix(&self.transcript, "thinking: ")
-            && self.transcript.get(index).is_some_and(|line| {
-                line.starts_with("thinking: ")
-                    && !active_thinking_text.is_empty()
-                    && transcript::prefixed_line_matches(line, "thinking: ", &active_thinking_text)
+        if let Some(index) = transcript::latest_current_segment_thinking_entry(&self.transcript)
+            && self.transcript.get(index).is_some_and(|entry| {
+                !active_thinking_text.is_empty()
+                    && transcript::body_matches(entry.body(), &active_thinking_text)
             })
         {
-            if let Some(line) = self.transcript.get_mut(index) {
-                *line = final_line.clone();
+            if let Some(entry) = self.transcript.get_mut(index) {
+                *entry = final_entry.clone();
             }
             if let Some(identity_key) = identity_key.as_ref() {
                 self.thinking_transcript_identities
@@ -740,7 +755,7 @@ impl MissionControlState {
             self.invalidate_transcript_entry_cache(index);
             return;
         }
-        let (_, local_index) = self.append_transcript_entry(final_line);
+        let (_, local_index) = self.append_transcript_entry(final_entry);
         if let Some(identity_key) = identity_key
             && let Some(local_index) = local_index
         {
@@ -764,6 +779,7 @@ impl MissionControlState {
                 ActivityNode {
                     id: id.clone(),
                     parent_id: None,
+                    parent_provenance: crate::tui::activity::ActivityParentProvenance::Unavailable,
                     kind: ActivityKind::Diagnostic,
                     status,
                     metadata: metadata.clone(),

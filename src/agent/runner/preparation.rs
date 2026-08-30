@@ -1,16 +1,21 @@
 use super::{
     ProviderRunOptions, append_primary_agent_to_main_prompt, auto_compaction_eligible,
-    auto_compaction_policy, provider_from_selection_with_settings_for_workload,
-    supported_custom_provider,
+    auto_compaction_policy,
 };
 use crate::{
-    agent::{AgentSession, AgentSessionConfig, cancellation::AgentCancellation},
+    agent::{AgentSession, AgentSessionConfig},
+    cancellation::AgentCancellation,
     config::{AutoCompactionSettings, EffectiveConfig, Settings},
     context::ContextBudget,
     fast::FastWorkload,
     instructions::InstructionFile,
     output::OutputEvent,
-    providers::{OPENAI_CODEX_PROVIDER, Provider, ProviderSelection},
+    providers::{
+        OPENAI_CODEX_PROVIDER, Provider, ProviderSelection,
+        provider_from_selection_with_settings_for_workload,
+        provider_from_selection_with_settings_for_workload_with_resolved_auth,
+        supported_custom_provider,
+    },
     skills::SkillDiscovery,
     tools::ToolRuntime,
 };
@@ -30,7 +35,7 @@ pub(super) struct PreparedRun<'config> {
     pub(super) provider: Arc<dyn Provider>,
     pub(super) hooks: crate::hooks::HookRuntime,
     pub(super) tools: ToolRuntime,
-    pub(super) title_job: Option<crate::sessions::titles::SessionTitleJob>,
+    pub(super) title_job: Option<crate::session_titles::SessionTitleJob>,
     pub(super) auto: AutoCompactionSettings,
     pub(super) auto_eligible: bool,
     pub(super) auto_policy: Option<(usize, String)>,
@@ -44,15 +49,53 @@ pub(super) fn prepare<'config>(
     options: &mut ProviderRunOptions<'_, '_>,
     cancellation: AgentCancellation,
 ) -> Result<PreparedRun<'config>> {
+    prepare_with_codex_auth(
+        config,
+        instructions,
+        skills,
+        options,
+        cancellation,
+        |config| config.resolve_provider_auth_for_runtime(),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn prepare_with_codex_exchange<'config>(
+    config: &'config EffectiveConfig,
+    instructions: &[InstructionFile],
+    skills: &SkillDiscovery,
+    options: &mut ProviderRunOptions<'_, '_>,
+    cancellation: AgentCancellation,
+    exchange: impl FnOnce(&str) -> anyhow::Result<crate::config::NormalizedToken>,
+) -> Result<PreparedRun<'config>> {
+    prepare_with_codex_auth(
+        config,
+        instructions,
+        skills,
+        options,
+        cancellation,
+        move |config| config.resolve_provider_auth_for_runtime_with_exchange(exchange),
+    )
+}
+fn prepare_with_codex_auth<'config>(
+    config: &'config EffectiveConfig,
+    instructions: &[InstructionFile],
+    skills: &SkillDiscovery,
+    options: &mut ProviderRunOptions<'_, '_>,
+    cancellation: AgentCancellation,
+    resolve_codex_auth: impl FnOnce(
+        &EffectiveConfig,
+    ) -> anyhow::Result<crate::config::ProviderCredential>,
+) -> Result<PreparedRun<'config>> {
     // Keep this sequence in sync with the runner's setup contract: credential refresh and
     // provider validation precede settings, tool construction, metadata, prompts, and hooks.
-    let active_config = if config.provider_id() == OPENAI_CODEX_PROVIDER {
+    let (active_config, resolved_auth) = if config.provider_id() == OPENAI_CODEX_PROVIDER {
         let mut refreshed_config = config.clone();
-        let credential = crate::login::codex_credential_from_store(&config.paths)?;
-        refreshed_config.auth = Some(credential);
-        Cow::Owned(refreshed_config)
+        let credential = resolve_codex_auth(config)?;
+        refreshed_config.auth = Some(credential.clone());
+        (Cow::Owned(refreshed_config), Some(credential))
     } else {
-        Cow::Borrowed(config)
+        (Cow::Borrowed(config), None)
     };
     let config = active_config.as_ref();
     let selection = ProviderSelection::from_config(config)?;
@@ -226,19 +269,29 @@ pub(super) fn prepare<'config>(
             cwd: options.cwd.to_path_buf(),
         })?;
     }
-    let provider = provider_from_selection_with_settings_for_workload(
-        config,
-        &selection,
-        options.cwd,
-        &settings,
-        FastWorkload::Primary,
-    )?;
+    let provider = match resolved_auth {
+        Some(auth) => provider_from_selection_with_settings_for_workload_with_resolved_auth(
+            config,
+            &selection,
+            options.cwd,
+            &settings,
+            FastWorkload::Primary,
+            auth,
+        ),
+        None => provider_from_selection_with_settings_for_workload(
+            config,
+            &selection,
+            options.cwd,
+            &settings,
+            FastWorkload::Primary,
+        ),
+    }?;
     let title_job = match settings.session_titles.eligible_config() {
         Ok(Some(title_config)) => {
             options
                 .session
                 .cloned()
-                .map(|session| crate::sessions::titles::SessionTitleJob {
+                .map(|session| crate::session_titles::SessionTitleJob {
                     paths: config.paths.clone(),
                     session,
                     cwd: options.cwd.to_path_buf(),
@@ -298,7 +351,8 @@ pub(super) fn prepare<'config>(
                     &selection.provider,
                     &selection.model,
                 )?;
-                let provider_selection = ProviderSelection::from_config(&provider_config)?;
+                let provider_selection =
+                    ProviderSelection::from_config_without_auth(&provider_config);
                 let provider = provider_from_selection_with_settings_for_workload(
                     &provider_config,
                     &provider_selection,

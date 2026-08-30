@@ -8,7 +8,10 @@ use super::{
     process::{BoundedChildProcessLimits, run_bounded_child_process},
     workspace::WorkspaceWalkOptions,
 };
-use crate::agent::cancellation::AgentCancellation;
+use crate::{
+    cancellation::AgentCancellation,
+    process_environment::{self, SubprocessEnvProfile},
+};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
@@ -23,23 +26,6 @@ const AST_GREP_TIMEOUT: Duration = Duration::from_secs(30);
 const AST_GREP_MAX_BATCH_ARG_BYTES: usize = 24 * 1024;
 
 const AST_GREP_MISSING: &str = "ast-grep is not installed. Install with: brew install ast-grep | cargo install ast-grep --locked | npm install --global @ast-grep/cli";
-
-// ast-grep helper env is deny-by-default: PATH, HOME, TMPDIR, LANG, LC_*.
-fn apply_ast_grep_env_allowlist(command: &mut Command) {
-    command.env_clear();
-    for (key, value) in std::env::vars_os() {
-        if allowed_ast_grep_env(&key) {
-            command.env(key, value);
-        }
-    }
-}
-
-fn allowed_ast_grep_env(key: &std::ffi::OsStr) -> bool {
-    let Some(key) = key.to_str() else {
-        return false;
-    };
-    matches!(key, "PATH" | "HOME" | "TMPDIR" | "LANG") || key.starts_with("LC_")
-}
 
 fn path_arg_bytes(path: &Path) -> usize {
     path.as_os_str().as_encoded_bytes().len() + 1
@@ -125,7 +111,7 @@ fn run_ast_grep_batch(
         .current_dir(&context.runtime.cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    apply_ast_grep_env_allowlist(&mut command);
+    process_environment::apply_profile(&mut command, SubprocessEnvProfile::AstGrep);
     #[cfg(unix)]
     command.process_group(0);
     let child = match command.spawn() {
@@ -366,7 +352,7 @@ fn ast_grep_failure_result(message: &str) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::cancellation::AgentCancellation;
+    use crate::cancellation::AgentCancellation;
     use serde_json::json;
     use std::{
         fs,
@@ -609,7 +595,10 @@ mod tests {
         )
         .unwrap();
         make_executable(&fake);
-        unsafe { std::env::set_var("MAGI_CODE_TEST_ENV_PROBE_AST", "leaked") };
+        let key = "MAGI_CODE_TEST_ENV_PROBE_AST";
+        let env = crate::test_support::env::env_lock();
+        let _saved_env = env.save(key);
+        env.set_var(key, "leaked");
 
         let result = runtime
             .ast_grep_with_bin(
@@ -624,7 +613,6 @@ mod tests {
                 &AgentCancellation::default(),
             )
             .unwrap();
-        unsafe { std::env::remove_var("MAGI_CODE_TEST_ENV_PROBE_AST") };
 
         assert!(result.success, "{}", result.content);
         assert_eq!(result.content, "");

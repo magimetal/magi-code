@@ -1,6 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation, output::redact_sensitive_text,
-    providers::error::ProviderError,
+    cancellation::AgentCancellation, output::redact_sensitive_text, providers::error::ProviderError,
 };
 use serde_json::Value;
 use std::{
@@ -825,7 +824,7 @@ mod tests {
         reserve_provider_worker_slot, run_provider_header_wait_with_idle_timeout,
         sanitize_provider_error_url, stream_reader_with_idle_timeout,
     };
-    use crate::agent::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
+    use crate::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
     use std::{
         io::{self, Read},
         sync::{

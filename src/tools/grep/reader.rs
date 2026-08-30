@@ -22,24 +22,29 @@ pub(super) enum ReadOutcome {
     Bytes {
         bytes: Vec<u8>,
         bytes_scanned: u64,
+        /// The file exceeded the per-file prefix cap. This is separate from
+        /// exhaustion of the invocation-wide scan-byte budget.
         truncated: bool,
+        scan_byte_limit_reached: bool,
         #[cfg(test)]
         kind: ReadKind,
     },
+    /// The path was not a regular file (for example, a FIFO or directory).
     Skipped,
+    /// The path disappeared or became unreadable after traversal found it.
+    ReadErrorSkipped,
+    /// No invocation-wide scan bytes remained for this file.
+    ScanByteLimitReached,
 }
 
-pub(super) fn read_file_bytes(path: &Path) -> io::Result<ReadOutcome> {
+pub(super) fn read_file_bytes(path: &Path, remaining_bytes: u64) -> io::Result<ReadOutcome> {
+    if remaining_bytes == 0 {
+        return Ok(ReadOutcome::ScanByteLimitReached);
+    }
+
     let metadata = match path.symlink_metadata() {
         Ok(metadata) => metadata,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-            ) =>
-        {
-            return Ok(ReadOutcome::Skipped);
-        }
+        Err(error) if is_recoverable(&error) => return Ok(ReadOutcome::ReadErrorSkipped),
         Err(error) => return Err(error),
     };
     if !metadata.file_type().is_file() {
@@ -51,51 +56,68 @@ pub(super) fn read_file_bytes(path: &Path) -> io::Result<ReadOutcome> {
             bytes: Vec::new(),
             bytes_scanned: 0,
             truncated: false,
+            scan_byte_limit_reached: false,
             #[cfg(test)]
             kind: ReadKind::Empty,
         });
     }
 
-    let mut file = match File::open(path) {
+    let file = match File::open(path) {
         Ok(file) => file,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-            ) =>
-        {
-            return Ok(ReadOutcome::Skipped);
-        }
+        Err(error) if is_recoverable(&error) => return Ok(ReadOutcome::ReadErrorSkipped),
         Err(error) => return Err(error),
     };
 
-    if size <= MAX_FILE_BYTES {
-        let (bytes, grew) = read_bounded(&mut file, MAX_FILE_BYTES, size, true)?;
-        #[cfg(test)]
-        let kind = if bytes.len() as u64 <= SMALL_FILE_READ_BYTES {
-            ReadKind::Small
-        } else {
-            ReadKind::Buffered
-        };
-        return Ok(ReadOutcome::Bytes {
-            bytes_scanned: bytes.len() as u64,
-            bytes,
-            truncated: grew,
-            #[cfg(test)]
-            kind,
-        });
+    // A one-byte probe detects a file that grew after metadata was read, but
+    // only when the probe cannot consume the last byte of the total budget.
+    // The returned byte count deliberately covers searchable bytes, not the
+    // discarded probe byte.
+    let read_limit = MAX_FILE_BYTES.min(remaining_bytes).min(size);
+    let probe = size <= MAX_FILE_BYTES && read_limit < remaining_bytes;
+    let read_request = read_limit.saturating_add(u64::from(probe));
+    let mut bytes = Vec::with_capacity(read_request as usize);
+    if let Err(error) = file.take(read_request).read_to_end(&mut bytes) {
+        if is_recoverable(&error) {
+            return Ok(ReadOutcome::ReadErrorSkipped);
+        }
+        return Err(error);
     }
 
-    let (bytes, _) = read_bounded(&mut file, MAX_FILE_BYTES, size, false)?;
+    let grew = bytes.len() as u64 > read_limit;
+    bytes.truncate(read_limit as usize);
+    let file_prefix_truncated = size > MAX_FILE_BYTES || grew;
+    let scan_byte_limit_reached = size > remaining_bytes && remaining_bytes < MAX_FILE_BYTES;
+    #[cfg(test)]
+    let kind = if bytes.is_empty() {
+        ReadKind::Empty
+    } else if file_prefix_truncated || scan_byte_limit_reached {
+        ReadKind::Prefix
+    } else if bytes.len() as u64 <= SMALL_FILE_READ_BYTES {
+        ReadKind::Small
+    } else {
+        ReadKind::Buffered
+    };
+
     Ok(ReadOutcome::Bytes {
         bytes_scanned: bytes.len() as u64,
         bytes,
-        truncated: true,
+        truncated: file_prefix_truncated,
+        scan_byte_limit_reached,
         #[cfg(test)]
-        kind: ReadKind::Prefix,
+        kind,
     })
 }
 
+fn is_recoverable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    )
+}
+
+// Kept small and generic for reader mutation tests. Production reads use
+// `read_file_bytes`, which additionally accounts for the invocation budget.
+#[cfg(test)]
 fn read_bounded<R: Read>(
     reader: &mut R,
     limit: u64,
@@ -146,7 +168,8 @@ mod tests {
             bytes_scanned,
             kind,
             truncated,
-        } = read_file_bytes(&path).unwrap()
+            scan_byte_limit_reached,
+        } = read_file_bytes(&path, MAX_FILE_BYTES).unwrap()
         else {
             panic!("expected bytes");
         };
@@ -155,6 +178,7 @@ mod tests {
         assert_eq!(bytes_scanned, 0);
         assert_eq!(kind, ReadKind::Empty);
         assert!(!truncated);
+        assert!(!scan_byte_limit_reached);
     }
 
     #[test]
@@ -167,8 +191,9 @@ mod tests {
             bytes,
             kind,
             truncated,
+            scan_byte_limit_reached,
             ..
-        } = read_file_bytes(&path).unwrap()
+        } = read_file_bytes(&path, MAX_FILE_BYTES).unwrap()
         else {
             panic!("expected bytes");
         };
@@ -176,6 +201,7 @@ mod tests {
         assert_eq!(bytes, b"needle");
         assert_eq!(kind, ReadKind::Small);
         assert!(!truncated);
+        assert!(!scan_byte_limit_reached);
     }
 
     #[test]
@@ -188,8 +214,9 @@ mod tests {
             bytes,
             kind,
             truncated,
+            scan_byte_limit_reached,
             ..
-        } = read_file_bytes(&path).unwrap()
+        } = read_file_bytes(&path, MAX_FILE_BYTES).unwrap()
         else {
             panic!("expected bytes");
         };
@@ -197,6 +224,7 @@ mod tests {
         assert_eq!(bytes.len(), SMALL_FILE_READ_BYTES as usize + 1);
         assert_eq!(kind, ReadKind::Buffered);
         assert!(!truncated);
+        assert!(!scan_byte_limit_reached);
     }
 
     #[test]
@@ -217,7 +245,8 @@ mod tests {
             bytes_scanned,
             kind,
             truncated,
-        } = read_file_bytes(&path).unwrap()
+            scan_byte_limit_reached,
+        } = read_file_bytes(&path, MAX_FILE_BYTES).unwrap()
         else {
             panic!("expected bytes");
         };
@@ -226,6 +255,49 @@ mod tests {
         assert_eq!(bytes_scanned, bytes.len() as u64);
         assert_eq!(kind, ReadKind::Prefix);
         assert!(truncated);
+        assert!(!scan_byte_limit_reached);
+    }
+
+    #[test]
+    fn remaining_budget_caps_read_and_reports_scan_limit_separately() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("budget.txt");
+        fs::write(&path, b"abcdef").unwrap();
+
+        let ReadOutcome::Bytes {
+            bytes,
+            bytes_scanned,
+            truncated,
+            scan_byte_limit_reached,
+            ..
+        } = read_file_bytes(&path, 3).unwrap()
+        else {
+            panic!("expected bytes");
+        };
+
+        assert_eq!(bytes, b"abc");
+        assert_eq!(bytes_scanned, 3);
+        assert!(!truncated);
+        assert!(scan_byte_limit_reached);
+    }
+
+    #[test]
+    fn exact_remaining_file_is_not_scan_limited() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("exact.txt");
+        fs::write(&path, b"abc").unwrap();
+
+        let ReadOutcome::Bytes {
+            bytes,
+            scan_byte_limit_reached,
+            ..
+        } = read_file_bytes(&path, 3).unwrap()
+        else {
+            panic!("expected bytes");
+        };
+
+        assert_eq!(bytes, b"abc");
+        assert!(!scan_byte_limit_reached);
     }
 
     #[test]
@@ -398,7 +470,7 @@ mod tests {
         assert!(status.success());
 
         assert!(matches!(
-            read_file_bytes(&path).unwrap(),
+            read_file_bytes(&path, MAX_FILE_BYTES).unwrap(),
             ReadOutcome::Skipped
         ));
     }

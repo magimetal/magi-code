@@ -1,5 +1,6 @@
 mod anthropic;
 pub(crate) mod error;
+mod factory;
 #[cfg(test)]
 pub(crate) use error::ProviderError;
 mod openai;
@@ -13,6 +14,16 @@ mod transport;
 
 pub use anthropic::AnthropicProvider;
 pub(crate) use anthropic::anthropic_messages_body;
+#[cfg(test)]
+pub(crate) use factory::{
+    provider_from_selection_with_settings,
+    provider_from_selection_with_settings_with_codex_exchange,
+};
+pub(crate) use factory::{
+    provider_from_selection_with_settings_for_workload,
+    provider_from_selection_with_settings_for_workload_with_resolved_auth,
+    supported_custom_provider,
+};
 pub(crate) use openai::{
     CodexRefreshedAuth, codex_account_id_for, codex_responses_body, codex_sse_headers,
     normalize_codex_model, openai_compatible_chat_completions_body,

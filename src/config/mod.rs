@@ -1,4 +1,5 @@
 mod auth;
+mod codex_auth;
 mod custom_provider_config;
 mod hooks;
 mod paths;
@@ -7,23 +8,38 @@ mod settings_storage;
 
 use crate::thinking::ThinkingLevel;
 pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
-use std::{collections::BTreeMap, env, fmt, io::IsTerminal, path::PathBuf};
+#[cfg(test)]
+use std::path::PathBuf;
+use std::{collections::BTreeMap, env, fmt, io::IsTerminal};
 
 #[cfg(test)]
+pub(crate) use auth::Auth;
+#[cfg(test)]
 pub(crate) use auth::write_auth;
-pub use auth::{
-    Auth, AuthProviderRecord, AuthState, LogoutAuthRemoval, ProviderCredential, read_auth,
-    remove_provider_auth, resolve_provider_credential,
+pub(crate) use auth::{
+    AuthProviderRecord, AuthState, ProviderCredential, read_auth, remove_provider_auth,
+    resolve_provider_credential,
 };
 pub(crate) use auth::{
-    extract_chatgpt_account_id_from_jwt, extract_oauth_account_id_from_jwt, update_auth,
+    CredentialReadiness, classify_provider_auth_record, custom_provider_auth_readiness,
+    extract_chatgpt_account_id_from_jwt,
 };
-pub(crate) use custom_provider_config::normalized_extra_models;
+#[cfg(test)]
+pub(crate) use auth::{classify_codex_oauth_record, extract_oauth_account_id_from_jwt};
+pub(crate) use codex_auth::{
+    NormalizedToken, OPENAI_CODEX_CLIENT_ID, OPENAI_CODEX_REDIRECT_URI,
+    OPENAI_CODEX_RELOGIN_GUIDANCE, codex_credential_from_store,
+    codex_credential_from_store_with_exchange, exchange_codex_code,
+    force_refresh_codex_credential_from_store, persist_codex_token, refresh_codex_token,
+    refreshed_codex_auth_state,
+};
 pub use custom_provider_config::{
-    CustomProviderConfig, CustomProviderFastMode, CustomProviderRegistration,
-    CustomReasoningProtocol, derive_custom_provider_id, looks_like_secret_value,
-    make_custom_provider_config, normalize_custom_provider_base_url, validate_custom_provider_id,
-    validate_env_var_name, validate_optional_env_var_name,
+    CustomProviderConfig, CustomProviderFastMode, CustomReasoningProtocol,
+};
+pub(crate) use custom_provider_config::{
+    derive_custom_provider_id, looks_like_secret_value, make_custom_provider_config,
+    normalize_custom_provider_base_url, normalized_extra_models, validate_custom_provider_id,
+    validate_optional_env_var_name,
 };
 pub use hooks::{
     HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings, InjectedContentSettings,
@@ -33,32 +49,35 @@ pub use paths::McPaths;
 #[cfg(test)]
 pub(crate) use settings::ensure_settings_schema_files;
 #[cfg(test)]
+pub(crate) use settings::load_config_with_settings;
+#[cfg(test)]
 pub(crate) use settings::selected_primary_agent;
 pub(crate) use settings::set_selected_model;
-#[allow(deprecated)]
 pub use settings::{
-    AnthropicCacheTtl, AutoCompactionSettings, BashToolSettings, CompactionSettings,
-    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, DiagnosticsToolSettings,
-    FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
-    InstructionsSettings, IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings,
-    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
-    OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings, ReferencesToolSettings,
-    RepoMapToolSettings, SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings,
-    SettingsListKind, SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
-    TextVerbosity, ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings,
-    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings,
-    WriteToolSettings,
+    AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashToolSettings,
+    CompactionSettings, FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings,
+    HerdrSettings, InstructionsSettings, IntegrationsSettings, ListFilesToolSettings,
+    LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,
+    McpServerConfig, McpServersSettings, McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings,
+    OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, RepoMapToolSettings,
+    SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings, SubagentsSettings,
+    SubagentsToolSettings, TextVerbosity, ToolOutputCompressionSettings, ToolSettings,
+    TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, set_appearance_theme};
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, validate_mcp_http_url_field,
     validate_mcp_server_name, validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
+pub(crate) use settings::{
+    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope,
+};
 pub(crate) use settings::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 pub(crate) use settings::{
     disabled_model_ids_from_settings, disabled_skill_names_from_settings,
     disabled_subagent_profile_names_from_settings, disabled_tool_names_from_settings,
-    load_config_with_settings, load_startup_config_with_settings,
+    load_startup_config_with_settings,
 };
 pub(crate) use settings::{
     disabled_names_for_modal_scope, fast_mode_enabled, read_settings, remove_custom_provider,
@@ -73,7 +92,7 @@ pub(crate) use settings::{
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
-pub enum ColorChoice {
+pub(crate) enum ColorChoice {
     #[default]
     Auto,
     Always,
@@ -81,25 +100,25 @@ pub enum ColorChoice {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CliConfigOverrides {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub api_key: Option<String>,
-    pub color: Option<ColorChoice>,
+pub(crate) struct CliConfigOverrides {
+    pub(crate) provider: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) api_key: Option<String>,
+    pub(crate) color: Option<ColorChoice>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct EffectiveConfig {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub no_color: bool,
-    pub file_autocomplete_respects_gitignore: bool,
-    pub custom_providers: BTreeMap<String, CustomProviderConfig>,
-    pub thinking_level: ThinkingLevel,
+pub(crate) struct EffectiveConfig {
+    pub(crate) provider: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) no_color: bool,
+    pub(crate) file_autocomplete_respects_gitignore: bool,
+    pub(crate) custom_providers: BTreeMap<String, CustomProviderConfig>,
+    pub(crate) thinking_level: ThinkingLevel,
     /// Deprecated compatibility surface. Present only when resolved auth is an API key.
-    pub api_key: Option<String>,
-    pub auth: Option<ProviderCredential>,
-    pub paths: McPaths,
+    pub(crate) api_key: Option<String>,
+    pub(crate) auth: Option<ProviderCredential>,
+    pub(crate) paths: McPaths,
 }
 
 impl fmt::Debug for EffectiveConfig {
@@ -122,7 +141,8 @@ impl fmt::Debug for EffectiveConfig {
 }
 
 impl EffectiveConfig {
-    pub fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
+    #[cfg(test)]
+    pub(crate) fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
         let (config, _, _, _) = load_config_with_settings(paths, cli)?;
         Ok(config)
     }
@@ -170,7 +190,8 @@ impl EffectiveConfig {
         })
     }
 
-    pub fn validate_provider_ready(&self) -> Result<(), ConfigError> {
+    #[cfg(test)]
+    pub(crate) fn validate_provider_ready(&self) -> Result<(), ConfigError> {
         if self.provider.as_deref().unwrap_or_default().is_empty() {
             return Err(ConfigError::MissingProvider {
                 settings_path: self.paths.settings_file.clone(),
@@ -185,7 +206,7 @@ impl EffectiveConfig {
         Ok(())
     }
 
-    pub fn auth_state(&self) -> AuthState {
+    pub(crate) fn auth_state(&self) -> AuthState {
         AuthState::for_provider_with_custom(
             self.provider_id(),
             self.auth.as_ref(),
@@ -193,11 +214,56 @@ impl EffectiveConfig {
         )
     }
 
-    pub fn require_auth(&self) -> Result<ProviderCredential, ConfigError> {
+    pub(crate) fn require_auth(&self) -> Result<ProviderCredential, ConfigError> {
         self.auth_state()
             .credential()
             .cloned()
             .ok_or_else(|| self.missing_auth_error())
+    }
+
+    pub(crate) fn can_prepare_provider_auth(&self) -> anyhow::Result<bool> {
+        if self.auth_state().is_ready() {
+            return Ok(true);
+        }
+        if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
+            return Ok(false);
+        }
+        let auth = read_auth(&self.paths)?;
+        Ok(matches!(
+            classify_provider_auth_record(
+                self.provider_id(),
+                auth.providers.get(self.provider_id()),
+                chrono::Utc::now().timestamp(),
+            ),
+            CredentialReadiness::Ready | CredentialReadiness::Refreshable
+        ))
+    }
+
+    pub(crate) fn resolve_provider_auth_for_runtime(&self) -> anyhow::Result<ProviderCredential> {
+        self.resolve_provider_auth_for_runtime_with(codex_credential_from_store)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resolve_provider_auth_for_runtime_with_exchange(
+        &self,
+        exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
+    ) -> anyhow::Result<ProviderCredential> {
+        self.resolve_provider_auth_for_runtime_with(|paths| {
+            codex_credential_from_store_with_exchange(paths, exchange)
+        })
+    }
+
+    fn resolve_provider_auth_for_runtime_with(
+        &self,
+        prepare_codex_auth: impl FnOnce(&McPaths) -> anyhow::Result<ProviderCredential>,
+    ) -> anyhow::Result<ProviderCredential> {
+        if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
+            return self.require_auth().map_err(Into::into);
+        }
+
+        // ProviderCredential intentionally omits expiry, so Codex runtime auth must come from
+        // the current store and be classified/refreshed before provider construction.
+        prepare_codex_auth(&self.paths)
     }
 
     pub(crate) fn missing_auth_error(&self) -> ConfigError {
@@ -208,7 +274,7 @@ impl EffectiveConfig {
         )
     }
 
-    pub fn provider_id(&self) -> &str {
+    pub(crate) fn provider_id(&self) -> &str {
         self.provider
             .as_deref()
             .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER)
@@ -229,7 +295,7 @@ pub(crate) fn reject_retired_provider_selection(provider: &str, model: &str) -> 
     );
 }
 
-pub fn load_effective_provider_selection(
+pub(crate) fn load_effective_provider_selection(
     paths: &McPaths,
     provider: &str,
     model: &str,
@@ -325,36 +391,22 @@ pub(crate) fn resolve_output_style_for_stdout(
     );
     (policy.color_enabled, policy.unicode_enabled)
 }
-
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum ConfigError {
+pub(crate) enum ConfigError {
+    #[cfg(test)]
     #[error(
         "missing provider; set --provider, MC_PROVIDER, or selected_model.provider in {settings_path}"
     )]
     MissingProvider { settings_path: PathBuf },
+    #[cfg(test)]
     #[error("missing model; set --model, MC_MODEL, or selected_model.model in {settings_path}")]
     MissingModel { settings_path: PathBuf },
     #[error("{message}")]
     MissingAuth { provider: String, message: String },
 }
 
-pub fn is_custom_provider_id(provider: &str, settings: &Settings) -> bool {
-    settings.custom_providers.contains_key(provider)
-}
-
-pub fn custom_provider(
-    paths: &McPaths,
-    provider: &str,
-) -> anyhow::Result<Option<CustomProviderConfig>> {
-    let settings = read_settings(paths)?;
-    Ok(settings.custom_providers.get(provider).cloned())
-}
-
-pub fn clear_provider_auth(config: &EffectiveConfig) -> anyhow::Result<Auth> {
-    Ok(remove_provider_auth(&config.paths, config.provider_id())?.auth)
-}
-
-pub fn load_context_budget(
+pub(crate) fn load_context_budget(
     config: &EffectiveConfig,
 ) -> anyhow::Result<crate::context::ContextBudget> {
     let settings = read_settings(&config.paths)?;
@@ -388,6 +440,19 @@ mod tests {
         settings::validate_settings(&settings)?;
         Ok(settings)
     }
+    #[test]
+    fn mcp_server_name_validation_rejects_ambiguous_trailing_underscore() {
+        for valid in ["_leading", "interior_name"] {
+            validate_mcp_server_name(valid).unwrap();
+        }
+
+        let error = validate_mcp_server_name("bad_").unwrap_err().to_string();
+        assert!(error.contains("bad_"), "{error}");
+        assert!(error.contains("must not end with '_'"), "{error}");
+        assert!(error.contains("mcp__<server>__<tool>"), "{error}");
+        assert!(error.contains("ambiguous"), "{error}");
+    }
+
     #[test]
     fn tool_output_compression_settings_default_and_serde_round_trip() {
         assert!(!ToolOutputCompressionSettings::default().enabled);
@@ -1979,6 +2044,256 @@ mod tests {
     }
 
     #[test]
+    fn anthropic_stored_api_key_resolves_without_other_provider_keys() {
+        let _env = isolate_env();
+        let _guard = crate::test_support::env::env_lock();
+        let auth = Auth {
+            providers: BTreeMap::from([(
+                crate::providers::ANTHROPIC_PROVIDER.to_string(),
+                AuthProviderRecord::ApiKey {
+                    key: "stored-anthropic-key".to_string(),
+                },
+            )]),
+            ..Auth::default()
+        };
+
+        let credential = resolve_provider_credential(
+            crate::providers::ANTHROPIC_PROVIDER,
+            &auth,
+            Some("ignored-cli-key".to_string()),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            credential,
+            Some(ProviderCredential::ApiKey {
+                key: "stored-anthropic-key".to_string()
+            })
+        );
+        assert!(
+            AuthState::for_provider(crate::providers::ANTHROPIC_PROVIDER, credential.as_ref())
+                .is_ready()
+        );
+    }
+
+    #[test]
+    fn custom_provider_auth_readiness_matches_named_env_and_no_auth_modes() {
+        let _env = isolate_env();
+        let env = crate::test_support::env::env_lock();
+        let named = make_custom_provider_config(
+            "Local AI",
+            "http://localhost:8080/v1",
+            "CUSTOM_PROVIDER_API_KEY",
+        )
+        .unwrap();
+        let custom_providers = BTreeMap::from([("local-ai".to_string(), named.clone())]);
+        let auth = Auth::default();
+
+        assert_eq!(
+            custom_provider_auth_readiness(&named),
+            CredentialReadiness::Missing
+        );
+        assert_eq!(
+            resolve_provider_credential("local-ai", &auth, None, &custom_providers).unwrap(),
+            None
+        );
+
+        env.set_var("CUSTOM_PROVIDER_API_KEY", "custom-provider-key");
+        assert_eq!(
+            custom_provider_auth_readiness(&named),
+            CredentialReadiness::Ready
+        );
+        let credential =
+            resolve_provider_credential("local-ai", &auth, None, &custom_providers).unwrap();
+        assert_eq!(
+            credential,
+            Some(ProviderCredential::ApiKey {
+                key: "custom-provider-key".to_string()
+            })
+        );
+        assert!(
+            AuthState::for_provider_with_custom("local-ai", credential.as_ref(), &custom_providers)
+                .is_ready()
+        );
+
+        let no_auth =
+            make_custom_provider_config("Local No Auth", "http://localhost:8081/v1", "").unwrap();
+        let no_auth_providers = BTreeMap::from([("local-no-auth".to_string(), no_auth.clone())]);
+        assert_eq!(
+            custom_provider_auth_readiness(&no_auth),
+            CredentialReadiness::Ready
+        );
+        let credential =
+            resolve_provider_credential("local-no-auth", &auth, None, &no_auth_providers).unwrap();
+        assert_eq!(credential, Some(ProviderCredential::NoAuth));
+        assert!(
+            AuthState::for_provider_with_custom(
+                "local-no-auth",
+                credential.as_ref(),
+                &no_auth_providers
+            )
+            .is_ready()
+        );
+    }
+
+    #[test]
+    fn provider_auth_readiness_enforces_provider_specific_credential_matrix() {
+        let now = 1_000;
+        let ready_codex = AuthProviderRecord::OAuth {
+            access: "access".to_string(),
+            refresh: None,
+            expires: Some(now + 3_600),
+            account_id: Some("account".to_string()),
+        };
+        let refreshable_codex = AuthProviderRecord::OAuth {
+            access: String::new(),
+            refresh: Some("refresh".to_string()),
+            expires: Some(now - 1),
+            account_id: Some("account".to_string()),
+        };
+        let expired_without_refresh = AuthProviderRecord::OAuth {
+            access: "expired".to_string(),
+            refresh: None,
+            expires: Some(now - 1),
+            account_id: Some("account".to_string()),
+        };
+        let missing_account = AuthProviderRecord::OAuth {
+            access: "access".to_string(),
+            refresh: Some("refresh".to_string()),
+            expires: Some(now + 3_600),
+            account_id: None,
+        };
+
+        assert_eq!(
+            classify_codex_oauth_record("access", None, Some(now + 3_600), Some("account"), now,),
+            CredentialReadiness::Ready
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&ready_codex),
+                now,
+            ),
+            CredentialReadiness::Ready
+        );
+        assert_eq!(
+            classify_codex_oauth_record("", Some("refresh"), Some(now - 1), Some("account"), now,),
+            CredentialReadiness::Refreshable
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&refreshable_codex),
+                now,
+            ),
+            CredentialReadiness::Refreshable
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&expired_without_refresh),
+                now,
+            ),
+            CredentialReadiness::Invalid
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&missing_account),
+                now,
+            ),
+            CredentialReadiness::Refreshable
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&AuthProviderRecord::ApiKey {
+                    key: "not-oauth".to_string(),
+                }),
+                now,
+            ),
+            CredentialReadiness::Invalid
+        );
+        assert_eq!(
+            classify_provider_auth_record(crate::providers::OPENAI_CODEX_PROVIDER, None, now,),
+            CredentialReadiness::Missing
+        );
+
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::ANTHROPIC_PROVIDER,
+                Some(&AuthProviderRecord::ApiKey {
+                    key: "anthropic-key".to_string(),
+                }),
+                now,
+            ),
+            CredentialReadiness::Ready
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::ANTHROPIC_PROVIDER,
+                Some(&AuthProviderRecord::ApiKey { key: String::new() }),
+                now,
+            ),
+            CredentialReadiness::Invalid
+        );
+        assert_eq!(
+            classify_provider_auth_record(
+                crate::providers::ANTHROPIC_PROVIDER,
+                Some(&ready_codex),
+                now,
+            ),
+            CredentialReadiness::Invalid
+        );
+    }
+
+    #[test]
+    fn refreshable_codex_oauth_is_hidden_from_public_auth_state_until_runtime_refresh() {
+        let mut auth = Auth::default();
+        auth.providers.insert(
+            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: String::new(),
+                refresh: Some("refresh".to_string()),
+                expires: Some(1),
+                account_id: None,
+            },
+        );
+
+        let credential = resolve_provider_credential(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &auth,
+            None,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+
+        assert_eq!(credential, None);
+        assert!(
+            !AuthState::for_provider(crate::providers::OPENAI_CODEX_PROVIDER, credential.as_ref())
+                .is_ready()
+        );
+    }
+
+    #[test]
+    fn manually_constructed_empty_codex_oauth_is_not_auth_ready() {
+        let credential = ProviderCredential::OAuth {
+            access: String::new(),
+            account_id: Some("account".to_string()),
+        };
+        let state =
+            AuthState::for_provider(crate::providers::OPENAI_CODEX_PROVIDER, Some(&credential));
+
+        assert_eq!(
+            state,
+            AuthState::Missing {
+                provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            }
+        );
+    }
+
+    #[test]
     fn openai_env_and_legacy_api_keys_do_not_create_builtin_auth() {
         let _env = isolate_env();
         let env = crate::test_support::env::env_lock();
@@ -2045,7 +2360,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         write_auth_fixture(
             &paths.auth_file,
-            r#"{"openai-codex":{"type":"oauth","access":"codex-access","refresh":"refresh","expires":123,"accountId":"acct"}}"#,
+            r#"{"openai-codex":{"type":"oauth","access":"codex-access","refresh":"refresh","expires":4102444800,"accountId":"acct"}}"#,
         );
         env.set_var("OPENAI_API_KEY", "must-not-use");
 
@@ -2491,22 +2806,8 @@ mod tests {
     #[test]
     fn disabled_model_settings_scope_and_unknown_fields() {
         let temp = TempDir::new().unwrap();
-        let paths = McPaths {
-            root: temp.path().join("mc"),
-            cache: temp.path().join("mc/cache"),
-            state: temp.path().join("mc/state"),
-            sessions: temp.path().join("mc/sessions"),
-            checkpoints: temp.path().join("mc/checkpoints"),
-            skills: temp.path().join("mc/skills"),
-            prompts: temp.path().join("mc/prompts"),
-            subagents: temp.path().join("mc/subagents"),
-            primary_agents: temp.path().join("mc/primary-agents"),
-            user_agents: temp.path().join("mc/agents"),
-            settings_file: temp.path().join("mc/settings.json"),
-            project_settings_file: temp.path().join("repo/.magi-code/settings.json"),
-            local_settings_file: None,
-            auth_file: temp.path().join("mc/auth.json"),
-        };
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
         fs::create_dir_all(&paths.root).unwrap();
         fs::create_dir_all(temp.path().join("repo")).unwrap();
         fs::write(

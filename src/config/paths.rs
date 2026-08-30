@@ -7,6 +7,12 @@ use anyhow::Context;
 
 const MC_HOME_ENV: &str = "MC_HOME";
 
+#[derive(Debug, Clone, Copy)]
+enum RootResolutionMode {
+    Runtime,
+    ReadOnly,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McPaths {
     pub root: PathBuf,
@@ -27,69 +33,45 @@ pub struct McPaths {
 
 impl McPaths {
     pub fn resolve() -> anyhow::Result<Self> {
-        let root = match env::var_os(MC_HOME_ENV) {
-            Some(value) => {
-                if value.is_empty() {
-                    anyhow::bail!("{MC_HOME_ENV} must be an absolute directory path, not empty");
-                }
-                let root = PathBuf::from(value);
-                if !root.is_absolute() {
-                    anyhow::bail!(
-                        "{MC_HOME_ENV} must be an absolute directory path: {}",
-                        root.display()
-                    );
-                }
-                if root.exists() && !root.is_dir() {
-                    anyhow::bail!(
-                        "{MC_HOME_ENV} must point to a directory, not a file: {}",
-                        root.display()
-                    );
-                }
-                root
-            }
-            None => {
-                let home = dirs::home_dir().ok_or_else(|| {
-                    anyhow::anyhow!("could not resolve home directory for ~/.magi-code")
-                })?;
-                default_root_with_migration(&home)?
-            }
-        };
-        let mut paths = Self::from_root(root);
-        let cwd = env::current_dir().ok();
-        if let Some(cwd) = cwd {
-            paths.project_settings_file = cwd.join(".magi-code").join("settings.json");
-            paths.local_settings_file = paths
-                .project_settings_file
-                .exists()
-                .then_some(paths.project_settings_file.clone());
-        }
-        Ok(paths)
+        let root = resolve_storage_root(RootResolutionMode::Runtime)?;
+        let project_dir = current_project_dir();
+        Ok(Self::from_root_and_project_dir(root, project_dir))
     }
 
-    /// Resolves the storage root without migration or filesystem creation.
+    /// Resolves the storage root without migration or runtime directory creation.
     pub(crate) fn resolve_read_only() -> anyhow::Result<Self> {
-        let root = match env::var_os(MC_HOME_ENV) {
-            Some(value) => {
-                if value.is_empty() {
-                    anyhow::bail!("{MC_HOME_ENV} must be an absolute directory path, not empty");
-                }
-                let root = PathBuf::from(value);
-                if !root.is_absolute() {
-                    anyhow::bail!("{MC_HOME_ENV} must be an absolute directory path");
-                }
-                validate_read_only_mc_home(&root)?;
-                root
-            }
-            None => dirs::home_dir()
-                .map(|home| home.join(".magi-code"))
-                .ok_or_else(|| {
-                    anyhow::anyhow!("could not resolve home directory for ~/.magi-code")
-                })?,
-        };
-        Ok(Self::from_root(root))
+        let root = resolve_storage_root(RootResolutionMode::ReadOnly)?;
+        let project_dir = current_project_dir();
+        Ok(Self::from_root_and_project_dir(root, project_dir))
     }
 
+    /// Constructs paths from an explicit storage root and project directory.
+    ///
+    /// The project settings target is always `<project_dir>/.magi-code/settings.json`.
+    /// `local_settings_file` is populated only when that target exists when this method runs.
+    pub fn from_root_and_project_dir(root: PathBuf, project_dir: PathBuf) -> Self {
+        let project_settings_file = project_settings_file_for(&project_dir);
+        let local_settings_file = project_settings_file
+            .exists()
+            .then_some(project_settings_file.clone());
+        Self::from_parts(root, project_settings_file, local_settings_file)
+    }
+
+    /// Compatibility wrapper that uses the current process directory as the project directory.
+    ///
+    /// New internal callers should use [`Self::from_root_and_project_dir`] so path resolution is
+    /// deterministic. This wrapper retains the historical `from_root` behavior and does not
+    /// detect a local settings file.
     pub fn from_root(root: PathBuf) -> Self {
+        let project_settings_file = project_settings_file_for(&current_project_dir());
+        Self::from_parts(root, project_settings_file, None)
+    }
+
+    fn from_parts(
+        root: PathBuf,
+        project_settings_file: PathBuf,
+        local_settings_file: Option<PathBuf>,
+    ) -> Self {
         Self {
             cache: root.join("cache"),
             state: root.join("state"),
@@ -101,11 +83,8 @@ impl McPaths {
             primary_agents: root.join("primary-agents"),
             user_agents: root.join("AGENTS.md"),
             settings_file: root.join("settings.json"),
-            project_settings_file: env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(".magi-code")
-                .join("settings.json"),
-            local_settings_file: None,
+            project_settings_file,
+            local_settings_file,
             auth_file: root.join("auth.json"),
             root,
         }
@@ -117,6 +96,68 @@ impl McPaths {
         crate::sessions::prepare_session_root(&self.sessions)?;
         fs::create_dir_all(&self.checkpoints)?;
         Ok(())
+    }
+}
+
+fn current_project_dir() -> PathBuf {
+    env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn project_settings_file_for(project_dir: &Path) -> PathBuf {
+    project_dir.join(".magi-code").join("settings.json")
+}
+
+fn resolve_storage_root(mode: RootResolutionMode) -> anyhow::Result<PathBuf> {
+    let root = match env::var_os(MC_HOME_ENV) {
+        Some(value) => resolve_explicit_mc_home(value, mode)?,
+        None => {
+            let home = dirs::home_dir().ok_or_else(|| {
+                anyhow::anyhow!("could not resolve home directory for ~/.magi-code")
+            })?;
+            match mode {
+                RootResolutionMode::Runtime => default_root_with_migration(&home)?,
+                RootResolutionMode::ReadOnly => home.join(".magi-code"),
+            }
+        }
+    };
+    validate_storage_root(&root, mode)?;
+    Ok(root)
+}
+
+fn resolve_explicit_mc_home(
+    value: std::ffi::OsString,
+    mode: RootResolutionMode,
+) -> anyhow::Result<PathBuf> {
+    if value.is_empty() {
+        anyhow::bail!("{MC_HOME_ENV} must be an absolute directory path, not empty");
+    }
+    let root = PathBuf::from(value);
+    if !root.is_absolute() {
+        match mode {
+            RootResolutionMode::Runtime => anyhow::bail!(
+                "{MC_HOME_ENV} must be an absolute directory path: {}",
+                root.display()
+            ),
+            RootResolutionMode::ReadOnly => {
+                anyhow::bail!("{MC_HOME_ENV} must be an absolute directory path");
+            }
+        }
+    }
+    Ok(root)
+}
+
+fn validate_storage_root(root: &Path, mode: RootResolutionMode) -> anyhow::Result<()> {
+    match mode {
+        RootResolutionMode::Runtime => {
+            if root.exists() && !root.is_dir() {
+                anyhow::bail!(
+                    "{MC_HOME_ENV} must point to a directory, not a file: {}",
+                    root.display()
+                );
+            }
+            Ok(())
+        }
+        RootResolutionMode::ReadOnly => validate_read_only_mc_home(root),
     }
 }
 
@@ -290,6 +331,44 @@ mod tests {
         let paths = McPaths::from_root(temp.path().join("mc"));
 
         assert_eq!(paths.local_settings_file, None);
+    }
+
+    #[test]
+    fn explicit_project_dir_sets_target_and_detects_existing_local_settings() {
+        let temp = TempDir::new().unwrap();
+        let project_dir = temp.path().join("project");
+        fs::create_dir_all(project_dir.join(".magi-code")).unwrap();
+        let project_dir = project_dir.canonicalize().unwrap();
+        let local_settings = project_dir.join(".magi-code/settings.json");
+        fs::write(&local_settings, "{}").unwrap();
+
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("global"), project_dir.clone());
+
+        assert_eq!(paths.project_settings_file, local_settings);
+        assert_eq!(
+            paths.local_settings_file,
+            Some(paths.project_settings_file.clone())
+        );
+    }
+
+    #[test]
+    fn explicit_project_dir_is_stable_after_cwd_changes() {
+        let temp = TempDir::new().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let mut cwd_guard = crate::test_support::env::CurrentDirGuard::capture();
+        cwd_guard.set_current_dir(&second).unwrap();
+
+        let paths = McPaths::from_root_and_project_dir(temp.path().join("global"), first.clone());
+
+        assert_eq!(
+            paths.project_settings_file,
+            first.join(".magi-code/settings.json")
+        );
+        cwd_guard.restore().unwrap();
     }
 
     #[test]
@@ -554,5 +633,32 @@ mod tests {
         assert_eq!(paths.root, root);
         assert!(!paths.root.exists());
         assert!(legacy.exists());
+    }
+
+    #[test]
+    fn resolve_read_only_captures_project_target_and_existing_local_settings() {
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("global");
+        let project = temp.path().join("project");
+        let local_dir = project.join(".magi-code");
+        fs::create_dir_all(&local_dir).unwrap();
+        let project = project.canonicalize().unwrap();
+        let local = project.join(".magi-code/settings.json");
+        fs::write(&local, "{}").unwrap();
+        env_guard.set_var("MC_HOME", &root);
+        let mut cwd_guard = crate::test_support::env::CurrentDirGuard::capture();
+        cwd_guard.set_current_dir(&project).unwrap();
+
+        let paths = McPaths::resolve_read_only().unwrap();
+
+        assert_eq!(paths.root, root);
+        assert_eq!(paths.project_settings_file, local);
+        assert_eq!(
+            paths.local_settings_file,
+            Some(paths.project_settings_file.clone())
+        );
+        cwd_guard.restore().unwrap();
     }
 }
