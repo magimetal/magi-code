@@ -4,8 +4,10 @@ mod modals;
 mod prompt;
 pub(in crate::tui) mod transcript;
 
+#[cfg(test)]
+pub(crate) use super::layout::RIGHT_COLUMN_RAIL_WIDTH;
 pub(crate) use super::layout::{TuiPane, layout_for};
-use super::state::MissionControlState;
+use super::state::{MissionControlState, RightColumnTab, SUMMARY_TEXT};
 use super::theme::MissionControlTheme;
 #[cfg(test)]
 pub(in crate::tui::render) use modals::{
@@ -36,7 +38,6 @@ use tui_scrollview::ScrollView;
 pub(super) fn usize_to_u16_saturating(value: usize) -> u16 {
     value.min(usize::from(u16::MAX)) as u16
 }
-
 pub(super) fn scroll_view_content_width(area: Rect) -> u16 {
     area.width.saturating_sub(1)
 }
@@ -331,12 +332,23 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     let theme = state.theme;
     frame.render_widget(Block::default().style(theme.app()), frame.area());
     transcript::draw_transcript(frame, layout.transcript, state);
-    if let Some(area) = layout.activity_tree {
-        activity::draw_tree(frame, area, state);
+    if let Some(area) = layout.right_column_rail {
+        draw_right_column_rail(frame, area, state);
     }
-
-    if let Some(area) = layout.detail {
-        activity::draw_detail(frame, area, state);
+    match state.right_column_tab {
+        RightColumnTab::Activity => {
+            if let Some(area) = layout.activity_tree {
+                activity::draw_tree(frame, area, state);
+            }
+            if let Some(area) = layout.detail {
+                activity::draw_detail(frame, area, state);
+            }
+        }
+        RightColumnTab::Summary => {
+            if let Some(area) = layout.summary {
+                draw_summary(frame, area, state);
+            }
+        }
     }
 
     prompt::draw_prompt(frame, layout.prompt, state);
@@ -361,6 +373,67 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     modals::draw_connect_provider(frame, frame.area(), state);
     modals::draw_logout_confirmation(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
+}
+
+fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let theme = state.theme;
+    frame.render_widget(
+        Block::default().style(theme.right_column_rail_background()),
+        area,
+    );
+    let mut lines = Vec::new();
+    for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
+        let active = state.right_column_tab == tab;
+        let style = if active {
+            theme.right_column_rail_active_tab()
+        } else {
+            theme.right_column_rail_inactive_tab()
+        };
+        for character in super::layout::right_column_tab_label(tab).chars() {
+            let marker = if active { "▌" } else { " " };
+            lines.push(Line::from(vec![
+                Span::styled(marker, style),
+                Span::styled(character.to_string(), style),
+            ]));
+        }
+        if tab == RightColumnTab::Activity {
+            lines.push(Line::from(Span::styled(
+                "─".repeat(usize::from(area.width)),
+                theme.right_column_rail_separator(),
+            )));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(Alignment::Center)
+            .style(theme.right_column_rail_background()),
+        area,
+    );
+}
+
+fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let theme = state.theme;
+    let active = state.is_summary_focused();
+    let block = themed_block_with_theme(theme, "", active).title(hotkey_line_with_theme(
+        theme,
+        " Summary [Alt-A] hide right column ",
+        theme.title(active),
+    ));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let text_area = pane_text_area(inner);
+    if text_area.width == 0 || text_area.height == 0 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new(SUMMARY_TEXT)
+            .style(theme.pane())
+            .wrap(ratatui::widgets::Wrap { trim: false }),
+        text_area,
+    );
 }
 
 fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -605,9 +678,11 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
     }
     let block_inner = inset_when_space_allows(area, 1, 1);
     match pane {
-        TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Prompt => pane_text_area(block_inner),
+        TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Summary | TuiPane::Prompt => {
+            pane_text_area(block_inner)
+        }
         TuiPane::Help => overlay_text_area(block_inner),
-        TuiPane::Transcript | TuiPane::Status => area,
+        TuiPane::Transcript | TuiPane::RightColumnRail | TuiPane::Status => area,
     }
 }
 

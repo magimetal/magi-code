@@ -12,8 +12,9 @@ impl MissionControlState {
 
     pub(crate) fn toggle_activity_column(&mut self) {
         if self.activity_column_visible() {
+            self.remember_current_activity_focus();
             self.activity_column_hidden = true;
-            if self.is_activity_tree_focused() || self.is_activity_detail_focused() {
+            if self.is_right_column_focused() {
                 self.focus_transcript();
             }
         } else {
@@ -22,6 +23,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_activity_layout(&mut self) {
+        self.remember_current_activity_focus();
         self.show_activity_column();
         self.layout_mode = TuiLayoutMode::ActivityFocused;
     }
@@ -46,27 +48,76 @@ impl MissionControlState {
         self.focus_pane == TuiFocusPane::ActivityDetail
     }
 
+    pub(crate) fn is_summary_focused(&self) -> bool {
+        self.focus_pane == TuiFocusPane::Summary
+    }
+
+    pub(crate) fn is_right_column_focused(&self) -> bool {
+        self.is_activity_tree_focused()
+            || self.is_activity_detail_focused()
+            || self.is_summary_focused()
+    }
+
     pub(crate) fn focus_prompt(&mut self) {
+        self.remember_current_activity_focus();
         self.focus_pane = TuiFocusPane::Prompt;
         self.prompt_editor.set_cursor_visible(true);
     }
 
     pub(crate) fn focus_transcript(&mut self) {
+        self.remember_current_activity_focus();
         self.focus_pane = TuiFocusPane::Transcript;
         self.prompt_editor.set_cursor_visible(false);
     }
 
     pub(crate) fn focus_activity_tree(&mut self) {
         self.show_activity_column();
+        self.right_column_tab = RightColumnTab::Activity;
+        self.last_activity_focus = ActivityFocusPane::Tree;
         self.focus_pane = TuiFocusPane::ActivityTree;
         self.prompt_editor.set_cursor_visible(false);
     }
 
     pub(crate) fn focus_activity_detail(&mut self) {
         self.show_activity_column();
+        self.right_column_tab = RightColumnTab::Activity;
+        self.last_activity_focus = ActivityFocusPane::Detail;
         self.focus_pane = TuiFocusPane::ActivityDetail;
         self.prompt_editor.set_cursor_visible(false);
     }
+
+    pub(crate) fn focus_summary(&mut self) {
+        self.remember_current_activity_focus();
+        self.show_activity_column();
+        self.right_column_tab = RightColumnTab::Summary;
+        self.focus_pane = TuiFocusPane::Summary;
+        self.prompt_editor.set_cursor_visible(false);
+    }
+
+    pub(crate) fn select_right_column_tab(&mut self, tab: RightColumnTab) -> bool {
+        let before = (self.right_column_tab, self.focus_pane);
+        self.remember_current_activity_focus();
+        self.right_column_tab = tab;
+        if self.activity_column_visible() {
+            match tab {
+                RightColumnTab::Activity => match self.last_activity_focus {
+                    ActivityFocusPane::Tree => self.focus_activity_tree(),
+                    ActivityFocusPane::Detail => self.focus_activity_detail(),
+                },
+                RightColumnTab::Summary => self.focus_summary(),
+            }
+        }
+        before != (self.right_column_tab, self.focus_pane)
+    }
+
+    fn remember_current_activity_focus(&mut self) {
+        self.last_activity_focus = match self.focus_pane {
+            TuiFocusPane::ActivityDetail => ActivityFocusPane::Detail,
+            TuiFocusPane::ActivityTree => ActivityFocusPane::Tree,
+            _ => return,
+        };
+    }
+
     pub(crate) fn clear_pending_standalone_ctrl(&mut self) {
         self.last_standalone_ctrl = None;
         self.ignore_next_standalone_ctrl_release = false;

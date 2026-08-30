@@ -148,9 +148,8 @@ fn apply_focus_command(
             ui_state.focus_activity_tree();
             DisplayApplyResult::changed(true)
         }
-        input::FocusCommand::ActivityDetail => {
-            ui_state.focus_activity_detail();
-            DisplayApplyResult::changed(true)
+        input::FocusCommand::RightColumnTab(tab) => {
+            DisplayApplyResult::changed(ui_state.select_right_column_tab(tab))
         }
         input::FocusCommand::ToggleHelp => {
             ui_state.show_help = !ui_state.show_help;
@@ -1128,5 +1127,44 @@ mod tests {
         assert!(state.last_standalone_ctrl.is_some());
         apply_standalone_ctrl(KeyEventKind::Release, now, &mut state);
         assert!(state.last_standalone_ctrl.is_some());
+    }
+
+    #[test]
+    fn right_column_tab_focus_command_reports_state_changes() {
+        let mut state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::ActivityDetail,
+            ..Default::default()
+        };
+
+        let result = apply_display_command(
+            input::DisplayCommand::Focus(input::FocusCommand::RightColumnTab(
+                state::RightColumnTab::Summary,
+            )),
+            &mut state,
+            &[],
+        );
+        assert!(result.changed);
+        assert_eq!(state.right_column_tab, state::RightColumnTab::Summary);
+        assert!(state.is_summary_focused());
+
+        let result = apply_display_command(
+            input::DisplayCommand::Focus(input::FocusCommand::RightColumnTab(
+                state::RightColumnTab::Activity,
+            )),
+            &mut state,
+            &[],
+        );
+        assert!(result.changed);
+        assert_eq!(state.right_column_tab, state::RightColumnTab::Activity);
+        assert!(state.is_activity_detail_focused());
+
+        let result = apply_display_command(
+            input::DisplayCommand::Focus(input::FocusCommand::RightColumnTab(
+                state::RightColumnTab::Activity,
+            )),
+            &mut state,
+            &[],
+        );
+        assert!(!result.changed);
     }
 }

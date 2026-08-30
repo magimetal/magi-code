@@ -9,9 +9,7 @@ pub(crate) enum KeyCommand {
     ClearInputOrExit,
     FocusPrompt,
     FocusActivityTree,
-    FocusActivityDetail,
     CyclePrimaryAgent,
-    CycleThinkingLevel,
     ToggleHelp,
     ToggleActivityColumn,
     MoveSelectionUp,
@@ -53,6 +51,7 @@ pub(crate) enum KeyContext {
     Transcript,
     ActivityTree,
     ActivityDetail,
+    Summary,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -93,7 +92,7 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('a'), KeyModifiers::ALT),
         label: "Alt-A",
-        description: "toggle Activity column",
+        description: "toggle entire right column",
     },
     KeyBinding {
         action: KeyCommand::Exit,
@@ -108,20 +107,6 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         label: "Ctrl-C",
         description: "copy selected text; otherwise clear prompt, or exit when empty",
-    },
-    KeyBinding {
-        action: KeyCommand::FocusActivityTree,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('1'), KeyModifiers::ALT),
-        label: "Alt-1",
-        description: "focus activity tree pane",
-    },
-    KeyBinding {
-        action: KeyCommand::FocusActivityDetail,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
-        label: "Alt-2",
-        description: "focus selected activity detail pane",
     },
     KeyBinding {
         action: KeyCommand::FocusActivityTree,
@@ -150,13 +135,6 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::BackTab, KeyModifiers::SHIFT),
         label: "Shift-Tab",
         description: "cycle primary agent selection",
-    },
-    KeyBinding {
-        action: KeyCommand::CycleThinkingLevel,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('t'), KeyModifiers::ALT),
-        label: "Alt-T",
-        description: "cycle thinking level",
     },
     KeyBinding {
         action: KeyCommand::OpenSetModel,
@@ -493,14 +471,17 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Alt-1] Activity Tree, [Alt-2] Selected Activity Detail, [Alt-P] Prompt.".to_string(),
+        "Focus: [Ctrl-T] Activity Tree, [Alt-P] Prompt; [Tab] switches the visible right-column tab; click Activity or Summary in the vertical rail."
+            .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
         "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel.".to_string(),
-        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles thinking level; [Alt-M] opens the model picker when no prompt is running.".to_string(),
-        "Layout: [Alt-A] hide/show Activity column; [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them.".to_string(),
+        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-M] opens the model picker when no prompt is running."
+            .to_string(),
+        "Layout: [Alt-A] hide/show the entire right column, including the Activity/Summary rail; [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them."
+            .to_string(),
         "Help: [F1] toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
         "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),
@@ -515,6 +496,7 @@ fn build_help_text() -> String {
         KeyContext::Transcript,
         KeyContext::ActivityTree,
         KeyContext::ActivityDetail,
+        KeyContext::Summary,
     ] {
         lines.push(format!("{context:?}"));
         for binding in DEFAULT_KEYBINDINGS
@@ -548,33 +530,36 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     #[test]
-    fn help_text_includes_bindings() {
+    fn help_text_includes_current_bindings_and_rail_controls() {
         let help = help_text();
         for label in [
-            "[Alt-1]",
-            "[Alt-2]",
             "[Alt-A]",
             "[Shift-Enter]",
             "[Alt-C]",
             "[Ctrl-Shift-Right]",
             "[Enter]",
             "[Alt-P]",
+            "[Ctrl-T]",
             "[Alt-M]",
             "[Esc]",
         ] {
             assert!(help.contains(label), "missing {label}");
         }
         assert!(help.contains("[Alt-P] Prompt"));
-        assert!(help.contains("Layout: [Alt-A] hide/show Activity column;"));
+        assert!(help.contains("[Tab] switches the visible right-column tab"));
+        assert!(help.contains("including the Activity/Summary rail"));
+        assert!(help.contains("  [Enter]"));
+        for removed in ["[Alt-1]", "[Alt-2]", "[Alt-T]"] {
+            assert!(!help.contains(removed), "obsolete binding shown: {removed}");
+        }
         assert!(!help.contains("[Ctrl-P] Prompt"));
         assert!(!help.contains("[Ctrl Ctrl] Prompt"));
         assert!(!help.contains("[Alt-3]"));
         assert!(!help.contains("focus transcript pane"));
-        assert!(help.contains("  [Enter]"));
     }
 
     #[test]
-    fn activity_column_binding_is_global_and_unique() {
+    fn right_column_binding_is_global_and_unique() {
         let key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT);
         assert_eq!(
             default_keybindings()
@@ -589,6 +574,7 @@ mod tests {
             KeyContext::Transcript,
             KeyContext::ActivityTree,
             KeyContext::ActivityDetail,
+            KeyContext::Summary,
         ] {
             assert_eq!(
                 action_for_key(key, context),
@@ -623,27 +609,25 @@ mod tests {
     }
 
     #[test]
-    fn alt_number_keybindings_match_reachable_focus_panes() {
-        assert_eq!(
-            action_for_key(
-                KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT),
-                KeyContext::Prompt
-            ),
-            Some(KeyCommand::FocusActivityTree)
-        );
-        assert_eq!(
-            action_for_key(
-                KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT),
-                KeyContext::Prompt
-            ),
-            Some(KeyCommand::FocusActivityDetail)
-        );
-        assert_eq!(
-            action_for_key(
-                KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT),
-                KeyContext::Prompt
-            ),
-            None
-        );
+    fn removed_shortcuts_are_absent_from_keymap() {
+        let removed_keys = [
+            KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT),
+            KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT),
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT),
+        ];
+        let contexts = [
+            KeyContext::Global,
+            KeyContext::Prompt,
+            KeyContext::Transcript,
+            KeyContext::ActivityTree,
+            KeyContext::ActivityDetail,
+            KeyContext::Summary,
+        ];
+
+        for key in removed_keys {
+            for context in contexts {
+                assert_eq!(action_for_key(key, context), None, "{key:?} in {context:?}");
+            }
+        }
     }
 }

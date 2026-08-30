@@ -55,13 +55,20 @@ fn tui_shift_tab_does_not_update_status_recent_action() {
 }
 
 #[test]
-fn tui_tab_does_not_toggle_focus() {
+fn tui_tab_selects_the_summary_tab() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
-    handle_key(key(KeyCode::Tab, KeyModifiers::NONE), &mut state);
-    assert!(state.is_prompt_focused());
+    assert_eq!(
+        handle_key(key(KeyCode::Tab, KeyModifiers::NONE), &mut state),
+        InputAction::None
+    );
+    assert_eq!(
+        state.right_column_tab,
+        crate::tui::state::RightColumnTab::Summary
+    );
+    assert!(state.is_summary_focused());
 }
 
 #[test]

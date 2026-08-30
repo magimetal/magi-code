@@ -111,6 +111,10 @@ fn is_burst_key(key: crossterm::event::KeyEvent) -> bool {
     crate::tui::input::text_char_for_key_burst(key).is_some()
 }
 
+fn is_burst_start_key(key: crossterm::event::KeyEvent) -> bool {
+    is_burst_key(key) && key.code != crossterm::event::KeyCode::Tab
+}
+
 fn send_event(
     sender: &crossbeam_channel::Sender<TerminalInputEvent>,
     mut event: TerminalInputEvent,
@@ -190,7 +194,9 @@ fn run_input_reader<R>(
             poll_timeout = INPUT_POLL_DRAIN_TIMEOUT;
             continue;
         };
-        if burst_gap_timeout.is_none() || !is_burst_key(first) {
+        // A leading Tab is navigation even when printable text follows immediately; the next
+        // key may start its own burst, but the navigation contract wins when Tab is first.
+        if burst_gap_timeout.is_none() || !is_burst_start_key(first) {
             if !send_event(
                 &sender,
                 TerminalInputEvent::Event(crossterm::event::Event::Key(first)),
@@ -205,7 +211,7 @@ fn run_input_reader<R>(
         let mut normalizer = crate::tui::state::PromptTextNormalizer::new();
         normalizer.push_char(
             crate::tui::input::text_char_for_key_burst(first)
-                .expect("is_burst_key checked the first key"),
+                .expect("is_burst_start_key checked the first key"),
         );
         let mut confirmed_burst = false;
         let mut queue_drained = false;
@@ -799,6 +805,54 @@ mod tests {
         assert_eq!(
             finished_events(&bridge),
             vec![TerminalInputEvent::Event(enter_event())]
+        );
+    }
+
+    #[test]
+    fn isolated_tab_remains_a_navigation_event_with_windows_fallback() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let steps = VecDeque::from([Ok(Some(tab_event())), Err(io::Error::other("done"))]);
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![TerminalInputEvent::Event(tab_event())]
+        );
+    }
+
+    #[test]
+    fn repeated_tabs_remain_individual_navigation_events_with_windows_fallback() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let steps = VecDeque::from([
+            Ok(Some(tab_event())),
+            Ok(Some(tab_event())),
+            Err(io::Error::other("done")),
+        ]);
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![
+                TerminalInputEvent::Event(tab_event()),
+                TerminalInputEvent::Event(tab_event()),
+            ]
+        );
+    }
+
+    #[test]
+    fn tab_inside_a_text_burst_remains_literal_text() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let steps = VecDeque::from([
+            Ok(Some(key_event('a'))),
+            Ok(Some(tab_event())),
+            Ok(Some(key_event('b'))),
+            Err(io::Error::other("done")),
+        ]);
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![TerminalInputEvent::KeyBurst("a\tb".to_owned())]
         );
     }
 

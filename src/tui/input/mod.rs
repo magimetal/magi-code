@@ -189,16 +189,32 @@ pub(crate) enum InputAction {
     PreviewTheme(String),
     ConfirmTheme,
     CancelTheme,
-    SetSkillEnabled { name: String, enabled: bool },
+    SetSkillEnabled {
+        name: String,
+        enabled: bool,
+    },
     ToggleSkillsSettingsScope,
-    SetMcpServerEnabled { name: String, enabled: bool },
-    SetToolEnabled { name: String, enabled: bool },
+    SetMcpServerEnabled {
+        name: String,
+        enabled: bool,
+    },
+    SetToolEnabled {
+        name: String,
+        enabled: bool,
+    },
     ToggleToolsSettingsScope,
-    SetSubagentProfileEnabled { id: String, enabled: bool },
+    SetSubagentProfileEnabled {
+        id: String,
+        enabled: bool,
+    },
     ToggleSubagentsSettingsScope,
-    SetModelEnabled { id: String, enabled: bool },
+    SetModelEnabled {
+        id: String,
+        enabled: bool,
+    },
     ToggleModelsSettingsScope,
     PrimaryAgentSelectionChanged(Option<String>),
+    #[allow(dead_code)]
     ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel),
     SelectConnectProvider(String),
     SelectLogoutProvider(String),
@@ -280,8 +296,13 @@ impl InputCommand {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DisplayCommand {
     Batch(Vec<DisplayCommand>),
-    ClearStandaloneCtrl { suppress_release: bool },
-    StandaloneCtrl { kind: KeyEventKind, now: Instant },
+    ClearStandaloneCtrl {
+        suppress_release: bool,
+    },
+    StandaloneCtrl {
+        kind: KeyEventKind,
+        now: Instant,
+    },
     Focus(FocusCommand),
     Prompt(PromptCommand),
     Activity(ActivityCommand),
@@ -289,6 +310,7 @@ pub(crate) enum DisplayCommand {
     Modal(ModalCommand),
     Mouse(MouseCommand),
     SetPrimaryAgent(Option<String>),
+    #[allow(dead_code)]
     SetThinkingLevel(crate::thinking::ThinkingLevel),
     RefreshAutocomplete,
     SetStatus(String),
@@ -303,8 +325,8 @@ impl DisplayCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FocusCommand {
     Prompt { close_help: bool },
+    RightColumnTab(crate::tui::state::RightColumnTab),
     ActivityTree,
-    ActivityDetail,
     ToggleHelp,
     ToggleActivityColumn,
     TranscriptLayout,
@@ -739,6 +761,15 @@ fn classify_key_inner_at(
         }
     }
 
+    if key.code == KeyCode::Tab && key.modifiers == KeyModifiers::NONE {
+        return prepend_non_standalone_clear(
+            key,
+            InputCommand::display(DisplayCommand::Focus(FocusCommand::RightColumnTab(
+                state.right_column_tab.toggled(),
+            ))),
+        );
+    }
+
     if key.code == KeyCode::Char('c')
         && key.modifiers == KeyModifiers::CONTROL
         && let Some(text) = state.prompt_selection_text()
@@ -754,6 +785,7 @@ fn classify_key_inner_at(
         TuiFocusPane::Transcript => KeyContext::Transcript,
         TuiFocusPane::ActivityTree => KeyContext::ActivityTree,
         TuiFocusPane::ActivityDetail => KeyContext::ActivityDetail,
+        TuiFocusPane::Summary => KeyContext::Summary,
     };
 
     if state.is_prompt_focused()
@@ -953,10 +985,6 @@ fn classify_keybinding_action(
             DisplayCommand::Focus(FocusCommand::ActivityTree),
             true,
         )),
-        KeyCommand::FocusActivityDetail => InputCommand::display(display(
-            DisplayCommand::Focus(FocusCommand::ActivityDetail),
-            true,
-        )),
         KeyCommand::CyclePrimaryAgent => {
             let before = state.selected_primary_agent_id().map(str::to_owned);
             let after = next_primary_agent_id(state);
@@ -971,24 +999,6 @@ fn classify_keybinding_action(
                 )
             } else {
                 InputCommand::display(command)
-            }
-        }
-        KeyCommand::CycleThinkingLevel => {
-            if let Some(next) = state.next_thinking_level() {
-                InputCommand::action_with_display(
-                    InputAction::ThinkingLevelSelectionChanged(next),
-                    DisplayCommand::batch([
-                        DisplayCommand::SetThinkingLevel(next),
-                        DisplayCommand::RefreshAutocomplete,
-                    ]),
-                )
-            } else {
-                InputCommand::display(display(
-                    DisplayCommand::SetStatus(
-                        "thinking level is not configurable for this model".to_string(),
-                    ),
-                    true,
-                ))
             }
         }
         KeyCommand::ToggleHelp => InputCommand::display(display(

@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Changed Mission Control to use a vertical Activity/Summary right-column rail with Tab/mouse navigation and whole-column Alt-A toggling; centralized rail styling in semantic theme methods, while Summary remains a placeholder. Removed Alt-1/Alt-2/Alt-T shortcuts.
+
 ### Removed
 
 - Removed the standalone eval subsystem and dedicated root `--dump-prompt` CLI mode ([ADR-0063](docs/adr/0063-remove-prompt-guidance-eval-harness.md)).

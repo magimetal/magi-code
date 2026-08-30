@@ -77,9 +77,9 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     let activity_focused = state.is_activity_tree_focused();
     let visible = state.cached_visible_nodes();
     let title = if area.width >= 29 {
-        " Activity Tree [Alt-A] hide [Alt-1] "
+        " Activity Tree [Alt-A] hide right column "
     } else {
-        " [Alt-A] hide Activity Tree "
+        " [Alt-A] hide right column "
     };
     let block = bordered_block()
         .border_style(theme.border(activity_focused))
@@ -226,7 +226,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let active = state.is_activity_detail_focused();
     let block = themed_block_with_theme(theme, "", active).title(hotkey_line_with_theme(
         theme,
-        " Selected Activity Detail [Alt-2] ",
+        " Selected Activity Detail ",
         theme.title(active),
     ));
     let inner = block.inner(area);
@@ -483,13 +483,14 @@ mod tests {
     }
 
     #[test]
-    fn activity_tree_header_omits_border_count_and_dims_hotkey() {
+    fn activity_tree_header_describes_right_column_toggle_and_dims_hotkey() {
         let state = state_with_activity(2);
         let buffer = rendered_tree_buffer(&state);
-        let title = find_text(&buffer, "Activity Tree [Alt-A] hide").expect("left title");
-        let hotkey = find_text(&buffer, "[Alt-1]").expect("hotkey");
+        let title = find_text(&buffer, "Activity Tree [Alt-A] hide right").expect("left title");
+        let hotkey = find_text(&buffer, "[Alt-A]").expect("hotkey");
 
         assert_eq!(title.1, 0);
+        assert!(find_text(&buffer, "Alt-1").is_none());
         assert!(find_text(&buffer, "2 Activities").is_none());
         assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
         assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
@@ -610,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_activity_detail_title_uses_dim_bracketed_hotkey() {
+    fn selected_activity_detail_title_has_no_focus_shortcut_label() {
         let state = state_with_activity(1);
         let backend = TestBackend::new(80, 8);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -618,12 +619,11 @@ mod tests {
             .draw(|frame| draw_detail(frame, Rect::new(0, 0, 80, 8), &state))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        let title = find_text(buffer, "Selected Activity Detail [Alt-2]").expect("detail title");
-        let hotkey = find_text(buffer, "[Alt-2]").expect("detail hotkey");
+        let title = find_text(buffer, "Selected Activity Detail").expect("detail title");
 
         assert_eq!(title.1, 0);
-        assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
-        assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
+        assert!(find_text(buffer, "Alt-2").is_none());
+        assert!(find_text(buffer, "Alt-1").is_none());
     }
 
     #[test]

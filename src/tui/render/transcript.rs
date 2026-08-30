@@ -72,7 +72,7 @@ fn transcript_title(state: &MissionControlState) -> Line<'static> {
         format!(" Session: {} ", state.footer_session)
     } else {
         format!(
-            " [Alt-A] show Activity{PADDED_INLINE_SEPARATOR}Session: {} ",
+            " [Alt-A] show right column{PADDED_INLINE_SEPARATOR}Session: {} ",
             state.footer_session
         )
     };
@@ -553,7 +553,7 @@ mod tests {
 
         assert_eq!(
             text,
-            format!(" [Alt-A] show Activity • Session: {session_id} ")
+            format!(" [Alt-A] show right column • Session: {session_id} ")
         );
         let hotkey = title
             .spans
