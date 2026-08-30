@@ -163,7 +163,7 @@ test -f "$ARCHIVE"
 tar -tzf "$ARCHIVE"
 ```
 
-Confirm archive contains required source and runtime inputs, including `LICENSE`, `README.md`, `Cargo.toml`, `Cargo.lock`, `src/**`, `prompts/**`, `docs/features/**`, and `logo.png` where present in the package include set. Maintainer eval documentation remains outside published crate boundary. Confirm no credentials, tokens, private fixtures, ignored workspace files, or unrelated artifacts are present.
+Confirm archive contains required source and runtime inputs, including `LICENSE`, `README.md`, `Cargo.toml`, `Cargo.lock`, `src/**`, `prompts/**`, `docs/features/**`, and `logo.png` where present in the package include set. Confirm no credentials, tokens, private fixtures, ignored workspace files, or unrelated artifacts are present.
 
 Inspect archive contents without extracting into repository:
 

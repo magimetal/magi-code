@@ -11,12 +11,11 @@ pub use codex::OpenAiCodexProvider;
 pub(crate) use codex::{CodexRefreshedAuth, codex_account_id_for, normalize_codex_model};
 pub use compatible::OpenAiCompatibleProvider;
 
+pub(crate) use bodies::response_instructions;
 #[cfg(test)]
 pub(crate) use bodies::{
-    build_chat_completion_tools_json, chat_completion_tools_json, openai_compatible_responses_body,
-};
-pub(crate) use bodies::{
-    codex_responses_body, openai_compatible_chat_completions_body, response_instructions,
+    build_chat_completion_tools_json, chat_completion_tools_json, codex_responses_body,
+    openai_compatible_chat_completions_body,
 };
 pub(crate) use catalog::fetch_model_catalog_response_text_cancellable;
 #[cfg(test)]

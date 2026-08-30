@@ -14,7 +14,6 @@ use clap::{Parser, Subcommand};
 use std::{env, io, io::IsTerminal, path::Path};
 
 mod diagnostics;
-mod dump_prompt;
 mod interactive;
 mod mcp;
 mod output;
@@ -24,8 +23,8 @@ mod validation;
 
 use output::CliOutputSink;
 use validation::{
-    validate_dump_prompt_launch, validate_initial_prompt_launch, validate_print_prompt_launch,
-    validate_session_launch, validate_subcommand_launch, validate_tui_launch,
+    validate_initial_prompt_launch, validate_print_prompt_launch, validate_session_launch,
+    validate_subcommand_launch, validate_tui_launch,
 };
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
 
@@ -181,12 +180,6 @@ pub struct CliArgs {
     )]
     pub initial_prompt: Option<String>,
 
-    #[arg(
-        long,
-        help = "Print provider-ready runtime system prompt and tool schemas as JSON, then exit"
-    )]
-    pub dump_prompt: bool,
-
     #[arg(long, help = "Override model name")]
     pub model: Option<String>,
 
@@ -300,19 +293,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         return runtime(run_subcommand(command));
     }
 
-    if args.dump_prompt {
-        let target = validate_dump_prompt_launch(&args)?;
-        let cwd = env::current_dir().map_err(AppError::runtime)?;
-        let paths = runtime(McPaths::resolve())?;
-        let stdout = io::stdout();
-        let mut writer = stdout.lock();
-        return runtime(dump_prompt::run_dump_prompt(
-            &mut writer,
-            paths,
-            &cwd,
-            target,
-        ));
-    }
     validate_tui_launch(&args)?;
     validate_session_launch(&args)?;
     validate_print_prompt_launch(&args)?;

@@ -156,6 +156,7 @@ fn anthropic_headers(api_key: &str, accept: &str) -> BTreeMap<String, String> {
     ])
 }
 
+#[cfg(test)]
 pub(crate) fn anthropic_messages_body(
     model: &str,
     request: &ProviderRequest,

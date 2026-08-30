@@ -1,5 +1,4 @@
 use super::{AppError, AppResult, CliArgs, CliCommand, SessionsCommand};
-use crate::providers::PromptDumpProviderTarget;
 use std::io::{self, IsTerminal};
 
 fn usage_error(message: impl Into<String>) -> AppError {
@@ -20,11 +19,6 @@ pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
     if args.tui {
         return Err(usage_error(
             "subcommands cannot be combined with --tui; use one mode per invocation",
-        ));
-    }
-    if args.dump_prompt {
-        return Err(usage_error(
-            "subcommands cannot be combined with --dump-prompt; use one mode per invocation",
         ));
     }
     if args.continue_session {
@@ -103,62 +97,6 @@ pub(super) fn validate_session_launch(args: &CliArgs) -> AppResult<()> {
         ));
     }
     Ok(())
-}
-
-pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<PromptDumpProviderTarget> {
-    if args.print {
-        return Err(usage_error(
-            "--dump-prompt cannot be combined with --print; use one mode per invocation",
-        ));
-    }
-    if args.tui {
-        return Err(usage_error(
-            "--dump-prompt cannot be combined with --tui; use one mode per invocation",
-        ));
-    }
-    if args.continue_session {
-        return Err(usage_error(
-            "--dump-prompt cannot be combined with --continue; dump mode never attaches to sessions",
-        ));
-    }
-    if args.resume.is_some() {
-        return Err(usage_error(
-            "--dump-prompt cannot be combined with --resume; dump mode never attaches to sessions",
-        ));
-    }
-    if args.no_session {
-        return Err(usage_error(
-            "--dump-prompt cannot be combined with --no-session; dump mode never creates sessions",
-        ));
-    }
-    if args.theme.is_some() {
-        return Err(usage_error(
-            "--dump-prompt cannot be combined with --theme; dump mode does not render presentation",
-        ));
-    }
-    if args.model.is_some() {
-        return Err(usage_error(
-            "--dump-prompt cannot be combined with --model; provider schema target is selected by --provider",
-        ));
-    }
-    if args.api_key.is_some() {
-        return Err(usage_error(
-            "--dump-prompt cannot be combined with --api-key; dump mode does not authenticate",
-        ));
-    }
-    if !args.prompt.is_empty() {
-        return Err(usage_error(
-            "--dump-prompt does not accept trailing PROMPT arguments",
-        ));
-    }
-    let provider = args.provider.as_deref().ok_or_else(|| {
-        usage_error(
-            "--dump-prompt requires --provider with one of: anthropic, openai, openai-compatible, openai-codex",
-        )
-    })?;
-    provider
-        .parse::<PromptDumpProviderTarget>()
-        .map_err(AppError::usage)
 }
 
 pub(super) fn validate_initial_prompt_launch(args: &CliArgs) -> AppResult<()> {

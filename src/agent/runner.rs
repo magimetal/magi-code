@@ -117,40 +117,6 @@ fn auto_compaction_eligible(
         )
 }
 
-pub(crate) fn new_parent_agent_with_subagent_profiles(
-    model: impl Into<String>,
-    prompt_dir: Option<&Path>,
-    instructions: &[crate::instructions::InstructionFile],
-    skills: &crate::skills::SkillDiscovery,
-    discovery: &crate::subagents::profiles::SubagentProfileDiscovery,
-) -> Result<AgentSession> {
-    let subagents_section =
-        crate::subagents::profiles::render_subagent_profiles_prompt(prompt_dir, discovery)?;
-    new_parent_agent_with_rendered_subagent_profiles(
-        model,
-        prompt_dir,
-        instructions,
-        skills,
-        subagents_section.as_deref(),
-    )
-}
-
-fn new_parent_agent_with_rendered_subagent_profiles(
-    model: impl Into<String>,
-    prompt_dir: Option<&Path>,
-    instructions: &[crate::instructions::InstructionFile],
-    skills: &crate::skills::SkillDiscovery,
-    subagents_section: Option<&str>,
-) -> Result<AgentSession> {
-    AgentSession::new_with_prompt_dir_and_subagents(
-        model,
-        prompt_dir,
-        instructions,
-        skills,
-        subagents_section,
-    )
-}
-
 pub(crate) fn append_primary_agent_to_main_prompt(
     agent: AgentSession,
     selected: Option<&PrimaryAgentProfile>,

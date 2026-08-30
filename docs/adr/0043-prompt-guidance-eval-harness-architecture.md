@@ -1,11 +1,11 @@
 # ADR-0043: Prompt-Guidance Eval Harness Architecture
 
-- **Status:** Accepted; Claude Code scope superseded by [ADR-0058](0058-remove-claude-code-subscription-provider.md)
+- **Status:** Superseded by ADR-0063
 - **Date:** 2026-06-20
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0065](../prd/0065-prompt-guidance-eval-harness.md); [Implementation Plan](../plans/prompt-guidance-eval-harness.md); [ADR-0058](0058-remove-claude-code-subscription-provider.md); [`src/agent/prompt.rs`](../../src/agent/prompt.rs)
+- **Related:** [PRD-0065](../prd/0065-prompt-guidance-eval-harness.md); [Implementation Plan](../plans/prompt-guidance-eval-harness.md); [ADR-0058](0058-remove-claude-code-subscription-provider.md); [ADR-0063](0063-remove-prompt-guidance-eval-harness.md); [`src/agent/prompt.rs`](../../src/agent/prompt.rs)
 - **Supersedes:** None
-
+> **Retirement note (2026-08-30):** The prompt-guidance eval harness and dedicated root `--dump-prompt` CLI were removed under [ADR-0063](0063-remove-prompt-guidance-eval-harness.md). This ADR is retained as historical rationale; its implementation details are no longer current.
 
 ## Context
 
@@ -118,3 +118,4 @@ Practical boundary: eval harness asks, "Given current magi-code prompt plus tool
 
 - 2026-06-20: Accepted
 - 2026-08-23: Claude Code adapter scope superseded by [ADR-0058](0058-remove-claude-code-subscription-provider.md); historical adapter details retained.
+- 2026-08-30: Superseded by [ADR-0063](0063-remove-prompt-guidance-eval-harness.md); the prompt-guidance eval harness and dedicated root `--dump-prompt` CLI were removed while production runtime behavior was preserved.

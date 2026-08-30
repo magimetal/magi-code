@@ -856,23 +856,13 @@ impl AgentSession {
         instructions: &[InstructionFile],
         skills: &SkillDiscovery,
     ) -> anyhow::Result<Self> {
-        Self::new_with_prompt_dir_and_subagents(model, prompt_dir, instructions, skills, None)
-    }
-
-    pub(crate) fn new_with_prompt_dir_and_subagents(
-        model: impl Into<String>,
-        prompt_dir: Option<&Path>,
-        instructions: &[InstructionFile],
-        skills: &SkillDiscovery,
-        subagents_section: Option<&str>,
-    ) -> anyhow::Result<Self> {
         Self::new_with_prompt_dir_and_subagents_and_disabled(
             model,
             prompt_dir,
             instructions,
             skills,
-            subagents_section,
-            &std::collections::HashSet::new(),
+            None,
+            &HashSet::new(),
         )
     }
 

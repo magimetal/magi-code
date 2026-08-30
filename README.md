@@ -15,7 +15,6 @@
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
   <a href="docs/features/mission-control-tui.md"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
-  <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2/badge.svg"></a>
 </p>
 
 > **TL;DR:** install published versions with Cargo, run `magi-code`, use `/login` to connect provider, then launch from repository you want agent to work in.
@@ -32,7 +31,6 @@
 - [Security essentials](#security-essentials)
 - [Repository layout](#repository-layout)
 - [Project docs](#project-docs)
-- [Evaluations](#evaluations)
 - [License](#license)
 
 ## What it does
@@ -46,7 +44,6 @@
 | Bounded tools | File read/write/search, unified `read` for local files, internal schemes, and direct URLs, conditional `web_extract` for static public HTML through a separately installed compatible `ax`, in-process grep, hashline `hash_edit` for tag-anchored multi-hunk edits, structural `repo_map`, guarded shell execution, local image inspection through configured vision models, browser control, web/code search, skill loading, visible tool effects, TTSR streaming reminders, schema-validated subagent output, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [LSP diagnostics](docs/features/lsp-diagnostics.md), [Security notes](docs/features/security.md) |
 | Sessions and context | JSONL sessions, structured replay, context budget checks with local BPE token counting, explicit `/compact`, default-off automatic compaction for persisted primary and child sessions, background session retention cleanup, `/prune-sessions`, and local cache data. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles, tool-call hooks, and optional tool output compression. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Tool output compression](docs/features/tool-output-compression.md), [Parallel subagents](docs/features/parallel-subagents.md) |
-| Maintainer evals | Prompt-fixture dump, tool-choice evals, native skill benches, candidate skill gates, and SkillOpt artifact bridge live in isolated eval harness crate. | [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md), [Eval crate README](evals/magi-code-evals/README.md) |
 | Maintainer duplicate detection | `cargo-dupes` and `jscpd` configs detect structural Rust clones and token-level duplicates across source/docs/config. | [Duplicate detection](docs/features/duplicate-detection.md) |
 
 The crate builds one command-line binary: `magi-code`. If you prefer shorter command, define shell alias such as `alias mc='magi-code'`; this repository does not ship `mc` binary target.
@@ -144,13 +141,6 @@ magi-code sessions repair-permissions
 
 Use `--yes` for automation. Command resolves `MC_HOME`, changes only validated legacy session objects, and fails closed on unsafe layouts.
 
-Maintainer/debug prompt fixture dump:
-
-```sh
-magi-code --dump-prompt --provider anthropic
-```
-
-`--dump-prompt` exits before authentication and prints provider-ready eval JSON. Eval harness and skill bench docs live in [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md) and [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
 
 User customization/auth files live under `MC_HOME` when set, otherwise `~/.magi-code`; project-scoped settings can live at `<cwd>/.magi-code/settings.json` and override global settings for that cwd only, except for global-only `agent.fast` and `interface.appearance`. Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 
@@ -177,7 +167,6 @@ See [Installation and updates](docs/features/installation-and-updates.md) for cr
 | Subagent delegation | [Parallel subagents](docs/features/parallel-subagents.md) |
 | Common fixes | [Troubleshooting](docs/features/troubleshooting.md) |
 | Credential and shell safety | [Security notes](docs/features/security.md) |
-| Maintainer eval harness | [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md), [Eval crate README](evals/magi-code-evals/README.md) |
 | Maintainer duplicate detection | [Duplicate detection](docs/features/duplicate-detection.md) |
 | Maintainer testing strategy | [Risk-based testing](docs/features/risk-based-testing.md) |
 Feature docs index: [docs/features/](docs/features/)
@@ -246,7 +235,6 @@ If normal startup reports broad session permissions, run `magi-code sessions rep
 ├── Cargo.lock                 # Locked dependency graph
 ├── config/                    # Example non-secret settings
 ├── docs/                      # Feature docs, PRDs, ADRs, RFCs, release notes
-├── evals/                     # Maintainer eval harness crates and cases
 ├── prompts/                   # Bundled runtime prompt fragments
 ├── scripts/                   # Maintainer audit/profiling/live-check helpers
 ├── src/                       # CLI, provider, tool, session, skill, subagent, TUI code
@@ -258,18 +246,11 @@ If normal startup reports broad session permissions, run `magi-code sessions rep
 Public Rust API compatibility is guarded in CI with `cargo semver-checks` on pull requests against base branch. New public exports should be intentional and covered by `tests/foundation.rs` or equivalent external-use evidence.
 
 - [Feature documentation](docs/features/)
-- [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md)
-- [Eval crate README](evals/magi-code-evals/README.md)
 - [Release checklist and update policy](docs/release.md)
 - [PRDs](docs/prd/)
 - [ADRs](docs/adr/)
 - [RFCs](docs/rfc/)
 
-## Evaluations
-
-<a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge Report" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2.svg"></a>
-
-Maintainer evals cover prompt-fixture dumps, tool-choice cases, native skill benches, candidate skill gates, and SkillOpt bridge artifacts. See [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md) and [Eval crate README](evals/magi-code-evals/README.md).
 
 ## Maintainer test commands
 
@@ -288,7 +269,6 @@ cargo test --locked --bin magi-code
 cargo test --locked --test foundation
 cargo test --locked --test cli_smoke
 cargo test --locked --doc
-cargo test --manifest-path evals/magi-code-evals/Cargo.toml --locked
 ```
 
 The maintainer commands above provide focused checks; run `cargo test --locked --quiet` for the full suite. CI runs each root partition in a named, failure-isolated step, records status and duration telemetry, uploads the combined report even when tests fail, and gates clippy on all partition outcomes. See [Risk-based testing](docs/features/risk-based-testing.md).

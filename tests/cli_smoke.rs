@@ -47,6 +47,7 @@ fn help_lists_stable_cli_modes_and_session_flags() {
 
     assert!(!stdout.contains("--update"));
     assert!(!stdout.contains("--tui-experimental"));
+    assert!(!stdout.contains("--dump-prompt"));
 }
 
 #[test]
@@ -68,6 +69,28 @@ fn removed_experimental_tui_flag_fails_without_creating_mc_home_state() {
     );
     let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
     assert!(stderr.contains("unexpected argument") && stderr.contains("--tui-experimental"));
+}
+
+#[test]
+fn removed_dump_prompt_flag_fails_without_creating_mc_home_state() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .arg("--dump-prompt")
+        .output()
+        .expect("failed to run removed prompt dump flag");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(
+        !mc_home.exists(),
+        "removed flag must fail before state setup"
+    );
+    let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
+    assert!(stderr.contains("unexpected argument"), "stderr: {stderr}");
+    assert!(stderr.contains("--dump-prompt"), "stderr: {stderr}");
 }
 
 #[test]
@@ -124,10 +147,6 @@ fn print_mode_conflicts_take_precedence_over_missing_prompt() {
             "subcommands cannot be combined with --print; use one mode per invocation",
         ),
         (
-            vec!["--print", "--dump-prompt", "--provider", "anthropic"],
-            "--dump-prompt cannot be combined with --print; use one mode per invocation",
-        ),
-        (
             vec!["--print", "--tui"],
             "--tui cannot be combined with --print; use one mode per invocation",
         ),
@@ -151,60 +170,6 @@ fn print_mode_conflicts_take_precedence_over_missing_prompt() {
         );
         assert!(!mc_home.exists(), "validation must precede MC_HOME access");
     }
-}
-
-#[test]
-fn dump_prompt_invalid_provider_exits_with_usage_before_state_setup() {
-    let temp = tempfile::TempDir::new().expect("tempdir");
-    let mc_home = temp.path().join("mc-home");
-    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
-        .env_clear()
-        .env("MC_HOME", &mc_home)
-        .args(["--dump-prompt", "--provider", "invalid"])
-        .output()
-        .expect("run dump prompt with invalid provider");
-
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8(output.stderr).expect("stderr utf8"),
-        "Error: unsupported --provider target 'invalid' for --dump-prompt; expected one of: anthropic, openai, openai-compatible, openai-codex\n"
-    );
-    assert!(
-        !mc_home.exists(),
-        "dump prompt validation must precede MC_HOME access"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn dump_prompt_invalid_provider_precedes_deleted_working_directory() {
-    let temp = tempfile::TempDir::new().expect("tempdir");
-    let cwd = temp.path().join("cwd");
-    let mc_home = temp.path().join("mc-home");
-    fs::create_dir(&cwd).expect("create cwd");
-
-    let output = Command::new("/bin/sh")
-        .current_dir(&cwd)
-        .env_clear()
-        .env("MC_HOME", &mc_home)
-        .args([
-            "-c",
-            "rmdir \"$1\" && exec \"$2\" --dump-prompt --provider invalid",
-            "magi-code-test",
-            cwd.to_str().expect("cwd utf8"),
-            env!("CARGO_BIN_EXE_magi-code"),
-        ])
-        .output()
-        .expect("run dump prompt from deleted cwd");
-
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8(output.stderr).expect("stderr utf8"),
-        "Error: unsupported --provider target 'invalid' for --dump-prompt; expected one of: anthropic, openai, openai-compatible, openai-codex\n"
-    );
-    assert!(!mc_home.exists(), "validation must precede MC_HOME access");
 }
 
 #[test]
@@ -277,68 +242,6 @@ fn theme_with_subcommand_exits_with_usage_before_subcommand_work() {
         stderr.contains("subcommands cannot be combined with --theme"),
         "{stderr}"
     );
-}
-
-#[test]
-fn theme_with_dump_prompt_exits_with_usage_before_dump_work() {
-    let temp = tempfile::TempDir::new().expect("tempdir");
-    let mc_home = temp.path().join("mc-home");
-    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
-        .env_clear()
-        .env("MC_HOME", &mc_home)
-        .args([
-            "--color",
-            "always",
-            "--provider",
-            "anthropic",
-            "--theme",
-            "missing-theme",
-            "--dump-prompt",
-        ])
-        .output()
-        .expect("run themed dump prompt");
-
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert!(!mc_home.exists(), "validation must precede MC_HOME access");
-    let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
-    assert!(
-        stderr.contains("--dump-prompt cannot be combined with --theme"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn always_color_dump_prompt_is_json_and_ansi_free() {
-    let temp = tempfile::TempDir::new().expect("tempdir");
-    let mc_home = temp.path().join("mc-home");
-    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
-        .env_clear()
-        .env("MC_HOME", &mc_home)
-        .args([
-            "--color",
-            "always",
-            "--provider",
-            "anthropic",
-            "--dump-prompt",
-        ])
-        .output()
-        .expect("run dump prompt");
-
-    assert!(output.status.success(), "status: {}", output.status);
-    assert!(output.stderr.is_empty(), "stderr: {:?}", output.stderr);
-    assert!(
-        !output.stdout.contains(&0x1b),
-        "stdout contains ANSI escape"
-    );
-    assert!(
-        !output.stderr.contains(&0x1b),
-        "stderr contains ANSI escape"
-    );
-    let value: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("dump prompt should be JSON");
-    assert!(value.get("system_prompt").is_some());
-    assert!(value.get("tools").is_some());
 }
 
 #[test]
