@@ -154,6 +154,17 @@
         "enabled": {
           "type": "boolean"
         },
+        "max_compactions_per_run": {
+          "description": "Maximum automatic compactions per run. When omitted, the effective runtime default is 4. Set to 0 to remove only this per-run compaction-count cap.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "default": 4,
+          "maximum": 255,
+          "minimum": 0
+        },
         "threshold_percent": {
           "type": [
             "integer",

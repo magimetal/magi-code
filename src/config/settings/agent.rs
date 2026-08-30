@@ -1,6 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, num::NonZeroUsize, path::PathBuf};
 
 use super::helpers::is_false;
 
@@ -122,6 +122,23 @@ impl SkillsSettings {
     }
 }
 
+pub(crate) const DEFAULT_AUTO_COMPACTIONS_PER_RUN: u8 = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoCompactionLimit {
+    Limited(NonZeroUsize),
+    NoCountCap,
+}
+
+impl AutoCompactionLimit {
+    pub(crate) fn allows(self, completed_compactions: usize) -> bool {
+        match self {
+            Self::Limited(limit) => completed_compactions < limit.get(),
+            Self::NoCountCap => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct AutoCompactionSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -130,11 +147,27 @@ pub struct AutoCompactionSettings {
     pub threshold_percent: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Maximum automatic compactions per run. When omitted, the effective runtime default is 4. Set to 0 to remove only this per-run compaction-count cap.",
+        extend("default" = DEFAULT_AUTO_COMPACTIONS_PER_RUN)
+    )]
+    pub max_compactions_per_run: Option<u8>,
 }
 
 impl AutoCompactionSettings {
     pub(crate) fn is_enabled(&self) -> bool {
         self.enabled
+    }
+
+    pub(crate) fn compaction_limit(&self) -> AutoCompactionLimit {
+        let configured = self
+            .max_compactions_per_run
+            .unwrap_or(DEFAULT_AUTO_COMPACTIONS_PER_RUN);
+        NonZeroUsize::new(usize::from(configured)).map_or(
+            AutoCompactionLimit::NoCountCap,
+            AutoCompactionLimit::Limited,
+        )
     }
 
     fn is_default(&self) -> bool {

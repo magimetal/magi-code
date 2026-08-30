@@ -21,6 +21,7 @@
       "model": "gpt-5.5",
       "auto": {
         "enabled": true,
+        "max_compactions_per_run": 4,
         "threshold_percent": 80,
         "threshold_tokens": 100000
       }
