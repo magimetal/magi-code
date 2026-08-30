@@ -227,8 +227,6 @@ fn load_startup_decorative_data(
     let fast_mode_service_tier = (provider == crate::providers::OPENAI_CODEX_PROVIDER)
         .then(|| crate::model_catalog::cached_codex_fast_service_tier(&config.paths, &model))
         .flatten();
-    let fast_mode_provider = provider;
-    let fast_mode_model = model;
     let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
     TuiStartupDecorative {
         active_session_id,
@@ -239,8 +237,8 @@ fn load_startup_decorative_data(
         thinking_levels,
         context_max_tokens,
         footer_git_branch,
-        fast_mode_provider,
-        fast_mode_model,
+        provider,
+        model,
         fast_mode_service_tier,
         warning,
     }
@@ -517,9 +515,19 @@ impl MissionControlApp {
         loaded: TuiStartupDecorative,
         autocomplete_candidates: &mut Vec<state::AutocompleteCandidate>,
     ) {
+        let startup_selection_is_current =
+            loaded.provider == ui_state.provider && loaded.model == ui_state.model;
+        let newer_catalog_has_current_selection =
+            self.model_catalog_cache.as_ref().is_some_and(|catalog| {
+                catalog.entries.iter().any(|entry| {
+                    entry.provider == ui_state.provider && entry.model == ui_state.model
+                })
+            });
         autocomplete_candidates.extend(loaded.file_autocomplete_candidates);
         autocomplete_candidates.extend(loaded.skill_autocomplete_candidates);
-        ui_state.refresh_thinking_levels(self.config.thinking_level, loaded.thinking_levels);
+        if startup_selection_is_current && !newer_catalog_has_current_selection {
+            ui_state.refresh_thinking_levels(self.config.thinking_level, loaded.thinking_levels);
+        }
         ui_state.update_context_window(loaded.context_max_tokens);
 
         let active_session_id = self.state.active_session_id();
@@ -546,9 +554,7 @@ impl MissionControlApp {
             ui_state.footer_cwd = self.state.cwd.display().to_string();
         }
         ui_state.footer_git_branch = loaded.footer_git_branch;
-        if loaded.fast_mode_provider == ui_state.provider
-            && loaded.fast_mode_model == ui_state.model
-        {
+        if startup_selection_is_current {
             self.refresh_fast_mode_state(ui_state);
         }
         if let Some(warning) = loaded.warning {
@@ -1038,8 +1044,8 @@ mod tests {
             thinking_levels: vec![crate::thinking::ThinkingLevel::Default],
             context_max_tokens: crate::context::ContextBudget::default().max_tokens,
             footer_git_branch: Some("main".to_string()),
-            fast_mode_provider: "openai-codex".to_string(),
-            fast_mode_model: "gpt-5.5".to_string(),
+            provider: "openai-codex".to_string(),
+            model: "gpt-5.5".to_string(),
             fast_mode_service_tier: Some("priority".to_string()),
             warning: None,
         }
@@ -1254,7 +1260,7 @@ mod tests {
             ..Default::default()
         };
         let mut loaded = loaded_decorative(&temp);
-        loaded.fast_mode_model = "gpt-5.4".to_string();
+        loaded.model = "gpt-5.4".to_string();
         loaded.fast_mode_service_tier = None;
         let mut result = DrainResult::default();
         result.startup_decorative_loaded.push((1, Ok(loaded)));
@@ -1266,6 +1272,51 @@ mod tests {
         assert!(ui_state.fast_mode_enabled);
         assert!(ui_state.fast_mode_capable);
         assert!(ui_state.fast_mode_effective);
+    }
+
+    #[test]
+    fn stale_decorative_reasoning_does_not_replace_newer_catalog_levels() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.4".to_string(),
+            ..Default::default()
+        };
+        let fresh_levels = vec![
+            crate::thinking::ThinkingLevel::Default,
+            crate::thinking::ThinkingLevel::Low,
+            crate::thinking::ThinkingLevel::Medium,
+            crate::thinking::ThinkingLevel::High,
+            crate::thinking::ThinkingLevel::XHigh,
+            crate::thinking::ThinkingLevel::Max,
+        ];
+        let mut fresh_entry = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5.4");
+        fresh_entry.reasoning_efforts = Some(fresh_levels.clone());
+        let catalog = crate::model_catalog::CatalogForUi {
+            entries: vec![fresh_entry],
+            stale: false,
+            notice: None,
+        };
+        let mut drain_result = DrainResult::default();
+        drain_result.model_catalog_loaded.push((1, Ok(catalog), 5));
+
+        assert!(app.handle_model_catalog_drain(&mut ui_state, &drain_result));
+        assert_eq!(ui_state.thinking_levels, fresh_levels);
+
+        let mut loaded = loaded_decorative(&temp);
+        loaded.model = "gpt-5.4".to_string();
+        loaded.thinking_levels = crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec();
+        drain_result.startup_decorative_loaded.push((1, Ok(loaded)));
+        let mut autocomplete_candidates = Vec::new();
+
+        assert!(app.handle_startup_drain(
+            &mut ui_state,
+            &mut drain_result,
+            &mut autocomplete_candidates,
+        ));
+        assert_eq!(ui_state.thinking_levels, fresh_levels);
     }
 
     #[test]
