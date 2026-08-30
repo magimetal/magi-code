@@ -23,7 +23,8 @@ pub(crate) use factory::{
     supported_custom_provider,
 };
 pub(crate) use openai::{
-    CodexRefreshedAuth, codex_account_id_for, codex_sse_headers, normalize_codex_model,
+    CodexRefreshedAuth, codex_account_id_for, codex_sse_headers_with_routing_hint,
+    normalize_codex_model,
 };
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 #[cfg(test)]

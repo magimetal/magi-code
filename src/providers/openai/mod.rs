@@ -23,7 +23,7 @@ pub(crate) use catalog::{
     extract_chatgpt_account_id, parse_codex_model_catalog_response,
     parse_openai_compatible_model_catalog_response,
 };
-pub(crate) use headers::{codex_sse_headers, package_user_agent};
+pub(crate) use headers::{codex_sse_headers_with_routing_hint, package_user_agent};
 
 use crate::{
     cancellation::AgentCancellation,

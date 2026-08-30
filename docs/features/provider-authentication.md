@@ -124,11 +124,13 @@ magi-code --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
 
 #### Fast mode
 
-Set non-secret `agent.fast.enabled` in global settings or use `/fast`. When enabled, eligible `openai-codex` Responses requests include `service_tier` with the exact catalog-advertised Fast service-tier ID. Codex catalog discovery reads current `service_tiers` and legacy `additional_speed_tiers`; the Fast display/name match is case-insensitive, and the matched tier ID is sent unchanged.
+Enable Fast with `/fast on` or by setting the global `agent.fast.enabled` to `true`.
+
+Codex runtime OAuth Responses requests always include the Codex-only `x-codex-routing-hint` header with `model=<normalized-model>`, whether Fast is enabled or not. This model-only hint is not sent on model-catalog or custom-provider requests and is omitted if it is not a valid HTTP header value. When Fast is enabled and a service tier is selected, the hint additionally includes `;tier=<service-tier-id>`, and the request body includes `service_tier` with the exact catalog-advertised Fast service-tier ID. Codex catalog discovery reads current `service_tiers` and legacy `additional_speed_tiers`; the Fast display/name match is case-insensitive, and the matched tier ID is sent unchanged.
 
 If explicit service-tier metadata is present but has no Fast entry, the request stays Standard. With missing service-tier metadata or no matching catalog entry, the compatibility fallback applies only to strictly normalized Codex GPT versions `>=5.4` and uses `fast`. Unsupported providers or models do not request a Fast service tier.
 
-Fast selection is not an entitlement check. Do not infer subscription access from a GPT version alone: the provider controls tier availability, actual speed, and credit/billing behavior.
+Fast selection is not an entitlement check. Do not infer subscription access from a GPT version alone: the provider controls tier availability, routing, actual speed, and credit/billing behavior. ChatGPT-auth responses may report a different tier such as `default` even when the request is correctly formed, so a reported tier does not prove faster execution.
 
 ---
 

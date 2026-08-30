@@ -22,7 +22,7 @@ use super::{
         extract_chatgpt_account_id, fetch_model_catalog_response_text_cancellable,
         parse_codex_model_catalog_response,
     },
-    headers::{codex_model_catalog_headers, codex_sse_headers},
+    headers::{codex_model_catalog_headers, codex_sse_headers_with_routing_hint},
 };
 
 type CodexAuthRefresh =
@@ -108,7 +108,12 @@ impl<T> OpenAiCodexProvider<T> {
         Ok(HttpRequest {
             method: "POST".to_string(),
             url: CODEX_RESPONSES_URL.to_string(),
-            headers: codex_sse_headers(access_token, &account_id),
+            headers: codex_sse_headers_with_routing_hint(
+                access_token,
+                &account_id,
+                &self.model,
+                self.service_tier.as_deref(),
+            ),
             body: codex_responses_body_with_service_tier(
                 &self.model,
                 request,

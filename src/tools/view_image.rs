@@ -10,7 +10,8 @@ use crate::{
     output::redact_sensitive_text,
     providers::{
         ANTHROPIC_PROVIDER, CODEX_RESPONSES_URL, OPENAI_CODEX_PROVIDER, ProviderEvent,
-        StreamParser, codex_account_id_for, codex_sse_headers,
+        StreamParser, codex_account_id_for, codex_sse_headers_with_routing_hint,
+        normalize_codex_model,
     },
 };
 use anyhow::Context;
@@ -384,18 +385,21 @@ fn build_vision_request(
         VisionProvider::OpenAiCodex {
             access_token,
             account_id,
-        } => VisionHttpRequest {
-            url: CODEX_RESPONSES_URL.to_string(),
-            headers: codex_sse_headers(access_token, account_id),
-            body: codex_view_image_body(
-                &config.model,
-                system_prompt,
-                prompt,
-                media_type,
-                base64,
-                config.text_verbosity,
-            ),
-        },
+        } => {
+            let model = normalize_codex_model(&config.model);
+            VisionHttpRequest {
+                url: CODEX_RESPONSES_URL.to_string(),
+                headers: codex_sse_headers_with_routing_hint(access_token, account_id, model, None),
+                body: codex_view_image_body(
+                    model,
+                    system_prompt,
+                    prompt,
+                    media_type,
+                    base64,
+                    config.text_verbosity,
+                ),
+            }
+        }
         VisionProvider::OpenAiResponses {
             responses_url,
             api_key,
@@ -1539,6 +1543,30 @@ mod tests {
     }
 
     #[test]
+    fn codex_view_image_normalizes_alias_for_header_and_body() {
+        let config = VisionConfig {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.6".to_string(),
+            provider_kind: VisionProvider::OpenAiCodex {
+                access_token: "token".to_string(),
+                account_id: "account".to_string(),
+            },
+            text_verbosity: None,
+        };
+        let request = build_vision_request(
+            &config,
+            "system prompt",
+            "user prompt",
+            "image/png",
+            "QUJD".to_string(),
+        );
+        let body = request_body_json(&request);
+
+        assert_eq!(request.headers["x-codex-routing-hint"], "model=gpt-5.6-sol");
+        assert_eq!(body["model"], "gpt-5.6-sol");
+    }
+
+    #[test]
     fn responses_request_body_serializes_each_optional_text_verbosity() {
         for (verbosity, expected) in [
             (crate::config::TextVerbosity::Low, "low"),
@@ -1765,6 +1793,10 @@ mod tests {
         assert_eq!(request.headers["openai-beta"], "responses=experimental");
         assert_eq!(request.headers["accept"], "text/event-stream");
         assert_eq!(request.headers["content-type"], "application/json");
+        assert_eq!(
+            request.headers["x-codex-routing-hint"],
+            "model=vision-model"
+        );
         assert_eq!(body["model"], "vision-model");
         assert_eq!(body["store"], false);
         assert_eq!(body["stream"], true);

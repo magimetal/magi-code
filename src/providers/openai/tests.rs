@@ -135,6 +135,64 @@ fn codex_headers_use_codex_cli_rs_user_agent() {
     );
 }
 
+#[test]
+fn codex_runtime_request_routes_normalized_model_and_selected_tier() {
+    let provider = OpenAiCodexProvider::new(
+        "gpt-5.6",
+        "<TOKEN>",
+        Some("acct".to_string()),
+        NoopTransport,
+    )
+    .with_service_tier(Some("priority".to_string()));
+    let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]);
+
+    let http = provider.build_http_request(&request).unwrap();
+    assert_eq!(http.body["model"], "gpt-5.6-sol");
+    assert_eq!(
+        http.headers.get("x-codex-routing-hint").map(String::as_str),
+        Some("model=gpt-5.6-sol;tier=priority")
+    );
+
+    let catalog = provider.build_model_catalog_request().unwrap();
+    assert!(!catalog.headers.contains_key("x-codex-routing-hint"));
+}
+
+#[test]
+fn codex_runtime_routing_hint_omits_unselected_tier_and_invalid_values() {
+    let no_tier =
+        OpenAiCodexProvider::new("sol", "<TOKEN>", Some("acct".to_string()), NoopTransport)
+            .build_http_request(&ProviderRequest::new("ignored", vec![]))
+            .unwrap();
+    assert_eq!(
+        no_tier
+            .headers
+            .get("x-codex-routing-hint")
+            .map(String::as_str),
+        Some("model=gpt-5.6-sol")
+    );
+
+    let invalid_model = OpenAiCodexProvider::new(
+        "gpt-5\n.6",
+        "<TOKEN>",
+        Some("acct".to_string()),
+        NoopTransport,
+    )
+    .build_http_request(&ProviderRequest::new("ignored", vec![]))
+    .unwrap();
+    assert!(!invalid_model.headers.contains_key("x-codex-routing-hint"));
+
+    let invalid_tier = OpenAiCodexProvider::new(
+        "gpt-5.5",
+        "<TOKEN>",
+        Some("acct".to_string()),
+        NoopTransport,
+    )
+    .with_service_tier(Some("priority\n".to_string()))
+    .build_http_request(&ProviderRequest::new("ignored", vec![]))
+    .unwrap();
+    assert!(!invalid_tier.headers.contains_key("x-codex-routing-hint"));
+}
+
 #[derive(Debug, Clone)]
 struct ChunkTransport {
     chunks: Vec<&'static str>,
