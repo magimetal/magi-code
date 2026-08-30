@@ -15,6 +15,21 @@
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
 
 
+## Release `v0.72.0`
+
+`v0.72.0` is a minor release dated `2026-08-29`. It migrates settings to grouped schema v2, adds native bounded ranked grep, narrows the supported Rust library facade, restores subagent session history, hardens authentication and security boundaries, and reorganizes internal runtime and Mission Control ownership.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.72.0`, the changelog section is dated `2026-08-29`, and the README exact install guidance matches.
+2. Confirm schema-v2 migration preserves unknown fields, project override behavior, and exact pre-migration backups; native grep preserves bounded ranked/raw behavior and deterministic pagination; the narrowed library facade matches the intended breaking change; restored sessions rebuild durable subagent state; and authentication, settings, MCP, subprocess, transcript, activity, picker, and internal ownership changes preserve documented security and runtime behavior.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.72.0` and no `--update`.
+4. Package and inspect the exact `magi-code 0.72.0` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.72.0` once; verify crates.io and isolated exact-version installation before creating immutable `v0.72.0` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
+
 ## Release `v0.71.0`
 
 `v0.71.0` is a minor release dated `2026-08-28`. It unifies Fast mode across compatible providers, moves blocking Mission Control work off the UI thread, improves tool and rendering performance, hardens rewind and session replay integrity, validates launch errors earlier, and reorganizes internal ownership without changing public APIs or settings schema.

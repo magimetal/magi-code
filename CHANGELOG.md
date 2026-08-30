@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-08-29
+
 ### Changed
 
 - Reorganized settings into grouped schema v2, updating active documentation, examples, and schema references; global and exact-cwd project settings now migrate automatically while preserving existing project override semantics and unknown fields.
@@ -13,7 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
 - Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
 - Added native bounded grep with ranked and raw modes, OR/regex patterns, deterministic pagination, and safety-budget partial-result metadata. See [ADR-0062](docs/adr/0062-native-bounded-ranked-grep.md).
-- Narrowed the supported Rust library facade with an intentional breaking public API-surface change; version and release metadata remain unchanged until the actual release.
+- Narrowed the supported Rust library facade with an intentional breaking public API-surface change.
 - Moved cancellation and path utilities to neutral owners and separated session-title and provider-factory ownership into focused modules.
 - Split transcript projection, MCP OAuth, and tool-output measurement into focused modules, including scanner and codec components, while preserving behavior and security.
 
