@@ -118,6 +118,58 @@ fn grouped_tail_scrollbar_estimate_scales_by_consumed_source_rows() {
 }
 
 #[test]
+fn scrollbar_measurement_becomes_exact_at_start_of_scrollback() {
+    let mut state = MissionControlState::default();
+    for index in 0..400 {
+        state
+            .transcript
+            .push_back(format!("session: compact entry {index}"));
+    }
+    for index in 0..100 {
+        state.transcript.push_back(format!(
+            "assistant: wrapped entry {index} {}",
+            "wrapped ".repeat(80)
+        ));
+    }
+
+    let width = 80;
+    let viewport = 6;
+    let exact_rows = visual_lines(&state, width)
+        .iter()
+        .map(|line| visual_line_rows(line, width))
+        .sum::<usize>();
+    let exact_overflow = exact_rows.saturating_sub(viewport);
+    state.invalidate_transcript_cache();
+
+    let tail = visible_scrollback_visual_lines(&state, width, viewport as u16, 0);
+    assert!(
+        tail.scrollbar.content_length > exact_overflow.saturating_add(1),
+        "tail-heavy wrapping should begin with an overestimate"
+    );
+
+    let middle =
+        visible_scrollback_visual_lines(&state, width, viewport as u16, exact_overflow / 2);
+    assert_ne!(
+        middle.scrollbar.content_length,
+        tail.scrollbar.content_length
+    );
+    assert!(middle.scrollbar.position > 0);
+
+    let top = visible_scrollback_visual_lines(&state, width, viewport as u16, exact_overflow);
+    assert_eq!(top.scrollbar.position, 0);
+    assert_eq!(
+        top.scrollbar.content_length,
+        exact_overflow.saturating_add(1)
+    );
+    let returned_to_tail = visible_scrollback_visual_lines(&state, width, viewport as u16, 0);
+    assert_eq!(returned_to_tail.scrollbar.position, exact_overflow);
+    assert_eq!(
+        returned_to_tail.scrollbar.content_length,
+        exact_overflow.saturating_add(1)
+    );
+}
+
+#[test]
 fn automatic_prompt_uses_legacy_diagnostic_projection_and_full_line_copy() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::AutomaticUserPrompt {

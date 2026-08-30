@@ -42,6 +42,12 @@ pub(crate) struct CachedTranscriptVisualLines {
     pub(crate) rows: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CachedTranscriptScrollbarRows {
+    pub(crate) rows: usize,
+    pub(crate) exact: bool,
+}
+
 const MAX_TRANSCRIPT_WIDTH_CACHES: usize = 4;
 
 #[derive(Debug, Default)]
@@ -49,7 +55,7 @@ pub(crate) struct TranscriptRenderCache {
     #[cfg(test)]
     pub(crate) visual_text: Option<String>,
     pub(crate) visual_rows: HashMap<u16, usize>,
-    pub(crate) scrollbar_rows: HashMap<u16, usize>,
+    pub(crate) scrollbar_rows: HashMap<u16, CachedTranscriptScrollbarRows>,
     pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
     pub(crate) visual_lines: HashMap<u16, CachedTranscriptVisualLines>,
     pub(crate) visual_blocks: HashMap<u16, BTreeMap<usize, CachedTranscriptVisualBlock>>,
