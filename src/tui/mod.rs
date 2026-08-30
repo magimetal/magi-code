@@ -124,8 +124,8 @@ pub(crate) struct TuiStartupDecorative {
     pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     pub(crate) context_max_tokens: usize,
     pub(crate) footer_git_branch: Option<String>,
-    pub(crate) fast_mode_provider: String,
-    pub(crate) fast_mode_model: String,
+    pub(crate) provider: String,
+    pub(crate) model: String,
     pub(crate) fast_mode_service_tier: Option<String>,
     pub(crate) warning: Option<String>,
 }
