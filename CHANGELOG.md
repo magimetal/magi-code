@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Bounded LSP headers, MCP SSE events, settings, and auth reads before allocation or parsing; oversized inputs now fail with explicit diagnostics.
+- Documented session-store unsafe filesystem invariants around descriptor ownership, initialization, and cleanup.
 ### Changed
 
 - Moved the Mission Control primary-agent selector from the prompt panel's bottom-left title to its own top-right border title.

@@ -156,25 +156,61 @@ pub(crate) fn read_sse_event(
     max_bytes: usize,
 ) -> McpResult<Option<SseEvent>> {
     let mut parser = SseParser::default();
-    let mut line = String::new();
+    let mut line = Vec::new();
     let mut total = 0usize;
     loop {
-        line.clear();
-        let read = reader.read_line(&mut line).map_err(McpError::transport)?;
-        if read == 0 {
+        if !read_sse_line(reader, &mut line, &mut total, max_bytes)? {
             return Ok(parser.dispatch());
         }
-        total = total.saturating_add(read);
-        if total > max_bytes {
+        while line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        let line = std::str::from_utf8(&line).map_err(McpError::transport)?;
+        if let Some(event) = parser.push_line(line) {
+            return Ok(Some(event));
+        }
+    }
+}
+
+fn read_sse_line(
+    reader: &mut impl BufRead,
+    line: &mut Vec<u8>,
+    total: &mut usize,
+    max_bytes: usize,
+) -> McpResult<bool> {
+    line.clear();
+    loop {
+        let available = reader.fill_buf().map_err(McpError::transport)?;
+        if available.is_empty() {
+            return Ok(!line.is_empty());
+        }
+
+        let mut consumed = 0;
+        let mut complete = false;
+        for byte in available {
+            if *total == max_bytes {
+                break;
+            }
+            *total += 1;
+            consumed += 1;
+            if *byte == b'\n' {
+                complete = true;
+                break;
+            }
+            line.push(*byte);
+        }
+        reader.consume(consumed);
+
+        if complete {
+            return Ok(true);
+        }
+        if *total == max_bytes {
+            if reader.fill_buf().map_err(McpError::transport)?.is_empty() {
+                return Ok(!line.is_empty());
+            }
             return Err(McpError::Transport(format!(
                 "MCP SSE event exceeded {max_bytes} bytes"
             )));
-        }
-        while matches!(line.chars().last(), Some('\n' | '\r')) {
-            line.pop();
-        }
-        if let Some(event) = parser.push_line(&line) {
-            return Ok(Some(event));
         }
     }
 }
@@ -241,6 +277,27 @@ mod tests {
         let mut reader = Cursor::new(b"data: 12345\n\n");
         let error = read_sse_event(&mut reader, 4).unwrap_err().to_string();
         assert!(error.contains("exceeded"), "{error}");
+    }
+
+    #[test]
+    fn rejects_newline_free_line_at_event_byte_limit() {
+        let input = vec![b'x'; 9];
+        let mut reader = Cursor::new(input);
+
+        let error = read_sse_event(&mut reader, 8).unwrap_err().to_string();
+
+        assert!(error.contains("MCP SSE event exceeded 8 bytes"), "{error}");
+        assert_eq!(reader.position(), 8);
+    }
+
+    #[test]
+    fn accepts_unterminated_event_at_exact_byte_limit() {
+        let input = b"data: x";
+        let mut reader = Cursor::new(input);
+
+        let event = read_sse_event(&mut reader, input.len()).unwrap().unwrap();
+
+        assert_eq!(event.data, "x");
     }
 
     #[test]
