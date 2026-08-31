@@ -22,7 +22,8 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let is_bash_mode = state.prompt_starts_with_bang();
     let block = prompt_block(theme, state.is_prompt_focused(), is_bash_mode)
         .title(prompt_status_title(state, is_bash_mode, theme))
-        .title_bottom(prompt_agent_title(state, is_bash_mode, theme))
+        .title(prompt_agent_title(state, theme).alignment(Alignment::Right))
+        .title_bottom(prompt_label_title(state, is_bash_mode, theme))
         .title_bottom(prompt_metadata_title_with_theme(state, theme).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -44,7 +45,7 @@ fn prompt_block(theme: MissionControlTheme, active: bool, is_bash_mode: bool) ->
         .style(theme.app())
 }
 
-fn prompt_agent_title(
+fn prompt_label_title(
     state: &MissionControlState,
     is_bash_mode: bool,
     theme: MissionControlTheme,
@@ -53,11 +54,6 @@ fn prompt_agent_title(
         theme.bash_title(state.is_prompt_focused())
     } else {
         theme.title(state.is_prompt_focused())
-    };
-    let accent_style = if is_bash_mode {
-        theme.bash_accent(state.is_prompt_focused())
-    } else {
-        theme.muted(state.is_prompt_focused())
     };
     let prompt_label = if is_bash_mode {
         "Bash Mode "
@@ -68,13 +64,20 @@ fn prompt_agent_title(
         Span::styled(" ", title_style),
         Span::styled(prompt_label, title_style),
         hotkey_span_with_theme(theme, "[Alt-P]"),
-        Span::styled(PADDED_INLINE_SEPARATOR, accent_style),
+        Span::styled(" ", title_style),
+    ])
+}
+
+fn prompt_agent_title(state: &MissionControlState, theme: MissionControlTheme) -> Line<'static> {
+    let muted = theme.muted(state.is_prompt_focused());
+    Line::from(vec![
+        Span::styled(" ", muted),
         hotkey_span_with_theme(theme, "[Shift-Tab]"),
         Span::styled(
             format!(" Agent: {}", state.selected_primary_agent_name()),
-            theme.muted(state.is_prompt_focused()),
+            muted,
         ),
-        Span::styled(" ", theme.muted(state.is_prompt_focused())),
+        Span::styled(" ", muted),
     ])
 }
 

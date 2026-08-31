@@ -3,7 +3,7 @@ use crate::tui::{
     state::{MissionControlState, PrimaryAgentEntry},
     theme::MissionControlTheme,
 };
-use ratatui::{backend::TestBackend, style::Modifier};
+use ratatui::{backend::TestBackend, layout::Rect, style::Modifier};
 
 use super::test_support::find_text;
 
@@ -21,12 +21,23 @@ fn rendered(state: &MissionControlState) -> String {
 }
 
 #[test]
-fn render_prompt_shows_agent_none_by_default() {
+fn render_prompt_places_agent_alone_on_top_right_border() {
     let state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
-    assert!(rendered(&state).contains("Prompt [Alt-P] • [Shift-Tab] Agent: None"));
+    let backend = TestBackend::new(100, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+    let agent = find_text(buffer, "[Shift-Tab] Agent: None").expect("agent title");
+    let prompt = find_text(buffer, "Prompt [Alt-P]").expect("prompt title");
+
+    assert_eq!(agent.1, layout.prompt.y);
+    assert!(agent.0 > layout.prompt.x + layout.prompt.width / 2);
+    assert_eq!(prompt.1, layout.prompt.y + layout.prompt.height - 1);
+    assert!(find_text(buffer, "Prompt [Alt-P] • [Shift-Tab] Agent: None").is_none());
 }
 
 #[test]
@@ -42,7 +53,7 @@ fn render_prompt_shows_selected_primary_agent_name() {
         prompt: String::new(),
     }]);
     state.cycle_primary_agent();
-    assert!(rendered(&state).contains("Prompt [Alt-P] • [Shift-Tab] Agent: TARS"));
+    assert!(rendered(&state).contains("[Shift-Tab] Agent: TARS"));
 }
 
 #[test]
