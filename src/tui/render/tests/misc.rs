@@ -269,7 +269,9 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert!(!rendered_text_in_area(buffer, activity_tree).contains(" 0 Activities "));
     assert!(rendered_text_in_area(buffer, detail).contains(" Selected Activity Detail "));
     let prompt = rendered_text_in_area(buffer, layout.prompt);
-    assert!(prompt.contains(" Prompt [Alt-P] • [Shift-Tab] Agent: None "));
+    assert!(prompt.contains(" Prompt [Alt-P] "));
+    assert!(prompt.contains(" [Shift-Tab] Agent: None "));
+    assert!(!prompt.contains("Prompt [Alt-P] • [Shift-Tab]"));
     assert!(!prompt.contains(" [Enter] Submit • [Shift-Enter] Newline "));
     let agent_help = find_text_in_area(buffer, layout.prompt, "[Shift-Tab]")
         .expect("prompt agent title rendered");
@@ -278,6 +280,11 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
         MissionControlTheme::default().text_dim()
     );
     assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
+    assert_eq!(agent_help.1, layout.prompt.y);
+    assert!(agent_help.0 > layout.prompt.x + layout.prompt.width / 2);
+    let prompt_title =
+        find_text_in_area(buffer, layout.prompt, "Prompt [Alt-P]").expect("prompt title rendered");
+    assert_eq!(prompt_title.1, layout.prompt.y + layout.prompt.height - 1);
     assert!(prompt.contains(" Recent action/status "));
     assert!(
         prompt.contains(" [Alt-M] provider/model (default) • Fast: Off "),

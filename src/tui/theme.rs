@@ -614,12 +614,6 @@ impl MissionControlTheme {
             .add_modifier(Modifier::BOLD)
     }
 
-    pub(crate) fn bash_accent(self, _active: bool) -> Style {
-        Style::new()
-            .fg(self.text_command_active())
-            .bg(self.surface_background())
-    }
-
     pub(crate) fn border_alt(self) -> Style {
         Style::new()
             .fg(self.border_alternate())
