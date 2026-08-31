@@ -84,20 +84,11 @@ const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 1;
 
 pub(crate) const SUMMARY_TEXT: &str = "Summary functionality coming soon";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum RightColumnTab {
     #[default]
     Activity,
     Summary,
-}
-
-impl RightColumnTab {
-    pub(crate) fn toggled(self) -> Self {
-        match self {
-            Self::Activity => Self::Summary,
-            Self::Summary => Self::Activity,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

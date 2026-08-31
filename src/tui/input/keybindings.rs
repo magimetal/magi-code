@@ -1,3 +1,4 @@
+use crate::tui::state::RightColumnTab;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::LazyLock;
 
@@ -10,6 +11,7 @@ pub(crate) enum KeyCommand {
     FocusPrompt,
     FocusActivityTree,
     CyclePrimaryAgent,
+    SelectRightColumnTab(RightColumnTab),
     ToggleHelp,
     ToggleActivityColumn,
     MoveSelectionUp,
@@ -121,6 +123,20 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::Char('p'), KeyModifiers::ALT),
         label: "Alt-P",
         description: "focus prompt and close help",
+    },
+    KeyBinding {
+        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Activity),
+        context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('1'), KeyModifiers::ALT),
+        label: "Alt-1",
+        description: "select Activity tab",
+    },
+    KeyBinding {
+        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Summary),
+        context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
+        label: "Alt-2",
+        description: "select Summary tab",
     },
     KeyBinding {
         action: KeyCommand::FocusPrompt,
@@ -471,7 +487,7 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Ctrl-T] Activity Tree, [Alt-P] Prompt; [Tab] switches the visible right-column tab; click Activity or Summary in the vertical rail."
+        "Focus: [Tab] cycles Prompt, Transcript, and the selected tab's primary pane. Tabs: [Alt-1] Activity, [Alt-2] Summary; click either tab in the vertical rail."
             .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
@@ -539,19 +555,19 @@ mod tests {
             "[Ctrl-Shift-Right]",
             "[Enter]",
             "[Alt-P]",
+            "[Alt-1]",
+            "[Alt-2]",
             "[Ctrl-T]",
             "[Alt-M]",
             "[Esc]",
         ] {
             assert!(help.contains(label), "missing {label}");
         }
-        assert!(help.contains("[Alt-P] Prompt"));
-        assert!(help.contains("[Tab] switches the visible right-column tab"));
+        assert!(help.contains("[Tab] cycles Prompt, Transcript"));
+        assert!(help.contains("[Alt-1] Activity, [Alt-2] Summary"));
         assert!(help.contains("including the Activity/Summary rail"));
         assert!(help.contains("  [Enter]"));
-        for removed in ["[Alt-1]", "[Alt-2]", "[Alt-T]"] {
-            assert!(!help.contains(removed), "obsolete binding shown: {removed}");
-        }
+        assert!(!help.contains("[Alt-T]"));
         assert!(!help.contains("[Ctrl-P] Prompt"));
         assert!(!help.contains("[Ctrl Ctrl] Prompt"));
         assert!(!help.contains("[Alt-3]"));
@@ -609,12 +625,8 @@ mod tests {
     }
 
     #[test]
-    fn removed_shortcuts_are_absent_from_keymap() {
-        let removed_keys = [
-            KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT),
-            KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT),
-            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT),
-        ];
+    fn removed_shortcut_is_absent_from_keymap() {
+        let removed_keys = [KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT)];
         let contexts = [
             KeyContext::Global,
             KeyContext::Prompt,

@@ -151,6 +151,10 @@ fn apply_focus_command(
         input::FocusCommand::RightColumnTab(tab) => {
             DisplayApplyResult::changed(ui_state.select_right_column_tab(tab))
         }
+        input::FocusCommand::NextPrimaryPane => {
+            ui_state.focus_next_primary_pane();
+            DisplayApplyResult::changed(true)
+        }
         input::FocusCommand::ToggleHelp => {
             ui_state.show_help = !ui_state.show_help;
             if ui_state.show_help {

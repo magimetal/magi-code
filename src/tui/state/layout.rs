@@ -70,6 +70,15 @@ impl MissionControlState {
         self.prompt_editor.set_cursor_visible(false);
     }
 
+    pub(crate) fn focus_next_primary_pane(&mut self) {
+        match (self.right_column_tab, self.focus_pane) {
+            (_, TuiFocusPane::Prompt) => self.focus_transcript(),
+            (RightColumnTab::Activity, TuiFocusPane::Transcript) => self.focus_activity_tree(),
+            (RightColumnTab::Summary, TuiFocusPane::Transcript) => self.focus_summary(),
+            _ => self.focus_prompt(),
+        }
+    }
+
     pub(crate) fn focus_activity_tree(&mut self) {
         self.show_activity_column();
         self.right_column_tab = RightColumnTab::Activity;

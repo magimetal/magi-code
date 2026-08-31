@@ -199,7 +199,7 @@ fn production_classifier_and_reducer_apply_prompt_edit_matrix() {
 }
 
 #[test]
-fn plain_tab_classifier_emits_toggled_right_column_tab_command() {
+fn plain_tab_classifier_emits_next_primary_pane_command() {
     let state = MissionControlState::default();
     let (action, display) = classify_key_at(
         key(KeyCode::Tab),
@@ -216,12 +216,7 @@ fn plain_tab_classifier_emits_toggled_right_column_tab_command() {
     };
     assert!(matches!(
         commands.last(),
-        Some(DisplayCommand::Focus(FocusCommand::RightColumnTab(
-            crate::tui::state::RightColumnTab::Summary
-        )))
+        Some(DisplayCommand::Focus(FocusCommand::NextPrimaryPane))
     ));
-    assert_eq!(
-        state.right_column_tab,
-        crate::tui::state::RightColumnTab::Activity
-    );
+    assert!(state.is_prompt_focused());
 }
