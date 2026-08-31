@@ -15,6 +15,21 @@
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
 The prompt-guidance evaluation harness and dedicated root `--dump-prompt` mode were retired on 2026-08-30. Historical release entries below retain their original notes.
 
+## Release `v0.73.0`
+
+`v0.73.0` is a minor release dated `2026-08-30`. It adds vertical Activity/Summary right-column tabs and a configurable automatic-compaction run cap, removes the standalone eval subsystem and root prompt-dump mode, and fixes transcript scrolling, delayed Codex reasoning options, and Codex Fast routing hints.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.73.0`, the changelog section is dated `2026-08-30`, and the README exact install guidance matches.
+2. Confirm right-column tab and Alt-A behavior remains display-only, the automatic-compaction cap preserves its default and unlimited mode, prompt-dump/eval removal matches ADR-0063, transcript scrolling remains exact, fresh Codex reasoning options survive delayed startup metadata, and runtime/view-image Codex requests carry only validated normalized routing hints.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.73.0` and no `--update`.
+4. Package and inspect the exact `magi-code 0.73.0` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.73.0` once; verify crates.io and isolated exact-version installation before creating immutable `v0.73.0` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
+
 ## Release `v0.72.0`
 
 `v0.72.0` is a minor release dated `2026-08-29`. It migrates settings to grouped schema v2, adds native bounded ranked grep, narrows the supported Rust library facade, restores subagent session history, hardens authentication and security boundaries, and reorganizes internal runtime and Mission Control ownership.

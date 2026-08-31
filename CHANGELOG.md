@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
+## [0.73.0] - 2026-08-30
 ### Changed
 
 - Changed Mission Control to use a vertical Activity/Summary right-column rail with Tab/mouse navigation and whole-column Alt-A toggling; centralized rail styling in semantic theme methods, while Summary remains a placeholder. Removed Alt-1/Alt-2/Alt-T shortcuts.
@@ -18,6 +20,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Corrected Mission Control transcript scrollbar measurement so the indicator refines with the visible scroll window and remains exact after reaching the transcript start.
 - Preserved fresh Codex reasoning options in Mission Control when delayed startup metadata arrives after a model catalog refresh.
+- Added validated Codex runtime routing hints for normalized models and selected Fast service tiers, including `view_image` requests.
 
 ## [0.72.0] - 2026-08-29
 
