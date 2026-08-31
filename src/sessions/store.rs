@@ -8,6 +8,12 @@ use super::read::validate_session_id;
 pub(crate) const SESSION_ROOT_MODE: u32 = 0o700;
 pub(crate) const SESSION_FILE_MODE: u32 = 0o600;
 
+#[cfg(unix)]
+fn effective_user_id() -> libc::uid_t {
+    // SAFETY: geteuid has no preconditions and only reads process identity.
+    unsafe { libc::geteuid() }
+}
+
 fn create_session_root(root: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -46,7 +52,7 @@ fn is_legacy_mode_candidate(metadata: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     !metadata.file_type().is_symlink()
         && metadata.file_type().is_dir()
-        && metadata.uid() == unsafe { libc::geteuid() }
+        && metadata.uid() == effective_user_id()
         && metadata.mode() & 0o077 != 0
 }
 
@@ -105,7 +111,7 @@ pub(crate) fn discover_repair_plan(root: &Path) -> Result<RepairPlan, ()> {
     let metadata = fs::symlink_metadata(root).map_err(|_| ())?;
     if !metadata.file_type().is_dir()
         || metadata.file_type().is_symlink()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != effective_user_id()
     {
         return Err(());
     }
@@ -130,7 +136,7 @@ fn add_repair_target(
     if metadata.file_type().is_symlink()
         || (is_dir && !metadata.file_type().is_dir())
         || (!is_dir && !metadata.file_type().is_file())
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != effective_user_id()
         || (!is_dir && metadata.nlink() != 1)
         || (!is_dir && metadata.mode() & 0o400 == 0)
     {
@@ -270,6 +276,7 @@ fn open_repair_target(
     is_dir: bool,
 ) -> anyhow::Result<(std::os::fd::RawFd, fs::Metadata)> {
     use std::os::fd::{FromRawFd, IntoRawFd};
+    // SAFETY: root_fd is borrowed from an open File and dup returns a separately owned descriptor.
     let mut directory = unsafe { libc::dup(root_fd) };
     if directory < 0 {
         return Err(io::Error::last_os_error().into());
@@ -288,6 +295,8 @@ fn open_repair_target(
         } else {
             libc::O_RDONLY | libc::O_DIRECTORY
         };
+        // SAFETY: directory is an owned, open directory descriptor; c_name lives through the call,
+        // and the flags prevent symlink traversal while opening the next relative component.
         let fd = unsafe {
             libc::openat(
                 directory,
@@ -303,6 +312,7 @@ fn open_repair_target(
         directory = fd;
     }
     if components.is_empty() {
+        // SAFETY: directory is an owned, open descriptor and dup creates independent ownership.
         let duplicate = unsafe { libc::dup(directory) };
         if duplicate < 0 {
             // SAFETY: directory is owned by this function.
@@ -347,7 +357,7 @@ fn validate_legacy_file(path: &Path) -> Result<(), ()> {
     if metadata.file_type().is_symlink()
         || !metadata.file_type().is_file()
         || metadata.nlink() != 1
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != effective_user_id()
     {
         return Err(());
     }
@@ -366,7 +376,7 @@ fn validate_root_metadata(metadata: &fs::Metadata) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if metadata.uid() != unsafe { libc::geteuid() } {
+        if metadata.uid() != effective_user_id() {
             anyhow::bail!("session root owner is not current user");
         }
         if metadata.mode() & 0o077 != 0 {
@@ -401,7 +411,7 @@ fn validate_file_metadata(metadata: &fs::Metadata) -> anyhow::Result<()> {
         if metadata.nlink() != 1 {
             anyhow::bail!("session store object has unexpected hard links");
         }
-        if metadata.uid() != unsafe { libc::geteuid() } {
+        if metadata.uid() != effective_user_id() {
             anyhow::bail!("session store object owner is not current user");
         }
         if metadata.mode() & 0o077 != 0 {
@@ -439,6 +449,8 @@ fn open_relative(root: &Path, name: &str, write: bool, create: bool) -> anyhow::
         }
         let name = std::ffi::CString::new(name)
             .map_err(|_| anyhow::anyhow!("invalid session filename"))?;
+        // SAFETY: root_file is an open directory, name is a live CString, and any returned
+        // descriptor is checked before ownership is transferred to File.
         let fd = unsafe {
             libc::openat(
                 root_file.as_raw_fd(),
@@ -450,6 +462,7 @@ fn open_relative(root: &Path, name: &str, write: bool, create: bool) -> anyhow::
         if fd < 0 {
             return Err(io::Error::last_os_error().into());
         }
+        // SAFETY: fd is nonnegative and uniquely owned after a successful openat call.
         let file = unsafe { fs::File::from_raw_fd(fd) };
         validate_file_metadata(&file.metadata()?)?;
         Ok(file)
@@ -483,6 +496,8 @@ fn open_relative_new_or_existing(root: &Path, name: &str) -> anyhow::Result<(fs:
             | libc::O_EXCL
             | libc::O_CLOEXEC
             | libc::O_NOFOLLOW;
+        // SAFETY: root_file is an open directory, name is a live CString, and any returned
+        // descriptor is checked before ownership is transferred to File.
         let fd = unsafe {
             libc::openat(
                 root_file.as_raw_fd(),
@@ -492,6 +507,7 @@ fn open_relative_new_or_existing(root: &Path, name: &str) -> anyhow::Result<(fs:
             )
         };
         if fd >= 0 {
+            // SAFETY: fd is nonnegative and uniquely owned after a successful openat call.
             let file = unsafe { fs::File::from_raw_fd(fd) };
             validate_file_metadata(&file.metadata()?)?;
             return Ok((file, true));
@@ -501,10 +517,13 @@ fn open_relative_new_or_existing(root: &Path, name: &str) -> anyhow::Result<(fs:
             return Err(error.into());
         }
         let flags = libc::O_WRONLY | libc::O_APPEND | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+        // SAFETY: root_file is an open directory, name is a live CString, and the returned
+        // descriptor remains locally owned until it is transferred to File.
         let fd = unsafe { libc::openat(root_file.as_raw_fd(), name.as_ptr(), flags) };
         if fd < 0 {
             return Err(io::Error::last_os_error().into());
         }
+        // SAFETY: fd is nonnegative and uniquely owned after a successful openat call.
         let file = unsafe { fs::File::from_raw_fd(fd) };
         validate_file_metadata(&file.metadata()?)?;
         Ok((file, false))
@@ -598,6 +617,7 @@ fn create_quarantine(
         );
         let quarantine_c =
             std::ffi::CString::new(quarantine_name.as_str()).expect("generated quarantine name");
+        // SAFETY: root_file is an open directory and quarantine_c remains alive for this call.
         let mkdir_result = unsafe {
             libc::mkdirat(
                 root_file.as_raw_fd(),
@@ -606,6 +626,8 @@ fn create_quarantine(
             )
         };
         if mkdir_result == 0 {
+            // SAFETY: root_file is open, quarantine_c is live, and the newly created path is
+            // opened without following symlinks; a successful descriptor is returned as owned.
             let quarantine_fd = unsafe {
                 libc::openat(
                     root_file.as_raw_fd(),
@@ -617,6 +639,8 @@ fn create_quarantine(
                 return Ok((quarantine_name, quarantine_fd));
             }
             let error = io::Error::last_os_error();
+            // SAFETY: the quarantine path was created by this function, root_file is open, and
+            // quarantine_c remains alive; cleanup does not retain either pointer or descriptor.
             unsafe {
                 libc::unlinkat(
                     root_file.as_raw_fd(),
@@ -643,6 +667,8 @@ fn stat_relative(
     name: &std::ffi::CStr,
 ) -> io::Result<(u64, u64, bool)> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: directory_fd is borrowed from an open directory, name is a live C string, and stat
+    // points to writable storage that fstatat initializes on success.
     let result = unsafe {
         libc::fstatat(
             *directory_fd,
@@ -654,6 +680,7 @@ fn stat_relative(
     if result != 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: fstatat returned success, so every field of stat has been initialized.
     let stat = unsafe { stat.assume_init() };
     #[allow(clippy::unnecessary_cast)]
     let device = stat.st_dev as u64;
@@ -671,6 +698,8 @@ fn rename_noreplace(
     target_dir: std::os::fd::RawFd,
     target: &std::ffi::CStr,
 ) -> io::Result<()> {
+    // SAFETY: both directory descriptors are open for the duration of the call and both C-string
+    // pointers are valid, NUL-terminated, and not retained by renameat2.
     let result = unsafe {
         libc::renameat2(
             source_dir,
@@ -694,6 +723,8 @@ fn rename_noreplace(
     target_dir: std::os::fd::RawFd,
     target: &std::ffi::CStr,
 ) -> io::Result<()> {
+    // SAFETY: both directory descriptors are open for the duration of the call and both C-string
+    // pointers are valid, NUL-terminated, and not retained by renameatx_np.
     let result = unsafe {
         libc::renameatx_np(
             source_dir,
@@ -721,6 +752,8 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
 
         let root_file = open_root(root).map_err(|error| io::Error::other(error.to_string()))?;
         let name_c = std::ffi::CString::new(name.clone()).expect("validated session filename");
+        // SAFETY: root_file is open, name_c is live, and a successful descriptor remains locally
+        // owned until it is transferred to File.
         let fd = unsafe {
             libc::openat(
                 root_file.as_raw_fd(),
@@ -731,6 +764,7 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: fd is nonnegative and uniquely owned after a successful openat call.
         let candidate = unsafe { fs::File::from_raw_fd(fd) };
         let candidate_metadata = candidate.metadata()?;
         validate_file_metadata(&candidate_metadata)
@@ -746,6 +780,8 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
         let quarantine_c =
             std::ffi::CString::new(quarantine_name.as_str()).expect("generated quarantine name");
         let entry_c = std::ffi::CString::new("entry").unwrap();
+        // SAFETY: both directory descriptors are open and both CString pointers remain live;
+        // renameat does not retain them.
         let moved = unsafe {
             libc::renameat(
                 root_file.as_raw_fd(),
@@ -756,6 +792,8 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
         };
         if moved != 0 {
             let error = io::Error::last_os_error();
+            // SAFETY: quarantine_fd and root_file are open and locally owned, quarantine_c is
+            // live, and this error path closes/removes each quarantine resource at most once.
             unsafe {
                 libc::close(quarantine_fd);
                 libc::unlinkat(
@@ -772,8 +810,11 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
             Err(error) => {
                 let restored =
                     rename_noreplace(quarantine_fd, &entry_c, root_file.as_raw_fd(), &name_c);
+                // SAFETY: quarantine_fd is locally owned and no longer used after this close.
                 unsafe { libc::close(quarantine_fd) };
                 if restored.is_ok() {
+                    // SAFETY: root_file is open, quarantine_c is live, and a successful restore
+                    // leaves the quarantine directory empty and safe to remove.
                     unsafe {
                         libc::unlinkat(
                             root_file.as_raw_fd(),
@@ -792,6 +833,8 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
             candidate_metadata.dev() == moved_dev && candidate_metadata.ino() == moved_ino;
 
         if same_object {
+            // SAFETY: quarantine_fd is open, entry_c is live, and identity checks established
+            // that this entry is the validated object selected for removal.
             let result = unsafe {
                 libc::unlinkat(
                     quarantine_fd,
@@ -801,10 +844,14 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
             };
             if result != 0 {
                 let error = io::Error::last_os_error();
+                // SAFETY: quarantine_fd is locally owned and no longer used after this close.
                 unsafe { libc::close(quarantine_fd) };
                 return Err(error);
             }
+            // SAFETY: quarantine_fd is locally owned and no longer used after this close.
             unsafe { libc::close(quarantine_fd) };
+            // SAFETY: root_file is open, quarantine_c is live, and the quarantine directory is
+            // empty after the entry was removed.
             let result = unsafe {
                 libc::unlinkat(
                     root_file.as_raw_fd(),
@@ -820,6 +867,7 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
         }
 
         let restored = rename_noreplace(quarantine_fd, &entry_c, root_file.as_raw_fd(), &name_c);
+        // SAFETY: quarantine_fd is locally owned and no longer used after this close.
         unsafe { libc::close(quarantine_fd) };
         if let Err(error) = restored {
             if error.kind() == io::ErrorKind::AlreadyExists {
@@ -829,6 +877,8 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
             }
             return Err(error);
         }
+        // SAFETY: root_file is open, quarantine_c is live, and restoring the entry left the
+        // quarantine directory empty.
         let result = unsafe {
             libc::unlinkat(
                 root_file.as_raw_fd(),

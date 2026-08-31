@@ -10,6 +10,7 @@ use super::{CustomProviderConfig, McPaths};
 use anyhow::Context;
 
 const OAUTH_REFRESH_SKEW_SECS: i64 = 300;
+const MAX_AUTH_FILE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CredentialReadiness {
@@ -534,10 +535,28 @@ fn read_auth_file(path: &Path) -> anyhow::Result<Option<AuthStore>> {
         }
     };
     validate_open_auth_file(&file)?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)
+    let file_bytes = file
+        .metadata()
+        .with_context(|| format!("failed to inspect {}", path.display()))?
+        .len();
+    if file_bytes > MAX_AUTH_FILE_BYTES as u64 {
+        anyhow::bail!(
+            "auth file exceeded {MAX_AUTH_FILE_BYTES} byte limit: {}",
+            path.display()
+        );
+    }
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take((MAX_AUTH_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
         .with_context(|| format!("failed to read {}", path.display()))?;
-    Ok(Some(AuthStore::from_wire(serde_json::from_str(&text)?)))
+    if bytes.len() > MAX_AUTH_FILE_BYTES {
+        anyhow::bail!(
+            "auth file exceeded {MAX_AUTH_FILE_BYTES} byte limit: {}",
+            path.display()
+        );
+    }
+    Ok(Some(AuthStore::from_wire(serde_json::from_slice(&bytes)?)))
 }
 
 fn validate_open_auth_file(file: &fs::File) -> anyhow::Result<()> {
@@ -947,6 +966,24 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&paths.auth_file).unwrap()).unwrap();
         assert_eq!(raw["revision"], 1);
         assert_eq!(raw["provider_generations"]["provider-b"], 1);
+    }
+
+    #[test]
+    fn read_auth_rejects_oversized_private_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.auth_file, vec![b' '; MAX_AUTH_FILE_BYTES + 1]).unwrap();
+        #[cfg(unix)]
+        set_mode(&paths.auth_file, 0o600);
+
+        let error = read_auth(&paths).unwrap_err().to_string();
+
+        assert!(error.contains("auth file exceeded"), "{error}");
+        assert!(
+            error.contains(&paths.auth_file.display().to_string()),
+            "{error}"
+        );
     }
 
     #[cfg(unix)]

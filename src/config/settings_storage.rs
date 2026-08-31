@@ -8,7 +8,8 @@ use crate::persistence::{
 };
 use anyhow::Context;
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -16,6 +17,7 @@ use std::{
 pub(super) const SETTINGS_SCHEMA_RELATIVE_REF: &str = "./state/settings.schema.json";
 const SETTINGS_SCHEMA_FILE_NAME: &str = "settings.schema.json";
 const PRE_V2_BACKUP_SUFFIX: &str = ".pre-v2.bak";
+pub(super) const MAX_SETTINGS_FILE_BYTES: usize = 1024 * 1024;
 
 fn create_pre_v2_settings_backup(path: &Path, original_bytes: &[u8]) -> anyhow::Result<()> {
     let backup_path = pre_v2_backup_path(path)?;
@@ -40,6 +42,8 @@ pub(super) fn write_migrated_file_if_snapshot_matches(
     original: &[u8],
     migrated: &[u8],
 ) -> anyhow::Result<bool> {
+    ensure_settings_size(path, original.len())?;
+    ensure_settings_size(path, migrated.len())?;
     if original == migrated {
         return Ok(false);
     }
@@ -52,13 +56,13 @@ pub(super) fn write_migrated_file_if_snapshot_matches(
 }
 
 fn ensure_source_snapshot(path: &Path, original: &[u8]) -> anyhow::Result<()> {
-    match fs::read(path) {
-        Ok(current) if current == original => Ok(()),
-        Ok(_) => anyhow::bail!(
+    match read_settings_bytes(path) {
+        Ok(Some(current)) if current == original => Ok(()),
+        Ok(Some(_)) => anyhow::bail!(
             "settings source changed during migration; refusing to overwrite {}",
             path.display()
         ),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => anyhow::bail!(
+        Ok(None) => anyhow::bail!(
             "settings source disappeared during migration; refusing to overwrite {}",
             path.display()
         ),
@@ -107,12 +111,9 @@ pub(super) fn migrate_existing_project_settings_file<T>(
 
     let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
     with_settings_file_lock(path, deadline, || {
-        let original = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => {
-                return Err(error).with_context(|| format!("failed to read {}", path.display()));
-            }
+        let original = match read_settings_bytes(path)? {
+            Some(bytes) => bytes,
+            None => return Ok(()),
         };
         let raw: serde_json::Value = match serde_json::from_slice::<serde_json::Value>(&original) {
             Ok(value) if value.is_object() => value,
@@ -149,14 +150,7 @@ pub(super) fn ensure_settings_schema_files<T>(
 
     let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
     let global = with_settings_file_lock(&paths.settings_file, deadline, || {
-        let original = match fs::read(&paths.settings_file) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("failed to read {}", paths.settings_file.display()));
-            }
-        };
+        let original = read_settings_bytes(&paths.settings_file)?;
 
         let Some(original) = original else {
             let mut canonical = serde_json::json!({"schema_version": 2});
@@ -263,13 +257,7 @@ pub(super) fn update_settings_json(
     let target = settings_path_for_scope(paths, scope);
     let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
     with_settings_file_lock(&target, deadline, || {
-        let original = match fs::read(&target) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(error).with_context(|| format!("failed to read {}", target.display()));
-            }
-        };
+        let original = read_settings_bytes(&target)?;
         let mut raw = match original.as_deref() {
             Some(bytes) => {
                 serde_json::from_slice::<serde_json::Value>(bytes).with_context(|| {
@@ -362,17 +350,17 @@ fn validate_project_settings_target(paths: &McPaths) -> anyhow::Result<()> {
 }
 
 pub(super) fn write_file_if_changed(path: &Path, bytes: &[u8]) -> anyhow::Result<bool> {
-    match fs::read(path) {
-        Ok(existing) if existing == bytes => Ok(false),
-        Ok(_) => {
+    ensure_settings_size(path, bytes.len())?;
+    match read_settings_bytes(path)? {
+        Some(existing) if existing == bytes => Ok(false),
+        Some(_) => {
             atomic_write(path, bytes)?;
             Ok(true)
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        None => {
             atomic_write(path, bytes)?;
             Ok(true)
         }
-        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
     }
 }
 
@@ -413,11 +401,38 @@ pub(super) fn read_settings_json_or_empty(path: &Path) -> anyhow::Result<serde_j
 }
 
 pub(super) fn read_settings_text_or_empty(path: &Path) -> anyhow::Result<String> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok("{}".to_string()),
-        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    let Some(bytes) = read_settings_bytes(path)? else {
+        return Ok("{}".to_string());
+    };
+    String::from_utf8(bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        .with_context(|| format!("failed to read {}", path.display()))
+}
+
+fn read_settings_bytes(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_SETTINGS_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    ensure_settings_size(path, bytes.len())?;
+    Ok(Some(bytes))
+}
+
+fn ensure_settings_size(path: &Path, bytes: usize) -> anyhow::Result<()> {
+    if bytes > MAX_SETTINGS_FILE_BYTES {
+        anyhow::bail!(
+            "settings file exceeded {MAX_SETTINGS_FILE_BYTES} byte limit: {}",
+            path.display()
+        );
     }
+    Ok(())
 }
 
 pub(super) fn settings_file_lock(

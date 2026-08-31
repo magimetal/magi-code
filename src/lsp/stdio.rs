@@ -341,21 +341,7 @@ pub(crate) fn write_lsp_message(writer: &mut dyn Write, value: &Value) -> anyhow
 }
 
 pub(crate) fn read_lsp_message(reader: &mut dyn BufRead) -> anyhow::Result<Value> {
-    let mut header = Vec::new();
-    loop {
-        let mut line = Vec::new();
-        let count = reader.read_until(b'\n', &mut line)?;
-        if count == 0 {
-            bail!("LSP stdout closed");
-        }
-        header.extend_from_slice(&line);
-        if header.len() > MAX_LSP_HEADER_BYTES {
-            bail!("LSP header exceeded {MAX_LSP_HEADER_BYTES} bytes");
-        }
-        if header.ends_with(b"\r\n\r\n") || header.ends_with(b"\n\n") {
-            break;
-        }
-    }
+    let header = read_lsp_header(reader)?;
     let header = String::from_utf8(header)?;
     let content_length = parse_content_length_header(&header)?;
     if content_length > MAX_LSP_BODY_BYTES {
@@ -364,6 +350,39 @@ pub(crate) fn read_lsp_message(reader: &mut dyn BufRead) -> anyhow::Result<Value
     let mut body = vec![0; content_length];
     reader.read_exact(&mut body)?;
     Ok(serde_json::from_slice(&body)?)
+}
+
+fn read_lsp_header(reader: &mut dyn BufRead) -> anyhow::Result<Vec<u8>> {
+    let mut header = Vec::with_capacity(MAX_LSP_HEADER_BYTES);
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            bail!("LSP stdout closed");
+        }
+
+        let remaining = MAX_LSP_HEADER_BYTES.saturating_sub(header.len());
+        let mut consumed = 0;
+        let mut complete = false;
+        for byte in available.iter().take(remaining) {
+            header.push(*byte);
+            consumed += 1;
+            if header.ends_with(b"\r\n\r\n") || header.ends_with(b"\n\n") {
+                complete = true;
+                break;
+            }
+        }
+        reader.consume(consumed);
+
+        if complete {
+            return Ok(header);
+        }
+        if header.len() == MAX_LSP_HEADER_BYTES {
+            if reader.fill_buf()?.is_empty() {
+                bail!("LSP stdout closed");
+            }
+            bail!("LSP header exceeded {MAX_LSP_HEADER_BYTES} bytes");
+        }
+    }
 }
 
 pub(crate) fn parse_content_length_header(headers: &str) -> anyhow::Result<usize> {
@@ -436,6 +455,28 @@ mod tests {
         ));
         let error = read_lsp_message(&mut reader).unwrap_err().to_string();
         assert!(error.contains("exceeded"), "{error}");
+    }
+
+    #[test]
+    fn read_lsp_message_rejects_newline_free_header_at_byte_limit() {
+        let input = vec![b'x'; MAX_LSP_HEADER_BYTES + 1];
+        let mut reader = Cursor::new(input);
+
+        let error = read_lsp_message(&mut reader).unwrap_err().to_string();
+
+        assert!(error.contains("LSP header exceeded"), "{error}");
+        assert_eq!(reader.position(), MAX_LSP_HEADER_BYTES as u64);
+    }
+
+    #[test]
+    fn read_lsp_message_accepts_header_ending_at_byte_limit() {
+        let prefix = "Content-Length: 2\r\nX: ";
+        let terminator = "\r\n\r\n";
+        let padding = "x".repeat(MAX_LSP_HEADER_BYTES - prefix.len() - terminator.len());
+        let input = format!("{prefix}{padding}{terminator}{{}}");
+        let mut reader = Cursor::new(input);
+
+        assert_eq!(read_lsp_message(&mut reader).unwrap(), json!({}));
     }
 
     #[test]

@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Bounded LSP headers, MCP SSE events, settings, and auth reads before allocation or parsing; oversized inputs now fail with explicit diagnostics.
+- Documented session-store unsafe filesystem invariants around descriptor ownership, initialization, and cleanup.
+
 ## [0.73.0] - 2026-08-30
 ### Changed
 

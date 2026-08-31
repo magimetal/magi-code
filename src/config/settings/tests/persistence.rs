@@ -404,6 +404,66 @@ fn startup_schema_maintenance_preserves_invalid_settings_error_and_contents() {
 }
 
 #[test]
+fn startup_rejects_oversized_global_and_project_settings() {
+    for scope in [SettingsScope::Global, SettingsScope::Project] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+        fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+        fs::write(&paths.settings_file, "{}").unwrap();
+        let target = match scope {
+            SettingsScope::Global => &paths.settings_file,
+            SettingsScope::Project => &paths.project_settings_file,
+        };
+        fs::write(target, vec![b' '; MAX_SETTINGS_FILE_BYTES + 1]).unwrap();
+
+        let error = load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("settings file exceeded"),
+            "{scope:?}: {error}"
+        );
+        assert!(error.contains(&target.display().to_string()), "{error}");
+    }
+}
+
+#[test]
+fn updates_reject_oversized_global_and_project_settings_without_mutation() {
+    for scope in [SettingsScope::Global, SettingsScope::Project] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+        let target = match scope {
+            SettingsScope::Global => &paths.settings_file,
+            SettingsScope::Project => &paths.project_settings_file,
+        };
+        let original = vec![b' '; MAX_SETTINGS_FILE_BYTES + 1];
+        fs::write(target, &original).unwrap();
+        let mut mutation_called = false;
+
+        let error = update_settings_json(&paths, scope, |_| {
+            mutation_called = true;
+            Ok(())
+        })
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("settings file exceeded"),
+            "{scope:?}: {error}"
+        );
+        assert!(!mutation_called);
+        assert_eq!(fs::read(target).unwrap(), original);
+    }
+}
+
+#[test]
 fn startup_schema_maintenance_reuses_loaded_global_settings() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));

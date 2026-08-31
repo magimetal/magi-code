@@ -36,6 +36,8 @@ Important paths:
 | `~/.magi-code/sessions` | JSONL session artifacts. |
 | `~/.magi-code/state` | Runtime state, including generated `settings.schema.json`. |
 
+Each global or project `settings.json` file and the generated settings schema has a 1,048,576-byte limit. `auth.json` has the same limit. Startup and settings/auth updates reject oversized files with a path-specific error before parsing or rewriting them.
+
 ### Global-only Fast mode
 
 `agent.fast.enabled` is a non-secret boolean and defaults to `false`. It is **global-only**: it is read from and written to `$MC_HOME/settings.json` (or `~/.magi-code/settings.json`), and a cwd project `.magi-code/settings.json` value cannot override it in either direction. `interface.appearance` is also **global-only**. These are exceptions to normal scalar project precedence; other settings merge normally.
