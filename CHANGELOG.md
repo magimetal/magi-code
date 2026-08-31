@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Moved the Mission Control primary-agent selector from the prompt panel's bottom-left title to its own top-right border title.
+
 ## [0.73.0] - 2026-08-30
 ### Changed
 
