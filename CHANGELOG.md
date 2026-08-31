@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Changed Mission Control so `Tab` cycles Prompt, Transcript, and the selected tab's primary pane; `Alt-1` now selects Activity and `Alt-2` selects Summary, reserving later numbers for future tabs.
+
 
 ### Fixed
 

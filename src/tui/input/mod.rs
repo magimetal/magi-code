@@ -326,6 +326,7 @@ impl DisplayCommand {
 pub(crate) enum FocusCommand {
     Prompt { close_help: bool },
     RightColumnTab(crate::tui::state::RightColumnTab),
+    NextPrimaryPane,
     ActivityTree,
     ToggleHelp,
     ToggleActivityColumn,
@@ -764,9 +765,7 @@ fn classify_key_inner_at(
     if key.code == KeyCode::Tab && key.modifiers == KeyModifiers::NONE {
         return prepend_non_standalone_clear(
             key,
-            InputCommand::display(DisplayCommand::Focus(FocusCommand::RightColumnTab(
-                state.right_column_tab.toggled(),
-            ))),
+            InputCommand::display(DisplayCommand::Focus(FocusCommand::NextPrimaryPane)),
         );
     }
 
@@ -985,6 +984,9 @@ fn classify_keybinding_action(
             DisplayCommand::Focus(FocusCommand::ActivityTree),
             true,
         )),
+        KeyCommand::SelectRightColumnTab(tab) => {
+            InputCommand::display(DisplayCommand::Focus(FocusCommand::RightColumnTab(tab)))
+        }
         KeyCommand::CyclePrimaryAgent => {
             let before = state.selected_primary_agent_id().map(str::to_owned);
             let after = next_primary_agent_id(state);

@@ -156,7 +156,7 @@ fn ctrl_shift_left_right_switch_layout_without_changing_prompt_or_scroll_state()
 }
 
 #[test]
-fn removed_alt_shortcuts_are_ignored_without_mutating_normal_state() {
+fn removed_alt_t_shortcut_is_ignored_without_mutating_normal_state() {
     for focus_pane in [
         crate::tui::state::TuiFocusPane::Prompt,
         crate::tui::state::TuiFocusPane::Transcript,
@@ -215,14 +215,9 @@ fn removed_alt_shortcuts_are_ignored_without_mutating_normal_state() {
         };
         let before = snapshot(&state);
 
-        for (label, key) in [
-            ("Alt-1", modified_key(KeyCode::Char('1'), KeyModifiers::ALT)),
-            ("Alt-2", modified_key(KeyCode::Char('2'), KeyModifiers::ALT)),
-            ("Alt-T", modified_key(KeyCode::Char('t'), KeyModifiers::ALT)),
-        ] {
-            assert_eq!(handle_key(key, &mut state), InputAction::None, "{label}");
-            assert_eq!(snapshot(&state), before, "{label} changed state");
-        }
+        let key = modified_key(KeyCode::Char('t'), KeyModifiers::ALT);
+        assert_eq!(handle_key(key, &mut state), InputAction::None);
+        assert_eq!(snapshot(&state), before, "Alt-T changed state");
     }
 }
 
@@ -293,9 +288,8 @@ fn help_text_is_generated_from_keymap_and_mentions_auth_commands() {
     assert!(help.contains("/new starts a fresh session"));
     assert!(help.contains("/quit exits"));
     assert!(help.contains("[Ctrl-T] focuses activity tree"));
-    assert!(help.contains("[Tab] switches the visible right-column tab"));
-    assert!(!help.contains("[Alt-1]"));
-    assert!(!help.contains("[Alt-2]"));
+    assert!(help.contains("[Tab] cycles Prompt, Transcript"));
+    assert!(help.contains("[Alt-1] Activity, [Alt-2] Summary"));
     assert!(!help.contains("[Alt-T]"));
     assert!(!help.contains("Ctrl-Shift-T"));
     assert!(!help.contains("future work in TUI mode"));
