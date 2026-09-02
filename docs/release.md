@@ -15,6 +15,20 @@
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
 The prompt-guidance evaluation harness and dedicated root `--dump-prompt` mode were retired on 2026-08-30. Historical release entries below retain their original notes.
 
+## Release `v0.73.1`
+
+`v0.73.1` is a patch release dated `2026-09-02`. It improves Mission Control focus, shortcuts, labels, and panel controls; surfaces automatic subagent compaction activity; bounds protocol and configuration reads; and documents session-store filesystem invariants.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.73.1`, the changelog section is dated `2026-09-02`, and the README exact install guidance matches.
+2. Confirm Mission Control focus and shortcut changes remain display-only, nested subagent compaction activity preserves execution behavior, LSP/MCP/settings/auth reads reject oversized input before allocation or parsing, and session-store safety documentation matches implementation invariants.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.73.1` and no `--update`.
+4. Package and inspect the exact `magi-code 0.73.1` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.73.1` once; verify crates.io and isolated exact-version installation before creating immutable `v0.73.1` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.73.0`
 
 `v0.73.0` is a minor release dated `2026-08-30`. It adds vertical Activity/Summary right-column tabs and a configurable automatic-compaction run cap, removes the standalone eval subsystem and root prompt-dump mode, and fixes transcript scrolling, delayed Codex reasoning options, and Codex Fast routing hints.

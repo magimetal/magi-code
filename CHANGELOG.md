@@ -5,21 +5,23 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
+## [0.73.1] - 2026-09-02
 ### Changed
 
 - Changed Mission Control so `Tab` cycles Prompt, Transcript, and the selected tab's primary pane; `Alt-1` now selects Activity and `Alt-2` selects Summary, reserving later numbers for future tabs.
 - Moved the Mission Control right-column toggle hint to the right side of the Session header, using the same `Show/Hide Panel` label whether the panel is visible or hidden.
-
+- Moved the Mission Control primary-agent selector from the prompt panel's bottom-left title to its own top-right border title.
 
 ### Fixed
 
 - Bounded LSP headers, MCP SSE events, settings, and auth reads before allocation or parsing; oversized inputs now fail with explicit diagnostics.
 - Restored `Alt-T` reasoning-level cycling in Mission Control and placed its hint beside the current reasoning value in the prompt border.
 - Surfaced automatic subagent compaction as nested Mission Control activity, including threshold and before/after token counts.
-- Documented session-store unsafe filesystem invariants around descriptor ownership, initialization, and cleanup.
-### Changed
 
-- Moved the Mission Control primary-agent selector from the prompt panel's bottom-left title to its own top-right border title.
+### Documentation
+
+- Documented session-store unsafe filesystem invariants around descriptor ownership, initialization, and cleanup.
 
 ## [0.73.0] - 2026-08-30
 ### Changed
