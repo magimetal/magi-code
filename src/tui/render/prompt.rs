@@ -184,6 +184,8 @@ fn prompt_metadata_title_with_theme(
             };
             spans.push(Span::styled(model_metadata, model_style));
         }
+        spans.push(Span::styled(" ", muted));
+        spans.push(hotkey_span_with_theme(theme, "[Alt-T]"));
         spans.push(Span::styled(
             format!(" ({})", state.thinking_label()),
             muted,
@@ -479,7 +481,7 @@ mod tests {
 
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] openai-codex/gpt-5.5 (default) • Fast: Off "
+            " [Alt-M] openai-codex/gpt-5.5 [Alt-T] (default) • Fast: Off "
         );
     }
 
@@ -510,7 +512,7 @@ mod tests {
 
         let text = metadata_text(&state);
         assert!(!text.contains("[Alt-M]"));
-        assert!(text.contains("openai-codex/gpt-5.5 (default) • Fast: WillRequest"));
+        assert!(text.contains("openai-codex/gpt-5.5 [Alt-T] (default) • Fast: WillRequest"));
         assert!(state.fast_mode_rainbow_active());
     }
 
@@ -526,12 +528,14 @@ mod tests {
         let title = prompt_metadata_title(&state);
         let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
 
-        let span = title
-            .spans
-            .iter()
-            .find(|span| span.content.as_ref() == "[Alt-M]")
-            .expect("hotkey span");
-        assert_eq!(span.style, crate::tui::render::hotkey_style());
+        for hotkey in ["[Alt-M]", "[Alt-T]"] {
+            let span = title
+                .spans
+                .iter()
+                .find(|span| span.content.as_ref() == hotkey)
+                .expect("hotkey span");
+            assert_eq!(span.style, crate::tui::render::hotkey_style());
+        }
         let context = title
             .spans
             .iter()
@@ -604,7 +608,7 @@ mod tests {
         );
         assert_eq!(
             metadata_text(&state),
-            " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 (default) • Fast: WillRequest "
+            " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 [Alt-T] (default) • Fast: WillRequest "
         );
         let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
         assert_eq!(
@@ -636,15 +640,17 @@ mod tests {
             );
         }
 
-        assert_eq!(
-            title
-                .spans
-                .iter()
-                .find(|span| span.content.as_ref() == "[Alt-M]")
-                .expect("hotkey")
-                .style,
-            crate::tui::render::hotkey_style()
-        );
+        for hotkey in ["[Alt-M]", "[Alt-T]"] {
+            assert_eq!(
+                title
+                    .spans
+                    .iter()
+                    .find(|span| span.content.as_ref() == hotkey)
+                    .expect("hotkey")
+                    .style,
+                crate::tui::render::hotkey_style()
+            );
+        }
         assert!(
             title
                 .spans
@@ -671,7 +677,7 @@ mod tests {
         assert!(label.style.add_modifier.contains(Modifier::UNDERLINED));
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] openai-codex/gpt-5.5 (default) • Fast: WillRequest "
+            " [Alt-M] openai-codex/gpt-5.5 [Alt-T] (default) • Fast: WillRequest "
         );
     }
 }

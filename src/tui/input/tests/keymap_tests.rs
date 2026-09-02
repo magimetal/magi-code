@@ -156,80 +156,16 @@ fn ctrl_shift_left_right_switch_layout_without_changing_prompt_or_scroll_state()
 }
 
 #[test]
-fn removed_alt_t_shortcut_is_ignored_without_mutating_normal_state() {
-    for focus_pane in [
-        crate::tui::state::TuiFocusPane::Prompt,
-        crate::tui::state::TuiFocusPane::Transcript,
-        crate::tui::state::TuiFocusPane::ActivityTree,
-        crate::tui::state::TuiFocusPane::ActivityDetail,
-        crate::tui::state::TuiFocusPane::Summary,
-    ] {
-        let mut state = state_with_activity();
-        state.set_prompt_text("draft", 3);
-        state.selected = 1;
-        state
-            .expanded
-            .insert(crate::output::ActivityId::new("running"));
-        state.set_scroll_offset(&state.scroll_views.transcript, 4);
-        state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
-        state.set_scroll_offset(&state.scroll_views.detail, 6);
-        state.refresh_thinking_levels(
-            crate::thinking::ThinkingLevel::Medium,
-            crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
-        );
-        state.layout_mode = crate::tui::state::TuiLayoutMode::ActivityFocused;
-        state.status = "ready".to_string();
-
-        match focus_pane {
-            crate::tui::state::TuiFocusPane::Prompt => state.focus_prompt(),
-            crate::tui::state::TuiFocusPane::Transcript => state.focus_transcript(),
-            crate::tui::state::TuiFocusPane::ActivityTree => state.focus_activity_tree(),
-            crate::tui::state::TuiFocusPane::ActivityDetail => state.focus_activity_detail(),
-            crate::tui::state::TuiFocusPane::Summary => state.focus_summary(),
-        }
-
-        let snapshot = |state: &MissionControlState| {
-            (
-                (
-                    state.prompt_plain_text(),
-                    state.prompt_cursor(),
-                    state.prompt_content_revision(),
-                    state.prompt_cursor_visible(),
-                    state.focus_pane,
-                    state.layout_mode,
-                    state.activity_column_visible(),
-                    state.right_column_tab,
-                    state.selected,
-                    state.expanded.clone(),
-                    state.transcript_scroll_offset(),
-                    state.activity_scroll_offset(),
-                ),
-                (
-                    state.detail_offset(),
-                    state.thinking_levels.clone(),
-                    state.thinking_level,
-                    state.effective_thinking_level,
-                    state.status.clone(),
-                ),
-            )
-        };
-        let before = snapshot(&state);
-
-        let key = modified_key(KeyCode::Char('t'), KeyModifiers::ALT);
-        assert_eq!(handle_key(key, &mut state), InputAction::None);
-        assert_eq!(snapshot(&state), before, "Alt-T changed state");
-    }
-}
-
-#[test]
-fn plain_thinking_text_and_shift_tab_remain_available_after_alt_t_removal() {
+fn alt_t_cycles_reasoning_without_editing_prompt_or_conflicting_with_plain_t_or_shift_tab() {
     let mut state = MissionControlState {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        model: "gpt-5".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         prompt_editor: crate::tui::state::PromptEditor::new("draft", 5),
         ..Default::default()
     };
     state.refresh_thinking_levels(
-        crate::thinking::ThinkingLevel::Medium,
+        crate::thinking::ThinkingLevel::Default,
         crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
     );
     state.set_primary_agents(vec![crate::tui::state::PrimaryAgentEntry {
@@ -244,7 +180,19 @@ fn plain_thinking_text_and_shift_tab_remain_available_after_alt_t_removal() {
         InputAction::None
     );
     assert_eq!(state.prompt_plain_text(), "draftt");
-    assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Medium);
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
+            &mut state
+        ),
+        InputAction::ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel::Low)
+    );
+    assert_eq!(state.prompt_plain_text(), "draftt");
+    assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Low);
+    assert_eq!(
+        state.effective_thinking_level,
+        crate::thinking::ThinkingLevel::Low
+    );
     assert_eq!(
         handle_key(
             modified_key(KeyCode::BackTab, KeyModifiers::SHIFT),
@@ -252,6 +200,36 @@ fn plain_thinking_text_and_shift_tab_remain_available_after_alt_t_removal() {
         ),
         InputAction::PrimaryAgentSelectionChanged(Some("tars".to_string()))
     );
+    assert_eq!(state.prompt_plain_text(), "draftt");
+}
+
+#[test]
+fn alt_t_on_unsupported_model_reports_diagnostic_without_changing_prompt() {
+    let mut state = MissionControlState {
+        provider: "local-ai".to_string(),
+        model: "model".to_string(),
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
+        ..Default::default()
+    };
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::High,
+        state.thinking_levels.clone(),
+    );
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
+            &mut state
+        ),
+        InputAction::None
+    );
+    assert_eq!(state.prompt_plain_text(), "draft");
+    assert_eq!(
+        state.effective_thinking_level,
+        crate::thinking::ThinkingLevel::Default
+    );
+    assert!(state.status.contains("not configurable"));
 }
 
 #[test]
@@ -290,7 +268,7 @@ fn help_text_is_generated_from_keymap_and_mentions_auth_commands() {
     assert!(help.contains("[Ctrl-T] focuses activity tree"));
     assert!(help.contains("[Tab] cycles Prompt, Transcript"));
     assert!(help.contains("[Alt-1] Activity, [Alt-2] Summary"));
-    assert!(!help.contains("[Alt-T]"));
+    assert!(help.contains("[Alt-T]"));
     assert!(!help.contains("Ctrl-Shift-T"));
     assert!(!help.contains("future work in TUI mode"));
 }
