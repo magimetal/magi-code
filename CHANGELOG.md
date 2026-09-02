@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Bounded LSP headers, MCP SSE events, settings, and auth reads before allocation or parsing; oversized inputs now fail with explicit diagnostics.
+- Restored `Alt-T` reasoning-level cycling in Mission Control and placed its hint beside the current reasoning value in the prompt border.
 - Documented session-store unsafe filesystem invariants around descriptor ownership, initialization, and cleanup.
 ### Changed
 

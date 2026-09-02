@@ -666,7 +666,6 @@ impl MissionControlState {
         true
     }
 
-    #[allow(dead_code)]
     pub(crate) fn next_thinking_level(&self) -> Option<crate::thinking::ThinkingLevel> {
         crate::thinking::next_thinking_level(&self.thinking_levels, self.thinking_level)
     }

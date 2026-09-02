@@ -43,6 +43,7 @@ pub(crate) enum KeyCommand {
     ExtendPromptSelectionUp,
     ExtendPromptSelectionDown,
     SelectAllPrompt,
+    CycleThinkingLevel,
     OpenSetModel,
 }
 
@@ -151,6 +152,13 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::BackTab, KeyModifiers::SHIFT),
         label: "Shift-Tab",
         description: "cycle primary agent selection",
+    },
+    KeyBinding {
+        action: KeyCommand::CycleThinkingLevel,
+        context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('t'), KeyModifiers::ALT),
+        label: "Alt-T",
+        description: "cycle reasoning level",
     },
     KeyBinding {
         action: KeyCommand::OpenSetModel,
@@ -494,7 +502,7 @@ fn build_help_text() -> String {
         "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel.".to_string(),
-        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-M] opens the model picker when no prompt is running."
+        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles reasoning level; [Alt-M] opens the model picker when no prompt is running."
             .to_string(),
         "Layout: [Alt-A] hide/show the entire right column, including the Activity/Summary rail; [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them."
             .to_string(),
@@ -559,6 +567,7 @@ mod tests {
             "[Alt-2]",
             "[Ctrl-T]",
             "[Alt-M]",
+            "[Alt-T]",
             "[Esc]",
         ] {
             assert!(help.contains(label), "missing {label}");
@@ -567,7 +576,6 @@ mod tests {
         assert!(help.contains("[Alt-1] Activity, [Alt-2] Summary"));
         assert!(help.contains("including the Activity/Summary rail"));
         assert!(help.contains("  [Enter]"));
-        assert!(!help.contains("[Alt-T]"));
         assert!(!help.contains("[Ctrl-P] Prompt"));
         assert!(!help.contains("[Ctrl Ctrl] Prompt"));
         assert!(!help.contains("[Alt-3]"));
@@ -625,21 +633,27 @@ mod tests {
     }
 
     #[test]
-    fn removed_shortcut_is_absent_from_keymap() {
-        let removed_keys = [KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT)];
-        let contexts = [
+    fn reasoning_level_binding_is_global_and_unique() {
+        let key = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT);
+        assert_eq!(
+            default_keybindings()
+                .iter()
+                .filter(|binding| binding.action == KeyCommand::CycleThinkingLevel)
+                .count(),
+            1
+        );
+        for context in [
             KeyContext::Global,
             KeyContext::Prompt,
             KeyContext::Transcript,
             KeyContext::ActivityTree,
             KeyContext::ActivityDetail,
             KeyContext::Summary,
-        ];
-
-        for key in removed_keys {
-            for context in contexts {
-                assert_eq!(action_for_key(key, context), None, "{key:?} in {context:?}");
-            }
+        ] {
+            assert_eq!(
+                action_for_key(key, context),
+                Some(KeyCommand::CycleThinkingLevel)
+            );
         }
     }
 }
