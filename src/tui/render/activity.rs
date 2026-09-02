@@ -76,19 +76,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     let theme = state.theme;
     let activity_focused = state.is_activity_tree_focused();
     let visible = state.cached_visible_nodes();
-    let title = if area.width >= 29 {
-        " Activity Tree [Alt-A] hide right column "
-    } else {
-        " [Alt-A] hide right column "
-    };
-    let block = bordered_block()
-        .border_style(theme.border(activity_focused))
-        .style(theme.app())
-        .title(hotkey_line_with_theme(
-            theme,
-            title,
-            theme.title(activity_focused),
-        ));
+    let block = themed_block_with_theme(theme, "Activity Tree", activity_focused);
     frame.render_widget(block, area);
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
@@ -397,7 +385,7 @@ fn activity_tree_label(
 mod tests {
     use super::*;
     use crate::{output::ActivityId, rendering::DisplayRole, tui::render::test_support::find_text};
-    use ratatui::{Terminal, backend::TestBackend, style::Modifier};
+    use ratatui::{Terminal, backend::TestBackend};
 
     fn state_with_activity(count: usize) -> MissionControlState {
         let mut state = MissionControlState::default();
@@ -483,17 +471,14 @@ mod tests {
     }
 
     #[test]
-    fn activity_tree_header_describes_right_column_toggle_and_dims_hotkey() {
+    fn activity_tree_header_omits_panel_toggle() {
         let state = state_with_activity(2);
         let buffer = rendered_tree_buffer(&state);
-        let title = find_text(&buffer, "Activity Tree [Alt-A] hide right").expect("left title");
-        let hotkey = find_text(&buffer, "[Alt-A]").expect("hotkey");
+        let title = find_text(&buffer, "Activity Tree").expect("activity title");
 
         assert_eq!(title.1, 0);
-        assert!(find_text(&buffer, "Alt-1").is_none());
+        assert!(find_text(&buffer, "[Alt-A]").is_none());
         assert!(find_text(&buffer, "2 Activities").is_none());
-        assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
-        assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
     }
 
     #[test]
