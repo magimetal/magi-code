@@ -53,6 +53,12 @@ pub(super) fn emit_activity(config: &SubagentRunConfig, event: ActivityEvent) {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct ActiveCompactionActivity {
+    id: ActivityId,
+    metadata: ActivityMetadata,
+}
+
 pub(super) struct SubagentActivitySink {
     pub(super) parent_id: ActivityId,
     pub(super) activity_sender: Option<ActivitySender>,
@@ -63,6 +69,8 @@ pub(super) struct SubagentActivitySink {
     pub(super) progress_reporter: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(super) cancellation: AgentCancellation,
     pub(super) changed_files: BTreeSet<PathBuf>,
+    pub(super) compaction_sequence: usize,
+    pub(super) active_compaction: Option<ActiveCompactionActivity>,
 }
 
 impl SubagentActivitySink {
@@ -92,6 +100,89 @@ impl SubagentActivitySink {
             status,
             metadata: None,
         });
+    }
+
+    fn start_compaction(
+        &mut self,
+        current_tokens: Option<usize>,
+        max_tokens: Option<usize>,
+        threshold: Option<String>,
+    ) -> anyhow::Result<()> {
+        if self.active_compaction.is_some() {
+            self.finish_compaction(ActivityStatus::Failed)?;
+        }
+        self.close_reasoning_summary_group();
+        self.compaction_sequence = self.compaction_sequence.saturating_add(1);
+        let id = self
+            .parent_id
+            .child(format!("compaction/{}", self.compaction_sequence));
+        let mut metadata = ActivityMetadata::new("automatic");
+        if let (Some(current_tokens), Some(max_tokens)) = (current_tokens, max_tokens) {
+            metadata.label = format!("automatic · {current_tokens}/{max_tokens}");
+            metadata
+                .fields
+                .push(("before_tokens".to_string(), current_tokens.to_string()));
+            metadata
+                .fields
+                .push(("max_tokens".to_string(), max_tokens.to_string()));
+        }
+        if let Some(threshold) = threshold {
+            metadata.fields.push(("threshold".to_string(), threshold));
+        }
+        self.emit_activity_event_raw(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: Some(self.parent_id.clone()),
+            kind: ActivityKind::Compaction,
+            status: ActivityStatus::Running,
+            metadata: metadata.clone(),
+        })?;
+        self.active_compaction = Some(ActiveCompactionActivity { id, metadata });
+        Ok(())
+    }
+
+    fn complete_compaction(
+        &mut self,
+        current_tokens: usize,
+        max_tokens: usize,
+    ) -> anyhow::Result<()> {
+        if self.active_compaction.is_none() {
+            self.start_compaction(None, None, None)?;
+        }
+        let Some(mut active) = self.active_compaction.take() else {
+            return Ok(());
+        };
+        active.metadata.label = format!("automatic · {current_tokens}/{max_tokens}");
+        active
+            .metadata
+            .fields
+            .push(("after_tokens".to_string(), current_tokens.to_string()));
+        if !active
+            .metadata
+            .fields
+            .iter()
+            .any(|(name, _)| name == "max_tokens")
+        {
+            active
+                .metadata
+                .fields
+                .push(("max_tokens".to_string(), max_tokens.to_string()));
+        }
+        self.emit_activity_event_raw(ActivityEvent::Finished {
+            id: active.id,
+            status: ActivityStatus::Success,
+            metadata: Some(active.metadata),
+        })
+    }
+
+    pub(super) fn finish_compaction(&mut self, status: ActivityStatus) -> anyhow::Result<()> {
+        let Some(active) = self.active_compaction.take() else {
+            return Ok(());
+        };
+        self.emit_activity_event_raw(ActivityEvent::Finished {
+            id: active.id,
+            status,
+            metadata: Some(active.metadata),
+        })
     }
 
     fn emit_reasoning_summary_lines(&mut self, text: &str) -> anyhow::Result<()> {
@@ -176,7 +267,9 @@ impl AgentOutputSink for SubagentActivitySink {
         if self.cancellation.is_canceled()
             && !matches!(
                 event,
-                OutputEvent::ToolStarted { .. } | OutputEvent::ToolResult { .. }
+                OutputEvent::ToolStarted { .. }
+                    | OutputEvent::ToolResult { .. }
+                    | OutputEvent::CompactionCompleted { .. }
             )
         {
             return Ok(());
@@ -252,13 +345,25 @@ impl AgentOutputSink for SubagentActivitySink {
                 request_sequence,
                 run_order,
             }),
+            OutputEvent::CompactionTriggered {
+                current_tokens,
+                max_tokens,
+                threshold,
+            } => self.start_compaction(Some(current_tokens), Some(max_tokens), Some(threshold)),
+            OutputEvent::CompactionStarted => {
+                if self.active_compaction.is_none() {
+                    self.start_compaction(None, None, None)?;
+                }
+                Ok(())
+            }
+            OutputEvent::CompactionCompleted {
+                current_tokens,
+                max_tokens,
+            } => self.complete_compaction(current_tokens, max_tokens),
             OutputEvent::ThinkingSummaryDelta { .. } => Ok(()),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::AutomaticUserPrompt { .. }
-            | OutputEvent::CompactionTriggered { .. }
-            | OutputEvent::CompactionStarted
-            | OutputEvent::CompactionCompleted { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }

@@ -238,6 +238,8 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             .map(|reporter| Arc::new(move || reporter.progress()) as Arc<dyn Fn() + Send + Sync>),
         cancellation: cancellation.clone(),
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
     let max_schema_retries = config.schema_validation_max_retries.min(5);
     let mut attempt = 0_u64;
@@ -323,6 +325,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 } else {
                     ActivityStatus::Failed
                 };
+                let _ = child_sink.finish_compaction(finish_status);
                 child_sink.finish_assistant(finish_status);
                 let error = error.downcast_ref::<HookPolicyError>().map_or_else(
                     || error.to_string(),

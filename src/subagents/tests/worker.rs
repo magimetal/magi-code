@@ -255,12 +255,14 @@ fn subagent_incomplete_stream_auto_continues_once() {
 fn run_persisted_child_auto_compaction_fixture(
     tool_call_count: usize,
     max_compactions_per_run: u8,
+    auto_compaction_enabled: bool,
 ) -> (
     tempfile::TempDir,
     SubagentsOutput,
     Arc<ChildCompactionProvider>,
     crate::sessions::Session,
     Vec<u8>,
+    Vec<ActivityEvent>,
 ) {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(
@@ -301,7 +303,9 @@ fn run_persisted_child_auto_compaction_fixture(
         .project_prompt_input_tokens_without_session("continue", Some(&tools))
         .unwrap();
     let threshold_tokens = u64::try_from(static_tokens.saturating_add(3_000)).unwrap();
-    let expected_compaction_requests = if max_compactions_per_run == 0 {
+    let expected_compaction_requests = if !auto_compaction_enabled {
+        0
+    } else if max_compactions_per_run == 0 {
         tool_call_count
     } else {
         tool_call_count.min(usize::from(max_compactions_per_run))
@@ -313,7 +317,7 @@ fn run_persisted_child_auto_compaction_fixture(
         context: Some(context_budget),
         compaction: crate::config::CompactionSettings {
             auto: crate::config::AutoCompactionSettings {
-                enabled: true,
+                enabled: auto_compaction_enabled,
                 threshold_percent: Some(90),
                 threshold_tokens: Some(threshold_tokens),
                 max_compactions_per_run: Some(max_compactions_per_run),
@@ -343,6 +347,11 @@ fn run_persisted_child_auto_compaction_fixture(
         active_config,
         settings,
     ));
+    let activity_events = Arc::new(Mutex::new(Vec::new()));
+    let captured_activity_events = Arc::clone(&activity_events);
+    cfg.activity_sender = Some(Arc::new(move |event| {
+        captured_activity_events.lock().unwrap().push(event);
+    }));
 
     let output = run_subagents(
         SubagentsArgs {
@@ -360,7 +369,15 @@ fn run_persisted_child_auto_compaction_fixture(
     .unwrap();
     compaction_server.join().unwrap().unwrap();
 
-    (temp, output, provider, parent_session, parent_before)
+    let activity_events = activity_events.lock().unwrap().clone();
+    (
+        temp,
+        output,
+        provider,
+        parent_session,
+        parent_before,
+        activity_events,
+    )
 }
 
 fn assert_child_auto_compaction_run(
@@ -368,6 +385,7 @@ fn assert_child_auto_compaction_run(
     provider: &ChildCompactionProvider,
     parent_session: &Session,
     parent_before: &[u8],
+    activity_events: &[ActivityEvent],
     expected_compactions: usize,
     expected_tool_results: usize,
     expected_provider_requests: usize,
@@ -414,6 +432,41 @@ fn assert_child_auto_compaction_run(
             .count(),
         expected_compactions
     );
+    let started_compactions = activity_events
+        .iter()
+        .filter_map(|event| match event {
+            ActivityEvent::Started {
+                id,
+                parent_id: Some(parent_id),
+                kind: ActivityKind::Compaction,
+                status: ActivityStatus::Running,
+                metadata,
+            } if id.is_path_descendant_of(parent_id)
+                && ["before_tokens", "max_tokens", "threshold"]
+                    .iter()
+                    .all(|expected| metadata.fields.iter().any(|(name, _)| name == expected)) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(started_compactions.len(), expected_compactions);
+    assert_eq!(
+        activity_events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                ActivityEvent::Finished {
+                    id,
+                    status: ActivityStatus::Success,
+                    metadata: Some(metadata),
+                } if started_compactions.contains(&id)
+                    && metadata.fields.iter().any(|(name, _)| name == "after_tokens")
+            ))
+            .count(),
+        expected_compactions
+    );
     assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
 }
 
@@ -446,14 +499,15 @@ fn child_session_events(path: &Path) -> Vec<Value> {
 
 #[test]
 fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
-    let (_temp, output, provider, parent_session, parent_before) =
-        run_persisted_child_auto_compaction_fixture(2, 1);
+    let (_temp, output, provider, parent_session, parent_before, activity_events) =
+        run_persisted_child_auto_compaction_fixture(2, 1, true);
 
     assert_child_auto_compaction_run(
         &output,
         provider.as_ref(),
         &parent_session,
         &parent_before,
+        &activity_events,
         1,
         2,
         3,
@@ -462,18 +516,48 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
 
 #[test]
 fn subagent_auto_compaction_zero_removes_the_count_cap_after_new_tool_growth() {
-    let (_temp, output, provider, parent_session, parent_before) =
-        run_persisted_child_auto_compaction_fixture(6, 0);
+    let (_temp, output, provider, parent_session, parent_before, activity_events) =
+        run_persisted_child_auto_compaction_fixture(6, 0, true);
 
     assert_child_auto_compaction_run(
         &output,
         provider.as_ref(),
         &parent_session,
         &parent_before,
+        &activity_events,
         6,
         6,
         7,
     );
+}
+
+#[test]
+fn disabled_auto_compaction_does_not_compact_a_persisted_child_session() {
+    let (_temp, output, provider, parent_session, parent_before, activity_events) =
+        run_persisted_child_auto_compaction_fixture(1, 1, false);
+
+    let result = &output.results[0];
+    assert_eq!(
+        result.status,
+        SubagentStatus::Completed,
+        "{:?}",
+        result.error
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    let child_events = child_session_events(result.session_path.as_ref().unwrap());
+    assert!(
+        child_events
+            .iter()
+            .all(|event| event["event_type"] != "compaction")
+    );
+    assert!(activity_events.iter().all(|event| !matches!(
+        event,
+        ActivityEvent::Started {
+            kind: ActivityKind::Compaction,
+            ..
+        }
+    )));
+    assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
 }
 
 #[test]
