@@ -261,11 +261,10 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
 
     let transcript = rendered_text_in_area(buffer, layout.transcript);
     assert!(transcript.contains("Session:"));
-    assert!(!transcript.contains("[Alt-A]"));
+    assert!(transcript.contains("[Alt-A] Show/Hide Panel"));
     assert!(!transcript.contains(" Recent action/status "));
-    assert!(
-        rendered_text_in_area(buffer, activity_tree).contains(" Activity Tree [Alt-A] hide right")
-    );
+    assert!(rendered_text_in_area(buffer, activity_tree).contains(" Activity Tree "));
+    assert!(!rendered_text_in_area(buffer, activity_tree).contains("[Alt-A]"));
     assert!(!rendered_text_in_area(buffer, activity_tree).contains(" 0 Activities "));
     assert!(rendered_text_in_area(buffer, detail).contains(" Selected Activity Detail "));
     let prompt = rendered_text_in_area(buffer, layout.prompt);

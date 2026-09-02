@@ -86,7 +86,9 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(!rendered.contains("Header"));
     assert!(!rendered.contains("Mission Control"));
     assert!(rendered.contains("Session:"));
-    assert!(rendered.contains("Activity Tree [Alt-A] hide right"));
+    assert!(rendered.contains("[Alt-A] Show/Hide Panel"));
+    assert!(rendered.contains("Activity Tree"));
+    assert!(!rendered.contains("hide right column"));
     assert!(rendered.contains("Selected Activity Detail"));
     assert!(rendered.contains("Prompt"));
 
@@ -124,7 +126,7 @@ fn hidden_activity_column_renders_only_full_width_transcript() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
-    assert!(rendered.contains("[Alt-A] show right column"), "{rendered}");
+    assert!(rendered.contains("[Alt-A] Show/Hide Panel"), "{rendered}");
     assert!(!rendered.contains("Activity Tree"), "{rendered}");
     assert!(!rendered.contains("Selected Activity Detail"), "{rendered}");
     assert!(!rendered.contains("hidden activity label"), "{rendered}");
@@ -173,12 +175,16 @@ fn summary_renders_exact_placeholder_without_activity_panes() {
         1,
         "{rendered}"
     );
-    assert!(rendered.contains("[Alt-A] hide right"), "{rendered}");
+    assert!(!rendered.contains("[Alt-A]"), "{rendered}");
 
     let whole_screen = rendered_text_in_area(terminal.backend().buffer(), area);
     assert!(!whole_screen.contains("Activity Tree"), "{whole_screen}");
     assert!(
         !whole_screen.contains("Selected Activity Detail"),
+        "{whole_screen}"
+    );
+    assert!(
+        whole_screen.contains("[Alt-A] Show/Hide Panel"),
         "{whole_screen}"
     );
 }
@@ -420,10 +426,11 @@ fn right_column_rail_uses_theme_styles_for_each_runtime_theme_and_selection() {
 }
 
 #[test]
-fn narrow_titles_keep_activity_toggle_affordance_visible() {
+fn panel_toggle_is_right_aligned_in_transcript_header_in_both_states() {
     const SESSION_ID: &str = "01234567-89ab-cdef-0123-456789abcdef-0123456789abcdef";
+    const PANEL_TOGGLE: &str = "[Alt-A] Show/Hide Panel";
 
-    for width in [40, 60, 80] {
+    for width in [44, 60, 80] {
         let area = Rect::new(0, 0, width, 30);
         let mut state = MissionControlState {
             footer_session: SESSION_ID.to_string(),
@@ -437,42 +444,40 @@ fn narrow_titles_keep_activity_toggle_affordance_visible() {
             metadata: ActivityMetadata::new("narrow title activity"),
         });
 
-        {
-            let backend = TestBackend::new(area.width, area.height);
-            let mut terminal = ratatui::Terminal::new(backend).unwrap();
-            terminal.draw(|frame| draw(frame, &state)).unwrap();
-            let buffer = terminal.backend().buffer();
-            let layout = layout_for(area, &state);
-            let activity = layout.activity_tree.expect("activity tree");
-            let title_area = Rect::new(activity.x, activity.y, activity.width, 1);
-            let hotkey = find_text_in_area(buffer, title_area, "[Alt-A] hide")
-                .unwrap_or_else(|| panic!("missing Activity toggle at width {width}"));
-            assert_eq!(
-                layout.pane_at(hotkey.0, hotkey.1),
-                Some(TuiPane::ActivityTree)
-            );
-            assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
-        }
-
-        state.toggle_activity_column();
-        {
+        for column_visible in [true, false] {
+            if state.activity_column_visible() != column_visible {
+                state.toggle_activity_column();
+            }
             let backend = TestBackend::new(area.width, area.height);
             let mut terminal = ratatui::Terminal::new(backend).unwrap();
             terminal.draw(|frame| draw(frame, &state)).unwrap();
             let buffer = terminal.backend().buffer();
             let layout = layout_for(area, &state);
             let title_area = transcript_title_area_for_pane(layout.transcript);
-            let hotkey = find_text_in_area(buffer, title_area, "[Alt-A] show right column")
-                .unwrap_or_else(|| panic!("missing Transcript toggle at width {width}"));
+            let hotkey = find_text_in_area(buffer, title_area, PANEL_TOGGLE)
+                .unwrap_or_else(|| panic!("missing panel toggle at width {width}"));
+
+            assert_eq!(
+                hotkey.0 + PANEL_TOGGLE.len() as u16,
+                title_area.x + title_area.width
+            );
             assert_eq!(
                 layout.pane_at(hotkey.0, hotkey.1),
                 Some(TuiPane::Transcript)
             );
             assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
-            assert!(
-                find_text_in_area(buffer, title_area, "Session:").is_some(),
-                "hidden title lost separator/session label at width {width}"
-            );
+            if title_area.width >= PANEL_TOGGLE.len() as u16 + " Session:".len() as u16 {
+                assert!(
+                    find_text_in_area(buffer, title_area, "Session:").is_some(),
+                    "title lost session label at width {width}"
+                );
+            }
+            if let Some(activity) = layout.activity_tree {
+                assert!(
+                    find_text_in_area(buffer, activity, "[Alt-A]").is_none(),
+                    "activity title retained panel toggle at width {width}"
+                );
+            }
         }
     }
 }

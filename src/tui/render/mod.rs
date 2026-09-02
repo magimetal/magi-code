@@ -417,11 +417,7 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
 fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
     let active = state.is_summary_focused();
-    let block = themed_block_with_theme(theme, "", active).title(hotkey_line_with_theme(
-        theme,
-        " Summary [Alt-A] hide right column ",
-        theme.title(active),
-    ));
+    let block = themed_block_with_theme(theme, "Summary", active);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);

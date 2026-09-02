@@ -4,9 +4,9 @@ use super::{
 };
 #[cfg(test)]
 use crate::tui::layout::TuiPane;
+use crate::tui::state::MissionControlState;
 #[cfg(test)]
 use crate::tui::theme::MissionControlTheme;
-use crate::tui::{PADDED_INLINE_SEPARATOR, state::MissionControlState};
 #[cfg(test)]
 use ratatui::text::Span;
 use ratatui::{
@@ -31,9 +31,28 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         visible_rows,
     );
     if title_area.width > 0 && title_area.height > 0 {
+        let toggle_width = u16::try_from(PANEL_TOGGLE_LABEL.len())
+            .unwrap_or(u16::MAX)
+            .min(title_area.width);
+        let session_area = Rect::new(
+            title_area.x,
+            title_area.y,
+            title_area.width.saturating_sub(toggle_width),
+            title_area.height,
+        );
+        let toggle_area = Rect::new(
+            title_area.x.saturating_add(session_area.width),
+            title_area.y,
+            toggle_width,
+            title_area.height,
+        );
         frame.render_widget(
             Paragraph::new(transcript_title(state)).style(theme.pane()),
-            title_area,
+            session_area,
+        );
+        frame.render_widget(
+            Paragraph::new(panel_toggle_title(state)).style(theme.pane()),
+            toggle_area,
         );
     }
     // Projection uses reverse tail distance; widget state uses top-origin offset
@@ -67,18 +86,19 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         theme,
     );
 }
+const PANEL_TOGGLE_LABEL: &str = "[Alt-A] Show/Hide Panel";
+
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
-    let text = if state.activity_column_visible() {
-        format!(" Session: {} ", state.footer_session)
-    } else {
-        format!(
-            " [Alt-A] show right column{PADDED_INLINE_SEPARATOR}Session: {} ",
-            state.footer_session
-        )
-    };
+    Line::styled(
+        format!(" Session: {} ", state.footer_session),
+        state.theme.title(state.is_transcript_focused()),
+    )
+}
+
+fn panel_toggle_title(state: &MissionControlState) -> Line<'static> {
     hotkey_line_with_theme(
         state.theme,
-        text,
+        PANEL_TOGGLE_LABEL,
         state.theme.title(state.is_transcript_focused()),
     )
 }
@@ -536,34 +556,31 @@ mod tests {
     }
 
     #[test]
-    fn hidden_transcript_title_prioritizes_activity_toggle() {
-        let session_id = "01234567-89ab-cdef-0123-456789abcdef";
-        let mut state = MissionControlState {
-            footer_session: session_id.to_string(),
-            ..Default::default()
-        };
-        state.toggle_activity_column();
+    fn panel_toggle_title_is_state_independent_and_dims_hotkey() {
+        for column_visible in [true, false] {
+            let mut state = MissionControlState::default();
+            if !column_visible {
+                state.toggle_activity_column();
+            }
 
-        let title = transcript_title(&state);
-        let text = title
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
+            let title = panel_toggle_title(&state);
+            let text = title
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>();
 
-        assert_eq!(
-            text,
-            format!(" [Alt-A] show right column • Session: {session_id} ")
-        );
-        let hotkey = title
-            .spans
-            .iter()
-            .find(|span| span.content.as_ref() == "[Alt-A]")
-            .expect("Activity toggle hotkey");
-        assert_eq!(
-            hotkey.style.fg,
-            Some(MissionControlTheme::default().text_dim())
-        );
+            assert_eq!(text, PANEL_TOGGLE_LABEL);
+            let hotkey = title
+                .spans
+                .iter()
+                .find(|span| span.content.as_ref() == "[Alt-A]")
+                .expect("panel toggle hotkey");
+            assert_eq!(
+                hotkey.style.fg,
+                Some(MissionControlTheme::default().text_dim())
+            );
+        }
     }
 
     #[test]

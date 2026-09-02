@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Changed Mission Control so `Tab` cycles Prompt, Transcript, and the selected tab's primary pane; `Alt-1` now selects Activity and `Alt-2` selects Summary, reserving later numbers for future tabs.
+- Moved the Mission Control right-column toggle hint to the right side of the Session header, using the same `Show/Hide Panel` label whether the panel is visible or hidden.
 
 
 ### Fixed
