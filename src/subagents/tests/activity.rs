@@ -17,6 +17,8 @@ fn subagent_activity_sink_emits_context_usage_for_task() {
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
 
     sink.output_event(OutputEvent::ContextUsage {
@@ -60,6 +62,8 @@ fn subagent_activity_sink_forwards_fast_observation() {
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
 
     sink.output_event(OutputEvent::FastObservation {
@@ -106,6 +110,8 @@ fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
         progress_reporter: None,
         cancellation,
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
     sink.assistant_delta("partial").unwrap();
     handle.cancel();
@@ -171,6 +177,8 @@ fn display_safety_preserves_tool_start_pair_during_cancellation() {
         progress_reporter: None,
         cancellation,
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
     let call = ToolCall {
         id: "child-tool".to_string(),
@@ -228,6 +236,8 @@ fn round_four_reconciles_nested_tool_result_after_cancellation() {
         progress_reporter: None,
         cancellation,
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
     let call = ToolCall {
         id: "child-result".to_string(),
@@ -301,6 +311,8 @@ fn subagent_activity_sink_groups_consecutive_reasoning_summary_lines() {
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
 
     sink.output_event(OutputEvent::ThinkingSummaryComplete {
@@ -368,6 +380,8 @@ fn subagent_activity_sink_splits_reasoning_groups_on_activity_boundaries() {
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
 
     sink.output_event(OutputEvent::ThinkingSummaryComplete {
@@ -449,6 +463,8 @@ fn subagent_activity_sink_tool_result_final_preview() {
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
     let call = ToolCall {
         id: "child_tool".to_string(),
@@ -500,6 +516,8 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
     let call = ToolCall {
         id: "child_edit".to_string(),
@@ -552,6 +570,8 @@ fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
     };
 
     sink.output_event(OutputEvent::ToolResult {
