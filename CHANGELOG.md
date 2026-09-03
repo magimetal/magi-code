@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Fixed
+
+- Updated Mission Control's context usage display as soon as compaction completes instead of waiting for the next agent turn.
+
 ### Changed
 
 - Removed `{{TOOLS_LIST}}` from normal prompt construction so provider-native tool descriptions are no longer duplicated in prompt text.

@@ -311,6 +311,34 @@ fn automatic_user_prompt_resets_context_freshness_for_new_prompt_run() {
 }
 
 #[test]
+fn compaction_completion_replaces_pre_compaction_context_usage() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ContextUsage {
+        current_tokens: 90_000,
+        max_tokens: 100_000,
+        reasoning_tokens: Some(4_000),
+        source: ContextUsageSource::ProviderExact,
+        request_sequence: 7,
+    });
+
+    state.apply_output_event(&OutputEvent::CompactionCompleted {
+        current_tokens: 12_000,
+        max_tokens: 100_000,
+    });
+
+    assert_eq!(
+        state.context_usage,
+        Some(ContextUsageState {
+            current_tokens: 12_000,
+            max_tokens: 100_000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
+        })
+    );
+}
+
+#[test]
 fn user_prompt_does_not_create_context_usage_without_startup_window() {
     let mut state = MissionControlState::default();
 
