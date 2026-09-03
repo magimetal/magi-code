@@ -144,6 +144,7 @@ impl DrainResult {
             session_switch_loaded,
             session_title_updated,
             rewind_finished,
+            export_finished,
             model_selection_finished,
             compaction_runtime_refresh,
             footer_git_branch_loaded,
@@ -166,6 +167,7 @@ impl DrainResult {
         self.session_switch_loaded.extend(session_switch_loaded);
         self.session_title_updated.extend(session_title_updated);
         self.rewind_finished.extend(rewind_finished);
+        self.export_finished.extend(export_finished);
         self.model_selection_finished
             .extend(model_selection_finished);
         self.compaction_runtime_refresh

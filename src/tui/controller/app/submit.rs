@@ -372,6 +372,10 @@ impl MissionControlApp {
                 self.start_rewind_command(arg, ui_state);
                 return false;
             }
+            TuiSubmitCommand::Export(arg) => {
+                self.start_export(arg, ui_state);
+                return false;
+            }
             TuiSubmitCommand::Compact(arg) => {
                 self.start_compaction(arg.map(str::to_string), ui_state);
                 return false;

@@ -48,7 +48,38 @@ impl CrossProcessFileLock {
                     target.display()
                 );
             }
+            if let Some(lock) = Self::try_acquire(target)? {
+                return Ok(lock);
+            }
+            if !sleep_until(deadline) {
+                anyhow::bail!(
+                    "timed out waiting for file lock {} for {}",
+                    lock_path(target).display(),
+                    target.display()
+                );
+            }
+        }
+    }
 
+    pub(crate) fn acquire_until_cancellable<F>(
+        target: &Path,
+        deadline: Instant,
+        is_canceled: F,
+    ) -> anyhow::Result<Self>
+    where
+        F: Fn() -> bool,
+    {
+        loop {
+            if is_canceled() {
+                anyhow::bail!("prompt canceled");
+            }
+            if Instant::now() >= deadline {
+                anyhow::bail!(
+                    "timed out waiting for file lock {} for {}",
+                    lock_path(target).display(),
+                    target.display()
+                );
+            }
             if let Some(lock) = Self::try_acquire(target)? {
                 return Ok(lock);
             }

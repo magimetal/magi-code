@@ -4,11 +4,13 @@
 
 ## Purpose
 
-Understand persisted JSONL sessions, full structured history replay, automatic retention cleanup, manual and opt-in automatic compaction, context budget behavior, and local cache records.
+Understand persisted JSONL sessions, full structured history replay, private fidelity-preserving export archives, automatic retention cleanup, manual and opt-in automatic compaction, context budget behavior, and local cache records.
 
 ## Details
 
 Sessions are JSONL files under `~/.magi-code/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, rewind events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active. `/changes` reads per-session checkpoint ledgers under `~/.magi-code/checkpoints` and reports only sanitized file-tool snapshot metadata. `/rewind` appends a sanitized local rewind event with target turn, relative paths, statuses, and counts; file bytes, diffs, blob hashes, secret-looking paths, and denied paths are omitted. Existing sessions without checkpoint dirs show empty `/changes` and need no migration. `/prune-sessions [days]` provides manual destructive cleanup; command syntax and interaction behavior live in [Commands and interfaces](commands-and-interfaces.md).
+
+`/export` creates a new owner-private ZIP at `$MC_HOME/exports/<session-id>-<UTC>[-N].zip` (or `~/.magi-code/exports/<session-id>-<UTC>[-N].zip` by default) for the active persisted session. It copies session JSONL byte-for-byte and includes the optional primary metadata sidecar, immutable compaction-history generations, referenced child-session JSONL/metadata/history, and `manifest.json` with member sizes, SHA-256 digests, child relationships, and completeness warnings. Missing or unsafe optional descendants are omitted with bounded warnings; unsafe or missing primary data aborts the export. Existing destination files are never overwritten, and a successful export does not change the active session or invoke a provider.
 
 Checkpoint ledgers remain one ordered JSONL file per session, but new records use serialized durable append rather than rereading and rewriting prior records. Snapshot blobs are synchronized before their referencing record is published. A complete record is flushed and synchronized before success; first-file creation also synchronizes the ledger directory. If final synchronization fails after bytes become visible, the append reports a committed-but-undurable outcome so callers do not retry blindly. Readers accept earlier valid records when a final record is incomplete, report that tail separately, and continue to treat malformed committed middle records as corruption. Blob and session pruning retain the shared checkpoint mutation lock, so pruning cannot pass an in-progress blob/record publication.
 

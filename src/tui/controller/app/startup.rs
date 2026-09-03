@@ -332,9 +332,11 @@ impl MissionControlApp {
         }
         self.cancel_rewind_workers();
         self.cancel_model_selection_workers();
+        self.cancel_export_workers();
 
         let theme_worker_errors = self.join_theme_workers_for_cleanup();
         let rewind_worker_errors = self.join_rewind_workers_for_cleanup();
+        let export_worker_errors = self.join_export_workers_for_cleanup();
         let model_selection_worker_errors = self.join_model_selection_workers_for_cleanup();
         // Theme workers are joined only after TerminalGuard has restored the
         // terminal. Preserve delivery/panic failures for the normal cleanup
@@ -345,6 +347,7 @@ impl MissionControlApp {
         let mut errors = theme_worker_errors;
         errors.extend(rewind_worker_errors);
         errors.extend(model_selection_worker_errors);
+        errors.extend(export_worker_errors);
         errors.extend(self.fast_mode_persistence.cleanup());
 
         if let Some(worker) = critical_worker
@@ -711,6 +714,9 @@ impl MissionControlApp {
         &mut self,
         input_events: &TerminalInputBridge,
     ) -> anyhow::Result<()> {
+        if self.pending_export.is_some() {
+            return Ok(());
+        }
         if self.startup_readiness == StartupReadiness::Failed {
             self.clear_pending_startup_prompt();
             return Ok(());
@@ -828,7 +834,11 @@ impl MissionControlApp {
         if !pending.painted {
             return Ok(None);
         }
-        if self.active_run || self.worker.is_some() || self.pending_session_switch.is_some() {
+        if self.active_run
+            || self.worker.is_some()
+            || self.pending_session_switch.is_some()
+            || self.pending_export.is_some()
+        {
             return Ok(None);
         }
         let Some(flush_ack) = self.initial_prompt_flush_ack.as_ref() else {
