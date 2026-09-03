@@ -40,6 +40,8 @@ pub(super) const SUBAGENT_PROVIDER_RETRY_BACKOFF: Duration = Duration::from_secs
 const SUBAGENT_PROVIDER_RETRY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const SUBAGENT_RESULT_ERROR_CHAR_LIMIT: usize = 8_000;
 pub(super) const SUBAGENT_TRUNCATION_MARKER: &str = "\n[subagent result truncated: original_chars=";
+const SNAPSHOT_EVENT_LIMIT: usize = 200;
+pub(super) const SNAPSHOT_BYTE_LIMIT: usize = 256 * 1024;
 
 pub(super) struct SubagentRunInput<'a> {
     pub(super) id: String,
@@ -92,6 +94,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 error: error.to_string(),
                 finisher: &finisher,
                 session: None,
+                partial_output: None,
             });
         }
     };
@@ -111,6 +114,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     error: format!("subagent session creation failed: {error}"),
                     finisher: &finisher,
                     session: None,
+                    partial_output: None,
                 });
             }
         },
@@ -152,6 +156,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 error: error.to_string(),
                 finisher: &finisher,
                 session: session.as_ref(),
+                partial_output: None,
             });
         }
     };
@@ -205,6 +210,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     error: format!("subagent inherited hook setup failed: {error}"),
                     finisher: &finisher,
                     session: session.as_ref(),
+                    partial_output: None,
                 });
             }
         },
@@ -290,6 +296,10 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 return completed_subagent_result(id, task, cwd, session.as_ref(), output, None);
             }
             Err(error) => {
+                let (error, partial_output) = match error.downcast::<ChildCompactionFailure>() {
+                    Ok(error) => error.into_parts(),
+                    Err(error) => (error, None),
+                };
                 let retryable = crate::providers::error::retryable_provider_error(&error);
                 let can_retry = can_retry_subagent_provider(
                     provider_retry_attempt,
@@ -333,6 +343,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     error,
                     finisher: &finisher,
                     session: session.as_ref(),
+                    partial_output,
                 });
             }
         }
@@ -343,6 +354,46 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
 struct ChildAutoCompactionState {
     count: usize,
     checkpoint_committed: bool,
+}
+
+#[derive(Debug)]
+struct BoundedPartialOutput {
+    text: String,
+    truncated: bool,
+}
+
+#[derive(Debug)]
+struct ChildCompactionFailure {
+    error: anyhow::Error,
+    partial_output: Option<BoundedPartialOutput>,
+}
+
+impl ChildCompactionFailure {
+    fn new(error: anyhow::Error, partial_output: &mut String) -> Self {
+        let mut text = std::mem::take(partial_output);
+        let truncated = truncate_string_field(&mut text, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+        let partial_output = (!text.is_empty()).then_some(BoundedPartialOutput { text, truncated });
+        Self {
+            error,
+            partial_output,
+        }
+    }
+
+    fn into_parts(self) -> (anyhow::Error, Option<BoundedPartialOutput>) {
+        (self.error, self.partial_output)
+    }
+}
+
+impl std::fmt::Display for ChildCompactionFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(formatter)
+    }
+}
+
+impl std::error::Error for ChildCompactionFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.error.as_ref())
+    }
 }
 
 struct ChildTurnRun<'a> {
@@ -413,12 +464,13 @@ fn run_child_turn_with_auto_compaction(
         && current_tokens > hard_threshold
         && compaction_limit.allows(run.auto_compaction_state.count)
     {
-        compact_child_session(
+        compact_child_session_with_partial_output(
             &mut run,
             session,
             compaction,
             current_tokens,
             format!("preflight hard budget ({hard_threshold} tokens)"),
+            &mut combined.text,
         )?;
         run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
         run.auto_compaction_state.checkpoint_committed = true;
@@ -492,12 +544,13 @@ fn run_child_turn_with_auto_compaction(
         let (trigger_tokens, trigger_threshold) = continuation_overflow
             .map(|(tokens, threshold, _)| (tokens, threshold))
             .unwrap_or_else(|| (current_tokens, auto_policy.1.clone()));
-        compact_child_session(
+        compact_child_session_with_partial_output(
             &mut run,
             session,
             compaction,
             trigger_tokens,
             trigger_threshold,
+            &mut combined.text,
         )?;
         run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
         run.auto_compaction_state.checkpoint_committed = true;
@@ -576,9 +629,15 @@ fn compact_child_session(
         custom_instructions: None,
     }) {
         Ok(Some(_)) => Ok(()),
-        Ok(None) => anyhow::bail!(
-            "automatic subagent compaction produced no usable summary; the child session remains authoritative; no child continuation was sent"
-        ),
+        Ok(None) => {
+            let message = format!(
+                "automatic subagent compaction produced no usable summary; {}; partial child output is preserved in the failed child result; no child continuation was sent",
+                child_session_recovery_context(session),
+            );
+            Err(anyhow::anyhow!(
+                crate::agent::runner::bounded_auto_compaction_diagnostic(message)
+            ))
+        }
         Err(error) if crate::cancellation::is_run_canceled(&error) => Err(error),
         Err(error) => {
             if error
@@ -588,12 +647,39 @@ fn compact_child_session(
                 run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
                 run.auto_compaction_state.checkpoint_committed = true;
             }
+            let message = format!(
+                "automatic subagent compaction failed; {}; partial child output is preserved in the failed child result; no child continuation was sent: {}",
+                child_session_recovery_context(session),
+                crate::agent::runner::bounded_auto_compaction_diagnostic(error),
+            );
             Err(anyhow::anyhow!(
-                "automatic subagent compaction failed; the child session remains authoritative; no child continuation was sent: {}",
-                crate::agent::runner::bounded_auto_compaction_diagnostic(error)
+                crate::agent::runner::bounded_auto_compaction_diagnostic(message)
             ))
         }
     }
+}
+
+fn compact_child_session_with_partial_output(
+    run: &mut ChildTurnRun<'_>,
+    session: &Session,
+    compaction: &super::config::SubagentCompactionConfig,
+    current_tokens: usize,
+    threshold: String,
+    partial_output: &mut String,
+) -> anyhow::Result<()> {
+    match compact_child_session(run, session, compaction, current_tokens, threshold) {
+        Ok(()) => Ok(()),
+        Err(error) if crate::cancellation::is_run_canceled(&error) => Err(error),
+        Err(error) => Err(ChildCompactionFailure::new(error, partial_output).into()),
+    }
+}
+
+fn child_session_recovery_context(session: &Session) -> String {
+    format!(
+        "child session id={} path={}",
+        redact_sensitive_text(session.id()),
+        redact_sensitive_text(&session.path().display().to_string()),
+    )
 }
 
 pub(super) fn can_retry_subagent_provider(
@@ -883,21 +969,39 @@ pub(super) struct FailedSubagentInput<'a> {
     error: String,
     finisher: &'a TaskActivityFinisher,
     session: Option<&'a crate::sessions::Session>,
+    partial_output: Option<BoundedPartialOutput>,
 }
 
 pub(super) fn finish_failed_subagent(input: FailedSubagentInput<'_>) -> SubagentTaskResult {
-    let result = failed_result_with_session_and_output(
-        input.id,
-        input.task,
-        input.cwd,
-        input.session.map(|session| session.id().to_string()),
-        input.session.map(|session| session.path().to_path_buf()),
-        input.error,
-        failed_subagent_session_snapshot(input.session),
+    let FailedSubagentInput {
+        config,
+        task_activity_id,
+        id,
+        task,
+        cwd,
+        error,
+        finisher,
+        session,
+        partial_output,
+    } = input;
+    let partial_output = partial_output.filter(|output| !output.text.trim().is_empty());
+    let output_truncated = partial_output
+        .as_ref()
+        .is_some_and(|output| output.truncated);
+    let output = partial_output
+        .map(|output| output.text)
+        .or_else(|| failed_subagent_session_snapshot(session));
+    let mut result = failed_result_with_session_and_output(
+        id,
+        task,
+        cwd,
+        session.map(|session| session.id().to_string()),
+        session.map(|session| session.path().to_path_buf()),
+        error,
+        output,
     );
-    input
-        .finisher
-        .finish(input.config, input.task_activity_id, ActivityStatus::Failed);
+    result.output_truncated |= output_truncated;
+    finisher.finish(config, task_activity_id, ActivityStatus::Failed);
     result
 }
 
@@ -931,6 +1035,9 @@ pub(super) fn failed_result_with_session_and_output(
     error: String,
     output: Option<String>,
 ) -> SubagentTaskResult {
+    let mut output = output.unwrap_or_default();
+    let output_was_truncated =
+        truncate_string_field(&mut output, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
     SubagentTaskResult {
         id,
         status: SubagentStatus::Failed,
@@ -942,9 +1049,9 @@ pub(super) fn failed_result_with_session_and_output(
         session_path,
         total_tokens: None,
         changed_files: Vec::new(),
-        output: output.unwrap_or_default(),
+        output,
         structured_output: None,
-        output_truncated: false,
+        output_truncated: output_was_truncated,
         error: Some(redact_sensitive_text(&error)),
     }
 }
@@ -956,8 +1063,6 @@ pub(super) fn format_duration(duration: Duration) -> String {
 pub(super) fn failed_subagent_session_snapshot(
     session: Option<&crate::sessions::Session>,
 ) -> Option<String> {
-    const SNAPSHOT_EVENT_LIMIT: usize = 200;
-    const SNAPSHOT_BYTE_LIMIT: usize = 256 * 1024;
     let session = session?;
     let events = session
         .read_recent_events_tolerant(SNAPSHOT_EVENT_LIMIT, SNAPSHOT_BYTE_LIMIT)
@@ -985,6 +1090,19 @@ pub(super) fn failed_subagent_session_snapshot(
             }
             Some(SessionEventKind::AbortRecovery) => {
                 recovery.push(format!("abort recovery: {}", event.payload));
+            }
+            Some(SessionEventKind::TurnStatus) => {
+                if let Some(payload) = event.turn_status_payload()
+                    && matches!(
+                        payload.status,
+                        crate::sessions::TurnStatus::Cancelled
+                            | crate::sessions::TurnStatus::Failed
+                            | crate::sessions::TurnStatus::CompactionRequired
+                    )
+                    && let Some(text) = payload.assistant_text
+                {
+                    authoritative_assistant_output = Some(text);
+                }
             }
             _ => {}
         }

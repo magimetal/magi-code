@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Updated Mission Control's context usage display as soon as compaction completes instead of waiting for the next agent turn.
+- Improved subagent cancellation and automatic-compaction failure diagnostics with bounded partial output, child-session recovery context, and persisted failed-turn summaries.
 
 ### Changed
 

@@ -156,6 +156,7 @@ pub(super) struct SchedulerTaskState {
     session_path: Option<PathBuf>,
     last_progress: Option<Instant>,
     completed: bool,
+    result_received: bool,
     finisher: TaskActivityFinisher,
     cancel_handle: AgentCancellationHandle,
 }
@@ -256,6 +257,7 @@ impl SubagentScheduler {
                     session_path: None,
                     last_progress: None,
                     completed: false,
+                    result_received: false,
                     finisher: TaskActivityFinisher::new(),
                     cancel_handle,
                 }
@@ -298,11 +300,7 @@ impl SubagentScheduler {
             if self.config.cancellation.is_canceled() {
                 let cleanup_warning =
                     self.cancel_and_drain_workers(&mut workers, &receiver, &mut results)?;
-                let error: anyhow::Error = self.config.cancellation.check().unwrap_err();
-                return Err(match cleanup_warning {
-                    Some(warning) => error.context(warning),
-                    None => error,
-                });
+                return self.output_after_cancellation(&mut results, cleanup_warning);
             }
             match receiver.recv_timeout(self.wait.poll_interval) {
                 Ok(event) => {
@@ -327,7 +325,11 @@ impl SubagentScheduler {
             }
         }
 
-        self.config.cancellation.check()?;
+        if self.config.cancellation.is_canceled() {
+            let cleanup_warning =
+                self.cancel_and_drain_workers(&mut workers, &receiver, &mut results)?;
+            return self.output_after_cancellation(&mut results, cleanup_warning);
+        }
         if !observed_stall && remaining == 0 {
             self.wait_for_worker_completion(&mut workers, &receiver, &mut results, &mut remaining)?;
         }
@@ -340,7 +342,9 @@ impl SubagentScheduler {
             )?;
         }
         if self.config.cancellation.is_canceled() {
-            self.config.cancellation.check()?;
+            let cleanup_warning =
+                self.cancel_and_drain_workers(&mut workers, &receiver, &mut results)?;
+            return self.output_after_cancellation(&mut results, cleanup_warning);
         }
         if let Some(error) = worker_error {
             return Err(error);
@@ -350,6 +354,56 @@ impl SubagentScheduler {
             .enumerate()
             .map(|(index, result)| {
                 result.ok_or_else(|| anyhow::anyhow!("subagent result missing at index {index}"))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(output_from_results(results))
+    }
+
+    fn output_after_cancellation(
+        &mut self,
+        results: &mut [Option<SubagentTaskResult>],
+        cleanup_warning: Option<String>,
+    ) -> anyhow::Result<SubagentsOutput> {
+        let cancellation_message = self.config.cancellation.check().unwrap_err().to_string();
+        let error = match cleanup_warning.as_deref() {
+            Some(warning) => format!("{cancellation_message}; {warning}"),
+            None => cancellation_message,
+        };
+        for index in 0..self.states.len() {
+            if self.states[index].result_received {
+                continue;
+            }
+            if self.states[index].completed {
+                let (id, task, cwd, session_id, session_path) = {
+                    let state = self.state_mut(index)?;
+                    (
+                        state.prepared.id.clone(),
+                        state.prepared.task.clone(),
+                        state.prepared.cwd.clone(),
+                        state.session_id.clone(),
+                        state.session_path.clone(),
+                    )
+                };
+                results[index] = Some(failed_result_with_session(
+                    id,
+                    task,
+                    cwd,
+                    session_id,
+                    session_path,
+                    error.clone(),
+                ));
+            } else {
+                let mut remaining = 1;
+                self.fail_task(index, error.clone(), results, &mut remaining)?;
+            }
+        }
+        let results = results
+            .iter_mut()
+            .enumerate()
+            .map(|(index, result)| {
+                result
+                    .take()
+                    .ok_or_else(|| anyhow::anyhow!("subagent result missing at index {index}"))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(output_from_results(results))
@@ -391,7 +445,7 @@ impl SubagentScheduler {
         results: &mut [Option<SubagentTaskResult>],
         remaining: &mut usize,
     ) -> anyhow::Result<()> {
-        self.wait_for_worker_shutdown_until(workers, receiver, results, remaining, None)
+        self.wait_for_worker_shutdown_until(workers, receiver, results, remaining, None, false)
             .map(|_| ())
     }
 
@@ -403,8 +457,15 @@ impl SubagentScheduler {
         remaining: &mut usize,
     ) -> anyhow::Result<()> {
         let deadline = Instant::now() + SCHEDULER_WORKER_SHUTDOWN_TIMEOUT;
-        self.wait_for_worker_shutdown_until(workers, receiver, results, remaining, Some(deadline))
-            .map(|_| ())
+        self.wait_for_worker_shutdown_until(
+            workers,
+            receiver,
+            results,
+            remaining,
+            Some(deadline),
+            false,
+        )
+        .map(|_| ())
     }
 
     fn wait_for_worker_shutdown_until(
@@ -414,6 +475,7 @@ impl SubagentScheduler {
         results: &mut [Option<SubagentTaskResult>],
         remaining: &mut usize,
         deadline: Option<Instant>,
+        ignore_worker_failures: bool,
     ) -> anyhow::Result<Option<String>> {
         while !workers.is_empty() {
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -424,13 +486,23 @@ impl SubagentScheduler {
                 .unwrap_or(self.wait.poll_interval)
                 .min(self.wait.poll_interval);
             match receiver.recv_timeout(wait) {
-                Ok(event) => self.apply_worker_event(event, results, remaining)?,
+                Ok(event) => {
+                    let ignore = matches!(&event, WorkerEvent::WorkerFailed(_))
+                        && (ignore_worker_failures || self.config.cancellation.is_canceled());
+                    if !ignore {
+                        self.apply_worker_event(event, results, remaining)?;
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {}
             }
             join_finished_workers(workers);
         }
         while let Ok(event) = receiver.try_recv() {
-            self.apply_worker_event(event, results, remaining)?;
+            let ignore = matches!(&event, WorkerEvent::WorkerFailed(_))
+                && (ignore_worker_failures || self.config.cancellation.is_canceled());
+            if !ignore {
+                self.apply_worker_event(event, results, remaining)?;
+            }
         }
         if workers.is_empty() {
             Ok(None)
@@ -459,7 +531,15 @@ impl SubagentScheduler {
     ) -> anyhow::Result<Option<String>> {
         self.cancel_unfinished_tasks();
         let deadline = Instant::now() + SCHEDULER_WORKER_SHUTDOWN_TIMEOUT;
-        self.wait_for_worker_shutdown_until(workers, receiver, results, &mut 0, Some(deadline))
+        let ignore_worker_failures = self.config.cancellation.is_canceled();
+        self.wait_for_worker_shutdown_until(
+            workers,
+            receiver,
+            results,
+            &mut 0,
+            Some(deadline),
+            ignore_worker_failures,
+        )
     }
 
     fn run_worker(
@@ -534,6 +614,7 @@ impl SubagentScheduler {
                 let state = self.state_mut(index)?;
                 if !state.completed {
                     state.completed = true;
+                    state.result_received = true;
                     results[index] = Some(*result);
                     *remaining = remaining.saturating_sub(1);
                 }
@@ -649,6 +730,25 @@ impl SubagentScheduler {
             .lock()
             .map_err(|_| anyhow::anyhow!("subagent queue mutex poisoned"))
             .map(|mut queue| queue.next())
+    }
+
+    #[cfg(test)]
+    pub(super) fn apply_worker_event_for_test(
+        &mut self,
+        event: WorkerEvent,
+        results: &mut [Option<SubagentTaskResult>],
+        remaining: &mut usize,
+    ) -> anyhow::Result<()> {
+        self.apply_worker_event(event, results, remaining)
+    }
+
+    #[cfg(test)]
+    pub(super) fn output_after_cancellation_for_test(
+        &mut self,
+        results: &mut [Option<SubagentTaskResult>],
+        cleanup_warning: Option<String>,
+    ) -> anyhow::Result<SubagentsOutput> {
+        self.output_after_cancellation(results, cleanup_warning)
     }
 
     #[cfg(test)]

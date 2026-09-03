@@ -80,13 +80,31 @@ impl<'a> SessionPersistence<'a> {
         assistant_text: &str,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
+        self.record_terminal_status_with_error(status, assistant_text, None, output_sink)
+    }
+
+    pub(super) fn record_terminal_status_with_error(
+        &mut self,
+        status: TurnStatus,
+        assistant_text: &str,
+        error: Option<&anyhow::Error>,
+        output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    ) -> anyhow::Result<()> {
         if self.terminal_status_recorded {
             return Ok(());
         }
         self.terminal_status_recorded = true;
+        let error_summary = (status == TurnStatus::Failed)
+            .then(|| error.map(safe_error_message))
+            .flatten();
         let _ = self.try_record(
             SessionEventKind::TurnStatus,
-            TurnStatusPayload::new(status, Some(assistant_text)).into_value()?,
+            TurnStatusPayload::new_with_error_summary(
+                status,
+                Some(assistant_text),
+                error_summary.as_deref(),
+            )
+            .into_value()?,
             output_sink,
         );
         Ok(())

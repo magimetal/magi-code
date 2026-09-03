@@ -123,18 +123,67 @@ pub(crate) enum TurnStatus {
     Complete,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct TurnStatusPayload {
     pub(crate) status: TurnStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) assistant_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) error_summary: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawTurnStatusPayload {
+    status: TurnStatus,
+    #[serde(default)]
+    assistant_text: Option<String>,
+    #[serde(default)]
+    error_summary: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for TurnStatusPayload {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = RawTurnStatusPayload::deserialize(deserializer)?;
+        Ok(Self::new_with_error_summary(
+            raw.status,
+            raw.assistant_text.as_deref(),
+            raw.error_summary.as_deref(),
+        ))
+    }
+}
+
+const TURN_STATUS_ERROR_SUMMARY_MAX_CHARS: usize = 2_000;
+
+fn sanitize_turn_status_error_summary(summary: &str) -> Option<String> {
+    let sanitized = crate::output::sanitize_display_text(summary);
+    let trimmed = sanitized.trim();
+    (!trimmed.is_empty()).then(|| {
+        trimmed
+            .chars()
+            .take(TURN_STATUS_ERROR_SUMMARY_MAX_CHARS)
+            .collect()
+    })
 }
 
 impl TurnStatusPayload {
     pub(crate) fn new(status: TurnStatus, assistant_text: Option<&str>) -> Self {
+        Self::new_with_error_summary(status, assistant_text, None)
+    }
+
+    pub(crate) fn new_with_error_summary(
+        status: TurnStatus,
+        assistant_text: Option<&str>,
+        error_summary: Option<&str>,
+    ) -> Self {
         Self {
             status,
             assistant_text: assistant_text.map(str::to_string),
+            error_summary: (status == TurnStatus::Failed)
+                .then(|| error_summary.and_then(sanitize_turn_status_error_summary))
+                .flatten(),
         }
     }
 
@@ -198,9 +247,18 @@ impl SessionEvent {
             .get("assistant_text")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let error_summary = (status == TurnStatus::Failed)
+            .then(|| {
+                self.payload
+                    .get("error_summary")
+                    .and_then(Value::as_str)
+                    .and_then(sanitize_turn_status_error_summary)
+            })
+            .flatten();
         Some(TurnStatusPayload {
             status,
             assistant_text,
+            error_summary,
         })
     }
 }
@@ -335,6 +393,69 @@ mod tests {
             serde_json::to_value(TurnStatus::Cancelled).unwrap(),
             json!("cancelled")
         );
+    }
+
+    #[test]
+    fn failed_turn_status_payload_keeps_partial_text_and_sanitizes_error_summary() {
+        let raw_summary = format!(
+            "provider failed: api_key=secret-value\u{1b}[31m{}",
+            "x".repeat(TURN_STATUS_ERROR_SUMMARY_MAX_CHARS + 100)
+        );
+        let failed = TurnStatusPayload::new_with_error_summary(
+            TurnStatus::Failed,
+            Some("partial answer"),
+            Some(&raw_summary),
+        );
+
+        assert_eq!(failed.assistant_text.as_deref(), Some("partial answer"));
+        let summary = failed.error_summary.as_deref().expect("error summary");
+        assert!(summary.chars().count() <= TURN_STATUS_ERROR_SUMMARY_MAX_CHARS);
+        assert!(!summary.contains("secret-value"));
+        assert!(!summary.contains('\u{1b}'));
+        assert_eq!(
+            serde_json::to_value(&failed).unwrap()["error_summary"],
+            summary
+        );
+
+        let cancelled = TurnStatusPayload::new_with_error_summary(
+            TurnStatus::Cancelled,
+            Some("partial answer"),
+            Some(&raw_summary),
+        );
+        assert_eq!(cancelled.error_summary, None);
+
+        let deserialized_failed: TurnStatusPayload = serde_json::from_value(json!({
+            "status": "failed",
+            "error_summary": raw_summary.clone()
+        }))
+        .unwrap();
+        assert_eq!(deserialized_failed.error_summary.as_deref(), Some(summary));
+
+        let deserialized_cancelled: TurnStatusPayload = serde_json::from_value(json!({
+            "status": "cancelled",
+            "error_summary": raw_summary.clone()
+        }))
+        .unwrap();
+        assert_eq!(deserialized_cancelled.error_summary, None);
+        let temp = TempDir::new().unwrap();
+        let event = SessionEvent::new_kind(
+            SessionEventKind::TurnStatus,
+            "session".to_string(),
+            temp.path().to_path_buf(),
+            json!({
+                "status": "failed",
+                "assistant_text": "partial answer",
+                "error_summary": raw_summary.clone()
+            }),
+        );
+        let parsed = event.turn_status_payload().unwrap();
+        assert_eq!(parsed.assistant_text.as_deref(), Some("partial answer"));
+        assert_eq!(parsed.error_summary.as_deref(), Some(summary));
+
+        let legacy: TurnStatusPayload =
+            serde_json::from_value(json!({"status": "failed"})).unwrap();
+        assert_eq!(legacy.assistant_text, None);
+        assert_eq!(legacy.error_summary, None);
     }
 
     #[test]
