@@ -395,11 +395,6 @@ fn long_range_replacement_keeps_native_two_step_undo_and_redo_history() {
         editor.replace_byte_range(start, start + 4, "yz", 1, 80),
         PromptEditResult::Changed
     );
-    println!(
-        "ACTUAL {} EXPECT {}",
-        editor.text().len(),
-        after_replacement.len()
-    );
     assert_eq!(editor.text(), after_replacement);
 
     // `TextArea::insert_str` deletes the selection and inserts the replacement as
@@ -737,4 +732,336 @@ proptest::proptest! {
         assert_eq!(editor.text(), text);
         assert!(text.is_char_boundary(editor.cursor()));
     }
+
+}
+
+#[test]
+fn large_paste_uses_a_safe_label_but_expands_for_prompt_text() {
+    let payload = (1..=320)
+        .map(|line| format!("line-{line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut editor = PromptEditor::default();
+
+    assert_eq!(
+        editor.insert_paste(&payload, 1, 80),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.visible_text(), "[Pasted #1 · 320 lines]");
+    assert_eq!(editor.text(), payload);
+    assert_eq!(editor.cursor(), payload.len());
+    assert!(!format!("{editor:?}").contains("line-1"));
+}
+
+#[test]
+fn paste_collapse_uses_line_and_byte_boundaries() {
+    let mut editor = PromptEditor::default();
+    assert_eq!(
+        editor.insert_paste("a\nb", 1, 80),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.visible_text(), "a\nb");
+
+    editor.clear();
+    let short = "x".repeat(COLLAPSED_PASTE_BYTE_THRESHOLD);
+    assert_eq!(
+        editor.insert_paste(&short, 1, 80),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.visible_text(), short);
+
+    editor.clear();
+    let long = "x".repeat(COLLAPSED_PASTE_BYTE_THRESHOLD + 1);
+    assert_eq!(editor.insert_paste(&long, 1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.visible_text(), "[Pasted #1 · 1 lines]");
+    assert_eq!(editor.text(), long);
+}
+
+#[test]
+fn slash_and_shell_pastes_remain_ordinary_text() {
+    for payload in ["/help\none\ntwo", "!echo hi\none\ntwo"] {
+        let mut editor = PromptEditor::default();
+        assert_eq!(
+            editor.insert_paste(payload, 1, 80),
+            PromptEditResult::Changed
+        );
+        assert_eq!(editor.visible_text(), payload);
+        assert_eq!(editor.text(), payload);
+    }
+}
+
+#[test]
+fn collapsed_paste_is_one_indivisible_edit_for_movement_deletion_and_history() {
+    let payload = "one\ntwo\nthree";
+    let mut editor = PromptEditor::default();
+    editor.insert_paste(payload, 1, 80);
+
+    assert_eq!(editor.move_left(1, 80), PromptMovementOutcome::Moved);
+    assert_eq!(editor.cursor(), 0);
+    assert_eq!(editor.move_right(1, 80), PromptMovementOutcome::Moved);
+    assert_eq!(editor.cursor(), payload.len());
+    assert_eq!(editor.backspace(1, 80), PromptEditResult::Changed);
+    assert!(editor.text().is_empty());
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), payload);
+    assert_eq!(editor.redo(1, 80), PromptEditResult::Changed);
+    assert!(editor.text().is_empty());
+}
+#[test]
+fn second_collapsed_paste_undo_restores_cursor_after_movement() {
+    let first = "one\ntwo\nthree";
+    let second = "four\nfive\nsix";
+    let mut editor = PromptEditor::default();
+
+    assert_eq!(editor.insert_paste(first, 1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.move_left(1, 80), PromptMovementOutcome::Moved);
+    let cursor_before_second = editor.cursor();
+    assert_eq!(cursor_before_second, 0);
+
+    assert_eq!(
+        editor.insert_paste(second, 1, 80),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), first);
+    assert_eq!(editor.cursor(), cursor_before_second);
+}
+
+#[test]
+fn collapsed_paste_history_keeps_prior_native_edits_in_the_same_undo_chain() {
+    let payload = "one\ntwo\nthree";
+    let mut editor = PromptEditor::default();
+    editor.insert_char('a', 1, 80);
+    editor.insert_char('b', 1, 80);
+    editor.insert_paste(payload, 1, 80);
+
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), "ab");
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), "a");
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
+    assert!(editor.text().is_empty());
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Unchanged);
+
+    assert_eq!(editor.redo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), "a");
+    assert_eq!(editor.redo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), "ab");
+    assert_eq!(editor.redo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), format!("ab{payload}"));
+    assert_eq!(editor.redo(1, 80), PromptEditResult::Unchanged);
+}
+
+#[test]
+fn selection_and_submit_expand_collapsed_paste_payload() {
+    let payload = "one\ntwo\nthree";
+    let prefix = "before ";
+    let mut editor = PromptEditor::new(prefix, prefix.len());
+    editor.insert_paste(payload, 1, 80);
+
+    assert_eq!(
+        editor.start_selection_at(prefix.len() + 1),
+        PromptMovementOutcome::Moved
+    );
+    assert_eq!(
+        editor.update_selection_at(prefix.len() + payload.len() - 1),
+        PromptMovementOutcome::Moved
+    );
+    assert_eq!(editor.selection_text().as_deref(), Some(payload));
+    assert_eq!(
+        editor.selection_byte_range(),
+        Some((prefix.len(), prefix.len() + payload.len()))
+    );
+    assert_eq!(editor.take_for_submit(), format!("{prefix}{payload}"));
+}
+
+#[test]
+fn expanded_prompt_limit_rejects_edits_without_truncating_a_collapsed_payload() {
+    let payload = "one\ntwo\nthree";
+    let prefix = "x".repeat(MAX_PROMPT_BYTES - payload.len());
+    let mut editor = PromptEditor::new(&prefix, prefix.len());
+    assert_eq!(
+        editor.insert_paste(payload, 1, 80),
+        PromptEditResult::Changed
+    );
+    let before = editor.text();
+    let before_cursor = editor.cursor();
+    assert_eq!(
+        editor.insert_paste("y", 1, 80),
+        PromptEditResult::RejectedTooLarge
+    );
+    assert_eq!(editor.text(), before);
+    assert_eq!(editor.cursor(), before_cursor);
+}
+
+#[test]
+fn three_line_collapsed_paste_at_the_limit_uses_checked_expanded_bytes() {
+    let payload = "a\nb\nc";
+    let prefix = "x".repeat(MAX_PROMPT_BYTES - payload.len());
+    let mut editor = PromptEditor::new(&prefix, prefix.len());
+
+    assert_eq!(
+        editor.insert_paste(payload, 1, 80),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.checked_expanded_text_len(), Some(MAX_PROMPT_BYTES));
+    assert_eq!(editor.text().len(), MAX_PROMPT_BYTES);
+    assert!(editor.visible_text().ends_with("[Pasted #1 · 3 lines]"));
+    assert_eq!(
+        editor.insert_char('x', 1, 80),
+        PromptEditResult::RejectedTooLarge
+    );
+}
+#[test]
+fn multiple_collapsed_pastes_keep_payloads_and_delete_as_atoms() {
+    let first = "one\ntwo\nthree";
+    let second = "four\nfive\nsix";
+    let mut editor = PromptEditor::default();
+
+    assert_eq!(editor.insert_paste(first, 1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.insert_char(' ', 1, 80), PromptEditResult::Changed);
+    assert_eq!(
+        editor.insert_paste(second, 1, 80),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.text(), format!("{first} {second}"));
+    assert_eq!(
+        editor.visible_text(),
+        "[Pasted #1 · 3 lines] [Pasted #2 · 3 lines]"
+    );
+
+    assert_eq!(editor.backspace(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), format!("{first} "));
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), format!("{first} {second}"));
+
+    editor.move_to_byte(first.len() + 1, 1, 80);
+    assert_eq!(editor.delete_forward(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), format!("{first} "));
+}
+
+#[test]
+fn selection_crossing_a_collapsed_paste_deletes_the_whole_atom() {
+    let payload = "one\ntwo\nthree";
+    let mut editor = PromptEditor::new("pre", 3);
+    editor.insert_paste(payload, 1, 80);
+    editor.insert_char('s', 1, 80);
+
+    editor.start_selection_at(0);
+    editor.update_selection_at("pre".len() + 1);
+    let expected_selection = format!("pre{payload}");
+    assert_eq!(
+        editor.selection_text().as_deref(),
+        Some(expected_selection.as_str())
+    );
+    assert_eq!(editor.backspace(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), "s");
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), format!("pre{payload}s"));
+}
+
+#[test]
+fn rejected_submit_restores_collapsed_payload_and_visible_label() {
+    let payload = "one\ntwo\nthree";
+    let mut editor = PromptEditor::default();
+    editor.insert_paste(payload, 1, 80);
+
+    assert_eq!(editor.take_for_submit(), payload);
+    assert!(editor.is_empty());
+    assert_eq!(
+        editor.restore_rejected_submit("ignored fallback".to_string()),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.text(), payload);
+    assert_eq!(editor.visible_text(), "[Pasted #1 · 3 lines]");
+    assert_eq!(editor.cursor(), payload.len());
+}
+
+#[test]
+fn collapsed_atom_selection_maps_mouse_endpoints_by_drag_direction() {
+    let payload = "one\ntwo\nthree";
+    let inside_payload = payload.find("two").unwrap() + 1;
+
+    let mut reverse = PromptEditor::default();
+    reverse.insert_paste(payload, 1, 80);
+    reverse.move_to_byte(payload.len(), 1, 80);
+    reverse.start_selection_at(payload.len());
+    assert_eq!(
+        reverse.update_selection_at(inside_payload),
+        PromptMovementOutcome::Moved
+    );
+    assert_eq!(reverse.selection_text().as_deref(), Some(payload));
+
+    let mut forward = PromptEditor::default();
+    forward.insert_paste(payload, 1, 80);
+    forward.move_to_byte(0, 1, 80);
+    forward.start_selection_at(0);
+    assert_eq!(
+        forward.update_selection_at(inside_payload),
+        PromptMovementOutcome::Moved
+    );
+    assert_eq!(forward.selection_text().as_deref(), Some(payload));
+}
+
+#[test]
+fn typed_paste_label_lookalike_remains_normal_text() {
+    let label = "[Pasted #1 · 3 lines]";
+    let mut editor = PromptEditor::default();
+    for ch in label.chars() {
+        assert_eq!(editor.insert_char(ch, 1, 80), PromptEditResult::Changed);
+    }
+
+    assert_eq!(editor.visible_text(), label);
+    assert_eq!(editor.backspace(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), &label[..label.len() - 1]);
+}
+
+#[test]
+fn deleting_atom_before_identical_typed_label_tracks_backward_range() {
+    let payload = "one\ntwo\nthree";
+    let label = "[Pasted #1 · 3 lines]";
+    let mut editor = PromptEditor::default();
+
+    assert_eq!(
+        editor.insert_paste(payload, 1, 80),
+        PromptEditResult::Changed
+    );
+    for ch in label.chars() {
+        assert_eq!(editor.insert_char(ch, 1, 80), PromptEditResult::Changed);
+    }
+    assert_eq!(editor.visible_text(), format!("{label}{label}"));
+
+    assert_eq!(
+        editor.move_to_byte(payload.len(), 1, 80),
+        PromptMovementOutcome::Moved
+    );
+    assert_eq!(editor.backspace(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.visible_text(), label);
+    assert_eq!(editor.text(), label);
+    assert_eq!(editor.take_for_submit(), label);
+}
+
+#[test]
+fn deleting_atom_after_identical_typed_label_tracks_forward_range() {
+    let payload = "one\ntwo\nthree";
+    let label = "[Pasted #1 · 3 lines]";
+    let mut editor = PromptEditor::default();
+
+    for ch in label.chars() {
+        assert_eq!(editor.insert_char(ch, 1, 80), PromptEditResult::Changed);
+    }
+    assert_eq!(
+        editor.insert_paste(payload, 1, 80),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.visible_text(), format!("{label}{label}"));
+
+    assert_eq!(
+        editor.move_to_byte(label.len(), 1, 80),
+        PromptMovementOutcome::Moved
+    );
+    assert_eq!(editor.delete_forward(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.visible_text(), label);
+    assert_eq!(editor.text(), label);
+    assert_eq!(editor.take_for_submit(), label);
 }

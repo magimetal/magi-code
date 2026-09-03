@@ -178,6 +178,8 @@ fn transcript_card_content_marker(
                 is_bash_mode_response_card(state, entry_index, tool_capability);
             hash = hash_combine(hash, if bash_mode_response { 1 } else { 0 });
         }
+        // Activity reducers invalidate linked transcript entries when usage changes.
+        // Do not scan the activity tree here; projection is on the render hot path.
     }
     hash
 }

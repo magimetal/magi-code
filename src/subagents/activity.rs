@@ -59,6 +59,68 @@ pub(super) struct ActiveCompactionActivity {
     metadata: ActivityMetadata,
 }
 
+#[derive(Debug, Default)]
+pub(super) struct UsageAccumulator {
+    cumulative: crate::output::NormalizedUsageSnapshot,
+    active_sequence: Option<u64>,
+    active: Option<crate::output::NormalizedUsageSnapshot>,
+    finalized_sequence: Option<u64>,
+    has_usage: bool,
+}
+impl UsageAccumulator {
+    pub(super) fn observe(
+        &mut self,
+        sequence: u64,
+        usage: crate::output::NormalizedUsageSnapshot,
+        final_usage: bool,
+    ) -> crate::output::NormalizedUsageSnapshot {
+        if self.finalized_sequence.is_some_and(|v| sequence <= v) {
+            return self.cumulative;
+        }
+        if self.active_sequence != Some(sequence) {
+            self.finalize_active();
+            self.active_sequence = Some(sequence);
+        }
+        self.active = Some(usage);
+        if final_usage {
+            self.finalize_active();
+            self.finalized_sequence = Some(sequence);
+            return self.cumulative;
+        }
+        let mut live = self.cumulative;
+        if let Some(active) = self.active {
+            live.effective_input = live.effective_input.saturating_add(active.effective_input);
+            live.output = live.output.saturating_add(active.output);
+            live.cache_read = live.cache_read.saturating_add(active.cache_read);
+            live.cache_known = if self.has_usage {
+                live.cache_known && active.cache_known
+            } else {
+                active.cache_known
+            };
+        }
+        live
+    }
+    fn finalize_active(&mut self) {
+        if let Some(u) = self.active.take() {
+            self.cumulative.effective_input = self
+                .cumulative
+                .effective_input
+                .saturating_add(u.effective_input);
+            self.cumulative.output = self.cumulative.output.saturating_add(u.output);
+            self.cumulative.cache_read = self.cumulative.cache_read.saturating_add(u.cache_read);
+            self.cumulative.cache_known = if self.has_usage {
+                self.cumulative.cache_known && u.cache_known
+            } else {
+                u.cache_known
+            };
+            self.has_usage = true;
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn snapshot(&self) -> crate::output::NormalizedUsageSnapshot {
+        self.cumulative
+    }
+}
 pub(super) struct SubagentActivitySink {
     pub(super) parent_id: ActivityId,
     pub(super) activity_sender: Option<ActivitySender>,
@@ -71,8 +133,8 @@ pub(super) struct SubagentActivitySink {
     pub(super) changed_files: BTreeSet<PathBuf>,
     pub(super) compaction_sequence: usize,
     pub(super) active_compaction: Option<ActiveCompactionActivity>,
+    pub(super) usage_by_request: UsageAccumulator,
 }
-
 impl SubagentActivitySink {
     pub(super) fn has_filesystem_changes(&self) -> bool {
         !self.changed_files.is_empty()
@@ -300,6 +362,22 @@ impl AgentOutputSink for SubagentActivitySink {
         {
             return Ok(());
         }
+        if let OutputEvent::UsageSnapshot {
+            usage,
+            request_sequence,
+            final_usage,
+        } = event
+        {
+            let cumulative = self
+                .usage_by_request
+                .observe(request_sequence, usage, final_usage);
+            return self.activity_event(ActivityEvent::UsageSnapshot {
+                id: self.parent_id.clone(),
+                usage: cumulative,
+                request_sequence,
+                final_usage,
+            });
+        }
         match event {
             OutputEvent::ToolStarted { call, label } => {
                 self.close_reasoning_summary_group();
@@ -400,7 +478,8 @@ impl AgentOutputSink for SubagentActivitySink {
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::ProviderContextInjection { .. }
-            | OutputEvent::SubdirInstructionInjection { .. } => {
+            | OutputEvent::SubdirInstructionInjection { .. }
+            | OutputEvent::UsageSnapshot { .. } => {
                 self.close_reasoning_summary_group();
                 Ok(())
             }
@@ -408,7 +487,10 @@ impl AgentOutputSink for SubagentActivitySink {
     }
 
     fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
-        if !matches!(event, ActivityEvent::UsageUpdate { .. }) {
+        if !matches!(
+            event,
+            ActivityEvent::UsageUpdate { .. } | ActivityEvent::UsageSnapshot { .. }
+        ) {
             self.close_reasoning_summary_group();
         }
         self.emit_activity_event_raw(event)

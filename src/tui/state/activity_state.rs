@@ -307,6 +307,7 @@ impl MissionControlState {
             ActivityEvent::Started { id, .. }
             | ActivityEvent::Delta { id, .. }
             | ActivityEvent::UsageUpdate { id, .. }
+            | ActivityEvent::UsageSnapshot { id, .. }
             | ActivityEvent::ToolStartedDetail { id, .. }
             | ActivityEvent::ToolResultDetail { id, .. }
             | ActivityEvent::FinalPreview { id, .. }
@@ -402,6 +403,7 @@ impl MissionControlState {
                         } else {
                             None
                         },
+                        usage: self.nodes.get(&id).and_then(|n| n.usage),
                     },
                 );
                 invalidate_visible_nodes |= self.reattach_waiting_children(&id);
@@ -437,6 +439,7 @@ impl MissionControlState {
                             preview_truncated: false,
                             tool_detail: None,
                             hash_edit_tree_summary: None,
+                            usage: None,
                         },
                     );
                 }
@@ -460,6 +463,11 @@ impl MissionControlState {
                     source,
                     request_sequence,
                 );
+            }
+            ActivityEvent::UsageSnapshot { id, usage, .. } => {
+                if let Some(node) = self.nodes.get_mut(&id) {
+                    node.usage = Some(usage);
+                }
             }
             ActivityEvent::ToolStartedDetail { id, detail }
             | ActivityEvent::ToolResultDetail { id, detail } => {
@@ -486,6 +494,7 @@ impl MissionControlState {
                             preview_truncated: false,
                             tool_detail: Some(detail),
                             hash_edit_tree_summary,
+                            usage: None,
                         },
                     );
                 } else if let Some(node) = self.nodes.get_mut(&id)
@@ -551,6 +560,7 @@ impl MissionControlState {
                             own_update_sequence: 0,
                             preview: String::new(),
                             preview_truncated: false,
+                            usage: None,
                             tool_detail: None,
                             hash_edit_tree_summary: None,
                         },

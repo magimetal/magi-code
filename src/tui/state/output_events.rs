@@ -128,6 +128,7 @@ impl MissionControlState {
                     *request_sequence,
                 );
             }
+            OutputEvent::UsageSnapshot { .. } => {}
             OutputEvent::ThinkingSummaryDelta { text } => {
                 let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
@@ -880,6 +881,7 @@ impl MissionControlState {
                     own_update_sequence: 0,
                     preview: String::new(),
                     preview_truncated: false,
+                    usage: None,
                     tool_detail: None,
                     hash_edit_tree_summary: None,
                 },

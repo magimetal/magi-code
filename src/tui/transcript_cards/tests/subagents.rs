@@ -418,3 +418,180 @@ fn subagent_card_handles_no_separator_label_shape() {
     assert!(rendered.contains("g1"), "{rendered}");
     assert!(rendered.contains("inspect"), "{rendered}");
 }
+
+#[test]
+fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
+    let mut state = linked_tool_state(
+        "usage-batch",
+        "subagents",
+        "subagents • 2 tasks",
+        ActivityStatus::Running,
+        vec![("tasks".into(), "2".into())],
+        "",
+    );
+    let parent = ActivityId::new("usage-batch");
+    for (task, status) in [
+        ("g1", ActivityStatus::Running),
+        ("g2", ActivityStatus::Success),
+    ] {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.child(task),
+            parent_id: Some(parent.clone()),
+            kind: ActivityKind::SubagentTask,
+            status,
+            metadata: ActivityMetadata::new(format!("{task} • inspect")),
+        });
+    }
+    assert!(project_cards(&state)[0].children[0].usage.is_none());
+    let g1 = parent.child("g1");
+    state.apply_activity_event(ActivityEvent::UsageSnapshot {
+        id: g1.clone(),
+        usage: crate::output::NormalizedUsageSnapshot {
+            effective_input: 18_400,
+            output: 3_200,
+            cache_read: 13_248,
+            cache_known: true,
+        },
+        request_sequence: 1,
+        final_usage: false,
+    });
+    assert!(project_cards(&state)[0].children[0].usage.is_some());
+    let card = &project_cards(&state)[0];
+    assert_eq!(card.children[0].usage.unwrap().effective_input, 18_400);
+    let lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
+    let usage = lines
+        .iter()
+        .find(|line| line.copy_text.starts_with("  Usage"))
+        .expect("usage row");
+    assert_eq!(
+        usage.copy_text.trim(),
+        "Usage  18.4k in · 3.2k out · 72% cached"
+    );
+    assert!(usage.hit_regions.is_empty());
+
+    state.pin_subagent_card_task(parent.clone(), parent.child("g2"));
+    assert!(
+        !visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
+            .iter()
+            .any(|line| line.copy_text.contains("18.4k in"))
+    );
+
+    state.apply_activity_event(ActivityEvent::UsageSnapshot {
+        id: parent.child("g2"),
+        usage: crate::output::NormalizedUsageSnapshot {
+            effective_input: 0,
+            output: 0,
+            cache_read: 0,
+            cache_known: true,
+        },
+        request_sequence: 2,
+        final_usage: true,
+    });
+    let g2_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
+    let g2_usage = g2_lines
+        .iter()
+        .find(|line| line.copy_text.starts_with("  Usage"))
+        .expect("g2 usage row");
+    assert_eq!(g2_usage.copy_text.trim(), "Usage  0 in · 0 out · 0% cached");
+}
+
+#[test]
+fn subagent_usage_unknown_cache_truncates_to_one_row_and_survives_finish() {
+    let mut state = linked_tool_state(
+        "usage-unknown",
+        "subagents",
+        "subagents • 1 tasks",
+        ActivityStatus::Running,
+        vec![("tasks".into(), "1".into())],
+        "",
+    );
+    let parent = ActivityId::new("usage-unknown");
+    let child = parent.child("g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 • a very long intent"),
+    });
+    state.apply_activity_event(ActivityEvent::UsageSnapshot {
+        id: child.clone(),
+        usage: crate::output::NormalizedUsageSnapshot {
+            effective_input: 1_234_567,
+            output: 12_345,
+            cache_read: 0,
+            cache_known: false,
+        },
+        request_sequence: 1,
+        final_usage: false,
+    });
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: child,
+        status: ActivityStatus::Success,
+        metadata: None,
+    });
+    let wide_lines = visual_lines(&state, 80);
+    let wide_usage = wide_lines
+        .iter()
+        .find(|line| line.copy_text.starts_with("  Usage"))
+        .expect("unknown-cache usage row");
+    assert_eq!(
+        wide_usage.copy_text.trim(),
+        "Usage  1.2m in · 12.3k out · cache —"
+    );
+    assert!(wide_usage.hit_regions.is_empty());
+    for width in [1, 2, 12, 17, 18, 24, 29, 30, 39, 40, 48, 80] {
+        let usage_rows = visual_lines(&state, width)
+            .into_iter()
+            .filter(|line| line.copy_text.contains("Usage"))
+            .collect::<Vec<_>>();
+        assert_eq!(usage_rows.len(), usize::from(width >= 18), "width {width}");
+        if let Some(row) = usage_rows.first() {
+            let text = row.copy_text.trim_end();
+            assert!(
+                ["in", "out", "cached", "—"]
+                    .iter()
+                    .any(|suffix| text.ends_with(suffix)),
+                "width {width}: {text}"
+            );
+            assert!(row.hit_regions.is_empty());
+        }
+        if let Some(row) = usage_rows.first() {
+            let expected = match width {
+                18..=29 => "Usage  1.2m in",
+                30..=39 => "Usage  1.2m in · 12.3k out",
+                40.. => "Usage  1.2m in · 12.3k out · cache —",
+                _ => unreachable!(),
+            };
+            assert_eq!(row.copy_text.trim(), expected, "width {width}");
+        }
+    }
+    let narrow = visual_lines(&state, 24)
+        .into_iter()
+        .find(|line| line.copy_text.contains("Usage"))
+        .expect("usage row at width 24");
+    assert_eq!(narrow.copy_text.trim(), "Usage  1.2m in");
+    assert!(
+        !project_cards(&state)[0].children[0]
+            .usage
+            .unwrap()
+            .cache_known
+    );
+
+    state.apply_activity_event(ActivityEvent::UsageSnapshot {
+        id: ActivityId::new("usage-unknown/g1"),
+        usage: crate::output::NormalizedUsageSnapshot {
+            effective_input: u64::MAX,
+            output: u64::MAX,
+            cache_read: u64::MAX,
+            cache_known: true,
+        },
+        request_sequence: 2,
+        final_usage: false,
+    });
+    let max_usage = visual_lines(&state, 80)
+        .into_iter()
+        .find(|line| line.copy_text.starts_with("  Usage"))
+        .expect("max usage row");
+    assert!(max_usage.copy_text.contains("100% cached"));
+}

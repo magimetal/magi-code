@@ -160,6 +160,7 @@ pub trait AgentOutputSink {
             | OutputEvent::FastObservation { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::UsageSnapshot { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
@@ -1051,6 +1052,7 @@ impl AgentSession {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn run_print_with_tools_streaming_output_cancellable<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -1122,7 +1124,9 @@ impl AgentSession {
         })
     }
 
-    fn run_print_with_tools_streaming_output_cancellable_untracked<P: Provider + ?Sized>(
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable_untracked<
+        P: Provider + ?Sized,
+    >(
         &self,
         provider: &P,
         request: AgentRunRequest<'_, '_>,
@@ -1912,9 +1916,11 @@ impl AgentSession {
         } else {
             TurnStatus::Failed
         };
-        let _ = state.session_persistence.record_terminal_status(
+        let error = (!failure.cancelled).then_some(&failure.error);
+        let _ = state.session_persistence.record_terminal_status_with_error(
             status,
             &state.output.text,
+            error,
             &mut run.output_sink,
         );
         if let Some(payload) = failure.provider_stream_trace_payload() {
@@ -1940,9 +1946,10 @@ impl AgentSession {
         } else {
             TurnStatus::Failed
         };
-        state.session_persistence.record_terminal_status(
+        state.session_persistence.record_terminal_status_with_error(
             status,
             &state.output.text,
+            (!is_run_canceled(error)).then_some(error),
             &mut run.output_sink,
         )
     }

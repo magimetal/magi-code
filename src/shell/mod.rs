@@ -22,7 +22,8 @@ use crate::{
     herdr::{HerdrReporter, HerdrSessionStartSource},
     session_titles::{SessionTitleNotifier, SessionTitleUpdate},
     sessions::{
-        Session, SessionEventKind, SessionManager, parse_prune_sessions_days, record_session_event,
+        Session, SessionEventKind, SessionExportReport, SessionManager, export_session,
+        parse_prune_sessions_days, record_session_event,
     },
 };
 
@@ -451,6 +452,7 @@ pub fn handle_builtin(
         BuiltInCommand::Fast => handle_fast_mode_builtin(arg, state),
         BuiltInCommand::Compact => handle_compact_builtin(arg, state),
         BuiltInCommand::Changes => handle_changes_builtin(state),
+        BuiltInCommand::Export => handle_export_builtin(arg, state),
         BuiltInCommand::Rewind => handle_rewind_builtin_noninteractive(arg, state),
         BuiltInCommand::New => {
             let session = state.session_manager.create()?.activate()?;
@@ -599,6 +601,63 @@ fn handle_fast_mode_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow
         &capability,
         observation.as_ref(),
     ))
+}
+
+fn handle_export_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::Result<String> {
+    if arg.is_some() {
+        anyhow::bail!("usage: /export")
+    }
+    let config = state
+        .config
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("/export requires loaded runtime config"))?;
+    let session = state
+        .current_session
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("/export requires an active persisted session"))?;
+    match std::fs::symlink_metadata(session.path()) {
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        Ok(_) => anyhow::bail!("/export requires an active persisted session"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!("/export requires an active persisted session")
+        }
+        Err(error) => return Err(error.into()),
+    }
+
+    let destination = crate::sessions::export_destination(&config.paths.root, session.id())?;
+    let report = export_session(&state.session_manager, session, &destination)?;
+    Ok(format_export_status(&report))
+}
+
+fn format_export_status(report: &SessionExportReport) -> String {
+    const MAX_PATH_CHARS: usize = 240;
+    const MAX_DETAILS_CHARS: usize = 600;
+    let path = report.destination.display().to_string();
+    let path = path.chars().take(MAX_PATH_CHARS).collect::<String>();
+    let completeness = if report.warnings.is_empty() {
+        "complete"
+    } else {
+        "partial"
+    };
+    let warnings = report
+        .warnings
+        .iter()
+        .take(8)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ");
+    let details = format!(
+        "session export {completeness}: {path} ({} members, {} source bytes); WARNING: ZIP is unencrypted and contains raw potentially sensitive session/project/tool data; private permissions do not make it safe to share{}",
+        report.member_count,
+        report.source_bytes,
+        if warnings.is_empty() {
+            String::new()
+        } else {
+            format!("; warnings: {warnings}")
+        }
+    );
+    let details = crate::output::sanitize_display_text(&details);
+    details.chars().take(MAX_DETAILS_CHARS).collect()
 }
 
 fn handle_changes_builtin(state: &ShellState) -> anyhow::Result<String> {
@@ -1303,6 +1362,64 @@ mod tests {
         assert!(new_output.starts_with("new session: "));
         assert!(state.active_session_id().is_some());
         assert!(!state.current_session.as_ref().unwrap().path().exists());
+    }
+
+    #[test]
+    fn export_builtin_requires_a_persisted_session_and_rejects_arguments() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut state = test_state(&temp).with_config(missing_codex_config(paths));
+
+        let error = handle_builtin(BuiltInCommand::Export, Some("extra"), &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "usage: /export");
+
+        let error = handle_builtin(BuiltInCommand::Export, None, &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "/export requires an active persisted session");
+
+        state.current_session = Some(state.session_manager.create().unwrap());
+        let error = handle_builtin(BuiltInCommand::Export, None, &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "/export requires an active persisted session");
+    }
+
+    #[test]
+    fn export_builtin_writes_private_archive_without_provider_work() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut state = test_state(&temp).with_config(missing_codex_config(paths.clone()));
+        let session = state.session_manager.create().unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text": "hello"}),
+            ))
+            .unwrap();
+        state.current_session = Some(session.clone());
+
+        let output = handle_builtin(BuiltInCommand::Export, None, &mut state).unwrap();
+        assert!(output.starts_with("session export complete: "), "{output}");
+        let exports = std::fs::read_dir(paths.root.join("exports"))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(exports.len(), 1);
+        assert!(exports[0].path().is_file());
+
+        let output = handle_builtin(BuiltInCommand::Export, None, &mut state).unwrap();
+        assert!(output.starts_with("session export complete: "), "{output}");
+        assert_eq!(
+            std::fs::read_dir(paths.root.join("exports"))
+                .unwrap()
+                .count(),
+            2
+        );
     }
 
     #[test]

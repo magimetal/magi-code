@@ -3,12 +3,14 @@ use ratatui::{
     layout::{Position, Rect},
     style::Style,
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, fmt, sync::Arc};
 use tui_textarea::{CursorMove, CursorRenderMode, TextArea, WrapMode};
 
 /// Maximum normalized UTF-8 bytes in the complete prompt.
 pub(crate) const MAX_PROMPT_BYTES: usize = 1_048_576;
 pub(crate) const MAX_VISIBLE_ROWS: u16 = 5;
+pub(crate) const COLLAPSED_PASTE_MIN_LINES: usize = 3;
+pub(crate) const COLLAPSED_PASTE_BYTE_THRESHOLD: usize = 800;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PromptEditOutcome {
@@ -41,19 +43,172 @@ pub(crate) type PromptEditResult = PromptEditOutcome;
 
 pub(crate) const PROMPT_TOO_LARGE_STATUS: &str = "Prompt is limited to 1 MiB; edit rejected";
 
-/// Adapter that keeps the prompt's text, cursor, history, selection, wrapping,
-/// and viewport state in one canonical `tui-textarea` instance.
-#[derive(Debug)]
+/// Adapter that keeps the prompt's visible projection, cursor, history,
+/// selection, wrapping, and viewport state in one canonical `tui-textarea`
+/// instance. Large pasted values have a visible label in the textarea and
+/// retain their normalized payload in the private semantic sidecar.
 pub(crate) struct PromptEditor {
     textarea: RefCell<TextArea<'static>>,
     cursor_visible: bool,
     pending_submission: Option<PendingSubmission>,
+    paste_atoms: Vec<PasteAtom>,
+    next_paste_id: u64,
+    semantic_history: SemanticHistory,
+    semantic_history_active: bool,
     content_revision: u64,
 }
 
-#[derive(Debug)]
 struct PendingSubmission {
     textarea: TextArea<'static>,
+    state: PromptSnapshot,
+    history: SemanticHistory,
+    semantic_history_active: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PasteAtom {
+    id: u64,
+    start: usize,
+    end: usize,
+    line_count: usize,
+    payload: Arc<str>,
+}
+
+impl PasteAtom {
+    fn new(id: u64, payload: String) -> Self {
+        let line_count = logical_line_count(&payload);
+        Self {
+            id,
+            start: 0,
+            end: 0,
+            line_count,
+            payload: Arc::from(payload),
+        }
+    }
+
+    fn label(&self) -> String {
+        format!("[Pasted #{} · {} lines]", self.id, self.line_count)
+    }
+}
+
+#[derive(Clone)]
+struct PromptSnapshot {
+    visible: String,
+    atoms: Vec<PasteAtom>,
+    next_paste_id: u64,
+    cursor: usize,
+}
+
+#[derive(Clone)]
+struct SemanticHistory {
+    snapshots: Vec<PromptSnapshot>,
+    position: usize,
+    max_edits: usize,
+}
+
+impl SemanticHistory {
+    fn new(max_edits: usize, snapshot: PromptSnapshot) -> Self {
+        Self {
+            snapshots: vec![snapshot],
+            position: 0,
+            max_edits,
+        }
+    }
+    fn from_snapshots(max_edits: usize, snapshots: Vec<PromptSnapshot>) -> Self {
+        let position = snapshots.len().saturating_sub(1);
+        Self {
+            snapshots,
+            position,
+            max_edits,
+        }
+    }
+
+    fn reset(&mut self, snapshot: PromptSnapshot) {
+        self.snapshots.clear();
+        self.snapshots.push(snapshot);
+        self.position = 0;
+    }
+
+    fn update_current_cursor(&mut self, cursor: usize) {
+        if let Some(snapshot) = self.snapshots.get_mut(self.position) {
+            snapshot.cursor = cursor;
+        }
+    }
+
+    fn record(&mut self, snapshot: PromptSnapshot) {
+        self.snapshots.truncate(self.position.saturating_add(1));
+        self.snapshots.push(snapshot);
+        self.position = self.snapshots.len().saturating_sub(1);
+
+        let max_states = self.max_edits.saturating_add(1);
+        if self.snapshots.len() > max_states {
+            let remove = self.snapshots.len() - max_states;
+            self.snapshots.drain(..remove);
+            self.position = self.position.saturating_sub(remove);
+        }
+    }
+
+    fn undo_target(&mut self) -> Option<PromptSnapshot> {
+        if self.position == 0 {
+            return None;
+        }
+        self.position -= 1;
+        self.snapshots.get(self.position).cloned()
+    }
+
+    fn redo_target(&mut self) -> Option<PromptSnapshot> {
+        if self.position + 1 >= self.snapshots.len() {
+            return None;
+        }
+        self.position += 1;
+        self.snapshots.get(self.position).cloned()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BoundaryBias {
+    Backward,
+    Forward,
+}
+#[derive(Clone, Copy)]
+enum DeleteOperation {
+    BackwardChar,
+    ForwardChar,
+    BackwardWord,
+    ForwardWord,
+}
+
+impl DeleteOperation {
+    fn atomic_direction(self) -> tui_textarea::AtomicDeleteDirection {
+        match self {
+            Self::BackwardChar | Self::BackwardWord => {
+                tui_textarea::AtomicDeleteDirection::Backward
+            }
+            Self::ForwardChar | Self::ForwardWord => tui_textarea::AtomicDeleteDirection::Forward,
+        }
+    }
+
+    fn apply(self, textarea: &mut TextArea<'_>) -> bool {
+        match self {
+            Self::BackwardChar => textarea.delete_char(),
+            Self::ForwardChar => textarea.delete_next_char(),
+            Self::BackwardWord => textarea.delete_word(),
+            Self::ForwardWord => textarea.delete_next_word(),
+        }
+    }
+}
+
+impl fmt::Debug for PromptEditor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PromptEditor")
+            // Only the visible textarea projection is safe to expose here.
+            .field("visible_text", &self.visible_text())
+            .field("cursor", &self.cursor())
+            .field("cursor_visible", &self.cursor_visible)
+            .field("content_revision", &self.content_revision)
+            .finish()
+    }
 }
 
 impl Default for PromptEditor {
@@ -82,12 +237,28 @@ impl PromptEditor {
     }
 
     fn empty() -> Self {
-        Self {
-            textarea: RefCell::new(configured_textarea()),
+        let textarea = configured_textarea();
+        let max_edits = textarea.max_histories();
+        let mut editor = Self {
+            textarea: RefCell::new(textarea),
             cursor_visible: true,
             pending_submission: None,
+            paste_atoms: Vec::new(),
+            next_paste_id: 1,
+            semantic_history: SemanticHistory::new(
+                max_edits,
+                PromptSnapshot {
+                    visible: String::new(),
+                    atoms: Vec::new(),
+                    next_paste_id: 1,
+                    cursor: 0,
+                },
+            ),
+            semantic_history_active: false,
             content_revision: 0,
-        }
+        };
+        editor.refresh_atomic_ranges();
+        editor
     }
 
     fn set_canonical_text(&mut self, text: &str, cursor: usize) {
@@ -95,6 +266,11 @@ impl PromptEditor {
         self.textarea
             .borrow_mut()
             .set_lines(split_lines(text), cursor_for_byte_offset(text, cursor));
+        self.paste_atoms.clear();
+        self.next_paste_id = 1;
+        self.semantic_history_active = false;
+        self.refresh_atomic_ranges();
+        self.semantic_history.reset(self.semantic_snapshot());
     }
 
     #[cfg(test)]
@@ -104,17 +280,30 @@ impl PromptEditor {
         editor
     }
 
-    pub(crate) fn text(&self) -> String {
+    /// Return the safe text currently displayed by the textarea. This is used
+    /// for cursor and autocomplete offsets; it never contains a hidden paste
+    /// payload.
+    pub(crate) fn visible_text(&self) -> String {
         self.textarea.borrow().lines().join("\n")
     }
 
+    pub(crate) fn visible_cursor(&self) -> usize {
+        let textarea = self.textarea.borrow();
+        byte_offset_for_cursor(textarea.lines(), textarea.cursor())
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let visible = self.visible_text();
+        expand_visible_range_with_atoms(&visible, &self.paste_atoms, 0, visible.len())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.textarea.borrow().is_empty()
+        self.visible_text().is_empty()
     }
 
     pub(crate) fn cursor(&self) -> usize {
-        let textarea = self.textarea.borrow();
-        byte_offset_for_cursor(textarea.lines(), textarea.cursor())
+        let visible = self.visible_cursor();
+        self.expanded_offset_for_visible_offset(visible, BoundaryBias::Forward)
     }
 
     pub(crate) fn set_cursor_visible(&mut self, visible: bool) {
@@ -139,20 +328,11 @@ impl PromptEditor {
     }
 
     pub(crate) fn starts_with_bang(&self) -> bool {
-        self.textarea
-            .borrow()
-            .lines()
-            .first()
-            .is_some_and(|line| line.starts_with('!'))
+        self.text().starts_with('!')
     }
 
     fn content_equals(&self, text: &str) -> bool {
-        self.textarea
-            .borrow()
-            .lines()
-            .iter()
-            .map(String::as_str)
-            .eq(text.split('\n'))
+        self.text() == text
     }
 
     fn bump_content_revision(&mut self) {
@@ -166,14 +346,13 @@ impl PromptEditor {
         };
         let cursor = normalized_cursor_offset(text, cursor, &normalized);
         let content_changed = !self.content_equals(&normalized);
+        let representation_changed =
+            !self.paste_atoms.is_empty() || self.visible_text() != normalized;
         let current_cursor = self.cursor();
-        if !content_changed && current_cursor == cursor {
+        if !representation_changed && current_cursor == cursor {
             return PromptEditResult::Unchanged;
         }
-        self.textarea.borrow_mut().set_lines(
-            split_lines(&normalized),
-            cursor_for_byte_offset(&normalized, cursor),
-        );
+        self.set_canonical_text(&normalized, cursor);
         if content_changed {
             self.bump_content_revision();
         }
@@ -183,13 +362,18 @@ impl PromptEditor {
     }
 
     pub(crate) fn clear(&mut self) -> PromptEditResult {
-        let content_changed = !self.is_empty();
+        let content_changed = !self.text().is_empty();
         if !content_changed && !self.selection_active() {
             return PromptEditResult::Unchanged;
         }
         self.textarea
             .borrow_mut()
             .set_lines(vec![String::new()], (0, 0));
+        self.paste_atoms.clear();
+        self.next_paste_id = 1;
+        self.semantic_history_active = false;
+        self.refresh_atomic_ranges();
+        self.semantic_history.reset(self.semantic_snapshot());
         if content_changed {
             self.bump_content_revision();
         }
@@ -204,14 +388,11 @@ impl PromptEditor {
         _visible_rows: u16,
         _wrap_width: u16,
     ) -> PromptEditResult {
-        let replacement = match normalize_prompt_text_bounded(&ch.to_string()) {
-            Ok(replacement) => replacement,
-            Err(result) => return result,
-        };
+        let replacement = normalize_prompt_text(&ch.to_string());
         if replacement.is_empty() {
             return PromptEditResult::Unchanged;
         }
-        self.replace_active_selection(&replacement)
+        self.replace_active_selection(&replacement, &replacement, None)
     }
 
     pub(crate) fn insert_paste(
@@ -227,11 +408,31 @@ impl PromptEditor {
         if replacement.is_empty() {
             return PromptEditResult::Unchanged;
         }
-        self.replace_active_selection(&replacement)
+        let (start, end) = self.selection_visible_bounds().unwrap_or_else(|| {
+            let cursor = self.visible_cursor();
+            (cursor, cursor)
+        });
+
+        let removed_len = self.expanded_visible_range(start, end).len();
+        let Some(current_len) = self.checked_expanded_text_len() else {
+            return PromptEditResult::RejectedTooLarge;
+        };
+        if !replacement_fits(current_len, removed_len, replacement.len()) {
+            return PromptEditResult::RejectedTooLarge;
+        }
+
+        let atom = self
+            .should_collapse_paste(start, end, &replacement)
+            .then(|| PasteAtom::new(self.next_paste_id, replacement.clone()));
+        let visible_replacement = atom
+            .as_ref()
+            .map(PasteAtom::label)
+            .unwrap_or_else(|| replacement.clone());
+        self.replace_active_selection(&visible_replacement, &replacement, atom)
     }
 
     pub(crate) fn backspace(&mut self, _visible_rows: u16, _wrap_width: u16) -> PromptEditResult {
-        self.edit(|textarea| textarea.delete_char())
+        self.edit(DeleteOperation::BackwardChar)
     }
 
     pub(crate) fn delete_forward(
@@ -239,7 +440,7 @@ impl PromptEditor {
         _visible_rows: u16,
         _wrap_width: u16,
     ) -> PromptEditResult {
-        self.edit(|textarea| textarea.delete_next_char())
+        self.edit(DeleteOperation::ForwardChar)
     }
 
     pub(crate) fn move_left(
@@ -299,11 +500,11 @@ impl PromptEditor {
     }
 
     pub(crate) fn delete_word(&mut self) -> PromptEditResult {
-        self.edit(|textarea| textarea.delete_word())
+        self.edit(DeleteOperation::BackwardWord)
     }
 
     pub(crate) fn delete_next_word(&mut self) -> PromptEditResult {
-        self.edit(|textarea| textarea.delete_next_word())
+        self.edit(DeleteOperation::ForwardWord)
     }
 
     pub(crate) fn select_all(&mut self) {
@@ -324,19 +525,47 @@ impl PromptEditor {
         _visible_rows: u16,
         _wrap_width: u16,
     ) -> PromptMovementOutcome {
+        let byte = self.visible_offset_for_expanded_offset(byte, BoundaryBias::Forward);
         let result = self.move_to_byte_inner(byte, false);
         self.cursor_visible = true;
         movement_outcome(result)
     }
 
     pub(crate) fn undo(&mut self, _visible_rows: u16, _wrap_width: u16) -> PromptEditResult {
-        self.edit(|textarea| textarea.undo())
+        if !self.semantic_history_active {
+            return self.edit_without_atom_tracking(|textarea| textarea.undo());
+        }
+        let Some(snapshot) = self.semantic_history.undo_target() else {
+            return PromptEditResult::Unchanged;
+        };
+        let before = self.text();
+        self.restore_semantic_snapshot(snapshot);
+        if before != self.text() {
+            self.bump_content_revision();
+        }
+        self.pending_submission = None;
+        self.cursor_visible = true;
+        PromptEditResult::Changed
     }
 
     pub(crate) fn redo(&mut self, _visible_rows: u16, _wrap_width: u16) -> PromptEditResult {
-        self.edit(|textarea| textarea.redo())
+        if !self.semantic_history_active {
+            return self.edit_without_atom_tracking(|textarea| textarea.redo());
+        }
+        let Some(snapshot) = self.semantic_history.redo_target() else {
+            return PromptEditResult::Unchanged;
+        };
+        let before = self.text();
+        self.restore_semantic_snapshot(snapshot);
+        if before != self.text() {
+            self.bump_content_revision();
+        }
+        self.pending_submission = None;
+        self.cursor_visible = true;
+        PromptEditResult::Changed
     }
 
+    #[cfg(test)]
     pub(crate) fn replace_byte_range(
         &mut self,
         start: usize,
@@ -355,7 +584,43 @@ impl PromptEditor {
         if start > end || (start == end && replacement.is_empty()) {
             return PromptEditResult::Unchanged;
         }
-        if !replacement_fits(text.len(), end - start, replacement.len()) {
+        let (visible_start, visible_end) = self.visible_bounds_for_expanded_range(start, end);
+        self.replace_visible_byte_range_normalized(visible_start, visible_end, &replacement)
+    }
+
+    pub(crate) fn replace_visible_byte_range(
+        &mut self,
+        start: usize,
+        end: usize,
+        replacement: &str,
+        _visible_rows: u16,
+        _wrap_width: u16,
+    ) -> PromptEditResult {
+        let replacement = match normalize_prompt_text_bounded(replacement) {
+            Ok(replacement) => replacement,
+            Err(result) => return result,
+        };
+        self.replace_visible_byte_range_normalized(start, end, &replacement)
+    }
+
+    fn replace_visible_byte_range_normalized(
+        &mut self,
+        start: usize,
+        end: usize,
+        replacement: &str,
+    ) -> PromptEditResult {
+        let visible = self.visible_text();
+        let start = clamp_char_boundary(&visible, start);
+        let end = clamp_char_boundary(&visible, end);
+        if start > end || (start == end && replacement.is_empty()) {
+            return PromptEditResult::Unchanged;
+        }
+        let (start, end) = self.expanded_visible_bounds(start, end);
+        let removed_len = self.expanded_visible_range(start, end).len();
+        let Some(current_len) = self.checked_expanded_text_len() else {
+            return PromptEditResult::RejectedTooLarge;
+        };
+        if !replacement_fits(current_len, removed_len, replacement.len()) {
             return PromptEditResult::RejectedTooLarge;
         }
         let rollback = self.textarea.borrow().clone();
@@ -368,18 +633,29 @@ impl PromptEditor {
             *self.textarea.borrow_mut() = rollback;
             return PromptEditResult::Failed;
         }
-        self.replace_active_selection(&replacement)
+        self.replace_active_selection(replacement, replacement, None)
     }
     /// Move the active textarea out while submitting it.
     pub(crate) fn take_for_submit(&mut self) -> String {
+        let state = self.semantic_snapshot();
+        let history = self.semantic_history.clone();
+        let semantic_history_active = self.semantic_history_active;
         let mut textarea = self.textarea.borrow_mut();
         let submitted = std::mem::replace(&mut *textarea, configured_textarea());
         drop(textarea);
-        let content_changed = !submitted.is_empty();
-        let prompt = submitted.lines().join("\n");
+        let prompt =
+            expand_visible_range_with_atoms(&state.visible, &state.atoms, 0, state.visible.len());
+        let content_changed = !prompt.is_empty();
         self.pending_submission = Some(PendingSubmission {
             textarea: submitted,
+            state,
+            history,
+            semantic_history_active,
         });
+        self.paste_atoms.clear();
+        self.next_paste_id = 1;
+        self.semantic_history_active = false;
+        self.semantic_history.reset(self.semantic_snapshot());
         if content_changed {
             self.bump_content_revision();
         }
@@ -387,20 +663,22 @@ impl PromptEditor {
         prompt
     }
 
-    pub(crate) fn restore_rejected_submit(&mut self, text: String) -> PromptEditResult {
+    pub(crate) fn restore_rejected_submit(&mut self, _text: String) -> PromptEditResult {
         if let Some(submitted) = self.pending_submission.take() {
-            let content_changed = {
-                let textarea = self.textarea.borrow();
-                !lines_equal(textarea.lines(), submitted.textarea.lines())
-            };
+            let before = self.text();
             *self.textarea.borrow_mut() = submitted.textarea;
-            if content_changed {
+            self.paste_atoms = submitted.state.atoms;
+            self.next_paste_id = submitted.state.next_paste_id;
+            self.semantic_history = submitted.history;
+            self.semantic_history_active = submitted.semantic_history_active;
+            self.refresh_atomic_ranges();
+            if before != self.text() {
                 self.bump_content_revision();
             }
             self.cursor_visible = true;
             PromptEditResult::Changed
         } else {
-            self.set_text(&text, text.len())
+            self.set_text(&_text, _text.len())
         }
     }
 
@@ -413,12 +691,15 @@ impl PromptEditor {
     }
 
     pub(crate) fn selection_byte_range(&self) -> Option<(usize, usize)> {
-        let ((start_row, start_col), (end_row, end_col)) =
-            self.textarea.borrow().selection_range()?;
-        let textarea = self.textarea.borrow();
-        let start = byte_offset_for_cursor(textarea.lines(), (start_row, start_col));
-        let end = byte_offset_for_cursor(textarea.lines(), (end_row, end_col));
-        (start < end).then_some((start, end))
+        let (start, end) = self.selection_byte_bounds()?;
+        if start >= end {
+            return None;
+        }
+        let (start, end) = self.expanded_visible_bounds(start, end);
+        Some((
+            self.expanded_offset_for_visible_offset(start, BoundaryBias::Backward),
+            self.expanded_offset_for_visible_offset(end, BoundaryBias::Forward),
+        ))
     }
 
     pub(crate) fn selection_text(&self) -> Option<String> {
@@ -435,7 +716,13 @@ impl PromptEditor {
         ))
     }
 
+    fn selection_visible_bounds(&self) -> Option<(usize, usize)> {
+        let (start, end) = self.selection_byte_bounds()?;
+        Some(self.expanded_visible_bounds(start, end))
+    }
+
     pub(crate) fn start_selection_at(&mut self, byte: usize) -> PromptMovementOutcome {
+        let byte = self.visible_offset_for_expanded_offset(byte, BoundaryBias::Backward);
         let result = self.move_to_byte_inner(byte, false);
         if result.is_err() {
             return PromptMovementOutcome::Failed;
@@ -448,6 +735,12 @@ impl PromptEditor {
         if !self.selection_active() {
             return PromptMovementOutcome::Unchanged;
         }
+        let bias = if byte < self.cursor() {
+            BoundaryBias::Backward
+        } else {
+            BoundaryBias::Forward
+        };
+        let byte = self.visible_offset_for_expanded_offset(byte, bias);
         movement_outcome(self.move_to_byte_inner(byte, true))
     }
 
@@ -479,10 +772,18 @@ impl PromptEditor {
     }
 
     pub(crate) fn cursor_at_position(&self, position: Position) -> Option<usize> {
-        let textarea = self.textarea.borrow();
-        textarea
-            .cursor_at_position(position)
-            .map(|cursor| byte_offset_for_cursor(textarea.lines(), cursor))
+        let visible = {
+            let textarea = self.textarea.borrow();
+            textarea
+                .cursor_at_position(position)
+                .map(|cursor| byte_offset_for_cursor(textarea.lines(), cursor))
+        }?;
+        let bias = if self.selection_active() && visible < self.visible_cursor() {
+            BoundaryBias::Backward
+        } else {
+            BoundaryBias::Forward
+        };
+        Some(self.expanded_offset_for_visible_offset(visible, bias))
     }
 
     #[cfg(test)]
@@ -517,20 +818,94 @@ impl PromptEditor {
         }
     }
 
-    fn replace_active_selection(&mut self, replacement: &str) -> PromptEditResult {
-        let selected_len = self
-            .selection_byte_range()
-            .map_or(0, |(start, end)| end.saturating_sub(start));
-        if replacement.is_empty() && selected_len == 0 {
+    fn replace_active_selection(
+        &mut self,
+        visible_replacement: &str,
+        expanded_replacement: &str,
+        atom: Option<PasteAtom>,
+    ) -> PromptEditResult {
+        let (start, end) = self.selection_visible_bounds().unwrap_or_else(|| {
+            let cursor = self.visible_cursor();
+            (cursor, cursor)
+        });
+        let selected_len = self.expanded_visible_range(start, end).len();
+        if visible_replacement.is_empty() && selected_len == 0 {
             return PromptEditResult::Unchanged;
         }
-        if !replacement_fits(self.text_len(), selected_len, replacement.len()) {
+        let Some(current_len) = self.checked_expanded_text_len() else {
+            return PromptEditResult::RejectedTooLarge;
+        };
+        if !replacement_fits(current_len, selected_len, expanded_replacement.len()) {
             return PromptEditResult::RejectedTooLarge;
         }
-        self.edit(|textarea| textarea.insert_str(replacement))
+
+        let semantic_history_before = (!self.semantic_history_active && atom.is_some())
+            .then(|| self.semantic_history.clone());
+        if atom.is_some() {
+            self.activate_semantic_history();
+        }
+        self.prepare_semantic_edit();
+        let modified = self.textarea.borrow_mut().insert_str(visible_replacement);
+        if !modified {
+            if let Some(semantic_history) = semantic_history_before {
+                self.semantic_history = semantic_history;
+                self.semantic_history_active = false;
+            }
+            return PromptEditResult::Unchanged;
+        }
+
+        let new_end = start.saturating_add(visible_replacement.len());
+        self.update_atoms_for_visible_replacement(start, end, start, new_end, atom);
+        self.finish_content_edit();
+        PromptEditResult::Changed
     }
 
-    fn edit<F>(&mut self, operation: F) -> PromptEditResult
+    fn edit(&mut self, operation: DeleteOperation) -> PromptEditResult {
+        self.prepare_semantic_edit();
+        let Some((old_start, old_end)) = self.deletion_range(operation) else {
+            return PromptEditResult::Unchanged;
+        };
+        let modified = operation.apply(&mut self.textarea.borrow_mut());
+        if modified {
+            self.update_atoms_for_visible_replacement(
+                old_start, old_end, old_start, old_start, None,
+            );
+            self.finish_content_edit();
+            PromptEditResult::Changed
+        } else {
+            PromptEditResult::Unchanged
+        }
+    }
+
+    fn deletion_range(&self, operation: DeleteOperation) -> Option<(usize, usize)> {
+        if let Some((start, end)) = self.selection_byte_bounds()
+            && start < end
+        {
+            return Some(self.expanded_visible_bounds(start, end));
+        }
+
+        let atomic_range = {
+            let textarea = self.textarea.borrow();
+            textarea
+                .atomic_range_at_cursor(operation.atomic_direction())
+                .map(|range| {
+                    (
+                        byte_offset_for_cursor(textarea.lines(), (range.row, range.start_col)),
+                        byte_offset_for_cursor(textarea.lines(), (range.row, range.end_col)),
+                    )
+                })
+        };
+        if let Some(range) = atomic_range {
+            return Some(range);
+        }
+
+        let visible = self.visible_text();
+        let cursor = self.visible_cursor();
+        let (start, end) = ordinary_deletion_range(&visible, cursor, operation)?;
+        Some(self.expanded_visible_bounds(start, end))
+    }
+
+    fn edit_without_atom_tracking<F>(&mut self, operation: F) -> PromptEditResult
     where
         F: FnOnce(&mut TextArea<'static>) -> bool,
     {
@@ -550,56 +925,49 @@ impl PromptEditor {
         let result = if let Some(byte) = collapse_to {
             self.move_to_byte_inner(byte, false)
         } else {
-            let target = {
-                let textarea = self.textarea.borrow();
-                previous_data_cursor(textarea.lines(), textarea.cursor())
-            };
-            move_textarea_cursor_to(&mut self.textarea.borrow_mut(), target)
+            self.move_one_character(false, false)
         };
         self.cursor_visible = true;
         movement_outcome(result)
     }
 
     fn extend_character_left(&mut self) -> PromptMovementOutcome {
-        let target = {
-            let textarea = self.textarea.borrow();
-            previous_data_cursor(textarea.lines(), textarea.cursor())
-        };
         let mut textarea = self.textarea.borrow_mut();
         let snapshot = textarea.clone();
         if !textarea.is_selecting() {
             textarea.start_selection();
         }
-        let result = move_textarea_cursor_to(&mut textarea, target);
-        if result.is_err() {
-            *textarea = snapshot;
-        }
         drop(textarea);
+        let result = self.move_one_character(false, true);
+        if result.is_err() {
+            *self.textarea.borrow_mut() = snapshot;
+        }
         self.cursor_visible = true;
         movement_outcome(result)
     }
 
     fn extend_cursor(&mut self, movement: CursorMove) -> PromptMovementOutcome {
-        let before = self.cursor();
+        let before = self.visible_cursor();
         let mut textarea = self.textarea.borrow_mut();
         let snapshot = textarea.clone();
         if !textarea.is_selecting() {
             textarea.start_selection();
         }
+        drop(textarea);
         let result = if matches!(movement, CursorMove::Forward | CursorMove::Back) {
-            move_textarea_character(&mut textarea, matches!(movement, CursorMove::Forward))
+            self.move_one_character(matches!(movement, CursorMove::Forward), true)
         } else {
+            let mut textarea = self.textarea.borrow_mut();
             textarea.move_cursor(movement);
             Ok(1)
         };
         if result.is_err() {
-            *textarea = snapshot;
+            *self.textarea.borrow_mut() = snapshot;
         }
-        drop(textarea);
         self.cursor_visible = true;
         if result.is_err() {
             PromptMovementOutcome::Failed
-        } else if self.cursor() == before {
+        } else if self.visible_cursor() == before {
             PromptMovementOutcome::Unchanged
         } else {
             PromptMovementOutcome::Moved
@@ -619,20 +987,19 @@ impl PromptEditor {
         if let Some(byte) = collapse_to {
             return movement_outcome(self.move_to_byte_inner(byte, false));
         }
-        let before = self.cursor();
-        let mut textarea = self.textarea.borrow_mut();
+        let before = self.visible_cursor();
         let result = if matches!(movement, CursorMove::Forward | CursorMove::Back) {
-            move_textarea_character(&mut textarea, matches!(movement, CursorMove::Forward))
+            self.move_one_character(matches!(movement, CursorMove::Forward), false)
         } else {
+            let mut textarea = self.textarea.borrow_mut();
             textarea.cancel_selection();
             textarea.move_cursor(movement);
             Ok(1)
         };
-        drop(textarea);
         self.cursor_visible = true;
         if result.is_err() {
             PromptMovementOutcome::Failed
-        } else if self.cursor() == before {
+        } else if self.visible_cursor() == before {
             PromptMovementOutcome::Unchanged
         } else {
             PromptMovementOutcome::Moved
@@ -658,20 +1025,297 @@ impl PromptEditor {
         result
     }
 
-    fn text_len(&self) -> usize {
-        let textarea = self.textarea.borrow();
-        textarea
-            .lines()
+    fn move_one_character(&mut self, forward: bool, extend_selection: bool) -> Result<usize, ()> {
+        let visible = self.visible_text();
+        let current = self.visible_cursor().min(visible.len());
+        let target = if forward {
+            let next = visible[current..]
+                .chars()
+                .next()
+                .map_or(current, |ch| current.saturating_add(ch.len_utf8()));
+            self.paste_atoms
+                .iter()
+                .find(|atom| atom.start <= current && current < atom.end)
+                .map_or_else(
+                    || {
+                        self.paste_atoms
+                            .iter()
+                            .find(|atom| atom.start < next && next < atom.end)
+                            .map_or(next, |atom| atom.end)
+                    },
+                    |atom| atom.end,
+                )
+        } else {
+            self.paste_atoms
+                .iter()
+                .find(|atom| atom.start < current && current <= atom.end)
+                .map_or_else(
+                    || {
+                        visible[..current]
+                            .chars()
+                            .next_back()
+                            .map_or(current, |ch| current.saturating_sub(ch.len_utf8()))
+                    },
+                    |atom| atom.start,
+                )
+        };
+        self.move_to_byte_inner(target, extend_selection)
+    }
+
+    fn checked_expanded_text_len(&self) -> Option<usize> {
+        let visible = self.visible_text();
+        let mut expanded_len: usize = 0;
+        let mut visible_cursor: usize = 0;
+        for atom in &self.paste_atoms {
+            if atom.start < visible_cursor || atom.start >= atom.end || atom.end > visible.len() {
+                return None;
+            }
+            expanded_len = expanded_len.checked_add(atom.start.checked_sub(visible_cursor)?)?;
+            expanded_len = expanded_len.checked_add(atom.payload.len())?;
+            visible_cursor = atom.end;
+        }
+        expanded_len.checked_add(visible.len().checked_sub(visible_cursor)?)
+    }
+
+    fn expanded_visible_range(&self, start: usize, end: usize) -> String {
+        let visible = self.visible_text();
+        expand_visible_range_with_atoms(&visible, &self.paste_atoms, start, end)
+    }
+
+    fn expanded_visible_bounds(&self, start: usize, end: usize) -> (usize, usize) {
+        let visible = self.visible_text();
+        let mut start = clamp_char_boundary(&visible, start);
+        let mut end = clamp_char_boundary(&visible, end);
+        for atom in &self.paste_atoms {
+            if atom.end <= start || atom.start >= end {
+                continue;
+            }
+            start = start.min(atom.start);
+            end = end.max(atom.end);
+        }
+        (start, end)
+    }
+
+    fn expanded_offset_for_visible_offset(&self, offset: usize, bias: BoundaryBias) -> usize {
+        let visible = self.visible_text();
+        let offset = clamp_char_boundary(&visible, offset);
+        let mut visible_cursor = 0;
+        let mut expanded_cursor = 0;
+        for atom in &self.paste_atoms {
+            if offset <= atom.start {
+                return expanded_cursor + (offset - visible_cursor);
+            }
+            expanded_cursor += atom.start - visible_cursor;
+            if offset < atom.end {
+                return match bias {
+                    BoundaryBias::Backward => expanded_cursor,
+                    BoundaryBias::Forward => expanded_cursor + atom.payload.len(),
+                };
+            }
+            expanded_cursor += atom.payload.len();
+            visible_cursor = atom.end;
+        }
+        expanded_cursor + (offset - visible_cursor)
+    }
+
+    fn visible_offset_for_expanded_offset(&self, offset: usize, bias: BoundaryBias) -> usize {
+        let visible = self.visible_text();
+        let Some(expanded_len) = self.checked_expanded_text_len() else {
+            return visible.len();
+        };
+        let offset = offset.min(expanded_len);
+        let mut visible_cursor = 0;
+        let mut expanded_cursor = 0;
+        for atom in &self.paste_atoms {
+            let ordinary_len = atom.start - visible_cursor;
+            let ordinary_end = expanded_cursor + ordinary_len;
+            if offset <= ordinary_end {
+                return clamp_char_boundary(&visible, visible_cursor + (offset - expanded_cursor));
+            }
+            expanded_cursor = ordinary_end;
+            let payload_end = expanded_cursor + atom.payload.len();
+            if offset < payload_end {
+                return match bias {
+                    BoundaryBias::Backward => atom.start,
+                    BoundaryBias::Forward => atom.end,
+                };
+            }
+            if offset == payload_end {
+                return atom.end;
+            }
+            expanded_cursor = payload_end;
+            visible_cursor = atom.end;
+        }
+        clamp_char_boundary(&visible, visible_cursor + (offset - expanded_cursor))
+    }
+
+    #[cfg(test)]
+    fn visible_bounds_for_expanded_range(&self, start: usize, end: usize) -> (usize, usize) {
+        (
+            self.visible_offset_for_expanded_offset(start, BoundaryBias::Backward),
+            self.visible_offset_for_expanded_offset(end, BoundaryBias::Forward),
+        )
+    }
+
+    fn semantic_snapshot(&self) -> PromptSnapshot {
+        PromptSnapshot {
+            visible: self.visible_text(),
+            atoms: self.paste_atoms.clone(),
+            next_paste_id: self.next_paste_id,
+            cursor: self.visible_cursor(),
+        }
+    }
+
+    fn restore_semantic_snapshot(&mut self, snapshot: PromptSnapshot) {
+        let cursor = snapshot.cursor.min(snapshot.visible.len());
+        self.textarea.borrow_mut().set_lines(
+            split_lines(&snapshot.visible),
+            cursor_for_byte_offset(&snapshot.visible, cursor),
+        );
+        self.paste_atoms = snapshot.atoms;
+        self.next_paste_id = snapshot.next_paste_id;
+        self.refresh_atomic_ranges();
+    }
+
+    fn activate_semantic_history(&mut self) {
+        if !self.semantic_history_active {
+            self.semantic_history = self.semantic_history_from_native();
+            self.semantic_history_active = true;
+        }
+    }
+
+    fn semantic_history_from_native(&self) -> SemanticHistory {
+        let (max_edits, mut probe) = {
+            let textarea = self.textarea.borrow();
+            (textarea.max_histories(), textarea.clone())
+        };
+        let mut snapshots = vec![self.semantic_snapshot()];
+        while probe.undo() {
+            snapshots.push(PromptSnapshot {
+                visible: probe.lines().join("\n"),
+                atoms: Vec::new(),
+                next_paste_id: 1,
+                cursor: byte_offset_for_cursor(probe.lines(), probe.cursor()),
+            });
+        }
+        snapshots.reverse();
+        SemanticHistory::from_snapshots(max_edits, snapshots)
+    }
+
+    fn prepare_semantic_edit(&mut self) {
+        if self.semantic_history_active {
+            self.semantic_history
+                .update_current_cursor(self.visible_cursor());
+        }
+    }
+
+    fn finish_content_edit(&mut self) {
+        if self.semantic_history_active {
+            self.semantic_history.record(self.semantic_snapshot());
+        }
+        self.bump_content_revision();
+        self.pending_submission = None;
+        self.cursor_visible = true;
+    }
+
+    fn update_atoms_for_visible_replacement(
+        &mut self,
+        old_start: usize,
+        old_end: usize,
+        new_start: usize,
+        new_end: usize,
+        inserted: Option<PasteAtom>,
+    ) {
+        let mut atoms = self
+            .paste_atoms
+            .drain(..)
+            .filter_map(|mut atom| {
+                if atom.end <= old_start {
+                    Some(atom)
+                } else if atom.start >= old_end {
+                    let shift = new_end
+                        .saturating_sub(new_start)
+                        .saturating_sub(old_end.saturating_sub(old_start));
+                    if new_end.saturating_sub(new_start) >= old_end.saturating_sub(old_start) {
+                        atom.start = atom.start.saturating_add(shift);
+                        atom.end = atom.end.saturating_add(shift);
+                    } else {
+                        let shrink = old_end
+                            .saturating_sub(old_start)
+                            .saturating_sub(new_end.saturating_sub(new_start));
+                        atom.start = atom.start.saturating_sub(shrink);
+                        atom.end = atom.end.saturating_sub(shrink);
+                    }
+                    Some(atom)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        if let Some(mut atom) = inserted {
+            atom.start = new_start;
+            atom.end = new_end;
+            atoms.push(atom);
+            self.next_paste_id = self.next_paste_id.saturating_add(1);
+        }
+        atoms.sort_by_key(|atom| atom.start);
+        self.paste_atoms = atoms;
+        self.refresh_atomic_ranges();
+    }
+
+    fn refresh_atomic_ranges(&mut self) {
+        let visible = self.visible_text();
+        let ranges = self
+            .paste_atoms
             .iter()
-            .map(String::len)
-            .sum::<usize>()
-            .saturating_add(textarea.lines().len().saturating_sub(1))
+            .filter_map(|atom| {
+                let start = cursor_for_byte_offset(&visible, atom.start);
+                let end = cursor_for_byte_offset(&visible, atom.end);
+                (start.0 == end.0 && start.1 < end.1).then_some(tui_textarea::AtomicRange {
+                    row: start.0,
+                    start_col: start.1,
+                    end_col: end.1,
+                })
+            })
+            .collect::<Vec<_>>();
+        self.textarea.borrow_mut().set_atomic_ranges(ranges);
+    }
+
+    fn should_collapse_paste(&self, start: usize, end: usize, text: &str) -> bool {
+        let (start, end) = self.expanded_visible_bounds(start, end);
+        let current = self.text();
+        let expanded_start = self.expanded_offset_for_visible_offset(start, BoundaryBias::Backward);
+        let expanded_end = self.expanded_offset_for_visible_offset(end, BoundaryBias::Forward);
+        if expanded_start > expanded_end {
+            return false;
+        }
+        let (Some(prefix), Some(suffix)) =
+            (current.get(..expanded_start), current.get(expanded_end..))
+        else {
+            return false;
+        };
+        let mut prospective = String::with_capacity(
+            prefix
+                .len()
+                .checked_add(text.len())
+                .and_then(|length| suffix.len().checked_add(length))
+                .unwrap_or(0),
+        );
+        prospective.push_str(prefix);
+        prospective.push_str(text);
+        prospective.push_str(suffix);
+        if prospective.trim_start().starts_with('/') || prospective.starts_with('!') {
+            return false;
+        }
+        logical_line_count(text) >= COLLAPSED_PASTE_MIN_LINES
+            || text.len() > COLLAPSED_PASTE_BYTE_THRESHOLD
     }
 }
 
 fn configured_textarea() -> TextArea<'static> {
     // Keep tui-textarea's default undo coalescing disabled: cursor fallback movement
-    // must not merge with adjacent edit runs, and PromptEditor does not mirror history.
+    // must not merge with adjacent edit runs. Ordinary edits use native history;
+    // atom-bearing drafts use the PromptEditor semantic history.
     let mut textarea = TextArea::default();
     let theme = crate::tui::theme::MissionControlTheme::default();
     textarea.set_style(theme.pane());
@@ -684,6 +1328,174 @@ fn configured_textarea() -> TextArea<'static> {
 
 fn split_lines(text: &str) -> Vec<String> {
     text.split('\n').map(str::to_owned).collect()
+}
+
+fn logical_line_count(text: &str) -> usize {
+    text.split('\n').count().max(1)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WordCharKind {
+    Space,
+    Punct,
+    Other,
+}
+
+impl WordCharKind {
+    fn new(ch: char) -> Self {
+        if ch.is_whitespace() {
+            Self::Space
+        } else if ch == '_' {
+            Self::Other
+        } else if ch.is_ascii_punctuation() {
+            Self::Punct
+        } else {
+            Self::Other
+        }
+    }
+}
+
+// Mirror tui-textarea's deletion semantics from the pre-edit cursor. Using the
+// range rather than comparing before/after text keeps identical labels distinct.
+fn ordinary_deletion_range(
+    visible: &str,
+    cursor: usize,
+    operation: DeleteOperation,
+) -> Option<(usize, usize)> {
+    let cursor = clamp_char_boundary(visible, cursor);
+    match operation {
+        DeleteOperation::BackwardChar | DeleteOperation::ForwardChar => {
+            if matches!(operation, DeleteOperation::BackwardChar) {
+                visible[..cursor]
+                    .char_indices()
+                    .next_back()
+                    .map(|(start, _)| (start, cursor))
+            } else {
+                visible[cursor..]
+                    .chars()
+                    .next()
+                    .map(|ch| (cursor, cursor.saturating_add(ch.len_utf8())))
+            }
+        }
+        DeleteOperation::BackwardWord | DeleteOperation::ForwardWord => {
+            let line_start = visible[..cursor]
+                .rfind('\n')
+                .map_or(0, |newline| newline.saturating_add(1));
+            let line_end = visible[cursor..]
+                .find('\n')
+                .map_or(visible.len(), |newline| cursor.saturating_add(newline));
+            let line = &visible[line_start..line_end];
+            let column = visible[line_start..cursor].chars().count();
+
+            match operation {
+                DeleteOperation::BackwardWord => {
+                    if column > 0 {
+                        let start_column = find_word_start_backward(line, column).unwrap_or(0);
+                        Some((
+                            line_start
+                                .saturating_add(byte_offset_for_char_column(line, start_column)),
+                            cursor,
+                        ))
+                    } else if line_start > 0 {
+                        Some((line_start - 1, cursor))
+                    } else {
+                        None
+                    }
+                }
+                DeleteOperation::ForwardWord => {
+                    let line_char_count = line.chars().count();
+                    if column < line_char_count {
+                        let end_column = find_word_exclusive_end_forward(line, column)
+                            .unwrap_or(line_char_count);
+                        Some((
+                            cursor,
+                            line_start
+                                .saturating_add(byte_offset_for_char_column(line, end_column)),
+                        ))
+                    } else if line_end < visible.len() {
+                        Some((cursor, line_end + 1))
+                    } else {
+                        None
+                    }
+                }
+                DeleteOperation::BackwardChar | DeleteOperation::ForwardChar => unreachable!(),
+            }
+        }
+    }
+}
+
+fn byte_offset_for_char_column(line: &str, column: usize) -> usize {
+    line.char_indices()
+        .nth(column)
+        .map_or(line.len(), |(offset, _)| offset)
+}
+
+fn find_word_start_backward(line: &str, start_column: usize) -> Option<usize> {
+    let byte = byte_offset_for_char_column(line, start_column);
+    let mut chars = line[..byte].chars().rev().enumerate();
+    let mut current = WordCharKind::new(chars.next()?.1);
+    for (index, ch) in chars {
+        let next = WordCharKind::new(ch);
+        if current != WordCharKind::Space && next != current {
+            return Some(start_column - index);
+        }
+        current = next;
+    }
+    (current != WordCharKind::Space).then_some(0)
+}
+
+fn find_word_exclusive_end_forward(line: &str, start_column: usize) -> Option<usize> {
+    let mut chars = line.chars().enumerate().skip(start_column);
+    let mut previous = WordCharKind::new(chars.next()?.1);
+    for (column, ch) in chars {
+        let current = WordCharKind::new(ch);
+        if previous != WordCharKind::Space && previous != current {
+            return Some(column);
+        }
+        previous = current;
+    }
+    None
+}
+
+fn expand_visible_range_with_atoms(
+    visible: &str,
+    atoms: &[PasteAtom],
+    start: usize,
+    end: usize,
+) -> String {
+    let start = clamp_char_boundary(visible, start);
+    let end = clamp_char_boundary(visible, end)
+        .max(start)
+        .min(visible.len());
+    if start == end {
+        return String::new();
+    }
+
+    let mut expanded = String::new();
+    let mut cursor = start;
+    for atom in atoms {
+        if atom.end <= start {
+            continue;
+        }
+        if atom.start >= end {
+            break;
+        }
+        let ordinary_end = atom.start.min(end);
+        if cursor < ordinary_end {
+            expanded.push_str(&visible[cursor..ordinary_end]);
+        }
+        if atom.start < end && atom.end > start {
+            expanded.push_str(&atom.payload);
+        }
+        cursor = cursor.max(atom.end.min(end));
+        if cursor >= end {
+            break;
+        }
+    }
+    if cursor < end {
+        expanded.push_str(&visible[cursor..end]);
+    }
+    expanded
 }
 
 pub(crate) struct PromptTextNormalizer {
@@ -789,35 +1601,21 @@ fn textarea_width_for_wrap(wrap_width: u16) -> u16 {
     wrap_width.saturating_add(1).max(1)
 }
 
-fn move_textarea_character(textarea: &mut TextArea<'_>, forward: bool) -> Result<usize, ()> {
-    let target = {
-        let lines = textarea.lines();
-        let current = textarea.cursor();
-        if forward {
-            if current.1 < lines[current.0].chars().count() {
-                (current.0, current.1 + 1)
-            } else if current.0 + 1 < lines.len() {
-                (current.0 + 1, 0)
-            } else {
-                current
-            }
-        } else {
-            previous_data_cursor(lines, current)
-        }
-    };
-    if target == textarea.cursor() {
-        return Ok(0);
-    }
-    let before = textarea.cursor();
-    let result = move_textarea_cursor_to(textarea, target);
-    if result.is_ok() && textarea.cursor() == before {
-        Err(())
+fn move_textarea_cursor_to(
+    textarea: &mut TextArea<'_>,
+    target: (usize, usize),
+) -> Result<usize, ()> {
+    let atomic_ranges = textarea.atomic_ranges().to_vec();
+    let result = move_textarea_cursor_to_inner(textarea, target);
+    if atomic_ranges.is_empty() {
+        textarea.clear_atomic_ranges();
     } else {
-        result
+        textarea.set_atomic_ranges(atomic_ranges);
     }
+    result
 }
 
-fn move_textarea_cursor_to(
+fn move_textarea_cursor_to_inner(
     textarea: &mut TextArea<'_>,
     target: (usize, usize),
 ) -> Result<usize, ()> {
@@ -980,7 +1778,6 @@ fn move_textarea_cursor_with_snapshot<'a>(
     if result.is_err() {
         *textarea = snapshot;
     }
-    textarea.clear_atomic_ranges();
     result
 }
 
@@ -1082,17 +1879,6 @@ fn move_textarea_cursor_until(
     }
 }
 
-fn previous_data_cursor(lines: &[String], (row, column): (usize, usize)) -> (usize, usize) {
-    if column > 0 {
-        (row, column - 1)
-    } else if row > 0 {
-        let previous_row = row - 1;
-        (previous_row, lines[previous_row].chars().count())
-    } else {
-        (0, 0)
-    }
-}
-
 fn byte_offset_for_cursor(lines: &[String], (row, column): (usize, usize)) -> usize {
     let row = row.min(lines.len().saturating_sub(1));
     let mut offset = lines[..row].iter().map(|line| line.len() + 1).sum();
@@ -1112,10 +1898,6 @@ fn logical_cursor_offset(lines: &[String], (row, column): (usize, usize)) -> usi
         .map(|line| line.chars().count().saturating_add(1))
         .sum::<usize>();
     preceding.saturating_add(column.min(lines[row].chars().count()))
-}
-
-fn lines_equal(left: &[String], right: &[String]) -> bool {
-    left.len() == right.len() && left.iter().zip(right).all(|(left, right)| left == right)
 }
 
 fn cursor_for_byte_offset_lines(lines: &[String], byte: usize) -> (usize, usize) {

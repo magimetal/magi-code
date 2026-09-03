@@ -253,6 +253,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::UsageSnapshot { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ProviderContextInjection { .. } => Ok(()),
             OutputEvent::FastObservation {

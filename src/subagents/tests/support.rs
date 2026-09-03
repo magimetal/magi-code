@@ -5,6 +5,7 @@ pub(super) use super::super::{
     dispatch_subagents, run_subagents, run_subagents_with_wait,
 };
 pub(super) use super::super::{
+    activity::UsageAccumulator,
     activity::{SubagentActivitySink, subagent_task_activity_metadata},
     cwd::resolve_child_cwd,
     dto::{MAX_SUBAGENT_TASK_CONTEXT_BYTES, MAX_SUBAGENT_TASK_INTENT_BYTES},
@@ -14,11 +15,12 @@ pub(super) use super::super::{
         TaskActivityFinisher, WorkerEvent, output_from_results, send_terminal_worker_event,
     },
     worker::{
-        SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, SUBAGENT_RESULT_ERROR_CHAR_LIMIT,
-        SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT, SUBAGENT_TRUNCATION_MARKER, SubagentRunInput,
-        can_retry_subagent_provider, changed_files_from_tool_results, child_agent_for_task,
-        failed_result, failed_result_with_session_and_output, failed_subagent_session_snapshot,
-        run_one_subagent, subagent_prompt, truncate_string_field, truncate_subagents_output,
+        SNAPSHOT_BYTE_LIMIT, SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+        SUBAGENT_RESULT_ERROR_CHAR_LIMIT, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT,
+        SUBAGENT_TRUNCATION_MARKER, SubagentRunInput, can_retry_subagent_provider,
+        changed_files_from_tool_results, child_agent_for_task, failed_result,
+        failed_result_with_session_and_output, failed_subagent_session_snapshot, run_one_subagent,
+        subagent_prompt, truncate_string_field, truncate_subagents_output,
     },
 };
 pub(super) use crate::{
@@ -150,13 +152,18 @@ impl Provider for AutoContinueChildProvider {
 pub(super) struct ChildCompactionProvider {
     pub(super) requests: Mutex<Vec<ProviderRequest>>,
     tool_call_count: usize,
+    partial_output: Option<String>,
 }
 
 impl ChildCompactionProvider {
-    pub(super) fn new_with_tool_call_count(tool_call_count: usize) -> Self {
+    pub(super) fn new_with_tool_call_count_and_partial_output(
+        tool_call_count: usize,
+        partial_output: Option<&str>,
+    ) -> Self {
         Self {
             requests: Mutex::new(Vec::new()),
             tool_call_count,
+            partial_output: partial_output.map(str::to_string),
         }
     }
 }
@@ -174,6 +181,9 @@ impl Provider for ChildCompactionProvider {
             requests.len()
         };
         if attempt <= self.tool_call_count {
+            if let Some(partial_output) = &self.partial_output {
+                on_event(ProviderEvent::TextDelta(partial_output.clone()))?;
+            }
             let id = match attempt {
                 1 => "child_compaction_read".to_string(),
                 2 => "child_limit_read".to_string(),
@@ -193,8 +203,9 @@ impl Provider for ChildCompactionProvider {
     }
 }
 
-pub(super) fn start_child_compaction_server_for_requests(
+pub(super) fn start_child_compaction_server_for_requests_with_summary(
     expected_requests: usize,
+    summary: &str,
 ) -> (String, std::thread::JoinHandle<anyhow::Result<()>>) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -202,7 +213,13 @@ pub(super) fn start_child_compaction_server_for_requests(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
+    let summary = summary.to_string();
     let handle = std::thread::spawn(move || {
+        let payload = format!(
+            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"choices":[{"delta":{"content":summary}}]}),
+            json!({"choices":[{"finish_reason":"stop"}]}),
+        );
         for _ in 0..expected_requests {
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
             let connection = loop {
@@ -253,11 +270,6 @@ pub(super) fn start_child_compaction_server_for_requests(
                 }
                 request.extend_from_slice(&buffer[..count]);
             }
-            let payload = concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"child compact summary\"}}]}\n\n",
-                "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n",
-                "data: [DONE]\n\n"
-            );
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 payload.len(),

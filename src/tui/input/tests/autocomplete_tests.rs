@@ -169,6 +169,39 @@ fn skill_autocomplete_accepts_active_dollar_token_anywhere_without_submitting() 
 }
 
 #[test]
+fn autocomplete_uses_visible_offsets_around_collapsed_paste_atoms() {
+    let payload = "one\ntwo\n$rust";
+    let candidates = vec![AutocompleteCandidate::skill_tag("rust-dev")];
+    let mut state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    state.prompt_editor.insert_paste(payload, 1, 80);
+    state.recompute_autocomplete(&candidates);
+    assert!(!state.autocomplete_visible());
+
+    state.prompt_editor.insert_paste(" $ru", 1, 80);
+    state.recompute_autocomplete(&candidates);
+    let autocomplete = state.autocomplete.as_ref().expect("skill suggestions");
+    let label = "[Pasted #1 · 3 lines]";
+    assert_eq!(autocomplete.token_start, label.len() + 1);
+    assert_eq!(
+        autocomplete.token_end,
+        state.prompt_editor.visible_text().len()
+    );
+
+    assert!(matches!(
+        handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &candidates),
+        InputAction::None
+    ));
+    assert_eq!(
+        state.prompt_editor.visible_text(),
+        format!("{label} $rust-dev ")
+    );
+    assert_eq!(state.prompt_plain_text(), "one\ntwo\n$rust $rust-dev ");
+}
+
+#[test]
 fn submitted_skill_tags_remain_literal_prompt_text() {
     let mut state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new(

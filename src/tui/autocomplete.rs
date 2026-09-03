@@ -404,7 +404,7 @@ pub(crate) fn accept(
         return PromptEditResult::Unchanged;
     };
     let mut replacement = candidate.insertion();
-    let token_at_end = autocomplete_state.token_end == editor.text().len();
+    let token_at_end = autocomplete_state.token_end == editor.visible_text().len();
     if matches!(
         candidate.kind,
         AutocompleteKind::FileTag | AutocompleteKind::SkillTag
@@ -412,7 +412,7 @@ pub(crate) fn accept(
     {
         replacement.push(' ');
     }
-    let result = editor.replace_byte_range(
+    let result = editor.replace_visible_byte_range(
         autocomplete_state.token_start,
         autocomplete_state.token_end,
         &replacement,

@@ -558,6 +558,7 @@ fn streaming_sink_error_returns_after_provider_callback_without_final_output() {
         .unwrap();
     assert_eq!(turn_status.payload["status"], "failed");
     assert_eq!(turn_status.payload["assistant_text"], "ok");
+    assert_eq!(turn_status.payload["error_summary"], "sink broke");
 }
 
 #[test]
@@ -638,6 +639,119 @@ fn streaming_preserves_usage_accounting() {
 }
 
 #[test]
+fn streaming_finalizes_split_anthropic_usage_with_cache_tokens() {
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::UsageObserved(crate::providers::UsageObservation {
+            usage: Usage {
+                input: 10,
+                cache_read: 20,
+                ..Usage::default()
+            },
+            presence: crate::providers::UsagePresence {
+                input: true,
+                cache_read: true,
+                ..Default::default()
+            },
+        }),
+        ProviderEvent::UsageObserved(crate::providers::UsageObservation {
+            usage: Usage {
+                output: 7,
+                cache_write: 3,
+                ..Usage::default()
+            },
+            presence: crate::providers::UsagePresence {
+                output: true,
+                cache_write: true,
+                ..Default::default()
+            },
+        }),
+        done(),
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .with_provider_id(crate::providers::ANTHROPIC_PROVIDER);
+
+    let output = agent
+        .run_print_with_tools_streaming(&provider, "count", None, None, Path::new("."), None)
+        .unwrap();
+
+    assert_eq!(
+        output.usage,
+        Some(Usage {
+            input: 10,
+            output: 7,
+            cache_read: 20,
+            cache_write: 3,
+            total: 40,
+            reasoning_tokens: None,
+        })
+    );
+    assert_eq!(output.total_tokens, Some(40));
+}
+
+#[test]
+fn streaming_finalizes_compatible_usage_without_total_tokens() {
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::UsageObserved(crate::providers::UsageObservation {
+            usage: Usage {
+                input: 12,
+                output: 8,
+                cache_read: 4,
+                ..Usage::default()
+            },
+            presence: crate::providers::UsagePresence {
+                input: true,
+                output: true,
+                cache_read: true,
+                ..Default::default()
+            },
+        }),
+        done(),
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming(&provider, "count", None, None, Path::new("."), None)
+        .unwrap();
+
+    assert_eq!(output.usage.as_ref().map(|usage| usage.total), Some(20));
+    assert_eq!(output.total_tokens, Some(20));
+}
+
+#[test]
+fn streaming_preserves_authoritative_usage_total() {
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::UsageObserved(crate::providers::UsageObservation {
+            usage: Usage {
+                input: 10,
+                output: 7,
+                cache_read: 20,
+                cache_write: 3,
+                total: 99,
+                ..Usage::default()
+            },
+            presence: crate::providers::UsagePresence {
+                input: true,
+                output: true,
+                cache_read: true,
+                cache_write: true,
+                total: true,
+                ..Default::default()
+            },
+        }),
+        done(),
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .with_provider_id(crate::providers::ANTHROPIC_PROVIDER);
+
+    let output = agent
+        .run_print_with_tools_streaming(&provider, "count", None, None, Path::new("."), None)
+        .unwrap();
+
+    assert_eq!(output.usage.as_ref().map(|usage| usage.total), Some(99));
+    assert_eq!(output.total_tokens, Some(99));
+}
+
+#[test]
 fn streaming_aggregates_exact_usage_total_tokens_only() {
     let provider = ScriptedProvider::new(vec![vec![
         ProviderEvent::UsagePartial(Usage {
@@ -672,7 +786,7 @@ fn streaming_aggregates_exact_usage_total_tokens_only() {
         .run_print_with_tools_streaming(&provider, "count", None, None, Path::new("."), None)
         .unwrap();
 
-    assert_eq!(output.total_tokens, Some(60));
+    assert_eq!(output.total_tokens, Some(50));
 }
 
 #[test]

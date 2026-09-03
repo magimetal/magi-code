@@ -5,16 +5,22 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+
+- Added private full-session ZIP export via `/export`, including session metadata, history, and subagent records.
 ### Fixed
 
 - Updated Mission Control's context usage display as soon as compaction completes instead of waiting for the next agent turn.
+- Improved subagent cancellation and automatic-compaction failure diagnostics with bounded partial output, child-session recovery context, and persisted failed-turn summaries.
 
 ### Changed
 
 - Removed `{{TOOLS_LIST}}` from normal prompt construction so provider-native tool descriptions are no longer duplicated in prompt text.
 - Wrapped primary and selected subagent profiles in `Your-Role`, using each profile's frontmatter persona name.
+- Added live cumulative input, output, and cache-hit token usage for selected subagents in Mission Control and streaming output.
 
 ### Changed
+- Collapsed large multiline pastes in Mission Control into compact labels while preserving their full payload for editing, copying, submission, and history.
 
 - Reduced the `read` tool's default local-file limit from 2,000 to 400 lines while keeping the 2,000-line maximum, and guided agents toward focused ranges.
 ### Changed

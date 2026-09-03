@@ -88,6 +88,33 @@ pub(super) fn reap_rewind_worker(
     }
 }
 
+pub(super) fn reap_export_worker(
+    app: &mut MissionControlApp,
+    ui_state: &mut state::MissionControlState,
+    receiver: &Receiver<TuiEvent>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut drain = DrainResult::default();
+        while let Ok(event) = receiver.try_recv() {
+            apply_control_event_to_state(ui_state, event, &mut drain);
+        }
+        let completion_seen = !drain.export_finished.is_empty();
+        app.handle_export_drain(ui_state, &drain);
+        let worker_reaped = app.reap_export_workers(ui_state);
+        if completion_seen {
+            let errors = app.join_export_workers_for_cleanup();
+            assert!(errors.is_empty(), "export worker cleanup: {errors:?}");
+            return;
+        }
+        if worker_reaped {
+            return;
+        }
+        assert!(Instant::now() < deadline, "export worker did not finish");
+        thread::yield_now();
+    }
+}
+
 pub(super) fn herdr_statuses(
     lines: &std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 ) -> Vec<(String, String)> {

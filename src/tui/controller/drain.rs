@@ -53,6 +53,12 @@ pub(crate) struct DrainResult {
         u64,
         Result<crate::tui::TuiRewindWorkerResult, String>,
     )>,
+    pub(crate) export_finished: Vec<(
+        u64,
+        String,
+        u64,
+        Result<crate::tui::TuiExportWorkerResult, String>,
+    )>,
     pub(crate) model_selection_finished: Vec<ModelSelectionFinished>,
     pub(crate) compaction_runtime_refresh: Vec<worker::CompactionRuntimeRefresh>,
 
@@ -89,6 +95,7 @@ impl PartialEq for DrainResult {
             session_switch_loaded,
             session_title_updated,
             rewind_finished,
+            export_finished,
             model_selection_finished,
             compaction_runtime_refresh,
             footer_git_branch_loaded,
@@ -110,6 +117,7 @@ impl PartialEq for DrainResult {
             session_switch_loaded: other_session_switch_loaded,
             session_title_updated: other_session_title_updated,
             rewind_finished: other_rewind_finished,
+            export_finished: other_export_finished,
             model_selection_finished: other_model_selection_finished,
             compaction_runtime_refresh: other_compaction_runtime_refresh,
             footer_git_branch_loaded: other_footer_git_branch_loaded,
@@ -151,6 +159,8 @@ impl PartialEq for DrainResult {
                 })
             && session_title_updated == other_session_title_updated
             && rewind_finished.len() == other_rewind_finished.len()
+            && export_finished.len() == other_export_finished.len()
+            && export_finished == other_export_finished
             && rewind_finished == other_rewind_finished
             && model_selection_finished.len() == other_model_selection_finished.len()
             && model_selection_finished == other_model_selection_finished
@@ -601,6 +611,16 @@ pub(crate) fn apply_control_event_to_state(
             result
                 .rewind_finished
                 .push((request_id, session_id, generation, *rewind_result));
+        }
+        TuiEvent::ExportFinished {
+            request_id,
+            session_id,
+            generation,
+            result: export_result,
+        } => {
+            result
+                .export_finished
+                .push((request_id, session_id, generation, *export_result));
         }
         TuiEvent::FooterGitBranchLoaded { request_id, branch } => {
             result.footer_git_branch_loaded.push((request_id, branch));

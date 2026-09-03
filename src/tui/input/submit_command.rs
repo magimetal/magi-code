@@ -14,6 +14,7 @@ pub(in crate::tui) enum SubmitDecision {
 pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Compact(Option<&'a str>),
     Changes,
+    Export(Option<&'a str>),
     Rewind(Option<&'a str>),
     Help,
     Login(Option<&'a str>),
@@ -42,6 +43,7 @@ impl TuiSubmitCommand<'_> {
         matches!(
             self,
             Self::Compact(_)
+                | Self::Export(_)
                 | Self::Rewind(_)
                 | Self::Login(_)
                 | Self::Logout(_)
@@ -63,6 +65,7 @@ impl TuiSubmitCommand<'_> {
     pub(in crate::tui) fn active_run_error(&self) -> Option<&'static str> {
         match self {
             Self::Compact(_) => Some("cannot compact while a prompt is running"),
+            Self::Export(_) => Some("cannot export while a prompt is running"),
             Self::Rewind(_) => Some("cannot rewind while a prompt is running"),
             Self::Login(_) => Some("cannot start login while a prompt is running"),
             Self::Logout(_) => Some("cannot logout while a prompt is running"),
@@ -108,6 +111,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
                 .unwrap_or(TuiSubmitCommand::FastUsage),
             BuiltInCommand::Theme => TuiSubmitCommand::Theme(arg),
             BuiltInCommand::Changes => TuiSubmitCommand::Changes,
+            BuiltInCommand::Export => TuiSubmitCommand::Export(arg),
             BuiltInCommand::Rewind => TuiSubmitCommand::Rewind(arg),
             BuiltInCommand::New => TuiSubmitCommand::New,
             BuiltInCommand::Model => TuiSubmitCommand::Model(arg),
@@ -146,6 +150,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Fast => "/fast",
             BuiltInCommand::Theme => "/theme",
             BuiltInCommand::Changes => "/changes",
+            BuiltInCommand::Export => "/export",
             BuiltInCommand::Rewind => "/rewind",
             BuiltInCommand::New => "/new",
             BuiltInCommand::Model => "/setmodel",

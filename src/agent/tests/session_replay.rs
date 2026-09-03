@@ -275,6 +275,7 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
     let turn_status = turn_statuses[0];
     assert_eq!(turn_status.payload["status"], "cancelled");
     assert_eq!(turn_status.payload["assistant_text"], "chunk-0");
+    assert!(turn_status.payload.get("error_summary").is_none());
 }
 
 #[test]

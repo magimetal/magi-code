@@ -87,6 +87,7 @@ pub(crate) struct ActivityNode {
     pub(crate) tool_detail: Option<crate::output::ToolActivityDetail>,
     pub(crate) hash_edit_tree_summary: Option<HashEditActivityTreeSummary>,
     pub(crate) metadata: ActivityMetadata,
+    pub(crate) usage: Option<crate::output::NormalizedUsageSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -965,6 +966,7 @@ mod tests {
             own_update_sequence: 0,
             preview: String::new(),
             preview_truncated: false,
+            usage: None,
             tool_detail: Some(crate::output::ToolActivityDetail {
                 tool_name: tool_name.into(),
                 label: "read 1 file".into(),

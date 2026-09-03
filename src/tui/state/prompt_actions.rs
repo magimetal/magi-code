@@ -31,6 +31,7 @@ impl MissionControlState {
         self.prompt_editor.starts_with_bang()
     }
 
+    #[cfg(test)]
     pub(crate) fn prompt_cursor(&self) -> usize {
         self.prompt_editor.cursor()
     }
@@ -278,10 +279,10 @@ impl MissionControlState {
     }
 
     pub(crate) fn recompute_autocomplete(&mut self, candidates: &[AutocompleteCandidate]) {
-        let text = self.prompt_plain_text();
+        let text = self.prompt_editor.visible_text();
         autocomplete::recompute(
             &text,
-            self.prompt_cursor(),
+            self.prompt_editor.visible_cursor(),
             &mut self.autocomplete,
             &self.autocomplete_dismissed_token,
             candidates,

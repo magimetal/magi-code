@@ -264,6 +264,46 @@ fn run_persisted_child_auto_compaction_fixture(
     Vec<u8>,
     Vec<ActivityEvent>,
 ) {
+    run_persisted_child_auto_compaction_fixture_with_options(
+        tool_call_count,
+        max_compactions_per_run,
+        auto_compaction_enabled,
+        None,
+        "child compact summary",
+    )
+}
+
+fn run_failed_child_auto_compaction_fixture() -> (
+    tempfile::TempDir,
+    SubagentsOutput,
+    Arc<ChildCompactionProvider>,
+    crate::sessions::Session,
+    Vec<u8>,
+    Vec<ActivityEvent>,
+) {
+    run_persisted_child_auto_compaction_fixture_with_options(
+        1,
+        1,
+        true,
+        Some("partial child output before compaction"),
+        "",
+    )
+}
+
+fn run_persisted_child_auto_compaction_fixture_with_options(
+    tool_call_count: usize,
+    max_compactions_per_run: u8,
+    auto_compaction_enabled: bool,
+    partial_output: Option<&str>,
+    compaction_summary: &str,
+) -> (
+    tempfile::TempDir,
+    SubagentsOutput,
+    Arc<ChildCompactionProvider>,
+    crate::sessions::Session,
+    Vec<u8>,
+    Vec<ActivityEvent>,
+) {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(
         temp.path().join("large-child.txt"),
@@ -283,9 +323,12 @@ fn run_persisted_child_auto_compaction_fixture(
         .unwrap();
     let parent_before = std::fs::read(parent_session.path()).unwrap();
 
-    let provider = Arc::new(ChildCompactionProvider::new_with_tool_call_count(
-        tool_call_count,
-    ));
+    let provider = Arc::new(
+        ChildCompactionProvider::new_with_tool_call_count_and_partial_output(
+            tool_call_count,
+            partial_output,
+        ),
+    );
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let context_budget = crate::context::ContextBudget {
         max_tokens: 500_000,
@@ -310,8 +353,10 @@ fn run_persisted_child_auto_compaction_fixture(
     } else {
         tool_call_count.min(usize::from(max_compactions_per_run))
     };
-    let (base_url, compaction_server) =
-        start_child_compaction_server_for_requests(expected_compaction_requests);
+    let (base_url, compaction_server) = start_child_compaction_server_for_requests_with_summary(
+        expected_compaction_requests,
+        compaction_summary,
+    );
     let custom = crate::config::make_custom_provider_config("Local child", &base_url, "").unwrap();
     let settings = crate::config::Settings {
         context: Some(context_budget),
@@ -557,6 +602,76 @@ fn disabled_auto_compaction_does_not_compact_a_persisted_child_session() {
             ..
         }
     )));
+    assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
+}
+
+#[test]
+fn failed_child_compaction_result_identifies_preserved_child_session() {
+    let (_temp, output, provider, parent_session, parent_before, _activity_events) =
+        run_failed_child_auto_compaction_fixture();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    let error = result.error.as_deref().expect("compaction error");
+    assert!(
+        error.contains("automatic subagent compaction produced no usable summary"),
+        "{error}"
+    );
+    assert!(error.contains("child session id="), "{error}");
+    assert!(error.contains("path="), "{error}");
+    assert!(
+        error.contains("partial child output is preserved in the failed child result"),
+        "{error}"
+    );
+    assert!(
+        result
+            .output
+            .contains("partial child output before compaction"),
+        "{}",
+        result.output
+    );
+    assert!(result.session_id.is_some());
+    assert!(
+        result
+            .session_path
+            .as_ref()
+            .is_some_and(|path| path.exists())
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
+}
+
+#[test]
+fn failed_child_compaction_result_preserves_bounded_in_memory_partial_output() {
+    let partial_prefix = "in-memory child partial output before compaction: ";
+    let partial_output = format!("{partial_prefix}{}", "x".repeat(SNAPSHOT_BYTE_LIMIT + 1));
+    let (_temp, output, provider, parent_session, parent_before, _activity_events) =
+        run_persisted_child_auto_compaction_fixture_with_options(
+            1,
+            1,
+            true,
+            Some(&partial_output),
+            "",
+        );
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    assert!(!result.output.is_empty());
+    assert!(
+        result.output.starts_with(partial_prefix),
+        "{}",
+        result.output
+    );
+    assert!(result.output.chars().count() <= SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+    assert!(result.output_truncated);
+    assert!(
+        result
+            .output
+            .contains(SUBAGENT_TRUNCATION_MARKER.trim_start()),
+        "{}",
+        result.output
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
     assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
 }
 

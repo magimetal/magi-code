@@ -35,8 +35,21 @@ pub struct Usage {
     pub reasoning_tokens: Option<u64>,
 }
 
-const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
-const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct UsagePresence {
+    pub(crate) input: bool,
+    pub(crate) output: bool,
+    pub(crate) cache_read: bool,
+    pub(crate) cache_write: bool,
+    pub(crate) total: bool,
+    pub(crate) reasoning: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct UsageObservation {
+    pub(crate) usage: Usage,
+    pub(crate) presence: UsagePresence,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReasoningSummary {
@@ -44,6 +57,9 @@ pub struct ReasoningSummary {
     pub item_id: Option<String>,
     pub turn_id: Option<String>,
 }
+
+const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
+const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ProviderEvent {
@@ -55,6 +71,7 @@ pub enum ProviderEvent {
     ResponseItem(Value),
     Usage(Usage),
     UsagePartial(Usage),
+    UsageObserved(UsageObservation),
     /// Local-only metadata observation; never persist or replay this event.
     ServiceTier(String),
     Done,
@@ -69,6 +86,7 @@ pub(crate) fn is_semantic_progress_event(event: &ProviderEvent) -> bool {
         | ProviderEvent::ToolCall(_)
         | ProviderEvent::Usage(_)
         | ProviderEvent::UsagePartial(_)
+        | ProviderEvent::UsageObserved(_)
         | ProviderEvent::Done => true,
         ProviderEvent::ResponseItem(item) => {
             matches!(
@@ -349,11 +367,10 @@ impl StreamParser {
         }
         events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
         if let Some(parsed_usage) = parse_usage(&value) {
-            if parsed_usage.input_tokens.is_some() {
-                events.push(ProviderEvent::Usage(parsed_usage.usage));
-            } else {
-                events.push(ProviderEvent::UsagePartial(parsed_usage.usage));
-            }
+            events.push(ProviderEvent::UsageObserved(UsageObservation {
+                usage: parsed_usage.usage,
+                presence: parsed_usage.presence,
+            }));
         }
         if is_terminal_completion {
             self.flush_pending_chat_content(&mut events);
@@ -613,54 +630,54 @@ pub(crate) struct ParsedUsage {
     pub(crate) usage: Usage,
     pub(crate) input_tokens: Option<u64>,
     pub(crate) reasoning_tokens: Option<u64>,
+    pub(crate) presence: UsagePresence,
 }
 
 fn parse_usage(value: &Value) -> Option<ParsedUsage> {
     let usage = value
         .pointer("/usage")
         .or_else(|| value.pointer("/response/usage"))?;
-    let input_tokens = usage
+    let input_value = usage
         .get("input_tokens")
-        .or_else(|| usage.get("prompt_tokens"))
-        .and_then(Value::as_u64);
+        .or_else(|| usage.get("prompt_tokens"));
+    let input_tokens = input_value.and_then(Value::as_u64);
     let input = input_tokens.unwrap_or_default();
-    let output = usage
+    let output_value = usage
         .get("output_tokens")
-        .or_else(|| usage.get("completion_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let cache_read = usage
+        .or_else(|| usage.get("completion_tokens"));
+    let output = output_value.and_then(Value::as_u64).unwrap_or_default();
+    let cache_read_value = usage
         .get("input_tokens_details")
-        .and_then(|details| details.get("cached_tokens"))
+        .and_then(|d| d.get("cached_tokens"))
         .or_else(|| {
             usage
                 .get("prompt_tokens_details")
-                .and_then(|details| details.get("cached_tokens"))
-        })
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let cache_write = usage
+                .and_then(|d| d.get("cached_tokens"))
+        });
+    let cache_read = cache_read_value.and_then(Value::as_u64).unwrap_or_default();
+    let cache_write_value = usage
         .get("cache_write_tokens")
         .or_else(|| {
             usage
                 .get("input_tokens_details")
-                .and_then(|details| details.get("cache_write_tokens"))
+                .and_then(|d| d.get("cache_write_tokens"))
         })
         .or_else(|| {
             usage
                 .get("prompt_tokens_details")
-                .and_then(|details| details.get("cache_write_tokens"))
-        })
+                .and_then(|d| d.get("cache_write_tokens"))
+        });
+    let cache_write = cache_write_value
         .and_then(Value::as_u64)
         .unwrap_or_default();
-    let total = usage
-        .get("total_tokens")
+    let total_value = usage.get("total_tokens");
+    let total = total_value
         .and_then(Value::as_u64)
         .unwrap_or_else(|| input.saturating_add(output));
-    let reasoning_tokens = usage
+    let reasoning_value = usage
         .get("output_tokens_details")
-        .and_then(|details| details.get("reasoning_tokens"))
-        .and_then(Value::as_u64);
+        .and_then(|d| d.get("reasoning_tokens"));
+    let reasoning_tokens = reasoning_value.and_then(Value::as_u64);
     Some(ParsedUsage {
         usage: Usage {
             input,
@@ -672,6 +689,14 @@ fn parse_usage(value: &Value) -> Option<ParsedUsage> {
         },
         input_tokens,
         reasoning_tokens,
+        presence: UsagePresence {
+            input: input_value.is_some(),
+            output: output_value.is_some(),
+            cache_read: cache_read_value.is_some(),
+            cache_write: cache_write_value.is_some(),
+            total: total_value.is_some(),
+            reasoning: reasoning_value.is_some(),
+        },
     })
 }
 
@@ -825,13 +850,21 @@ mod tests {
                     name: "read".to_string(),
                     arguments: json!({"path":"src/lib.rs"}),
                 }),
-                ProviderEvent::Usage(Usage {
-                    input: 2,
-                    output: 3,
-                    cache_read: 0,
-                    cache_write: 0,
-                    total: 5,
-                    ..Usage::default()
+                ProviderEvent::UsageObserved(UsageObservation {
+                    usage: Usage {
+                        input: 2,
+                        output: 3,
+                        cache_read: 0,
+                        cache_write: 0,
+                        total: 5,
+                        reasoning_tokens: None,
+                    },
+                    presence: UsagePresence {
+                        input: true,
+                        output: true,
+                        total: true,
+                        ..UsagePresence::default()
+                    },
                 }),
                 ProviderEvent::Done,
             ]
@@ -929,6 +962,17 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(both.usage.cache_read, 3);
+        let explicit_zero = parse_usage(&json!({
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1,
+                "prompt_tokens_details": {"cached_tokens": 0}}
+        }))
+        .unwrap();
+        assert_eq!(explicit_zero.usage.cache_read, 0);
+        let missing = parse_usage(&json!({
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        }))
+        .unwrap();
+        assert!(!missing.presence.cache_read);
         let nested_response_usage = parse_usage(&json!({
             "response": {
                 "usage": {
@@ -995,9 +1039,12 @@ mod tests {
             .unwrap();
         assert!(matches!(
             events.as_slice(),
-            [ProviderEvent::UsagePartial(Usage {
-                input: 0,
-                reasoning_tokens: Some(2),
+            [ProviderEvent::UsageObserved(UsageObservation {
+                usage: Usage {
+                    input: 0,
+                    reasoning_tokens: Some(2),
+                    ..
+                },
                 ..
             })]
         ));
@@ -1021,9 +1068,12 @@ mod tests {
             .unwrap();
         assert!(matches!(
             events.as_slice(),
-            [ProviderEvent::Usage(Usage {
-                input: 0,
-                output: 4,
+            [ProviderEvent::UsageObserved(UsageObservation {
+                usage: Usage {
+                    input: 0,
+                    output: 4,
+                    ..
+                },
                 ..
             })]
         ));

@@ -91,6 +91,25 @@ struct RewindWorkerOutcome {
     result: Option<Result<TuiRewindWorkerResult, String>>,
     delivery: RewindWorkerDelivery,
 }
+#[derive(Debug)]
+struct ExportWorker {
+    request_id: u64,
+    cancel: Arc<AtomicBool>,
+    handle: JoinHandle<ExportWorkerOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportWorkerDelivery {
+    Delivered,
+    Canceled,
+    Failed,
+}
+
+#[derive(Debug)]
+struct ExportWorkerOutcome {
+    result: Option<Result<TuiExportWorkerResult, String>>,
+    delivery: ExportWorkerDelivery,
+}
 
 #[derive(Debug, Default)]
 struct DrainLoopBudgetState {
@@ -350,6 +369,12 @@ impl MissionControlApp {
         if self.handle_rewind_drain(ui_state, &drain_outcome.result) {
             redraw_requested = true;
         }
+        if self.reap_export_workers(ui_state) {
+            redraw_requested = true;
+        }
+        if self.handle_export_drain(ui_state, &drain_outcome.result) {
+            redraw_requested = true;
+        }
         if self.reap_theme_workers(ui_state) {
             redraw_requested = true;
         }
@@ -548,6 +573,13 @@ struct PendingSessionSwitch {
     generation: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingExport {
+    request_id: u64,
+    session_id: String,
+    generation: u64,
+}
+
 enum PendingModelCatalogConsumer {
     SetModelPicker,
     ModelsModal,
@@ -617,6 +649,10 @@ pub(crate) struct MissionControlApp {
     next_rewind_request_id: u64,
     pending_rewind: Option<PendingRewind>,
     rewind_workers: Vec<RewindWorker>,
+    next_export_request_id: u64,
+    pending_export: Option<PendingExport>,
+    export_workers: Vec<ExportWorker>,
+
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
     #[cfg(any(test, debug_assertions))]
@@ -639,6 +675,7 @@ pub(super) fn apply_display_command_for_test(
     let result = display_reducer::apply_display_command(command, state, autocomplete_candidates);
     (result.changed, result.copy)
 }
+mod export;
 mod modals;
 mod reducer;
 mod rewind;
@@ -745,6 +782,9 @@ impl MissionControlApp {
             next_theme_request_id: 0,
             theme_revision: 0,
             startup_prompt_launch_in_progress: false,
+            next_export_request_id: 0,
+            pending_export: None,
+            export_workers: Vec::new(),
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
             #[cfg(any(test, debug_assertions))]
@@ -834,7 +874,13 @@ impl MissionControlApp {
             if pending.request_id != *request_id || pending.session_id != *session_id {
                 continue;
             }
-            self.pending_session_switch = None;
+            if self.pending_export.is_some() {
+                ui_state.status =
+                    "session export is in progress; session switch canceled".to_string();
+                self.pending_session_switch = None;
+                changed = true;
+                continue;
+            }
             match result {
                 Ok(loaded) => {
                     if self.active_run
@@ -1618,6 +1664,28 @@ pub(super) mod tests {
         assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Changed);
         assert!(state.prompt_plain_text().is_empty());
         assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Unchanged);
+    }
+
+    #[test]
+    fn prompt_key_burst_uses_the_full_prospective_prompt_for_paste_collapse() {
+        let payload = "one\ntwo\nthree";
+        for prefix in ['/', '!'] {
+            let mut state = state::MissionControlState {
+                focus_pane: state::TuiFocusPane::Prompt,
+                ..Default::default()
+            };
+            state.insert_prompt_char(prefix, 1, 80);
+            assert!(apply_prompt_key_burst_event(
+                TerminalInputEvent::KeyBurst(payload.to_string()),
+                &mut state,
+                test_area(),
+                &[],
+            ));
+            assert_eq!(
+                state.prompt_editor.visible_text(),
+                format!("{prefix}{payload}")
+            );
+        }
     }
 
     #[test]

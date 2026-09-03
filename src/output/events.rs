@@ -13,6 +13,13 @@ pub(crate) enum ContextUsageSource {
     ProviderExact,
     ProviderPartial,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct NormalizedUsageSnapshot {
+    pub(crate) effective_input: u64,
+    pub(crate) output: u64,
+    pub(crate) cache_read: u64,
+    pub(crate) cache_known: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProviderContextInjectionDisplay {
@@ -112,6 +119,11 @@ pub(crate) enum OutputEvent {
         reasoning_tokens: Option<usize>,
         source: ContextUsageSource,
         request_sequence: u64,
+    },
+    UsageSnapshot {
+        usage: NormalizedUsageSnapshot,
+        request_sequence: u64,
+        final_usage: bool,
     },
     ThinkingSummaryDelta {
         text: String,
@@ -299,6 +311,12 @@ pub(crate) enum ActivityEvent {
         reasoning_tokens: Option<usize>,
         source: ContextUsageSource,
         request_sequence: u64,
+    },
+    UsageSnapshot {
+        id: ActivityId,
+        usage: NormalizedUsageSnapshot,
+        request_sequence: u64,
+        final_usage: bool,
     },
     ToolStartedDetail {
         id: ActivityId,
