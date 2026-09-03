@@ -11,6 +11,10 @@ impl MissionControlApp {
         session_id: String,
         ui_state: &mut state::MissionControlState,
     ) {
+        if self.pending_export.is_some() {
+            ui_state.status = "session export is in progress; please wait".to_string();
+            return;
+        }
         if self.pending_session_switch.is_some() {
             ui_state.status = "session switch already loading".to_string();
             return;
@@ -108,7 +112,9 @@ impl MissionControlApp {
         action: &input::InputAction,
         ui_state: &mut state::MissionControlState,
     ) -> bool {
-        let reason = if self
+        let reason = if self.pending_export.is_some() {
+            "session export is in progress; please wait"
+        } else if self
             .pending_rewind
             .as_ref()
             .is_some_and(|pending| pending.kind == super::RewindRequestKind::Execute)

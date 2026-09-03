@@ -150,6 +150,95 @@ fn rewind_result_is_ignored_after_active_session_changes() {
 }
 
 #[test]
+fn export_command_writes_archive_for_persisted_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    session
+        .append(&crate::sessions::SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({"text": "hello"}),
+        ))
+        .unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(8);
+    let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+    let mut ui_state = state::MissionControlState::default();
+
+    app.submit("/export".to_string(), &mut ui_state, &receiver, test_area());
+    assert_eq!(ui_state.status, "exporting session…");
+    reap_export_worker(&mut app, &mut ui_state, &receiver);
+
+    assert!(
+        ui_state
+            .status
+            .starts_with("UNENCRYPTED — NOT SAFE TO SHARE; session export complete: ")
+    );
+    let exports = std::fs::read_dir(app.config.paths.root.join("exports"))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(exports.len(), 1);
+    assert!(exports[0].path().is_file());
+}
+
+#[test]
+fn export_command_rejects_arguments_and_duplicate_requests() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    session
+        .append(&crate::sessions::SessionEvent::new(
+            "diagnostic",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({}),
+        ))
+        .unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(8);
+    let mut app = test_app_with_active_session(&temp, sender, Some(session));
+    let mut ui_state = state::MissionControlState::default();
+
+    app.submit(
+        "/export extra".to_string(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
+    assert_eq!(ui_state.status, "usage: /export");
+    assert!(receiver.try_recv().is_err());
+
+    app.submit("/export".to_string(), &mut ui_state, &receiver, test_area());
+    app.submit("/export".to_string(), &mut ui_state, &receiver, test_area());
+    assert_eq!(ui_state.status, "export request already in progress");
+    reap_export_worker(&mut app, &mut ui_state, &receiver);
+}
+
+#[test]
+fn export_result_is_ignored_after_active_session_changes() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    session
+        .append(&crate::sessions::SessionEvent::new(
+            "diagnostic",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({}),
+        ))
+        .unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(8);
+    let mut app = test_app_with_active_session(&temp, sender, Some(session));
+    let mut ui_state = state::MissionControlState::default();
+
+    app.submit("/export".to_string(), &mut ui_state, &receiver, test_area());
+    app.state.current_session = None;
+    reap_export_worker(&mut app, &mut ui_state, &receiver);
+
+    assert_eq!(ui_state.status, "export result ignored; session changed");
+}
+#[test]
 fn selected_session_is_used_for_next_provider_run() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = SessionManager::new(temp.path().join("sessions"));

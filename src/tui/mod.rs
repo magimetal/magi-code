@@ -164,6 +164,11 @@ pub(crate) enum TuiRewindWorkerResult {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TuiExportWorkerResult {
+    pub(crate) report: crate::sessions::SessionExportReport,
+}
+
 #[derive(Clone)]
 pub(crate) enum TuiEvent {
     Output(OutputEvent),
@@ -249,6 +254,12 @@ pub(crate) enum TuiEvent {
         session_id: String,
         generation: u64,
         result: Box<Result<TuiRewindWorkerResult, String>>,
+    },
+    ExportFinished {
+        request_id: u64,
+        session_id: String,
+        generation: u64,
+        result: Box<Result<TuiExportWorkerResult, String>>,
     },
 
     FooterGitBranchLoaded {
@@ -406,6 +417,17 @@ impl std::fmt::Debug for TuiEvent {
                 ..
             } => formatter
                 .debug_struct("TuiEvent::RewindFinished")
+                .field("request_id", request_id)
+                .field("generation", generation)
+                .field("result", &debug_result_status(result.as_ref()))
+                .finish(),
+            Self::ExportFinished {
+                request_id,
+                generation,
+                result,
+                ..
+            } => formatter
+                .debug_struct("TuiEvent::ExportFinished")
                 .field("request_id", request_id)
                 .field("generation", generation)
                 .field("result", &debug_result_status(result.as_ref()))

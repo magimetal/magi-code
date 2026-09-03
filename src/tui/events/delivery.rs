@@ -75,6 +75,7 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::SessionPreviewLoaded { .. }
         | TuiEvent::SessionSwitchLoaded { .. }
         | TuiEvent::RewindFinished { .. }
+        | TuiEvent::ExportFinished { .. }
         | TuiEvent::FooterGitBranchLoaded { .. }
         | TuiEvent::StartupCriticalLoaded { .. }
         | TuiEvent::StartupDecorativeLoaded { .. }

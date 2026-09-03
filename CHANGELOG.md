@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+
+- Added private full-session ZIP export via `/export`, including session metadata, history, and subagent records.
 ### Fixed
 
 - Updated Mission Control's context usage display as soon as compaction completes instead of waiting for the next agent turn.

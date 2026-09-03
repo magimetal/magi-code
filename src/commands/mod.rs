@@ -14,6 +14,7 @@ pub enum BuiltInCommand {
     New,
     Changes,
     Rewind,
+    Export,
     Model,
     Models,
     Usage,
@@ -48,7 +49,7 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Help,
         Self::Login,
         Self::Logout,
@@ -58,6 +59,7 @@ impl BuiltInCommand {
         Self::New,
         Self::Changes,
         Self::Rewind,
+        Self::Export,
         Self::Model,
         Self::Models,
         Self::Usage,
@@ -82,7 +84,9 @@ impl BuiltInCommand {
             Self::New => "new",
             Self::Changes => "changes",
             Self::Rewind => "rewind",
+            Self::Export => "export",
             Self::Model => "setmodel",
+
             Self::Models => "models",
             Self::Usage => "usage",
             Self::Mcp => "mcp",
@@ -107,7 +111,11 @@ impl BuiltInCommand {
             Self::Theme => "preview and save the Mission Control theme",
             Self::Changes => "show rewindable local filesystem changes for this session",
             Self::Rewind => "preview or restore local filesystem changes from prior turns",
+            Self::Export => {
+                "export active session to a unique Unix-only unencrypted ZIP; contains sensitive raw data"
+            }
             Self::Model => "select a provider-qualified model",
+
             Self::Models => "manage model availability",
             Self::Usage => "show provider usage and quota remaining",
             Self::Mcp => "manage MCP server availability",
@@ -322,6 +330,7 @@ mod tests {
             vec![
                 "changes",
                 "compact",
+                "export",
                 "fast",
                 "help",
                 "login",
@@ -341,6 +350,10 @@ mod tests {
                 "tools",
                 "usage"
             ]
+        );
+        assert_eq!(
+            registry.get("/export").map(|command| command.command),
+            Some(BuiltInCommand::Export)
         );
         assert_eq!(
             registry.get("/help").map(|command| command.command),

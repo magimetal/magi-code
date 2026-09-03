@@ -3,6 +3,7 @@
 //! helpers remain crate-private implementation details.
 
 mod event;
+mod export;
 mod manager;
 mod metadata;
 mod prune;
@@ -24,6 +25,9 @@ pub(crate) use write::{
 };
 
 pub(crate) use event::{SessionEventKind, TurnStatus, TurnStatusPayload};
+pub(crate) use export::{
+    SessionExportReport, export_destination, export_session, export_session_with_cancellation,
+};
 #[cfg(test)]
 pub(crate) use metadata::latest_valid_compaction_checkpoint;
 pub(crate) use metadata::{

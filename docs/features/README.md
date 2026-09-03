@@ -19,9 +19,9 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [fffind and content-search benchmarks](fff-benchmarks.md) | Maintainer credential-free FFF path/content benchmark harnesses, latest results, shipped `ffgrep` backend status, and interpretation rules. |
 | [Duplicate detection](duplicate-detection.md) | Maintainer `cargo-dupes` and `jscpd` config, commands, thresholds, metrics, and duplicate cleanup policy. |
 | [Risk-based testing](risk-based-testing.md) | Maintainer risk tiers, test inventory rubric, deterministic timing, and CI health reporting. |
-| [Commands and interfaces](commands-and-interfaces.md) | Startup flags, print mode, classic shell commands, Mission Control command surfaces. |
-| [Mission Control TUI](mission-control-tui.md) | TUI launch constraints, transcript/activity behavior, modals, autocomplete, controls. |
-| [Sessions, context, and cache](sessions-context-cache.md) | JSONL sessions, structured replay, context budget failure, local cache keys/catalogs. |
+| [Commands and interfaces](commands-and-interfaces.md) | Startup flags, print mode, classic shell commands, Mission Control command surfaces, and local session export. |
+| [Mission Control TUI](mission-control-tui.md) | TUI launch constraints, transcript/activity behavior, modals, autocomplete, controls, and background session export. |
+| [Sessions, context, and cache](sessions-context-cache.md) | JSONL sessions, structured replay, private export archives, context budget failure, local cache keys/catalogs. |
 | [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md) | AGENTS.md precedence, prompt overrides, skill roots, primary-agent profiles. |
 | [Prompt construction](prompt-construction.md) | System prompt assembly, delimiters, dynamic context files, tool/skill/subagent injection, provider request mapping. |
 | [Tools and safety model](tools-and-safety.md) | Built-in and MCP tool contracts, visibility, path/symlink boundaries, search-tool credential model. |
