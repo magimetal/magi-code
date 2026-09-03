@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Removed `{{TOOLS_LIST}}` from normal prompt construction so provider-native tool descriptions are no longer duplicated in prompt text.
+- Wrapped primary and selected subagent profiles in `Your-Role`, using each profile's frontmatter persona name.
 
 ## [0.73.1] - 2026-09-02
 ### Changed

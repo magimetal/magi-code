@@ -300,7 +300,7 @@ impl MissionControlApp {
                     Err(_) => Err(anyhow::anyhow!("disabled subagent profiles lock poisoned")),
                 };
                 let agent = subagents_section.and_then(|subagents_section| {
-                    crate::agent::AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
+                    crate::agent::AgentSession::new_with_prompt_dir_and_subagents(
                         run_config
                             .model
                             .clone()
@@ -309,7 +309,6 @@ impl MissionControlApp {
                         &self.instructions,
                         &self.skills,
                         subagents_section.as_deref(),
-                        &disabled_tools,
                     )
                 });
                 match agent {

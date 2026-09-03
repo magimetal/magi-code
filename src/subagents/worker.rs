@@ -155,24 +155,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             });
         }
     };
-    let effective_disabled_tools = match tools.disabled_tool_names() {
-        Ok(disabled_tools) => disabled_tools,
-        Err(error) => {
-            return finish_failed_subagent(FailedSubagentInput {
-                config,
-                task_activity_id,
-                id,
-                task,
-                cwd,
-                error: error.to_string(),
-                finisher: &finisher,
-                session: session.as_ref(),
-            });
-        }
-    };
-    let child_agent = child_run
-        .agent
-        .with_disabled_tools_in_prompt(&effective_disabled_tools);
+    let child_agent = child_run.agent.clone();
     let request_agent = if tools.subagents_schema_enabled()
         && let Some(subagent_profiles_prompt) = &config.subagent_profiles_prompt
     {
@@ -685,9 +668,11 @@ pub(super) fn child_agent_for_task(
             "subagent identity '{identity}' is unavailable: no matching profile found under $MC_HOME/subagents"
         )
     })?;
+    let role_prompt =
+        crate::primary_agents::render_your_role_prompt(&profile.name, &profile.prompt);
     let agent = config
         .parent_agent
-        .with_appended_system_prompt(&profile.prompt);
+        .with_appended_system_prompt(&role_prompt);
     child_agent_with_profile_overrides(agent, profile, cwd, config)
 }
 

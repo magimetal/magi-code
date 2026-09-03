@@ -124,12 +124,16 @@ pub(crate) fn load_primary_agent_profile(path: &Path) -> anyhow::Result<PrimaryA
     })
 }
 
-pub(crate) fn render_primary_agent_prompt_append(profile: &PrimaryAgentProfile) -> String {
+pub(crate) fn render_your_role_prompt(persona: &str, prompt: &str) -> String {
     format!(
-        "Primary agent profile ({}):\n\n{}",
-        profile.name.trim(),
-        profile.prompt.trim()
+        "<Your-Role Persona={}>\nYou must always follow the instructions of your assigned persona:\n{}\n</Your-Role>",
+        persona.trim(),
+        prompt.trim()
     )
+}
+
+pub(crate) fn render_primary_agent_prompt_append(profile: &PrimaryAgentProfile) -> String {
+    render_your_role_prompt(&profile.name, &profile.prompt)
 }
 
 fn parse_profile_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, String>, String)> {

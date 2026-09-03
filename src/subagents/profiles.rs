@@ -159,7 +159,7 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
     let id = validate_subagent_identity_id(id)?;
     let text = crate::prompt_file::read_prompt_file(path, MAX_SUBAGENT_PROFILE_BYTES, true)?.text;
     let (frontmatter, body, disabled_tool_names) = parse_profile_markdown(&text)?;
-    let _ = required_string(&frontmatter, "name")?;
+    let name = required_string(&frontmatter, "name")?;
     let description = required_string(&frontmatter, "description")?;
     let model = optional_model_override(&frontmatter)?;
     let reasoning = optional_reasoning(&frontmatter)?;
@@ -170,8 +170,8 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
         anyhow::bail!("profile body must not be empty");
     }
     Ok(SubagentProfile {
-        name: id.clone(),
         id,
+        name,
         description,
         model,
         reasoning,
@@ -604,7 +604,7 @@ mod tests {
         );
         let profile = &discovery.profiles["frontend-dev"];
         assert_eq!(profile.id, "frontend-dev");
-        assert_eq!(profile.name, "frontend-dev");
+        assert_eq!(profile.name, "Frontend Developer");
         assert_eq!(profile.description, "UI work");
         assert_eq!(profile.prompt, "Prompt body");
     }
@@ -961,7 +961,7 @@ Prompt body
     }
 
     #[test]
-    fn duplicate_frontmatter_names_are_normalized_to_distinct_identity_ids() {
+    fn duplicate_frontmatter_names_are_preserved_while_identity_ids_remain_distinct() {
         let temp = TempDir::new().unwrap();
         write_profile(
             temp.path(),
@@ -977,8 +977,8 @@ Prompt body
         let discovery = discover_subagent_profiles(temp.path());
 
         assert!(discovery.diagnostics.is_empty());
-        assert_eq!(discovery.profiles["a"].name, "a");
-        assert_eq!(discovery.profiles["b"].name, "b");
+        assert_eq!(discovery.profiles["a"].name, "Same");
+        assert_eq!(discovery.profiles["b"].name, "Same");
     }
 
     #[test]
@@ -1088,7 +1088,7 @@ Prompt body
     }
 
     #[test]
-    fn rendered_parent_metadata_normalizes_distinct_frontmatter_name_to_identity_id() {
+    fn rendered_parent_metadata_uses_identity_id_while_retaining_frontmatter_name() {
         let temp = TempDir::new().unwrap();
         write_profile(
             temp.path(),
@@ -1099,7 +1099,7 @@ Prompt body
 
         let rendered = render_subagent_profiles_list(&discovery);
 
-        assert_eq!(discovery.profiles["frontend-dev"].name, "frontend-dev");
+        assert_eq!(discovery.profiles["frontend-dev"].name, "Frontend Dev");
         assert_eq!(rendered, "- `frontend-dev` — UI work");
         assert!(!rendered.contains("Frontend Dev"), "{rendered}");
     }

@@ -31,10 +31,9 @@ Progressive shape:
   - terminal indicators
 </USER-SYSTEM>
 
-<Available-Tools>
-  - `read`: ...
-  - `bash`: ...
-</Available-Tools>
+<Tools>
+  General tool-use guidance; provider-native tool definitions are supplied separately.
+</Tools>
 
 <Subagent-Identities>
   Optional identity metadata when configured.
@@ -62,10 +61,12 @@ Bundled defaults live in `prompts/`. User overrides live in `$MC_HOME/prompts/` 
 | Fragment | Role | Variables |
 | --- | --- | --- |
 | `system.md` | Core assistant identity, global behavior, bounded runtime facts. | `{{has_ripgrep}}`, `{{operating_system}}`, `{{terminal_environment}}` |
-| `tools.md` | Human-readable built-in tool list. | `{{TOOLS_LIST}}` |
+| `tools.md` | General built-in tool-use guidance; it does not enumerate tool definitions. | runtime fact variables, `{{SKILLS_LIST}}` |
 | `subagents.md` | Template for generated subagent identity metadata. | `{{LIST_SUBAGENTS}}` at generation site |
 | `skills.md` | Human-readable enabled skill list and skill-use rule. | `{{SKILLS_LIST}}` |
 | `compact.md` | `/compact` summary instruction prompt, not part of normal system prompt. | runtime fact variables |
+
+`{{TOOLS_LIST}}` is unsupported. A custom prompt fragment containing it fails fast as an unsupported variable.
 
 Template variables are exact and case-sensitive. Extra whitespace inside braces is invalid. Unknown or malformed variables fail prompt construction with fragment name and offending token.
 
@@ -101,14 +102,14 @@ If no files are discovered, prompt contains `No AGENTS.md instruction files were
 
 ## Tools in prompt vs provider schema
 
-Tools are exposed twice for different reasons:
+Tool-use guidance and tool definitions are separate surfaces:
 
 | Surface | Source | Purpose |
 | --- | --- | --- |
-| Prompt text | `{{TOOLS_LIST}}` from `MVP_TOOL_CAPABILITIES` descriptions | Teach model what tools exist and when to use them. |
-| Provider-native JSON schemas | `mvp_tool_definitions_json_with_subagents(...)` | Let provider emit validated function/tool calls. |
+| Prompt text | Bundled or overridden `prompts/tools.md` guidance | Explain how to use the bounded tool interfaces. |
+| Provider-native tool descriptions and JSON schemas | `mvp_tool_definitions_json_with_subagents(...)` | Let the provider emit validated function/tool calls. |
 
-Tool names and descriptions share one source in `src/tools/capability.rs`, keeping prompt text and JSON schemas aligned. `subagents` may be omitted from provider schemas when nesting limits disable further delegation; other tools remain available when tools are enabled.
+Tool names, descriptions, and schemas come from `src/tools/capability.rs` for provider requests. They are not copied into prompt text. Disabled tools are enforced in provider schemas and dispatch; the shared `<Tools>` guidance is not filtered.
 
 ## Skills
 
@@ -132,7 +133,8 @@ Discovery accepts direct `<skill>/SKILL.md` and one-level grouped `<group>/<skil
 
 ## Subagents
 
-Subagent identity metadata is optional. When available, generated identity text is inserted between tools and skills. Child agent sessions receive their own prompt construction using the same defaults, provider, skills, tools, and `AGENTS.md` discovery unless task context or selected identity narrows behavior.
+Subagent identity metadata is optional. When available, generated identity text is inserted between tools and skills. Child agent sessions receive the same prompt guidance; disabled tools narrow their provider schemas and dispatch without changing that guidance.
+A selected subagent profile appends its trimmed body in the same exact `<Your-Role Persona=...>` wrapper as a primary profile. The filename stem remains the selection/list id, while frontmatter `name` supplies `Persona`; nested selected profiles append after inherited ancestor wrappers.
 `subagents` tool calls return bounded aggregate parent-visible output; raw child transcript details stay in child sessions.
 
 ## Provider request mapping
@@ -160,7 +162,7 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 
 - Prompt section order is stable: system → tools → subagents → skills → additional context files.
 - Dynamic context uses `<Additional-Context-Files>` and `<Context File=PATH>` delimiters.
-- Tools are listed in prompt text and separately supplied as provider-native JSON schemas.
+- `<Tools>` contains guidance only; tool descriptions and schemas are supplied separately as provider-native definitions.
 - Skills list only names/descriptions until `read skill://...` loads full content.
 - Runtime facts are bounded, local, and non-secret by design.
 - `CLAUDE.md` and arbitrary parent `AGENTS.md` files are not discovered.

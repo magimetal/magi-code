@@ -18,11 +18,7 @@ mod util;
 #[cfg(test)]
 use self::util::AssistantOnlySink;
 use self::{
-    prompt::{
-        build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents_and_disabled,
-        build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available,
-        filter_rendered_tools_for_disabled_names,
-    },
+    prompt::build_system_prompt_with_prompt_dir_and_subagents,
     provider_stream::{
         ProviderEventCollector, ProviderStreamFailure, ProviderStreamResult,
         collect_provider_events,
@@ -856,69 +852,22 @@ impl AgentSession {
         instructions: &[InstructionFile],
         skills: &SkillDiscovery,
     ) -> anyhow::Result<Self> {
-        Self::new_with_prompt_dir_and_subagents_and_disabled(
-            model,
+        Self::new_with_prompt_dir_and_subagents(model, prompt_dir, instructions, skills, None)
+    }
+
+    pub(crate) fn new_with_prompt_dir_and_subagents(
+        model: impl Into<String>,
+        prompt_dir: Option<&Path>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+        subagents_section: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let system_prompt = build_system_prompt_with_prompt_dir_and_subagents(
             prompt_dir,
             instructions,
             skills,
-            None,
-            &HashSet::new(),
-        )
-    }
-
-    pub(crate) fn new_with_prompt_dir_and_subagents_and_disabled(
-        model: impl Into<String>,
-        prompt_dir: Option<&Path>,
-        instructions: &[InstructionFile],
-        skills: &SkillDiscovery,
-        subagents_section: Option<&str>,
-        disabled_tools: &std::collections::HashSet<String>,
-    ) -> anyhow::Result<Self> {
-        let system_prompt = match (prompt_dir, subagents_section) {
-            (Some(prompt_dir), subagents_section) => {
-                build_system_prompt_with_prompt_dir_and_subagents_and_disabled(
-                    Some(prompt_dir),
-                    instructions,
-                    skills,
-                    subagents_section,
-                    disabled_tools,
-                )?
-            }
-            (None, None) if disabled_tools.is_empty() => build_system_prompt(instructions, skills)?,
-            (None, subagents_section) => {
-                build_system_prompt_with_prompt_dir_and_subagents_and_disabled(
-                    None,
-                    instructions,
-                    skills,
-                    subagents_section,
-                    disabled_tools,
-                )?
-            }
-        };
-        Ok(Self::from_system_prompt(
-            system_prompt,
-            AgentSessionConfig::for_model(model),
-        ))
-    }
-
-    pub(crate) fn new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
-        model: impl Into<String>,
-        prompt_dir: Option<&Path>,
-        instructions: &[InstructionFile],
-        skills: &SkillDiscovery,
-        subagents_section: Option<&str>,
-        disabled_tools: &std::collections::HashSet<String>,
-        web_extract_available: bool,
-    ) -> anyhow::Result<Self> {
-        let system_prompt =
-            build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
-                prompt_dir,
-                instructions,
-                skills,
-                subagents_section,
-                disabled_tools,
-                web_extract_available,
-            )?;
+            subagents_section,
+        )?;
         Ok(Self::from_system_prompt(
             system_prompt,
             AgentSessionConfig::for_model(model),
@@ -978,13 +927,6 @@ impl AgentSession {
             cloned.system_prompt.push_str("\n\n");
             cloned.system_prompt.push_str(section);
         }
-        cloned
-    }
-
-    pub(crate) fn with_disabled_tools_in_prompt(&self, disabled_tools: &HashSet<String>) -> Self {
-        let mut cloned = self.clone();
-        cloned.system_prompt =
-            filter_rendered_tools_for_disabled_names(&self.system_prompt, disabled_tools);
         cloned
     }
 
