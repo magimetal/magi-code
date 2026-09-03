@@ -72,6 +72,13 @@ impl MissionControlState {
                 max_tokens,
             } => {
                 self.finish_hard_stream_boundary();
+                self.context_usage = Some(ContextUsageState {
+                    current_tokens: *current_tokens,
+                    max_tokens: *max_tokens,
+                    reasoning_tokens: None,
+                    source: ContextUsageSource::FallbackEstimate,
+                    request_sequence: 0,
+                });
                 self.push_transcript(transcript::TranscriptEntry::compaction(format!(
                     "complete ({current_tokens}/{max_tokens})"
                 )));
