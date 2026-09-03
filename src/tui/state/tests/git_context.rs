@@ -324,6 +324,7 @@ fn compaction_completion_replaces_pre_compaction_context_usage() {
     state.apply_output_event(&OutputEvent::CompactionCompleted {
         current_tokens: 12_000,
         max_tokens: 100_000,
+        summary: "summary".to_string(),
     });
 
     assert_eq!(

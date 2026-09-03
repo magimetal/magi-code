@@ -144,12 +144,20 @@ impl SubagentActivitySink {
         &mut self,
         current_tokens: usize,
         max_tokens: usize,
+        summary: String,
     ) -> anyhow::Result<()> {
         if self.active_compaction.is_none() {
+            if self.cancellation.is_canceled() {
+                return Ok(());
+            }
             self.start_compaction(None, None, None)?;
         }
-        let Some(mut active) = self.active_compaction.take() else {
+        let Some(active) = self.active_compaction.as_ref() else {
             return Ok(());
+        };
+        let mut active = ActiveCompactionActivity {
+            id: active.id.clone(),
+            metadata: active.metadata.clone(),
         };
         active.metadata.label = format!("automatic · {current_tokens}/{max_tokens}");
         active
@@ -167,11 +175,19 @@ impl SubagentActivitySink {
                 .fields
                 .push(("max_tokens".to_string(), max_tokens.to_string()));
         }
+        self.emit_activity_event_raw(ActivityEvent::FinalPreview {
+            id: active.id.clone(),
+            preview: summary,
+            metadata: Some(active.metadata.clone()),
+            status: Some(ActivityStatus::Success),
+        })?;
         self.emit_activity_event_raw(ActivityEvent::Finished {
-            id: active.id,
+            id: active.id.clone(),
             status: ActivityStatus::Success,
-            metadata: Some(active.metadata),
-        })
+            metadata: Some(active.metadata.clone()),
+        })?;
+        self.active_compaction = None;
+        Ok(())
     }
 
     pub(super) fn finish_compaction(&mut self, status: ActivityStatus) -> anyhow::Result<()> {
@@ -219,15 +235,24 @@ impl SubagentActivitySink {
     }
 
     pub(super) fn emit_activity_event_raw(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
-        let allowed_after_cancel = matches!(
-            event,
+        let allowed_after_cancel = match &event {
             ActivityEvent::Started {
                 kind: ActivityKind::Tool,
                 ..
-            } | ActivityEvent::ToolStartedDetail { .. }
-                | ActivityEvent::ToolResultDetail { .. }
-                | ActivityEvent::Finished { .. }
-        );
+            }
+            | ActivityEvent::ToolStartedDetail { .. }
+            | ActivityEvent::ToolResultDetail { .. }
+            | ActivityEvent::Finished { .. } => true,
+            ActivityEvent::FinalPreview {
+                id,
+                status: Some(ActivityStatus::Success),
+                ..
+            } => self
+                .active_compaction
+                .as_ref()
+                .is_some_and(|active| active.id == *id),
+            _ => false,
+        };
         if self.cancellation.is_canceled() && !allowed_after_cancel {
             return Ok(());
         }
@@ -270,6 +295,7 @@ impl AgentOutputSink for SubagentActivitySink {
                 OutputEvent::ToolStarted { .. }
                     | OutputEvent::ToolResult { .. }
                     | OutputEvent::CompactionCompleted { .. }
+                    | OutputEvent::CompactionFailed { .. }
             )
         {
             return Ok(());
@@ -359,17 +385,22 @@ impl AgentOutputSink for SubagentActivitySink {
             OutputEvent::CompactionCompleted {
                 current_tokens,
                 max_tokens,
-            } => self.complete_compaction(current_tokens, max_tokens),
-            OutputEvent::ThinkingSummaryDelta { .. } => Ok(()),
-            OutputEvent::SessionHeader { .. }
+                summary,
+            } => self.complete_compaction(current_tokens, max_tokens, summary),
+            OutputEvent::CompactionFailed { .. } => {
+                self.close_reasoning_summary_group();
+                Ok(())
+            }
+            OutputEvent::BashCommand { .. }
+            | OutputEvent::ThinkingSummaryDelta { .. }
+            | OutputEvent::Diagnostic { .. }
+            | OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::AutomaticUserPrompt { .. }
-            | OutputEvent::BashCommand { .. }
-            | OutputEvent::Diagnostic { .. }
+            | OutputEvent::AssistantComplete { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::ProviderContextInjection { .. }
-            | OutputEvent::SubdirInstructionInjection { .. }
-            | OutputEvent::AssistantComplete { .. } => {
+            | OutputEvent::SubdirInstructionInjection { .. } => {
                 self.close_reasoning_summary_group();
                 Ok(())
             }

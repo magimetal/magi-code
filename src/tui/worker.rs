@@ -343,25 +343,35 @@ pub(super) fn apply_worker_final_event(
                         });
                     }
                     state.record_compaction_complete_transcript(Some(&result.summary));
-                    state.status = fast_observation
-                        .as_ref()
-                        .and_then(|observation| {
-                            crate::fast::fast_observation_warning(
-                                &result.provider,
-                                &result.model,
-                                observation,
-                            )
-                        })
+                    state.status = result
+                        .rotation_warning
+                        .clone()
                         .map(|warning| crate::output::sanitize_display_text(&warning))
-                        .unwrap_or_else(|| crate::compaction::compaction_success_message(&result));
+                        .unwrap_or_else(|| {
+                            fast_observation
+                                .as_ref()
+                                .and_then(|observation| {
+                                    crate::fast::fast_observation_warning(
+                                        &result.provider,
+                                        &result.model,
+                                        observation,
+                                    )
+                                })
+                                .map(|warning| crate::output::sanitize_display_text(&warning))
+                                .unwrap_or_else(|| {
+                                    crate::compaction::compaction_success_message(&result)
+                                })
+                        });
                 }
                 Ok(None) => {
-                    state.record_compaction_complete_transcript(None);
-                    state.status =
+                    let message =
                         "compaction produced empty summary; no checkpoint was written".to_string();
+                    state.finish_compaction_failure_transcript(&message, false);
+                    state.status = message;
                 }
                 Err(error) => {
-                    state.record_error_transcript(&error);
+                    let canceled = error.to_ascii_lowercase().contains("cancel");
+                    state.finish_compaction_failure_transcript(&error, canceled);
                     state.status = error;
                 }
             }
@@ -473,6 +483,7 @@ mod tests {
                     model: "compact-model".to_string(),
                     requested_service_tier: None,
                     fast_outcome: crate::fast::FastOutcome::NotRequested,
+                    rotation_warning: None,
                 })),
                 activity: CompactionActivityFinal {
                     id: crate::output::ActivityId::new("compaction:test"),
@@ -544,6 +555,7 @@ mod tests {
                     model: "compact-model".to_string(),
                     requested_service_tier: None,
                     fast_outcome: crate::fast::FastOutcome::NotRequested,
+                    rotation_warning: None,
                 })),
                 activity: CompactionActivityFinal {
                     id: crate::output::ActivityId::new("compaction:success"),
@@ -644,7 +656,7 @@ mod tests {
                 None,
                 "empty summary; no checkpoint was written",
                 None,
-                "compact: complete",
+                "error: compaction produced empty summary; no checkpoint was written",
             ),
             (
                 Err("provider failed api_key=secret-value".to_string()),

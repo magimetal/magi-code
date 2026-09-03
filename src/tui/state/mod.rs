@@ -308,6 +308,8 @@ pub(crate) struct MissionControlState {
     pub(crate) active_assistant_redactor: StreamingRedactor,
     pub(crate) active_assistant_transcript_index: Option<usize>,
     pub(crate) pending_assistant_completion_index: Option<usize>,
+    // Explicit display-only identity for the currently running compaction card.
+    pub(crate) pending_compaction_transcript_index: Option<usize>,
     pub(crate) active_thinking_text: String,
     pub(crate) thinking_transcript_identities: HashMap<ThinkingTranscriptIdentity, usize>,
     #[cfg(test)]

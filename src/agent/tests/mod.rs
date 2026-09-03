@@ -36,6 +36,7 @@ impl AgentOutputSink for CapturingOutputSink {
             | OutputEvent::CompactionTriggered { .. }
             | OutputEvent::CompactionStarted
             | OutputEvent::CompactionCompleted { .. }
+            | OutputEvent::CompactionFailed { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::FastObservation { .. }
             | OutputEvent::ContextUsage { .. }

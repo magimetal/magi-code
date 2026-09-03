@@ -82,19 +82,32 @@ pub(super) fn run(
                         cancellation: cancellation.clone(),
                         custom_instructions: None,
                     });
-                match compaction {
+                let summary = match compaction {
                     Ok(Some(result)) => {
                         super::emit_compaction_fast_observation(
                             &mut options.output_sink,
                             &result,
                             &request_sequence,
                         )?;
+                        if let Some(warning) = result.rotation_warning.as_ref()
+                            && let Some(sink) = options.output_sink.as_deref_mut()
+                        {
+                            sink.output_event(OutputEvent::Diagnostic {
+                                level: "warning".to_string(),
+                                message: warning.clone(),
+                            })?;
+                        }
+                        result.summary
                     }
                     Ok(None) => {
                         let message = bounded_auto_compaction_diagnostic(
                             "automatic preflight compaction produced no usable summary; old primary remains authoritative; no provider request was sent",
                         );
                         if let Some(sink) = options.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::CompactionFailed {
+                                message: message.clone(),
+                                canceled: false,
+                            })?;
                             sink.output_event(OutputEvent::Diagnostic {
                                 level: "error".to_string(),
                                 message: message.clone(),
@@ -103,10 +116,15 @@ pub(super) fn run(
                         return Err(anyhow::anyhow!(message));
                     }
                     Err(error) if is_run_canceled(&error) => {
+                        let message = "automatic preflight compaction canceled; old primary remains authoritative; no provider request was sent".to_string();
                         if let Some(sink) = options.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::CompactionFailed {
+                                message: message.clone(),
+                                canceled: true,
+                            })?;
                             sink.output_event(OutputEvent::Diagnostic {
                                 level: "warning".to_string(),
-                                message: "automatic preflight compaction canceled; old primary remains authoritative; no provider request was sent".to_string(),
+                                message: message.clone(),
                             })?;
                         }
                         return Err(error);
@@ -120,6 +138,10 @@ pub(super) fn run(
                             "automatic preflight compaction failed;{authority} no provider request was sent: {error}"
                         ));
                         if let Some(sink) = options.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::CompactionFailed {
+                                message: message.clone(),
+                                canceled: false,
+                            })?;
                             sink.output_event(OutputEvent::Diagnostic {
                                 level: "error".to_string(),
                                 message: message.clone(),
@@ -127,8 +149,20 @@ pub(super) fn run(
                         }
                         return Err(anyhow::anyhow!(message));
                     }
+                };
+                let projected_tokens = parent_agent_for_provider.project_prompt_input_tokens(
+                    &effective_current_prompt,
+                    session,
+                    Some(&tools),
+                )?;
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::CompactionCompleted {
+                        current_tokens: projected_tokens,
+                        max_tokens: parent_agent_for_provider.context_max_tokens(),
+                        summary: summary.clone(),
+                    })?;
                 }
-                let compacted_tokens = match parent_agent_for_provider.ensure_prompt_context_fits(
+                let _compacted_tokens = match parent_agent_for_provider.ensure_prompt_context_fits(
                     &effective_current_prompt,
                     session,
                     Some(&tools),
@@ -147,12 +181,6 @@ pub(super) fn run(
                         return Err(anyhow::anyhow!(message));
                     }
                 };
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::CompactionCompleted {
-                        current_tokens: compacted_tokens,
-                        max_tokens: parent_agent_for_provider.context_max_tokens(),
-                    })?;
-                }
                 auto_compaction_count = auto_compaction_count.saturating_add(1);
             }
         }
@@ -374,6 +402,10 @@ pub(super) fn run(
             Ok(None) => {
                 let message = "automatic compaction produced no usable summary; old primary remains authoritative; no continuation was sent";
                 if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::CompactionFailed {
+                        message: message.to_string(),
+                        canceled: false,
+                    })?;
                     sink.output_event(OutputEvent::Diagnostic {
                         level: "error".to_string(),
                         message: message.to_string(),
@@ -385,6 +417,10 @@ pub(super) fn run(
                 if is_run_canceled(&error) {
                     let message = "automatic compaction canceled; old primary remains authoritative; no continuation was sent";
                     if let Some(sink) = options.output_sink.as_deref_mut() {
+                        sink.output_event(OutputEvent::CompactionFailed {
+                            message: message.to_string(),
+                            canceled: true,
+                        })?;
                         sink.output_event(OutputEvent::Diagnostic {
                             level: "warning".to_string(),
                             message: message.to_string(),
@@ -404,6 +440,10 @@ pub(super) fn run(
                     ))
                 };
                 if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::CompactionFailed {
+                        message: message.clone(),
+                        canceled: false,
+                    })?;
                     sink.output_event(OutputEvent::Diagnostic {
                         level: "error".to_string(),
                         message: message.clone(),
@@ -420,6 +460,14 @@ pub(super) fn run(
         auto_compaction_count = auto_compaction_count.saturating_add(1);
 
         let observed_steering = steering.as_ref().and_then(AgentSteering::observe_collapsed);
+        if let Some(warning) = result.rotation_warning.as_ref()
+            && let Some(sink) = options.output_sink.as_deref_mut()
+        {
+            sink.output_event(OutputEvent::Diagnostic {
+                level: "warning".to_string(),
+                message: warning.clone(),
+            })?;
+        }
         let candidate = observed_steering
             .as_ref()
             .map(|batch| batch.text.as_str())
@@ -436,6 +484,18 @@ pub(super) fn run(
                 effective
             }
         };
+        let projected_tokens = parent_agent_for_provider.project_prompt_input_tokens(
+            &effective_candidate,
+            session,
+            Some(&tools),
+        )?;
+        if let Some(sink) = options.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::CompactionCompleted {
+                current_tokens: projected_tokens,
+                max_tokens,
+                summary: result.summary.clone(),
+            })?;
+        }
         let compacted_tokens = match parent_agent_for_provider.ensure_prompt_context_fits(
             &effective_candidate,
             session,
@@ -464,12 +524,6 @@ pub(super) fn run(
                 })?;
             }
             anyhow::bail!(message)
-        }
-        if let Some(sink) = options.output_sink.as_deref_mut() {
-            sink.output_event(OutputEvent::CompactionCompleted {
-                current_tokens: compacted_tokens,
-                max_tokens,
-            })?;
         }
         if let Err(error) = cancellation.check() {
             let message = "automatic continuation canceled; new checkpoint remains authoritative; no provider continuation was sent";

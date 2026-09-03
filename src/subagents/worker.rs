@@ -413,7 +413,7 @@ fn run_child_turn_with_auto_compaction(
         && current_tokens > hard_threshold
         && compaction_limit.allows(run.auto_compaction_state.count)
     {
-        compact_child_session(
+        let (summary, rotation_warning) = compact_child_session(
             &mut run,
             session,
             compaction,
@@ -421,14 +421,23 @@ fn run_child_turn_with_auto_compaction(
             format!("preflight hard budget ({hard_threshold} tokens)"),
         )?;
         run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
-        run.auto_compaction_state.checkpoint_committed = true;
-        let compacted_tokens =
+        let projected_tokens =
             run.agent
-                .ensure_prompt_context_fits(&prompt, session, Some(run.tools))?;
+                .project_prompt_input_tokens(&prompt, session, Some(run.tools))?;
         run.sink.output_event(OutputEvent::CompactionCompleted {
-            current_tokens: compacted_tokens,
+            current_tokens: projected_tokens,
             max_tokens: run.agent.context_max_tokens(),
+            summary,
         })?;
+        if let Some(warning) = rotation_warning {
+            run.sink.output_event(OutputEvent::Diagnostic {
+                level: "warning".to_string(),
+                message: warning,
+            })?;
+        }
+        run.auto_compaction_state.checkpoint_committed = true;
+        run.agent
+            .ensure_prompt_context_fits(&prompt, session, Some(run.tools))?;
     }
 
     loop {
@@ -479,7 +488,6 @@ fn run_child_turn_with_auto_compaction(
         if !compaction_limit.allows(run.auto_compaction_state.count) {
             return Ok(combined);
         }
-
         let continuation_prompt = "continue";
         let current_tokens =
             run.agent
@@ -492,7 +500,7 @@ fn run_child_turn_with_auto_compaction(
         let (trigger_tokens, trigger_threshold) = continuation_overflow
             .map(|(tokens, threshold, _)| (tokens, threshold))
             .unwrap_or_else(|| (current_tokens, auto_policy.1.clone()));
-        compact_child_session(
+        let (summary, rotation_warning) = compact_child_session(
             &mut run,
             session,
             compaction,
@@ -500,8 +508,21 @@ fn run_child_turn_with_auto_compaction(
             trigger_threshold,
         )?;
         run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
+        let projected_tokens =
+            run.agent
+                .project_prompt_input_tokens(continuation_prompt, session, Some(run.tools))?;
+        run.sink.output_event(OutputEvent::CompactionCompleted {
+            current_tokens: projected_tokens,
+            max_tokens: run.agent.context_max_tokens(),
+            summary,
+        })?;
+        if let Some(warning) = rotation_warning {
+            run.sink.output_event(OutputEvent::Diagnostic {
+                level: "warning".to_string(),
+                message: warning,
+            })?;
+        }
         run.auto_compaction_state.checkpoint_committed = true;
-
         let compacted_tokens =
             run.agent
                 .ensure_prompt_context_fits(continuation_prompt, session, Some(run.tools))?;
@@ -513,10 +534,6 @@ fn run_child_turn_with_auto_compaction(
                 "automatic subagent compaction completed, but the child context remains at or above threshold; no child continuation was sent"
             );
         }
-        run.sink.output_event(OutputEvent::CompactionCompleted {
-            current_tokens: compacted_tokens,
-            max_tokens: run.agent.context_max_tokens(),
-        })?;
         run.cancellation.check()?;
         prompt = continuation_prompt.to_string();
         prompt_origin = crate::output::UserPromptOrigin::AutomaticCompaction;
@@ -533,6 +550,7 @@ fn run_child_agent_once(
         run.provider,
         AgentRunRequest {
             prompt,
+            session_title_job: None,
             prompt_origin,
             effective_prompt: None,
             tools: Some(run.tools),
@@ -541,7 +559,6 @@ fn run_child_agent_once(
             cwd: run.cwd,
             output_sink: Some(&mut *run.sink),
             cancellation: run.cancellation.clone(),
-            session_title_job: None,
             semantic_progress_timeout: Some(run.semantic_progress_timeout),
             invocation_mode: crate::output::InvocationMode::Subagent,
             agent_id: run.agent_id.clone(),
@@ -559,7 +576,7 @@ fn compact_child_session(
     compaction: &super::config::SubagentCompactionConfig,
     current_tokens: usize,
     threshold: String,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<(String, Option<String>)> {
     run.cancellation.check()?;
     run.sink.output_event(OutputEvent::CompactionTriggered {
         current_tokens,
@@ -575,24 +592,15 @@ fn compact_child_session(
         cancellation: run.cancellation.clone(),
         custom_instructions: None,
     }) {
-        Ok(Some(_)) => Ok(()),
+        Ok(Some(result)) => Ok((result.summary, result.rotation_warning)),
         Ok(None) => anyhow::bail!(
             "automatic subagent compaction produced no usable summary; the child session remains authoritative; no child continuation was sent"
         ),
         Err(error) if crate::cancellation::is_run_canceled(&error) => Err(error),
-        Err(error) => {
-            if error
-                .downcast_ref::<crate::sessions::CompactionRotationError>()
-                .is_some()
-            {
-                run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
-                run.auto_compaction_state.checkpoint_committed = true;
-            }
-            Err(anyhow::anyhow!(
-                "automatic subagent compaction failed; the child session remains authoritative; no child continuation was sent: {}",
-                crate::agent::runner::bounded_auto_compaction_diagnostic(error)
-            ))
-        }
+        Err(error) => Err(anyhow::anyhow!(
+            "automatic subagent compaction failed; the child session remains authoritative; no child continuation was sent: {}",
+            crate::agent::runner::bounded_auto_compaction_diagnostic(error)
+        )),
     }
 }
 

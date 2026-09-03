@@ -97,6 +97,11 @@ pub(crate) enum OutputEvent {
     CompactionCompleted {
         current_tokens: usize,
         max_tokens: usize,
+        summary: String,
+    },
+    CompactionFailed {
+        message: String,
+        canceled: bool,
     },
     BashCommand {
         command: String,

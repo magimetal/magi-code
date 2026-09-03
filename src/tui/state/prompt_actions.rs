@@ -227,6 +227,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn reset_for_new_session(&mut self) {
+        self.pending_compaction_transcript_index = None;
         self.nodes.clear();
         self.roots.clear();
         self.children.clear();

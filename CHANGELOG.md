@@ -17,6 +17,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Reduced the `read` tool's default local-file limit from 2,000 to 400 lines while keeping the 2,000-line maximum, and guided agents toward focused ranges.
+### Changed
+
+- Improved compaction by using a structured continuation summary, surfacing checkpoint progress and failures, and restoring bounded summaries in Mission Control history.
 
 ## [0.73.1] - 2026-09-02
 ### Changed

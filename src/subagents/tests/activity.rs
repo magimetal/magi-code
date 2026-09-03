@@ -44,6 +44,108 @@ fn subagent_activity_sink_emits_context_usage_for_task() {
         } if id.as_str() == "task-g1"
     ));
 }
+#[test]
+fn child_compaction_emits_one_summary_preview_before_success() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let sender: ActivitySender = Arc::new(move |event| captured.lock().unwrap().push(event));
+    let mut sink = SubagentActivitySink {
+        parent_id: ActivityId::new("task-compaction"),
+        activity_sender: Some(sender),
+        assistant_id: ActivityId::new("task-compaction/assistant"),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: None,
+        cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
+    };
+    let summary = "authoritative child summary".to_string();
+    sink.output_event(OutputEvent::CompactionTriggered {
+        current_tokens: 90,
+        max_tokens: 100,
+        threshold: "90%".to_string(),
+    })
+    .unwrap();
+    sink.output_event(OutputEvent::CompactionStarted).unwrap();
+    sink.output_event(OutputEvent::CompactionCompleted {
+        current_tokens: 20,
+        max_tokens: 100,
+        summary: summary.clone(),
+    })
+    .unwrap();
+
+    let events = events.lock().unwrap();
+    let preview_indices = events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| {
+            matches!(event, ActivityEvent::FinalPreview { .. }).then_some(index)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(preview_indices.len(), 1);
+    let preview_index = preview_indices[0];
+    assert!(matches!(
+        &events[preview_index],
+        ActivityEvent::FinalPreview { id, preview, status: Some(ActivityStatus::Success), .. }
+            if id.as_str() == "task-compaction/compaction/1" && preview == &summary
+    ));
+    assert!(matches!(
+        &events[preview_index + 1],
+        ActivityEvent::Finished { id, status: ActivityStatus::Success, .. }
+            if id.as_str() == "task-compaction/compaction/1"
+    ));
+}
+#[test]
+fn canceled_child_after_committed_compaction_still_finishes_compaction() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let sender: ActivitySender = Arc::new(move |event| captured.lock().unwrap().push(event));
+    let (cancellation, handle) = AgentCancellation::default().child_token();
+    let mut sink = SubagentActivitySink {
+        parent_id: ActivityId::new("task-cancel-compaction"),
+        activity_sender: Some(sender),
+        assistant_id: ActivityId::new("task-cancel-compaction/assistant"),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: None,
+        cancellation,
+        changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        active_compaction: None,
+    };
+    sink.output_event(OutputEvent::CompactionStarted).unwrap();
+    handle.cancel();
+    sink.output_event(OutputEvent::CompactionCompleted {
+        current_tokens: 12,
+        max_tokens: 100,
+        summary: "committed before cancellation".to_string(),
+    })
+    .unwrap();
+
+    let events = events.lock().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, ActivityEvent::FinalPreview { .. }))
+            .count(),
+        1
+    );
+    assert!(matches!(
+        &events[1],
+        ActivityEvent::FinalPreview { id, preview, .. }
+            if id.as_str() == "task-cancel-compaction/compaction/1"
+                && preview == "committed before cancellation"
+    ));
+    assert!(matches!(
+        &events[2],
+        ActivityEvent::Finished { id, status: ActivityStatus::Success, .. }
+            if id.as_str() == "task-cancel-compaction/compaction/1"
+    ));
+}
 
 #[test]
 fn subagent_activity_sink_forwards_fast_observation() {

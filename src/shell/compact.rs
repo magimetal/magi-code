@@ -37,6 +37,10 @@ pub(super) fn handle_compact_builtin(
     match result {
         Some(result) => {
             let mut message = crate::compaction::compaction_success_message(&result);
+            if let Some(warning) = result.rotation_warning.as_deref() {
+                message.push('\n');
+                message.push_str(warning);
+            }
             if let Some(requested_service_tier) = result.requested_service_tier.as_deref() {
                 let prompt_order = state.next_prompt_order();
                 let observation = crate::fast::FastObservation {
