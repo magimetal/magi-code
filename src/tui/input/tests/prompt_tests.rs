@@ -689,3 +689,55 @@ fn quit_with_trailing_args_submits_as_exit() {
         InputAction::Exit
     ));
 }
+#[test]
+fn native_paste_expands_for_submit_and_copy_actions() {
+    let payload = "one\ntwo\nthree";
+    let mut state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+
+    assert!(matches!(
+        handle_paste_with_viewport(payload, &mut state, None, &[]),
+        InputAction::None
+    ));
+    assert_eq!(state.prompt_plain_text(), payload);
+
+    state.select_all_prompt();
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &mut state,
+        ),
+        InputAction::CopySelectedPrompt(payload.to_string())
+    );
+
+    match handle_key(key(KeyCode::Enter), &mut state) {
+        InputAction::Submit(prompt) => assert_eq!(prompt, payload),
+        other => panic!("expected submit, got {other:?}"),
+    }
+    assert!(state.prompt_plain_text().is_empty());
+}
+
+#[test]
+fn paste_after_typed_command_prefix_stays_visible_text() {
+    let payload = "one\ntwo\nthree";
+    for prefix in ['/', '!'] {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        assert!(matches!(
+            handle_key(key(KeyCode::Char(prefix)), &mut state),
+            InputAction::None
+        ));
+        assert!(matches!(
+            handle_paste_with_viewport(payload, &mut state, None, &[]),
+            InputAction::None
+        ));
+        assert_eq!(
+            state.prompt_editor.visible_text(),
+            format!("{prefix}{payload}")
+        );
+    }
+}

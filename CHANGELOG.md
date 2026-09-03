@@ -7,6 +7,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 
 ### Changed
+- Collapsed large multiline pastes in Mission Control into compact labels while preserving their full payload for editing, copying, submission, and history.
 
 - Reduced the `read` tool's default local-file limit from 2,000 to 400 lines while keeping the 2,000-line maximum, and guided agents toward focused ranges.
 
