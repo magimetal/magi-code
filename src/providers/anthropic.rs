@@ -189,8 +189,20 @@ pub(crate) fn anthropic_messages_body_with_cache_ttl(
         "stream": request.stream,
         "messages": state.messages,
     });
-    if let Some(budget_tokens) = anthropic_thinking_budget_tokens(thinking_level, max_tokens) {
-        body["thinking"] = json!({"type":"enabled","budget_tokens": budget_tokens});
+    match anthropic_thinking_mode(model) {
+        AnthropicThinkingMode::Manual => {
+            if let Some(budget_tokens) =
+                anthropic_thinking_budget_tokens(thinking_level, max_tokens)
+            {
+                body["thinking"] = json!({"type":"enabled","budget_tokens": budget_tokens});
+            }
+        }
+        AnthropicThinkingMode::Adaptive => {
+            if let Some(effort) = thinking_level.explicit_effort() {
+                body["thinking"] = json!({"type":"adaptive"});
+                body["output_config"] = json!({"effort": effort});
+            }
+        }
     }
     if let Some(cache_ttl) = cache_ttl {
         body["cache_control"] = anthropic_cache_control_json(cache_ttl);
@@ -203,6 +215,44 @@ pub(crate) fn anthropic_messages_body_with_cache_ttl(
         body["tools"] = tool_definitions;
     }
     body
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnthropicThinkingMode {
+    Manual,
+    Adaptive,
+}
+
+fn anthropic_thinking_mode(model: &str) -> AnthropicThinkingMode {
+    let adaptive = model.starts_with("claude-fable-")
+        || model.starts_with("claude-mythos-")
+        || anthropic_model_version_at_least(model, "claude-sonnet-", 5, 0)
+        || anthropic_model_version_at_least(model, "claude-opus-", 4, 7);
+    if adaptive {
+        AnthropicThinkingMode::Adaptive
+    } else {
+        AnthropicThinkingMode::Manual
+    }
+}
+
+fn anthropic_model_version_at_least(
+    model: &str,
+    family_prefix: &str,
+    minimum_major: u64,
+    minimum_minor: u64,
+) -> bool {
+    let Some(version) = model.strip_prefix(family_prefix) else {
+        return false;
+    };
+    let mut parts = version.split('-');
+    let Some(major) = parts.next().and_then(|part| part.parse::<u64>().ok()) else {
+        return false;
+    };
+    let minor = parts
+        .next()
+        .and_then(|part| part.parse::<u64>().ok())
+        .unwrap_or(0);
+    (major, minor) >= (minimum_major, minimum_minor)
 }
 
 fn anthropic_thinking_budget_tokens(level: ThinkingLevel, max_tokens: u64) -> Option<u64> {
@@ -476,6 +526,10 @@ pub(crate) fn parse_anthropic_model_catalog_response(
             continue;
         };
         let mut entry = ModelCatalogEntry::new(ANTHROPIC_PROVIDER, model);
+        // Anthropic's models endpoint lists accessible models but does not include
+        // thinking capabilities. The first-party Anthropic provider contract does.
+        entry.reasoning_efforts = Some(ThinkingLevel::HIGH_MAX.to_vec());
+        entry.supports_reasoning = Some(true);
         entry.display_name = item
             .get("display_name")
             .and_then(Value::as_str)
@@ -631,6 +685,52 @@ mod tests {
                 vec![ChatMessage::user("hello")],
             ));
         assert_eq!(max.body["thinking"]["budget_tokens"], 15_999);
+    }
+
+    #[test]
+    fn anthropic_request_encodes_adaptive_thinking_for_current_effort_models() {
+        for model in [
+            "claude-fable-5-1",
+            "claude-mythos-5-1",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-9",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "claude-sonnet-6",
+        ] {
+            let http = AnthropicProvider::new(model, "secret", CapturingTransport::default())
+                .with_thinking_level(ThinkingLevel::Max)
+                .build_http_request(&ProviderRequest::new(
+                    "ignored",
+                    vec![ChatMessage::user("hello")],
+                ));
+            assert_eq!(http.body["thinking"], json!({"type":"adaptive"}), "{model}");
+            assert_eq!(
+                http.body["output_config"],
+                json!({"effort":"max"}),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn anthropic_request_keeps_manual_thinking_for_extended_thinking_models() {
+        for model in ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-6"] {
+            let http = AnthropicProvider::new(model, "secret", CapturingTransport::default())
+                .with_max_output_tokens(Some(20_000))
+                .with_thinking_level(ThinkingLevel::High)
+                .build_http_request(&ProviderRequest::new(
+                    "ignored",
+                    vec![ChatMessage::user("hello")],
+                ));
+            assert_eq!(
+                http.body["thinking"],
+                json!({"type":"enabled","budget_tokens":16_384}),
+                "{model}"
+            );
+            assert!(http.body.get("output_config").is_none(), "{model}");
+        }
     }
 
     #[test]
@@ -1037,12 +1137,17 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_model_catalog_parser_maps_model_info() {
-        let entries = parse_anthropic_model_catalog_response(r#"{"data":[{"id":"claude-test","display_name":"Claude Test","max_input_tokens":200000,"max_tokens":8192},{"id":""}]}"#).unwrap();
+    fn anthropic_model_catalog_parser_maps_model_info_and_thinking_contract() {
+        let entries = parse_anthropic_model_catalog_response(r#"{"data":[{"id":"claude-fable-5-1","display_name":"Claude Fable","max_input_tokens":1000000,"max_tokens":128000},{"id":""}]}"#).unwrap();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].id, "anthropic/claude-test");
-        assert_eq!(entries[0].display_name.as_deref(), Some("Claude Test"));
-        assert_eq!(entries[0].context_window, Some(200000));
-        assert_eq!(entries[0].max_output_tokens, Some(8192));
+        assert_eq!(entries[0].id, "anthropic/claude-fable-5-1");
+        assert_eq!(entries[0].display_name.as_deref(), Some("Claude Fable"));
+        assert_eq!(entries[0].context_window, Some(1_000_000));
+        assert_eq!(entries[0].max_output_tokens, Some(128_000));
+        assert_eq!(
+            entries[0].reasoning_efforts,
+            Some(ThinkingLevel::HIGH_MAX.to_vec())
+        );
+        assert_eq!(entries[0].supports_reasoning, Some(true));
     }
 }

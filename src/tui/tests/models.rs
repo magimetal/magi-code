@@ -75,6 +75,18 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
         cached_thinking_levels_for_model(&paths, "local-ai", "gpt-5", custom_gpt_like),
         vec![crate::thinking::ThinkingLevel::Default]
     );
+    for model in ["claude-haiku-4-5-20251001", "claude-fable-5-1"] {
+        assert_eq!(
+            cached_thinking_levels_for_model(
+                &paths,
+                crate::providers::ANTHROPIC_PROVIDER,
+                model,
+                builtin,
+            ),
+            crate::thinking::ThinkingLevel::HIGH_MAX.to_vec(),
+            "{model}"
+        );
+    }
 }
 
 #[test]

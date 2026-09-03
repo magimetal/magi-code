@@ -120,16 +120,6 @@ const BUILT_IN_THINKING_PROFILES: &[ThinkingProfileMatch] = &[
         model: ModelMatcher::Exact("zai/glm-5.2"),
         levels: &ThinkingLevel::HIGH_MAX,
     },
-    ThinkingProfileMatch {
-        provider: crate::providers::ANTHROPIC_PROVIDER,
-        model: ModelMatcher::Prefix("claude-sonnet-4"),
-        levels: &ThinkingLevel::HIGH_MAX,
-    },
-    ThinkingProfileMatch {
-        provider: crate::providers::ANTHROPIC_PROVIDER,
-        model: ModelMatcher::Prefix("claude-opus-4"),
-        levels: &ThinkingLevel::HIGH_MAX,
-    },
 ];
 
 impl fmt::Display for ThinkingLevel {
@@ -160,6 +150,10 @@ pub(crate) fn built_in_thinking_levels(
     provider: &str,
     model: &str,
 ) -> Option<&'static [ThinkingLevel]> {
+    if provider == crate::providers::ANTHROPIC_PROVIDER {
+        return Some(&ThinkingLevel::HIGH_MAX);
+    }
+
     BUILT_IN_THINKING_PROFILES
         .iter()
         .find(|profile| {
@@ -349,15 +343,25 @@ mod tests {
             ),
             ThinkingLevel::HIGH_MAX.to_vec()
         );
-        assert_eq!(
-            available_thinking_levels(
-                crate::providers::ANTHROPIC_PROVIDER,
-                "claude-sonnet-4-5-20250929",
-                None,
-                ThinkingCapabilityScope::BuiltIn,
-            ),
-            ThinkingLevel::HIGH_MAX.to_vec()
-        );
+        for model in [
+            "claude-sonnet-4-5-20250929",
+            "claude-opus-4-1-20250805",
+            "claude-haiku-4-5-20251001",
+            "claude-3-7-sonnet-20250219",
+            "claude-fable-5-1",
+            "claude-future-family-9",
+        ] {
+            assert_eq!(
+                available_thinking_levels(
+                    crate::providers::ANTHROPIC_PROVIDER,
+                    model,
+                    None,
+                    ThinkingCapabilityScope::BuiltIn,
+                ),
+                ThinkingLevel::HIGH_MAX.to_vec(),
+                "{model}"
+            );
+        }
         for model in ["gpt-5", "gpt-5-nano", "o3", "o4-mini"] {
             assert_eq!(
                 available_thinking_levels(
