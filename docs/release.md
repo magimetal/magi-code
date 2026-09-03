@@ -15,6 +15,20 @@
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
 The prompt-guidance evaluation harness and dedicated root `--dump-prompt` mode were retired on 2026-08-30. Historical release entries below retain their original notes.
 
+## Release `v0.74.1`
+
+`v0.74.1` is a patch release dated `2026-09-03`. It fixes Mission Control session switching so successful matching switches clear their loading state while stale or mismatched results cannot clear the current pending switch.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.74.1`, the changelog section is dated `2026-09-03`, and the README exact install guidance matches.
+2. Confirm matching completed session switches clear loading and accept normal follow-up messages, while stale or mismatched results preserve the current pending state.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.74.1` and no `--update`.
+4. Package and inspect the exact `magi-code 0.74.1` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.74.1` once; verify crates.io and isolated exact-version installation before creating immutable `v0.74.1` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.74.0`
 
 `v0.74.0` is a minor release dated `2026-09-03`. It adds private full-session ZIP export and live selected-subagent token usage, improves compaction summaries and failure recovery, collapses large Mission Control pastes, reduces default local-file read size, and removes duplicate tool descriptions from normal prompts.
