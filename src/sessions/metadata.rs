@@ -83,6 +83,7 @@ pub(in crate::sessions) struct SessionMetadataRecord {
     user_input_count: usize,
     jsonl_len: u64,
     jsonl_modified_ns: Option<u128>,
+    // `complete` means the indexed JSONL snapshot was stable; it does not mean the turn succeeded.
     complete: bool,
 }
 

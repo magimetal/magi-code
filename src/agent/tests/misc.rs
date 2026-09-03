@@ -558,6 +558,7 @@ fn streaming_sink_error_returns_after_provider_callback_without_final_output() {
         .unwrap();
     assert_eq!(turn_status.payload["status"], "failed");
     assert_eq!(turn_status.payload["assistant_text"], "ok");
+    assert_eq!(turn_status.payload["error_summary"], "sink broke");
 }
 
 #[test]

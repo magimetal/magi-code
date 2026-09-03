@@ -241,6 +241,97 @@ fn subagents_output_includes_total_tokens_when_provider_reports_usage() {
 }
 
 #[test]
+fn scheduler_cancellation_returns_collected_results_in_order() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let cancel = Arc::new(AtomicBool::new(true));
+    let mut scheduler = SubagentScheduler::new(
+        vec![
+            SubagentTask {
+                intent: "first".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            },
+            SubagentTask {
+                intent: "second".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            },
+            SubagentTask {
+                intent: "third".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            },
+        ],
+        1,
+        {
+            let mut cfg = config(Arc::new(CountingProvider::new("never")), temp.path());
+            cfg.cancellation = AgentCancellation::new(cancel);
+            cfg
+        },
+        ActivityId::new("subagents"),
+    )
+    .unwrap();
+    let mut results = vec![None; 3];
+    let mut remaining = 3;
+    scheduler
+        .apply_worker_event_for_test(
+            WorkerEvent::TaskFinished {
+                index: 0,
+                result: Box::new(completed_result("g1", Some(7))),
+            },
+            &mut results,
+            &mut remaining,
+        )
+        .unwrap();
+    scheduler
+        .apply_worker_event_for_test(
+            WorkerEvent::TaskFinished {
+                index: 1,
+                result: Box::new(failed_result(
+                    "g2".to_string(),
+                    SubagentTask {
+                        intent: "second".into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    },
+                    temp.path().to_path_buf(),
+                    "child failure".into(),
+                )),
+            },
+            &mut results,
+            &mut remaining,
+        )
+        .unwrap();
+
+    let output = scheduler
+        .output_after_cancellation_for_test(&mut results, None)
+        .unwrap();
+
+    assert_eq!(
+        output
+            .results
+            .iter()
+            .map(|result| result.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["g1", "g2", "g3"]
+    );
+    assert_eq!(output.summary.total, 3);
+    assert_eq!(output.summary.completed, 1);
+    assert_eq!(output.summary.failed, 2);
+    assert_eq!(output.results[0].total_tokens, Some(7));
+    assert_eq!(output.results[1].error.as_deref(), Some("child failure"));
+    assert_eq!(output.results[2].error.as_deref(), Some("prompt canceled"));
+}
+
+#[test]
 fn parent_cancellation_reaches_child_agent_run() {
     let temp = tempfile::TempDir::new().unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -248,7 +339,7 @@ fn parent_cancellation_reaches_child_agent_run() {
     let mut cfg = config(provider.clone(), temp.path());
     cfg.cancellation = AgentCancellation::new(cancel);
 
-    let error = run_subagents(
+    let output = run_subagents(
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
@@ -261,11 +352,20 @@ fn parent_cancellation_reaches_child_agent_run() {
         },
         cfg,
     )
-    .unwrap_err();
+    .unwrap();
 
+    assert_eq!(output.summary.total, 1);
+    assert_eq!(output.summary.completed, 0);
+    assert_eq!(output.summary.failed, 1);
     assert!(
-        error.to_string().to_lowercase().contains("cancel"),
-        "{error:#}"
+        output.results[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .to_lowercase()
+            .contains("cancel"),
+        "{:?}",
+        output.results[0].error
     );
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
 }
@@ -283,7 +383,7 @@ fn parent_cancellation_drains_worker_before_returning() {
     let returned_in_thread = Arc::clone(&returned);
 
     let handle = thread::spawn(move || {
-        let error = run_subagents(
+        let output = run_subagents(
             SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
@@ -296,9 +396,9 @@ fn parent_cancellation_drains_worker_before_returning() {
             },
             cfg,
         )
-        .unwrap_err();
+        .unwrap();
         returned_in_thread.store(true, Ordering::SeqCst);
-        error
+        output
     });
 
     entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
@@ -313,10 +413,17 @@ fn parent_cancellation_drains_worker_before_returning() {
     assert!(!returned.load(Ordering::SeqCst));
     release_tx.send(()).unwrap();
 
-    let error = handle.join().unwrap();
+    let output = handle.join().unwrap();
+    assert_eq!(output.summary.failed, 1);
     assert!(
-        error.to_string().to_lowercase().contains("cancel"),
-        "{error:#}"
+        output.results[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .to_lowercase()
+            .contains("cancel"),
+        "{:?}",
+        output.results[0].error
     );
     assert!(returned.load(Ordering::SeqCst));
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
@@ -363,9 +470,10 @@ fn parent_cancellation_blocked_worker_released_before_return() {
         .recv_timeout(Duration::from_secs(2))
         .expect("scheduler must return at its shutdown deadline");
     let elapsed = cancellation_started.elapsed();
-    let error = result.unwrap_err();
+    let output = result.unwrap();
+    assert_eq!(output.summary.failed, 1);
     assert!(provider.observed_child_cancellation.load(Ordering::SeqCst));
-    let error_text = format!("{error:#}");
+    let error_text = output.results[0].error.as_deref().unwrap();
     assert!(
         error_text.contains("subagent worker cleanup incomplete after 500ms grace period"),
         "{error_text}"
