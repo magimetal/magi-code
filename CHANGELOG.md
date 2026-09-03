@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.74.2] - 2026-09-03
+
 ### Fixed
 
 - Restored reasoning-level selection across Anthropic's model catalog, including Fable and Opus, with the correct adaptive or extended-thinking request format.
