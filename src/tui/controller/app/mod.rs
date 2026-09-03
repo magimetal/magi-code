@@ -1667,6 +1667,28 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn prompt_key_burst_uses_the_full_prospective_prompt_for_paste_collapse() {
+        let payload = "one\ntwo\nthree";
+        for prefix in ['/', '!'] {
+            let mut state = state::MissionControlState {
+                focus_pane: state::TuiFocusPane::Prompt,
+                ..Default::default()
+            };
+            state.insert_prompt_char(prefix, 1, 80);
+            assert!(apply_prompt_key_burst_event(
+                TerminalInputEvent::KeyBurst(payload.to_string()),
+                &mut state,
+                test_area(),
+                &[],
+            ));
+            assert_eq!(
+                state.prompt_editor.visible_text(),
+                format!("{prefix}{payload}")
+            );
+        }
+    }
+
+    #[test]
     fn accepted_modal_burst_uses_single_line_normalization() {
         let mut state = state::MissionControlState {
             prompt_editor: state::PromptEditor::new("draft", 0),
