@@ -469,6 +469,7 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
             OutputEvent::AssistantComplete { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::UsageSnapshot { .. }
             | OutputEvent::ProviderContextInjection { .. } => Ok(()),
             OutputEvent::FastObservation {
                 provider_id,

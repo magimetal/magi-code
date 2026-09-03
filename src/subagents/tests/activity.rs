@@ -18,6 +18,7 @@ fn subagent_activity_sink_emits_context_usage_for_task() {
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
 
@@ -63,6 +64,7 @@ fn subagent_activity_sink_forwards_fast_observation() {
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
 
@@ -111,6 +113,7 @@ fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
         cancellation,
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
     sink.assistant_delta("partial").unwrap();
@@ -178,6 +181,7 @@ fn display_safety_preserves_tool_start_pair_during_cancellation() {
         cancellation,
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
     let call = ToolCall {
@@ -237,6 +241,7 @@ fn round_four_reconciles_nested_tool_result_after_cancellation() {
         cancellation,
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
     let call = ToolCall {
@@ -312,6 +317,7 @@ fn subagent_activity_sink_groups_consecutive_reasoning_summary_lines() {
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
 
@@ -381,6 +387,7 @@ fn subagent_activity_sink_splits_reasoning_groups_on_activity_boundaries() {
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
 
@@ -464,6 +471,7 @@ fn subagent_activity_sink_tool_result_final_preview() {
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
     let call = ToolCall {
@@ -517,6 +525,7 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
     let call = ToolCall {
@@ -571,6 +580,7 @@ fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
         cancellation: AgentCancellation::default(),
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
         active_compaction: None,
     };
 
@@ -958,4 +968,37 @@ fn child_tasks_attach_directly_to_parent_activity_without_synthetic_batch() {
     assert!(events.iter().any(|event| matches!(event, ActivityEvent::Started { id, parent_id: Some(parent), kind: ActivityKind::SubagentTask, .. } if id.as_str() == "tool-parent/g1" && parent.as_str() == "tool-parent")));
     assert!(events.iter().any(|event| matches!(event, ActivityEvent::Finished { id, status: ActivityStatus::Success, .. } if id.as_str() == "tool-parent/g1")));
     assert!(events.iter().any(|event| matches!(event, ActivityEvent::Finished { id, status: ActivityStatus::Success, .. } if id.as_str() == "tool-parent/g1/assistant")));
+}
+
+#[test]
+fn usage_accumulator_replaces_partials_and_finalizes_each_sequence_once() {
+    let mut accumulator = UsageAccumulator::default();
+    let usage = |input, output| crate::output::NormalizedUsageSnapshot {
+        effective_input: input,
+        output,
+        cache_read: 0,
+        cache_known: true,
+    };
+
+    assert_eq!(
+        accumulator.observe(1, usage(10, 1), false).effective_input,
+        10
+    );
+    assert_eq!(
+        accumulator.observe(1, usage(20, 2), true).effective_input,
+        20
+    );
+    assert_eq!(
+        accumulator.observe(1, usage(99, 9), true).effective_input,
+        20
+    );
+    assert_eq!(
+        accumulator.observe(2, usage(30, 3), false).effective_input,
+        50
+    );
+    assert_eq!(
+        accumulator.observe(2, usage(40, 4), true).effective_input,
+        60
+    );
+    assert_eq!(accumulator.snapshot().output, 6);
 }

@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
 
@@ -210,6 +210,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         },
         None => None,
     };
+    let request_sequence = Arc::new(AtomicU64::new(0));
     let mut child_sink = SubagentActivitySink {
         parent_id: task_activity_id.clone(),
         activity_sender: config.activity_sender.clone(),
@@ -222,6 +223,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         cancellation: cancellation.clone(),
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
+        usage_by_request: super::activity::UsageAccumulator::default(),
         active_compaction: None,
     };
     let max_schema_retries = config.schema_validation_max_retries.min(5);
@@ -242,6 +244,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             cancellation: &cancellation,
             semantic_progress_timeout: config.semantic_progress_timeout,
             agent_id: task.identity.clone().or_else(|| task.agent.clone()),
+            request_sequence: Arc::clone(&request_sequence),
             compaction: child_compaction.as_ref(),
             auto_compaction_state: &mut auto_compaction_state,
         });
@@ -359,6 +362,7 @@ struct ChildTurnRun<'a> {
     agent_id: Option<String>,
     compaction: Option<&'a super::config::SubagentCompactionConfig>,
     auto_compaction_state: &'a mut ChildAutoCompactionState,
+    request_sequence: Arc<AtomicU64>,
 }
 
 fn run_child_turn_with_auto_compaction(
@@ -529,28 +533,32 @@ fn run_child_agent_once(
     prompt_origin: crate::output::UserPromptOrigin,
     continuation_auto_compaction_policy: Option<(usize, String)>,
 ) -> anyhow::Result<AgentRunOutput> {
-    run.agent.run_print_with_tools_streaming_output_cancellable(
-        run.provider,
-        AgentRunRequest {
-            prompt,
-            prompt_origin,
-            effective_prompt: None,
-            tools: Some(run.tools),
-            hooks: run.hooks,
-            session: run.session,
-            cwd: run.cwd,
-            output_sink: Some(&mut *run.sink),
-            cancellation: run.cancellation.clone(),
-            session_title_job: None,
-            semantic_progress_timeout: Some(run.semantic_progress_timeout),
-            invocation_mode: crate::output::InvocationMode::Subagent,
-            agent_id: run.agent_id.clone(),
-            herdr_reporter: None,
-            initial_instructions: &[],
-            ttsr: crate::config::TtsrSettings::default(),
-            continuation_auto_compaction_policy,
-        },
-    )
+    run.agent
+        .run_print_with_tools_streaming_output_cancellable_untracked(
+            run.provider,
+            AgentRunRequest {
+                prompt,
+                prompt_origin,
+                effective_prompt: None,
+                tools: Some(run.tools),
+                hooks: run.hooks,
+                session: run.session,
+                cwd: run.cwd,
+                output_sink: Some(&mut *run.sink),
+                cancellation: run.cancellation.clone(),
+                session_title_job: None,
+                semantic_progress_timeout: Some(run.semantic_progress_timeout),
+                invocation_mode: crate::output::InvocationMode::Subagent,
+                agent_id: run.agent_id.clone(),
+                herdr_reporter: None,
+                initial_instructions: &[],
+                ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy,
+            },
+            None,
+            false,
+            Arc::clone(&run.request_sequence),
+        )
 }
 
 fn compact_child_session(

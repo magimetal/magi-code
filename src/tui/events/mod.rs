@@ -173,6 +173,17 @@ pub(super) fn namespace_activity_event(
             source,
             request_sequence,
         },
+        ActivityEvent::UsageSnapshot {
+            id,
+            usage,
+            request_sequence,
+            final_usage,
+        } => ActivityEvent::UsageSnapshot {
+            id: namespace_activity_id(id, activity_namespace),
+            usage,
+            request_sequence,
+            final_usage,
+        },
         ActivityEvent::FinalPreview {
             id,
             preview,

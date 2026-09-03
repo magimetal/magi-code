@@ -5,6 +5,7 @@ pub(super) use super::super::{
     dispatch_subagents, run_subagents, run_subagents_with_wait,
 };
 pub(super) use super::super::{
+    activity::UsageAccumulator,
     activity::{SubagentActivitySink, subagent_task_activity_metadata},
     cwd::resolve_child_cwd,
     dto::{MAX_SUBAGENT_TASK_CONTEXT_BYTES, MAX_SUBAGENT_TASK_INTENT_BYTES},

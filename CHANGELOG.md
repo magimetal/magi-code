@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Removed `{{TOOLS_LIST}}` from normal prompt construction so provider-native tool descriptions are no longer duplicated in prompt text.
 - Wrapped primary and selected subagent profiles in `Your-Role`, using each profile's frontmatter persona name.
+- Added live cumulative input, output, and cache-hit token usage for selected subagents in Mission Control and streaming output.
 
 ### Changed
 

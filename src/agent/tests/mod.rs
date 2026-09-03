@@ -39,6 +39,7 @@ impl AgentOutputSink for CapturingOutputSink {
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::FastObservation { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::UsageSnapshot { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
