@@ -32,6 +32,37 @@ fn tui_subagent_card_rows_defaults_parses_and_validates_bounds() {
 }
 
 #[test]
+fn paste_submit_policy_defaults_parses_rejects_invalid_and_is_in_schema() {
+    let defaults: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        defaults.tui.paste_submit_policy(),
+        PasteSubmitPolicy::Protected
+    );
+
+    let standard: Settings =
+        serde_json::from_str(r#"{"tui":{"paste_submit_policy":"standard"}}"#).unwrap();
+    assert_eq!(
+        standard.tui.paste_submit_policy(),
+        PasteSubmitPolicy::Standard
+    );
+    assert!(
+        serde_json::from_str::<Settings>(r#"{"tui":{"paste_submit_policy":"unexpected"}}"#)
+            .is_err()
+    );
+
+    let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+    assert_eq!(
+        schema.pointer("/$defs/PasteSubmitPolicy/enum"),
+        Some(&serde_json::json!(["protected", "standard"]))
+    );
+    assert!(
+        schema
+            .pointer("/$defs/InterfaceTuiSettingsSchema/properties/paste_submit_policy/$ref")
+            .is_some()
+    );
+}
+
+#[test]
 fn session_retention_settings_default_thirty_zero_disables_and_custom_values() {
     let absent: SessionSettings = serde_json::from_str("{}").unwrap();
     assert_eq!(absent.retention_days, DEFAULT_SESSION_RETENTION_DAYS);

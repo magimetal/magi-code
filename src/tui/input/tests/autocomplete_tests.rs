@@ -180,7 +180,7 @@ fn submitted_skill_tags_remain_literal_prompt_text() {
     };
 
     match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
-        InputAction::Submit(prompt) => assert_eq!(prompt, "please use $rust-dev"),
+        InputAction::Submit { prompt, .. } => assert_eq!(prompt, "please use $rust-dev"),
         other => panic!("expected submit, got {other:?}"),
     }
     assert!(state.autocomplete.is_none());

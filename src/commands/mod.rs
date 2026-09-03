@@ -10,6 +10,7 @@ pub enum BuiltInCommand {
     Logout,
     Compact,
     Fast,
+    PasteProtection,
     Theme,
     New,
     Changes,
@@ -47,13 +48,34 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PasteProtectionCommand {
+    On,
+    Off,
+    Status,
+}
+
+pub(crate) const PASTE_PROTECTION_USAGE: &str = "usage: /paste-protection [on|off|status]";
+
+pub(crate) fn parse_paste_protection_command(
+    arg: Option<&str>,
+) -> Result<PasteProtectionCommand, &'static str> {
+    match arg.map(str::trim).filter(|arg| !arg.is_empty()) {
+        Some("on") => Ok(PasteProtectionCommand::On),
+        Some("off") => Ok(PasteProtectionCommand::Off),
+        Some("status") | None => Ok(PasteProtectionCommand::Status),
+        Some(_) => Err(PASTE_PROTECTION_USAGE),
+    }
+}
+
 impl BuiltInCommand {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Help,
         Self::Login,
         Self::Logout,
         Self::Compact,
         Self::Fast,
+        Self::PasteProtection,
         Self::Theme,
         Self::New,
         Self::Changes,
@@ -78,6 +100,7 @@ impl BuiltInCommand {
             Self::Logout => "logout",
             Self::Compact => "compact",
             Self::Fast => "fast",
+            Self::PasteProtection => "paste-protection",
             Self::Theme => "theme",
             Self::New => "new",
             Self::Changes => "changes",
@@ -104,6 +127,7 @@ impl BuiltInCommand {
             Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
             Self::Fast => "toggle global Fast mode",
+            Self::PasteProtection => "configure safe submission after suspected Windows paste",
             Self::Theme => "preview and save the Mission Control theme",
             Self::Changes => "show rewindable local filesystem changes for this session",
             Self::Rewind => "preview or restore local filesystem changes from prior turns",
@@ -253,6 +277,22 @@ mod tests {
         );
         assert_eq!(parse_fast_mode_command(Some("later")), Err(FAST_MODE_USAGE));
         assert_eq!(
+            parse_paste_protection_command(None),
+            Ok(PasteProtectionCommand::Status)
+        );
+        assert_eq!(
+            parse_paste_protection_command(Some("on")),
+            Ok(PasteProtectionCommand::On)
+        );
+        assert_eq!(
+            parse_paste_protection_command(Some("off")),
+            Ok(PasteProtectionCommand::Off)
+        );
+        assert_eq!(
+            parse_paste_protection_command(Some("later")),
+            Err(PASTE_PROTECTION_USAGE)
+        );
+        assert_eq!(
             parse_slash_command("/new\ntext", &registry),
             ParsedSlashCommand::BuiltIn {
                 command: BuiltInCommand::New,
@@ -329,6 +369,7 @@ mod tests {
                 "mcp",
                 "models",
                 "new",
+                "paste-protection",
                 "prune-sessions",
                 "quit",
                 "rewind",

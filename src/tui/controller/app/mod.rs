@@ -174,7 +174,7 @@ fn classify_prompt_key_burst_event(
     match event {
         TerminalInputEvent::KeyBurst(text) => {
             let text = accepted_prompt_key_burst_text(state, text)?;
-            Some(input::classify_paste_with_all_viewports(
+            Some(input::classify_suspected_paste_with_all_viewports(
                 &text,
                 state,
                 viewports::paste_viewports(terminal_area, state),
@@ -203,7 +203,7 @@ fn apply_prompt_key_burst_event(
                 return false;
             };
             let viewports = viewports::paste_viewports(terminal_area, state);
-            let command = input::classify_paste_with_all_viewports(
+            let command = input::classify_suspected_paste_with_all_viewports(
                 &text,
                 state,
                 viewports,
@@ -1782,6 +1782,7 @@ pub(super) mod tests {
             primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
             selected_primary_agent: None,
             subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
+            paste_submit_policy: crate::config::PasteSubmitPolicy::Protected,
             mcp: None,
         }
     }
@@ -1838,6 +1839,7 @@ pub(super) mod tests {
                     crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
                 selected_primary_agent: None,
                 subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
+                paste_submit_policy: crate::config::PasteSubmitPolicy::Protected,
                 mcp: None,
             }),
         ));
@@ -2030,6 +2032,7 @@ pub(super) mod tests {
                     crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
                 selected_primary_agent: None,
                 subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
+                paste_submit_policy: crate::config::PasteSubmitPolicy::Protected,
                 mcp: None,
             }),
         ));
@@ -3297,7 +3300,8 @@ pub(super) mod tests {
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        let input::InputAction::Submit(prompt) = input::take_prompt_action(&mut ui_state) else {
+        let input::InputAction::Submit { prompt, .. } = input::take_prompt_action(&mut ui_state)
+        else {
             panic!("expected submit action");
         };
         assert!(ui_state.prompt_plain_text().is_empty());
@@ -3322,7 +3326,8 @@ pub(super) mod tests {
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        let input::InputAction::Submit(prompt) = input::take_prompt_action(&mut ui_state) else {
+        let input::InputAction::Submit { prompt, .. } = input::take_prompt_action(&mut ui_state)
+        else {
             panic!("expected submit action");
         };
 
@@ -3363,7 +3368,8 @@ pub(super) mod tests {
             ..Default::default()
         };
         ui_state.start_running_prompt("previous prompt".to_string());
-        let input::InputAction::Submit(prompt) = input::take_prompt_action(&mut ui_state) else {
+        let input::InputAction::Submit { prompt, .. } = input::take_prompt_action(&mut ui_state)
+        else {
             panic!("expected prompt submission");
         };
 
@@ -3381,6 +3387,30 @@ pub(super) mod tests {
             receiver.try_recv(),
             Ok(TuiEvent::RunFinished { .. })
         ));
+
+        app.cleanup_after_run().unwrap();
+    }
+
+    #[test]
+    fn hidden_pasted_bang_prefix_does_not_start_bash_mode() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(app.submit_with_command_policy(
+            "!printf hidden".to_string(),
+            false,
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        ));
+        assert_eq!(ui_state.status, "running prompt…");
+        assert!(
+            app.worker
+                .as_ref()
+                .is_some_and(|worker| worker.accepts_steering)
+        );
 
         app.cleanup_after_run().unwrap();
     }

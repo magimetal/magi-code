@@ -232,6 +232,9 @@ struct InterfaceTuiSettingsSchema {
     #[schemars(range(min = 1, max = 50))]
     pub subagent_card_rows: Option<usize>,
     #[serde(default)]
+    pub paste_submit_policy: crate::config::PasteSubmitPolicy,
+
+    #[serde(default)]
     pub autocomplete: AutocompleteSettingsSchema,
 }
 

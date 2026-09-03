@@ -66,6 +66,20 @@ impl HerdrSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PasteSubmitPolicy {
+    #[default]
+    Protected,
+    Standard,
+}
+
+impl PasteSubmitPolicy {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 pub const DEFAULT_TUI_SUBAGENT_CARD_ROWS: usize = 5;
 pub const MIN_TUI_SUBAGENT_CARD_ROWS: usize = 1;
 pub const MAX_TUI_SUBAGENT_CARD_ROWS: usize = 50;
@@ -75,6 +89,8 @@ pub struct TuiSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 50))]
     pub(crate) subagent_card_rows: Option<usize>,
+    #[serde(default, skip_serializing_if = "PasteSubmitPolicy::is_default")]
+    pub(crate) paste_submit_policy: PasteSubmitPolicy,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
@@ -87,6 +103,10 @@ impl TuiSettings {
     pub(crate) fn subagent_card_rows(&self) -> usize {
         self.subagent_card_rows
             .unwrap_or(DEFAULT_TUI_SUBAGENT_CARD_ROWS)
+    }
+
+    pub(crate) fn paste_submit_policy(&self) -> PasteSubmitPolicy {
+        self.paste_submit_policy
     }
 }
 

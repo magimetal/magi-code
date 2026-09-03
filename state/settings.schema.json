@@ -748,6 +748,10 @@
         "autocomplete": {
           "$ref": "#/$defs/AutocompleteSettingsSchema"
         },
+        "paste_submit_policy": {
+          "$ref": "#/$defs/PasteSubmitPolicy",
+          "default": "protected"
+        },
         "subagent_card_rows": {
           "type": [
             "integer",
@@ -996,6 +1000,13 @@
           ]
         }
       }
+    },
+    "PasteSubmitPolicy": {
+      "type": "string",
+      "enum": [
+        "protected",
+        "standard"
+      ]
     },
     "ProviderStreamSettings": {
       "type": "object",

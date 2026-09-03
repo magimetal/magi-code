@@ -9,12 +9,14 @@ impl MissionControlApp {
     fn queue_startup_prompt(
         &mut self,
         prompt: String,
+        allow_local_commands: bool,
         ui_state: &mut state::MissionControlState,
     ) -> bool {
         self.initialize_startup_prompt_queue(true);
         self.initial_prompt_flush_ack = None;
         if let Some(pending) = self.pending_startup_prompt.as_mut() {
             if pending.initial_candidate && pending.prompt == prompt {
+                pending.allow_local_commands = allow_local_commands;
                 pending.initial_candidate = false;
                 pending.painted = false;
                 self.pending_initial_prompt = None;
@@ -37,6 +39,7 @@ impl MissionControlApp {
 
         self.pending_startup_prompt = Some(super::PendingStartupPrompt {
             prompt,
+            allow_local_commands,
             painted: false,
             initial_candidate: false,
         });
@@ -52,6 +55,17 @@ impl MissionControlApp {
     pub(crate) fn submit(
         &mut self,
         prompt: String,
+        ui_state: &mut state::MissionControlState,
+        receiver: &Receiver<TuiEvent>,
+        terminal_area: ratatui::layout::Rect,
+    ) -> bool {
+        self.submit_with_command_policy(prompt, true, ui_state, receiver, terminal_area)
+    }
+
+    pub(crate) fn submit_with_command_policy(
+        &mut self,
+        prompt: String,
+        allow_local_commands: bool,
         ui_state: &mut state::MissionControlState,
         _receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
@@ -69,7 +83,11 @@ impl MissionControlApp {
             }
         }
 
-        let command = tui_submit_command(&prompt, &self.commands);
+        let command = if allow_local_commands {
+            tui_submit_command(&prompt, &self.commands)
+        } else {
+            TuiSubmitCommand::None
+        };
         if self.fast_mode_persistence.is_pending()
             && !matches!(
                 &command,
@@ -147,7 +165,9 @@ impl MissionControlApp {
                     }
                     return false;
                 }
-                TuiSubmitCommand::None => return self.queue_startup_prompt(prompt, ui_state),
+                TuiSubmitCommand::None => {
+                    return self.queue_startup_prompt(prompt, allow_local_commands, ui_state);
+                }
                 _ => {
                     self.cancel_initial_startup_prompt();
                     Self::restore_prompt_input(ui_state, prompt);
@@ -177,6 +197,45 @@ impl MissionControlApp {
             }
             TuiSubmitCommand::FastUsage => {
                 ui_state.status = crate::commands::FAST_MODE_USAGE.to_string();
+                return false;
+            }
+            TuiSubmitCommand::PasteProtection(command) => {
+                let policy = match command {
+                    crate::commands::PasteProtectionCommand::On => {
+                        crate::config::PasteSubmitPolicy::Protected
+                    }
+                    crate::commands::PasteProtectionCommand::Off => {
+                        crate::config::PasteSubmitPolicy::Standard
+                    }
+                    crate::commands::PasteProtectionCommand::Status => ui_state.paste_submit_policy,
+                };
+                if !matches!(command, crate::commands::PasteProtectionCommand::Status) {
+                    match crate::config::set_paste_submit_policy(&self.config.paths, policy) {
+                        Ok(()) => {
+                            self.settings.tui.paste_submit_policy = policy;
+                            ui_state.paste_submit_policy = policy;
+                            if policy == crate::config::PasteSubmitPolicy::Standard {
+                                ui_state.paste_protected = false;
+                            }
+                        }
+                        Err(error) => {
+                            ui_state.status = format!("failed to save paste protection: {error}");
+                            return false;
+                        }
+                    }
+                }
+                ui_state.status = format!(
+                    "Paste protection {}",
+                    if policy == crate::config::PasteSubmitPolicy::Protected {
+                        "on"
+                    } else {
+                        "off"
+                    }
+                );
+                return false;
+            }
+            TuiSubmitCommand::PasteProtectionUsage => {
+                ui_state.status = crate::commands::PASTE_PROTECTION_USAGE.to_string();
                 return false;
             }
             TuiSubmitCommand::Help => {
@@ -460,7 +519,8 @@ impl MissionControlApp {
             .unwrap_or_else(|| self.config.clone());
         run_config.model = Some(self.state.model.clone());
         run_config.thinking_level = ui_state.thinking_level;
-        let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
+        let is_bash_mode =
+            allow_local_commands && crate::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
         let auth_snapshot = self.state.auth_state.clone();
         let settings = self.settings.clone();
         let session = self.state.current_session.clone();

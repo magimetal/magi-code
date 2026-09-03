@@ -333,6 +333,9 @@ pub(crate) struct MissionControlState {
     pub(crate) color_enabled: bool,
     pub(crate) fast_mode_rainbow_phase: usize,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
+    pub(crate) paste_submit_policy: crate::config::PasteSubmitPolicy,
+    pub(crate) paste_protected: bool,
+    pub(crate) pending_paste_protected: Option<bool>,
     pub(crate) activity_follow_tail: bool,
 
     // footer/status and provider display state

@@ -140,6 +140,17 @@ pub(crate) fn toggle_fast_mode(paths: &McPaths) -> anyhow::Result<bool> {
     Ok(enabled)
 }
 
+pub(crate) fn set_paste_submit_policy(
+    paths: &McPaths,
+    policy: crate::config::PasteSubmitPolicy,
+) -> anyhow::Result<()> {
+    update_settings_for_scope_preserving_unknown_top_level_fields(
+        paths,
+        SettingsScope::Global,
+        |settings| settings.tui.paste_submit_policy = policy,
+    )
+}
+
 pub(crate) fn set_thinking_level(
     paths: &McPaths,
     level: ThinkingLevel,

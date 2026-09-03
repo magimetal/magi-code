@@ -121,7 +121,7 @@ impl MissionControlApp {
         };
         if matches!(
             action,
-            input::InputAction::Submit(_)
+            input::InputAction::Submit { .. }
                 | input::InputAction::SelectModel(_)
                 | input::InputAction::SelectSession(_)
                 | input::InputAction::PreviewTheme(_)
@@ -157,8 +157,17 @@ impl MissionControlApp {
             return AppControlFlow::Continue;
         }
         match action {
-            input::InputAction::Submit(prompt) => {
-                self.submit(prompt, ui_state, context.receiver, context.last_area);
+            input::InputAction::Submit {
+                prompt,
+                allow_local_commands,
+            } => {
+                self.submit_with_command_policy(
+                    prompt,
+                    allow_local_commands,
+                    ui_state,
+                    context.receiver,
+                    context.last_area,
+                );
             }
             input::InputAction::PreviewTheme(id) => self.preview_theme(&id, ui_state),
             input::InputAction::ConfirmTheme => self.save_theme(ui_state),

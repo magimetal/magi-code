@@ -53,21 +53,21 @@ The dependency is pinned exactly as follows:
 tui-textarea = { package = "tui-textarea-2", version = "=0.13.2", default-features = false, features = ["no-backend", "search"] }
 ```
 
-`PromptEditor` owns one canonical `TextArea`. The widget owns prompt text, cursor, selection, private viewport/screen mapping, and undo history. Mission Control retains application-owned event/action routing and never calls `TextArea::input`; it translates events into the actions and adapter operations needed by the application.
-The pinned widget retains its native bounded default of 50 history entries. Replacing a non-empty selection with non-empty text may require two native undo/redo steps; because the crate has no public transaction API, Mission Control intentionally does not add a mirrored history index.
+`PromptEditor` owns one canonical `TextArea` for the visible projection, cursor, selection, and private viewport/screen mapping. Mission Control retains application-owned event/action routing and never calls `TextArea::input`; it translates events into the actions and adapter operations needed by the application.
 
+Compact paste blocks require document state outside the widget: the adapter stores hidden payloads, projects atomic labels into the `TextArea`, and owns a bounded 50-entry snapshot history. This keeps block payloads atomic across editing and makes each logical edit, including selection replacement, one undo/redo transaction. Native widget history is disabled to avoid two competing histories.
 The pinned release has an upstream viewport-size limitation. The canonical logical text, cursor, selection, and history remain lossless, but `tui-textarea-2` 0.13.2 stores measured screen rows and private viewport coordinates as `u16`. When the rendered cursor row exceeds `u16::MAX`, the visible window, native cursor position, or mouse hit-testing can be wrong even though the logical prompt is intact. A reviewed upstream release with a lossless viewport-row fix is required before this diagnostic can be enabled; keep the exact pin while that fix is unavailable.
 
 Prompt mouse-wheel events are intentionally ignored. The public textarea scrolling API changes cursor/selection state, and the crate exposes no independent private-viewport API, so using it would turn viewport navigation into an edit-state mutation. Cursor keys remain the navigation path for long prompts.
 
-The migration preserves Enter submission, Shift-Enter newlines, autocomplete/modal precedence, the startup queue and paint fence, active-run steering, rejected-submit restoration, OSC52 selected-copy behavior, dynamic 1–5-row rendering, focus/blink behavior, explicit `Crossterm Event::Paste`, and the Windows burst fallback. Input and paste normalize CRLF and lone CR to newlines, preserve tabs and newlines, strip other C0 controls plus `ESC` and `DEL`, and reject—not truncate—any edit that would make the complete normalized prompt exceed 1 MiB UTF-8 bytes. The rejected edit reports a visible status.
+The migration preserves normal Enter submission, Shift-Enter newlines, autocomplete/modal precedence, the startup queue and paint fence, active-run steering, rejected-submit restoration, OSC52 selected-copy behavior, dynamic 1–5-row rendering, focus/blink behavior, explicit `Crossterm Event::Paste`, and the Windows burst fallback. Input and paste normalize CRLF and lone CR to newlines, preserve tabs and newlines, strip other C0 controls plus `ESC` and `DEL`, and reject—not truncate—any edit that would make the expanded prompt exceed 1 MiB UTF-8 bytes. Pastes of at least 5 lines or a single line over 1,000 characters become atomic compact labels backed by hidden payloads. Hidden pasted `/` and `!` prefixes cannot activate local commands. Suspected Windows bursts use a configurable protected submit mode where Enter inserts a newline and Ctrl-Enter submits.
 
 ## Consequences
 
-- **Positive:** Text, cursor, selection, viewport/screen mapping, and undo history have one canonical widget owner instead of parallel custom state.
+- **Positive:** Visible text, cursor, selection, and viewport/screen mapping have one canonical widget owner; compact payloads and logical history have one adapter owner.
 - **Positive:** Native measurement, cursor-at-position mapping, and cursor rendering APIs support dynamic prompt rows and textarea-based mouse selection.
-- **Positive:** Requested undo/redo, word movement/deletion, directional selection, select-all, selected-copy, and bounded paste behavior are available without moving application policy into the widget.
-- **Negative:** The adapter and application routing remain necessary because the library does not define Mission Control's submission, modal, autocomplete, paste, clipboard, or size-limit policy.
+- **Positive:** Requested undo/redo, word movement/deletion, directional selection, select-all, selected-copy, compact paste blocks, and bounded paste behavior are available without moving application policy into the widget.
+- **Negative:** The adapter and application routing remain necessary because the library does not define Mission Control's submission, modal, autocomplete, paste-block, clipboard, history-transaction, or size-limit policy.
 - **Negative:** The selected crate's movement is character-based, not a grapheme-cluster-safe editing guarantee.
 - **Follow-on constraints:** Keep the exact version pin deliberate, keep `Event::Paste` and Windows burst handling explicit, and do not describe movement as grapheme-cluster-safe without a separate decision and implementation.
 
@@ -82,7 +82,7 @@ The migration preserves Enter submission, Shift-Enter newlines, autocomplete/mod
 
 ## Verification
 
-- **Automated:** Prompt-editor, input, mouse, rendering, and controller tests cover editing operations, active-selection wheel no-ops, native two-step replacement undo/redo, bounded 50-entry history, selection and cursor mapping, zero-width scalar movement beyond `u16`, paste normalization, atomic size rejection, startup queue behavior, and rejected-submit restoration.
+- **Automated:** Prompt-editor, input, mouse, rendering, settings, command, and controller tests cover editing operations, compact-paste thresholds and payload restoration, atomic block movement/deletion/copy/history, hidden command-prefix handling, protected submission, startup queue policy retention, active-selection wheel no-ops, bounded 50-entry history, selection and cursor mapping, zero-width scalar movement beyond `u16`, paste normalization, atomic size rejection, startup queue behavior, and rejected-submit restoration.
 - **Static:** Confirm the exact dependency pin in `Cargo.toml`, confirm no `TextArea::input` call is introduced, and inspect the feature contract and ADR index together.
 - **Repository:** Run `git diff --check` and the repository's Markdown/text sanity checks.
 - **Manual:** In Mission Control, exercise Enter submission, Shift-Enter, autocomplete and modal precedence, startup queue/paint-fence behavior, steering and rejected-submit restoration, OSC52 selected copy, dynamic 1–5-row rendering, focus/blink, explicit paste, Windows burst fallback, all new editing controls, and the visible 1 MiB rejection status.
@@ -94,3 +94,4 @@ The selected crate's character-based cursor and movement model is an accepted li
 ## Status History
 
 - 2026-08-24: Accepted; selected the exact `tui-textarea-2` 0.13.2 pin for the Mission Control prompt editor while retaining application-owned routing and paste policy. Added the `search` feature as an internal fallback for zero-width scalar cursor boundaries; no grapheme-safety claim is made.
+- 2026-08-25: Extended the adapter with atomic compact paste blocks, adapter-owned snapshot history, hidden pasted-command protection, and configurable suspected-Windows-paste submission protection.

@@ -259,8 +259,17 @@ fn apply_prompt_command(
             text,
             viewport,
             refresh_autocomplete,
+            protect_submit,
         } => {
-            ui_state.insert_prompt_str(&text, viewport.visible_rows, viewport.wrap_width);
+            let result =
+                ui_state.insert_prompt_str(&text, viewport.visible_rows, viewport.wrap_width);
+            if result == state::PromptEditResult::Changed
+                && protect_submit
+                && ui_state.paste_submit_policy == crate::config::PasteSubmitPolicy::Protected
+            {
+                ui_state.paste_protected = true;
+                ui_state.status = "Paste protected · Ctrl-Enter to send".to_string();
+            }
             refresh = refresh_autocomplete;
         }
         input::PromptCommand::TakeForSubmit => {

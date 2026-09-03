@@ -183,20 +183,38 @@ impl fmt::Debug for RedactedInputText {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InputAction {
     None,
-    Submit(String),
+    Submit {
+        prompt: String,
+        allow_local_commands: bool,
+    },
     SelectModel(String),
     SelectSession(String),
     PreviewTheme(String),
     ConfirmTheme,
     CancelTheme,
-    SetSkillEnabled { name: String, enabled: bool },
+    SetSkillEnabled {
+        name: String,
+        enabled: bool,
+    },
     ToggleSkillsSettingsScope,
-    SetMcpServerEnabled { name: String, enabled: bool },
-    SetToolEnabled { name: String, enabled: bool },
+    SetMcpServerEnabled {
+        name: String,
+        enabled: bool,
+    },
+    SetToolEnabled {
+        name: String,
+        enabled: bool,
+    },
     ToggleToolsSettingsScope,
-    SetSubagentProfileEnabled { id: String, enabled: bool },
+    SetSubagentProfileEnabled {
+        id: String,
+        enabled: bool,
+    },
     ToggleSubagentsSettingsScope,
-    SetModelEnabled { id: String, enabled: bool },
+    SetModelEnabled {
+        id: String,
+        enabled: bool,
+    },
     ToggleModelsSettingsScope,
     PrimaryAgentSelectionChanged(Option<String>),
     ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel),
@@ -347,6 +365,7 @@ pub(crate) enum PromptCommand {
         text: String,
         viewport: PromptViewport,
         refresh_autocomplete: bool,
+        protect_submit: bool,
     },
     TakeForSubmit,
     AcceptAutocomplete {
@@ -766,6 +785,39 @@ fn classify_key_inner_at(
     };
 
     if state.is_prompt_focused()
+        && state.paste_protected
+        && key.code == KeyCode::Enter
+        && key.modifiers == KeyModifiers::CONTROL
+    {
+        return prepend_non_standalone_clear(
+            key,
+            classify_keybinding_action(
+                KeyCommand::SubmitPrompt,
+                state,
+                viewport,
+                transcript_viewport,
+                activity_tree_viewport,
+                detail_viewport,
+            ),
+        );
+    }
+
+    if state.is_prompt_focused()
+        && state.paste_protected
+        && key.code == KeyCode::Enter
+        && key.modifiers == KeyModifiers::NONE
+    {
+        return prepend_non_standalone_clear(
+            key,
+            InputCommand::display(DisplayCommand::Prompt(PromptCommand::Edit {
+                operation: PromptEditCommand::InsertNewline,
+                viewport,
+                refresh_autocomplete: true,
+            })),
+        );
+    }
+
+    if state.is_prompt_focused()
         && key.code == KeyCode::Enter
         && shifted_enter_modifiers(key.modifiers)
     {
@@ -922,10 +974,14 @@ fn classify_keybinding_action(
     match action {
         KeyCommand::SubmitPrompt => {
             let prompt = state.prompt_plain_text();
-            let action = if is_quit_prompt(&prompt) {
+            let allow_local_commands = state.prompt_allows_local_command();
+            let action = if allow_local_commands && is_quit_prompt(&prompt) {
                 InputAction::Exit
             } else {
-                InputAction::Submit(prompt)
+                InputAction::Submit {
+                    prompt,
+                    allow_local_commands,
+                }
             };
             InputCommand::action_with_display(
                 action,
@@ -1225,7 +1281,26 @@ pub(crate) fn classify_paste_with_all_viewports(
     text: &str,
     state: &MissionControlState,
     viewports: KeyViewports,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputCommand {
+    classify_paste(text, state, viewports, autocomplete_candidates, false)
+}
+
+pub(crate) fn classify_suspected_paste_with_all_viewports(
+    text: &str,
+    state: &MissionControlState,
+    viewports: KeyViewports,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputCommand {
+    classify_paste(text, state, viewports, autocomplete_candidates, true)
+}
+
+fn classify_paste(
+    text: &str,
+    state: &MissionControlState,
+    viewports: KeyViewports,
     _autocomplete_candidates: &[AutocompleteCandidate],
+    protect_submit: bool,
 ) -> InputCommand {
     if text.is_empty() {
         return InputCommand::None;
@@ -1241,6 +1316,7 @@ pub(crate) fn classify_paste_with_all_viewports(
             text: text.to_string(),
             viewport,
             refresh_autocomplete: true,
+            protect_submit,
         }));
     }
     InputCommand::None
@@ -1379,6 +1455,18 @@ pub(crate) fn handle_paste_with_viewport(
         ),
         state,
         autocomplete_candidates,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn handle_suspected_paste_with_viewport(
+    text: &str,
+    state: &mut MissionControlState,
+) -> InputAction {
+    apply_test_command(
+        classify_suspected_paste_with_all_viewports(text, state, KeyViewports::default(), &[]),
+        state,
+        &[],
     )
 }
 

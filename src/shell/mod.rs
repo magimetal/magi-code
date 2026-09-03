@@ -449,6 +449,37 @@ pub fn handle_builtin(
 ) -> anyhow::Result<String> {
     match command {
         BuiltInCommand::Fast => handle_fast_mode_builtin(arg, state),
+        BuiltInCommand::PasteProtection => {
+            let command =
+                crate::commands::parse_paste_protection_command(arg).map_err(anyhow::Error::msg)?;
+            let config = state.config.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("/paste-protection requires loaded runtime config")
+            })?;
+            let policy = match command {
+                crate::commands::PasteProtectionCommand::On => {
+                    crate::config::PasteSubmitPolicy::Protected
+                }
+                crate::commands::PasteProtectionCommand::Off => {
+                    crate::config::PasteSubmitPolicy::Standard
+                }
+                crate::commands::PasteProtectionCommand::Status => {
+                    crate::config::read_settings(&config.paths)?
+                        .tui
+                        .paste_submit_policy()
+                }
+            };
+            if !matches!(command, crate::commands::PasteProtectionCommand::Status) {
+                crate::config::set_paste_submit_policy(&config.paths, policy)?;
+            }
+            Ok(format!(
+                "Paste protection {}",
+                if policy == crate::config::PasteSubmitPolicy::Protected {
+                    "on"
+                } else {
+                    "off"
+                }
+            ))
+        }
         BuiltInCommand::Compact => handle_compact_builtin(arg, state),
         BuiltInCommand::Changes => handle_changes_builtin(state),
         BuiltInCommand::Rewind => handle_rewind_builtin_noninteractive(arg, state),

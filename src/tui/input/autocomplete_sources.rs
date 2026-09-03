@@ -283,6 +283,7 @@ mod tests {
                 "mcp",
                 "models",
                 "new",
+                "paste-protection",
                 "prune-sessions",
                 "quit",
                 "rewind",

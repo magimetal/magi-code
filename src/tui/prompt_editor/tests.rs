@@ -383,47 +383,33 @@ fn movement_and_select_all_support_rows_beyond_u16_max() {
 }
 
 #[test]
-fn long_range_replacement_keeps_native_two_step_undo_and_redo_history() {
+fn range_replacement_is_one_document_undo_transaction() {
     let start = usize::from(u16::MAX) + 3;
     let text = "x".repeat(start + 8);
     let mut editor = PromptEditor::new(&text, text.len());
     let before = editor.text();
-    let after_deletion = format!("{}{}", &before[..start], &before[start + 4..]);
     let after_replacement = format!("{}{}{}", &before[..start], "yz", &before[start + 4..]);
 
     assert_eq!(
         editor.replace_byte_range(start, start + 4, "yz", 1, 80),
         PromptEditResult::Changed
     );
-    println!(
-        "ACTUAL {} EXPECT {}",
-        editor.text().len(),
-        after_replacement.len()
-    );
     assert_eq!(editor.text(), after_replacement);
-
-    // `TextArea::insert_str` deletes the selection and inserts the replacement as
-    // separate native history entries because the pinned crate has no transaction API.
-    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
-    assert_eq!(editor.text(), after_deletion);
     assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
     assert_eq!(editor.text(), before);
     assert_eq!(editor.undo(1, 80), PromptEditResult::Unchanged);
-
-    assert_eq!(editor.redo(1, 80), PromptEditResult::Changed);
-    assert_eq!(editor.text(), after_deletion);
     assert_eq!(editor.redo(1, 80), PromptEditResult::Changed);
     assert_eq!(editor.text(), after_replacement);
     assert_eq!(editor.redo(1, 80), PromptEditResult::Unchanged);
 }
 
 #[test]
-fn native_history_is_bounded_after_more_than_fifty_ordinary_edits() {
+fn document_history_is_bounded_after_more_than_fifty_edits() {
     let mut editor = PromptEditor::default();
     for _ in 0..60 {
         assert_eq!(editor.insert_char('x', 1, 80), PromptEditResult::Changed);
     }
-    assert_eq!(editor.textarea.borrow().max_histories(), 50);
+    assert_eq!(editor.undo.len(), 50);
 
     let mut undo_steps = 0;
     while editor.undo(1, 80) == PromptEditResult::Changed {
@@ -558,6 +544,147 @@ fn prompt_empty_and_bang_queries_do_not_materialize_text() {
     );
     assert!(!editor.is_empty());
     assert!(editor.starts_with_bang());
+}
+
+#[test]
+fn paste_compaction_uses_the_line_and_single_line_thresholds() {
+    let mut four_lines = PromptEditor::default();
+    four_lines.insert_paste("a\nb\nc\nd", 1, 80);
+    assert_eq!(four_lines.display_text(), "a\nb\nc\nd");
+
+    let mut five_lines = PromptEditor::default();
+    let multiline = "a\nb\nc\nd\ne";
+    five_lines.insert_paste(multiline, 1, 80);
+    assert!(
+        five_lines
+            .display_text()
+            .starts_with("[Pasted text #1 · 5 lines")
+    );
+    assert_eq!(five_lines.text(), multiline);
+
+    let mut thousand = PromptEditor::default();
+    thousand.insert_paste(&"x".repeat(1_000), 1, 80);
+    assert_eq!(thousand.display_text().len(), 1_000);
+
+    let mut thousand_and_one = PromptEditor::default();
+    let payload = "x".repeat(1_001);
+    thousand_and_one.insert_paste(&payload, 1, 80);
+    assert!(
+        thousand_and_one
+            .display_text()
+            .starts_with("[Pasted text #1 · 1 line")
+    );
+    assert_eq!(thousand_and_one.text(), payload);
+}
+
+#[test]
+fn compact_paste_is_atomic_for_movement_deletion_and_history() {
+    let payload = "one\ntwo\nthree\nfour\nfive";
+    let mut editor = editor("a");
+    editor.insert_paste(payload, 1, 80);
+    let block_end = editor.cursor();
+    assert!(block_end > 1);
+
+    assert_eq!(editor.move_left(1, 80), PromptMovementOutcome::Moved);
+    assert_eq!(editor.cursor(), 1);
+    assert_eq!(editor.move_right(1, 80), PromptMovementOutcome::Moved);
+    assert_eq!(editor.cursor(), block_end);
+    assert_eq!(editor.backspace(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), "a");
+
+    assert_eq!(editor.undo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), format!("a{payload}"));
+    assert_eq!(editor.redo(1, 80), PromptEditResult::Changed);
+    assert_eq!(editor.text(), "a");
+}
+
+#[test]
+fn direct_cursor_placement_cannot_enter_a_compact_paste() {
+    let mut editor = editor("a");
+    editor.insert_paste("one\ntwo\nthree\nfour\nfive", 1, 80);
+    let block_end = editor.cursor();
+    let inside = 1 + (block_end - 1) / 2;
+
+    editor.move_to_byte(0, 1, 80);
+    editor.move_to_byte(inside, 1, 80);
+    assert_eq!(editor.cursor(), block_end);
+    editor.move_to_byte(inside, 1, 80);
+    assert_eq!(editor.cursor(), 1);
+}
+
+#[test]
+fn edits_at_compact_paste_boundaries_preserve_the_payload() {
+    let payload = "one\ntwo\nthree\nfour\nfive";
+    let mut editor = editor("a");
+    editor.insert_paste(payload, 1, 80);
+    let block_end = editor.cursor();
+
+    editor.move_to_byte(1, 1, 80);
+    editor.insert_char('x', 1, 80);
+    assert_eq!(editor.text(), format!("ax{payload}"));
+    editor.move_to_byte(block_end + 1, 1, 80);
+    editor.insert_char('y', 1, 80);
+    assert_eq!(editor.text(), format!("ax{payload}y"));
+}
+
+#[test]
+fn compact_paste_is_atomic_for_word_deletion_in_both_directions() {
+    let payload = "one\ntwo\nthree\nfour\nfive";
+    let mut backward = PromptEditor::default();
+    backward.insert_paste(payload, 1, 80);
+    assert_eq!(backward.delete_word(), PromptEditResult::Changed);
+    assert!(backward.is_empty());
+
+    let mut forward = PromptEditor::default();
+    forward.insert_paste(payload, 1, 80);
+    forward.move_to_byte(0, 1, 80);
+    assert_eq!(forward.delete_next_word(), PromptEditResult::Changed);
+    assert!(forward.is_empty());
+}
+
+#[test]
+fn selecting_a_compact_paste_copies_its_full_payload() {
+    let payload = "one\ntwo\nthree\nfour\nfive";
+    let mut editor = editor("before ");
+    editor.insert_paste(payload, 1, 80);
+    let block_end = editor.cursor();
+    editor.start_selection_at("before ".len());
+    editor.update_selection_at(block_end);
+    assert_eq!(editor.selection_text().as_deref(), Some(payload));
+}
+
+#[test]
+fn rejected_submission_restores_compact_blocks_and_atomic_ranges() {
+    let payload = "one\ntwo\nthree\nfour\nfive";
+    let mut editor = PromptEditor::default();
+    editor.insert_paste(payload, 1, 80);
+    let display = editor.display_text();
+
+    assert_eq!(editor.take_for_submit(), payload);
+    assert!(editor.is_empty());
+    assert_eq!(
+        editor.restore_rejected_submit("ignored".to_string()),
+        PromptEditResult::Changed
+    );
+    assert_eq!(editor.display_text(), display);
+    assert_eq!(editor.text(), payload);
+    assert_eq!(editor.textarea.borrow().atomic_ranges().len(), 1);
+}
+
+#[test]
+fn pasted_command_prefixes_are_hidden_from_local_command_detection() {
+    let mut slash = PromptEditor::default();
+    slash.insert_paste("/quit\na\nb\nc\nd", 1, 80);
+    assert!(!slash.allows_local_command());
+
+    let mut bang = PromptEditor::default();
+    bang.insert_paste(&format!("!{}", "x".repeat(1_000)), 1, 80);
+    assert!(!bang.allows_local_command());
+
+    let mut typed_prefix = PromptEditor::default();
+    typed_prefix.insert_char('/', 1, 80);
+    typed_prefix.insert_paste("help\na\nb\nc\nd", 1, 80);
+    assert!(typed_prefix.allows_local_command());
 }
 
 #[test]

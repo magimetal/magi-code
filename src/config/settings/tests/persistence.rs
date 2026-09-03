@@ -231,6 +231,38 @@ fn fast_mode_helpers_use_global_scope_and_preserve_unknown_fields() {
 }
 
 #[test]
+fn paste_submit_policy_helper_uses_global_scope_and_preserves_unknown_fields() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
+    fs::create_dir_all(&paths.root).unwrap();
+    fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+    fs::write(
+        &paths.settings_file,
+        r#"{"interface":{"tui":{"future":{"keep":true}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &paths.project_settings_file,
+        r#"{"interface":{"tui":{"paste_submit_policy":"protected"}}}"#,
+    )
+    .unwrap();
+
+    set_paste_submit_policy(&paths, PasteSubmitPolicy::Standard).unwrap();
+
+    let global = read_settings_value(&paths);
+    assert_eq!(
+        global["interface"]["tui"]["paste_submit_policy"],
+        "standard"
+    );
+    assert_eq!(global["interface"]["tui"]["future"]["keep"], true);
+    assert_eq!(
+        read_settings(&paths).unwrap().tui.paste_submit_policy(),
+        PasteSubmitPolicy::Standard
+    );
+}
+
+#[test]
 fn project_scope_mutation_removes_global_only_fast_and_preserves_project_settings() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths =

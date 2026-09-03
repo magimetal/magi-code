@@ -50,9 +50,9 @@ Configuration precedence:
 
 1. CLI flags: `--provider`, `--model`, `--api-key`, `--color`.
 2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`.
-3. Local `.magi-code/settings.json` in cwd for project-scoped non-secret overrides, except global-only `agent.fast` and `interface.appearance`.
+3. Local `.magi-code/settings.json` in cwd for project-scoped non-secret overrides, except global-only `agent.fast`, `interface.appearance`, and `interface.tui.paste_submit_policy`.
 4. Global `$MC_HOME/settings.json` or `~/.magi-code/settings.json` for non-secret settings and provider-keyed `$MC_HOME/auth.json` or `~/.magi-code/auth.json` for credentials.
-5. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, color auto by stdout TTY, and `interface.tui.autocomplete.respects_gitignore: true`.
+5. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, color auto by stdout TTY, `interface.tui.autocomplete.respects_gitignore: true`, and `interface.tui.paste_submit_policy: "protected"`.
 
 Project-scoped settings:
 
@@ -62,7 +62,7 @@ Project-scoped settings:
 - Creation: not auto-created at startup. Mission Control `/skills`, `/tools`, `/subagents`, and `/models` create it on first Project-scope mutation.
 - Writes: most CLI/settings writes remain global-only. Mission Control `/skills`, `/tools`, `/subagents`, and `/models` use `[Tab]` to choose Global or Project scope and write only selected scope.
 - Invalid JSON: startup fails and names the local file path.
-- Merge: defaults load first, then global, then local, then env/CLI. Objects deep-merge recursively; arrays replace entirely; scalars replace, except global-only `agent.fast` and `interface.appearance`.
+- Merge: defaults load first, then global, then local, then env/CLI. Objects deep-merge recursively; arrays replace entirely; scalars replace, except global-only `agent.fast`, `interface.appearance`, and `interface.tui.paste_submit_policy`.
 - Maps: `capabilities.mcp` and `providers.custom` union by key; same key uses local value.
 
 Global plus local merge example:
@@ -340,6 +340,7 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
     "no_color": false,
     "tui": {
       "subagent_card_rows": 5,
+      "paste_submit_policy": "protected",
       "autocomplete": {
         "respects_gitignore": true
       }
@@ -377,6 +378,7 @@ Notes:
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `interface.tui.autocomplete.respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
+- `interface.tui.paste_submit_policy` is global-only and accepts `"protected"` (default) or `"standard"`. Protected mode changes suspected Windows key-burst handling so Enter inserts a newline and Ctrl-Enter submits; explicit terminal paste does not activate it. `/paste-protection on|off|status` reads or updates this setting.
 - `automation.integrations.herdr.enabled` is optional and disabled by default. Set `"automation": { "integrations": { "herdr": { "enabled": true } } }` to opt in to best-effort, local agent-state reporting when magi-code is already running inside Herdr. Runtime env must also provide `HERDR_ENV=1` and `HERDR_PANE_ID`; optional `HERDR_SOCKET_PATH` overrides the Unix socket path, otherwise magi-code uses `~/.config/herdr/herdr.sock`. The integration reports HERDR protocol state values (`idle`, `working`, and `blocked`), app-lifetime lifecycle messages/outcomes (`ready`, `thinking`, `running`, `done`, `cancelled`, and `needs attention`), and a separate final `release` operation, plus the selected session ID only, bounded/sanitized session-title metadata, and safe canonical/generic provider-tool labels plus direct `bash` progress; subagents are excluded. It never launches Herdr, changes stdout/stderr, or writes Herdr data into provider requests, prompts, tool payloads, or session replay. Socket/reporting failures are ignored and never fail agent execution. Native HERDR session recognition/restore is not supported yet; see [GitHub issue #366](https://github.com/magimetal/magi-code/issues/366).
 - TachyonFX Mission Control effects and the supported `tui.effects` setting were removed by issue #128 / ADR-0040. `settings.json` currently has no documented Mission Control effects setting; any leftover nested `tui.effects` value from older files is historical and has no active user-facing behavior.
 - `agent.context.model_overrides` is optional and non-secret. Keys must exactly match the active `provider/model` string, for example `openai-codex/gpt-5.5` or `zai/glm-5.2`; magi-code does not trim, normalize, infer, or validate model existence from these keys. Matching overrides apply after global context settings and cached catalog context-window metadata, so explicit local settings win when upstream metadata is missing, stale, or wrong. Overrides can set `max_tokens`, `reserve_tokens`, and `keep_recent_tokens`; oversizing `max_tokens` only changes local budgeting and can still be rejected by the provider.

@@ -46,12 +46,14 @@ pub use hooks::{
     InjectedContentStyle,
 };
 pub use paths::McPaths;
+pub(crate) use settings::PasteSubmitPolicy;
 #[cfg(test)]
 pub(crate) use settings::ensure_settings_schema_files;
 #[cfg(test)]
 pub(crate) use settings::load_config_with_settings;
 #[cfg(test)]
 pub(crate) use settings::selected_primary_agent;
+pub(crate) use settings::set_paste_submit_policy;
 pub(crate) use settings::set_selected_model;
 pub use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashToolSettings,

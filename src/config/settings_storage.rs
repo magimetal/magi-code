@@ -124,6 +124,7 @@ pub(super) fn migrate_existing_project_settings_file<T>(
         let mut canonical = migrated;
         remove_path(&mut canonical, &["agent", "fast"]);
         remove_path(&mut canonical, &["interface", "appearance"]);
+        remove_path(&mut canonical, &["interface", "tui", "paste_submit_policy"]);
         let effective = merge_local_settings_values(global_raw.clone(), canonical.clone())?;
         if parse_valid_settings(&effective).is_err() {
             return Ok(());
@@ -231,9 +232,12 @@ pub(super) fn merge_local_settings_values(
     let mut raw = migrate_settings_value(raw)?;
     let global_fast = value_at_path(&raw, &["agent", "fast"]).cloned();
     let global_appearance = value_at_path(&raw, &["interface", "appearance"]).cloned();
+    let global_paste_submit_policy =
+        value_at_path(&raw, &["interface", "tui", "paste_submit_policy"]).cloned();
     let mut local = migrate_settings_value(local)?;
     remove_path(&mut local, &["agent", "fast"]);
     remove_path(&mut local, &["interface", "appearance"]);
+    remove_path(&mut local, &["interface", "tui", "paste_submit_policy"]);
     deep_merge_json(&mut raw, &local);
     if let Some(global_fast) = global_fast {
         set_path(&mut raw, &["agent", "fast"], global_fast)?;
@@ -244,6 +248,15 @@ pub(super) fn merge_local_settings_values(
         set_path(&mut raw, &["interface", "appearance"], global_appearance)?;
     } else {
         remove_path(&mut raw, &["interface", "appearance"]);
+    }
+    if let Some(policy) = global_paste_submit_policy {
+        set_path(
+            &mut raw,
+            &["interface", "tui", "paste_submit_policy"],
+            policy,
+        )?;
+    } else {
+        remove_path(&mut raw, &["interface", "tui", "paste_submit_policy"]);
     }
     Ok(raw)
 }

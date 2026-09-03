@@ -1,6 +1,6 @@
 use crate::commands::{
-    BuiltInCommand, CommandRegistry, FastModeCommand, ParsedSlashCommand, parse_fast_mode_command,
-    parse_slash_command,
+    BuiltInCommand, CommandRegistry, FastModeCommand, ParsedSlashCommand, PasteProtectionCommand,
+    parse_fast_mode_command, parse_paste_protection_command, parse_slash_command,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     PruneSessions(Option<&'a str>),
     Fast(FastModeCommand),
     FastUsage,
+    PasteProtection(PasteProtectionCommand),
+    PasteProtectionUsage,
     Quit,
     Unsupported(&'a str),
     None,
@@ -57,6 +59,7 @@ impl TuiSubmitCommand<'_> {
                 | Self::PruneSessions(_)
                 | Self::New
                 | Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off)
+                | Self::PasteProtection(PasteProtectionCommand::On | PasteProtectionCommand::Off)
         )
     }
 
@@ -81,6 +84,12 @@ impl TuiSubmitCommand<'_> {
                 Some("cannot change fast mode while a prompt is running")
             }
             Self::Fast(FastModeCommand::Status) | Self::FastUsage => None,
+            Self::PasteProtection(PasteProtectionCommand::On | PasteProtectionCommand::Off) => {
+                Some("cannot change paste protection while a prompt is running")
+            }
+            Self::PasteProtection(PasteProtectionCommand::Status) | Self::PasteProtectionUsage => {
+                None
+            }
             Self::SystemPrompt
             | Self::Changes
             | Self::Help
@@ -106,6 +115,9 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Fast => parse_fast_mode_command(arg)
                 .map(TuiSubmitCommand::Fast)
                 .unwrap_or(TuiSubmitCommand::FastUsage),
+            BuiltInCommand::PasteProtection => parse_paste_protection_command(arg)
+                .map(TuiSubmitCommand::PasteProtection)
+                .unwrap_or(TuiSubmitCommand::PasteProtectionUsage),
             BuiltInCommand::Theme => TuiSubmitCommand::Theme(arg),
             BuiltInCommand::Changes => TuiSubmitCommand::Changes,
             BuiltInCommand::Rewind => TuiSubmitCommand::Rewind(arg),
@@ -144,6 +156,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Logout => "/logout",
             BuiltInCommand::Compact => "/compact",
             BuiltInCommand::Fast => "/fast",
+            BuiltInCommand::PasteProtection => "/paste-protection",
             BuiltInCommand::Theme => "/theme",
             BuiltInCommand::Changes => "/changes",
             BuiltInCommand::Rewind => "/rewind",

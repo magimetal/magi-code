@@ -80,6 +80,7 @@ fn immutable_paste_classifier_emits_insert_without_mutating_state() {
                 visible_rows: 2,
                 wrap_width: 16,
             },
+            protect_submit: false,
         })) if text == "new"
     ));
     assert_eq!((state.prompt_plain_text(), state.prompt_cursor()), before);

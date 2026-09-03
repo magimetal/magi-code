@@ -3,12 +3,15 @@ use ratatui::{
     layout::{Position, Rect},
     style::Style,
 };
-use std::cell::RefCell;
-use tui_textarea::{CursorMove, CursorRenderMode, TextArea, WrapMode};
+use std::{cell::RefCell, collections::VecDeque, sync::Arc};
+use tui_textarea::{AtomicRange, CursorMove, CursorRenderMode, TextArea, WrapMode};
 
 /// Maximum normalized UTF-8 bytes in the complete prompt.
 pub(crate) const MAX_PROMPT_BYTES: usize = 1_048_576;
 pub(crate) const MAX_VISIBLE_ROWS: u16 = 5;
+const COMPACT_PASTE_MIN_LINES: usize = 5;
+const COMPACT_PASTE_MIN_SINGLE_LINE_CHARS: usize = 1_001;
+const PROMPT_HISTORY_LIMIT: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PromptEditOutcome {
@@ -41,11 +44,29 @@ pub(crate) type PromptEditResult = PromptEditOutcome;
 
 pub(crate) const PROMPT_TOO_LARGE_STATUS: &str = "Prompt is limited to 1 MiB; edit rejected";
 
-/// Adapter that keeps the prompt's text, cursor, history, selection, wrapping,
-/// and viewport state in one canonical `tui-textarea` instance.
+#[derive(Clone, Debug)]
+struct PasteBlock {
+    start: usize,
+    end: usize,
+    payload: Arc<str>,
+}
+
+#[derive(Clone, Debug)]
+struct PromptSnapshot {
+    textarea: TextArea<'static>,
+    display: String,
+    blocks: Vec<PasteBlock>,
+    next_paste_id: u64,
+}
+
+/// Prompt adapter with a compact display projection and a full submission projection.
 #[derive(Debug)]
 pub(crate) struct PromptEditor {
     textarea: RefCell<TextArea<'static>>,
+    paste_blocks: Vec<PasteBlock>,
+    next_paste_id: u64,
+    undo: VecDeque<PromptSnapshot>,
+    redo: VecDeque<PromptSnapshot>,
     cursor_visible: bool,
     pending_submission: Option<PendingSubmission>,
     content_revision: u64,
@@ -53,7 +74,7 @@ pub(crate) struct PromptEditor {
 
 #[derive(Debug)]
 struct PendingSubmission {
-    textarea: TextArea<'static>,
+    snapshot: PromptSnapshot,
 }
 
 impl Default for PromptEditor {
@@ -84,6 +105,10 @@ impl PromptEditor {
     fn empty() -> Self {
         Self {
             textarea: RefCell::new(configured_textarea()),
+            paste_blocks: Vec::new(),
+            next_paste_id: 1,
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
             cursor_visible: true,
             pending_submission: None,
             content_revision: 0,
@@ -104,7 +129,12 @@ impl PromptEditor {
         editor
     }
 
+    /// Full prompt content with compact paste labels expanded.
     pub(crate) fn text(&self) -> String {
+        self.expand_range(0, self.display_text().len())
+    }
+
+    pub(crate) fn display_text(&self) -> String {
         self.textarea.borrow().lines().join("\n")
     }
 
@@ -139,20 +169,22 @@ impl PromptEditor {
     }
 
     pub(crate) fn starts_with_bang(&self) -> bool {
-        self.textarea
-            .borrow()
-            .lines()
-            .first()
-            .is_some_and(|line| line.starts_with('!'))
+        self.local_command_prefix() == Some('!')
+    }
+
+    pub(crate) fn allows_local_command(&self) -> bool {
+        self.local_command_prefix().is_some()
     }
 
     fn content_equals(&self, text: &str) -> bool {
-        self.textarea
-            .borrow()
-            .lines()
-            .iter()
-            .map(String::as_str)
-            .eq(text.split('\n'))
+        self.paste_blocks.is_empty()
+            && self
+                .textarea
+                .borrow()
+                .lines()
+                .iter()
+                .map(String::as_str)
+                .eq(text.split('\n'))
     }
 
     fn bump_content_revision(&mut self) {
@@ -170,6 +202,10 @@ impl PromptEditor {
         if !content_changed && current_cursor == cursor {
             return PromptEditResult::Unchanged;
         }
+        if content_changed {
+            self.record_undo_snapshot();
+        }
+        self.paste_blocks.clear();
         self.textarea.borrow_mut().set_lines(
             split_lines(&normalized),
             cursor_for_byte_offset(&normalized, cursor),
@@ -187,6 +223,10 @@ impl PromptEditor {
         if !content_changed && !self.selection_active() {
             return PromptEditResult::Unchanged;
         }
+        if content_changed {
+            self.record_undo_snapshot();
+        }
+        self.paste_blocks.clear();
         self.textarea
             .borrow_mut()
             .set_lines(vec![String::new()], (0, 0));
@@ -227,7 +267,11 @@ impl PromptEditor {
         if replacement.is_empty() {
             return PromptEditResult::Unchanged;
         }
-        self.replace_active_selection(&replacement)
+        if should_compact_paste(&replacement) {
+            self.insert_compact_paste(replacement)
+        } else {
+            self.replace_active_selection(&replacement)
+        }
     }
 
     pub(crate) fn backspace(&mut self, _visible_rows: u16, _wrap_width: u16) -> PromptEditResult {
@@ -330,11 +374,25 @@ impl PromptEditor {
     }
 
     pub(crate) fn undo(&mut self, _visible_rows: u16, _wrap_width: u16) -> PromptEditResult {
-        self.edit(|textarea| textarea.undo())
+        let Some(snapshot) = self.undo.pop_back() else {
+            return PromptEditResult::Unchanged;
+        };
+        let current = self.snapshot();
+        push_bounded(&mut self.redo, current);
+        self.restore_snapshot(snapshot);
+        self.bump_content_revision();
+        PromptEditResult::Changed
     }
 
     pub(crate) fn redo(&mut self, _visible_rows: u16, _wrap_width: u16) -> PromptEditResult {
-        self.edit(|textarea| textarea.redo())
+        let Some(snapshot) = self.redo.pop_back() else {
+            return PromptEditResult::Unchanged;
+        };
+        let current = self.snapshot();
+        push_bounded(&mut self.undo, current);
+        self.restore_snapshot(snapshot);
+        self.bump_content_revision();
+        PromptEditResult::Changed
     }
 
     pub(crate) fn replace_byte_range(
@@ -349,13 +407,14 @@ impl PromptEditor {
             Ok(replacement) => replacement,
             Err(result) => return result,
         };
-        let text = self.text();
-        let start = clamp_char_boundary(&text, start);
-        let end = clamp_char_boundary(&text, end);
+        let display = self.display_text();
+        let start = clamp_char_boundary(&display, start);
+        let end = clamp_char_boundary(&display, end);
         if start > end || (start == end && replacement.is_empty()) {
             return PromptEditResult::Unchanged;
         }
-        if !replacement_fits(text.len(), end - start, replacement.len()) {
+        let selected_len = self.expanded_len_for_display_range(start, end);
+        if !replacement_fits(self.text().len(), selected_len, replacement.len()) {
             return PromptEditResult::RejectedTooLarge;
         }
         let rollback = self.textarea.borrow().clone();
@@ -370,16 +429,16 @@ impl PromptEditor {
         }
         self.replace_active_selection(&replacement)
     }
-    /// Move the active textarea out while submitting it.
+    /// Move the active prompt document out while retaining an atomic rollback snapshot.
     pub(crate) fn take_for_submit(&mut self) -> String {
-        let mut textarea = self.textarea.borrow_mut();
-        let submitted = std::mem::replace(&mut *textarea, configured_textarea());
-        drop(textarea);
-        let content_changed = !submitted.is_empty();
-        let prompt = submitted.lines().join("\n");
-        self.pending_submission = Some(PendingSubmission {
-            textarea: submitted,
-        });
+        let prompt = self.text();
+        let snapshot = self.snapshot();
+        let content_changed = !self.is_empty();
+        self.textarea
+            .borrow_mut()
+            .set_lines(vec![String::new()], (0, 0));
+        self.paste_blocks.clear();
+        self.pending_submission = Some(PendingSubmission { snapshot });
         if content_changed {
             self.bump_content_revision();
         }
@@ -389,23 +448,20 @@ impl PromptEditor {
 
     pub(crate) fn restore_rejected_submit(&mut self, text: String) -> PromptEditResult {
         if let Some(submitted) = self.pending_submission.take() {
-            let content_changed = {
-                let textarea = self.textarea.borrow();
-                !lines_equal(textarea.lines(), submitted.textarea.lines())
-            };
-            *self.textarea.borrow_mut() = submitted.textarea;
+            let content_changed = self.display_text() != submitted.snapshot.display;
+            self.restore_snapshot(submitted.snapshot);
             if content_changed {
                 self.bump_content_revision();
             }
-            self.cursor_visible = true;
             PromptEditResult::Changed
         } else {
             self.set_text(&text, text.len())
         }
     }
-
     pub(crate) fn commit_submission(&mut self) {
         self.pending_submission = None;
+        self.undo.clear();
+        self.redo.clear();
     }
 
     pub(crate) fn selection_active(&self) -> bool {
@@ -423,7 +479,7 @@ impl PromptEditor {
 
     pub(crate) fn selection_text(&self) -> Option<String> {
         let (start, end) = self.selection_byte_range()?;
-        self.text().get(start..end).map(ToOwned::to_owned)
+        Some(self.expand_range(start, end))
     }
 
     fn selection_byte_bounds(&self) -> Option<(usize, usize)> {
@@ -518,13 +574,13 @@ impl PromptEditor {
     }
 
     fn replace_active_selection(&mut self, replacement: &str) -> PromptEditResult {
-        let selected_len = self
-            .selection_byte_range()
-            .map_or(0, |(start, end)| end.saturating_sub(start));
+        let selected_len = self.selection_byte_range().map_or(0, |(start, end)| {
+            self.expanded_len_for_display_range(start, end)
+        });
         if replacement.is_empty() && selected_len == 0 {
             return PromptEditResult::Unchanged;
         }
-        if !replacement_fits(self.text_len(), selected_len, replacement.len()) {
+        if !replacement_fits(self.text().len(), selected_len, replacement.len()) {
             return PromptEditResult::RejectedTooLarge;
         }
         self.edit(|textarea| textarea.insert_str(replacement))
@@ -534,13 +590,22 @@ impl PromptEditor {
     where
         F: FnOnce(&mut TextArea<'static>) -> bool,
     {
+        self.apply_atomic_ranges();
+        let before = self.snapshot();
+        let old_display = before.display.clone();
         let modified = operation(&mut self.textarea.borrow_mut());
         if modified {
+            let new_display = self.display_text();
+            self.reconcile_blocks_after_edit(&old_display, &new_display);
+            push_bounded(&mut self.undo, before);
+            self.redo.clear();
+            self.apply_atomic_ranges();
             self.bump_content_revision();
             self.pending_submission = None;
             self.cursor_visible = true;
             PromptEditResult::Changed
         } else {
+            self.apply_atomic_ranges();
             PromptEditResult::Unchanged
         }
     }
@@ -550,56 +615,40 @@ impl PromptEditor {
         let result = if let Some(byte) = collapse_to {
             self.move_to_byte_inner(byte, false)
         } else {
-            let target = {
-                let textarea = self.textarea.borrow();
-                previous_data_cursor(textarea.lines(), textarea.cursor())
-            };
-            move_textarea_cursor_to(&mut self.textarea.borrow_mut(), target)
+            self.move_to_byte_inner(self.character_target_byte(false), false)
         };
         self.cursor_visible = true;
         movement_outcome(result)
     }
 
     fn extend_character_left(&mut self) -> PromptMovementOutcome {
-        let target = {
-            let textarea = self.textarea.borrow();
-            previous_data_cursor(textarea.lines(), textarea.cursor())
-        };
-        let mut textarea = self.textarea.borrow_mut();
-        let snapshot = textarea.clone();
-        if !textarea.is_selecting() {
-            textarea.start_selection();
+        let target = self.character_target_byte(false);
+        if !self.selection_active() {
+            self.textarea.borrow_mut().start_selection();
         }
-        let result = move_textarea_cursor_to(&mut textarea, target);
-        if result.is_err() {
-            *textarea = snapshot;
-        }
-        drop(textarea);
+        let result = self.move_to_byte_inner(target, true);
         self.cursor_visible = true;
         movement_outcome(result)
     }
 
     fn extend_cursor(&mut self, movement: CursorMove) -> PromptMovementOutcome {
+        if matches!(movement, CursorMove::Forward | CursorMove::Back) {
+            let target = self.character_target_byte(matches!(movement, CursorMove::Forward));
+            if !self.selection_active() {
+                self.textarea.borrow_mut().start_selection();
+            }
+            self.cursor_visible = true;
+            return movement_outcome(self.move_to_byte_inner(target, true));
+        }
         let before = self.cursor();
         let mut textarea = self.textarea.borrow_mut();
-        let snapshot = textarea.clone();
         if !textarea.is_selecting() {
             textarea.start_selection();
         }
-        let result = if matches!(movement, CursorMove::Forward | CursorMove::Back) {
-            move_textarea_character(&mut textarea, matches!(movement, CursorMove::Forward))
-        } else {
-            textarea.move_cursor(movement);
-            Ok(1)
-        };
-        if result.is_err() {
-            *textarea = snapshot;
-        }
+        textarea.move_cursor(movement);
         drop(textarea);
         self.cursor_visible = true;
-        if result.is_err() {
-            PromptMovementOutcome::Failed
-        } else if self.cursor() == before {
+        if self.cursor() == before {
             PromptMovementOutcome::Unchanged
         } else {
             PromptMovementOutcome::Moved
@@ -620,15 +669,17 @@ impl PromptEditor {
             return movement_outcome(self.move_to_byte_inner(byte, false));
         }
         let before = self.cursor();
-        let mut textarea = self.textarea.borrow_mut();
         let result = if matches!(movement, CursorMove::Forward | CursorMove::Back) {
-            move_textarea_character(&mut textarea, matches!(movement, CursorMove::Forward))
+            self.move_to_byte_inner(
+                self.character_target_byte(matches!(movement, CursorMove::Forward)),
+                false,
+            )
         } else {
+            let mut textarea = self.textarea.borrow_mut();
             textarea.cancel_selection();
             textarea.move_cursor(movement);
             Ok(1)
         };
-        drop(textarea);
         self.cursor_visible = true;
         if result.is_err() {
             PromptMovementOutcome::Failed
@@ -640,6 +691,7 @@ impl PromptEditor {
     }
 
     fn move_to_byte_inner(&mut self, byte: usize, extend_selection: bool) -> Result<usize, ()> {
+        let byte = self.snap_byte_out_of_block(byte);
         let target = {
             let textarea = self.textarea.borrow();
             cursor_for_byte_offset_lines(textarea.lines(), byte)
@@ -658,21 +710,226 @@ impl PromptEditor {
         result
     }
 
-    fn text_len(&self) -> usize {
-        let textarea = self.textarea.borrow();
-        textarea
-            .lines()
+    fn character_target_byte(&self, forward: bool) -> usize {
+        let cursor = self.cursor();
+        if forward {
+            if let Some(block) = self.paste_blocks.iter().find(|block| block.start == cursor) {
+                return block.end;
+            }
+            let display = self.display_text();
+            display[cursor..]
+                .chars()
+                .next()
+                .map_or(cursor, |ch| cursor + ch.len_utf8())
+        } else {
+            if let Some(block) = self.paste_blocks.iter().find(|block| block.end == cursor) {
+                return block.start;
+            }
+            let display = self.display_text();
+            display[..cursor]
+                .char_indices()
+                .next_back()
+                .map_or(cursor, |(index, _)| index)
+        }
+    }
+
+    fn snap_byte_out_of_block(&self, byte: usize) -> usize {
+        let byte = byte.min(self.display_text().len());
+        let cursor = self.cursor();
+        self.paste_blocks
             .iter()
-            .map(String::len)
-            .sum::<usize>()
-            .saturating_add(textarea.lines().len().saturating_sub(1))
+            .find(|block| block.start < byte && byte < block.end)
+            .map_or(byte, |block| {
+                if byte >= cursor {
+                    block.end
+                } else {
+                    block.start
+                }
+            })
+    }
+
+    fn insert_compact_paste(&mut self, payload: String) -> PromptEditResult {
+        let (start, end) = self
+            .selection_byte_range()
+            .unwrap_or_else(|| (self.cursor(), self.cursor()));
+        let selected_len = self.expanded_len_for_display_range(start, end);
+        if !replacement_fits(self.text().len(), selected_len, payload.len()) {
+            return PromptEditResult::RejectedTooLarge;
+        }
+        let id = self.next_paste_id;
+        let label = paste_label(id, &payload);
+        let result = self.edit(|textarea| textarea.insert_str(&label));
+        if result != PromptEditResult::Changed {
+            return result;
+        }
+        self.next_paste_id = self.next_paste_id.wrapping_add(1).max(1);
+        self.paste_blocks.push(PasteBlock {
+            start,
+            end: start + label.len(),
+            payload: Arc::from(payload),
+        });
+        self.paste_blocks.sort_by_key(|block| block.start);
+        self.apply_atomic_ranges();
+        result
+    }
+
+    // Display text is the textarea projection; full text is produced by `text`.
+
+    fn expand_range(&self, start: usize, end: usize) -> String {
+        let display = self.display_text();
+        let start = clamp_char_boundary(&display, start.min(display.len()));
+        let end = clamp_char_boundary(&display, end.min(display.len()));
+        let mut output = String::new();
+        let mut cursor = start;
+        for block in &self.paste_blocks {
+            if block.end <= start || block.start >= end {
+                continue;
+            }
+            let block_start = block.start.max(start);
+            if cursor < block_start {
+                output.push_str(&display[cursor..block_start]);
+            }
+            output.push_str(&block.payload);
+            cursor = block.end.min(end);
+        }
+        if cursor < end {
+            output.push_str(&display[cursor..end]);
+        }
+        output
+    }
+
+    fn expanded_len_for_display_range(&self, start: usize, end: usize) -> usize {
+        self.expand_range(start, end).len()
+    }
+
+    fn local_command_prefix(&self) -> Option<char> {
+        let display = self.display_text();
+        let (index, ch) = display.char_indices().find(|(_, ch)| !ch.is_whitespace())?;
+        if self
+            .paste_blocks
+            .iter()
+            .any(|block| block.start <= index && index < block.end)
+        {
+            None
+        } else {
+            matches!(ch, '/' | '!').then_some(ch)
+        }
+    }
+
+    fn snapshot(&self) -> PromptSnapshot {
+        PromptSnapshot {
+            textarea: self.textarea.borrow().clone(),
+            display: self.display_text(),
+            blocks: self.paste_blocks.clone(),
+            next_paste_id: self.next_paste_id,
+        }
+    }
+
+    fn restore_snapshot(&mut self, snapshot: PromptSnapshot) {
+        self.next_paste_id = snapshot.next_paste_id;
+        self.paste_blocks = snapshot.blocks;
+        *self.textarea.borrow_mut() = snapshot.textarea;
+        self.apply_atomic_ranges();
+        self.pending_submission = None;
+        self.cursor_visible = true;
+    }
+
+    fn record_undo_snapshot(&mut self) {
+        let snapshot = self.snapshot();
+        push_bounded(&mut self.undo, snapshot);
+        self.redo.clear();
+    }
+
+    fn apply_atomic_ranges(&self) {
+        let display = self.display_text();
+        let ranges = self.paste_blocks.iter().filter_map(|block| {
+            let (start_row, start_col) = cursor_for_byte_offset(&display, block.start);
+            let (end_row, end_col) = cursor_for_byte_offset(&display, block.end);
+            (start_row == end_row).then_some(AtomicRange {
+                row: start_row,
+                start_col,
+                end_col,
+            })
+        });
+        self.textarea.borrow_mut().set_atomic_ranges(ranges);
+    }
+
+    fn reconcile_blocks_after_edit(&mut self, old: &str, new: &str) {
+        let (old_start, old_end, new_end) = changed_range(old, new);
+        let removed = old_end.saturating_sub(old_start);
+        let inserted = new_end.saturating_sub(old_start);
+        self.paste_blocks.retain_mut(|block| {
+            if block.end <= old_start {
+                true
+            } else if block.start >= old_end {
+                block.start = block.start.saturating_sub(removed).saturating_add(inserted);
+                block.end = block.end.saturating_sub(removed).saturating_add(inserted);
+                true
+            } else {
+                false
+            }
+        });
     }
 }
 
+fn should_compact_paste(text: &str) -> bool {
+    let lines = text.matches('\n').count().saturating_add(1);
+    lines >= COMPACT_PASTE_MIN_LINES
+        || (lines == 1 && text.chars().count() >= COMPACT_PASTE_MIN_SINGLE_LINE_CHARS)
+}
+
+fn paste_label(id: u64, text: &str) -> String {
+    let lines = text.matches('\n').count().saturating_add(1);
+    format!(
+        "[Pasted text #{id} · {lines} {} · {}]",
+        if lines == 1 { "line" } else { "lines" },
+        compact_bytes(text.len())
+    )
+}
+
+fn compact_bytes(bytes: usize) -> String {
+    if bytes < 1_000 {
+        format!("{bytes} B")
+    } else {
+        format!("{} KB", bytes.saturating_add(500) / 1_000)
+    }
+}
+
+fn push_bounded(history: &mut VecDeque<PromptSnapshot>, snapshot: PromptSnapshot) {
+    if history.len() == PROMPT_HISTORY_LIMIT {
+        history.pop_front();
+    }
+    history.push_back(snapshot);
+}
+
+fn changed_range(old: &str, new: &str) -> (usize, usize, usize) {
+    let mut prefix = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(left, right)| left == right)
+        .count();
+    while !old.is_char_boundary(prefix) || !new.is_char_boundary(prefix) {
+        prefix = prefix.saturating_sub(1);
+    }
+    let max_suffix = old.len().min(new.len()).saturating_sub(prefix);
+    let mut suffix = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(max_suffix)
+        .take_while(|(left, right)| left == right)
+        .count();
+    while !old.is_char_boundary(old.len().saturating_sub(suffix))
+        || !new.is_char_boundary(new.len().saturating_sub(suffix))
+    {
+        suffix = suffix.saturating_sub(1);
+    }
+    (prefix, old.len() - suffix, new.len() - suffix)
+}
+
 fn configured_textarea() -> TextArea<'static> {
-    // Keep tui-textarea's default undo coalescing disabled: cursor fallback movement
-    // must not merge with adjacent edit runs, and PromptEditor does not mirror history.
     let mut textarea = TextArea::default();
+    textarea.set_max_histories(0);
     let theme = crate::tui::theme::MissionControlTheme::default();
     textarea.set_style(theme.pane());
     textarea.set_selection_style(theme.selection());
@@ -787,34 +1044,6 @@ fn replacement_fits(current_len: usize, removed_len: usize, replacement_len: usi
 
 fn textarea_width_for_wrap(wrap_width: u16) -> u16 {
     wrap_width.saturating_add(1).max(1)
-}
-
-fn move_textarea_character(textarea: &mut TextArea<'_>, forward: bool) -> Result<usize, ()> {
-    let target = {
-        let lines = textarea.lines();
-        let current = textarea.cursor();
-        if forward {
-            if current.1 < lines[current.0].chars().count() {
-                (current.0, current.1 + 1)
-            } else if current.0 + 1 < lines.len() {
-                (current.0 + 1, 0)
-            } else {
-                current
-            }
-        } else {
-            previous_data_cursor(lines, current)
-        }
-    };
-    if target == textarea.cursor() {
-        return Ok(0);
-    }
-    let before = textarea.cursor();
-    let result = move_textarea_cursor_to(textarea, target);
-    if result.is_ok() && textarea.cursor() == before {
-        Err(())
-    } else {
-        result
-    }
 }
 
 fn move_textarea_cursor_to(
@@ -1082,17 +1311,6 @@ fn move_textarea_cursor_until(
     }
 }
 
-fn previous_data_cursor(lines: &[String], (row, column): (usize, usize)) -> (usize, usize) {
-    if column > 0 {
-        (row, column - 1)
-    } else if row > 0 {
-        let previous_row = row - 1;
-        (previous_row, lines[previous_row].chars().count())
-    } else {
-        (0, 0)
-    }
-}
-
 fn byte_offset_for_cursor(lines: &[String], (row, column): (usize, usize)) -> usize {
     let row = row.min(lines.len().saturating_sub(1));
     let mut offset = lines[..row].iter().map(|line| line.len() + 1).sum();
@@ -1112,10 +1330,6 @@ fn logical_cursor_offset(lines: &[String], (row, column): (usize, usize)) -> usi
         .map(|line| line.chars().count().saturating_add(1))
         .sum::<usize>();
     preceding.saturating_add(column.min(lines[row].chars().count()))
-}
-
-fn lines_equal(left: &[String], right: &[String]) -> bool {
-    left.len() == right.len() && left.iter().zip(right).all(|(left, right)| left == right)
 }
 
 fn cursor_for_byte_offset_lines(lines: &[String], byte: usize) -> (usize, usize) {

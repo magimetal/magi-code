@@ -18,7 +18,7 @@ fn typed_chars_enter_prompt_by_default_and_enter_submits() {
     ));
     assert_eq!(state.prompt_plain_text(), "hf");
     match handle_key(key(KeyCode::Enter), &mut state) {
-        InputAction::Submit(prompt) => assert_eq!(prompt, "hf"),
+        InputAction::Submit { prompt, .. } => assert_eq!(prompt, "hf"),
         _ => panic!("expected submit"),
     }
 }
@@ -523,7 +523,7 @@ fn shift_enter_inserts_newline_at_cursor_and_plain_enter_submits_multiline_promp
     assert_eq!(state.prompt_cursor(), "hello\n".len());
 
     match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
-        InputAction::Submit(prompt) => assert_eq!(prompt, "hello\nworld"),
+        InputAction::Submit { prompt, .. } => assert_eq!(prompt, "hello\nworld"),
         _ => panic!("expected submit"),
     }
 }
@@ -655,7 +655,7 @@ fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state(
         InputAction::None
     ));
     match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
-        InputAction::Submit(prompt) => assert_eq!(prompt, "abc"),
+        InputAction::Submit { prompt, .. } => assert_eq!(prompt, "abc"),
         _ => panic!("expected submit"),
     }
     assert!(state.prompt_plain_text().is_empty());
@@ -687,5 +687,66 @@ fn quit_with_trailing_args_submits_as_exit() {
     assert!(matches!(
         handle_key_with_viewports(key(KeyCode::Enter), &mut state, None, None, &[]),
         InputAction::Exit
+    ));
+}
+
+#[test]
+fn protected_paste_requires_ctrl_enter_to_submit() {
+    let mut state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    assert_eq!(
+        handle_suspected_paste_with_viewport("pasted", &mut state),
+        InputAction::None
+    );
+    assert!(state.paste_protected);
+
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::None
+    );
+    assert_eq!(state.prompt_plain_text(), "pasted\n");
+    assert!(state.paste_protected);
+
+    assert!(matches!(
+        handle_key(
+            modified_key(KeyCode::Enter, KeyModifiers::CONTROL),
+            &mut state
+        ),
+        InputAction::Submit { prompt, .. } if prompt == "pasted\n"
+    ));
+    assert!(!state.paste_protected);
+}
+
+#[test]
+fn standard_policy_does_not_protect_suspected_paste() {
+    let mut state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        paste_submit_policy: crate::config::PasteSubmitPolicy::Standard,
+        ..Default::default()
+    };
+    handle_suspected_paste_with_viewport("pasted", &mut state);
+    assert!(!state.paste_protected);
+    assert!(matches!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::Submit { prompt, .. } if prompt == "pasted"
+    ));
+}
+
+#[test]
+fn compact_pasted_command_prefix_is_submitted_as_normal_prompt() {
+    let payload = "/quit\na\nb\nc\nd";
+    let mut state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    handle_paste_with_viewport(payload, &mut state, None, &[]);
+    assert!(matches!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::Submit {
+            prompt,
+            allow_local_commands: false
+        } if prompt == payload
     ));
 }

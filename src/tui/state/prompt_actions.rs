@@ -31,6 +31,10 @@ impl MissionControlState {
         self.prompt_editor.starts_with_bang()
     }
 
+    pub(crate) fn prompt_allows_local_command(&self) -> bool {
+        self.prompt_editor.allows_local_command()
+    }
+
     pub(crate) fn prompt_cursor(&self) -> usize {
         self.prompt_editor.cursor()
     }
@@ -196,23 +200,30 @@ impl MissionControlState {
     pub(crate) fn clear_prompt_input(&mut self) {
         self.prompt_editor.clear();
         self.prompt_editor.commit_submission();
+        self.paste_protected = false;
+        self.pending_paste_protected = None;
         self.clear_autocomplete();
     }
 
     pub(crate) fn take_prompt_for_submit(&mut self) -> String {
         let submitted = self.prompt_editor.take_for_submit();
+        self.pending_paste_protected = Some(self.paste_protected);
+        self.paste_protected = false;
         self.clear_autocomplete();
         submitted
     }
 
     pub(crate) fn restore_rejected_prompt(&mut self, prompt: String) {
         let result = self.prompt_editor.restore_rejected_submit(prompt);
+        self.paste_protected = self.pending_paste_protected.take().unwrap_or(false);
         self.apply_prompt_edit_result(result);
         self.focus_prompt();
     }
 
     pub(crate) fn commit_prompt_submission(&mut self) {
         self.prompt_editor.commit_submission();
+        self.paste_protected = false;
+        self.pending_paste_protected = None;
     }
 
     pub(crate) fn autocomplete_visible(&self) -> bool {
@@ -277,7 +288,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn recompute_autocomplete(&mut self, candidates: &[AutocompleteCandidate]) {
-        let text = self.prompt_plain_text();
+        let text = self.prompt_editor.display_text();
         autocomplete::recompute(
             &text,
             self.prompt_cursor(),

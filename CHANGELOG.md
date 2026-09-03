@@ -9,6 +9,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Reduced the `read` tool's default local-file limit from 2,000 to 400 lines while keeping the 2,000-line maximum, and guided agents toward focused ranges.
+- Added atomic compact paste blocks in Mission Control for large or multiline pastes, preserving full content for submission and copy while keeping cursor movement, deletion, undo, and redo atomic.
+- Added protected submission for suspected Windows paste bursts, with `Ctrl-Enter` submission and global `/paste-protection` configuration.
+
+### Fixed
+
+- Prevented hidden pasted `/` and `!` prefixes from activating local commands or bash mode, including prompts deferred by startup readiness.
 
 ## [0.73.1] - 2026-09-02
 ### Changed

@@ -4,6 +4,7 @@ use super::{MissionControlApp, actions};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingStartupPrompt {
     pub(super) prompt: String,
+    pub(super) allow_local_commands: bool,
     // The flush fence cannot launch until the capture state has reached a frame.
     pub(super) painted: bool,
     pub(super) initial_candidate: bool,
@@ -183,6 +184,7 @@ fn load_startup_critical_data(
         primary_agent_discovery,
         selected_primary_agent: persisted_resolution.selected_id,
         subagent_card_rows: settings.tui.subagent_card_rows(),
+        paste_submit_policy: settings.tui.paste_submit_policy(),
         mcp,
     })
 }
@@ -483,6 +485,7 @@ impl MissionControlApp {
         self.subagent_profile_discovery = loaded.subagent_profile_discovery;
         self.mcp = loaded.mcp;
         ui_state.subagent_card_rows = loaded.subagent_card_rows;
+        ui_state.paste_submit_policy = loaded.paste_submit_policy;
         ui_state.invalidate_transcript_cache();
         ui_state.set_primary_agents(
             loaded
@@ -621,6 +624,7 @@ impl MissionControlApp {
         {
             self.pending_startup_prompt = Some(PendingStartupPrompt {
                 prompt,
+                allow_local_commands: true,
                 painted,
                 initial_candidate: true,
             });
@@ -664,19 +668,24 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
     ) {
         let normal_prompt_submit = action.is_some_and(|action| {
-            let input::InputAction::Submit(prompt) = action else {
+            let input::InputAction::Submit {
+                prompt,
+                allow_local_commands,
+            } = action
+            else {
                 return false;
             };
             !prompt.trim().is_empty()
-                && matches!(
-                    input::submit_command::tui_submit_command(prompt, &self.commands),
-                    input::submit_command::TuiSubmitCommand::None
-                )
+                && (!allow_local_commands
+                    || matches!(
+                        input::submit_command::tui_submit_command(prompt, &self.commands),
+                        input::submit_command::TuiSubmitCommand::None
+                    ))
         });
         let action_requires_new_flush = action.is_some_and(|action| {
             matches!(
                 action,
-                input::InputAction::Submit(_)
+                input::InputAction::Submit { .. }
                     | input::InputAction::CancelStartupPrompt
                     | input::InputAction::Exit
             )
@@ -699,7 +708,7 @@ impl MissionControlApp {
         if initial_candidate
             && ((input_changed && !normal_prompt_submit)
                 || action.is_some_and(|action| {
-                    matches!(action, input::InputAction::Submit(_)) && !normal_prompt_submit
+                    matches!(action, input::InputAction::Submit { .. }) && !normal_prompt_submit
                 }))
         {
             self.cancel_initial_startup_prompt();
@@ -744,12 +753,19 @@ impl MissionControlApp {
     fn submit_queued_startup_prompt(
         &mut self,
         prompt: String,
+        allow_local_commands: bool,
         ui_state: &mut state::MissionControlState,
         receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
     ) -> bool {
         self.startup_prompt_launch_in_progress = true;
-        let accepted = self.submit(prompt, ui_state, receiver, terminal_area);
+        let accepted = self.submit_with_command_policy(
+            prompt,
+            allow_local_commands,
+            ui_state,
+            receiver,
+            terminal_area,
+        );
         self.startup_prompt_launch_in_progress = false;
         accepted
     }
@@ -795,8 +811,11 @@ impl MissionControlApp {
                 return Ok(None);
             }
 
-            let command =
-                input::submit_command::tui_submit_command(&pending.prompt, &self.commands);
+            let command = if pending.allow_local_commands {
+                input::submit_command::tui_submit_command(&pending.prompt, &self.commands)
+            } else {
+                input::submit_command::TuiSubmitCommand::None
+            };
             match command {
                 input::submit_command::TuiSubmitCommand::Quit => {
                     self.clear_pending_startup_prompt();
@@ -866,7 +885,11 @@ impl MissionControlApp {
             return Ok(None);
         }
 
-        let command = input::submit_command::tui_submit_command(&pending.prompt, &self.commands);
+        let command = if pending.allow_local_commands {
+            input::submit_command::tui_submit_command(&pending.prompt, &self.commands)
+        } else {
+            input::submit_command::TuiSubmitCommand::None
+        };
         if matches!(command, input::submit_command::TuiSubmitCommand::Quit) {
             self.clear_pending_startup_prompt();
             if pending.initial_candidate {
@@ -884,12 +907,19 @@ impl MissionControlApp {
                 ui_state.clear_prompt_input();
             }
             self.sync_startup_prompt_signal(ui_state);
-            let _ = self.submit(pending.prompt, ui_state, receiver, terminal_area);
+            let _ = self.submit_with_command_policy(
+                pending.prompt,
+                pending.allow_local_commands,
+                ui_state,
+                receiver,
+                terminal_area,
+            );
             return Ok(Some(actions::AppControlFlow::Continue));
         }
 
         let accepted = self.submit_queued_startup_prompt(
             pending.prompt.clone(),
+            pending.allow_local_commands,
             ui_state,
             receiver,
             terminal_area,
@@ -1026,6 +1056,7 @@ mod tests {
             primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
             selected_primary_agent: None,
             subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
+            paste_submit_policy: crate::config::PasteSubmitPolicy::Protected,
             mcp: None,
         }
     }
@@ -1327,6 +1358,7 @@ mod tests {
         app.startup_readiness = StartupReadiness::Loading;
         app.pending_startup_prompt = Some(PendingStartupPrompt {
             prompt: "queued prompt".to_string(),
+            allow_local_commands: true,
             painted: true,
             initial_candidate: false,
         });
@@ -1753,6 +1785,7 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.pending_startup_prompt = Some(PendingStartupPrompt {
             prompt: "queued".to_string(),
+            allow_local_commands: true,
             painted: true,
             initial_candidate: false,
         });
@@ -2186,6 +2219,27 @@ mod tests {
     }
 
     #[test]
+    fn startup_queue_preserves_hidden_command_policy() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.startup_readiness = StartupReadiness::Loading;
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(!app.submit_with_command_policy(
+            "/quit\na\nb\nc\nd".to_string(),
+            false,
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        ));
+        assert!(app.pending_startup_prompt.as_ref().is_some_and(|pending| {
+            pending.prompt.starts_with("/quit") && !pending.allow_local_commands
+        }));
+        assert_eq!(ui_state.status, "Prompt queued — waiting for startup");
+    }
+
+    #[test]
     fn second_startup_enter_rejects_without_mutating_queued_prompt_or_draft() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(4);
@@ -2208,7 +2262,7 @@ mod tests {
             ),
             &mut ui_state,
         );
-        assert!(matches!(action, input::InputAction::Submit(_)));
+        assert!(matches!(action, input::InputAction::Submit { .. }));
         let mut autocomplete_candidates = Vec::new();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = super::super::tests::action_context(
@@ -2580,6 +2634,7 @@ mod tests {
         app.startup_readiness = StartupReadiness::Loading;
         app.pending_startup_prompt = Some(PendingStartupPrompt {
             prompt: "queued prompt".to_string(),
+            allow_local_commands: true,
             painted: false,
             initial_candidate: false,
         });
@@ -2665,6 +2720,7 @@ mod tests {
         app.startup_readiness = StartupReadiness::Loading;
         app.pending_startup_prompt = Some(PendingStartupPrompt {
             prompt: "queued prompt".to_string(),
+            allow_local_commands: true,
             painted: true,
             initial_candidate: false,
         });

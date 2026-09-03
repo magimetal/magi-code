@@ -111,6 +111,7 @@ pub(crate) struct TuiStartupCritical {
     pub(crate) primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery,
     pub(crate) selected_primary_agent: Option<String>,
     pub(crate) subagent_card_rows: usize,
+    pub(crate) paste_submit_policy: crate::config::PasteSubmitPolicy,
     pub(crate) mcp: Option<std::sync::Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>,
 }
 
