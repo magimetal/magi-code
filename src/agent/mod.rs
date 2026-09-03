@@ -159,6 +159,7 @@ pub trait AgentOutputSink {
             | OutputEvent::FastObservation { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::UsageSnapshot { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
@@ -1050,6 +1051,7 @@ impl AgentSession {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn run_print_with_tools_streaming_output_cancellable<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -1121,7 +1123,9 @@ impl AgentSession {
         })
     }
 
-    fn run_print_with_tools_streaming_output_cancellable_untracked<P: Provider + ?Sized>(
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable_untracked<
+        P: Provider + ?Sized,
+    >(
         &self,
         provider: &P,
         request: AgentRunRequest<'_, '_>,

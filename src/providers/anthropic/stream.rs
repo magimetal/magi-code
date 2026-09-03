@@ -345,17 +345,17 @@ impl AnthropicStreamParser {
         let cache_write = usage
             .get("cache_creation_input_tokens")
             .and_then(Value::as_u64);
-        if let Some(input) = input {
-            self.usage.input = input;
+        if let Some(value) = input {
+            self.usage.input = value;
         }
-        if let Some(output) = output {
-            self.usage.output = output;
+        if let Some(value) = output {
+            self.usage.output = value;
         }
-        if let Some(cache_read) = cache_read {
-            self.usage.cache_read = cache_read;
+        if let Some(value) = cache_read {
+            self.usage.cache_read = value;
         }
-        if let Some(cache_write) = cache_write {
-            self.usage.cache_write = cache_write;
+        if let Some(value) = cache_write {
+            self.usage.cache_write = value;
         }
         self.usage.total = self
             .usage
@@ -363,11 +363,19 @@ impl AnthropicStreamParser {
             .saturating_add(self.usage.output)
             .saturating_add(self.usage.cache_read)
             .saturating_add(self.usage.cache_write);
-        Some(if input.is_some() {
-            ProviderEvent::Usage(self.usage.clone())
-        } else {
-            ProviderEvent::UsagePartial(self.usage.clone())
-        })
+        Some(ProviderEvent::UsageObserved(
+            crate::providers::stream::UsageObservation {
+                usage: self.usage.clone(),
+                presence: crate::providers::stream::UsagePresence {
+                    input: input.is_some(),
+                    output: output.is_some(),
+                    cache_read: cache_read.is_some(),
+                    cache_write: cache_write.is_some(),
+                    total: false,
+                    reasoning: false,
+                },
+            },
+        ))
     }
 
     fn ensure_no_pending_thinking(&self, context: &str) -> anyhow::Result<()> {

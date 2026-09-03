@@ -1356,6 +1356,22 @@ fn append_subagent_card_body_lines(
             width,
             body_style,
         );
+        if let Some(usage) = selected
+            .usage
+            .and_then(|usage| format_subagent_usage(usage, width))
+        {
+            push_subagent_card_row(
+                lines,
+                vec![SubagentCardSegment::plain(
+                    usage,
+                    theme
+                        .muted(active)
+                        .bg(card_body_background(card.role, theme)),
+                )],
+                width,
+                body_style,
+            );
+        }
         let intent = if selected.intent.is_empty() {
             selected.label.as_str()
         } else {
@@ -1463,6 +1479,50 @@ fn append_subagent_card_body_lines(
         }
         push_subagent_card_row(lines, controls, width, body_style);
     }
+}
+
+fn format_subagent_usage(
+    usage: crate::output::NormalizedUsageSnapshot,
+    width: u16,
+) -> Option<String> {
+    let input = compact_token_count(usage.effective_input);
+    let output = compact_token_count(usage.output);
+    let cache = if usage.cache_known {
+        let percent = (u128::from(usage.cache_read)
+            .saturating_mul(100)
+            .saturating_add(u128::from(usage.effective_input) / 2))
+        .checked_div(u128::from(usage.effective_input))
+        .unwrap_or_default();
+        format!("{percent}% cached")
+    } else {
+        "cache —".to_string()
+    };
+
+    let variants = [
+        format!("Usage  {input} in · {output} out · {cache}"),
+        format!("Usage  {input} in · {output} out"),
+        format!("Usage  {input} in"),
+    ];
+    let available = subagent_card_content_width(width);
+    variants
+        .into_iter()
+        .find(|text| UnicodeWidthStr::width(text.as_str()) <= available)
+}
+
+fn compact_token_count(count: u64) -> String {
+    const UNITS: [(u64, &str); 3] = [(1_000_000_000, "b"), (1_000_000, "m"), (1_000, "k")];
+    for (unit, suffix) in UNITS {
+        if count >= unit {
+            let whole = count / unit;
+            let remainder = (count % unit) * 10 / unit;
+            return if remainder == 0 {
+                format!("{whole}{suffix}")
+            } else {
+                format!("{whole}.{remainder}{suffix}")
+            };
+        }
+    }
+    count.to_string()
 }
 
 fn subagent_card_status_glyph(status: TranscriptCardStatus) -> &'static str {

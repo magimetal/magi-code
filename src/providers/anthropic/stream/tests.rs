@@ -22,17 +22,29 @@ fn fragmented_frames_emit_text_usage_and_terminal_done_in_order() {
     assert_eq!(
         events,
         vec![
-            ProviderEvent::Usage(Usage {
-                input: 2,
-                total: 2,
-                ..Usage::default()
+            ProviderEvent::UsageObserved(crate::providers::stream::UsageObservation {
+                usage: Usage {
+                    input: 2,
+                    total: 2,
+                    ..Usage::default()
+                },
+                presence: crate::providers::stream::UsagePresence {
+                    input: true,
+                    ..Default::default()
+                },
             }),
             ProviderEvent::TextDelta("hi".to_string()),
-            ProviderEvent::UsagePartial(Usage {
-                input: 2,
-                output: 3,
-                total: 5,
-                ..Usage::default()
+            ProviderEvent::UsageObserved(crate::providers::stream::UsageObservation {
+                usage: Usage {
+                    input: 2,
+                    output: 3,
+                    total: 5,
+                    ..Usage::default()
+                },
+                presence: crate::providers::stream::UsagePresence {
+                    output: true,
+                    ..Default::default()
+                },
             }),
             ProviderEvent::Done,
         ]
@@ -133,17 +145,22 @@ fn usage_total_saturates() {
         json!({"type":"message_start","message":{"usage":{"input_tokens":u64::MAX,"output_tokens":1,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}),
     )
     .events;
-    assert_eq!(
-        events,
-        vec![ProviderEvent::Usage(Usage {
-            input: u64::MAX,
-            output: 1,
-            total: u64::MAX,
-            cache_read: 1,
-            cache_write: 1,
-            ..Usage::default()
-        })]
-    );
+    assert!(matches!(
+        events.as_slice(),
+        [ProviderEvent::UsageObserved(
+            crate::providers::stream::UsageObservation {
+                usage: Usage {
+                    input: u64::MAX,
+                    output: 1,
+                    total: u64::MAX,
+                    cache_read: 1,
+                    cache_write: 1,
+                    ..
+                },
+                ..
+            }
+        )]
+    ));
 }
 
 #[test]

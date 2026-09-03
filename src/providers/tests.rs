@@ -1413,14 +1413,24 @@ fn stream_parser_emits_text_and_usage_events_without_double_done() {
         })
         .unwrap();
     assert!(events.contains(&ProviderEvent::TextDelta("hi".to_string())));
-    assert!(events.contains(&ProviderEvent::Usage(Usage {
-        input: 2,
-        output: 3,
-        cache_read: 0,
-        cache_write: 0,
-        total: 5,
-        reasoning_tokens: None,
-    })));
+    assert!(events.contains(&ProviderEvent::UsageObserved(
+        crate::providers::stream::UsageObservation {
+            usage: Usage {
+                input: 2,
+                output: 3,
+                cache_read: 0,
+                cache_write: 0,
+                total: 5,
+                reasoning_tokens: None,
+            },
+            presence: crate::providers::stream::UsagePresence {
+                input: true,
+                output: true,
+                total: true,
+                ..Default::default()
+            },
+        }
+    )));
     assert_eq!(
         events
             .iter()
@@ -1551,14 +1561,24 @@ fn responses_endpoint_provider_streams_response_text_events() {
             .count(),
         1
     );
-    assert!(events.contains(&ProviderEvent::Usage(Usage {
-        input: 2,
-        output: 3,
-        cache_read: 0,
-        cache_write: 0,
-        total: 5,
-        reasoning_tokens: None,
-    })));
+    assert!(events.contains(&ProviderEvent::UsageObserved(
+        crate::providers::stream::UsageObservation {
+            usage: Usage {
+                input: 2,
+                output: 3,
+                cache_read: 0,
+                cache_write: 0,
+                total: 5,
+                reasoning_tokens: None,
+            },
+            presence: crate::providers::stream::UsagePresence {
+                input: true,
+                output: true,
+                total: true,
+                ..Default::default()
+            },
+        }
+    )));
     assert_eq!(
         events
             .iter()
@@ -1880,14 +1900,24 @@ fn custom_reasoning_protocols_keep_openai_stream_parser_semantics() {
             .unwrap();
         assert!(events.contains(&ProviderEvent::ReasoningSummaryDelta("think".to_string())));
         assert!(events.contains(&ProviderEvent::TextDelta("hello".to_string())));
-        assert!(events.contains(&ProviderEvent::Usage(Usage {
-            input: 2,
-            output: 3,
-            cache_read: 0,
-            cache_write: 0,
-            total: 5,
-            reasoning_tokens: None,
-        })));
+        assert!(events.contains(&ProviderEvent::UsageObserved(
+            crate::providers::stream::UsageObservation {
+                usage: Usage {
+                    input: 2,
+                    output: 3,
+                    cache_read: 0,
+                    cache_write: 0,
+                    total: 5,
+                    reasoning_tokens: None,
+                },
+                presence: crate::providers::stream::UsagePresence {
+                    input: true,
+                    output: true,
+                    total: true,
+                    ..Default::default()
+                },
+            }
+        )));
         assert_eq!(
             events
                 .iter()

@@ -937,21 +937,39 @@ mod tests {
             )
             .unwrap();
         assert!(events.contains(&ProviderEvent::TextDelta("hi".to_string())));
-        assert!(events.contains(&ProviderEvent::Usage(Usage {
-            input: 2,
-            output: 0,
-            total: 7,
-            cache_read: 5,
-            ..Usage::default()
-        })));
-        assert!(events.contains(&ProviderEvent::UsagePartial(Usage {
-            input: 2,
-            output: 3,
-            total: 17,
-            cache_read: 5,
-            cache_write: 7,
-            ..Usage::default()
-        })));
+        assert!(events.contains(&ProviderEvent::UsageObserved(
+            crate::providers::stream::UsageObservation {
+                usage: Usage {
+                    input: 2,
+                    output: 0,
+                    total: 7,
+                    cache_read: 5,
+                    ..Usage::default()
+                },
+                presence: crate::providers::stream::UsagePresence {
+                    input: true,
+                    cache_read: true,
+                    ..Default::default()
+                },
+            }
+        )));
+        assert!(events.contains(&ProviderEvent::UsageObserved(
+            crate::providers::stream::UsageObservation {
+                usage: Usage {
+                    input: 2,
+                    output: 3,
+                    total: 17,
+                    cache_read: 5,
+                    cache_write: 7,
+                    ..Usage::default()
+                },
+                presence: crate::providers::stream::UsagePresence {
+                    output: true,
+                    cache_write: true,
+                    ..Default::default()
+                },
+            }
+        )));
         assert!(events.contains(&ProviderEvent::Done));
     }
 

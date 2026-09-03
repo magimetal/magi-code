@@ -25,6 +25,7 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
         | OutputEvent::CompactionCompleted { .. }
         | OutputEvent::BashCommand { .. }
         | OutputEvent::ContextUsage { .. }
+        | OutputEvent::UsageSnapshot { .. }
         | OutputEvent::FastObservation { .. }
         | OutputEvent::ThinkingSummaryComplete { .. }
         | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
@@ -45,6 +46,7 @@ pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
         ActivityEvent::Delta { .. } => EventDelivery::BestEffort,
         ActivityEvent::Started { .. }
         | ActivityEvent::UsageUpdate { .. }
+        | ActivityEvent::UsageSnapshot { .. }
         | ActivityEvent::ToolStartedDetail { .. }
         | ActivityEvent::ToolResultDetail { .. }
         | ActivityEvent::FinalPreview { .. }

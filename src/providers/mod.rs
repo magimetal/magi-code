@@ -37,12 +37,11 @@ pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
     ProviderToolResult,
 };
-pub(crate) use stream::StreamParser;
 pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
-pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};
-
+pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
 #[cfg(test)]
 pub(crate) use transport::dispatch_utf8_bytes;
+pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};
 
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";

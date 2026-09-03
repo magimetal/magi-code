@@ -9,7 +9,7 @@ use crate::{
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text, sanitize_display_text},
     providers::{
         ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ReasoningSummary, ToolCall,
-        Usage,
+        Usage, UsageObservation,
         error::{ProviderStreamTrace, incomplete_stream_error, provider_stream_trace_from_error},
     },
     sessions::SessionEventKind,
@@ -158,6 +158,85 @@ impl From<anyhow::Error> for ProviderStreamFailure {
     }
 }
 
+fn normalized_usage(
+    provider_id: &str,
+    usage: &Usage,
+    cache_known: bool,
+) -> crate::output::NormalizedUsageSnapshot {
+    crate::output::NormalizedUsageSnapshot {
+        effective_input: if provider_id == ANTHROPIC_PROVIDER {
+            usage
+                .input
+                .saturating_add(usage.cache_read)
+                .saturating_add(usage.cache_write)
+        } else {
+            usage.input
+        },
+        output: usage.output,
+        cache_read: usage.cache_read,
+        cache_known,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_usage_observation(
+    provider_id: &str,
+    request_sequence: u64,
+    context_budget_max_tokens: usize,
+    latest: &mut Option<(Usage, crate::providers::UsagePresence)>,
+    usage: Usage,
+    presence: crate::providers::UsagePresence,
+    provider_input_tokens: &mut Option<usize>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+) -> anyhow::Result<()> {
+    let mut merged = latest.take().unwrap_or_default();
+    if presence.input {
+        merged.0.input = usage.input;
+    }
+    if presence.output {
+        merged.0.output = usage.output;
+    }
+    if presence.cache_read {
+        merged.0.cache_read = usage.cache_read;
+    }
+    if presence.cache_write {
+        merged.0.cache_write = usage.cache_write;
+    }
+    if presence.total {
+        merged.0.total = usage.total;
+    }
+    if presence.reasoning {
+        merged.0.reasoning_tokens = usage.reasoning_tokens;
+    }
+    merged.1.input |= presence.input;
+    merged.1.output |= presence.output;
+    merged.1.cache_read |= presence.cache_read;
+    merged.1.cache_write |= presence.cache_write;
+    merged.1.total |= presence.total;
+    merged.1.reasoning |= presence.reasoning;
+    let input_tokens = provider_usage_input_tokens(provider_id, &merged.0);
+    *provider_input_tokens = Some(input_tokens);
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::ContextUsage {
+            current_tokens: input_tokens,
+            max_tokens: context_budget_max_tokens,
+            reasoning_tokens: merged
+                .0
+                .reasoning_tokens
+                .and_then(|v| usize::try_from(v).ok()),
+            source: ContextUsageSource::ProviderPartial,
+            request_sequence,
+        })?;
+        sink.output_event(OutputEvent::UsageSnapshot {
+            usage: normalized_usage(provider_id, &merged.0, merged.1.cache_read),
+            request_sequence,
+            final_usage: false,
+        })?;
+    }
+    *latest = Some(merged);
+    Ok(())
+}
+
 pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     provider: &P,
     request: ProviderRequest,
@@ -173,6 +252,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     let mut provider_input_tokens = None;
     let mut returned_service_tier = None;
 
+    let mut latest_usage: Option<(Usage, crate::providers::UsagePresence)> = None;
     let mut projection_tracker = ContextProjectionTracker::new(
         collector.provider_id,
         collector.model,
@@ -259,50 +339,56 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     delta_result?;
                 }
                 ProviderEvent::Usage(usage) => {
-                    let input_tokens = provider_usage_input_tokens(collector.provider_id, &usage);
-                    if let Some(sink) = collector.output_sink.as_deref_mut()
-                        && let Err(error) = sink.output_event(OutputEvent::ContextUsage {
-                            current_tokens: input_tokens,
-                            max_tokens: collector.context_budget_max_tokens,
-                            reasoning_tokens: usage
-                                .reasoning_tokens
-                                .and_then(|tokens| usize::try_from(tokens).ok()),
-                            source: ContextUsageSource::ProviderExact,
-                            request_sequence: collector.request_sequence,
-                        })
-                    {
-                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
-                            collector
-                                .session_persistence
-                                .warn_once(collector.output_sink, &persistence_error)?;
-                        }
-                        return Err(error);
-                    }
-                    provider_input_tokens = Some(input_tokens);
-                    accumulate_total_tokens(collector.output, &usage);
-                    collector.output.usage = Some(usage);
+                    let presence = crate::providers::UsagePresence {
+                        input: true,
+                        output: true,
+                        cache_read: true,
+                        cache_write: true,
+                        total: true,
+                        reasoning: usage.reasoning_tokens.is_some(),
+                    };
+                    emit_usage_observation(
+                        collector.provider_id,
+                        collector.request_sequence,
+                        collector.context_budget_max_tokens,
+                        &mut latest_usage,
+                        usage,
+                        presence,
+                        &mut provider_input_tokens,
+                        collector.output_sink,
+                    )?;
                 }
                 ProviderEvent::UsagePartial(usage) => {
-                    let input_tokens = provider_usage_input_tokens(collector.provider_id, &usage);
-                    if let Some(sink) = collector.output_sink.as_deref_mut()
-                        && let Err(error) = sink.output_event(OutputEvent::ContextUsage {
-                            current_tokens: input_tokens,
-                            max_tokens: collector.context_budget_max_tokens,
-                            reasoning_tokens: usage
-                                .reasoning_tokens
-                                .and_then(|tokens| usize::try_from(tokens).ok()),
-                            source: ContextUsageSource::ProviderPartial,
-                            request_sequence: collector.request_sequence,
-                        })
-                    {
-                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
-                            collector
-                                .session_persistence
-                                .warn_once(collector.output_sink, &persistence_error)?;
-                        }
-                        return Err(error);
-                    }
-                    collector.output.usage = Some(usage);
+                    let presence = crate::providers::UsagePresence {
+                        input: usage.input != 0,
+                        output: usage.output != 0,
+                        cache_read: usage.cache_read != 0,
+                        cache_write: usage.cache_write != 0,
+                        total: usage.total != 0,
+                        reasoning: usage.reasoning_tokens.is_some(),
+                    };
+                    emit_usage_observation(
+                        collector.provider_id,
+                        collector.request_sequence,
+                        collector.context_budget_max_tokens,
+                        &mut latest_usage,
+                        usage,
+                        presence,
+                        &mut provider_input_tokens,
+                        collector.output_sink,
+                    )?;
+                }
+                ProviderEvent::UsageObserved(UsageObservation { usage, presence }) => {
+                    emit_usage_observation(
+                        collector.provider_id,
+                        collector.request_sequence,
+                        collector.context_budget_max_tokens,
+                        &mut latest_usage,
+                        usage,
+                        presence,
+                        &mut provider_input_tokens,
+                        collector.output_sink,
+                    )?;
                 }
                 ProviderEvent::ReasoningSummaryDelta(text) => {
                     observed_reasoning_delta = true;
@@ -409,12 +495,46 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 ProviderEvent::ServiceTier(tier) => {
                     returned_service_tier = Some(tier);
                 }
-
                 ProviderEvent::Done => {
+                    if let Some((mut usage, presence)) = latest_usage.clone() {
+                        if !presence.total {
+                            usage.total = derived_usage_total(collector.provider_id, &usage);
+                        }
+                        let input_tokens =
+                            provider_usage_input_tokens(collector.provider_id, &usage);
+                        provider_input_tokens = Some(input_tokens);
+                        collector.output.usage = Some(usage.clone());
+                        accumulate_total_tokens(collector.output, &usage);
+                        if let Some(sink) = collector.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::ContextUsage {
+                                current_tokens: input_tokens,
+                                max_tokens: collector.context_budget_max_tokens,
+                                reasoning_tokens: usage
+                                    .reasoning_tokens
+                                    .and_then(|v| usize::try_from(v).ok()),
+                                source: ContextUsageSource::ProviderExact,
+                                request_sequence: collector.request_sequence,
+                            })?;
+                            sink.output_event(OutputEvent::UsageSnapshot {
+                                usage: normalized_usage(
+                                    collector.provider_id,
+                                    &usage,
+                                    presence.cache_read,
+                                ),
+                                request_sequence: collector.request_sequence,
+                                final_usage: true,
+                            })?;
+                        }
+                    }
                     if let Some(event) = projection_tracker.force_event_if_changed()
                         && let Some(sink) = collector.output_sink.as_deref_mut()
                         && let Err(error) = sink.output_event(event)
                     {
+                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
+                            collector
+                                .session_persistence
+                                .warn_once(collector.output_sink, &persistence_error)?;
+                        }
                         return Err(error);
                     }
                 }
@@ -804,17 +924,24 @@ fn provider_usage_input_tokens(provider_id: &str, usage: &Usage) -> usize {
     usage_input_tokens(usage)
 }
 
-fn accumulate_total_tokens(output: &mut AgentRunOutput, usage: &crate::providers::Usage) {
-    let tokens = if usage.total > 0 {
-        usage.total
+fn derived_usage_total(provider_id: &str, usage: &Usage) -> u64 {
+    let input = if provider_id == ANTHROPIC_PROVIDER {
+        usage
+            .input
+            .saturating_add(usage.cache_read)
+            .saturating_add(usage.cache_write)
     } else {
-        usage.input.saturating_add(usage.output)
+        usage.input
     };
+    input.saturating_add(usage.output)
+}
+
+fn accumulate_total_tokens(output: &mut AgentRunOutput, usage: &crate::providers::Usage) {
     output.total_tokens = Some(
         output
             .total_tokens
             .unwrap_or_default()
-            .saturating_add(tokens),
+            .saturating_add(usage.total),
     );
 }
 
