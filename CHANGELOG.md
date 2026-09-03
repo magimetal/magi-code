@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Fixed
+
+- Fixed Mission Control session switching so matching completed switches clear the loading state and accept normal follow-up messages, while stale or mismatched results preserve the current pending state.
 
 ## [0.74.0] - 2026-09-03
 

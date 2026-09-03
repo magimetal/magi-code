@@ -874,10 +874,10 @@ impl MissionControlApp {
             if pending.request_id != *request_id || pending.session_id != *session_id {
                 continue;
             }
+            self.pending_session_switch = None;
             if self.pending_export.is_some() {
                 ui_state.status =
                     "session export is in progress; session switch canceled".to_string();
-                self.pending_session_switch = None;
                 changed = true;
                 continue;
             }
@@ -2757,6 +2757,17 @@ pub(super) mod tests {
                 final_event: None,
             })
         ));
+        assert!(app.pending_session_switch.is_none());
+        app.state.herdr_reporter = None;
+        assert!(app.submit(
+            "follow-up prompt".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area()
+        ));
+        assert!(app.active_run);
+        assert!(app.worker.is_some());
+        app.cleanup_after_run().unwrap();
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 2);
         let session_report: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
@@ -2856,6 +2867,63 @@ pub(super) mod tests {
         assert_eq!(app.state.active_session_id(), Some(active.id()));
         assert_eq!(ui_state.transcript, vec!["keep".to_string()]);
         assert!(lines.lock().unwrap().is_empty());
+        assert!(app.pending_session_switch.is_none());
+        assert!(!app.submit("/new".to_string(), &mut ui_state, &receiver, test_area()));
+        assert!(ui_state.status.starts_with("new session: "));
+    }
+
+    #[test]
+    fn session_switch_result_with_stale_request_id_keeps_current_pending_switch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let pending = PendingSessionSwitch {
+            request_id: 2,
+            session_id: "current-session".to_string(),
+            generation: app.session_generation,
+        };
+        app.pending_session_switch = Some(pending.clone());
+        let mut ui_state = state::MissionControlState {
+            status: "still loading".to_string(),
+            ..Default::default()
+        };
+        let mut result = DrainResult::default();
+        result.session_switch_loaded.push((
+            1,
+            pending.session_id.clone(),
+            Err("stale result".to_string()),
+        ));
+
+        assert!(!app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
+        assert_eq!(app.pending_session_switch, Some(pending));
+        assert_eq!(ui_state.status, "still loading");
+    }
+
+    #[test]
+    fn session_switch_result_with_stale_session_id_keeps_current_pending_switch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let pending = PendingSessionSwitch {
+            request_id: 2,
+            session_id: "current-session".to_string(),
+            generation: app.session_generation,
+        };
+        app.pending_session_switch = Some(pending.clone());
+        let mut ui_state = state::MissionControlState {
+            status: "still loading".to_string(),
+            ..Default::default()
+        };
+        let mut result = DrainResult::default();
+        result.session_switch_loaded.push((
+            pending.request_id,
+            "stale-session".to_string(),
+            Err("stale result".to_string()),
+        ));
+
+        assert!(!app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
+        assert_eq!(app.pending_session_switch, Some(pending));
+        assert_eq!(ui_state.status, "still loading");
     }
 
     #[test]
@@ -3889,6 +3957,107 @@ pub(super) mod tests {
         assert!(app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
         assert_eq!(ui_state.status, "switch failed");
         assert!(lines.lock().unwrap().is_empty());
+        assert!(app.pending_session_switch.is_none());
+        assert!(!app.submit("/new".to_string(), &mut ui_state, &receiver, test_area()));
+        assert!(ui_state.status.starts_with("new session: "));
+    }
+
+    #[test]
+    fn matched_session_switch_canceled_by_export_releases_pending_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let pending = PendingSessionSwitch {
+            request_id: 4,
+            session_id: "target-session".to_string(),
+            generation: app.session_generation,
+        };
+        app.pending_session_switch = Some(pending.clone());
+        app.pending_export = Some(PendingExport {
+            request_id: 1,
+            session_id: "active-session".to_string(),
+            generation: app.session_generation,
+        });
+        let mut ui_state = state::MissionControlState::default();
+
+        let mut result = DrainResult::default();
+        result.session_switch_loaded.push((
+            pending.request_id,
+            pending.session_id,
+            Err("unused switch result".to_string()),
+        ));
+
+        assert!(app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
+        assert!(app.pending_session_switch.is_none());
+        assert_eq!(
+            ui_state.status,
+            "session export is in progress; session switch canceled"
+        );
+    }
+
+    #[test]
+    fn session_switch_preservation_failure_releases_pending_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+
+        let (app_sender, app_receiver) = bounded::<TuiEvent>(1);
+        drop(app_receiver);
+        let (preserved_sender, preserved_receiver) = bounded::<TuiEvent>(1);
+        preserved_sender
+            .send(TuiEvent::RunFinished {
+                worker_id: 0,
+                final_event: None,
+            })
+            .unwrap();
+
+        let mut app = test_app(&temp, app_sender);
+        app.state.session_manager = manager;
+        app.state.current_session = Some(active.clone());
+        let pending = PendingSessionSwitch {
+            request_id: 6,
+            session_id: target.id().to_string(),
+            generation: app.session_generation,
+        };
+        app.pending_session_switch = Some(pending.clone());
+        let loaded = start_session_switch_load(
+            &app.state.session_manager,
+            app.state.config.as_ref(),
+            target.id(),
+        )
+        .unwrap();
+        let mut result = DrainResult::default();
+        result
+            .session_switch_loaded
+            .push((pending.request_id, pending.session_id, Ok(loaded)));
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(app.handle_session_switch_drain(&mut ui_state, &result, &preserved_receiver));
+        assert!(app.pending_session_switch.is_none());
+        assert_eq!(app.state.active_session_id(), Some(active.id()));
+        assert!(
+            ui_state
+                .status
+                .contains("tui event channel blocked or closed")
+        );
+
+        assert!(!app.submit(
+            "/new".to_string(),
+            &mut ui_state,
+            &preserved_receiver,
+            test_area()
+        ));
+        assert!(ui_state.status.starts_with("new session: "));
     }
 
     #[test]
