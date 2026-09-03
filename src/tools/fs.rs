@@ -1,8 +1,8 @@
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        ReadArgs, WriteArgs,
+        FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
+        FILE_WRITE_MAX_BYTES, ReadArgs, WriteArgs,
     },
     contract::{metadata_key as meta, tool_name},
     github_resource::{GitHubResourceKind, fetch_github_resource},
@@ -211,7 +211,7 @@ impl ToolRuntime {
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let offset = args.offset.unwrap_or(1);
-        let limit = args.limit.unwrap_or(FILE_READ_MAX_LINES);
+        let limit = args.limit.unwrap_or(FILE_READ_DEFAULT_LINES);
         if !args.is_multi_file() {
             let requested_path = args
                 .requested_paths()
@@ -415,7 +415,7 @@ impl ToolRuntime {
         text.metadata
             .insert("selector".to_string(), selector.metadata());
         text.metadata.insert("raw".to_string(), json!(selector.raw));
-        if selector_used && (offset != 1 || limit != FILE_READ_MAX_LINES) {
+        if selector_used && (offset != 1 || limit != FILE_READ_DEFAULT_LINES) {
             text.metadata
                 .insert("legacy_slice_ignored".to_string(), json!(true));
         }

@@ -7,15 +7,15 @@ use super::{
         BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES, BROWSER_STDOUT_MAX_BYTES,
         BROWSER_TIMEOUT_SECS, BrowserModeArg, CODE_SEARCH_DEFAULT_MAX_TOKENS,
         CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_TARGET_MAX_BYTES,
-        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
-        FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, GREP_DEADLINE_SECS,
-        GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT,
-        GREP_MAX_OFFSET, GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS,
-        GREP_MAX_PATTERN_TOTAL_BYTES, GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES,
-        GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE, REPO_MAP_DEFAULT_MAX_TOKENS,
-        REPO_MAP_MAX_FILE_BYTES, REPO_MAP_MAX_FILES, REPO_MAP_MAX_MAX_TOKENS,
-        REPO_MAP_MAX_REFS_PER_FILE, REPO_MAP_MAX_SYMBOLS_PER_FILE, REPO_MAP_MIN_MAX_TOKENS,
-        VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_EXTRACT_MAX_ATTRIBUTE_CHARS,
+        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES,
+        FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT,
+        FIND_MAX_LIMIT, GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT,
+        GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET,
+        GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS, GREP_MAX_PATTERN_TOTAL_BYTES,
+        GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES, GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE,
+        REPO_MAP_DEFAULT_MAX_TOKENS, REPO_MAP_MAX_FILE_BYTES, REPO_MAP_MAX_FILES,
+        REPO_MAP_MAX_MAX_TOKENS, REPO_MAP_MAX_REFS_PER_FILE, REPO_MAP_MAX_SYMBOLS_PER_FILE,
+        REPO_MAP_MIN_MAX_TOKENS, VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_EXTRACT_MAX_ATTRIBUTE_CHARS,
         WEB_EXTRACT_MAX_FIELD_NAME_CHARS, WEB_EXTRACT_MAX_FIELDS, WEB_EXTRACT_MAX_INPUT_BYTES,
         WEB_EXTRACT_MAX_LIMIT, WEB_EXTRACT_MAX_OFFSET, WEB_EXTRACT_MAX_QUERY_CHARS,
         WEB_EXTRACT_MAX_SELECTOR_CHARS, WEB_EXTRACT_MAX_URL_CHARS, WEB_EXTRACT_STDERR_MAX_BYTES,
@@ -160,12 +160,12 @@ impl ToolCapability {
                         }
                     },
                     (arg_key::OFFSET): {"type": "integer", "minimum": 1, "description": "Legacy 1-based starting line for local files without selectors; defaults to 1."},
-                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES, "description": "Legacy maximum lines per local file without selectors; defaults to 2000."}
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES, "description": "Legacy line count per local file without selectors; defaults to 400, maximum 2000."}
                 },
                 "required": [arg_key::PATHS],
                 "additionalProperties": false,
                 "x-defaultOffset": 1,
-                "x-defaultLimit": FILE_READ_MAX_LINES,
+                "x-defaultLimit": FILE_READ_DEFAULT_LINES,
                 "x-maxBytes": FILE_READ_MAX_BYTES,
                 "x-maxLines": FILE_READ_MAX_LINES,
                 "x-maxFiles": FILE_READ_MAX_FILES
@@ -1177,7 +1177,7 @@ mod tests {
         assert_eq!(parameters["required"], json!(["paths"]));
         assert_eq!(parameters["additionalProperties"], false);
         assert_eq!(parameters["x-defaultOffset"], json!(1));
-        assert_eq!(parameters["x-defaultLimit"], json!(FILE_READ_MAX_LINES));
+        assert_eq!(parameters["x-defaultLimit"], json!(FILE_READ_DEFAULT_LINES));
         assert_eq!(parameters["x-maxBytes"], json!(FILE_READ_MAX_BYTES));
         assert_eq!(parameters["x-maxLines"], json!(FILE_READ_MAX_LINES));
         assert_eq!(parameters["x-maxFiles"], json!(FILE_READ_MAX_FILES));
@@ -1204,7 +1204,7 @@ mod tests {
         assert_eq!(properties["limit"]["maximum"], json!(FILE_READ_MAX_LINES));
         assert_eq!(
             properties["limit"]["description"],
-            "Legacy maximum lines per local file without selectors; defaults to 2000."
+            "Legacy line count per local file without selectors; defaults to 400, maximum 2000."
         );
     }
 

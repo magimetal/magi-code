@@ -26,6 +26,31 @@ fn read_supports_offset_limit_and_rejects_escape() {
 }
 
 #[test]
+fn read_without_limit_defaults_to_400_lines() {
+    let (temp, runtime) = runtime();
+    let content = (1..=FILE_READ_DEFAULT_LINES + 1)
+        .map(|line| format!("line {line}\n"))
+        .collect::<String>();
+    fs::write(temp.path().join("long.txt"), content).unwrap();
+
+    let result = runtime.dispatch("read", json!({"path":"long.txt"}));
+
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.metadata["limit"], FILE_READ_DEFAULT_LINES);
+    assert!(
+        result.content.contains("400:line 400"),
+        "{}",
+        result.content
+    );
+    assert!(
+        !result.content.contains("401:line 401"),
+        "{}",
+        result.content
+    );
+    assert_eq!(result.metadata["truncated"], true);
+}
+
+#[test]
 fn read_selector_suffix_variants_apply_to_files() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("lines.txt"), "one\ntwo\nthree\nfour\n").unwrap();

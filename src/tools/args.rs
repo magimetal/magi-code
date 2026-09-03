@@ -305,6 +305,7 @@ pub(crate) const BROWSER_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
+pub(crate) const FILE_READ_DEFAULT_LINES: usize = 400;
 pub(crate) const FILE_READ_MAX_LINES: usize = 2_000;
 pub(crate) const FILE_READ_MAX_FILES: usize = 8;
 pub(crate) const FILE_WRITE_MAX_BYTES: usize = 1024 * 1024;
