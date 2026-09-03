@@ -36,13 +36,13 @@ Supported template variables are exact and case-sensitive. Whitespace inside bra
 | `{{has_ripgrep}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | `ripgrep is available` or `ripgrep is not available`, detected by a direct bounded local `rg --version` check. |
 | `{{operating_system}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Friendly runtime OS name such as `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>` for other Rust target OS values. |
 | `{{terminal_environment}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Bounded terminal summary from allowlisted non-secret indicators only: `TERM_PROGRAM`, `TERM`, and `COLORTERM`; falls back to `terminal environment is unspecified`. |
-| `{{TOOLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated built-in tool list. |
 | `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated enabled skill list as `- skill-name`, or `- skill-name: description` when skill frontmatter has a non-empty `description` after trimming; renders `- none` when no skills are enabled. |
 | `{{LIST_SUBAGENTS}}` | `subagents.md` only | Generated subagent identity metadata without profile prompt bodies. |
+`{{TOOLS_LIST}}` is unsupported. A custom prompt fragment containing it fails fast as an unsupported variable.
 
 Runtime facts are local and bounded. They do not call providers or the network, read credential files, or expose arbitrary environment variables.
 
-Built-in tool descriptions live in bundled markdown files at `prompts/tools/<tool>.md`. These files are compiled into the binary, not loaded from `$MC_HOME` at runtime. Edits affect provider-visible tool schema descriptions and generated prompt `{{TOOLS_LIST}}` output.
+Built-in tool descriptions live in bundled markdown files at `prompts/tools/<tool>.md`. These files are compiled into the binary, not loaded from `$MC_HOME` at runtime. Edits affect provider-visible tool schema descriptions only; the normal `<Tools>` prompt contains guidance and does not enumerate tool definitions.
 
 `/compact` uses a dedicated bundled prompt at `prompts/compact.md` for summary instructions. Override it with `~/.magi-code/prompts/compact.md` or `$MC_HOME/prompts/compact.md`; keep session history out of the file because runtime code supplies replay items to the compaction request.
 
@@ -57,6 +57,15 @@ You are TARS. Prioritize concise execution, risk control, and evidence-backed ve
 ```
 
 Mission Control restores a valid `agent.primary_agent` id from `~/.magi-code/settings.json` after profile discovery; otherwise it starts with `Agent: None` in the prompt border and records a sanitized diagnostic for invalid or unavailable saved ids. `Shift-Tab` cycles through `None` plus valid discovered profiles and persists each change immediately, storing only the selected id or `null` for no selection. The selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
+
+The selected primary-agent body is appended in this exact form (with the profile name and trimmed body substituted):
+
+```text
+<Your-Role Persona=TARS>
+You must always follow the instructions of your assigned persona:
+You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.
+</Your-Role>
+```
 
 Skills are discovered from these roots and layouts:
 

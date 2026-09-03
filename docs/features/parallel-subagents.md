@@ -33,7 +33,7 @@ Discoverable identity profiles live under `~/.magi-code/subagents/*.md` or `$MC_
 
 ```md
 ---
-name: frontend-dev
+name: Frontend Developer
 description: Use for focused browser-facing UI implementation, DOM behavior, and accessibility.
 model: openai-codex/gpt-5.5
 reasoning: high
@@ -48,7 +48,18 @@ output_schema:
 You are a frontend development specialist. Prioritize user-visible behavior, accessibility, small components, and browser validation when UI behavior changes.
 ```
 
-Optional `model` uses provider-qualified `provider/model-name` syntax, including configured custom provider ids such as `local-ai/gpt-test`. Optional `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default reasoning behavior. Optional `output_schema` declares a JSON Schema contract for the child response. `disabled_tools` is an optional strict YAML-like sequence subset, not full YAML: use a block list or inline list with unquoted names or simple fully single- or double-quoted names, such as `['browser', 'web_search']`. Do not use comments or backslash escapes inside this list; unsupported syntax or unknown names make the profile unavailable. Built-in aliases such as `shell`, `ffgrep`, and `fffind` are stored as their canonical names (`bash`, `grep`, and `find`); qualified `mcp__server__tool` names are also accepted. Restrictions are additive with the parent runtime, nested children retain ancestor restrictions and may add more, and each child gets an isolated restriction set from its siblings. They affect the child provider schema, `<Tools>` prompt, and dispatch, and cannot be re-enabled by a child or sibling. This narrows available routes but is not a sandbox: enabled `bash`, MCP routes, `browser`, or hooks may still produce equivalent effects. Tools, auth source, permissions, skills, cwd, concurrency, and nesting limits stay inherited from the parent runtime. Set `agent.subagents.execution.max_depth` in `~/.magi-code/settings.json` to control nesting depth; default is `2`, and `1` restores top-level-only subagents.
+The filename stem (`frontend-dev`) is the stable selection id and remains the id shown in the identity list. The frontmatter `name` is retained as the persona name rather than replaced by that id. When selected, this profile contributes its body in the same exact wrapper used for primary profiles:
+
+```text
+<Your-Role Persona=Frontend Developer>
+You must always follow the instructions of your assigned persona:
+You are a frontend development specialist. Prioritize user-visible behavior, accessibility, small components, and browser validation when UI behavior changes.
+</Your-Role>
+```
+
+Nested selected profiles append their own wrapper after inherited ancestor profile blocks; the ancestor block remains in the nested child prompt.
+
+Optional `model` uses provider-qualified `provider/model-name` syntax, including configured custom provider ids such as `local-ai/gpt-test`. Optional `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default reasoning behavior. Optional `output_schema` declares a JSON Schema contract for the child response. `disabled_tools` is an optional strict YAML-like sequence subset, not full YAML: use a block list or inline list with unquoted names or simple fully single- or double-quoted names, such as `['browser', 'web_search']`. Do not use comments or backslash escapes inside this list; unsupported syntax or unknown names make the profile unavailable. Built-in aliases such as `shell`, `ffgrep`, and `fffind` are stored as their canonical names (`bash`, `grep`, and `find`); qualified `mcp__server__tool` names are also accepted. Restrictions are additive with the parent runtime, nested children retain ancestor restrictions and may add more, and each child gets an isolated restriction set from its siblings. They affect the child provider schema and dispatch; the shared `<Tools>` prompt remains general guidance and is not filtered, and restrictions cannot be re-enabled by a child or sibling. This narrows available routes but is not a sandbox: enabled `bash`, MCP routes, `browser`, or hooks may still produce equivalent effects. Tools, auth source, permissions, skills, cwd, concurrency, and nesting limits stay inherited from the parent runtime. Set `agent.subagents.execution.max_depth` in `~/.magi-code/settings.json` to control nesting depth; default is `2`, and `1` restores top-level-only subagents.
 
 Schema-validated output:
 

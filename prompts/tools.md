@@ -8,6 +8,4 @@ Keep tool output focused and bounded:
 - Review each batch before requesting more, and avoid rereading content already returned.
 - Narrow search paths, patterns, context, and result limits before broadening.
 
-Available tools:
-{{TOOLS_LIST}}
 </Tools>

@@ -125,7 +125,6 @@ fn prepare_with_codex_auth<'config>(
         true,
     )?
     .with_skills(skills);
-    let web_extract_available = base_tools.web_extract_available();
     let herdr_reporter = options.herdr_reporter.clone();
     let context_budget = super::context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();
@@ -236,28 +235,22 @@ fn prepare_with_codex_auth<'config>(
         .with_default_reasoning_summary(send_default_reasoning_summary)
         .with_context_budget(context_budget.clone())
         .with_context_cache_dir(config.paths.cache.clone());
-    let agent =
-        AgentSession::new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
-            model.clone(),
-            Some(&config.paths.prompts),
-            instructions,
-            skills,
-            None,
-            &disabled_tool_names,
-            web_extract_available,
-        )?
-        .with_config(agent_config.clone());
-    let parent_agent_for_provider =
-        AgentSession::new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
-            model.clone(),
-            Some(&config.paths.prompts),
-            instructions,
-            skills,
-            subagent_profiles_prompt.as_deref(),
-            &disabled_tool_names,
-            web_extract_available,
-        )?
-        .with_config(agent_config);
+    let agent = AgentSession::new_with_prompt_dir_and_subagents(
+        model.clone(),
+        Some(&config.paths.prompts),
+        instructions,
+        skills,
+        None,
+    )?
+    .with_config(agent_config.clone());
+    let parent_agent_for_provider = AgentSession::new_with_prompt_dir_and_subagents(
+        model.clone(),
+        Some(&config.paths.prompts),
+        instructions,
+        skills,
+        subagent_profiles_prompt.as_deref(),
+    )?
+    .with_config(agent_config);
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
         parent_agent_for_provider,
         options.selected_primary_agent.as_ref(),

@@ -1,7 +1,7 @@
 use super::support::*;
 
 #[test]
-fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
+fn child_prompt_reuses_parent_agents_and_filtered_skills_without_tool_inventory() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
     let instructions = vec![InstructionFile {
@@ -70,7 +70,8 @@ fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
     );
     assert!(requests[0].messages()[0].content.contains("test-skill"));
     assert!(!requests[0].messages()[0].content.contains("disabled-skill"));
-    assert!(requests[0].messages()[0].content.contains("subagents"));
+    assert!(requests[0].messages()[0].content.contains("<Tools>"));
+    assert!(!requests[0].messages()[0].content.contains("**Tool Name**"));
     assert!(
         requests[0].messages()[1]
             .content
@@ -205,10 +206,9 @@ fn selected_identity_appends_profile_prompt_to_child_system_only() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
     let mut cfg = config(provider.clone(), temp.path());
-    cfg.profiles.insert(
-        "frontend-dev".to_string(),
-        profile("frontend-dev", "PROFILE BODY ONLY FOR FRONTEND"),
-    );
+    let mut selected = profile("frontend-dev", "PROFILE BODY ONLY FOR FRONTEND");
+    selected.name = "Frontend Developer".to_string();
+    cfg.profiles.insert("frontend-dev".to_string(), selected);
 
     let output = run_subagents(
         SubagentsArgs {
@@ -230,6 +230,12 @@ fn selected_identity_appends_profile_prompt_to_child_system_only() {
     let system = &requests[0].messages()[0].content;
     assert!(system.contains("PROFILE BODY ONLY FOR FRONTEND"));
     assert!(
+        system.contains(
+            "<Your-Role Persona=Frontend Developer>\nYou must always follow the instructions of your assigned persona:\nPROFILE BODY ONLY FOR FRONTEND\n</Your-Role>"
+        ),
+        "{system}"
+    );
+    assert!(
         !requests[0].messages()[1]
             .content
             .contains("PROFILE BODY ONLY FOR FRONTEND")
@@ -242,7 +248,63 @@ fn selected_identity_appends_profile_prompt_to_child_system_only() {
 }
 
 #[test]
-fn selected_identity_applies_disabled_tools_to_child_prompt_schema_and_runtime() {
+fn nested_selected_identities_append_exact_wrappers_and_keep_ancestor_prompt() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(CountingProvider::new("never"));
+    let mut cfg = config(provider, temp.path());
+
+    let mut builder = profile("builder", "unused");
+    builder.name = "Builder".to_string();
+    builder.prompt = "# Builder\nBuilder instructions".to_string();
+    cfg.profiles.insert("builder".to_string(), builder);
+
+    let mut reviewer = profile("reviewer", "unused");
+    reviewer.name = "Reviewer".to_string();
+    reviewer.prompt = "# Reviewer\nReviewer instructions".to_string();
+    cfg.profiles.insert("reviewer".to_string(), reviewer);
+
+    let base_prompt = cfg.parent_agent.system_prompt().to_string();
+    let builder_child = child_agent_for_task(
+        &SubagentTask {
+            intent: "build".to_string(),
+            agent: None,
+            identity: Some("builder".to_string()),
+            context: None,
+            cwd: None,
+        },
+        temp.path(),
+        &cfg,
+    )
+    .unwrap();
+    let mut nested_cfg = cfg.clone();
+    nested_cfg.parent_agent = builder_child.agent.clone();
+    let reviewer_child = child_agent_for_task(
+        &SubagentTask {
+            intent: "review".to_string(),
+            agent: None,
+            identity: Some("reviewer".to_string()),
+            context: None,
+            cwd: None,
+        },
+        temp.path(),
+        &nested_cfg,
+    )
+    .unwrap();
+
+    let builder_role = "<Your-Role Persona=Builder>\nYou must always follow the instructions of your assigned persona:\n# Builder\nBuilder instructions\n</Your-Role>";
+    let reviewer_role = "<Your-Role Persona=Reviewer>\nYou must always follow the instructions of your assigned persona:\n# Reviewer\nReviewer instructions\n</Your-Role>";
+    assert_eq!(
+        builder_child.agent.system_prompt(),
+        format!("{base_prompt}\n\n{builder_role}")
+    );
+    assert_eq!(
+        reviewer_child.agent.system_prompt(),
+        format!("{base_prompt}\n\n{builder_role}\n\n{reviewer_role}")
+    );
+}
+
+#[test]
+fn selected_identity_filters_disabled_tools_from_child_provider_schema() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
     let mut cfg = config(provider.clone(), temp.path());
@@ -267,9 +329,6 @@ fn selected_identity_applies_disabled_tools_to_child_prompt_schema_and_runtime()
 
     let requests = provider.requests.lock().unwrap();
     let request = &requests[0];
-    let system = &request.messages()[0].content;
-    assert!(!system.contains("**Tool Name**: `bash`"), "{system}");
-    assert!(!system.contains("**Tool Name**: `read`"), "{system}");
     let definitions = request.tool_definitions_json();
     let names = definitions
         .as_array()
