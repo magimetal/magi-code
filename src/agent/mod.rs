@@ -156,6 +156,7 @@ pub trait AgentOutputSink {
             | OutputEvent::CompactionTriggered { .. }
             | OutputEvent::CompactionStarted
             | OutputEvent::CompactionCompleted { .. }
+            | OutputEvent::CompactionFailed { .. }
             | OutputEvent::FastObservation { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }

@@ -285,9 +285,17 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
                 redact_sensitive_text(threshold)
             )),
             OutputEvent::CompactionStarted => self.render_tool_block("compact: started"),
+            OutputEvent::CompactionFailed { message, canceled } => {
+                self.render_tool_block(&format!(
+                    "compact: {}: {}",
+                    if *canceled { "canceled" } else { "failed" },
+                    redact_sensitive_text(message)
+                ))
+            }
             OutputEvent::CompactionCompleted {
                 current_tokens,
                 max_tokens,
+                ..
             } => self.render_tool_block(&format!(
                 "compact: complete ({})",
                 compaction_status(*current_tokens, *max_tokens)

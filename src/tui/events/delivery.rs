@@ -23,6 +23,7 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
         | OutputEvent::CompactionTriggered { .. }
         | OutputEvent::CompactionStarted
         | OutputEvent::CompactionCompleted { .. }
+        | OutputEvent::CompactionFailed { .. }
         | OutputEvent::BashCommand { .. }
         | OutputEvent::ContextUsage { .. }
         | OutputEvent::UsageSnapshot { .. }

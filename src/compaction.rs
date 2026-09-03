@@ -38,6 +38,7 @@ pub(crate) struct CompactionResult {
     pub(crate) model: String,
     pub(crate) requested_service_tier: Option<String>,
     pub(crate) fast_outcome: crate::fast::FastOutcome,
+    pub(crate) rotation_warning: Option<String>,
 }
 
 pub(crate) fn compaction_success_message(result: &CompactionResult) -> String {
@@ -208,7 +209,7 @@ fn compact_session_with_provider_and_timeout(
     let Some(summary) = sanitize_compaction_summary(&raw_summary) else {
         return Ok(None);
     };
-    record_session_compaction_at_byte_offset_with_snapshot(
+    let rotation_warning = match record_session_compaction_at_byte_offset_with_snapshot(
         run.session,
         run.cwd,
         &summary,
@@ -216,7 +217,15 @@ fn compact_session_with_provider_and_timeout(
         run.model,
         cutoff_byte_offset,
         session_snapshot,
-    )?;
+    ) {
+        Ok(()) => None,
+        Err(error) if error.committed_summary() == Some(summary.as_str()) => {
+            Some(crate::output::sanitize_display_text(&format!(
+                "compaction checkpoint committed; rotation cleanup warning: {error}"
+            )))
+        }
+        Err(error) => return Err(error.into()),
+    };
     let fast_outcome = crate::fast::fast_outcome(
         requested_service_tier.as_deref(),
         returned_service_tier.as_deref(),
@@ -228,6 +237,7 @@ fn compact_session_with_provider_and_timeout(
         model: run.model.to_string(),
         requested_service_tier,
         fast_outcome,
+        rotation_warning,
     }))
 }
 

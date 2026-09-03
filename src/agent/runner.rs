@@ -2506,10 +2506,17 @@ mod primary_agent_tests {
                 .iter()
                 .any(|event| matches!(event, OutputEvent::CompactionStarted))
         );
-        assert!(!sink.events.iter().any(|event| matches!(
-            event,
-            OutputEvent::CompactionCompleted { .. } | OutputEvent::AutomaticUserPrompt { .. }
-        )));
+        assert!(
+            sink.events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionCompleted { .. }))
+        );
+        assert!(
+            !sink
+                .events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::AutomaticUserPrompt { .. }))
+        );
         assert!(sink.events.iter().any(|event| matches!(
             event,
             OutputEvent::Diagnostic { level, message }

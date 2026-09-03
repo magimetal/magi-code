@@ -507,7 +507,6 @@ impl TranscriptEntries {
             .join(separator)
     }
 
-    #[cfg(test)]
     pub(crate) fn replace<T>(&mut self, index: usize, entry: T) -> Option<TranscriptEntry>
     where
         T: Into<TranscriptEntry>,

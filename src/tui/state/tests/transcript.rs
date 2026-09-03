@@ -1,3 +1,60 @@
+#[test]
+fn compaction_start_and_complete_reuses_one_card_and_bounds_unicode_summary() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::CompactionTriggered {
+        current_tokens: 10,
+        max_tokens: 20,
+        threshold: "hard".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::CompactionStarted);
+    let summary = (0..100)
+        .map(|i| format!("第{i} 行 😀"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    state.apply_output_event(&OutputEvent::CompactionCompleted {
+        current_tokens: 5,
+        max_tokens: 20,
+        summary: summary.clone(),
+    });
+
+    assert_eq!(state.transcript.len(), 1);
+    assert!(state.transcript[0].contains("… [truncated]"));
+    assert!(state.transcript[0].len() <= 4 * 1024 + "complete — ".len());
+    assert!(!state.transcript[0].contains("第99"));
+}
+
+#[test]
+fn compaction_failure_replaces_pending_card_once_and_clears_identity() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::CompactionTriggered {
+        current_tokens: 10,
+        max_tokens: 20,
+        threshold: "hard".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::CompactionStarted);
+    state.apply_output_event(&OutputEvent::CompactionFailed {
+        message: "no summary".to_string(),
+        canceled: false,
+    });
+
+    assert_eq!(state.transcript.len(), 1);
+    assert!(state.transcript[0].contains("error: no summary"));
+    assert!(state.pending_compaction_transcript_index.is_none());
+}
+
+#[test]
+fn reset_for_new_session_clears_pending_compaction_identity() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::CompactionTriggered {
+        current_tokens: 10,
+        max_tokens: 20,
+        threshold: "hard".to_string(),
+    });
+    assert!(state.pending_compaction_transcript_index.is_some());
+    state.reset_for_new_session();
+    assert!(state.pending_compaction_transcript_index.is_none());
+}
+
 use super::*;
 
 #[test]

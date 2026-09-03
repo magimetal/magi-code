@@ -451,9 +451,17 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
                 redact_sensitive_text(threshold)
             )),
             OutputEvent::CompactionStarted => self.render_compaction_status("compact: started"),
+            OutputEvent::CompactionFailed { message, canceled } => {
+                self.render_compaction_status(&format!(
+                    "compact: {}: {}",
+                    if *canceled { "canceled" } else { "failed" },
+                    redact_sensitive_text(message)
+                ))
+            }
             OutputEvent::CompactionCompleted {
                 current_tokens,
                 max_tokens,
+                ..
             } => self.render_compaction_status(&format!(
                 "compact: complete ({current_tokens}/{max_tokens})"
             )),

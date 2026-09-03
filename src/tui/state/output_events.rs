@@ -43,12 +43,14 @@ impl MissionControlState {
                 )));
             }
             OutputEvent::UserPrompt { text } => {
+                self.pending_compaction_transcript_index = None;
                 self.finish_hard_stream_boundary();
                 self.reset_context_for_new_prompt();
                 let text = transcript::sanitize_preview(text);
                 self.push_transcript(transcript::TranscriptEntry::user_prompt(&text));
             }
             OutputEvent::AutomaticUserPrompt { text } => {
+                self.pending_compaction_transcript_index = None;
                 self.finish_hard_stream_boundary();
                 self.reset_context_for_new_prompt();
                 let text = transcript::sanitize_preview(text);
@@ -60,16 +62,21 @@ impl MissionControlState {
                 threshold,
             } => {
                 self.finish_hard_stream_boundary();
-                self.push_transcript(transcript::TranscriptEntry::compaction(format!(
+                let entry = transcript::TranscriptEntry::compaction(format!(
                     "{current_tokens}/{max_tokens}{}{}",
                     PADDED_INLINE_SEPARATOR,
                     transcript::sanitize_preview(threshold)
-                )));
+                ));
+                self.push_transcript(entry);
+                let local_index = self.transcript.len().saturating_sub(1);
+                self.pending_compaction_transcript_index =
+                    self.transcript_absolute_index(local_index);
             }
             OutputEvent::CompactionStarted => self.record_compaction_started_transcript(),
             OutputEvent::CompactionCompleted {
                 current_tokens,
                 max_tokens,
+                summary,
             } => {
                 self.finish_hard_stream_boundary();
                 self.context_usage = Some(ContextUsageState {
@@ -79,9 +86,10 @@ impl MissionControlState {
                     source: ContextUsageSource::FallbackEstimate,
                     request_sequence: 0,
                 });
-                self.push_transcript(transcript::TranscriptEntry::compaction(format!(
-                    "complete ({current_tokens}/{max_tokens})"
-                )));
+                self.record_compaction_complete_transcript(Some(summary));
+            }
+            OutputEvent::CompactionFailed { message, canceled } => {
+                self.finish_compaction_failure_transcript(message, *canceled);
             }
             OutputEvent::FastObservation {
                 provider_id,
@@ -223,6 +231,17 @@ impl MissionControlState {
             }
         }
     }
+    pub(crate) fn apply_compaction_history_summary_at(
+        &mut self,
+        summary: &str,
+        timestamp: Option<chrono::DateTime<chrono::Utc>>,
+    ) {
+        let previous_timestamp = self.transcript_timestamp_context;
+        self.transcript_timestamp_context =
+            timestamp.map(|timestamp| timestamp.with_timezone(&chrono::Local));
+        self.record_compaction_complete_transcript(Some(summary));
+        self.transcript_timestamp_context = previous_timestamp;
+    }
 
     pub(crate) fn apply_session_title_update(&mut self, session_id: &str, title: &str) {
         let label = format!("{}  [{}]", title, short_session_id(session_id));
@@ -288,33 +307,99 @@ impl MissionControlState {
     pub(crate) fn record_compaction_started_transcript(&mut self) {
         self.finish_hard_stream_boundary();
         let entry = transcript::TranscriptEntry::compaction("started".to_string());
-        if self
-            .transcript
-            .back_entry()
-            .is_some_and(|last| last.rendered() == entry.rendered())
+        if let Some(absolute_index) = self.pending_compaction_transcript_index.take()
+            && let Some(index) = self.transcript_local_index(absolute_index)
+            && self.transcript.replace(index, entry.clone()).is_some()
         {
+            self.invalidate_transcript_append_cache(0);
+            self.pending_compaction_transcript_index = Some(absolute_index);
             return;
         }
         self.push_transcript(entry);
+        let local_index = self.transcript.len().saturating_sub(1);
+        self.pending_compaction_transcript_index = self.transcript_absolute_index(local_index);
     }
 
     pub(crate) fn record_compaction_complete_transcript(&mut self, summary: Option<&str>) {
         self.finish_hard_stream_boundary();
         let body = summary
             .map(crate::output::redact_sensitive_text)
-            .map(|summary| transcript::sanitize_preview(&summary))
+            .map(|summary| {
+                Self::bounded_compaction_summary(&transcript::sanitize_preview(&summary))
+            })
             .filter(|summary| !summary.trim().is_empty())
             .map(|summary| format!("complete{PADDED_INLINE_SEPARATOR}{summary}"))
             .unwrap_or_else(|| "complete".to_string());
         let entry = transcript::TranscriptEntry::compaction(body);
-        if self
-            .transcript
-            .back_entry()
-            .is_some_and(|last| last.rendered() == entry.rendered())
+        if let Some(absolute_index) = self.pending_compaction_transcript_index.take()
+            && let Some(index) = self.transcript_local_index(absolute_index)
+            && self.transcript.replace(index, entry.clone()).is_some()
         {
+            self.invalidate_transcript_append_cache(0);
             return;
         }
         self.push_transcript(entry);
+    }
+
+    pub(crate) fn finish_compaction_failure_transcript(&mut self, message: &str, canceled: bool) {
+        self.finish_hard_stream_boundary();
+        let entry = if canceled {
+            transcript::TranscriptEntry::canceled(message)
+        } else {
+            transcript::TranscriptEntry::error(message)
+        };
+        if let Some(absolute_index) = self.pending_compaction_transcript_index.take()
+            && let Some(index) = self.transcript_local_index(absolute_index)
+            && self.transcript.replace(index, entry.clone()).is_some()
+        {
+            self.invalidate_transcript_append_cache(0);
+            return;
+        }
+        self.push_transcript(entry);
+    }
+
+    const COMPACTION_TRANSCRIPT_MAX_BYTES: usize = 4 * 1024;
+    const COMPACTION_TRANSCRIPT_MAX_LINES: usize = 32;
+    const COMPACTION_TRANSCRIPT_TRUNCATION_MARKER: &str = "… [truncated]";
+
+    fn bounded_compaction_summary(summary: &str) -> String {
+        let mut output = String::new();
+        let mut truncated = false;
+        for (index, line) in summary
+            .lines()
+            .take(Self::COMPACTION_TRANSCRIPT_MAX_LINES)
+            .enumerate()
+        {
+            let separator = usize::from(index > 0);
+            if output.len() + separator + line.len() > Self::COMPACTION_TRANSCRIPT_MAX_BYTES {
+                truncated = true;
+                break;
+            }
+            if index > 0 {
+                output.push('\n');
+            }
+            output.push_str(line);
+        }
+        if summary.lines().count() > Self::COMPACTION_TRANSCRIPT_MAX_LINES
+            || output.len() < summary.len()
+        {
+            truncated = true;
+        }
+        if truncated {
+            while output.len() + 1 + Self::COMPACTION_TRANSCRIPT_TRUNCATION_MARKER.len()
+                > Self::COMPACTION_TRANSCRIPT_MAX_BYTES
+            {
+                output.pop();
+                while !output.is_char_boundary(output.len()) {
+                    output.pop();
+                }
+            }
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(Self::COMPACTION_TRANSCRIPT_TRUNCATION_MARKER);
+        }
+        output
     }
 
     fn update_context_usage_from_event(

@@ -40,6 +40,21 @@ pub(crate) fn hydrate_session_history(
 
     for (event_index, event) in events.iter().enumerate() {
         match event.kind() {
+            Some(SessionEventKind::Compaction) => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
+                );
+                if let Some(summary) = event
+                    .payload
+                    .get("summary")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    ui_state.apply_compaction_history_summary_at(summary, Some(event.timestamp));
+                }
+            }
             Some(SessionEventKind::UserInput) => {
                 flush_pending_assistant_history(
                     ui_state,
@@ -1226,6 +1241,78 @@ fn history_tool_activity_id(call: &ToolCall) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hydrate_multiple_compaction_checkpoints_projects_distinct_cards() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let event = |summary| {
+            crate::sessions::SessionEvent::new(
+                "compaction",
+                "hydrated-compactions".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"summary": summary}),
+            )
+        };
+        let mut ui_state = state::MissionControlState::default();
+        hydrate_session_history(
+            &mut ui_state,
+            &[event("first"), event("second")],
+            &InjectedContentSettings::default(),
+        );
+        let cards = crate::tui::transcript_cards::project_cards(&ui_state);
+        assert_eq!(cards.len(), 2);
+        assert!(cards.iter().all(|card| card.body != "0/0"));
+    }
+
+    #[test]
+    fn persisted_compaction_summary_is_intact_before_primary_tui_bounding() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let summary = (0..600)
+            .map(|index| format!("第{index} 行 — persisted summary 😀"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        crate::sessions::record_session_compaction(
+            &session,
+            temp.path(),
+            &summary,
+            "test-provider",
+            "test-model",
+            0,
+        )
+        .unwrap();
+        let events = session.read_events().unwrap();
+        let (checkpoint, diagnostics) =
+            crate::sessions::latest_valid_compaction_checkpoint(session.id(), &events);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let checkpoint = checkpoint.expect("persisted compaction checkpoint");
+        assert_eq!(checkpoint.summary, summary);
+
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.apply_compaction_history_summary_at(&checkpoint.summary, None);
+        let cards = crate::tui::transcript_cards::project_cards(&ui_state);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            cards[0].role,
+            crate::tui::transcript_cards::TranscriptCardRole::Compaction
+        );
+        assert!(cards[0].body.len() <= 4 * 1024 + "complete • ".len());
+        assert!(cards[0].body.contains("… [truncated]"), "{}", cards[0].body);
+    }
+
+    #[test]
+    fn completion_only_compaction_event_creates_one_card() {
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.apply_compaction_history_summary_at("summary", None);
+        let cards = crate::tui::transcript_cards::project_cards(&ui_state);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            cards[0].role,
+            crate::tui::transcript_cards::TranscriptCardRole::Compaction
+        );
+    }
 
     #[test]
     fn hydrate_session_history_preserves_assistant_turn_with_repeated_prefix() {

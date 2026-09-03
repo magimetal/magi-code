@@ -38,6 +38,10 @@ Important paths:
 
 Each global or project `settings.json` file and the generated settings schema has a 1,048,576-byte limit. `auth.json` has the same limit. Startup and settings/auth updates reject oversized files with a path-specific error before parsing or rewriting them.
 
+### Compaction configuration
+
+Automatic compaction is disabled by default. Set `agent.compaction.auto.enabled` to `true` and configure `threshold_percent` (`1..=100`) and/or `threshold_tokens` (`> 0`); either threshold may trigger first, and both use the lower effective cutoff. `max_compactions_per_run` defaults to `4` when omitted, accepts `0..=255`, and `0` removes only the count cap. Compaction provider and model are both omitted to inherit the active selection, or both must be nonblank overrides. Automatic compaction is limited to persisted primary and child sessions at safe boundaries; child sessions are isolated. Checkpoint storage remains authoritative according to commit stage, and Mission Control displays the bounded sanitized summary in one compaction card/activity item.
+
 ### Global-only Fast mode
 
 `agent.fast.enabled` is a non-secret boolean and defaults to `false`. It is **global-only**: it is read from and written to `$MC_HOME/settings.json` (or `~/.magi-code/settings.json`), and a cwd project `.magi-code/settings.json` value cannot override it in either direction. `interface.appearance` is also **global-only**. These are exceptions to normal scalar project precedence; other settings merge normally.

@@ -35,21 +35,38 @@ pub(crate) enum CompactionRotationStage {
 pub(crate) struct CompactionRotationError {
     pub(crate) stage: CompactionRotationStage,
     message: String,
+    committed_summary: Option<String>,
 }
 
 impl CompactionRotationError {
     fn pre_commit(error: impl std::fmt::Display) -> Self {
-        Self::new(CompactionRotationStage::PreCommit, error)
+        Self::new(CompactionRotationStage::PreCommit, error, None)
     }
 
-    fn post_commit(error: impl std::fmt::Display) -> Self {
-        Self::new(CompactionRotationStage::PostCommit, error)
+    fn post_commit_with_summary(error: impl std::fmt::Display, summary: &str) -> Self {
+        Self::new(
+            CompactionRotationStage::PostCommit,
+            error,
+            Some(summary.to_string()),
+        )
     }
 
-    fn new(stage: CompactionRotationStage, error: impl std::fmt::Display) -> Self {
+    fn new(
+        stage: CompactionRotationStage,
+        error: impl std::fmt::Display,
+        committed_summary: Option<String>,
+    ) -> Self {
         let message = crate::output::redact_sensitive_text(&error.to_string());
         let message = message.chars().take(240).collect::<String>();
-        Self { stage, message }
+        Self {
+            stage,
+            message,
+            committed_summary,
+        }
+    }
+
+    pub(crate) fn committed_summary(&self) -> Option<&str> {
+        self.committed_summary.as_deref()
     }
 }
 
@@ -239,7 +256,8 @@ pub(crate) fn record_session_compaction(
         model,
         offset as u64,
         capture_session_snapshot(&session.path)?,
-    )
+    )?;
+    Ok(())
 }
 
 pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot(
@@ -250,14 +268,18 @@ pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot(
     model: &str,
     cutoff_byte_offset: u64,
     snapshot: Option<SessionSnapshot>,
-) -> anyhow::Result<()> {
+) -> Result<(), CompactionRotationError> {
     let Some(summary) = sanitize_compaction_summary(summary) else {
-        anyhow::bail!("compaction summary is empty after sanitization");
+        return Err(CompactionRotationError::pre_commit(
+            "compaction summary is empty after sanitization",
+        ));
     };
     let provider = provider.trim();
     let model = model.trim();
     if provider.is_empty() || model.is_empty() {
-        anyhow::bail!("compaction provider and model must be non-empty");
+        return Err(CompactionRotationError::pre_commit(
+            "compaction provider and model must be non-empty",
+        ));
     }
     rotate_session_history(
         session,
@@ -267,8 +289,7 @@ pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot(
         model,
         cutoff_byte_offset,
         snapshot,
-    )?;
-    Ok(())
+    )
 }
 
 fn rotate_session_history(
@@ -411,13 +432,15 @@ fn rotate_session_history_with_injected_failure(
     }
     session.mark_replay_changed();
     super::metadata::invalidate_session_metadata_cache(session)
-        .map_err(CompactionRotationError::post_commit)?;
+        .map_err(|error| CompactionRotationError::post_commit_with_summary(error, summary))?;
     if injected_failure == Some(CompactionRotationStage::PostCommit) {
-        return Err(CompactionRotationError::post_commit(
+        return Err(CompactionRotationError::post_commit_with_summary(
             "injected failure after active checkpoint commit",
+            summary,
         ));
     }
-    sync_session_parent_dir(parent).map_err(CompactionRotationError::post_commit)?;
+    sync_session_parent_dir(parent)
+        .map_err(|error| CompactionRotationError::post_commit_with_summary(error, summary))?;
     if let Some(previous) = previous_metadata
         && let Err(error) =
             super::metadata::write_rotated_session_metadata(session, previous, &checkpoint)
