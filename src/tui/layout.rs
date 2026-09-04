@@ -1,10 +1,11 @@
 use super::state::{MissionControlState, RightColumnTab, TuiLayoutMode};
 use ratatui::layout::{Constraint, Direction, Flex, Layout, Rect};
 
-pub(crate) const RIGHT_COLUMN_RAIL_WIDTH: u16 = 3;
+pub(crate) const RIGHT_COLUMN_RAIL_WIDTH: u16 = 5;
 pub(crate) const MIN_RIGHT_COLUMN_CONTENT_WIDTH: u16 = 20;
 const ACTIVITY_RAIL_LABEL: &str = "Activity";
 const SUMMARY_RAIL_LABEL: &str = "Summary";
+pub(crate) const RIGHT_COLUMN_TAB_VERTICAL_PADDING: u16 = 1;
 const RIGHT_COLUMN_RAIL_SEPARATOR_ROWS: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,11 +81,15 @@ impl TuiLayout {
             RightColumnTab::Activity => rail.y,
             RightColumnTab::Summary => rail
                 .y
-                .saturating_add(ACTIVITY_RAIL_LABEL.chars().count() as u16)
+                .saturating_add(right_column_tab_height(RightColumnTab::Activity))
                 .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS),
         };
-        let height = right_column_tab_label(tab).chars().count() as u16;
-        Some(Rect::new(rail.x, y, rail.width, height))
+        Some(Rect::new(
+            rail.x,
+            y,
+            rail.width,
+            right_column_tab_height(tab),
+        ))
     }
 }
 
@@ -95,9 +100,15 @@ pub(crate) fn right_column_tab_label(tab: RightColumnTab) -> &'static str {
     }
 }
 
+fn right_column_tab_height(tab: RightColumnTab) -> u16 {
+    (right_column_tab_label(tab).chars().count() as u16)
+        .saturating_add(RIGHT_COLUMN_TAB_VERTICAL_PADDING.saturating_mul(2))
+}
+
 fn right_column_rail_height() -> u16 {
-    (ACTIVITY_RAIL_LABEL.chars().count() + SUMMARY_RAIL_LABEL.chars().count()) as u16
-        + RIGHT_COLUMN_RAIL_SEPARATOR_ROWS
+    right_column_tab_height(RightColumnTab::Activity)
+        .saturating_add(right_column_tab_height(RightColumnTab::Summary))
+        .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS)
 }
 
 fn right_column_rail_usable(area: Rect) -> bool {

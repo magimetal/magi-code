@@ -210,7 +210,7 @@ fn right_column_rail_is_far_right_and_does_not_overlap_content() {
 }
 
 #[test]
-fn right_column_rail_marker_tracks_selected_tab_and_preserves_vertical_labels() {
+fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
     let area = Rect::new(0, 0, 100, 30);
     let mut state = MissionControlState::default();
     let mut tab_areas = None;
@@ -219,6 +219,7 @@ fn right_column_rail_marker_tracks_selected_tab_and_preserves_vertical_labels() 
         state.right_column_tab = selected;
         let layout = layout_for(area, &state);
         let rail = layout.right_column_rail.expect("right-column rail");
+        assert_eq!(rail.width, 5);
         let current_areas = (
             layout.right_column_tab_area(RightColumnTab::Activity),
             layout.right_column_tab_area(RightColumnTab::Summary),
@@ -238,20 +239,26 @@ fn right_column_rail_marker_tracks_selected_tab_and_preserves_vertical_labels() 
             (RightColumnTab::Summary, "Summary"),
         ] {
             let tab_area = layout.right_column_tab_area(tab).expect("tab area");
+            assert_eq!(tab_area.height, label.chars().count() as u16 + 2);
             for (row, character) in label.chars().enumerate() {
-                let character = character.to_string();
-                let position = find_text_in_area(
-                    buffer,
-                    Rect::new(tab_area.x, tab_area.y + row as u16, tab_area.width, 1),
-                    &character,
-                )
-                .unwrap_or_else(|| panic!("missing {character:?} in {tab:?}"));
-                assert_eq!(position.1, tab_area.y + row as u16);
-                assert!(position.0 > rail.x);
+                let position = (rail.x + 2, tab_area.y + 1 + row as u16);
+                assert_eq!(buffer[position].symbol(), character.to_string());
+                assert_eq!(buffer[(rail.x + 1, position.1)].symbol(), " ");
+                assert_eq!(buffer[(rail.x + 3, position.1)].symbol(), " ");
+                assert_eq!(buffer[(rail.x + 4, position.1)].symbol(), " ");
                 assert_eq!(
-                    buffer[(position.0 - 1, position.1)].symbol(),
+                    buffer[(rail.x, position.1)].symbol(),
                     if tab == selected { "▌" } else { " " }
                 );
+            }
+            for row in [tab_area.y, tab_area.y + tab_area.height - 1] {
+                assert_eq!(
+                    buffer[(rail.x, row)].symbol(),
+                    if tab == selected { "▌" } else { " " }
+                );
+                for column in (rail.x + 1)..(rail.x + rail.width) {
+                    assert_eq!(buffer[(column, row)].symbol(), " ");
+                }
             }
         }
     }
@@ -319,12 +326,7 @@ fn rendered_right_column_rail_styles(
             RightColumnTab::Activity => "A",
             RightColumnTab::Summary => "S",
         };
-        find_text_in_area(
-            buffer,
-            Rect::new(tab_area.x, tab_area.y, tab_area.width, 1),
-            label,
-        )
-        .expect("right-column tab label")
+        find_text_in_area(buffer, tab_area, label).expect("right-column tab label")
     };
     let selected_position = tab_position(selected);
     let unselected_position = tab_position(match selected {

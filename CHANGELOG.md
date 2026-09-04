@@ -13,6 +13,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Preserved each child subagent's complete original task payload in provider-only automatic compaction scope, excluding unrelated tasks.
+### Changed
+
+- Widened Mission Control's vertical Activity/Summary rail and added padding around each tab label for clearer spacing and larger mouse targets.
 
 ## [0.74.2] - 2026-09-03
 
