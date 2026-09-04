@@ -81,6 +81,7 @@ pub(super) fn run(
                         cwd: options.cwd.to_path_buf(),
                         cancellation: cancellation.clone(),
                         custom_instructions: None,
+                        additional_instructions: None,
                     });
                 let summary = match compaction {
                     Ok(Some(result)) => {
@@ -396,6 +397,7 @@ pub(super) fn run(
             cwd: options.cwd.to_path_buf(),
             cancellation: cancellation.clone(),
             custom_instructions: None,
+            additional_instructions: None,
         });
         let result = match compaction {
             Ok(Some(result)) => result,

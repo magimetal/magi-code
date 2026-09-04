@@ -252,6 +252,16 @@ fn subagent_incomplete_stream_auto_continues_once() {
     );
 }
 
+fn default_child_compaction_task() -> SubagentTask {
+    SubagentTask {
+        intent: "compact child context".into(),
+        agent: None,
+        identity: None,
+        context: None,
+        cwd: None,
+    }
+}
+
 fn run_persisted_child_auto_compaction_fixture(
     tool_call_count: usize,
     max_compactions_per_run: u8,
@@ -270,6 +280,8 @@ fn run_persisted_child_auto_compaction_fixture(
         auto_compaction_enabled,
         None,
         "child compact summary",
+        default_child_compaction_task(),
+        None,
     )
 }
 
@@ -287,6 +299,8 @@ fn run_failed_child_auto_compaction_fixture() -> (
         true,
         Some("partial child output before compaction"),
         "",
+        default_child_compaction_task(),
+        None,
     )
 }
 
@@ -296,6 +310,8 @@ fn run_persisted_child_auto_compaction_fixture_with_options(
     auto_compaction_enabled: bool,
     partial_output: Option<&str>,
     compaction_summary: &str,
+    task: SubagentTask,
+    expected_compaction_scope: Option<Value>,
 ) -> (
     tempfile::TempDir,
     SubagentsOutput,
@@ -353,10 +369,12 @@ fn run_persisted_child_auto_compaction_fixture_with_options(
     } else {
         tool_call_count.min(usize::from(max_compactions_per_run))
     };
-    let (base_url, compaction_server) = start_child_compaction_server_for_requests_with_summary(
-        expected_compaction_requests,
-        compaction_summary,
-    );
+    let (base_url, compaction_server) =
+        start_child_compaction_server_for_requests_with_expected_scope(
+            expected_compaction_requests,
+            compaction_summary,
+            expected_compaction_scope,
+        );
     let custom = crate::config::make_custom_provider_config("Local child", &base_url, "").unwrap();
     let settings = crate::config::Settings {
         context: Some(context_budget),
@@ -385,6 +403,10 @@ fn run_persisted_child_auto_compaction_fixture_with_options(
         paths: paths.clone(),
     };
     let mut cfg = config(provider.clone(), temp.path());
+    if let Some(identity) = task.identity.as_deref() {
+        cfg.profiles
+            .insert(identity.to_string(), profile(identity, "FIXTURE IDENTITY"));
+    }
     cfg.parent_agent = agent;
     cfg.parent_tools = tools;
     cfg.sessions_root = Some(sessions_root);
@@ -401,13 +423,7 @@ fn run_persisted_child_auto_compaction_fixture_with_options(
     let output = run_subagents(
         SubagentsArgs {
             concurrency: Some(1),
-            tasks: vec![SubagentTask {
-                intent: "compact child context".into(),
-                agent: None,
-                identity: None,
-                context: None,
-                cwd: None,
-            }],
+            tasks: vec![task],
         },
         cfg,
     )
@@ -559,6 +575,133 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
     );
 }
 
+fn parse_subagent_compaction_scope(instructions: &str) -> Value {
+    let json_start = instructions.find('{').expect("scope JSON document");
+    assert!(
+        instructions[..json_start]
+            .contains("following single JSON document extends to the end of this instruction"),
+        "{instructions}"
+    );
+    serde_json::from_str(&instructions[json_start..]).expect("valid scope JSON document")
+}
+
+#[test]
+fn subagent_compaction_scope_serializes_every_original_task_field() {
+    let task = SubagentTask {
+        intent: "inspect complete payload".to_string(),
+        agent: Some("agent-label".to_string()),
+        identity: Some("identity-id".to_string()),
+        context: Some("context text".to_string()),
+        cwd: Some(PathBuf::from("child")),
+    };
+
+    let instructions = subagent_compaction_instructions(&task).unwrap();
+    let scope = parse_subagent_compaction_scope(&instructions);
+
+    assert_eq!(
+        scope["original_task"],
+        json!({
+            "intent": "inspect complete payload",
+            "agent": "agent-label",
+            "identity": "identity-id",
+            "context": "context text",
+            "cwd": "child",
+        })
+    );
+    assert_eq!(
+        scope["directive"],
+        "The original task payload is authoritative; summarize only that task; exclude unrelated work or tasks."
+    );
+}
+
+#[test]
+fn subagent_compaction_scope_keeps_absent_fields_as_explicit_nulls() {
+    let task = SubagentTask {
+        intent: "inspect null fields".to_string(),
+        agent: None,
+        identity: None,
+        context: None,
+        cwd: None,
+    };
+
+    let scope = parse_subagent_compaction_scope(&subagent_compaction_instructions(&task).unwrap());
+
+    assert_eq!(
+        scope["original_task"],
+        json!({
+            "intent": "inspect null fields",
+            "agent": null,
+            "identity": null,
+            "context": null,
+            "cwd": null,
+        })
+    );
+}
+
+#[test]
+fn subagent_compaction_scope_treats_old_closing_marker_as_task_data() {
+    let marker = "</authoritative-subagent-task-scope>";
+    let intent = format!("retain this marker as data: {marker}");
+    let context = format!("context also retains this marker as data: {marker}");
+    let task = SubagentTask {
+        intent: intent.clone(),
+        agent: None,
+        identity: None,
+        context: Some(context.clone()),
+        cwd: None,
+    };
+
+    let instructions = subagent_compaction_instructions(&task).unwrap();
+    let scope = parse_subagent_compaction_scope(&instructions);
+
+    assert_eq!(scope["original_task"]["intent"], intent);
+    assert_eq!(scope["original_task"]["context"], context);
+    assert!(instructions.ends_with('}'));
+}
+
+#[test]
+fn subagent_compaction_request_preserves_original_task_scope() {
+    let intent = "compact child context </authoritative-subagent-task-scope>".to_string();
+    let context = "retain child context </authoritative-subagent-task-scope>".to_string();
+    let task = SubagentTask {
+        intent: intent.clone(),
+        agent: Some("fixture-agent".to_string()),
+        identity: Some("fixture-identity".to_string()),
+        context: Some(context.clone()),
+        cwd: Some(PathBuf::from(".")),
+    };
+    let expected_scope = json!({
+        "intent": intent,
+        "agent": "fixture-agent",
+        "identity": "fixture-identity",
+        "context": context,
+        "cwd": ".",
+    });
+    let (_temp, output, provider, parent_session, parent_before, activity_events) =
+        run_persisted_child_auto_compaction_fixture_with_options(
+            2,
+            1,
+            true,
+            None,
+            "child compact summary",
+            task,
+            Some(expected_scope),
+        );
+
+    assert_child_auto_compaction_run(
+        &output,
+        provider.as_ref(),
+        &parent_session,
+        &parent_before,
+        &activity_events,
+        1,
+        2,
+        3,
+    );
+    let child_session =
+        std::fs::read_to_string(output.results[0].session_path.as_ref().unwrap()).unwrap();
+    assert!(!child_session.contains("The original task payload is authoritative"));
+}
 #[test]
 fn subagent_auto_compaction_zero_removes_the_count_cap_after_new_tool_growth() {
     let (_temp, output, provider, parent_session, parent_before, activity_events) =
@@ -652,6 +795,8 @@ fn failed_child_compaction_result_preserves_bounded_in_memory_partial_output() {
             true,
             Some(&partial_output),
             "",
+            default_child_compaction_task(),
+            None,
         );
 
     let result = &output.results[0];

@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added validated custom-provider inference headers with stable opaque conversation IDs, including OpenCode Go's `x-opencode-session` requirement.
 
+### Fixed
+
+- Preserved each child subagent's complete original task payload in provider-only automatic compaction scope, excluding unrelated tasks.
+
 ## [0.74.2] - 2026-09-03
 
 ### Fixed
