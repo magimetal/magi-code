@@ -392,12 +392,28 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         } else {
             theme.right_column_rail_inactive_tab()
         };
-        for character in super::layout::right_column_tab_label(tab).chars() {
-            let marker = if active { "▌" } else { " " };
-            lines.push(Line::from(vec![
-                Span::styled(marker, style),
-                Span::styled(character.to_string(), style),
-            ]));
+        let marker = if active { "▌" } else { " " };
+        let padded_row = |character: Option<char>| {
+            let mut row = String::with_capacity(usize::from(area.width));
+            row.push_str(marker);
+            row.push(' ');
+            row.push(character.unwrap_or(' '));
+            row.extend(std::iter::repeat_n(
+                ' ',
+                usize::from(area.width.saturating_sub(3)),
+            ));
+            Line::from(Span::styled(row, style))
+        };
+        for _ in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
+            lines.push(padded_row(None));
+        }
+        lines.extend(
+            super::layout::right_column_tab_label(tab)
+                .chars()
+                .map(|character| padded_row(Some(character))),
+        );
+        for _ in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
+            lines.push(padded_row(None));
         }
         if tab == RightColumnTab::Activity {
             lines.push(Line::from(Span::styled(
@@ -407,9 +423,7 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         }
     }
     frame.render_widget(
-        Paragraph::new(lines)
-            .alignment(Alignment::Center)
-            .style(theme.right_column_rail_background()),
+        Paragraph::new(lines).style(theme.right_column_rail_background()),
         area,
     );
 }
