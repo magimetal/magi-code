@@ -84,6 +84,8 @@ struct SerializableSubagentTaskResult<'a> {
     session_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     total_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: &'a Option<crate::output::NormalizedUsageAggregate>,
     changed_files: Vec<String>,
     output: &'a str,
     output_truncated: bool,
@@ -120,6 +122,7 @@ impl<'a> From<&'a SubagentTaskResult> for SerializableSubagentTaskResult<'a> {
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned()),
             total_tokens: result.total_tokens,
+            usage: &result.usage,
             changed_files: result
                 .changed_files
                 .iter()

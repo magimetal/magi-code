@@ -20,6 +20,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [Duplicate detection](duplicate-detection.md) | Maintainer `cargo-dupes` and `jscpd` config, commands, thresholds, metrics, and duplicate cleanup policy. |
 | [Risk-based testing](risk-based-testing.md) | Maintainer risk tiers, test inventory rubric, deterministic timing, and CI health reporting. |
 | [Commands and interfaces](commands-and-interfaces.md) | Startup flags, print mode, classic shell commands, Mission Control command surfaces, and local session export. |
+| [Application service](application-service.md) | Versioned, bounded app-service JSONL protocol over stdio for native frontends. |
 | [Mission Control TUI](mission-control-tui.md) | TUI launch constraints, transcript/activity behavior, modals, autocomplete, controls, and background session export. |
 | [Sessions, context, and cache](sessions-context-cache.md) | JSONL sessions, structured replay, private export archives, context budget failure, local cache keys/catalogs. |
 | [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md) | AGENTS.md precedence, prompt overrides, skill roots, primary-agent profiles. |

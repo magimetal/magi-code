@@ -932,6 +932,16 @@ fn finish_hydrated_subagent_task(
         .map(subagent_result_activity_status)
         .unwrap_or(fallback_status);
     if let Some(result) = result {
+        if let Some(usage) = result.usage {
+            let request_sequence = usage.latest_request_sequence.unwrap_or_default();
+            let final_usage = usage.latest_final;
+            ui_state.apply_activity_event(ActivityEvent::UsageSnapshot {
+                id: id.clone(),
+                usage,
+                request_sequence,
+                final_usage,
+            });
+        }
         ui_state.apply_activity_event(ActivityEvent::FinalPreview {
             id: id.clone(),
             preview: subagent_result_preview(result),
@@ -2455,7 +2465,23 @@ mod tests {
                     "changed_files": [],
                     "output": "child completed",
                     "output_truncated": false,
-                    "error": null
+                    "error": null,
+                    "usage": {
+                        "whole_run": {
+                            "effective_input": 18,
+                            "output": 3,
+                            "cache_read": 6,
+                            "cache_known": true
+                        },
+                        "latest": {
+                            "effective_input": 12,
+                            "output": 2,
+                            "cache_read": 4,
+                            "cache_known": true
+                        },
+                        "latest_request_sequence": 7,
+                        "latest_final": false
+                    }
                 },
                 {
                     "id": "g2",
@@ -2527,6 +2553,24 @@ mod tests {
         assert_eq!(ui_state.nodes[&g1].kind, ActivityKind::SubagentTask);
         assert_eq!(ui_state.nodes[&g1].status, ActivityStatus::Success);
         assert_eq!(ui_state.nodes[&g1].preview, "child completed");
+        let expected_usage = crate::output::NormalizedUsageAggregate {
+            whole_run: crate::output::NormalizedUsageSnapshot {
+                effective_input: 18,
+                output: 3,
+                cache_read: 6,
+                cache_known: true,
+            },
+            latest: Some(crate::output::NormalizedUsageSnapshot {
+                effective_input: 12,
+                output: 2,
+                cache_read: 4,
+                cache_known: true,
+            }),
+            latest_request_sequence: Some(7),
+            latest_final: false,
+        };
+        assert_eq!(ui_state.nodes[&g1].usage, Some(expected_usage));
+        assert!(ui_state.nodes[&g2].usage.is_none());
         assert_eq!(
             ui_state.nodes[&g1].metadata.label,
             "g1 · depth 1 · inspect hydration"

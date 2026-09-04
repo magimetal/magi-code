@@ -415,7 +415,7 @@ fn subagent_card_tail_includes_assistant_reasoning_and_arbitrary_id_tool_activit
 }
 
 #[test]
-fn subagent_card_stage_reserves_five_activity_rows_and_spacer_before_controls() {
+fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls() {
     fn control_distance(state: &MissionControlState) -> usize {
         let lines = visual_lines(state, 80);
         let intent = lines
@@ -454,7 +454,7 @@ fn subagent_card_stage_reserves_five_activity_rows_and_spacer_before_controls() 
 
     let mut empty = MissionControlState::default();
     append_subagent_card_batch(&mut empty, "fixed-empty", &[ActivityStatus::Running]);
-    assert_eq!(control_distance(&empty), 7);
+    assert_eq!(control_distance(&empty), 18);
     assert_eq!(
         visual_lines(&zero, 80).len(),
         visual_lines(&empty, 80).len()
@@ -473,23 +473,23 @@ fn subagent_card_stage_reserves_five_activity_rows_and_spacer_before_controls() 
         "single-assistant",
         "one activity",
     );
-    assert_eq!(control_distance(&one), 7);
+    assert_eq!(control_distance(&one), 18);
 
-    let mut five = MissionControlState::default();
-    append_subagent_card_batch(&mut five, "fixed-five", &[ActivityStatus::Running]);
-    let task = ActivityId::new("fixed-five/g1");
-    for index in 1..=5 {
+    let mut sixteen = MissionControlState::default();
+    append_subagent_card_batch(&mut sixteen, "fixed-sixteen", &[ActivityStatus::Running]);
+    let task = ActivityId::new("fixed-sixteen/g1");
+    for index in 1..=16 {
         add_subagent_card_tool_activity(
-            &mut five,
+            &mut sixteen,
             &task,
             &format!("fixed-tool-{index}"),
             "read",
             &format!("file-{index}.rs"),
         );
     }
-    assert_eq!(control_distance(&five), 7);
+    assert_eq!(control_distance(&sixteen), 18);
 
-    let lines = visual_lines(&five, 80);
+    let lines = visual_lines(&sixteen, 80);
     let controls = lines
         .iter()
         .position(|line| line.copy_text.contains("[Follow live]"))

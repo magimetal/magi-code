@@ -2,6 +2,7 @@ use crate::{cancellation::AgentCancellation, providers::ToolCall, tools::ToolRes
 use std::{path::PathBuf, sync::Arc};
 
 use super::redact_sensitive_text;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContextUsageSource {
@@ -13,12 +14,64 @@ pub(crate) enum ContextUsageSource {
     ProviderExact,
     ProviderPartial,
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
 pub(crate) struct NormalizedUsageSnapshot {
     pub(crate) effective_input: u64,
     pub(crate) output: u64,
     pub(crate) cache_read: u64,
     pub(crate) cache_known: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+pub(crate) struct NormalizedUsageAggregate {
+    pub(crate) whole_run: NormalizedUsageSnapshot,
+    pub(crate) latest: Option<NormalizedUsageSnapshot>,
+    #[serde(default)]
+    pub(crate) latest_request_sequence: Option<u64>,
+    #[serde(default)]
+    pub(crate) latest_final: bool,
+}
+
+impl<'de> Deserialize<'de> for NormalizedUsageAggregate {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.get("whole_run").is_some()
+            || value.get("latest").is_some()
+            || value.get("latest_request_sequence").is_some()
+            || value.get("latest_final").is_some()
+        {
+            #[derive(Default, Deserialize)]
+            #[serde(default)]
+            struct AggregateFields {
+                whole_run: NormalizedUsageSnapshot,
+                latest: Option<NormalizedUsageSnapshot>,
+                latest_request_sequence: Option<u64>,
+                latest_final: bool,
+            }
+
+            let fields = serde_json::from_value::<AggregateFields>(value)
+                .map_err(serde::de::Error::custom)?;
+            Ok(Self {
+                whole_run: fields.whole_run,
+                latest: fields.latest,
+                latest_request_sequence: fields.latest_request_sequence,
+                latest_final: fields.latest_final,
+            })
+        } else {
+            let snapshot = serde_json::from_value::<NormalizedUsageSnapshot>(value)
+                .map_err(serde::de::Error::custom)?;
+            Ok(Self {
+                whole_run: snapshot,
+                latest: Some(snapshot),
+                latest_request_sequence: None,
+                latest_final: false,
+            })
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,7 +367,7 @@ pub(crate) enum ActivityEvent {
     },
     UsageSnapshot {
         id: ActivityId,
-        usage: NormalizedUsageSnapshot,
+        usage: NormalizedUsageAggregate,
         request_sequence: u64,
         final_usage: bool,
     },

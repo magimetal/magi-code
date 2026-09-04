@@ -87,7 +87,7 @@ pub(crate) struct ActivityNode {
     pub(crate) tool_detail: Option<crate::output::ToolActivityDetail>,
     pub(crate) hash_edit_tree_summary: Option<HashEditActivityTreeSummary>,
     pub(crate) metadata: ActivityMetadata,
-    pub(crate) usage: Option<crate::output::NormalizedUsageSnapshot>,
+    pub(crate) usage: Option<crate::output::NormalizedUsageAggregate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

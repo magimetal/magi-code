@@ -5,7 +5,7 @@ use super::{
 use crate::{
     agent::ttsr::{TtsrInterrupted, TtsrMatch, TtsrRuleSet},
     cancellation::{AgentCancellation, AgentCancellationHandle, AgentRunCanceled, is_run_canceled},
-    context::{project_text_tokens, usage_input_tokens},
+    context::project_text_tokens,
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text, sanitize_display_text},
     providers::{
         ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ReasoningSummary, ToolCall,
@@ -164,18 +164,27 @@ fn normalized_usage(
     cache_known: bool,
 ) -> crate::output::NormalizedUsageSnapshot {
     crate::output::NormalizedUsageSnapshot {
-        effective_input: if provider_id == ANTHROPIC_PROVIDER {
-            usage
-                .input
-                .saturating_add(usage.cache_read)
-                .saturating_add(usage.cache_write)
-        } else {
-            usage.input
-        },
+        effective_input: normalized_input_tokens(provider_id, usage),
         output: usage.output,
         cache_read: usage.cache_read,
         cache_known,
     }
+}
+
+fn normalized_input_tokens(provider_id: &str, usage: &Usage) -> u64 {
+    if provider_id == ANTHROPIC_PROVIDER {
+        usage
+            .input
+            .saturating_add(usage.cache_read)
+            .saturating_add(usage.cache_write)
+    } else {
+        usage.input
+    }
+}
+fn coverage_known(provider_id: &str, presence: crate::providers::UsagePresence) -> bool {
+    presence.input
+        && presence.cache_read
+        && (provider_id != ANTHROPIC_PROVIDER || presence.cache_write)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -228,7 +237,11 @@ fn emit_usage_observation(
             request_sequence,
         })?;
         sink.output_event(OutputEvent::UsageSnapshot {
-            usage: normalized_usage(provider_id, &merged.0, merged.1.cache_read),
+            usage: normalized_usage(
+                provider_id,
+                &merged.0,
+                coverage_known(provider_id, merged.1),
+            ),
             request_sequence,
             final_usage: false,
         })?;
@@ -503,8 +516,6 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         let input_tokens =
                             provider_usage_input_tokens(collector.provider_id, &usage);
                         provider_input_tokens = Some(input_tokens);
-                        collector.output.usage = Some(usage.clone());
-                        accumulate_total_tokens(collector.output, &usage);
                         if let Some(sink) = collector.output_sink.as_deref_mut() {
                             sink.output_event(OutputEvent::ContextUsage {
                                 current_tokens: input_tokens,
@@ -519,12 +530,14 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                                 usage: normalized_usage(
                                     collector.provider_id,
                                     &usage,
-                                    presence.cache_read,
+                                    coverage_known(collector.provider_id, presence),
                                 ),
                                 request_sequence: collector.request_sequence,
                                 final_usage: true,
                             })?;
                         }
+                        collector.output.usage = Some(usage.clone());
+                        accumulate_total_tokens(collector.output, &usage);
                     }
                     if let Some(event) = projection_tracker.force_event_if_changed()
                         && let Some(sink) = collector.output_sink.as_deref_mut()
@@ -914,29 +927,14 @@ fn event_current_tokens(event: &OutputEvent) -> usize {
 }
 
 fn provider_usage_input_tokens(provider_id: &str, usage: &Usage) -> usize {
-    if provider_id == ANTHROPIC_PROVIDER {
-        let tokens = usage
-            .input
-            .saturating_add(usage.cache_read)
-            .saturating_add(usage.cache_write);
-        return usize::try_from(tokens).unwrap_or(usize::MAX);
-    }
-    usage_input_tokens(usage)
+    usize::try_from(normalized_input_tokens(provider_id, usage)).unwrap_or(usize::MAX)
 }
 
 fn derived_usage_total(provider_id: &str, usage: &Usage) -> u64 {
-    let input = if provider_id == ANTHROPIC_PROVIDER {
-        usage
-            .input
-            .saturating_add(usage.cache_read)
-            .saturating_add(usage.cache_write)
-    } else {
-        usage.input
-    };
-    input.saturating_add(usage.output)
+    normalized_input_tokens(provider_id, usage).saturating_add(usage.output)
 }
 
-fn accumulate_total_tokens(output: &mut AgentRunOutput, usage: &crate::providers::Usage) {
+fn accumulate_total_tokens(output: &mut AgentRunOutput, usage: &Usage) {
     output.total_tokens = Some(
         output
             .total_tokens
@@ -1035,6 +1033,66 @@ mod tests {
         };
         assert_eq!(provider_usage_input_tokens(ANTHROPIC_PROVIDER, &usage), 60);
         assert_eq!(provider_usage_input_tokens("custom", &usage), 10);
+    }
+
+    #[test]
+    fn normalized_usage_reports_provider_specific_cache_percentages() {
+        let openai = normalized_usage(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &Usage {
+                input: 100,
+                cache_read: 80,
+                ..Usage::default()
+            },
+            true,
+        );
+        assert_eq!(openai.effective_input, 100);
+        assert_eq!(openai.cache_read * 100 / openai.effective_input, 80);
+
+        let anthropic = normalized_usage(
+            ANTHROPIC_PROVIDER,
+            &Usage {
+                input: 20,
+                cache_read: 70,
+                cache_write: 10,
+                ..Usage::default()
+            },
+            true,
+        );
+        assert_eq!(anthropic.effective_input, 100);
+        assert_eq!(anthropic.cache_read * 100 / anthropic.effective_input, 70);
+    }
+
+    #[test]
+    fn cache_coverage_requires_explicit_provider_components() {
+        let compatible = crate::providers::UsagePresence {
+            input: true,
+            cache_read: true,
+            ..Default::default()
+        };
+        assert!(coverage_known("custom", compatible));
+        assert!(!coverage_known(
+            "custom",
+            crate::providers::UsagePresence {
+                input: false,
+                ..compatible
+            }
+        ));
+        assert!(!coverage_known(
+            "custom",
+            crate::providers::UsagePresence {
+                cache_read: false,
+                ..compatible
+            }
+        ));
+        assert!(!coverage_known(ANTHROPIC_PROVIDER, compatible));
+        assert!(coverage_known(
+            ANTHROPIC_PROVIDER,
+            crate::providers::UsagePresence {
+                cache_write: true,
+                ..compatible
+            }
+        ));
     }
 
     #[test]

@@ -453,6 +453,14 @@ impl Provider for PartialThenFailProvider {
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         self.requests.lock().unwrap().push(request);
+        on_event(ProviderEvent::Usage(Usage {
+            input: 40,
+            output: 2,
+            cache_read: 0,
+            cache_write: 0,
+            total: 123,
+            reasoning_tokens: None,
+        }))?;
         on_event(ProviderEvent::TextDelta(
             "checkpoint before failure".to_string(),
         ))?;
@@ -513,6 +521,7 @@ pub(super) fn completed_result(id: &str, total_tokens: Option<u64>) -> SubagentT
         session_id: None,
         session_path: None,
         total_tokens,
+        usage: None,
         changed_files: Vec::new(),
         output: "done".to_string(),
         structured_output: None,

@@ -1385,21 +1385,20 @@ fn append_subagent_card_body_lines(
             width,
             body_style,
         );
-        if let Some(usage) = selected
-            .usage
-            .and_then(|usage| format_subagent_usage(usage, width))
-        {
-            push_subagent_card_row(
-                lines,
-                vec![SubagentCardSegment::plain(
-                    usage,
-                    theme
-                        .muted(active)
-                        .bg(card_body_background(card.role, theme)),
-                )],
-                width,
-                body_style,
-            );
+        if let Some(usage) = selected.usage {
+            for usage_line in format_subagent_usage(usage, width) {
+                push_subagent_card_row(
+                    lines,
+                    vec![SubagentCardSegment::plain(
+                        usage_line,
+                        theme
+                            .muted(active)
+                            .bg(card_body_background(card.role, theme)),
+                    )],
+                    width,
+                    body_style,
+                );
+            }
         }
         let intent = if selected.intent.is_empty() {
             selected.label.as_str()
@@ -1514,31 +1513,70 @@ fn append_subagent_card_body_lines(
 }
 
 fn format_subagent_usage(
+    usage: crate::output::NormalizedUsageAggregate,
+    width: u16,
+) -> Vec<String> {
+    let Some(usage_line) = format_subagent_usage_line(usage.whole_run, width) else {
+        return Vec::new();
+    };
+    let mut lines = vec![usage_line];
+    if let Some(cache_line) = format_subagent_cache_line(usage, width) {
+        lines.push(cache_line);
+    }
+    lines
+}
+
+fn format_subagent_usage_line(
     usage: crate::output::NormalizedUsageSnapshot,
     width: u16,
 ) -> Option<String> {
     let input = compact_token_count(usage.effective_input);
     let output = compact_token_count(usage.output);
-    let cache = if usage.cache_known {
-        let percent = (u128::from(usage.cache_read)
-            .saturating_mul(100)
-            .saturating_add(u128::from(usage.effective_input) / 2))
-        .checked_div(u128::from(usage.effective_input))
-        .unwrap_or_default();
-        format!("{percent}% cached")
-    } else {
-        "cache —".to_string()
-    };
-
     let variants = [
-        format!("Usage  {input} in · {output} out · {cache}"),
-        format!("Usage  {input} in · {output} out"),
-        format!("Usage  {input} in"),
+        format!("Usage       {input} in · {output} out"),
+        format!("Usage       {input} in"),
     ];
     let available = subagent_card_content_width(width);
     variants
         .into_iter()
         .find(|text| UnicodeWidthStr::width(text.as_str()) <= available)
+}
+
+fn format_subagent_cache_line(
+    usage: crate::output::NormalizedUsageAggregate,
+    width: u16,
+) -> Option<String> {
+    let whole_run = cache_read_percent_text(usage.whole_run);
+    let latest = usage
+        .latest
+        .map(cache_read_percent_text)
+        .unwrap_or_else(|| "—".to_string());
+    let variants = [
+        format!("Cache read  {whole_run} whole run · {latest} latest"),
+        format!("Cache read  {whole_run} whole run"),
+    ];
+    let available = subagent_card_content_width(width);
+    variants
+        .into_iter()
+        .find(|text| UnicodeWidthStr::width(text.as_str()) <= available)
+}
+
+fn cache_read_percent_text(usage: crate::output::NormalizedUsageSnapshot) -> String {
+    cache_read_percent(usage)
+        .map(|percent| format!("{percent}%"))
+        .unwrap_or_else(|| "—".to_string())
+}
+
+fn cache_read_percent(usage: crate::output::NormalizedUsageSnapshot) -> Option<u128> {
+    if !usage.cache_known || usage.effective_input == 0 || usage.cache_read > usage.effective_input
+    {
+        return None;
+    }
+    let denominator = u128::from(usage.effective_input);
+    u128::from(usage.cache_read)
+        .checked_mul(100)
+        .and_then(|value| value.checked_add(denominator / 2))
+        .and_then(|value| value.checked_div(denominator))
 }
 
 fn compact_token_count(count: u64) -> String {
