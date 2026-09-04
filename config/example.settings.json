@@ -179,7 +179,7 @@
   "interface": {
     "no_color": false,
     "tui": {
-      "subagent_card_rows": 5,
+      "subagent_card_rows": 16,
       "autocomplete": {
         "respects_gitignore": true
       }
