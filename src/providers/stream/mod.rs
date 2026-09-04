@@ -968,6 +968,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(explicit_zero.usage.cache_read, 0);
+        assert!(explicit_zero.presence.cache_read);
         let missing = parse_usage(&json!({
             "usage": {"prompt_tokens": 1, "completion_tokens": 1}
         }))

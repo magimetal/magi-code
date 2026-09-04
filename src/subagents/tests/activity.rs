@@ -31,8 +31,28 @@ fn subagent_activity_sink_emits_context_usage_for_task() {
     })
     .unwrap();
 
+    sink.output_event(OutputEvent::UsageSnapshot {
+        usage: crate::output::NormalizedUsageSnapshot {
+            effective_input: 10,
+            output: 2,
+            cache_read: 1,
+            cache_known: true,
+        },
+        request_sequence: 7,
+        final_usage: false,
+    })
+    .unwrap();
+    sink.output_event(OutputEvent::ContextUsage {
+        current_tokens: 20_000,
+        max_tokens: 128_000,
+        reasoning_tokens: None,
+        source: crate::output::ContextUsageSource::TokenizerProjection,
+        request_sequence: 8,
+    })
+    .unwrap();
+
     let events = events.lock().unwrap();
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), 4);
     assert!(matches!(
         &events[0],
         ActivityEvent::UsageUpdate {
@@ -43,6 +63,32 @@ fn subagent_activity_sink_emits_context_usage_for_task() {
             source: crate::output::ContextUsageSource::ProviderExact,
             request_sequence: 7,
         } if id.as_str() == "task-g1"
+    ));
+    assert!(matches!(
+        &events[1],
+        ActivityEvent::UsageSnapshot {
+            usage,
+            request_sequence: 7,
+            final_usage: false,
+            ..
+        } if usage.latest.is_some_and(|latest| latest.effective_input == 10)
+    ));
+    assert!(matches!(
+        &events[2],
+        ActivityEvent::UsageUpdate {
+            current_tokens: 20_000,
+            request_sequence: 8,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &events[3],
+        ActivityEvent::UsageSnapshot {
+            usage,
+            request_sequence: 8,
+            final_usage: false,
+            ..
+        } if usage.latest.is_none() && usage.whole_run.effective_input == 10
     ));
 }
 #[test]
@@ -201,7 +247,7 @@ fn subagent_activity_sink_forwards_fast_observation() {
 }
 
 #[test]
-fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
+fn subagent_activity_sink_retains_terminal_and_usage_events_after_cancel() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = events.clone();
     let sender: ActivitySender = Arc::new(move |event| captured.lock().unwrap().push(event));
@@ -237,8 +283,28 @@ fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
     })
     .unwrap();
 
+    sink.output_event(OutputEvent::UsageSnapshot {
+        usage: crate::output::NormalizedUsageSnapshot {
+            effective_input: 10,
+            output: 2,
+            cache_read: 1,
+            cache_known: true,
+        },
+        request_sequence: 1,
+        final_usage: false,
+    })
+    .unwrap();
+    assert_eq!(
+        sink.usage_metrics()
+            .unwrap()
+            .latest
+            .unwrap()
+            .effective_input,
+        10
+    );
+
     let events = events.lock().unwrap();
-    assert_eq!(events.len(), 4);
+    assert_eq!(events.len(), 5);
     assert!(matches!(
         &events[0],
         ActivityEvent::Started {
@@ -265,6 +331,16 @@ fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
             status: ActivityStatus::Canceled,
             metadata: None,
         } if id.as_str() == "tool-cancel"
+    ));
+    assert!(matches!(
+        &events[4],
+        ActivityEvent::UsageSnapshot {
+            id,
+            usage,
+            request_sequence: 1,
+            final_usage: false,
+        } if id.as_str() == "task-cancel"
+            && usage.latest.is_some_and(|latest| latest.effective_input == 10)
     ));
 }
 
@@ -1085,24 +1161,149 @@ fn usage_accumulator_replaces_partials_and_finalizes_each_sequence_once() {
     };
 
     assert_eq!(
-        accumulator.observe(1, usage(10, 1), false).effective_input,
+        accumulator
+            .observe(1, usage(10, 1), false)
+            .whole_run
+            .effective_input,
         10
     );
     assert_eq!(
-        accumulator.observe(1, usage(20, 2), true).effective_input,
-        20
+        accumulator.observe(1, usage(20, 2), true),
+        crate::output::NormalizedUsageAggregate {
+            whole_run: usage(20, 2),
+            latest: Some(usage(20, 2)),
+            latest_request_sequence: Some(1),
+            latest_final: true,
+        }
     );
     assert_eq!(
-        accumulator.observe(1, usage(99, 9), true).effective_input,
-        20
+        accumulator.observe(1, usage(99, 9), true),
+        crate::output::NormalizedUsageAggregate {
+            whole_run: usage(20, 2),
+            latest: Some(usage(20, 2)),
+            latest_request_sequence: Some(1),
+            latest_final: true,
+        }
     );
     assert_eq!(
-        accumulator.observe(2, usage(30, 3), false).effective_input,
-        50
+        accumulator.observe(2, usage(30, 3), false),
+        crate::output::NormalizedUsageAggregate {
+            whole_run: usage(50, 5),
+            latest: Some(usage(30, 3)),
+            latest_request_sequence: Some(2),
+            latest_final: false,
+        }
     );
     assert_eq!(
-        accumulator.observe(2, usage(40, 4), true).effective_input,
-        60
+        accumulator.observe(1, usage(500, 50), true),
+        crate::output::NormalizedUsageAggregate {
+            whole_run: usage(50, 5),
+            latest: Some(usage(30, 3)),
+            latest_request_sequence: Some(2),
+            latest_final: false,
+        }
+    );
+
+    assert_eq!(
+        accumulator.observe(2, usage(40, 4), true),
+        crate::output::NormalizedUsageAggregate {
+            whole_run: usage(60, 6),
+            latest: Some(usage(40, 4)),
+            latest_request_sequence: Some(2),
+            latest_final: true,
+        }
     );
     assert_eq!(accumulator.snapshot().output, 6);
+}
+
+#[test]
+fn usage_accumulator_retains_unfinalized_request_for_terminal_metrics() {
+    let mut accumulator = UsageAccumulator::default();
+    let usage = crate::output::NormalizedUsageSnapshot {
+        effective_input: 24,
+        output: 6,
+        cache_read: 12,
+        cache_known: true,
+    };
+
+    let expected = crate::output::NormalizedUsageAggregate {
+        whole_run: usage,
+        latest: Some(usage),
+        latest_request_sequence: Some(7),
+        latest_final: false,
+    };
+    assert_eq!(accumulator.observe(7, usage, false), expected);
+    assert_eq!(accumulator.metrics(), Some(expected));
+    assert_eq!(accumulator.snapshot(), usage);
+}
+
+#[test]
+fn usage_accumulator_clears_latest_only_for_new_requests() {
+    let mut accumulator = UsageAccumulator::default();
+    let mut fresh = UsageAccumulator::default();
+    assert!(fresh.request_started(99));
+    assert_eq!(fresh.metrics(), None);
+    let first = crate::output::NormalizedUsageSnapshot {
+        effective_input: 10,
+        output: 1,
+        cache_read: 2,
+        cache_known: true,
+    };
+    let second = crate::output::NormalizedUsageSnapshot {
+        effective_input: 20,
+        output: 3,
+        cache_read: 4,
+        cache_known: true,
+    };
+
+    assert_eq!(
+        accumulator.observe(1, first, true),
+        crate::output::NormalizedUsageAggregate {
+            whole_run: first,
+            latest: Some(first),
+            latest_request_sequence: Some(1),
+            latest_final: true,
+        }
+    );
+    assert!(accumulator.request_started(2));
+    assert_eq!(
+        accumulator.metrics(),
+        Some(crate::output::NormalizedUsageAggregate {
+            whole_run: first,
+            latest: None,
+            latest_request_sequence: Some(2),
+            latest_final: false,
+        })
+    );
+    assert!(!accumulator.request_started(2));
+    assert!(!accumulator.request_started(1));
+    assert_eq!(
+        accumulator.observe(2, second, false),
+        crate::output::NormalizedUsageAggregate {
+            whole_run: crate::output::NormalizedUsageSnapshot {
+                effective_input: 30,
+                output: 4,
+                cache_read: 6,
+                cache_known: true,
+            },
+            latest: Some(second),
+            latest_request_sequence: Some(2),
+            latest_final: false,
+        }
+    );
+    assert!(accumulator.request_started(3));
+    assert_eq!(
+        accumulator.metrics(),
+        Some(crate::output::NormalizedUsageAggregate {
+            whole_run: crate::output::NormalizedUsageSnapshot {
+                effective_input: 30,
+                output: 4,
+                cache_read: 6,
+                cache_known: true,
+            },
+            latest: None,
+            latest_request_sequence: Some(3),
+            latest_final: false,
+        })
+    );
 }
