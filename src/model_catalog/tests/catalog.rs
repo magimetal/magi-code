@@ -66,6 +66,7 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
                         supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
+                        request_headers: Default::default(),
                     },
                 ),
                 (
@@ -80,6 +81,7 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
                         supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
+                        request_headers: Default::default(),
                     },
                 ),
             ]),
@@ -168,6 +170,7 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
                         supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
+                        request_headers: Default::default(),
                     },
                 ),
                 (
@@ -182,6 +185,7 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
                         supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
+                        request_headers: Default::default(),
                     },
                 ),
             ]),
@@ -255,6 +259,7 @@ fn aggregated_catalog_bounds_custom_provider_worker_concurrency() {
                 supports_text_verbosity: false,
                 reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                 extra_models: Vec::new(),
+                request_headers: Default::default(),
             },
         );
     }
@@ -323,6 +328,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
                         supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
+                        request_headers: Default::default(),
                     },
                 ),
                 (
@@ -337,6 +343,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
                         supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
+                        request_headers: Default::default(),
                     },
                 ),
             ]),

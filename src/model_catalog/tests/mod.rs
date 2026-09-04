@@ -99,6 +99,7 @@ pub(super) fn custom_provider_config_with_models_dev_provider(
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     }
 }
 

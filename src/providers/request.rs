@@ -159,6 +159,16 @@ impl ProviderConversation {
     }
 }
 
+pub(crate) fn conversation_id_for_session(session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    let digest = Sha256::digest(session_id.as_bytes());
+    format!("magi-code-session-{}", crate::hex::lower_hex(digest))
+        .chars()
+        .take("magi-code-session-".len() + 32)
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRequest {
     pub model: String,
@@ -170,6 +180,7 @@ pub struct ProviderRequest {
     send_default_reasoning_summary: bool,
     semantic_progress_timeout: Option<Duration>,
     prompt_cache_key: Option<String>,
+    conversation_id: Option<String>,
     subagents_tool_enabled: bool,
     dynamic_tool_definitions: Arc<[Value]>,
     disabled_tool_names: Arc<[String]>,
@@ -243,6 +254,7 @@ impl ProviderRequest {
         .with_subagents_tool_enabled(self.subagents_tool_enabled)
         .with_disabled_tool_names(self.disabled_tool_names.to_vec())
         .with_dynamic_tool_definitions(self.dynamic_tool_definitions.to_vec());
+        request.conversation_id.clone_from(&self.conversation_id);
         request.stream = self.stream;
         request.semantic_progress_timeout = self.semantic_progress_timeout;
         request.prompt_cache_key.clone_from(&self.prompt_cache_key);
@@ -382,6 +394,15 @@ impl ProviderRequest {
         self.prompt_cache_key.as_deref()
     }
 
+    pub(crate) fn with_conversation_id(mut self, id: impl Into<String>) -> Self {
+        self.conversation_id = Some(id.into());
+        self
+    }
+
+    pub(crate) fn conversation_id(&self) -> Option<&str> {
+        self.conversation_id.as_deref()
+    }
+
     pub(crate) fn with_subagents_tool_enabled(mut self, enabled: bool) -> Self {
         self.subagents_tool_enabled = enabled;
         self
@@ -472,6 +493,7 @@ impl ProviderRequest {
             send_default_reasoning_summary: false,
             semantic_progress_timeout: None,
             prompt_cache_key: None,
+            conversation_id: None,
             subagents_tool_enabled: true,
             dynamic_tool_definitions: Arc::from(Vec::<Value>::new().into_boxed_slice()),
             disabled_tool_names: Arc::from(Vec::<String>::new().into_boxed_slice()),
@@ -720,6 +742,7 @@ mod tests {
                 supports_text_verbosity: false,
                 reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                 extra_models: Vec::new(),
+                request_headers: Default::default(),
             },
         );
         let config = EffectiveConfig {

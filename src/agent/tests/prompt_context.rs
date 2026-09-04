@@ -126,6 +126,15 @@ fn subagent_prompt_cache_key_uses_identity_material_not_session_id() {
     assert_eq!(requests[0].prompt_cache_key(), Some(expected_a.as_str()));
     assert_eq!(requests[1].prompt_cache_key(), Some(expected_a.as_str()));
     assert_eq!(requests[2].prompt_cache_key(), Some(expected_b.as_str()));
+    assert_eq!(
+        requests[0].conversation_id(),
+        Some(expected_prompt_cache_key_for_session_id(session_a.id()).as_str())
+    );
+    assert_eq!(
+        requests[1].conversation_id(),
+        Some(expected_prompt_cache_key_for_session_id(session_b.id()).as_str())
+    );
+    assert_ne!(requests[0].conversation_id(), requests[1].conversation_id());
     assert_ne!(expected_a, expected_b);
     assert_ne!(
         expected_a,

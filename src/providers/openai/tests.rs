@@ -11,7 +11,7 @@ use super::headers::{
 };
 use super::*;
 use crate::cancellation::{AgentCancellationHandle, is_run_canceled};
-use crate::config::TextVerbosity;
+use crate::config::{CustomProviderHeaderValue, TextVerbosity};
 use crate::providers::openai_stream::{
     PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, sleep_cancellable, stream_with_transport,
 };
@@ -122,6 +122,46 @@ fn provider_headers_use_package_user_agent_for_openai_compatible_requests() {
 
     assert_eq!(sse_json_headers(None)["user-agent"], expected);
     assert_eq!(model_catalog_headers(None)["user-agent"], expected);
+}
+
+#[test]
+fn custom_request_headers_resolve_stable_conversation_ids_for_inference_only() {
+    let configured_headers = BTreeMap::from([(
+        "x-opencode-session".to_string(),
+        CustomProviderHeaderValue::ConversationId,
+    )]);
+    let provider = OpenAiCompatibleProvider::custom(
+        "custom",
+        "model-a",
+        None,
+        "https://provider.test/v1",
+        false,
+        NoopTransport,
+    )
+    .with_request_headers(configured_headers);
+    let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")])
+        .with_prompt_cache_key("shared-cache-key")
+        .with_conversation_id("magi-code-session-stable");
+
+    assert_eq!(
+        provider.build_http_request(&request).headers["x-opencode-session"],
+        "magi-code-session-stable"
+    );
+    assert!(
+        !provider
+            .build_model_catalog_request()
+            .headers
+            .contains_key("x-opencode-session")
+    );
+
+    let request_without_session = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
+    let first = provider.build_http_request(&request_without_session);
+    let second = provider.build_http_request(&request_without_session);
+    assert_eq!(
+        first.headers["x-opencode-session"],
+        second.headers["x-opencode-session"]
+    );
+    assert!(first.headers["x-opencode-session"].starts_with("magi-code-conversation-"));
 }
 
 #[test]

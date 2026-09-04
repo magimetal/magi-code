@@ -47,6 +47,7 @@ fn custom_provider_from_config<T>(
         custom.use_responses_endpoint,
         transport,
     )
+    .with_request_headers(custom.request_headers.clone())
     .with_text_verbosity_support(custom.supports_text_verbosity)
     .with_reasoning_protocol(
         custom.reasoning_protocol,
@@ -344,6 +345,7 @@ mod tests {
             supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
+            request_headers: Default::default(),
         };
         let responses = CustomProviderConfig {
             label: "Responses Provider".to_string(),
@@ -355,6 +357,7 @@ mod tests {
             supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
+            request_headers: Default::default(),
         };
         let request = crate::providers::ProviderRequest::new(
             "model-a",
@@ -404,6 +407,7 @@ mod tests {
             supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::AnthropicLike,
             extra_models: Vec::new(),
+            request_headers: Default::default(),
         };
         crate::config::write_settings(
             &paths,

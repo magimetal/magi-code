@@ -61,6 +61,11 @@
         "use_responses_endpoint": true,
         "supports_text_verbosity": true,
         "reasoning_protocol": "gpt-like",
+        "request_headers": {
+          "x-opencode-session": {
+            "source": "conversation_id"
+          }
+        },
         "extra_models": [
           "unlisted-model-name"
         ]
@@ -174,7 +179,7 @@
   "interface": {
     "no_color": false,
     "tui": {
-      "subagent_card_rows": 5,
+      "subagent_card_rows": 16,
       "autocomplete": {
         "respects_gitignore": true
       }

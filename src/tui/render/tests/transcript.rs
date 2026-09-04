@@ -63,7 +63,6 @@ fn render_places_activity_tree_above_detail_with_wider_transcript() {
     assert!(tree.0 <= detail.0 + 1);
     assert!(tree.1 < detail.1);
     assert!(transcript.0 < tree.0);
-    assert!(tree.0 >= 60);
 }
 
 #[test]

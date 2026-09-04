@@ -32,11 +32,11 @@ pub(crate) use openai::{
     build_chat_completion_tools_json, chat_completion_tools_json, codex_responses_body,
     openai_compatible_chat_completions_body,
 };
-pub(crate) use request::default_model_for_provider;
 pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
     ProviderToolResult,
 };
+pub(crate) use request::{conversation_id_for_session, default_model_for_provider};
 pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
 pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
 #[cfg(test)]

@@ -107,6 +107,7 @@ fn profile_issue_379_repeated_setup_paths() {
             supports_text_verbosity: false,
             reasoning_protocol: Default::default(),
             extra_models: vec!["model-a".to_string()],
+            request_headers: Default::default(),
         },
     );
     write_settings(&paths, &settings).unwrap();

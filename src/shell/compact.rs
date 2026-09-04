@@ -33,6 +33,7 @@ pub(super) fn handle_compact_builtin(
         cwd: state.cwd.clone(),
         cancellation: crate::cancellation::AgentCancellation::default(),
         custom_instructions: arg.map(str::to_string),
+        additional_instructions: None,
     })?;
     match result {
         Some(result) => {

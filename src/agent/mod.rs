@@ -472,6 +472,7 @@ struct PreparedInitialRun<'run> {
     initial_conversation: InitialConversation,
     base_conversation: Arc<[ProviderConversationItem]>,
     prompt_cache_key: Option<String>,
+    conversation_id: Option<String>,
     initial_request: ProviderRequest,
     initial_context_projection: Option<ContextTokenCount>,
     request_projection_cache: RequestTokenProjectionCache,
@@ -483,6 +484,7 @@ struct PrintTurnState<'run> {
     base_conversation: Arc<[ProviderConversationItem]>,
     tool_request_configuration: ToolRequestConfiguration,
     prompt_cache_key: Option<String>,
+    conversation_id: Option<String>,
     session_persistence: SessionPersistence<'run>,
     subdir_instruction_state: SubdirInstructionState,
     assistant_chunk_batch: AssistantChunkBatch<'run>,
@@ -511,11 +513,7 @@ fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
 }
 
 fn prompt_cache_key_for_session_id(session_id: &str) -> String {
-    let digest = Sha256::digest(session_id.as_bytes());
-    format!("magi-code-session-{}", lower_hex(digest))
-        .chars()
-        .take("magi-code-session-".len() + 32)
-        .collect()
+    crate::providers::conversation_id_for_session(session_id)
 }
 
 fn prompt_cache_key_for_subagent(provider_id: &str, model: &str, agent_id: &str) -> String {
@@ -1555,12 +1553,18 @@ impl AgentSession {
         let base_conversation =
             Arc::<[ProviderConversationItem]>::from(initial_conversation.conversation.clone());
         let prompt_cache_key = prompt_cache_key_for_run(run, &self.provider_id, &self.model);
-        let initial_request = self.request_from_conversation_with_configuration(
+        let conversation_id = run
+            .session
+            .map(|session| crate::providers::conversation_id_for_session(session.id()));
+        let mut initial_request = self.request_from_conversation_with_configuration(
             initial_conversation.conversation.clone(),
             None,
             prompt_cache_key.as_deref(),
             &tool_configuration,
         );
+        if let Some(conversation_id) = conversation_id.as_deref() {
+            initial_request = initial_request.with_conversation_id(conversation_id);
+        }
         let request_projection_cache =
             RequestTokenProjectionCache::new_for_request(&self.provider_id, &initial_request);
         let initial_context_projection = (self.context_budget.enabled
@@ -1577,6 +1581,7 @@ impl AgentSession {
             initial_conversation,
             base_conversation,
             prompt_cache_key,
+            conversation_id,
             initial_request,
             initial_context_projection,
             request_projection_cache,
@@ -1731,6 +1736,7 @@ impl AgentSession {
             base_conversation: prepared.base_conversation,
             tool_request_configuration: prepared.tool_request_configuration,
             prompt_cache_key: prepared.prompt_cache_key,
+            conversation_id: prepared.conversation_id,
             session_persistence: prepared.session_persistence,
             subdir_instruction_state: SubdirInstructionState::new(
                 run.initial_instructions,
@@ -1756,13 +1762,16 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<(ProviderRequest, u64, usize, usize)> {
         let request_turn_item_count = state.turn_state.request_items_slice().len();
-        let request = self.request_from_shared_conversation(
+        let mut request = self.request_from_shared_conversation(
             Arc::clone(&state.base_conversation),
             state.turn_state.request_items_slice(),
             run.semantic_progress_timeout,
             state.prompt_cache_key.as_deref(),
             &state.tool_request_configuration,
         );
+        if let Some(conversation_id) = state.conversation_id.as_deref() {
+            request = request.with_conversation_id(conversation_id);
+        }
         let context_projection = self.ensure_request_context_fits(
             state
                 .request_projection_cache

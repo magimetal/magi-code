@@ -1130,6 +1130,7 @@ mod tests {
                     supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
+                    request_headers: Default::default(),
                 },
             ),
             (
@@ -1144,6 +1145,7 @@ mod tests {
                     supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
+                    request_headers: Default::default(),
                 },
             ),
         ]);

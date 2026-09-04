@@ -735,6 +735,7 @@ fn write_settings_rejects_invalid_custom_provider_settings() {
                 supports_text_verbosity: false,
                 reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                 extra_models: Vec::new(),
+                request_headers: BTreeMap::new(),
             },
         )]),
         ..Settings::default()
@@ -768,6 +769,7 @@ fn upsert_custom_provider_rejects_invalid_config_without_write() {
             supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
+            request_headers: BTreeMap::new(),
         },
     )
     .unwrap_err()

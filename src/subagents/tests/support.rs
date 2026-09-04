@@ -20,7 +20,8 @@ pub(super) use super::super::{
         SUBAGENT_TRUNCATION_MARKER, SubagentRunInput, can_retry_subagent_provider,
         changed_files_from_tool_results, child_agent_for_task, failed_result,
         failed_result_with_session_and_output, failed_subagent_session_snapshot, run_one_subagent,
-        subagent_prompt, truncate_string_field, truncate_subagents_output,
+        subagent_compaction_instructions, subagent_prompt, truncate_string_field,
+        truncate_subagents_output,
     },
 };
 pub(super) use crate::{
@@ -203,9 +204,10 @@ impl Provider for ChildCompactionProvider {
     }
 }
 
-pub(super) fn start_child_compaction_server_for_requests_with_summary(
+pub(super) fn start_child_compaction_server_for_requests_with_expected_scope(
     expected_requests: usize,
     summary: &str,
+    expected_scope: Option<Value>,
 ) -> (String, std::thread::JoinHandle<anyhow::Result<()>>) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -269,6 +271,39 @@ pub(super) fn start_child_compaction_server_for_requests_with_summary(
                     anyhow::bail!("child compaction test server received truncated body");
                 }
                 request.extend_from_slice(&buffer[..count]);
+            }
+            if let Some(expected_scope) = &expected_scope {
+                let header_end = request
+                    .windows(4)
+                    .position(|part| part == b"\r\n\r\n")
+                    .ok_or_else(|| anyhow::anyhow!("missing HTTP request headers"))?;
+                let body = serde_json::from_slice::<Value>(&request[header_end + 4..body_end])?;
+                let instruction = body
+                    .get("messages")
+                    .and_then(Value::as_array)
+                    .and_then(|messages| messages.last())
+                    .and_then(|message| message.get("content"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow::anyhow!("missing child compaction instruction"))?;
+                let json_start = instruction
+                    .find('{')
+                    .ok_or_else(|| anyhow::anyhow!("missing child compaction scope document"))?;
+                if !instruction[..json_start].contains(
+                    "following single JSON document extends to the end of this instruction",
+                ) {
+                    anyhow::bail!(
+                        "child compaction scope document has no end-of-instruction prefix"
+                    );
+                }
+                let scope = serde_json::from_str::<Value>(&instruction[json_start..])?;
+                let actual_payload = scope.get("original_task").ok_or_else(|| {
+                    anyhow::anyhow!("child compaction scope has no original task")
+                })?;
+                if actual_payload != expected_scope {
+                    anyhow::bail!(
+                        "child compaction request did not preserve the original task payload"
+                    );
+                }
             }
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",

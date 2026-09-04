@@ -196,6 +196,9 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
         "models_dev_provider": "openrouter",
         "use_responses_endpoint": true,
         "supports_text_verbosity": true,
+        "request_headers": {
+          "x-opencode-session": { "source": "conversation_id" }
+        },
         "extra_models": [
           "provider-private-model"
         ]
@@ -343,7 +346,7 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
   "interface": {
     "no_color": false,
     "tui": {
-      "subagent_card_rows": 5,
+      "subagent_card_rows": 16,
       "autocomplete": {
         "respects_gitignore": true
       }
@@ -351,6 +354,10 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
   }
 }
 ```
+
+Custom providers may set `request_headers` on inference requests. Each key is an HTTP header name and currently supports `{ "source": "conversation_id" }`. The resolved value is an opaque ID that stays stable across turns, tool continuations, retries, compaction, and resumed persisted sessions. Requests without a persisted session receive a provider-instance ID. These headers are not sent to the model catalog endpoint. Transport-owned names such as `authorization`, `content-type`, `accept`, and `user-agent` are rejected, names are compared case-insensitively, and at most 32 entries are allowed. Header values cannot be stored directly in settings; credentials remain in provider API-key environment variables or auth records.
+
+For OpenCode Go, configure `"x-opencode-session": { "source": "conversation_id" }` as shown above.
 
 Notes:
 
@@ -399,7 +406,7 @@ Notes:
 - `providers.catalog.disabled` is normally maintained by `/models` in Mission Control TUI. It stores canonical `provider/model` ids only. Disabled models are marked and blocked in `/setmodel`; active model is not auto-switched, and CLI `--model` bypasses this list.
 - `agent.primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`. `auth.json` may contain non-secret internal `revision` and `provider_generations` metadata; it remains private and owner-only on Unix, and users must not edit that metadata.
-- `interface.tui.subagent_card_rows` controls the fixed activity-row area in live subagent cards and defaults to `5`. It must be between `1` and `50`.
+- `interface.tui.subagent_card_rows` controls the fixed activity-row area in live subagent cards and defaults to `16`. It must be between `1` and `50`.
 
 ## Settings, env vars, and auth records
 
