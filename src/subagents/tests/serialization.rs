@@ -40,6 +40,7 @@ fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
                 session_id: Some("child-session-1".to_string()),
                 session_path: Some(PathBuf::from("/tmp/subagents/child-session-1.jsonl")),
                 total_tokens: None,
+                usage: None,
                 changed_files: vec![PathBuf::from("src/lib.rs")],
                 output: "x".repeat(SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT + 100),
                 structured_output: None,
@@ -56,6 +57,7 @@ fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
                 session_id: Some("child-session-2".to_string()),
                 session_path: Some(PathBuf::from("/tmp/subagents/child-session-2.jsonl")),
                 total_tokens: None,
+                usage: None,
                 changed_files: vec![PathBuf::from("src/main.rs")],
                 output: String::new(),
                 structured_output: None,
@@ -121,6 +123,7 @@ fn subagents_structured_output_serializes() {
             session_id: None,
             session_path: None,
             total_tokens: None,
+            usage: None,
             changed_files: Vec::new(),
             output: "{}".to_string(),
             structured_output: Some(json!({"phase": "IMPLEMENT"})),
@@ -162,6 +165,7 @@ fn subagents_output_serializes_non_utf8_paths_lossily() {
             session_id: Some("session".to_string()),
             session_path: Some(non_utf8.clone()),
             total_tokens: None,
+            usage: None,
             changed_files: vec![non_utf8],
             output: "done".to_string(),
             structured_output: None,
@@ -188,4 +192,86 @@ fn subagents_output_serializes_non_utf8_paths_lossily() {
             .unwrap()
             .contains('�')
     );
+}
+
+#[test]
+fn subagent_usage_deserializes_legacy_snapshot_shape() {
+    let snapshot = crate::output::NormalizedUsageSnapshot {
+        effective_input: 7,
+        output: 2,
+        cache_read: 1,
+        cache_known: true,
+    };
+    let result: SubagentTaskResult = serde_json::from_value(json!({
+        "id": "g1",
+        "status": "completed",
+        "intent": "legacy usage",
+        "agent": null,
+        "identity": null,
+        "cwd": ".",
+        "session_id": null,
+        "session_path": null,
+        "total_tokens": null,
+        "usage": {
+            "effective_input": 7,
+            "output": 2,
+            "cache_read": 1,
+            "cache_known": true
+        },
+        "changed_files": [],
+        "output": "done",
+        "structured_output": null,
+        "output_truncated": false,
+        "error": null
+    }))
+    .unwrap();
+
+    assert_eq!(
+        result.usage,
+        Some(crate::output::NormalizedUsageAggregate {
+            whole_run: snapshot,
+            latest: Some(snapshot),
+            latest_request_sequence: None,
+            latest_final: false,
+        })
+    );
+}
+
+#[test]
+fn subagent_usage_metadata_round_trips_through_result_serde() {
+    let snapshot = crate::output::NormalizedUsageSnapshot {
+        effective_input: 18_400,
+        output: 1_300,
+        cache_read: 7_912,
+        cache_known: true,
+    };
+    let usage = crate::output::NormalizedUsageAggregate {
+        whole_run: snapshot,
+        latest: None,
+        latest_request_sequence: Some(9),
+        latest_final: false,
+    };
+    let result = SubagentTaskResult {
+        id: "g1".to_string(),
+        status: SubagentStatus::Completed,
+        intent: "metadata".to_string(),
+        agent: None,
+        identity: None,
+        cwd: PathBuf::from("."),
+        session_id: None,
+        session_path: None,
+        total_tokens: None,
+        usage: Some(usage),
+        changed_files: Vec::new(),
+        output: "done".to_string(),
+        structured_output: None,
+        output_truncated: false,
+        error: None,
+    };
+
+    let encoded = serde_json::to_value(&result).unwrap();
+    assert_eq!(encoded["usage"]["latest_request_sequence"], 9);
+    assert_eq!(encoded["usage"]["latest_final"], false);
+    let decoded: SubagentTaskResult = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.usage, Some(usage));
 }

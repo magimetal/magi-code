@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Updated Mission Control selected subagent cards to compare whole-run and latest cache-read coverage while preserving usage across reload.
+
 ## [0.74.2] - 2026-09-03
 
 ### Fixed

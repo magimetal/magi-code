@@ -95,6 +95,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 finisher: &finisher,
                 session: None,
                 partial_output: None,
+                usage: None,
             });
         }
     };
@@ -115,6 +116,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     finisher: &finisher,
                     session: None,
                     partial_output: None,
+                    usage: None,
                 });
             }
         },
@@ -157,6 +159,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 finisher: &finisher,
                 session: session.as_ref(),
                 partial_output: None,
+                usage: None,
             });
         }
     };
@@ -211,6 +214,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     finisher: &finisher,
                     session: session.as_ref(),
                     partial_output: None,
+                    usage: None,
                 });
             }
         },
@@ -268,6 +272,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                                 session.as_ref(),
                                 output,
                                 Some(structured_output),
+                                child_sink.usage_metrics(),
                             );
                         }
                         Err(errors) if attempt < max_schema_retries => {
@@ -281,13 +286,14 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                         }
                         Err(errors) => {
                             child_sink.finish_assistant(ActivityStatus::Failed);
-                            let result = failed_result_with_session(
+                            let result = failed_result_with_session_and_usage(
                                 id,
                                 task,
                                 cwd,
                                 session.as_ref().map(|session| session.id().to_string()),
                                 session.as_ref().map(|session| session.path().to_path_buf()),
                                 schema_validation_exhausted_error(&errors),
+                                child_sink.usage_metrics(),
                             );
                             finisher.finish(config, task_activity_id, ActivityStatus::Failed);
                             return result;
@@ -296,7 +302,15 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 }
                 child_sink.finish_assistant(ActivityStatus::Success);
                 finisher.finish(config, task_activity_id, ActivityStatus::Success);
-                return completed_subagent_result(id, task, cwd, session.as_ref(), output, None);
+                return completed_subagent_result(
+                    id,
+                    task,
+                    cwd,
+                    session.as_ref(),
+                    output,
+                    None,
+                    child_sink.usage_metrics(),
+                );
             }
             Err(error) => {
                 let (error, partial_output) = match error.downcast::<ChildCompactionFailure>() {
@@ -347,6 +361,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     finisher: &finisher,
                     session: session.as_ref(),
                     partial_output,
+                    usage: child_sink.usage_metrics(),
                 });
             }
         }
@@ -963,6 +978,7 @@ fn completed_subagent_result(
     session: Option<&crate::sessions::Session>,
     output: AgentRunOutput,
     structured_output: Option<Value>,
+    usage: Option<crate::output::NormalizedUsageAggregate>,
 ) -> SubagentTaskResult {
     let mut output_text = output.text;
     let output_truncated =
@@ -977,6 +993,7 @@ fn completed_subagent_result(
         session_id: session.map(|session| session.id().to_string()),
         session_path: session.map(|session| session.path().to_path_buf()),
         total_tokens: output.total_tokens,
+        usage,
         changed_files: changed_files_from_tool_results(&output.tool_results),
         output: output_text,
         structured_output,
@@ -995,6 +1012,7 @@ pub(super) struct FailedSubagentInput<'a> {
     finisher: &'a TaskActivityFinisher,
     session: Option<&'a crate::sessions::Session>,
     partial_output: Option<BoundedPartialOutput>,
+    usage: Option<crate::output::NormalizedUsageAggregate>,
 }
 
 pub(super) fn finish_failed_subagent(input: FailedSubagentInput<'_>) -> SubagentTaskResult {
@@ -1008,6 +1026,7 @@ pub(super) fn finish_failed_subagent(input: FailedSubagentInput<'_>) -> Subagent
         finisher,
         session,
         partial_output,
+        usage,
     } = input;
     let partial_output = partial_output.filter(|output| !output.text.trim().is_empty());
     let output_truncated = partial_output
@@ -1025,6 +1044,7 @@ pub(super) fn finish_failed_subagent(input: FailedSubagentInput<'_>) -> Subagent
         error,
         output,
     );
+    result.usage = usage;
     result.output_truncated |= output_truncated;
     finisher.finish(config, task_activity_id, ActivityStatus::Failed);
     result
@@ -1048,7 +1068,28 @@ pub(super) fn failed_result_with_session(
     session_path: Option<PathBuf>,
     error: String,
 ) -> SubagentTaskResult {
-    failed_result_with_session_and_output(id, task, cwd, session_id, session_path, error, None)
+    failed_result_with_session_and_usage(id, task, cwd, session_id, session_path, error, None)
+}
+
+pub(super) fn failed_result_with_session_and_usage(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    session_id: Option<String>,
+    session_path: Option<PathBuf>,
+    error: String,
+    usage: Option<crate::output::NormalizedUsageAggregate>,
+) -> SubagentTaskResult {
+    failed_result_with_session_and_output_and_usage(
+        id,
+        task,
+        cwd,
+        session_id,
+        session_path,
+        error,
+        None,
+        usage,
+    )
 }
 
 pub(super) fn failed_result_with_session_and_output(
@@ -1059,6 +1100,29 @@ pub(super) fn failed_result_with_session_and_output(
     session_path: Option<PathBuf>,
     error: String,
     output: Option<String>,
+) -> SubagentTaskResult {
+    failed_result_with_session_and_output_and_usage(
+        id,
+        task,
+        cwd,
+        session_id,
+        session_path,
+        error,
+        output,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn failed_result_with_session_and_output_and_usage(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    session_id: Option<String>,
+    session_path: Option<PathBuf>,
+    error: String,
+    output: Option<String>,
+    usage: Option<crate::output::NormalizedUsageAggregate>,
 ) -> SubagentTaskResult {
     let mut output = output.unwrap_or_default();
     let output_was_truncated =
@@ -1073,6 +1137,7 @@ pub(super) fn failed_result_with_session_and_output(
         session_id,
         session_path,
         total_tokens: None,
+        usage,
         changed_files: Vec::new(),
         output,
         structured_output: None,

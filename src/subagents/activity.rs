@@ -66,59 +66,111 @@ pub(super) struct UsageAccumulator {
     active: Option<crate::output::NormalizedUsageSnapshot>,
     finalized_sequence: Option<u64>,
     has_usage: bool,
+    latest: Option<crate::output::NormalizedUsageSnapshot>,
+    latest_final: bool,
 }
 impl UsageAccumulator {
+    pub(super) fn request_started(&mut self, sequence: u64) -> bool {
+        if self
+            .finalized_sequence
+            .is_some_and(|value| sequence <= value)
+            || self.active_sequence.is_some_and(|value| sequence <= value)
+        {
+            return false;
+        }
+        if let Some(active_sequence) = self.active_sequence {
+            self.finalize_active();
+            self.finalized_sequence = Some(
+                self.finalized_sequence
+                    .map_or(active_sequence, |value| value.max(active_sequence)),
+            );
+        }
+        self.active_sequence = Some(sequence);
+        self.latest = None;
+        self.latest_final = false;
+        true
+    }
+
     pub(super) fn observe(
         &mut self,
         sequence: u64,
         usage: crate::output::NormalizedUsageSnapshot,
         final_usage: bool,
-    ) -> crate::output::NormalizedUsageSnapshot {
-        if self.finalized_sequence.is_some_and(|v| sequence <= v) {
-            return self.cumulative;
+    ) -> crate::output::NormalizedUsageAggregate {
+        if self
+            .finalized_sequence
+            .is_some_and(|value| sequence <= value)
+            || self.active_sequence.is_some_and(|value| sequence < value)
+        {
+            return self.aggregate();
         }
-        if self.active_sequence != Some(sequence) {
-            self.finalize_active();
-            self.active_sequence = Some(sequence);
-        }
+        self.request_started(sequence);
         self.active = Some(usage);
+        self.latest = Some(usage);
+        self.latest_final = final_usage;
         if final_usage {
             self.finalize_active();
-            self.finalized_sequence = Some(sequence);
-            return self.cumulative;
+            self.finalized_sequence = Some(
+                self.finalized_sequence
+                    .map_or(sequence, |value| value.max(sequence)),
+            );
         }
-        let mut live = self.cumulative;
+        self.aggregate()
+    }
+
+    pub(super) fn metrics(&self) -> Option<crate::output::NormalizedUsageAggregate> {
+        (self.has_usage || self.latest.is_some()).then_some(
+            crate::output::NormalizedUsageAggregate {
+                whole_run: self.current_whole_run(),
+                latest: self.latest,
+                latest_request_sequence: self.active_sequence,
+                latest_final: self.latest_final,
+            },
+        )
+    }
+
+    fn aggregate(&self) -> crate::output::NormalizedUsageAggregate {
+        self.metrics().unwrap_or_default()
+    }
+
+    fn current_whole_run(&self) -> crate::output::NormalizedUsageSnapshot {
+        let mut whole_run = self.cumulative;
         if let Some(active) = self.active {
-            live.effective_input = live.effective_input.saturating_add(active.effective_input);
-            live.output = live.output.saturating_add(active.output);
-            live.cache_read = live.cache_read.saturating_add(active.cache_read);
-            live.cache_known = if self.has_usage {
-                live.cache_known && active.cache_known
+            whole_run.effective_input = whole_run
+                .effective_input
+                .saturating_add(active.effective_input);
+            whole_run.output = whole_run.output.saturating_add(active.output);
+            whole_run.cache_read = whole_run.cache_read.saturating_add(active.cache_read);
+            whole_run.cache_known = if self.has_usage {
+                whole_run.cache_known && active.cache_known
             } else {
                 active.cache_known
             };
         }
-        live
+        whole_run
     }
+
     fn finalize_active(&mut self) {
-        if let Some(u) = self.active.take() {
+        if let Some(usage) = self.active.take() {
             self.cumulative.effective_input = self
                 .cumulative
                 .effective_input
-                .saturating_add(u.effective_input);
-            self.cumulative.output = self.cumulative.output.saturating_add(u.output);
-            self.cumulative.cache_read = self.cumulative.cache_read.saturating_add(u.cache_read);
+                .saturating_add(usage.effective_input);
+            self.cumulative.output = self.cumulative.output.saturating_add(usage.output);
+            self.cumulative.cache_read =
+                self.cumulative.cache_read.saturating_add(usage.cache_read);
             self.cumulative.cache_known = if self.has_usage {
-                self.cumulative.cache_known && u.cache_known
+                self.cumulative.cache_known && usage.cache_known
             } else {
-                u.cache_known
+                usage.cache_known
             };
             self.has_usage = true;
         }
     }
+
     #[cfg(test)]
     pub(super) fn snapshot(&self) -> crate::output::NormalizedUsageSnapshot {
-        self.cumulative
+        self.current_whole_run()
     }
 }
 pub(super) struct SubagentActivitySink {
@@ -138,6 +190,10 @@ pub(super) struct SubagentActivitySink {
 impl SubagentActivitySink {
     pub(super) fn has_filesystem_changes(&self) -> bool {
         !self.changed_files.is_empty()
+    }
+
+    pub(super) fn usage_metrics(&self) -> Option<crate::output::NormalizedUsageAggregate> {
+        self.usage_by_request.metrics()
     }
 
     pub(super) fn finish_assistant(&mut self, status: ActivityStatus) {
@@ -304,6 +360,7 @@ impl SubagentActivitySink {
             }
             | ActivityEvent::ToolStartedDetail { .. }
             | ActivityEvent::ToolResultDetail { .. }
+            | ActivityEvent::UsageSnapshot { .. }
             | ActivityEvent::Finished { .. } => true,
             ActivityEvent::FinalPreview {
                 id,
@@ -356,6 +413,7 @@ impl AgentOutputSink for SubagentActivitySink {
                 event,
                 OutputEvent::ToolStarted { .. }
                     | OutputEvent::ToolResult { .. }
+                    | OutputEvent::UsageSnapshot { .. }
                     | OutputEvent::CompactionCompleted { .. }
                     | OutputEvent::CompactionFailed { .. }
             )
@@ -426,14 +484,26 @@ impl AgentOutputSink for SubagentActivitySink {
                 reasoning_tokens,
                 source,
                 request_sequence,
-            } => self.activity_event(ActivityEvent::UsageUpdate {
-                id: self.parent_id.clone(),
-                current_tokens,
-                max_tokens,
-                reasoning_tokens,
-                source,
-                request_sequence,
-            }),
+            } => {
+                let request_started = self.usage_by_request.request_started(request_sequence);
+                self.activity_event(ActivityEvent::UsageUpdate {
+                    id: self.parent_id.clone(),
+                    current_tokens,
+                    max_tokens,
+                    reasoning_tokens,
+                    source,
+                    request_sequence,
+                })?;
+                if request_started && let Some(usage) = self.usage_by_request.metrics() {
+                    self.activity_event(ActivityEvent::UsageSnapshot {
+                        id: self.parent_id.clone(),
+                        usage,
+                        request_sequence,
+                        final_usage: false,
+                    })?;
+                }
+                Ok(())
+            }
             OutputEvent::FastObservation {
                 provider_id,
                 model,

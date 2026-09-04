@@ -1,4 +1,5 @@
 use super::profiles;
+use crate::output::NormalizedUsageAggregate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -88,6 +89,8 @@ pub struct SubagentTaskResult {
     pub session_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<NormalizedUsageAggregate>,
     pub changed_files: Vec<PathBuf>,
     pub output: String,
     #[serde(skip_serializing_if = "Option::is_none")]

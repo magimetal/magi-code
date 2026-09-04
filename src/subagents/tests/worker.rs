@@ -787,6 +787,10 @@ fn subagent_non_retryable_provider_error_is_not_retried() {
     .unwrap();
 
     assert_eq!(output.results[0].status, SubagentStatus::Failed);
+    let usage = output.results[0].usage.expect("usage from failed provider");
+    assert_eq!(usage.whole_run.effective_input, 40);
+    assert_eq!(usage.whole_run.output, 2);
+    assert_eq!(usage.latest, Some(usage.whole_run));
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
 }
 

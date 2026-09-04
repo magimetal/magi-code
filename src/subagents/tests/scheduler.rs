@@ -238,6 +238,12 @@ fn subagents_output_includes_total_tokens_when_provider_reports_usage() {
     assert_eq!(output.summary.total_tokens, Some(246));
     assert_eq!(output.results[0].total_tokens, Some(123));
     assert_eq!(output.results[1].total_tokens, Some(123));
+    for result in &output.results {
+        let usage = result.usage.expect("usage from provider");
+        assert_eq!(usage.whole_run.effective_input, 40);
+        assert_eq!(usage.whole_run.output, 2);
+        assert_eq!(usage.latest, Some(usage.whole_run));
+    }
 }
 
 #[test]
