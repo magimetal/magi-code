@@ -52,6 +52,7 @@ mod primary_agent_state;
 mod prompt_actions;
 mod prompt_state;
 mod provider_context;
+mod subagent_viewer;
 mod transcript_state;
 
 use activity_state::ActiveSubagentTranscript;
@@ -63,8 +64,8 @@ pub(crate) use modal::SessionPickerState;
 pub(crate) use modal::SkillsModalState;
 pub(crate) use modal::{
     ConnectProviderField, ConnectProviderStage, ConnectProviderState, LoginProviderEntry,
-    McpServerToggleRow, ModelToggleRow, PreviewMessage, SessionPickerFocus, SessionPickerRow,
-    SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
+    McpServerToggleRow, ModalKind, ModelToggleRow, PreviewMessage, SessionPickerFocus,
+    SessionPickerRow, SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
     SubagentProfileToggleRow, ThemeSaveState, ToolToggleRow,
 };
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
@@ -174,6 +175,7 @@ pub(crate) struct ScrollViewStates {
     pub(crate) mcp_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) tools_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) subagents_modal: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) subagent_viewer: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) models_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) rewind_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) usage_modal: RefCell<tui_scrollview::ScrollViewState>,
@@ -285,6 +287,8 @@ pub(crate) struct MissionControlState {
     pub(crate) activity_update_sequence: u64,
     pub(crate) subagent_card_rows: usize,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
+    pub(super) subagent_viewer_timeline_cache:
+        RefCell<subagent_viewer::SubagentViewerTimelineCache>,
     pub(super) final_assistant_plain_first_entries: RefCell<HashSet<usize>>,
     pub(super) final_assistant_rich_refresh_entries: RefCell<HashSet<usize>>,
     pub(super) final_assistant_plain_first_enabled: Cell<bool>,
@@ -420,6 +424,7 @@ impl MissionControlState {
             })
     }
 
+    #[cfg(test)]
     pub(crate) fn open_subagent_card_transcript(&mut self, task_id: ActivityId) -> bool {
         let mut ancestor = self
             .nodes

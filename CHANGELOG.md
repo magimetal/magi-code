@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added validated custom-provider inference headers with stable opaque conversation IDs, including OpenCode Go's `x-opencode-session` requirement.
+- Added a live `View Subagent` modal with batch tabs and shared transcript-card visuals.
 - Added the versioned, bounded app-service JSONL foundation over `magi-code --app service` for native frontends, with initialization, status, capability discovery, and protocol-only stdout (issue [#469](https://github.com/magimetal/magi-code/issues/469)).
 - Added full-runtime streamed agent turns to the app-service protocol, including fresh or existing sessions, ordered assistant deltas, authoritative terminal text, and cancellation on request or stdio EOF (issue [#464](https://github.com/magimetal/magi-code/issues/464)).
 

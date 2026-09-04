@@ -10,6 +10,29 @@ use ratatui::{
 use std::cell::RefCell;
 use tui_scrollview::{ScrollView, ScrollbarVisibility};
 
+use super::super::state::{MissionControlState, ModalKind};
+
+pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    match state.top_modal() {
+        Some(ModalKind::SubagentViewer) => draw_subagent_viewer_modal(frame, area, state),
+        Some(ModalKind::SessionPicker) => draw_sessions_modal(frame, area, state),
+        Some(ModalKind::Skills) => draw_skills_modal(frame, area, state),
+        Some(ModalKind::Mcp) => draw_mcp_modal(frame, area, state),
+        Some(ModalKind::Tools) => draw_tools_modal(frame, area, state),
+        Some(ModalKind::Subagents) => draw_subagents_modal(frame, area, state),
+        Some(ModalKind::Models) => draw_models_modal(frame, area, state),
+        Some(ModalKind::Usage) => draw_usage_modal(frame, area, state),
+        Some(ModalKind::SystemPrompt) => draw_system_prompt_modal(frame, area, state),
+        Some(ModalKind::Rewind) => draw_rewind_modal(frame, area, state),
+        Some(ModalKind::ConnectProvider) => draw_connect_provider(frame, area, state),
+        Some(ModalKind::LogoutConfirmation) => draw_logout_confirmation(frame, area, state),
+        Some(ModalKind::LogoutPicker) => draw_logout_picker(frame, area, state),
+        Some(ModalKind::ModelPicker) => draw_model_picker(frame, area, state),
+        Some(ModalKind::ThemePicker) => draw_theme_picker(frame, area, state),
+        None => {}
+    }
+}
+
 pub(super) mod auth;
 pub(super) mod mcp;
 pub(super) mod model;
@@ -17,6 +40,7 @@ pub(super) mod models;
 pub(super) mod rewind;
 pub(super) mod sessions;
 pub(super) mod skills;
+pub(super) mod subagent_viewer;
 pub(super) mod subagents;
 pub(super) mod system_prompt;
 pub(super) mod theme;
@@ -44,6 +68,8 @@ pub(crate) use sessions::{
 };
 pub(super) use skills::draw_skills_modal;
 pub(crate) use skills::skills_modal_list_area;
+pub(super) use subagent_viewer::draw_subagent_viewer_modal;
+pub(crate) use subagent_viewer::{subagent_viewer_tab_at, subagent_viewer_timeline_area};
 pub(super) use subagents::draw_subagents_modal;
 pub(crate) use subagents::subagents_modal_list_area;
 pub(super) use system_prompt::draw_system_prompt_modal;

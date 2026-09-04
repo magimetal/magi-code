@@ -41,6 +41,13 @@ pub(crate) fn key_viewports(
             visible_rows: area.height.max(1),
             wrap_width: render::scroll_view_content_width(area).max(1),
         });
+    let subagent_viewer_viewport =
+        render::subagent_viewer_timeline_area(terminal_area).map(|area| {
+            input::SystemPromptViewport {
+                visible_rows: area.height.max(1),
+                wrap_width: render::scroll_view_content_width(area).max(1),
+            }
+        });
     let connect_provider_modal_visible = render::connect_provider_modal_visible(terminal_area);
     let connect_provider_custom_field_visible =
         render::connect_provider_custom_field_visible(terminal_area);
@@ -119,6 +126,7 @@ pub(crate) fn key_viewports(
         logout_confirmation_action_row,
         model_picker: model_picker_viewport,
         sessions_modal: session_picker_viewport_value,
+        subagent_viewer: subagent_viewer_viewport,
         skills_modal: skills_modal_viewport,
         skills_scope_visible,
         mcp_modal: mcp_modal_viewport,

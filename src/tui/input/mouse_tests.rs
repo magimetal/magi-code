@@ -1383,12 +1383,22 @@ fn subagent_card_mouse_routes_exact_typed_controls_without_stealing_text_selecti
     let (column, row) = transcript_target_cell(area, &state, |target| {
         matches!(
             target,
-            crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript { task_id }
-                if task_id == &task_b
+            crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript {
+                batch_id,
+                task_id,
+            } if batch_id == &batch_b && task_id == &task_b
         )
     });
     state.expanded.remove(&batch_b);
     assert!(!state.expanded.contains(&batch_b));
+    let before = (
+        state.selected_activity_id(),
+        state.focus_pane,
+        state.expanded.clone(),
+        state.transcript_scroll_offset(),
+        state.detail_offset(),
+        state.selection.clone(),
+    );
     assert!(handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
@@ -1398,11 +1408,14 @@ fn subagent_card_mouse_routes_exact_typed_controls_without_stealing_text_selecti
         area,
         &mut state,
     ));
-    assert_eq!(state.selected_activity_id(), Some(task_b));
-    assert!(state.is_activity_detail_focused());
-    assert_eq!(state.detail_offset(), 0);
-    assert!(state.expanded.contains(&batch_b));
-    assert!(state.selection.is_none());
+    assert!(state.subagent_viewer_visible());
+    assert_eq!(state.subagent_viewer_selected_task_id(), Some(task_b));
+    assert_eq!(state.selected_activity_id(), before.0);
+    assert_eq!(state.focus_pane, before.1);
+    assert_eq!(state.expanded, before.2);
+    assert_eq!(state.transcript_scroll_offset(), before.3);
+    assert_eq!(state.detail_offset(), before.4);
+    assert_eq!(state.selection, before.5);
 }
 
 #[test]
@@ -1643,4 +1656,229 @@ fn modal_mouse_owns_right_column_rail_clicks_without_changing_focus() {
         10,
     );
     assert_modal_owns_right_column_rail_click(&mut model_picker, area);
+}
+
+#[test]
+fn subagent_viewer_mouse_scrolls_timeline_and_switches_tabs_without_fallthrough() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState::default();
+    let batch = crate::output::ActivityId::new("mouse-viewer-batch");
+    let first = batch.child("g1");
+    let second = batch.child("g2");
+    state.apply_activity_event(crate::output::ActivityEvent::Started {
+        id: batch.clone(),
+        parent_id: None,
+        kind: crate::output::ActivityKind::SubagentBatch,
+        status: crate::output::ActivityStatus::Running,
+        metadata: crate::output::ActivityMetadata::new("subagents"),
+    });
+    for task in [&first, &second] {
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: Some(batch.clone()),
+            kind: crate::output::ActivityKind::SubagentTask,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new(task.as_str()),
+        });
+    }
+    let detail = batch.child("g1/detail");
+    state.apply_activity_event(crate::output::ActivityEvent::Started {
+        id: detail.clone(),
+        parent_id: Some(first.clone()),
+        kind: crate::output::ActivityKind::Diagnostic,
+        status: crate::output::ActivityStatus::Running,
+        metadata: crate::output::ActivityMetadata::new("detail"),
+    });
+    state.apply_activity_event(crate::output::ActivityEvent::Delta {
+        id: detail,
+        preview: (0..30)
+            .map(|index| format!("viewer line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    });
+    assert!(state.open_subagent_viewer(batch, first.clone()));
+    state.selected = 7;
+    state.focus_pane = state::TuiFocusPane::ActivityDetail;
+    let underlying_before = (
+        state.selected_activity_id(),
+        state.focus_pane,
+        state.transcript_scroll_offset(),
+        state.detail_offset(),
+    );
+
+    let timeline = render::subagent_viewer_timeline_area(area).expect("viewer timeline");
+    let before_offset = state.subagent_viewer_scroll_offset(
+        timeline.height,
+        render::scroll_view_content_width(timeline).max(1),
+    );
+    assert!(matches!(
+        classify_mouse_event(
+            mouse(
+                crossterm::event::MouseEventKind::ScrollUp,
+                timeline.x,
+                timeline.y,
+            ),
+            area,
+            &state,
+            3,
+        ),
+        Some(input::DisplayCommand::Scroll(input::ScrollCommand {
+            target: input::ScrollTarget::SubagentViewer,
+            down: false,
+            ..
+        }))
+    ));
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::ScrollUp,
+            timeline.x,
+            timeline.y,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(
+        state.subagent_viewer_scroll_offset(
+            timeline.height,
+            render::scroll_view_content_width(timeline).max(1),
+        ) < before_offset
+    );
+    assert_eq!(
+        (
+            state.selected_activity_id(),
+            state.focus_pane,
+            state.transcript_scroll_offset(),
+            state.detail_offset(),
+        ),
+        underlying_before
+    );
+
+    let mut second_tab_cell = None;
+    'cells: for row in area.y..area.y.saturating_add(area.height) {
+        for column in area.x..area.x.saturating_add(area.width) {
+            if render::subagent_viewer_tab_at(area, &state, column, row) == Some(1) {
+                second_tab_cell = Some((column, row));
+                break 'cells;
+            }
+        }
+    }
+    let (column, row) = second_tab_cell.expect("second viewer tab");
+    assert_eq!(
+        classify_mouse_event(
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column,
+                row,
+            ),
+            area,
+            &state,
+            3,
+        ),
+        Some(input::DisplayCommand::Mouse(
+            input::MouseCommand::SelectSubagentViewerTab { visible_index: 1 }
+        ))
+    );
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert_eq!(state.subagent_viewer_selected_task_id(), Some(second));
+    assert_eq!(state.selected_activity_id(), underlying_before.0);
+
+    assert_eq!(
+        classify_mouse_event(
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                area.x,
+                area.y,
+            ),
+            area,
+            &state,
+            3,
+        ),
+        Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+    );
+}
+#[test]
+fn subagent_viewer_mouse_opens_for_a_tool_with_direct_sibling_tasks() {
+    let area = ratatui::layout::Rect::new(0, 0, 120, 40);
+    let mut state = state::MissionControlState::default();
+    let tool = crate::output::ActivityId::new("parent-tool");
+    let clicked = tool.child("g1");
+    let sibling = tool.child("g2");
+    let nested = clicked.child("nested");
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        crate::tui::transcript_cards::TranscriptActivityLink {
+            activity_id: tool.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(crate::output::ActivityEvent::Started {
+        id: tool.clone(),
+        parent_id: None,
+        kind: crate::output::ActivityKind::Tool,
+        status: crate::output::ActivityStatus::Running,
+        metadata: crate::output::ActivityMetadata::new("subagents • 2 tasks"),
+    });
+    for task in [&clicked, &sibling] {
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: Some(tool.clone()),
+            kind: crate::output::ActivityKind::SubagentTask,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new(
+                task.as_str().rsplit('/').next().unwrap_or(task.as_str()),
+            ),
+        });
+    }
+    state.apply_activity_event(crate::output::ActivityEvent::Started {
+        id: nested,
+        parent_id: Some(clicked.clone()),
+        kind: crate::output::ActivityKind::SubagentTask,
+        status: crate::output::ActivityStatus::Running,
+        metadata: crate::output::ActivityMetadata::new("nested task"),
+    });
+
+    let before = (state.selected_activity_id(), state.focus_pane);
+    let (column, row) = transcript_target_cell(area, &state, |target| {
+        matches!(
+            target,
+            crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript {
+                batch_id,
+                task_id,
+            } if batch_id == &tool && task_id == &clicked
+        )
+    });
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(state.subagent_viewer_visible());
+    let viewer = state
+        .modals
+        .subagent_viewer
+        .as_ref()
+        .expect("subagent viewer");
+    assert_eq!(viewer.batch_id, tool);
+    assert_eq!(viewer.selected_task_id, clicked);
+    assert_eq!(
+        state.subagent_viewer_selected_task_id(),
+        Some(clicked.clone())
+    );
+    assert_eq!(state.subagent_viewer_tabs(), vec![clicked, sibling]);
+    assert_eq!((state.selected_activity_id(), state.focus_pane), before);
 }

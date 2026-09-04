@@ -199,6 +199,111 @@ fn production_classifier_and_reducer_apply_prompt_edit_matrix() {
 }
 
 #[test]
+fn subagent_viewer_keys_route_to_bounded_modal_commands() {
+    let mut state = MissionControlState::default();
+    let batch = ActivityId::new("input-viewer-batch");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: batch.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("subagents"),
+    });
+    for task in ["g1", "g2"] {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: batch.child(task),
+            parent_id: Some(batch.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(task),
+        });
+    }
+    state.open_subagent_viewer(batch, ActivityId::new("input-viewer-batch/g1"));
+    let viewport = SystemPromptViewport {
+        visible_rows: 5,
+        wrap_width: 40,
+    };
+
+    let cases = [
+        (KeyCode::Tab, ModalCommand::SubagentViewerSelectNext),
+        (KeyCode::Right, ModalCommand::SubagentViewerSelectNext),
+        (KeyCode::BackTab, ModalCommand::SubagentViewerSelectPrevious),
+        (KeyCode::Left, ModalCommand::SubagentViewerSelectPrevious),
+        (KeyCode::Home, ModalCommand::SubagentViewerScrollHome),
+    ];
+    for (code, expected) in cases {
+        let (_, display) = classify_key_at(
+            key(code),
+            &state,
+            KeyViewports {
+                subagent_viewer: Some(viewport),
+                ..KeyViewports::default()
+            },
+            &[],
+            Instant::now(),
+        )
+        .into_parts();
+        let display = display.expect("viewer display command");
+        let actual = match display {
+            DisplayCommand::Batch(mut commands) => commands.pop().expect("viewer command"),
+            display => display,
+        };
+        assert_eq!(actual, DisplayCommand::Modal(expected));
+    }
+
+    for (code, down, rows) in [
+        (KeyCode::Up, false, 1),
+        (KeyCode::Down, true, 1),
+        (KeyCode::PageUp, false, 5),
+        (KeyCode::PageDown, true, 5),
+    ] {
+        let (_, display) = classify_key_at(
+            key(code),
+            &state,
+            KeyViewports {
+                subagent_viewer: Some(viewport),
+                ..KeyViewports::default()
+            },
+            &[],
+            Instant::now(),
+        )
+        .into_parts();
+        let display = display.expect("viewer scroll command");
+        let actual = match display {
+            DisplayCommand::Batch(mut commands) => commands.pop().expect("viewer command"),
+            display => display,
+        };
+        assert_eq!(
+            actual,
+            DisplayCommand::Scroll(ScrollCommand {
+                target: ScrollTarget::SubagentViewer,
+                down,
+                rows,
+                visible_rows: 5,
+                wrap_width: 40,
+            })
+        );
+    }
+
+    let (_, display) = classify_key_at(
+        key(KeyCode::End),
+        &state,
+        KeyViewports {
+            subagent_viewer: Some(viewport),
+            ..KeyViewports::default()
+        },
+        &[],
+        Instant::now(),
+    )
+    .into_parts();
+    assert!(matches!(
+        display,
+        Some(DisplayCommand::Batch(commands))
+            if matches!(commands.last(), Some(DisplayCommand::Modal(ModalCommand::SubagentViewerScrollEnd { viewport: actual })) if *actual == viewport)
+    ));
+}
+
+#[test]
 fn plain_tab_classifier_emits_next_primary_pane_command() {
     let state = MissionControlState::default();
     let (action, display) = classify_key_at(

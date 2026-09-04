@@ -44,6 +44,7 @@ pub(crate) enum MouseScrollTarget {
     SessionPreview,
     SystemPrompt,
     RewindModal,
+    SubagentViewer,
     Transcript,
     ActivityTree,
     Detail,
@@ -61,7 +62,8 @@ pub(crate) fn mouse_scroll_batch(
     terminal_area: ratatui::layout::Rect,
     state: &state::MissionControlState,
 ) -> Option<MouseScrollBatch> {
-    if state.theme_picker_visible() {
+    let top_modal = state.top_modal();
+    if top_modal == Some(state::ModalKind::ThemePicker) {
         return None;
     }
     use crossterm::event::MouseEventKind;
@@ -72,7 +74,16 @@ pub(crate) fn mouse_scroll_batch(
         return None;
     }
 
-    if state.session_picker_visible() {
+    if top_modal == Some(state::ModalKind::SubagentViewer) {
+        return render::subagent_viewer_timeline_area(terminal_area)
+            .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+            .map(|_| MouseScrollBatch {
+                target: MouseScrollTarget::SubagentViewer,
+                kind: mouse.kind,
+            });
+    }
+
+    if top_modal == Some(state::ModalKind::SessionPicker) {
         if render::sessions_modal_list_area(terminal_area)
             .is_some_and(|area| point_in_rect(mouse.column, mouse.row, area))
         {
@@ -92,7 +103,7 @@ pub(crate) fn mouse_scroll_batch(
         return None;
     }
 
-    if state.system_prompt_modal_visible() {
+    if top_modal == Some(state::ModalKind::SystemPrompt) {
         return render::system_prompt_text_area(terminal_area)
             .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
             .map(|_| MouseScrollBatch {
@@ -101,13 +112,17 @@ pub(crate) fn mouse_scroll_batch(
             });
     }
 
-    if state.rewind_modal_visible() {
+    if top_modal == Some(state::ModalKind::Rewind) {
         return render::rewind_modal_text_area(terminal_area)
             .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
             .map(|_| MouseScrollBatch {
                 target: MouseScrollTarget::RewindModal,
                 kind: mouse.kind,
             });
+    }
+
+    if top_modal.is_some() {
+        return None;
     }
 
     let layout = render::layout_for(terminal_area, state);
@@ -135,11 +150,40 @@ pub(crate) fn classify_mouse_event(
 ) -> Option<input::DisplayCommand> {
     use crossterm::event::{MouseButton, MouseEventKind};
 
-    if state.theme_picker_visible() {
+    let top_modal = state.top_modal();
+    if top_modal == Some(state::ModalKind::ThemePicker) {
         return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
     }
 
-    if state.session_picker_visible() {
+    if top_modal == Some(state::ModalKind::SubagentViewer) {
+        let command = match mouse.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                render::subagent_viewer_timeline_area(terminal_area)
+                    .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+                    .map(|area| {
+                        input::DisplayCommand::Scroll(input::ScrollCommand {
+                            target: input::ScrollTarget::SubagentViewer,
+                            down: mouse.kind == MouseEventKind::ScrollDown,
+                            rows: scroll_rows,
+                            visible_rows: area.height.max(1),
+                            wrap_width: render::scroll_view_content_width(area).max(1),
+                        })
+                    })
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                render::subagent_viewer_tab_at(terminal_area, state, mouse.column, mouse.row).map(
+                    |visible_index| {
+                        input::DisplayCommand::Mouse(input::MouseCommand::SelectSubagentViewerTab {
+                            visible_index,
+                        })
+                    },
+                )
+            }
+            _ => None,
+        };
+        return Some(command.unwrap_or(input::DisplayCommand::Mouse(input::MouseCommand::Consume)));
+    }
+    if top_modal == Some(state::ModalKind::SessionPicker) {
         let command = match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 if let Some(area) = render::sessions_modal_list_area(terminal_area)
@@ -188,15 +232,19 @@ pub(crate) fn classify_mouse_event(
         return Some(command.unwrap_or(input::DisplayCommand::Mouse(input::MouseCommand::Consume)));
     }
 
-    if state.skills_modal_visible()
-        || state.mcp_modal_visible()
-        || state.tools_modal_visible()
-        || state.subagents_modal_visible()
-    {
+    if matches!(
+        top_modal,
+        Some(
+            state::ModalKind::Skills
+                | state::ModalKind::Mcp
+                | state::ModalKind::Tools
+                | state::ModalKind::Subagents
+        )
+    ) {
         return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
     }
 
-    if state.system_prompt_modal_visible()
+    if top_modal == Some(state::ModalKind::SystemPrompt)
         && matches!(
             mouse.kind,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
@@ -215,7 +263,7 @@ pub(crate) fn classify_mouse_event(
             });
     }
 
-    if state.rewind_modal_visible()
+    if top_modal == Some(state::ModalKind::Rewind)
         && matches!(
             mouse.kind,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
@@ -234,7 +282,7 @@ pub(crate) fn classify_mouse_event(
             });
     }
 
-    if state.any_modal_visible() {
+    if top_modal.is_some() {
         return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
     }
 
@@ -373,8 +421,9 @@ pub(crate) fn classify_mouse_event(
                         input::MouseCommand::FollowSubagentCard { batch_id }
                     }
                     crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript {
+                        batch_id,
                         task_id,
-                    } => input::MouseCommand::OpenSubagentTranscript { task_id },
+                    } => input::MouseCommand::OpenSubagentViewer { batch_id, task_id },
                 }))
             } else {
                 layout
