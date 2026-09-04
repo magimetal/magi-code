@@ -1,6 +1,5 @@
-use crate::config::SettingsScope;
-use crate::tui::single_line_field::SingleLineField;
-
+use crate::{config::SettingsScope, output::ActivityId, tui::single_line_field::SingleLineField};
+use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
 fn clamp_picker_selection(selected: &mut usize, item_count: usize) {
@@ -612,6 +611,38 @@ pub(crate) struct RewindModalState {
     pub(crate) dry_run: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModalKind {
+    SubagentViewer,
+    SessionPicker,
+    Skills,
+    Mcp,
+    Tools,
+    Subagents,
+    Models,
+    Usage,
+    SystemPrompt,
+    Rewind,
+    ConnectProvider,
+    LogoutConfirmation,
+    LogoutPicker,
+    ModelPicker,
+    ThemePicker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SubagentViewerTabState {
+    pub(crate) offset: usize,
+    pub(crate) follow_live: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SubagentViewerState {
+    pub(crate) batch_id: ActivityId,
+    pub(crate) selected_task_id: ActivityId,
+    pub(crate) tab_states: HashMap<ActivityId, SubagentViewerTabState>,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ModalState {
     pub(crate) model_picker: Option<ModelPickerState>,
@@ -627,6 +658,7 @@ pub(crate) struct ModalState {
     pub(crate) subagents_modal: Option<SubagentsModalState>,
     pub(crate) models_modal: Option<ModelsModalState>,
     pub(crate) session_picker: Option<SessionPickerState>,
+    pub(crate) subagent_viewer: Option<SubagentViewerState>,
     pub(crate) theme_picker: Option<ThemePickerState>,
 }
 
@@ -673,22 +705,42 @@ fn format_preview_message(message: &PreviewMessage) -> String {
 }
 
 impl MissionControlState {
-    pub(crate) fn any_modal_visible(&self) -> bool {
-        self.modals.model_picker.is_some()
-            || self.modals.connect_provider.is_some()
-            || self.modals.logout_picker.is_some()
-            || self.modals.logout_confirmation.is_some()
-            || self.modals.system_prompt_modal.is_some()
-            || self.modals.usage_modal.is_some()
-            || self.modals.rewind_modal.is_some()
-            || self.modals.skills_modal.is_some()
-            || self.modals.mcp_modal.is_some()
-            || self.modals.tools_modal.is_some()
-            || self.modals.subagents_modal.is_some()
-            || self.modals.models_modal.is_some()
-            || self.modals.session_picker.is_some()
-            || self.modals.theme_picker.is_some()
+    pub(crate) fn top_modal(&self) -> Option<ModalKind> {
+        if self.modals.subagent_viewer.is_some() {
+            Some(ModalKind::SubagentViewer)
+        } else if self.modals.session_picker.is_some() {
+            Some(ModalKind::SessionPicker)
+        } else if self.modals.skills_modal.is_some() {
+            Some(ModalKind::Skills)
+        } else if self.modals.mcp_modal.is_some() {
+            Some(ModalKind::Mcp)
+        } else if self.modals.tools_modal.is_some() {
+            Some(ModalKind::Tools)
+        } else if self.modals.subagents_modal.is_some() {
+            Some(ModalKind::Subagents)
+        } else if self.modals.models_modal.is_some() {
+            Some(ModalKind::Models)
+        } else if self.modals.usage_modal.is_some() {
+            Some(ModalKind::Usage)
+        } else if self.modals.system_prompt_modal.is_some() {
+            Some(ModalKind::SystemPrompt)
+        } else if self.modals.rewind_modal.is_some() {
+            Some(ModalKind::Rewind)
+        } else if self.modals.connect_provider.is_some() {
+            Some(ModalKind::ConnectProvider)
+        } else if self.modals.logout_confirmation.is_some() {
+            Some(ModalKind::LogoutConfirmation)
+        } else if self.modals.logout_picker.is_some() {
+            Some(ModalKind::LogoutPicker)
+        } else if self.modals.model_picker.is_some() {
+            Some(ModalKind::ModelPicker)
+        } else if self.modals.theme_picker.is_some() {
+            Some(ModalKind::ThemePicker)
+        } else {
+            None
+        }
     }
+
     pub(crate) fn theme_picker_preview_id(&self) -> Option<&str> {
         self.modals
             .theme_picker

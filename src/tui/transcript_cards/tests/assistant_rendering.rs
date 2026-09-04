@@ -133,3 +133,40 @@ fn unknown_legacy_prefix_is_diagnostic_not_empty() {
     };
     assert_eq!(roles(&state), vec![TranscriptCardRole::Diagnostic]);
 }
+#[test]
+fn activity_viewer_matches_canonical_completed_assistant_markdown_card() {
+    let text = "**bold assistant output**";
+    let mut state = MissionControlState::default();
+    state.transcript.push_back(format!("assistant: {text}"));
+    let id = ActivityId::new("assistant-viewer-parity");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: id.clone(),
+        preview: text.to_string(),
+    });
+
+    let transcript = visual_lines(&state, 80);
+    let activity = activity_card_visual_lines(
+        &state,
+        state.nodes.get(&id).expect("assistant activity"),
+        80,
+        false,
+    );
+    assert_eq!(transcript.len(), activity.len() + 1);
+    assert_eq!(
+        transcript[..transcript.len() - 1]
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>(),
+        activity
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>()
+    );
+}

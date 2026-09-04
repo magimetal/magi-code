@@ -77,10 +77,10 @@ pub(crate) enum TranscriptHitTarget {
         batch_id: crate::output::ActivityId,
     },
     OpenTranscript {
+        batch_id: crate::output::ActivityId,
         task_id: crate::output::ActivityId,
     },
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TranscriptHitRegion {
     pub(crate) columns: Range<u16>,
@@ -622,6 +622,35 @@ fn cached_card_visual_block(
         .borrow_mut()
         .insert_visual_block(width, cache_index, block.clone());
     block
+}
+
+pub(crate) fn activity_card_visual_lines(
+    state: &MissionControlState,
+    node: &crate::tui::activity::ActivityNode,
+    width: u16,
+    prepend_blank: bool,
+) -> Vec<TranscriptVisualLine> {
+    let card = super::projection::project_activity_card(state, node);
+    card_visual_lines_uncached(state, &card, usize::MAX, false, width.max(1), prepend_blank)
+}
+
+pub(crate) fn activity_viewer_notice_visual_line(
+    state: &MissionControlState,
+    width: u16,
+    text: impl Into<String>,
+) -> TranscriptVisualLine {
+    let width = width.max(1);
+    let style = state.theme.muted(false).bg(state.theme.surface_panel());
+    TranscriptVisualLine {
+        line: wide_body_line(vec![Span::styled(text.into(), style)], width, style),
+        copy_text: String::new(),
+        copy_byte_range: None,
+        copyable: false,
+        copy_continuation: false,
+        visual_copy_column_offset: 0,
+        visual_copy_byte_boundaries: Vec::new(),
+        hit_regions: Vec::new(),
+    }
 }
 
 fn card_visual_lines_uncached(
@@ -1425,7 +1454,7 @@ fn append_subagent_card_body_lines(
     push_subagent_card_row(lines, Vec::new(), width, body_style);
 
     let follow = "[Follow live]";
-    let open = "[Open transcript ↗]";
+    let open = "[View Subagent ↗]";
     let available = subagent_card_content_width(width);
     let controls_width = UnicodeWidthStr::width(follow)
         .saturating_add(1)
@@ -1443,7 +1472,10 @@ fn append_subagent_card_body_lines(
             SubagentCardSegment::control(
                 open,
                 theme.accent(active).add_modifier(Modifier::BOLD),
-                TranscriptHitTarget::OpenTranscript { task_id },
+                TranscriptHitTarget::OpenTranscript {
+                    batch_id: batch_id.clone(),
+                    task_id,
+                },
             )
         });
     if controls_width > available {

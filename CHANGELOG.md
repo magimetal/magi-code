@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added validated custom-provider inference headers with stable opaque conversation IDs, including OpenCode Go's `x-opencode-session` requirement.
+- Added a live `View Subagent` modal with batch tabs and shared transcript-card visuals.
 
 ### Fixed
 

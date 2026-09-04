@@ -1,7 +1,9 @@
 use super::{BASH_MODE_RESPONSE_TITLE, PREVIEW_LINE_MAX_DISPLAY_WIDTH, TOOL_PREVIEW_LINES};
 use crate::{
     hash::stable_hash,
-    output::{ActivityId, ActivityStatus, redact_sensitive_text, sanitize_display_controls},
+    output::{
+        ActivityId, ActivityKind, ActivityStatus, redact_sensitive_text, sanitize_display_controls,
+    },
     rendering::{DisplayLine, RenderInputKind, render},
     tools::ToolCapability,
     tui::{
@@ -127,6 +129,130 @@ pub(crate) struct SubagentCardSummary {
     pub(crate) selected_task_id: Option<String>,
     pub(crate) follow_live: bool,
     pub(crate) batch_id: Option<ActivityId>,
+}
+
+pub(crate) fn project_activity_card(
+    state: &MissionControlState,
+    node: &crate::tui::activity::ActivityNode,
+) -> TranscriptCard {
+    // Activity cards do not correspond to transcript rows, so they use a
+    // sentinel index. This also prevents a viewer card from being mistaken
+    // for a transcript Bash response.
+    let id = TranscriptCardId {
+        entry_index: usize::MAX,
+    };
+    let mut card = match &node.kind {
+        ActivityKind::Tool | ActivityKind::SubagentBatch => {
+            project_activity_tool_card(state, id, node)
+        }
+        ActivityKind::Assistant => {
+            let source = activity_detail_or_preview(node);
+            if node.metadata.label.starts_with("reasoning") {
+                basic_card(id, TranscriptCardRole::Reasoning, "Reasoning", source)
+            } else {
+                assistant_card(
+                    id,
+                    source,
+                    matches!(
+                        node.status,
+                        ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing
+                    ),
+                    false,
+                )
+            }
+        }
+        ActivityKind::SubagentTask => basic_card(
+            id,
+            TranscriptCardRole::Tool,
+            "Subagent Task",
+            activity_preview_or_label(node),
+        ),
+        ActivityKind::Hook => basic_card(
+            id,
+            TranscriptCardRole::Diagnostic,
+            "Hook",
+            activity_preview_or_label(node),
+        ),
+        ActivityKind::ProviderContextInjection => basic_card(
+            id,
+            TranscriptCardRole::Diagnostic,
+            "Provider Context",
+            activity_preview_or_label(node),
+        ),
+        ActivityKind::Diagnostic => basic_card(
+            id,
+            TranscriptCardRole::Diagnostic,
+            "Diagnostic",
+            activity_preview_or_label(node),
+        ),
+        ActivityKind::Compaction => basic_card(
+            id,
+            TranscriptCardRole::Compaction,
+            "Compaction",
+            activity_preview_or_label(node),
+        ),
+    };
+
+    if !matches!(&node.kind, ActivityKind::Tool | ActivityKind::SubagentBatch) {
+        card.metadata = activity_card_metadata(node);
+    }
+    card.status = transcript_status_from_activity(node.status);
+    normalize_projected_card(card)
+}
+
+fn project_activity_tool_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    node: &crate::tui::activity::ActivityNode,
+) -> TranscriptCard {
+    let tool_name = if node.kind == ActivityKind::SubagentBatch {
+        ToolCapability::Subagents.canonical_name().to_string()
+    } else {
+        node.tool_detail
+            .as_ref()
+            .and_then(|detail| nonempty_trimmed(detail.tool_name.as_ref()))
+            .map(str::to_string)
+            .or_else(|| tool_name_from_activity_label(&node.metadata.label).map(str::to_string))
+            .unwrap_or_else(|| "Tool".to_string())
+    };
+    tool_adapters::project_tool_card(
+        state,
+        id,
+        Some(TranscriptActivityLink {
+            activity_id: node.id.clone(),
+            tool_name,
+        }),
+        &node.preview,
+    )
+}
+
+fn activity_detail_or_preview(node: &crate::tui::activity::ActivityNode) -> &str {
+    node.metadata
+        .detail
+        .as_deref()
+        .filter(|detail| !detail.trim().is_empty())
+        .unwrap_or(node.preview.as_str())
+}
+
+fn activity_preview_or_label(node: &crate::tui::activity::ActivityNode) -> &str {
+    if node.preview.trim().is_empty() {
+        node.metadata.label.as_str()
+    } else {
+        node.preview.as_str()
+    }
+}
+
+fn activity_card_metadata(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
+    ["identity", "agent", "provider", "model", "reasoning"]
+        .into_iter()
+        .filter_map(|wanted| {
+            node.metadata
+                .fields
+                .iter()
+                .find(|(key, value)| key == wanted && !value.trim().is_empty())
+                .map(|(_, value)| format!("{wanted} • {}", sanitized_single_line(value)))
+        })
+        .collect()
 }
 
 pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> {
