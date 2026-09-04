@@ -328,6 +328,7 @@ fn custom_provider_openai_enriches_from_fixture_and_preserves_provider_id() {
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
 
@@ -414,6 +415,7 @@ fn custom_provider_missing_models_dev_provider_falls_back_to_provider_id() {
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let entry = ModelCatalogEntry::new("hosted-provider", "gpt-5.5");
 
@@ -457,6 +459,7 @@ fn custom_provider_invalid_base_url_falls_back_to_provider_id_namespace() {
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let entry = ModelCatalogEntry::new("invalid-provider", "gpt-5.5");
 
@@ -504,6 +507,7 @@ fn custom_provider_openai_base_does_not_override_provider_id_fallback() {
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let entry = ModelCatalogEntry::new("custom-openai", "gpt-5.5");
 
@@ -549,6 +553,7 @@ fn custom_provider_id_openai_falls_back_to_openai_namespace() {
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
 
@@ -603,6 +608,7 @@ fn custom_provider_explicit_models_dev_provider_overrides_provider_id_fallback()
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let entry = ModelCatalogEntry::new("hosted-provider", "gpt-5.5");
 
@@ -638,6 +644,7 @@ fn custom_provider_catalog_includes_extra_models_and_dedupes_live_models() {
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: vec!["glm-5.2".to_string(), "glm-5.1".to_string()],
+        request_headers: Default::default(),
     };
     let models_dev = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
         attempted: true,
@@ -686,6 +693,7 @@ fn custom_provider_catalog_skips_unknown_models_dev_namespace() {
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let entry = ModelCatalogEntry::new("missing-provider", "gpt-test");
 

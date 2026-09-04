@@ -34,7 +34,8 @@ pub(crate) use codex_auth::{
     refreshed_codex_auth_state,
 };
 pub use custom_provider_config::{
-    CustomProviderConfig, CustomProviderFastMode, CustomReasoningProtocol,
+    CustomProviderConfig, CustomProviderFastMode, CustomProviderHeaderValue,
+    CustomReasoningProtocol,
 };
 pub(crate) use custom_provider_config::{
     derive_custom_provider_id, looks_like_secret_value, make_custom_provider_config,
@@ -2517,6 +2518,7 @@ mod tests {
                     supports_text_verbosity: false,
                     reasoning_protocol: CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
+                    request_headers: BTreeMap::new(),
                 },
             )]),
             thinking_level: ThinkingLevel::Default,

@@ -690,6 +690,7 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::AnthropicLike,
         extra_models: vec!["extra-model".to_string()],
+        request_headers: Default::default(),
     };
     crate::config::write_settings(
         &app.config.paths,

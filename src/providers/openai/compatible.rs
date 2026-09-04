@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use serde_json::Value;
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use super::{
     Provider,
@@ -21,7 +21,7 @@ use super::{
     },
     headers::{model_catalog_headers, sse_json_headers},
 };
-use crate::config::CustomReasoningProtocol;
+use crate::config::{CustomProviderHeaderValue, CustomReasoningProtocol};
 
 #[derive(Clone)]
 pub struct OpenAiCompatibleProvider<T> {
@@ -37,6 +37,8 @@ pub struct OpenAiCompatibleProvider<T> {
     max_output_tokens: Option<u64>,
     supports_text_verbosity: bool,
     service_tier: Option<String>,
+    request_headers: BTreeMap<String, CustomProviderHeaderValue>,
+    fallback_conversation_id: String,
 }
 
 impl<T: fmt::Debug> fmt::Debug for OpenAiCompatibleProvider<T> {
@@ -51,6 +53,10 @@ impl<T: fmt::Debug> fmt::Debug for OpenAiCompatibleProvider<T> {
             .field("use_responses_endpoint", &self.use_responses_endpoint)
             .field("provider_id", &self.provider_id)
             .field("transport", &self.transport)
+            .field(
+                "request_headers",
+                &self.request_headers.keys().collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -77,6 +83,8 @@ impl<T> OpenAiCompatibleProvider<T> {
             max_output_tokens: None,
             supports_text_verbosity: false,
             service_tier: None,
+            request_headers: BTreeMap::new(),
+            fallback_conversation_id: format!("magi-code-conversation-{}", uuid::Uuid::new_v4()),
             transport,
         }
     }
@@ -96,6 +104,14 @@ impl<T> OpenAiCompatibleProvider<T> {
     ) -> Self {
         self.reasoning_protocol = protocol;
         self.max_output_tokens = max_output_tokens;
+        self
+    }
+
+    pub fn with_request_headers(
+        mut self,
+        request_headers: BTreeMap<String, CustomProviderHeaderValue>,
+    ) -> Self {
+        self.request_headers = request_headers;
         self
     }
 
@@ -125,10 +141,20 @@ impl<T> OpenAiCompatibleProvider<T> {
         if let Some(service_tier) = self.service_tier.as_deref() {
             body["service_tier"] = serde_json::json!(service_tier);
         }
+        let mut headers = sse_json_headers(self.api_key.as_deref());
+        let conversation_id = request
+            .conversation_id()
+            .unwrap_or(&self.fallback_conversation_id);
+        for (name, value) in &self.request_headers {
+            let value = match value {
+                CustomProviderHeaderValue::ConversationId => conversation_id,
+            };
+            headers.insert(name.clone(), value.to_string());
+        }
         HttpRequest {
             method: "POST".to_string(),
             url,
-            headers: sse_json_headers(self.api_key.as_deref()),
+            headers,
             body,
         }
     }

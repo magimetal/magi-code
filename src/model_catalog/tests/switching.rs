@@ -419,6 +419,7 @@ fn custom_model_switch_uses_target_fresh_cache_without_live_discovery() {
                         supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
+                        request_headers: Default::default(),
                     },
                 ),
                 (
@@ -433,6 +434,7 @@ fn custom_model_switch_uses_target_fresh_cache_without_live_discovery() {
                         supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
+                        request_headers: Default::default(),
                     },
                 ),
             ]),
@@ -498,6 +500,7 @@ fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
                     supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
+                    request_headers: Default::default(),
                 },
             )]),
             ..Default::default()

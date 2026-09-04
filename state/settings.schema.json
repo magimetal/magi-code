@@ -384,6 +384,12 @@
         "reasoning_protocol": {
           "$ref": "#/$defs/CustomReasoningProtocol"
         },
+        "request_headers": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CustomProviderHeaderValue"
+          }
+        },
         "supports_text_verbosity": {
           "type": "boolean"
         },
@@ -432,6 +438,22 @@
       "required": [
         "service_tier",
         "models"
+      ]
+    },
+    "CustomProviderHeaderValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "const": "conversation_id"
+            }
+          },
+          "required": [
+            "source"
+          ]
+        }
       ]
     },
     "CustomReasoningProtocol": {

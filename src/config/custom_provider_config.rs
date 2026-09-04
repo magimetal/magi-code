@@ -1,6 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::Settings;
 
@@ -10,6 +10,14 @@ pub enum CustomReasoningProtocol {
     #[default]
     GptLike,
     AnthropicLike,
+}
+
+pub(crate) const MAX_CUSTOM_PROVIDER_REQUEST_HEADERS: usize = 32;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum CustomProviderHeaderValue {
+    ConversationId,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -46,6 +54,8 @@ pub struct CustomProviderConfig {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub extra_models: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub request_headers: BTreeMap<String, CustomProviderHeaderValue>,
 }
 
 pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::Result<()> {
@@ -77,6 +87,48 @@ pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::
         normalized_extra_models(&custom.extra_models).map_err(|error| {
             anyhow::anyhow!("custom provider '{id}' has invalid extra_models: {error}")
         })?;
+        validate_custom_provider_request_headers(id, &custom.request_headers)?;
+    }
+    Ok(())
+}
+
+fn validate_custom_provider_request_headers(
+    provider_id: &str,
+    headers: &BTreeMap<String, CustomProviderHeaderValue>,
+) -> anyhow::Result<()> {
+    if headers.len() > MAX_CUSTOM_PROVIDER_REQUEST_HEADERS {
+        anyhow::bail!(
+            "custom provider '{provider_id}' request_headers must contain at most {MAX_CUSTOM_PROVIDER_REQUEST_HEADERS} entries"
+        );
+    }
+    let mut normalized = BTreeSet::new();
+    for name in headers.keys() {
+        reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
+            anyhow::anyhow!(
+                "custom provider '{provider_id}' has invalid request header name '{name}'"
+            )
+        })?;
+        let lower = name.to_ascii_lowercase();
+        if !normalized.insert(lower.clone()) {
+            anyhow::bail!(
+                "custom provider '{provider_id}' has duplicate request header name '{name}' (names are case-insensitive)"
+            );
+        }
+        if matches!(
+            lower.as_str(),
+            "accept"
+                | "authorization"
+                | "content-length"
+                | "content-type"
+                | "host"
+                | "proxy-authorization"
+                | "transfer-encoding"
+                | "user-agent"
+        ) {
+            anyhow::bail!(
+                "custom provider '{provider_id}' request_headers must not override transport-owned header '{name}'"
+            );
+        }
     }
     Ok(())
 }
@@ -284,6 +336,7 @@ pub(crate) fn make_custom_provider_config(
         supports_text_verbosity: false,
         reasoning_protocol: CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: BTreeMap::new(),
     })
 }
 
@@ -479,6 +532,7 @@ mod tests {
                     supports_text_verbosity: false,
                     reasoning_protocol: CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
+                    request_headers: BTreeMap::new(),
                 },
             )]
             .into(),
@@ -502,6 +556,41 @@ mod tests {
             validate_custom_provider_settings(&settings_with_fast_models(fast_mode.models.clone()))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn request_headers_parse_conversation_source_and_reject_owned_or_duplicate_names() {
+        let config: CustomProviderConfig = serde_json::from_value(serde_json::json!({
+            "label": "Provider",
+            "base_url": "https://example.test",
+            "request_headers": {
+                "x-opencode-session": {"source": "conversation_id"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            config.request_headers.get("x-opencode-session"),
+            Some(&CustomProviderHeaderValue::ConversationId)
+        );
+
+        for headers in [
+            BTreeMap::from([(
+                "Authorization".to_string(),
+                CustomProviderHeaderValue::ConversationId,
+            )]),
+            BTreeMap::from([
+                (
+                    "X-Session".to_string(),
+                    CustomProviderHeaderValue::ConversationId,
+                ),
+                (
+                    "x-session".to_string(),
+                    CustomProviderHeaderValue::ConversationId,
+                ),
+            ]),
+        ] {
+            assert!(validate_custom_provider_request_headers("provider", &headers).is_err());
+        }
     }
 
     #[test]
