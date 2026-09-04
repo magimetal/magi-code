@@ -5,6 +5,78 @@ fn usage_error(message: impl Into<String>) -> AppError {
     AppError::usage(anyhow::anyhow!(message.into()))
 }
 
+pub(super) fn validate_app_launch(args: &CliArgs) -> AppResult<()> {
+    if args.app.is_none() {
+        return Ok(());
+    }
+    if args.print {
+        return Err(usage_error(
+            "--app cannot be combined with --print; use one mode per invocation",
+        ));
+    }
+    if args.tui {
+        return Err(usage_error(
+            "--app cannot be combined with --tui; use one mode per invocation",
+        ));
+    }
+    if args.initial_prompt.is_some() {
+        return Err(usage_error(
+            "--app cannot be combined with --prompt; service mode does not accept an initial prompt",
+        ));
+    }
+    if args.model.is_some() {
+        return Err(usage_error(
+            "--app cannot be combined with --model; service mode does not select a model",
+        ));
+    }
+    if args.provider.is_some() {
+        return Err(usage_error(
+            "--app cannot be combined with --provider; service mode does not select a provider",
+        ));
+    }
+    if args.api_key.is_some() {
+        return Err(usage_error(
+            "--app cannot be combined with --api-key; service mode does not accept credentials",
+        ));
+    }
+    if args.color.is_some() {
+        return Err(usage_error(
+            "--app cannot be combined with --color; service mode does not render terminal output",
+        ));
+    }
+    if args.theme.is_some() {
+        return Err(usage_error(
+            "--app cannot be combined with --theme; service mode does not render terminal output",
+        ));
+    }
+    if args.no_session {
+        return Err(usage_error(
+            "--app cannot be combined with --no-session; service mode does not attach sessions",
+        ));
+    }
+    if args.continue_session {
+        return Err(usage_error(
+            "--app cannot be combined with --continue; service mode does not attach sessions",
+        ));
+    }
+    if args.resume.is_some() {
+        return Err(usage_error(
+            "--app cannot be combined with --resume; service mode does not attach sessions",
+        ));
+    }
+    if args.command.is_some() {
+        return Err(usage_error(
+            "--app cannot be combined with subcommands; use one mode per invocation",
+        ));
+    }
+    if !args.prompt.is_empty() {
+        return Err(usage_error(
+            "--app does not accept trailing PROMPT arguments",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
     if args.print {
         return Err(usage_error(
@@ -148,6 +220,31 @@ pub(super) fn validate_tui_launch(args: &CliArgs) -> AppResult<()> {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn service_app_accepts_only_the_service_mode_flags() {
+        let args = CliArgs::parse_from(["magi-code", "--app", "service"]);
+
+        assert!(validate_app_launch(&args).is_ok());
+    }
+
+    #[test]
+    fn service_app_rejects_other_launch_modes_and_inputs() {
+        let cases = [
+            (vec!["magi-code", "--app", "service", "--print"], "--print"),
+            (vec!["magi-code", "--app", "service", "--tui"], "--tui"),
+            (
+                vec!["magi-code", "--app", "service", "--provider", "anthropic"],
+                "--provider",
+            ),
+            (vec!["magi-code", "--app", "service", "prompt"], "PROMPT"),
+        ];
+        for (argv, expected) in cases {
+            let args = CliArgs::parse_from(argv);
+            let error = validate_app_launch(&args).unwrap_err().to_string();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+    }
 
     #[test]
     fn initial_prompt_requires_tui() {

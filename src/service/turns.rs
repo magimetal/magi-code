@@ -1,0 +1,1189 @@
+#[cfg(test)]
+use super::{
+    dispatcher::ServiceDispatcher,
+    protocol::{ASSISTANT_DELTA_EVENT, TURN_TERMINAL_EVENT, terminal_text_fits},
+};
+use super::{
+    dispatcher::{RequestIdGuard, ServiceOutbound},
+    protocol::{
+        ResponsePayload, ServiceErrorCode, ServiceEvent, ServiceMessage, ServiceRequest,
+        ServiceResponse, TurnCancelResult, TurnStartResult, TurnTerminalStatus,
+    },
+};
+use crate::{
+    agent::{self, AgentOutputSink},
+    cancellation::is_run_canceled,
+    config::{CliConfigOverrides, EffectiveConfig, McPaths, Settings},
+    instructions::{InstructionFile, discover_agents_with_additional_markdown},
+    mcp::manager::McpManager,
+    output::OutputEvent,
+    sessions::{Session, SessionEventKind, SessionManager, TurnStatus, TurnStatusPayload},
+    skills::{SkillDiscovery, SkillRoots, discover_skills, filter_enabled_skills},
+};
+use anyhow::Result;
+use crossbeam_channel::Sender;
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+};
+use uuid::Uuid;
+
+pub(crate) const MAX_ACTIVE_TURNS: usize = 4;
+pub(crate) const INPUT_QUEUE_CAPACITY: usize = 32;
+pub(crate) const TURN_EVENT_QUEUE_CAPACITY: usize = 128;
+
+#[derive(Clone)]
+pub(crate) struct ServiceRuntime {
+    pub(crate) config: EffectiveConfig,
+    pub(crate) settings: Settings,
+    pub(crate) instructions: Vec<InstructionFile>,
+    pub(crate) skills: SkillDiscovery,
+    pub(crate) session_manager: SessionManager,
+    pub(crate) cwd: PathBuf,
+    pub(crate) mcp: Option<Arc<Mutex<McpManager>>>,
+}
+
+impl ServiceRuntime {
+    pub(crate) fn load() -> Result<Self> {
+        let cwd = env::current_dir()?;
+        let paths = McPaths::resolve()?;
+        paths.ensure_runtime_dirs()?;
+        let (config, settings, _, _) = crate::config::load_startup_config_with_settings(
+            paths.clone(),
+            CliConfigOverrides::default(),
+        )?;
+        let instructions = discover_agents_with_additional_markdown(
+            &paths.user_agents,
+            &cwd,
+            &settings.instructions.additional_markdown_paths,
+        )?;
+        let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
+        skill_roots.additional_paths = settings.skills.additional_paths.clone();
+        let discovered_skills = discover_skills(&skill_roots);
+        let disabled_skills = crate::config::disabled_skill_names_from_settings(&settings);
+        let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);
+        let mcp = (!settings.mcp_servers.is_empty()).then(|| {
+            Arc::new(Mutex::new(McpManager::from_settings_with_paths(
+                &settings.mcp_servers,
+                Some(&paths.root),
+            )))
+        });
+        Ok(Self {
+            config,
+            settings,
+            instructions,
+            skills,
+            session_manager: SessionManager::new(paths.sessions.clone()),
+            cwd,
+            mcp,
+        })
+    }
+
+    pub(crate) fn provider_auth_ready(&self) -> Result<bool> {
+        self.config.can_prepare_provider_auth()
+    }
+}
+
+pub(crate) enum TurnWorkerMessage {
+    Delta {
+        turn_id: String,
+        event: ServiceEvent,
+    },
+    Terminal {
+        turn_id: String,
+        event: ServiceEvent,
+    },
+}
+
+struct TurnWorkerJob {
+    runtime: Arc<ServiceRuntime>,
+    session: Session,
+    prompt: String,
+    turn_id: String,
+    request_id: String,
+    cancellation: Arc<AtomicBool>,
+    sender: Sender<TurnWorkerMessage>,
+    baseline_replay_generation: u64,
+}
+
+type TurnWorker = Arc<dyn Fn(TurnWorkerJob) + Send + Sync + 'static>;
+
+struct ActiveTurn {
+    request_id_guard: Option<RequestIdGuard>,
+    session_id: String,
+    cancellation: Arc<AtomicBool>,
+    join_handle: Option<JoinHandle<()>>,
+    terminal_seen: bool,
+}
+
+pub(crate) struct ServiceTurnManager {
+    runtime: Arc<ServiceRuntime>,
+    sender: Sender<TurnWorkerMessage>,
+    worker: TurnWorker,
+    active: HashMap<String, ActiveTurn>,
+    active_sessions: HashSet<String>,
+}
+
+impl ServiceTurnManager {
+    pub(crate) fn new(runtime: Arc<ServiceRuntime>, sender: Sender<TurnWorkerMessage>) -> Self {
+        Self {
+            runtime,
+            sender,
+            worker: Arc::new(run_turn_worker),
+            active: HashMap::new(),
+            active_sessions: HashSet::new(),
+        }
+    }
+
+    #[cfg(test)]
+    fn new_with_worker(
+        runtime: Arc<ServiceRuntime>,
+        sender: Sender<TurnWorkerMessage>,
+        worker: TurnWorker,
+    ) -> Self {
+        Self {
+            runtime,
+            sender,
+            worker,
+            active: HashMap::new(),
+            active_sessions: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn start(
+        &mut self,
+        request: ServiceRequest,
+        guard: RequestIdGuard,
+        initialized: bool,
+    ) -> ServiceOutbound {
+        let identity = super::protocol::RequestIdentity::from_request(&request);
+        if !initialized {
+            return guarded_error(identity, guard, ServiceErrorCode::NotInitialized);
+        }
+        let params = match serde_json::from_value::<super::protocol::TurnStartParams>(
+            request.payload.clone(),
+        ) {
+            Ok(params) => params,
+            Err(_) => return guarded_error(identity, guard, ServiceErrorCode::InvalidPayload),
+        };
+        if params.prompt.trim().is_empty() {
+            return guarded_error(identity, guard, ServiceErrorCode::InvalidPayload);
+        }
+        if self.active.len() >= MAX_ACTIVE_TURNS {
+            return guarded_error(identity, guard, ServiceErrorCode::TooManyActiveTurns);
+        }
+
+        let (session, baseline_replay_generation) =
+            match self.session_for_request(request.session_id.as_deref()) {
+                Ok(session) => session,
+                Err(code) => return guarded_error(identity, guard, code),
+            };
+        let session_id = session.id().to_string();
+        if self.active_sessions.contains(&session_id) {
+            return guarded_error(identity, guard, ServiceErrorCode::SessionBusy);
+        }
+
+        let turn_id = Uuid::new_v4().to_string();
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let job = TurnWorkerJob {
+            runtime: Arc::clone(&self.runtime),
+            session,
+            prompt: params.prompt,
+            turn_id: turn_id.clone(),
+            request_id: request.request_id.clone(),
+            cancellation: Arc::clone(&cancellation),
+            sender: self.sender.clone(),
+            baseline_replay_generation,
+        };
+        let worker = Arc::clone(&self.worker);
+        let join_handle = match thread::Builder::new()
+            .name("magi-service-turn".to_string())
+            .spawn(move || worker(job))
+        {
+            Ok(handle) => handle,
+            Err(_) => return guarded_error(identity, guard, ServiceErrorCode::InternalError),
+        };
+
+        self.active_sessions.insert(session_id.clone());
+        self.active.insert(
+            turn_id.clone(),
+            ActiveTurn {
+                request_id_guard: Some(guard),
+                session_id: session_id.clone(),
+                cancellation,
+                join_handle: Some(join_handle),
+                terminal_seen: false,
+            },
+        );
+
+        let response = ServiceResponse::success_with_identity(
+            request.request_id.clone(),
+            Some(session_id.clone()),
+            Some(request.method.clone()),
+            ResponsePayload::TurnStart(TurnStartResult {
+                turn_id: turn_id.clone(),
+                session_id: session_id.clone(),
+                status: "accepted".to_string(),
+            }),
+        );
+        let started = ServiceEvent::turn_started(request.request_id, session_id, turn_id);
+        ServiceOutbound::unguarded(vec![
+            ServiceMessage::response(response),
+            ServiceMessage::Event(started),
+        ])
+    }
+
+    pub(crate) fn cancel(
+        &mut self,
+        request: ServiceRequest,
+        guard: RequestIdGuard,
+        initialized: bool,
+    ) -> ServiceOutbound {
+        let identity = super::protocol::RequestIdentity::from_request(&request);
+        if !initialized {
+            return guarded_error(identity, guard, ServiceErrorCode::NotInitialized);
+        }
+        let params = match serde_json::from_value::<super::protocol::TurnCancelParams>(
+            request.payload.clone(),
+        ) {
+            Ok(params) => params,
+            Err(_) => return guarded_error(identity, guard, ServiceErrorCode::InvalidPayload),
+        };
+        if let Err(code) = super::protocol::validate_service_id(&params.turn_id) {
+            return guarded_error(identity, guard, code);
+        }
+        let Some(active) = self.active.get(&params.turn_id) else {
+            return guarded_error(identity, guard, ServiceErrorCode::UnknownTurn);
+        };
+        active.cancellation.store(true, Ordering::SeqCst);
+        let response = ServiceResponse::success_with_identity(
+            request.request_id,
+            Some(active.session_id.clone()),
+            Some(request.method),
+            ResponsePayload::TurnCancel(TurnCancelResult {
+                turn_id: params.turn_id,
+                status: "cancellation_requested".to_string(),
+            }),
+        );
+        ServiceOutbound::guarded(vec![ServiceMessage::response(response)], guard)
+    }
+
+    pub(crate) fn handle_worker_message(
+        &mut self,
+        message: TurnWorkerMessage,
+    ) -> Option<(String, ServiceEvent, bool)> {
+        let (turn_id, event, is_terminal) = match message {
+            TurnWorkerMessage::Delta { turn_id, event } => (turn_id, event, false),
+            TurnWorkerMessage::Terminal { turn_id, event } => (turn_id, event, true),
+        };
+        let active = self.active.get_mut(&turn_id)?;
+        if active.terminal_seen {
+            return None;
+        }
+        if is_terminal {
+            active.terminal_seen = true;
+        }
+        Some((turn_id, event, is_terminal))
+    }
+
+    pub(crate) fn finish_output(&mut self, turn_id: &str) {
+        let Some(mut active) = self.active.remove(turn_id) else {
+            return;
+        };
+        self.active_sessions.remove(&active.session_id);
+        if let Some(join_handle) = active.join_handle.take() {
+            let _ = join_handle.join();
+        }
+        drop(active.request_id_guard.take());
+    }
+
+    pub(crate) fn cancel_all(&self) {
+        for active in self.active.values() {
+            active.cancellation.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub(crate) fn join_all(&mut self) {
+        let active = std::mem::take(&mut self.active);
+        self.active_sessions.clear();
+        for (_, mut active) in active {
+            active.cancellation.store(true, Ordering::SeqCst);
+            drop(active.request_id_guard.take());
+            if let Some(join_handle) = active.join_handle.take() {
+                let _ = join_handle.join();
+            }
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.active.is_empty()
+    }
+
+    fn session_for_request(
+        &self,
+        requested_id: Option<&str>,
+    ) -> std::result::Result<(Session, u64), ServiceErrorCode> {
+        match requested_id {
+            Some(id) => {
+                if self.active_sessions.contains(id) {
+                    return Err(ServiceErrorCode::SessionBusy);
+                }
+                let session = self
+                    .runtime
+                    .session_manager
+                    .open_existing(id)
+                    .map_err(|_| ServiceErrorCode::SessionUnavailable)?
+                    .activate()
+                    .map_err(|_| ServiceErrorCode::SessionUnavailable)?;
+                let replay = session
+                    .read_events_tolerant_bounded(
+                        crate::context::REPLAY_JSONL_MAX_LINES,
+                        crate::context::REPLAY_JSONL_MAX_BYTES,
+                    )
+                    .map_err(|_| ServiceErrorCode::SessionUnavailable)?;
+                if !replay.diagnostics.is_empty() {
+                    return Err(ServiceErrorCode::SessionUnavailable);
+                }
+                let baseline_replay_generation = session.replay_generation();
+                Ok((session, baseline_replay_generation))
+            }
+            None => {
+                let session = self
+                    .runtime
+                    .session_manager
+                    .create()
+                    .map_err(|_| ServiceErrorCode::InternalError)?
+                    .activate()
+                    .map_err(|_| ServiceErrorCode::InternalError)?;
+                let baseline_replay_generation = session.replay_generation();
+                Ok((session, baseline_replay_generation))
+            }
+        }
+    }
+}
+
+fn guarded_error(
+    identity: super::protocol::RequestIdentity,
+    guard: RequestIdGuard,
+    code: ServiceErrorCode,
+) -> ServiceOutbound {
+    ServiceOutbound::guarded(
+        vec![ServiceMessage::response(ServiceResponse::error(
+            identity, code,
+        ))],
+        guard,
+    )
+}
+
+struct ServiceTurnSink {
+    sender: Sender<TurnWorkerMessage>,
+    request_id: String,
+    session_id: String,
+    turn_id: String,
+    assistant_text: String,
+}
+
+impl ServiceTurnSink {
+    fn new(
+        sender: Sender<TurnWorkerMessage>,
+        request_id: String,
+        session_id: String,
+        turn_id: String,
+    ) -> Self {
+        Self {
+            sender,
+            request_id,
+            session_id,
+            turn_id,
+            assistant_text: String::new(),
+        }
+    }
+
+    fn assistant_text(&self) -> &str {
+        &self.assistant_text
+    }
+}
+
+impl AgentOutputSink for ServiceTurnSink {
+    fn assistant_delta(&mut self, text: &str) -> Result<()> {
+        if text.len() > super::protocol::MAX_STRING_BYTES
+            || self
+                .assistant_text
+                .len()
+                .checked_add(text.len())
+                .is_none_or(|length| length > super::protocol::MAX_STRING_BYTES)
+        {
+            anyhow::bail!("assistant output exceeds the service text limit");
+        }
+        let candidate = format!("{}{}", self.assistant_text, text);
+        if !super::protocol::terminal_text_fits(
+            &self.request_id,
+            &self.session_id,
+            &self.turn_id,
+            &candidate,
+        ) {
+            anyhow::bail!("assistant output exceeds the service terminal envelope limit");
+        }
+        let event = ServiceEvent::assistant_delta(
+            self.request_id.clone(),
+            self.session_id.clone(),
+            self.turn_id.clone(),
+            text.to_string(),
+        );
+        self.sender
+            .send(TurnWorkerMessage::Delta {
+                turn_id: self.turn_id.clone(),
+                event,
+            })
+            .map_err(|_| anyhow::anyhow!("service output channel closed"))?;
+        self.assistant_text.push_str(text);
+        Ok(())
+    }
+
+    fn output_event(&mut self, event: OutputEvent) -> Result<()> {
+        match event {
+            OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
+            _ => Ok(()),
+        }
+    }
+
+    fn tool_block(&mut self, _block: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn run_turn_worker(job: TurnWorkerJob) {
+    let turn_id = job.turn_id.clone();
+    let session_id = job.session.id().to_string();
+    let cancellation = Arc::clone(&job.cancellation);
+    let mut sink = ServiceTurnSink::new(
+        job.sender.clone(),
+        job.request_id.clone(),
+        session_id.clone(),
+        turn_id.clone(),
+    );
+    let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        agent::runner::run_provider_once_streaming(
+            &job.runtime.config,
+            &job.runtime.instructions,
+            &job.runtime.skills,
+            agent::runner::ProviderRunOptions {
+                settings: Some(job.runtime.settings.clone()),
+                prompt: &job.prompt,
+                session: Some(&job.session),
+                cwd: &job.runtime.cwd,
+                output_sink: Some(&mut sink),
+                selected_primary_agent: None,
+                cancellation: Some(Arc::clone(&cancellation)),
+                session_title_notifier: None,
+                herdr_reporter: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                disabled_tools: None,
+                disabled_subagent_profiles: None,
+                subagent_profile_discovery: None,
+                mcp: job.runtime.mcp.clone(),
+            },
+        )
+    }));
+
+    let (status, assistant_text) = match run_result {
+        Ok(Ok(_output)) => {
+            record_missing_terminal_status(
+                &job.session,
+                &job.runtime.cwd,
+                job.baseline_replay_generation,
+                TurnStatus::Complete,
+                sink.assistant_text(),
+            );
+            (
+                TurnTerminalStatus::Completed,
+                sink.assistant_text().to_string(),
+            )
+        }
+        Ok(Err(error)) => {
+            let status = if cancellation.load(Ordering::SeqCst) || is_run_canceled(&error) {
+                TurnTerminalStatus::Cancelled
+            } else {
+                TurnTerminalStatus::Failed
+            };
+            let durable_status = match status {
+                TurnTerminalStatus::Cancelled => TurnStatus::Cancelled,
+                TurnTerminalStatus::Failed => TurnStatus::Failed,
+                TurnTerminalStatus::Completed => TurnStatus::Complete,
+            };
+            record_missing_terminal_status(
+                &job.session,
+                &job.runtime.cwd,
+                job.baseline_replay_generation,
+                durable_status,
+                sink.assistant_text(),
+            );
+            (status, sink.assistant_text().to_string())
+        }
+        Err(_) => {
+            record_missing_terminal_status(
+                &job.session,
+                &job.runtime.cwd,
+                job.baseline_replay_generation,
+                TurnStatus::Failed,
+                sink.assistant_text(),
+            );
+            (
+                TurnTerminalStatus::Failed,
+                sink.assistant_text().to_string(),
+            )
+        }
+    };
+
+    let terminal = ServiceEvent::turn_terminal(
+        job.request_id,
+        session_id,
+        turn_id.clone(),
+        status,
+        assistant_text,
+    );
+    let _ = job.sender.send(TurnWorkerMessage::Terminal {
+        turn_id,
+        event: terminal,
+    });
+}
+
+fn record_missing_terminal_status(
+    session: &Session,
+    cwd: &std::path::Path,
+    baseline_replay_generation: u64,
+    status: TurnStatus,
+    assistant_text: &str,
+) {
+    if session.terminal_status_recorded_since(baseline_replay_generation) {
+        return;
+    }
+    let Ok(payload) = TurnStatusPayload::new(status, Some(assistant_text)).into_value() else {
+        return;
+    };
+    let _ = crate::sessions::record_session_event(
+        Some(session),
+        cwd,
+        SessionEventKind::TurnStatus,
+        payload,
+    );
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{Provider, ProviderEvent, ToolCall};
+    use crate::{
+        config::{EffectiveConfig, McPaths, ProviderCredential, Settings},
+        sessions::SessionManager,
+        skills::SkillDiscovery,
+    };
+    use crossbeam_channel::{Receiver, bounded, unbounded};
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+
+    fn service_dispatcher() -> ServiceDispatcher {
+        ServiceDispatcher::new(
+            super::super::dispatcher::ServiceSnapshot::new(false),
+            super::super::dispatcher::ServiceTransportCapabilities::new(vec!["test".to_string()]),
+        )
+    }
+
+    fn response_value(outbound: &ServiceOutbound) -> Value {
+        serde_json::to_value(outbound.messages().first().unwrap()).unwrap()
+    }
+
+    fn error_code(outbound: &ServiceOutbound) -> ServiceErrorCode {
+        let ServiceMessage::Response(response) = outbound.messages().first().unwrap() else {
+            panic!("expected an error response");
+        };
+        response.error.as_ref().unwrap().code
+    }
+
+    fn accepted_turn_identity(outbound: &ServiceOutbound) -> (String, String) {
+        let value = response_value(outbound);
+        (
+            value["payload"]["turn_id"].as_str().unwrap().to_string(),
+            value["payload"]["session_id"].as_str().unwrap().to_string(),
+        )
+    }
+
+    fn released_terminal_worker(release: Receiver<()>) -> TurnWorker {
+        Arc::new(move |job| {
+            release.recv().expect("turn release");
+            let session_id = job.session.id().to_string();
+            let event = ServiceEvent::turn_terminal(
+                job.request_id.clone(),
+                session_id,
+                job.turn_id.clone(),
+                TurnTerminalStatus::Completed,
+                "answer".to_string(),
+            );
+            job.sender
+                .send(TurnWorkerMessage::Terminal {
+                    turn_id: job.turn_id,
+                    event,
+                })
+                .expect("turn event receiver");
+        })
+    }
+
+    struct SegmentedProvider {
+        first_segment: String,
+        request_count: Mutex<usize>,
+    }
+
+    impl SegmentedProvider {
+        fn new(first_segment: String) -> Self {
+            Self {
+                first_segment,
+                request_count: Mutex::new(0),
+            }
+        }
+
+        fn request_count(&self) -> usize {
+            *self.request_count.lock().unwrap()
+        }
+    }
+
+    impl Provider for SegmentedProvider {
+        fn stream_cancellable(
+            &self,
+            _request: crate::providers::ProviderRequest,
+            _cancellation: &crate::cancellation::AgentCancellation,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            let request_number = {
+                let mut count = self.request_count.lock().unwrap();
+                *count += 1;
+                *count
+            };
+            if request_number == 1 {
+                on_event(ProviderEvent::TextDelta(self.first_segment.clone()))?;
+                on_event(ProviderEvent::ToolCall(ToolCall {
+                    id: "continuation-read".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path": "file.txt"}),
+                }))?;
+            } else {
+                on_event(ProviderEvent::TextDelta("second segment".to_string()))?;
+            }
+            on_event(ProviderEvent::Done)
+        }
+    }
+
+    fn largest_encoded_terminal_text(request_id: &str, session_id: &str, turn_id: &str) -> String {
+        let mut low = 0;
+        let mut high = super::super::protocol::MAX_STRING_BYTES;
+        while low < high {
+            let middle = (low + high).div_ceil(2);
+            if terminal_text_fits(request_id, session_id, turn_id, &"\"".repeat(middle)) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        "\"".repeat(low)
+    }
+    use tempfile::TempDir;
+
+    fn runtime(temp: &TempDir) -> Arc<ServiceRuntime> {
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        Arc::new(ServiceRuntime {
+            config: EffectiveConfig {
+                provider: Some("test".to_string()),
+                model: Some("test-model".to_string()),
+                no_color: true,
+                file_autocomplete_respects_gitignore: true,
+                custom_providers: BTreeMap::new(),
+                thinking_level: crate::thinking::ThinkingLevel::Default,
+                api_key: None,
+                auth: Some(ProviderCredential::NoAuth),
+                paths: paths.clone(),
+            },
+            settings: Settings::default(),
+            instructions: Vec::new(),
+            skills: SkillDiscovery::default(),
+            session_manager: SessionManager::new(paths.sessions),
+            cwd: temp.path().to_path_buf(),
+            mcp: None,
+        })
+    }
+
+    fn request(id: &str, method: &str, payload: Value, session_id: Option<&str>) -> ServiceRequest {
+        ServiceRequest {
+            protocol_version: super::super::protocol::PROTOCOL_VERSION,
+            kind: super::super::protocol::MessageKind::Request,
+            request_id: id.to_string(),
+            session_id: session_id.map(str::to_string),
+            method: method.to_string(),
+            payload,
+        }
+    }
+
+    #[test]
+    fn service_sink_forwards_only_accepted_ordered_deltas_and_bounds_text() {
+        let (sender, receiver) = crossbeam_channel::bounded(4);
+        let mut sink = ServiceTurnSink::new(
+            sender,
+            "request-1".to_string(),
+            "session-1".to_string(),
+            "turn-1".to_string(),
+        );
+        sink.output_event(OutputEvent::ToolStarted {
+            call: Box::new(crate::providers::ToolCall {
+                id: "call".to_string(),
+                name: "tool".to_string(),
+                arguments: json!({}),
+            }),
+            label: "tool".to_string(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::AssistantDelta {
+            text: "one".to_string(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::AssistantDelta {
+            text: "two".to_string(),
+        })
+        .unwrap();
+        assert_eq!(sink.assistant_text(), "onetwo");
+        let messages = receiver.try_iter().collect::<Vec<_>>();
+        assert_eq!(messages.len(), 2);
+        assert!(matches!(messages[0], TurnWorkerMessage::Delta { .. }));
+        assert!(matches!(messages[1], TurnWorkerMessage::Delta { .. }));
+        assert!(
+            sink.assistant_delta(&"x".repeat(super::super::protocol::MAX_STRING_BYTES))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn service_sink_rejects_text_that_only_fails_after_terminal_json_encoding() {
+        let (sender, receiver) = crossbeam_channel::bounded(4);
+        let mut sink = ServiceTurnSink::new(
+            sender,
+            "request-1".to_string(),
+            "session-1".to_string(),
+            "turn-1".to_string(),
+        );
+        let near_limit = "x".repeat(12_000);
+        sink.assistant_delta(&near_limit).unwrap();
+        let escaped_controls = "\u{0000}".repeat(4_000);
+        assert!(sink.assistant_delta(&escaped_controls).is_err());
+        assert_eq!(sink.assistant_text(), near_limit);
+        assert_eq!(receiver.try_iter().count(), 1);
+    }
+
+    #[test]
+    fn terminal_status_is_recorded_after_compaction_but_not_duplicated_without_it() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let session = runtime
+            .session_manager
+            .create()
+            .unwrap()
+            .activate()
+            .unwrap();
+        let baseline = session.replay_generation();
+        record_missing_terminal_status(
+            &session,
+            &runtime.cwd,
+            baseline,
+            TurnStatus::Cancelled,
+            "partial",
+        );
+        assert_eq!(session.read_events().unwrap().len(), 1);
+        record_missing_terminal_status(
+            &session,
+            &runtime.cwd,
+            baseline,
+            TurnStatus::Cancelled,
+            "partial",
+        );
+        assert_eq!(session.read_events().unwrap().len(), 1);
+
+        crate::sessions::record_session_compaction(
+            &session,
+            &runtime.cwd,
+            "checkpoint",
+            "provider",
+            "model",
+            0,
+        )
+        .unwrap();
+        record_missing_terminal_status(
+            &session,
+            &runtime.cwd,
+            baseline,
+            TurnStatus::Failed,
+            "partial",
+        );
+        assert_eq!(
+            session
+                .read_events()
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind() == Some(SessionEventKind::TurnStatus))
+                .count(),
+            2
+        );
+    }
+    #[test]
+    fn manager_emits_acceptance_before_worker_messages_and_releases_id_after_terminal_write() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let (sender, receiver) = crossbeam_channel::bounded(8);
+        let worker: TurnWorker = Arc::new(|job| {
+            let delta = ServiceEvent::assistant_delta(
+                job.request_id.clone(),
+                job.session.id().to_string(),
+                job.turn_id.clone(),
+                "answer".to_string(),
+            );
+            job.sender
+                .send(TurnWorkerMessage::Delta {
+                    turn_id: job.turn_id.clone(),
+                    event: delta,
+                })
+                .unwrap();
+            let terminal = ServiceEvent::turn_terminal(
+                job.request_id,
+                job.session.id().to_string(),
+                job.turn_id.clone(),
+                TurnTerminalStatus::Completed,
+                "answer".to_string(),
+            );
+            job.sender
+                .send(TurnWorkerMessage::Terminal {
+                    turn_id: job.turn_id,
+                    event: terminal,
+                })
+                .unwrap();
+        });
+        let mut manager = ServiceTurnManager::new_with_worker(runtime, sender, worker);
+        let dispatcher = ServiceDispatcher::new(
+            super::super::dispatcher::ServiceSnapshot::new(false),
+            super::super::dispatcher::ServiceTransportCapabilities::new(vec!["test".to_string()]),
+        );
+        let guard = dispatcher.begin_request("request-1").unwrap();
+        let outbound = manager.start(
+            request(
+                "request-1",
+                super::super::protocol::TURN_START_METHOD,
+                json!({"prompt":"hello","options":{}}),
+                None,
+            ),
+            guard,
+            true,
+        );
+        assert_eq!(outbound.messages().len(), 2);
+        let started = serde_json::to_value(outbound.messages()[1].as_event().unwrap()).unwrap();
+        let turn_id = started["payload"]["turn_id"].as_str().unwrap().to_string();
+        let delta = receiver.recv().unwrap();
+        let terminal = receiver.recv().unwrap();
+        let Some((_, event, is_terminal)) = manager.handle_worker_message(delta) else {
+            panic!("delta was not active");
+        };
+        assert_eq!(event.event, ASSISTANT_DELTA_EVENT);
+        assert!(!is_terminal);
+        let Some((_, event, is_terminal)) = manager.handle_worker_message(terminal) else {
+            panic!("terminal was not active");
+        };
+        assert_eq!(event.event, TURN_TERMINAL_EVENT);
+        assert!(is_terminal);
+        assert!(dispatcher.begin_request("request-1").is_err());
+        manager.finish_output(&turn_id);
+        assert!(manager.is_empty());
+        assert!(dispatcher.begin_request("request-1").is_ok());
+        drop(outbound);
+    }
+
+    #[test]
+    fn manager_rejects_busy_sessions_allows_distinct_sessions_and_caps_active_turns() {
+        let temp = TempDir::new().unwrap();
+        let (sender, receiver) = bounded(16);
+        let (release_sender, release_receiver) = unbounded();
+        let worker = released_terminal_worker(release_receiver);
+        let mut manager = ServiceTurnManager::new_with_worker(runtime(&temp), sender, worker);
+        let dispatcher = service_dispatcher();
+        let first = manager.start(
+            request(
+                "turn-1",
+                super::super::protocol::TURN_START_METHOD,
+                json!({"prompt": "first", "options": {}}),
+                None,
+            ),
+            dispatcher.begin_request("turn-1").unwrap(),
+            true,
+        );
+        let (first_turn_id, session_id) = accepted_turn_identity(&first);
+        drop(first);
+        let mut accepted_turn_ids = vec![first_turn_id];
+
+        let busy = manager.start(
+            request(
+                "turn-2",
+                super::super::protocol::TURN_START_METHOD,
+                json!({"prompt": "busy", "options": {}}),
+                Some(&session_id),
+            ),
+            dispatcher.begin_request("turn-2").unwrap(),
+            true,
+        );
+        assert_eq!(error_code(&busy), ServiceErrorCode::SessionBusy);
+        drop(busy);
+
+        let distinct = manager.start(
+            request(
+                "turn-3",
+                super::super::protocol::TURN_START_METHOD,
+                json!({"prompt": "distinct", "options": {}}),
+                None,
+            ),
+            dispatcher.begin_request("turn-3").unwrap(),
+            true,
+        );
+        let (distinct_turn_id, distinct_session_id) = accepted_turn_identity(&distinct);
+        assert_ne!(session_id, distinct_session_id);
+        accepted_turn_ids.push(distinct_turn_id);
+        drop(distinct);
+
+        for request_id in ["turn-4", "turn-5"] {
+            let accepted = manager.start(
+                request(
+                    request_id,
+                    super::super::protocol::TURN_START_METHOD,
+                    json!({"prompt": request_id, "options": {}}),
+                    None,
+                ),
+                dispatcher.begin_request(request_id).unwrap(),
+                true,
+            );
+            let (turn_id, _) = accepted_turn_identity(&accepted);
+            accepted_turn_ids.push(turn_id);
+            drop(accepted);
+        }
+        assert_eq!(manager.active.len(), MAX_ACTIVE_TURNS);
+
+        let rejected = manager.start(
+            request(
+                "turn-6",
+                super::super::protocol::TURN_START_METHOD,
+                json!({"prompt": "over limit", "options": {}}),
+                None,
+            ),
+            dispatcher.begin_request("turn-6").unwrap(),
+            true,
+        );
+        assert_eq!(error_code(&rejected), ServiceErrorCode::TooManyActiveTurns);
+        drop(rejected);
+
+        for _ in &accepted_turn_ids {
+            release_sender.send(()).unwrap();
+        }
+        let mut completed = HashSet::new();
+        for _ in &accepted_turn_ids {
+            let message = receiver.recv().unwrap();
+            let Some((turn_id, event, is_terminal)) = manager.handle_worker_message(message) else {
+                panic!("accepted turn output was filtered");
+            };
+            assert!(is_terminal);
+            assert_eq!(event.event, TURN_TERMINAL_EVENT);
+            assert!(accepted_turn_ids.contains(&turn_id));
+            assert!(completed.insert(turn_id.clone()));
+            manager.finish_output(&turn_id);
+        }
+        assert_eq!(completed.len(), MAX_ACTIVE_TURNS);
+        assert!(manager.is_empty());
+    }
+
+    #[test]
+    fn manager_keeps_one_terminal_when_cancellation_races_completion_or_failure() {
+        for (first_status, late_status) in [
+            (TurnTerminalStatus::Completed, TurnTerminalStatus::Failed),
+            (TurnTerminalStatus::Failed, TurnTerminalStatus::Completed),
+        ] {
+            let temp = TempDir::new().unwrap();
+            let (sender, receiver) = bounded(8);
+            let (release_sender, release_receiver) = unbounded();
+            let worker: TurnWorker = Arc::new(move |job| {
+                let delta = ServiceEvent::assistant_delta(
+                    job.request_id.clone(),
+                    job.session.id().to_string(),
+                    job.turn_id.clone(),
+                    "before cancellation".to_string(),
+                );
+                job.sender
+                    .send(TurnWorkerMessage::Delta {
+                        turn_id: job.turn_id.clone(),
+                        event: delta,
+                    })
+                    .unwrap();
+                release_receiver.recv().unwrap();
+                for status in [first_status, late_status] {
+                    let terminal = ServiceEvent::turn_terminal(
+                        job.request_id.clone(),
+                        job.session.id().to_string(),
+                        job.turn_id.clone(),
+                        status,
+                        "before cancellation".to_string(),
+                    );
+                    job.sender
+                        .send(TurnWorkerMessage::Terminal {
+                            turn_id: job.turn_id.clone(),
+                            event: terminal,
+                        })
+                        .unwrap();
+                }
+                let late_delta = ServiceEvent::assistant_delta(
+                    job.request_id,
+                    job.session.id().to_string(),
+                    job.turn_id.clone(),
+                    "after terminal".to_string(),
+                );
+                job.sender
+                    .send(TurnWorkerMessage::Delta {
+                        turn_id: job.turn_id,
+                        event: late_delta,
+                    })
+                    .unwrap();
+            });
+            let mut manager = ServiceTurnManager::new_with_worker(runtime(&temp), sender, worker);
+            let dispatcher = service_dispatcher();
+            let started = manager.start(
+                request(
+                    "turn-1",
+                    super::super::protocol::TURN_START_METHOD,
+                    json!({"prompt": "race", "options": {}}),
+                    None,
+                ),
+                dispatcher.begin_request("turn-1").unwrap(),
+                true,
+            );
+            let (turn_id, _) = accepted_turn_identity(&started);
+            drop(started);
+
+            let delta = receiver.recv().unwrap();
+            let Some((received_turn_id, event, is_terminal)) = manager.handle_worker_message(delta)
+            else {
+                panic!("initial delta was filtered");
+            };
+            assert_eq!(received_turn_id, turn_id);
+            assert_eq!(event.event, ASSISTANT_DELTA_EVENT);
+            assert!(!is_terminal);
+
+            let cancel = manager.cancel(
+                request(
+                    "cancel-1",
+                    super::super::protocol::TURN_CANCEL_METHOD,
+                    json!({"turn_id": turn_id}),
+                    None,
+                ),
+                dispatcher.begin_request("cancel-1").unwrap(),
+                true,
+            );
+            assert_eq!(
+                response_value(&cancel)["payload"]["status"],
+                "cancellation_requested"
+            );
+            drop(cancel);
+            release_sender.send(()).unwrap();
+
+            let terminal = receiver.recv().unwrap();
+            let Some((received_turn_id, event, is_terminal)) =
+                manager.handle_worker_message(terminal)
+            else {
+                panic!("first terminal was filtered");
+            };
+            assert_eq!(received_turn_id, turn_id);
+            assert!(is_terminal);
+            assert_eq!(event.event, TURN_TERMINAL_EVENT);
+            assert_eq!(
+                event.payload["status"],
+                serde_json::to_value(first_status).unwrap()
+            );
+
+            let late_terminal = receiver.recv().unwrap();
+            assert!(manager.handle_worker_message(late_terminal).is_none());
+            let late_delta = receiver.recv().unwrap();
+            assert!(manager.handle_worker_message(late_delta).is_none());
+            manager.finish_output(&turn_id);
+            assert!(manager.is_empty());
+        }
+    }
+
+    #[test]
+    fn continuation_separator_is_rejected_before_exceeding_encoded_terminal_limit() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "tool result").unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let session_id = session.id().to_string();
+        let segment = largest_encoded_terminal_text("request-1", &session_id, "turn-1");
+        assert!(!segment.is_empty());
+        assert!(terminal_text_fits(
+            "request-1",
+            &session_id,
+            "turn-1",
+            &segment,
+        ));
+        assert!(!terminal_text_fits(
+            "request-1",
+            &session_id,
+            "turn-1",
+            &format!("{segment}\n\n"),
+        ));
+
+        let provider = SegmentedProvider::new(segment.clone());
+        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
+        let agent = crate::agent::AgentSession::new("model", &[], &SkillDiscovery::default());
+        let (sender, receiver) = bounded(4);
+        let mut sink = ServiceTurnSink::new(
+            sender,
+            "request-1".to_string(),
+            session_id,
+            "turn-1".to_string(),
+        );
+
+        let error = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read the file",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("service terminal envelope limit"), "{error}");
+        assert_eq!(sink.assistant_text(), segment);
+        assert_eq!(provider.request_count(), 2);
+        let messages = receiver.try_iter().collect::<Vec<_>>();
+        assert_eq!(messages.len(), 1);
+        let TurnWorkerMessage::Delta { event, .. } = &messages[0] else {
+            panic!("separator failure emitted a non-delta message");
+        };
+        assert_eq!(event.payload["text"], segment);
+    }
+
+    trait ServiceMessageExt {
+        fn as_event(&self) -> Option<&ServiceEvent>;
+    }
+
+    impl ServiceMessageExt for ServiceMessage {
+        fn as_event(&self) -> Option<&ServiceEvent> {
+            match self {
+                ServiceMessage::Event(event) => Some(event),
+                ServiceMessage::Response(_) => None,
+            }
+        }
+    }
+}

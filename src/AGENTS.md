@@ -11,6 +11,7 @@
 | Entry and modes | `lib.rs`, `bin/`, `cli/`, `commands/` | Public entry, argument parsing, mode and slash-command routing. |
 | Turn execution | `agent/` | Provider stream, tool calls, continuation, replay, and persistence. |
 | Configuration | `config/` | `MC_HOME`, settings/auth, provider readiness, and scoped mutations. |
+| Application service | `service/` | Versioned bounded JSONL protocol, dispatcher state, request-ID lifetime, and transport adapters. |
 | Provider requests | `providers/` | Provider-specific bodies, auth, streams, retries, and diagnostics. |
 | Tools and processes | `tools/`, `shell/`, `mcp/`, `lsp/` | Safe local tools, bounded processes, MCP, and optional diagnostics. |
 | Durable state | `sessions/`, `context/`, `persistence.rs`, `compaction.rs` | JSONL lifecycle, context budgets, atomic storage, and compaction. |
@@ -28,6 +29,7 @@
 - Keep top-level `cancellation.rs` and `path_utils.rs` neutral and crate-private; do not recreate them under a subsystem.
 - Keep `session_titles.rs` orchestration separate from `sessions/` durable storage; do not move title-provider work into the storage facade.
 - Prompt-visible changes need deterministic ordering, bounded reads, redaction, and focused verification.
+- Keep the application-service dispatcher transport-neutral and make adapters inject transport capabilities; write every outbound message and reserve request IDs only for in-flight work.
 
 ## Boundaries
 

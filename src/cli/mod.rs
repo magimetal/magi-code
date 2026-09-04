@@ -10,7 +10,7 @@ use crate::{
 };
 
 use anyhow::{Error, Result};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::{env, io, io::IsTerminal, path::Path};
 
 mod diagnostics;
@@ -23,8 +23,8 @@ mod validation;
 
 use output::CliOutputSink;
 use validation::{
-    validate_initial_prompt_launch, validate_print_prompt_launch, validate_session_launch,
-    validate_subcommand_launch, validate_tui_launch,
+    validate_app_launch, validate_initial_prompt_launch, validate_print_prompt_launch,
+    validate_session_launch, validate_subcommand_launch, validate_tui_launch,
 };
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
 
@@ -156,6 +156,11 @@ fn prepare_session_for_launch(
     Ok(session)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AppMode {
+    Service,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "magi-code",
@@ -172,6 +177,14 @@ pub struct CliArgs {
         help = "Launch the opt-in Mission Control TUI for interactive terminal sessions"
     )]
     pub tui: bool,
+
+    #[arg(
+        long,
+        value_enum,
+        value_name = "MODE",
+        help = "Run an app-scoped service mode (currently: service)"
+    )]
+    pub app: Option<AppMode>,
 
     #[arg(
         long = "prompt",
@@ -287,6 +300,10 @@ pub enum McpCommand {
 }
 
 pub fn run(args: CliArgs) -> AppResult<()> {
+    validate_app_launch(&args)?;
+    if args.app.is_some() {
+        return runtime(crate::service::run_stdio());
+    }
     validate_initial_prompt_launch(&args)?;
     if let Some(command) = &args.command {
         validate_subcommand_launch(&args)?;

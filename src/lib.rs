@@ -28,6 +28,7 @@ mod prompt_file;
 mod providers;
 mod rendering;
 mod security;
+mod service;
 mod session_titles;
 pub mod sessions;
 mod shell;
