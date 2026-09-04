@@ -1,0 +1,137 @@
+use super::{
+    dispatcher::{
+        ServiceDispatcher, ServiceOutbound, ServiceSnapshot, ServiceTransportCapabilities,
+    },
+    protocol::{
+        RequestIdentity, ServiceErrorCode, ServiceMessage, ServiceRequest, ServiceResponse,
+    },
+    turns::{ServiceRuntime, ServiceTurnManager, TurnWorkerMessage},
+};
+use crossbeam_channel::{Receiver, RecvError, bounded};
+use std::sync::Arc;
+
+/// Transport-neutral application-service state and turn coordination.
+///
+/// Adapters own framing and output. This type owns request routing, request-ID reservations,
+/// active-turn lifecycle, and the worker event queue.
+pub(crate) struct ServiceCoordinator {
+    dispatcher: ServiceDispatcher,
+    turns: ServiceTurnManager,
+    turn_receiver: Receiver<TurnWorkerMessage>,
+}
+
+pub(crate) struct ServiceWorkerOutput {
+    pub(crate) outbound: ServiceOutbound,
+    pub(crate) terminal_turn_id: Option<String>,
+}
+
+impl ServiceCoordinator {
+    pub(crate) fn new(
+        runtime: Arc<ServiceRuntime>,
+        provider_auth_ready: bool,
+        transport_capabilities: ServiceTransportCapabilities,
+    ) -> Self {
+        let (turn_sender, turn_receiver) = bounded(super::turns::TURN_EVENT_QUEUE_CAPACITY);
+        Self {
+            dispatcher: ServiceDispatcher::new(
+                ServiceSnapshot::new(provider_auth_ready),
+                transport_capabilities,
+            ),
+            turns: ServiceTurnManager::new(runtime, turn_sender),
+            turn_receiver,
+        }
+    }
+
+    pub(crate) fn dispatch_request(&mut self, request: ServiceRequest) -> ServiceOutbound {
+        match request.method.as_str() {
+            super::protocol::TURN_START_METHOD | super::protocol::TURN_CANCEL_METHOD => {
+                self.dispatch_turn_request(request)
+            }
+            _ => self.dispatcher.dispatch(request),
+        }
+    }
+
+    pub(crate) fn error_outbound(
+        &mut self,
+        identity: RequestIdentity,
+        code: ServiceErrorCode,
+    ) -> ServiceOutbound {
+        self.dispatcher.error_outbound(identity, code)
+    }
+
+    fn dispatch_turn_request(&mut self, request: ServiceRequest) -> ServiceOutbound {
+        let identity = RequestIdentity::from_request(&request);
+        let guard = match self.dispatcher.begin_request(&request.request_id) {
+            Ok(guard) => guard,
+            Err(code) => {
+                return ServiceOutbound::unguarded(vec![ServiceMessage::response(
+                    ServiceResponse::error(identity, code),
+                )]);
+            }
+        };
+        if let Some(code) = self.dispatcher.request_error_code(&request) {
+            return ServiceOutbound::guarded(
+                vec![ServiceMessage::response(ServiceResponse::error(
+                    identity, code,
+                ))],
+                guard,
+            );
+        }
+
+        match request.method.as_str() {
+            super::protocol::TURN_START_METHOD => {
+                self.turns
+                    .start(request, guard, self.dispatcher.is_initialized())
+            }
+            super::protocol::TURN_CANCEL_METHOD => {
+                self.turns
+                    .cancel(request, guard, self.dispatcher.is_initialized())
+            }
+            _ => unreachable!("dispatch_turn_request only accepts turn operations"),
+        }
+    }
+
+    pub(crate) fn worker_receiver(&self) -> &Receiver<TurnWorkerMessage> {
+        &self.turn_receiver
+    }
+
+    pub(crate) fn worker_output(
+        &mut self,
+        message: TurnWorkerMessage,
+    ) -> Option<ServiceWorkerOutput> {
+        let (turn_id, event, is_terminal) = self.turns.handle_worker_message(message)?;
+        Some(ServiceWorkerOutput {
+            outbound: ServiceOutbound::unguarded(vec![ServiceMessage::Event(event)]),
+            terminal_turn_id: is_terminal.then_some(turn_id),
+        })
+    }
+
+    pub(crate) fn finish_worker_output(&mut self, turn_id: &str) {
+        self.turns.finish_output(turn_id);
+    }
+
+    pub(crate) fn cancel_all(&self) {
+        self.turns.cancel_all();
+    }
+
+    /// Request cancellation and return the next worker output needed to drain shutdown.
+    ///
+    /// `None` means all active workers have completed and been joined. The adapter must keep each
+    /// returned output alive until it has been written, then call `finish_worker_output` for a
+    /// terminal output.
+    pub(crate) fn shutdown_next(&mut self) -> Result<Option<ServiceWorkerOutput>, RecvError> {
+        self.turns.cancel_all();
+        while !self.turns.is_empty() {
+            let message = self.turn_receiver.recv()?;
+            if let Some(output) = self.worker_output(message) {
+                return Ok(Some(output));
+            }
+        }
+        self.turns.join_all();
+        Ok(None)
+    }
+
+    pub(crate) fn join_all(&mut self) {
+        self.turns.join_all();
+    }
+}

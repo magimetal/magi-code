@@ -13,11 +13,12 @@ The runtime core is blocking and synchronous: `reqwest::blocking`, worker thread
 
 ```text
 magi-code/
-├── src/                 # CLI, agent, providers, tools, sessions, and TUI
+├── src/                 # CLI, agent, providers, tools, sessions, service, and TUI
 │   ├── agent/           # turns, replay, streaming, tools, continuation
 │   ├── config/          # MC_HOME, settings/auth, provider readiness
 │   ├── providers/       # Codex, Anthropic, compatible transports and parsers
 │   ├── sessions/        # public session API and durable JSONL storage
+│   ├── service/           # app-service protocol, dispatcher, and transport adapters
 │   └── tui/             # worker-fed Mission Control projection and rendering
 ├── prompts/             # provider-visible prompt templates and tool descriptions
 ├── docs/                # feature contracts, ADRs, RFCs, and plans
@@ -40,6 +41,7 @@ magi-code/
 | Built-in tools and MCP | `src/tools/`, `src/shell/`, `src/mcp/` | Cwd containment, bounded output, process cleanup, routes, and credentials. |
 | Mission Control | `src/tui/` | Read the local guide before changing controller, state, input, or render code. |
 | Provider-visible inputs | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/` | Ordering, filtering, byte caps, and redaction affect model behavior. |
+| Application service | `src/service/`, `docs/features/application-service.md` | Versioned bounded JSONL envelope, in-flight request tracking, and adapter boundaries. |
 | Contracts and maintainer checks | `docs/features/`, `docs/adr/`, `docs/rfc/` | Shipped feature docs outrank historical plans. |
 
 ## Commands
@@ -64,6 +66,7 @@ CI uses locked equivalents, a release-profile check, named root test partitions,
 - TUI state is display-only. Workers own execution; bounded events, critical-event reconciliation, and pure render projection must remain separate.
 - Keep provider-visible prompt, skill, and agent sources unique, ordered, and bounded. Local display metadata, hooks, raw outputs, and TUI state stay local.
 - Keep runtime internals crate-private unless integration tests or external use prove a public API is needed.
+- Keep the application-service dispatcher transport-neutral; adapters inject transport capabilities, write every outbound message, and retain request IDs only while work is in flight.
 - Keep shared helpers neutral and crate-private: reuse the top-level cancellation/path utilities rather than creating subsystem-specific copies.
 
 ## Boundaries

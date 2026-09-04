@@ -38,7 +38,7 @@
 | Capability | Included behavior | More detail |
 | --- | --- | --- |
 | Repository-aware assistant | Runs from active working directory, discovers user/repo `AGENTS.md`, assembles prompt context, and streams provider responses. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md) |
-| Multiple interfaces | Classic interactive shell, one-shot `--print` mode, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
+| Multiple interfaces | Classic interactive shell, one-shot `--print` mode, opt-in Mission Control TUI, and app-scoped service mode. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Application service](docs/features/application-service.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Provider support | OpenAI Codex OAuth, first-class Anthropic Messages API-key access, and configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Defaults to `~/.magi-code`; supports `MC_HOME` for isolated profiles/tests, global non-secret `settings.json`, and cwd-local `.magi-code/settings.json` project overrides. `agent.fast` and `interface.appearance` are global-only. | [Configuration](docs/features/configuration.md) |
 | Bounded tools | File read/write/search, unified `read` for local files, internal schemes, and direct URLs, conditional `web_extract` for static public HTML through a separately installed compatible `ax`, in-process grep, hashline `hash_edit` for tag-anchored multi-hunk edits, structural `repo_map`, guarded shell execution, local image inspection through configured vision models, browser control, web/code search, skill loading, visible tool effects, TTSR streaming reminders, schema-validated subagent output, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [LSP diagnostics](docs/features/lsp-diagnostics.md), [Security notes](docs/features/security.md) |
@@ -104,6 +104,14 @@ magi-code --tui --prompt "Summarize this repository."
 ```
 
 CLI setup still loads settings/config, instructions, skills, and session setup/discovery before TUI entry. It schedules automatic session pruning before TUI entry on an unjoined background thread; pruning may overlap interactive startup and is not readiness-critical. Once Mission Control's interactive runtime starts, it paints an interactive first frame while execution readiness loads. The accepted controlled `TestBackend` responsiveness gate is strict `<50 ms>` from process-side edit receipt through bounded post-drain/state projection to completed Ratatui draw; `<16 ms>` remains a non-gating, unverified physical-terminal target, and no physical TTY test has been performed. An untouched `--prompt` follows the one-item startup queue and runs once after readiness and the input fence; editing, queue controls, and failure behavior are documented in [Mission Control TUI](docs/features/mission-control-tui.md). See [Commands and interfaces](docs/features/commands-and-interfaces.md) for launch constraints.
+
+Start the native-frontend service foundation:
+
+```sh
+magi-code --app service
+```
+
+The service uses newline-delimited JSON on stdin/stdout. Its stdout is protocol-only; see [Application service](docs/features/application-service.md) for the stable companion-facing contract.
 
 The right column is visible by default, with a vertical Activity/Summary rail at the far right when space permits. `Alt-1` selects Activity and `Alt-2` selects Summary. In normal use, `Tab` cycles focus through Prompt, Transcript, and the selected tab's primary pane (Activity Tree or Summary). `Alt-A` hides or shows the entire right column, including the rail; the choice is display-only and not persisted. See [Mission Control TUI](docs/features/mission-control-tui.md) for the full controls table.
 
