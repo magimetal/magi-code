@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Preserved each child subagent's complete original task payload in provider-only automatic compaction scope, excluding unrelated tasks.
 - Kept request IDs reserved until correlated response/event batches are successfully written; oversized outbound messages now fail closed without an uncorrelated fallback.
+- Returned `duplicate_request_id` when a parseable malformed request reuses an active safe request ID, preserving safe correlation and the original reservation (issue [#476](https://github.com/magimetal/magi-code/issues/476)).
 
 ### Changed
 

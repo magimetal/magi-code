@@ -835,11 +835,15 @@ mod tests {
         );
     }
     #[test]
-    fn manager_emits_acceptance_before_worker_messages_and_releases_id_after_terminal_write() {
+    fn manager_keeps_malformed_duplicate_from_active_turn_through_terminal_output() {
         let temp = TempDir::new().unwrap();
         let runtime = runtime(&temp);
         let (sender, receiver) = crossbeam_channel::bounded(8);
-        let worker: TurnWorker = Arc::new(|job| {
+        let (worker_ready_sender, worker_ready_receiver) = crossbeam_channel::bounded(1);
+        let (release_sender, release_receiver) = crossbeam_channel::bounded(1);
+        let worker: TurnWorker = Arc::new(move |job| {
+            worker_ready_sender.send(()).unwrap();
+            release_receiver.recv().unwrap();
             let delta = ServiceEvent::assistant_delta(
                 job.request_id.clone(),
                 job.session.id().to_string(),
@@ -867,12 +871,9 @@ mod tests {
                 .unwrap();
         });
         let mut manager = ServiceTurnManager::new_with_worker(runtime, sender, worker);
-        let dispatcher = ServiceDispatcher::new(
-            super::super::dispatcher::ServiceSnapshot::new(false),
-            super::super::dispatcher::ServiceTransportCapabilities::new(vec!["test".to_string()]),
-        );
+        let mut dispatcher = service_dispatcher();
         let guard = dispatcher.begin_request("request-1").unwrap();
-        let outbound = manager.start(
+        let started = manager.start(
             request(
                 "request-1",
                 super::super::protocol::TURN_START_METHOD,
@@ -882,26 +883,71 @@ mod tests {
             guard,
             true,
         );
-        assert_eq!(outbound.messages().len(), 2);
-        let started = serde_json::to_value(outbound.messages()[1].as_event().unwrap()).unwrap();
-        let turn_id = started["payload"]["turn_id"].as_str().unwrap().to_string();
+        assert_eq!(started.messages().len(), 2);
+        let started_event =
+            serde_json::to_value(started.messages()[1].as_event().unwrap()).unwrap();
+        let turn_id = started_event["payload"]["turn_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        drop(started);
+        worker_ready_receiver.recv().unwrap();
+
+        let malformed = br#"{"protocol_version":1,"kind":"request","request_id":"request-1","session_id":"session-1","method":"status","payload":{},"future":"malformed-secret"}"#;
+        let error = super::super::protocol::decode_request(malformed).unwrap_err();
+        assert_eq!(error.code, ServiceErrorCode::InvalidRequest);
+        let duplicate_outbound = dispatcher.error_outbound(error.identity, error.code);
+        let duplicate = response_value(&duplicate_outbound);
+        assert_eq!(duplicate["error"]["code"], "duplicate_request_id");
+        assert_eq!(duplicate["request_id"], "request-1");
+        assert_eq!(duplicate["method"], "status");
+        let encoded_duplicate =
+            super::super::protocol::encode_message(duplicate_outbound.messages().first().unwrap())
+                .unwrap();
+        assert!(
+            !String::from_utf8(encoded_duplicate)
+                .unwrap()
+                .contains("malformed-secret")
+        );
+        drop(duplicate_outbound);
+        release_sender.send(()).unwrap();
+
         let delta = receiver.recv().unwrap();
-        let terminal = receiver.recv().unwrap();
-        let Some((_, event, is_terminal)) = manager.handle_worker_message(delta) else {
+        let Some((received_turn_id, event, is_terminal)) = manager.handle_worker_message(delta)
+        else {
             panic!("delta was not active");
         };
+        assert_eq!(received_turn_id, turn_id);
         assert_eq!(event.event, ASSISTANT_DELTA_EVENT);
+        assert_eq!(event.payload["text"], "answer");
         assert!(!is_terminal);
-        let Some((_, event, is_terminal)) = manager.handle_worker_message(terminal) else {
+
+        let terminal = receiver.recv().unwrap();
+        let Some((received_turn_id, terminal_event, is_terminal)) =
+            manager.handle_worker_message(terminal)
+        else {
             panic!("terminal was not active");
         };
-        assert_eq!(event.event, TURN_TERMINAL_EVENT);
+        assert_eq!(received_turn_id, turn_id);
+        assert_eq!(terminal_event.event, TURN_TERMINAL_EVENT);
+        assert_eq!(terminal_event.payload["status"], "completed");
+        assert_eq!(terminal_event.payload["assistant_text"], "answer");
         assert!(is_terminal);
-        assert!(dispatcher.begin_request("request-1").is_err());
+
+        let terminal_outbound =
+            ServiceOutbound::unguarded(vec![ServiceMessage::Event(terminal_event)]);
+        assert!(
+            super::super::protocol::encode_message(terminal_outbound.messages().first().unwrap())
+                .is_ok()
+        );
+        assert!(matches!(
+            dispatcher.begin_request("request-1"),
+            Err(ServiceErrorCode::DuplicateRequestId)
+        ));
+        drop(terminal_outbound);
         manager.finish_output(&turn_id);
         assert!(manager.is_empty());
         assert!(dispatcher.begin_request("request-1").is_ok());
-        drop(outbound);
     }
 
     #[test]
