@@ -66,7 +66,7 @@ impl HerdrSettings {
     }
 }
 
-pub const DEFAULT_TUI_SUBAGENT_CARD_ROWS: usize = 5;
+pub const DEFAULT_TUI_SUBAGENT_CARD_ROWS: usize = 16;
 pub const MIN_TUI_SUBAGENT_CARD_ROWS: usize = 1;
 pub const MAX_TUI_SUBAGENT_CARD_ROWS: usize = 50;
 
