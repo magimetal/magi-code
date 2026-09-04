@@ -208,6 +208,7 @@ impl MissionControlApp {
                     &worker_cancel,
                 )),
                 custom_instructions,
+                additional_instructions: None,
             })
             .map_err(|error| error.to_string());
             let (status, metadata, preview) = match &result {

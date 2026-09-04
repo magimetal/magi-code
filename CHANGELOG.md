@@ -10,6 +10,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added validated custom-provider inference headers with stable opaque conversation IDs, including OpenCode Go's `x-opencode-session` requirement.
 
+### Fixed
+
+- Preserved each child subagent's complete original task payload in provider-only automatic compaction scope, excluding unrelated tasks.
 ### Changed
 
 - Widened Mission Control's vertical Activity/Summary rail and added padding around each tab label for clearer spacing and larger mouse targets.

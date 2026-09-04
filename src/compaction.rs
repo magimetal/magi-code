@@ -28,6 +28,9 @@ pub(crate) struct CompactSessionJob {
     pub(crate) cwd: PathBuf,
     pub(crate) cancellation: AgentCancellation,
     pub(crate) custom_instructions: Option<String>,
+    // Kept separate from user-provided `/compact` instructions so callers can add
+    // provider-visible scope without changing custom-compaction semantics.
+    pub(crate) additional_instructions: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +85,7 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
             text_verbosity: job.settings.text_verbosity_for(&selection.provider),
             cancellation: &job.cancellation,
             custom_instructions: job.custom_instructions.as_deref(),
+            additional_instructions: job.additional_instructions.as_deref(),
         },
         Some(job.settings.provider_stream.semantic_progress_timeout()),
     )
@@ -156,6 +160,7 @@ pub(crate) struct CompactionProviderRun<'a> {
     pub(crate) text_verbosity: Option<TextVerbosity>,
     pub(crate) cancellation: &'a AgentCancellation,
     pub(crate) custom_instructions: Option<&'a str>,
+    pub(crate) additional_instructions: Option<&'a str>,
 }
 
 #[cfg(test)]
@@ -182,6 +187,7 @@ fn compact_session_with_provider_and_timeout(
         &snapshot_events,
         run.model,
         run.custom_instructions,
+        run.additional_instructions,
     )?
     .with_text_verbosity(run.text_verbosity);
     if let Some(timeout) = semantic_progress_timeout {
@@ -254,7 +260,14 @@ pub(crate) fn build_compaction_request(
             ConversationReplayLimits::default().max_bytes,
         )?
         .events;
-    build_compaction_request_from_events(paths, session.id(), &snapshot, model, custom_instructions)
+    build_compaction_request_from_events(
+        paths,
+        session.id(),
+        &snapshot,
+        model,
+        custom_instructions,
+        None,
+    )
 }
 
 pub(crate) fn build_compaction_request_from_events(
@@ -263,6 +276,7 @@ pub(crate) fn build_compaction_request_from_events(
     events: &[SessionEvent],
     model: &str,
     custom_instructions: Option<&str>,
+    additional_instructions: Option<&str>,
 ) -> anyhow::Result<ProviderRequest> {
     let prompt = load_compact_prompt(Some(&paths.prompts))?;
     let replay = build_conversation_replay_from_events(session_id, events);
@@ -271,7 +285,7 @@ pub(crate) fn build_compaction_request_from_events(
         prompt,
     )));
     conversation.extend(replay.items);
-    let final_instruction = custom_instructions
+    let mut final_instruction = custom_instructions
         .map(str::trim)
         .filter(|instructions| !instructions.is_empty())
         .map(|instructions| {
@@ -280,6 +294,13 @@ pub(crate) fn build_compaction_request_from_events(
             )
         })
         .unwrap_or_else(|| "Produce the compacted continuation summary now.".to_string());
+    if let Some(additional_instructions) = additional_instructions
+        .map(str::trim)
+        .filter(|instructions| !instructions.is_empty())
+    {
+        final_instruction.push_str("\n\n");
+        final_instruction.push_str(additional_instructions);
+    }
     conversation.push(ProviderConversationItem::Message(ChatMessage::user(
         final_instruction,
     )));
@@ -758,6 +779,7 @@ mod tests {
             cwd: temp.path().to_path_buf(),
             cancellation: AgentCancellation::default(),
             custom_instructions: None,
+            additional_instructions: None,
         })
         .unwrap()
         .unwrap();
@@ -822,6 +844,45 @@ mod tests {
             item,
             ProviderConversationItem::ToolResult(ProviderToolResult { output, .. }) if output == "file text"
         )));
+        let final_instruction = request.messages().into_iter().last().unwrap().content;
+        assert_eq!(
+            final_instruction,
+            "Produce the compacted continuation summary now."
+        );
+        assert!(!final_instruction.contains("authoritative-subagent-task-scope"));
+    }
+
+    #[test]
+    fn compaction_request_includes_additional_scope_without_merging_custom_instructions() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let scope = r#"{"directive":"The original task payload is authoritative; summarize only that task; do not include unrelated work or tasks.","original_task":{"intent":"child task","agent":null,"identity":null,"context":null,"cwd":null}}"#;
+
+        let request = build_compaction_request_from_events(
+            &paths,
+            "child-session",
+            &[],
+            "compact-model",
+            Some("user custom compaction instruction"),
+            Some(scope),
+        )
+        .unwrap();
+        let final_instruction = request.messages().into_iter().last().unwrap().content;
+
+        assert!(
+            final_instruction.contains(
+                "Apply these user instructions for this compaction: user custom compaction instruction"
+            ),
+            "{final_instruction}"
+        );
+        assert!(
+            final_instruction.contains("\"original_task\""),
+            "{final_instruction}"
+        );
+        assert!(
+            final_instruction.contains("do not include unrelated work"),
+            "{final_instruction}"
+        );
     }
 
     #[test]
@@ -848,6 +909,7 @@ mod tests {
             text_verbosity: Some(TextVerbosity::Medium),
             cancellation: &AgentCancellation::default(),
             custom_instructions: None,
+            additional_instructions: None,
         })
         .unwrap()
         .unwrap();
@@ -881,6 +943,7 @@ mod tests {
                 context_budget: &ContextBudget::default(),
                 text_verbosity: None,
                 cancellation: &AgentCancellation::default(),
+                additional_instructions: None,
                 custom_instructions: None,
             },
             Some(timeout),
@@ -921,6 +984,7 @@ mod tests {
             text_verbosity: Some(TextVerbosity::Low),
             cancellation: &AgentCancellation::default(),
             custom_instructions: None,
+            additional_instructions: None,
         })
         .unwrap()
         .unwrap();
@@ -966,6 +1030,7 @@ mod tests {
             text_verbosity: Some(TextVerbosity::Low),
             cancellation: &AgentCancellation::default(),
             custom_instructions: None,
+            additional_instructions: None,
         })
         .unwrap()
         .unwrap();
@@ -1004,6 +1069,7 @@ mod tests {
                 text_verbosity: Some(TextVerbosity::Low),
                 cancellation: &AgentCancellation::default(),
                 custom_instructions: None,
+                additional_instructions: None,
             })
             .unwrap()
             .is_none()
@@ -1027,6 +1093,7 @@ mod tests {
                 text_verbosity: Some(TextVerbosity::Low),
                 cancellation: &AgentCancellation::default(),
                 custom_instructions: None,
+                additional_instructions: None,
             })
             .is_err()
         );
@@ -1069,6 +1136,7 @@ mod tests {
             text_verbosity: Some(TextVerbosity::Low),
             cancellation: &AgentCancellation::default(),
             custom_instructions: None,
+            additional_instructions: None,
         })
         .unwrap_err()
         .to_string();
@@ -1078,6 +1146,61 @@ mod tests {
         assert_eq!(session.read_events().unwrap().len(), 1);
     }
 
+    #[test]
+    fn additional_compaction_instructions_count_toward_budget_before_provider_and_checkpoint() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(&session, temp.path(), "user_input", json!({"text":"work"}));
+        let additional = "authoritative task payload ".repeat(4_000);
+        let base_request =
+            build_compaction_request(&paths, &session, "compact-model", None).unwrap();
+        let scoped_request = build_compaction_request_from_events(
+            &paths,
+            session.id(),
+            &session.read_events().unwrap(),
+            "compact-model",
+            None,
+            Some(&additional),
+        )
+        .unwrap();
+        let base_tokens = project_provider_request_input_tokens("local", &base_request).tokens;
+        let scoped_tokens = project_provider_request_input_tokens("local", &scoped_request).tokens;
+        assert!(scoped_tokens > base_tokens);
+        let budget = ContextBudget {
+            enabled: true,
+            max_tokens: scoped_tokens - 1,
+            reserve_tokens: 0,
+            ..ContextBudget::default()
+        };
+        ensure_compaction_request_fits(&base_request, "local", &budget).unwrap();
+
+        let provider = CapturingProvider {
+            request: Mutex::new(None),
+            deltas: vec!["summary"],
+            error: None,
+        };
+        let error = compact_session_with_provider(CompactionProviderRun {
+            paths: &paths,
+            session: &session,
+            cwd: temp.path(),
+            provider_id: "local",
+            model: "compact-model",
+            provider: &provider,
+            context_budget: &budget,
+            text_verbosity: None,
+            cancellation: &AgentCancellation::default(),
+            custom_instructions: None,
+            additional_instructions: Some(&additional),
+        })
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("compaction request is estimated"), "{error}");
+        assert!(provider.request.lock().unwrap().is_none());
+        assert_eq!(session.read_events().unwrap().len(), 1);
+    }
     #[test]
     fn compaction_cancellation_before_stream_does_not_call_provider() {
         let temp = TempDir::new().unwrap();
@@ -1103,6 +1226,7 @@ mod tests {
             text_verbosity: Some(TextVerbosity::Low),
             cancellation: &AgentCancellation::new(canceled),
             custom_instructions: None,
+            additional_instructions: None,
         })
         .unwrap_err();
 
@@ -1200,6 +1324,7 @@ mod tests {
             cwd: temp.path().to_path_buf(),
             cancellation: AgentCancellation::default(),
             custom_instructions: None,
+            additional_instructions: None,
         })
         .unwrap()
         .unwrap();

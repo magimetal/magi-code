@@ -22,6 +22,7 @@ use crate::{
     sessions::{Session, SessionEventKind, SessionManager},
     tools::{ToolResult, ToolRuntime},
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -240,6 +241,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     loop {
         let run_result = run_child_turn_with_auto_compaction(ChildTurnRun {
             agent: &request_agent,
+            original_task: &task,
             provider: child_run.provider.as_ref(),
             prompt: &prompt,
             tools: &tools,
@@ -402,6 +404,7 @@ impl std::error::Error for ChildCompactionFailure {
 struct ChildTurnRun<'a> {
     agent: &'a AgentSession,
     provider: &'a dyn Provider,
+    original_task: &'a SubagentTask,
     prompt: &'a str,
     tools: &'a ToolRuntime,
     hooks: Option<&'a HookRuntime>,
@@ -631,6 +634,48 @@ fn run_child_agent_once(
         )
 }
 
+const SUBAGENT_COMPACTION_SCOPE_PREFIX: &str = "The following single JSON document extends to the end of this instruction. The document contains the authoritative scope for this compaction:\n";
+const SUBAGENT_COMPACTION_SCOPE_DIRECTIVE: &str = "The original task payload is authoritative; summarize only that task; exclude unrelated work or tasks.";
+
+#[derive(Serialize)]
+struct SubagentCompactionTaskPayload<'a> {
+    intent: &'a str,
+    agent: Option<&'a str>,
+    identity: Option<&'a str>,
+    context: Option<&'a str>,
+    cwd: Option<&'a Path>,
+}
+
+impl<'a> From<&'a SubagentTask> for SubagentCompactionTaskPayload<'a> {
+    fn from(task: &'a SubagentTask) -> Self {
+        Self {
+            intent: &task.intent,
+            agent: task.agent.as_deref(),
+            identity: task.identity.as_deref(),
+            context: task.context.as_deref(),
+            cwd: task.cwd.as_deref(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SubagentCompactionScope<'a> {
+    directive: &'static str,
+    original_task: SubagentCompactionTaskPayload<'a>,
+}
+
+pub(super) fn subagent_compaction_instructions(task: &SubagentTask) -> anyhow::Result<String> {
+    let scope = SubagentCompactionScope {
+        directive: SUBAGENT_COMPACTION_SCOPE_DIRECTIVE,
+        original_task: SubagentCompactionTaskPayload::from(task),
+    };
+    let serialized_scope = serde_json::to_string(&scope).map_err(|error| {
+        anyhow::anyhow!("failed to serialize original subagent task payload: {error}")
+    })?;
+    Ok(format!(
+        "{SUBAGENT_COMPACTION_SCOPE_PREFIX}{serialized_scope}"
+    ))
+}
 fn compact_child_session(
     run: &mut ChildTurnRun<'_>,
     session: &Session,
@@ -639,6 +684,7 @@ fn compact_child_session(
     threshold: String,
 ) -> anyhow::Result<(String, Option<String>)> {
     run.cancellation.check()?;
+    let additional_instructions = subagent_compaction_instructions(run.original_task)?;
     run.sink.output_event(OutputEvent::CompactionTriggered {
         current_tokens,
         max_tokens: run.agent.context_max_tokens(),
@@ -652,6 +698,7 @@ fn compact_child_session(
         cwd: run.cwd.to_path_buf(),
         cancellation: run.cancellation.clone(),
         custom_instructions: None,
+        additional_instructions: Some(additional_instructions),
     }) {
         Ok(Some(result)) => Ok((result.summary, result.rotation_warning)),
         Ok(None) => {
