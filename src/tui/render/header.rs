@@ -5,26 +5,47 @@ use super::{
 use crate::tui::{PADDED_INLINE_SEPARATOR, input, state::MissionControlState};
 use ratatui::{
     Frame,
-    layout::{Alignment, Rect},
+    layout::Rect,
     text::{Line, Span},
     widgets::{Clear, Paragraph, Wrap},
 };
 
 pub(super) fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
+    frame.render_widget(Paragraph::new("").style(theme.status_line()), area);
+    if area.width <= 2 {
+        return;
+    }
+
+    let content_area = Rect::new(
+        area.x.saturating_add(1),
+        area.y,
+        area.width.saturating_sub(2),
+        area.height,
+    );
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             footer_left_text(state),
-            theme.status_line(),
+            theme.muted(false),
         )))
         .style(theme.status_line()),
-        area,
+        content_area,
+    );
+    let right_line = footer_right_line(state);
+    let right_width = u16::try_from(right_line.width())
+        .unwrap_or(u16::MAX)
+        .min(content_area.width);
+    let right_area = Rect::new(
+        content_area
+            .x
+            .saturating_add(content_area.width.saturating_sub(right_width)),
+        content_area.y,
+        right_width,
+        content_area.height,
     );
     frame.render_widget(
-        Paragraph::new(footer_right_line(state))
-            .style(theme.status_line())
-            .alignment(Alignment::Right),
-        area,
+        Paragraph::new(right_line).style(theme.status_line()),
+        right_area,
     );
 }
 
@@ -54,8 +75,10 @@ fn footer_right_text(_state: &MissionControlState) -> String {
 }
 
 fn footer_right_line(state: &MissionControlState) -> Line<'static> {
-    let text = footer_right_text(state);
-    Line::from(Span::styled(text, state.theme.accent(false)))
+    Line::from(Span::styled(
+        footer_right_text(state),
+        state.theme.accent(false),
+    ))
 }
 
 pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -88,13 +111,20 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
-    fn render_status_buffer(state: MissionControlState) -> ratatui::buffer::Buffer {
-        let backend = TestBackend::new(100, 1);
+    fn render_status_buffer_at_width(
+        state: MissionControlState,
+        width: u16,
+    ) -> ratatui::buffer::Buffer {
+        let backend = TestBackend::new(width, 1);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| draw_status(frame, Rect::new(0, 0, 100, 1), &state))
+            .draw(|frame| draw_status(frame, Rect::new(0, 0, width, 1), &state))
             .unwrap();
         terminal.backend().buffer().clone()
+    }
+
+    fn render_status_buffer(state: MissionControlState) -> ratatui::buffer::Buffer {
+        render_status_buffer_at_width(state, 100)
     }
 
     fn render_status_text(state: MissionControlState) -> String {
@@ -152,6 +182,32 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("[F1] help"), "{text}");
+    }
+
+    #[test]
+    fn footer_has_horizontal_padding_and_muted_left_text() {
+        let state = MissionControlState {
+            footer_cwd: "/repo".to_string(),
+            ..Default::default()
+        };
+        let expected_left_style = state.theme.muted(false);
+        let buffer = render_status_buffer(state);
+        let last_x = buffer.area.width - 1;
+
+        assert_eq!(buffer[(0, 0)].symbol(), " ");
+        assert_eq!(Some(buffer[(1, 0)].fg), expected_left_style.fg);
+        assert_eq!(Some(buffer[(1, 0)].bg), expected_left_style.bg);
+        assert_eq!(buffer[(1, 0)].modifier, expected_left_style.add_modifier);
+        assert_eq!(buffer[(last_x, 0)].symbol(), " ");
+    }
+
+    #[test]
+    fn footer_preserves_edge_padding_at_narrow_widths() {
+        for width in [1, 2, 8] {
+            let buffer = render_status_buffer_at_width(MissionControlState::default(), width);
+            assert_eq!(buffer[(0, 0)].symbol(), " ");
+            assert_eq!(buffer[(width - 1, 0)].symbol(), " ");
+        }
     }
 
     #[test]
