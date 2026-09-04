@@ -94,6 +94,43 @@ pub(crate) fn custom_provider_auth_readiness(custom: &CustomProviderConfig) -> C
     }
 }
 
+/// Classify the current process-scoped and provider-keyed auth without resolving a credential.
+///
+/// Application-service status uses this readiness-only path so it can inspect current shared auth
+/// without cloning secrets or refreshing credentials. The service has no CLI auth override.
+pub(crate) fn current_provider_auth_readiness(
+    provider: &str,
+    auth: &Auth,
+    custom_providers: &BTreeMap<String, CustomProviderConfig>,
+) -> CredentialReadiness {
+    if let Some(custom) = custom_providers.get(provider) {
+        return custom_provider_auth_readiness(custom);
+    }
+    if provider == crate::providers::ANTHROPIC_PROVIDER
+        && env::var("ANTHROPIC_API_KEY")
+            .ok()
+            .is_some_and(|value| !value.is_empty())
+    {
+        return CredentialReadiness::Ready;
+    }
+    if provider != crate::providers::OPENAI_CODEX_PROVIDER
+        && provider != crate::providers::ANTHROPIC_PROVIDER
+        && env::var("MC_API_KEY")
+            .ok()
+            .is_some_and(|value| !value.is_empty())
+    {
+        return CredentialReadiness::Ready;
+    }
+    if provider == "openai" {
+        return CredentialReadiness::Missing;
+    }
+    classify_provider_auth_record(
+        provider,
+        auth.providers.get(provider),
+        chrono::Utc::now().timestamp(),
+    )
+}
+
 pub(crate) fn codex_oauth_requires_refresh(expires: Option<i64>, now: i64) -> bool {
     expires.is_none_or(|expires| expires <= now + OAUTH_REFRESH_SKEW_SECS)
 }

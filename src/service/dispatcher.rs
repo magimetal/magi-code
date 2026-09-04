@@ -6,6 +6,7 @@ use super::protocol::{
 };
 use std::{
     collections::HashSet,
+    fmt,
     sync::{Arc, Mutex},
 };
 
@@ -36,16 +37,30 @@ impl ServiceTransportCapabilities {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct ServiceSnapshot {
-    pub(crate) provider_auth_ready: bool,
+    provider_auth_readiness: Arc<dyn Fn() -> anyhow::Result<bool> + Send + Sync>,
+}
+
+impl fmt::Debug for ServiceSnapshot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServiceSnapshot")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ServiceSnapshot {
-    pub(crate) const fn new(provider_auth_ready: bool) -> Self {
+    pub(crate) fn new(
+        provider_auth_readiness: impl Fn() -> anyhow::Result<bool> + Send + Sync + 'static,
+    ) -> Self {
         Self {
-            provider_auth_ready,
+            provider_auth_readiness: Arc::new(provider_auth_readiness),
         }
+    }
+
+    fn provider_auth_ready(&self) -> anyhow::Result<bool> {
+        (self.provider_auth_readiness)()
     }
 }
 
@@ -306,11 +321,15 @@ impl ServiceDispatcher {
         if serde_json::from_value::<EmptyParams>(request.payload.clone()).is_err() {
             return ServiceResponse::error(identity, ServiceErrorCode::InvalidPayload);
         }
+        let provider_auth_ready = match self.snapshot.provider_auth_ready() {
+            Ok(provider_auth_ready) => provider_auth_ready,
+            Err(_) => return ServiceResponse::error(identity, ServiceErrorCode::InternalError),
+        };
         ServiceResponse::success(
             request,
             ResponsePayload::Status(StatusResult {
                 service: "ready".to_string(),
-                provider_auth_ready: self.snapshot.provider_auth_ready,
+                provider_auth_ready,
             }),
         )
     }
@@ -374,11 +393,15 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     const TEST_TRANSPORT: &str = "test";
 
     fn dispatcher(provider_auth_ready: bool) -> ServiceDispatcher {
         ServiceDispatcher::new(
-            ServiceSnapshot::new(provider_auth_ready),
+            ServiceSnapshot::new(move || Ok(provider_auth_ready)),
             ServiceTransportCapabilities::new(vec![TEST_TRANSPORT.to_string()]),
         )
     }
@@ -458,6 +481,58 @@ mod tests {
         assert_eq!(status["payload"]["provider_auth_ready"], true);
         assert!(status["payload"].get("provider").is_none());
         assert!(status["payload"].get("model").is_none());
+    }
+
+    #[test]
+    fn status_validates_before_reading_auth_and_sanitizes_read_failures() {
+        let read_attempts = Arc::new(AtomicUsize::new(0));
+        let attempts = Arc::clone(&read_attempts);
+        let mut dispatcher = ServiceDispatcher::new(
+            ServiceSnapshot::new(move || {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                Err(anyhow::anyhow!(
+                    "auth read failed at /private/auth.json containing raw-secret"
+                ))
+            }),
+            ServiceTransportCapabilities::new(vec![TEST_TRANSPORT.to_string()]),
+        );
+
+        let before_init = response_value(dispatcher.dispatch(request(
+            "status-before-init",
+            STATUS_METHOD,
+            json!({"unexpected": "raw-secret"}),
+        )));
+        assert_eq!(before_init["error"]["code"], "not_initialized");
+        assert_eq!(read_attempts.load(Ordering::SeqCst), 0);
+
+        dispatcher.dispatch(request(
+            "init-1",
+            INITIALIZE_METHOD,
+            json!({"supported_protocol_versions": [1]}),
+        ));
+        let invalid_payload = response_value(dispatcher.dispatch(request(
+            "status-invalid-payload",
+            STATUS_METHOD,
+            json!({"unexpected": "raw-secret"}),
+        )));
+        assert_eq!(invalid_payload["error"]["code"], "invalid_payload");
+        assert_eq!(read_attempts.load(Ordering::SeqCst), 0);
+
+        let mut status_request = request("status-read-failure", STATUS_METHOD, json!({}));
+        status_request.session_id = Some("session-1".to_string());
+        let read_failure = response_value(dispatcher.dispatch(status_request));
+        assert_eq!(read_failure["request_id"], "status-read-failure");
+        assert_eq!(read_failure["session_id"], "session-1");
+        assert_eq!(read_failure["method"], STATUS_METHOD);
+        assert!(read_failure["payload"].is_null());
+        assert_eq!(read_failure["error"]["code"], "internal_error");
+        assert_eq!(
+            read_failure["error"]["message"],
+            ServiceErrorCode::InternalError.message()
+        );
+        assert!(!read_failure.to_string().contains("/private/auth.json"));
+        assert!(!read_failure.to_string().contains("raw-secret"));
+        assert_eq!(read_attempts.load(Ordering::SeqCst), 1);
     }
 
     #[test]

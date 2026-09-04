@@ -17,12 +17,12 @@ pub(crate) use auth::Auth;
 #[cfg(test)]
 pub(crate) use auth::write_auth;
 pub(crate) use auth::{
-    AuthProviderRecord, AuthState, ProviderCredential, read_auth, remove_provider_auth,
-    resolve_provider_credential,
+    AuthProviderRecord, AuthState, ProviderCredential, read_auth, read_auth_store,
+    remove_provider_auth, resolve_provider_credential,
 };
 pub(crate) use auth::{
-    CredentialReadiness, classify_provider_auth_record, custom_provider_auth_readiness,
-    extract_chatgpt_account_id_from_jwt,
+    CredentialReadiness, classify_provider_auth_record, current_provider_auth_readiness,
+    custom_provider_auth_readiness, extract_chatgpt_account_id_from_jwt,
 };
 #[cfg(test)]
 pub(crate) use auth::{classify_codex_oauth_record, extract_oauth_account_id_from_jwt};
@@ -238,6 +238,17 @@ impl EffectiveConfig {
             ),
             CredentialReadiness::Ready | CredentialReadiness::Refreshable
         ))
+    }
+
+    /// Read and classify the current shared auth without resolving or refreshing a credential.
+    pub(crate) fn current_store_provider_auth_ready(&self) -> anyhow::Result<bool> {
+        let auth_store = read_auth_store(&self.paths)?;
+        Ok(current_provider_auth_readiness(
+            self.provider_id(),
+            auth_store.auth(),
+            &self.custom_providers,
+        )
+        .is_ready())
     }
 
     pub(crate) fn resolve_provider_auth_for_runtime(&self) -> anyhow::Result<ProviderCredential> {

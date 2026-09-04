@@ -123,6 +123,8 @@ Payload must be `{}` and initialization must have succeeded. The result is delib
 
 `provider_auth_ready` reports whether the configured shared provider can prepare authentication, including a refreshable local Codex credential where applicable. It does not identify the provider and never returns a token, API key, bearer header, account ID, authorization code, provider response, path, or session data. `service: "ready"` describes the running service; it does not mean provider authentication is ready.
 
+The value is evaluated from the current shared auth and process environment on every initialized, valid `status` request. Provider selection remains fixed from startup, but readiness is not cached: missing or invalid credentials report `false`. If the protected shared auth store cannot be read, the correlated status response uses `internal_error` with its fixed sanitized message. This check only reads and classifies auth; it never refreshes credentials, mutates auth, or makes a network request.
+
 ### `capabilities`
 
 Payload must be `{}` and initialization must have succeeded. The result lists the supported protocol version, operations, turn events, stdio transport, and the fixed limits object.
