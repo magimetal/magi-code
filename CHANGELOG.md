@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Preserved each child subagent's complete original task payload in provider-only automatic compaction scope, excluding unrelated tasks.
 - Kept request IDs reserved until correlated response/event batches are successfully written; oversized outbound messages now fail closed without an uncorrelated fallback.
+- Refreshed app-service `status` provider-auth readiness from current shared auth on every valid request, including login/logout transitions, with a correlated sanitized error when the store cannot be read (issue [#475](https://github.com/magimetal/magi-code/issues/475)).
 
 ### Changed
 

@@ -85,8 +85,8 @@ impl ServiceRuntime {
         })
     }
 
-    pub(crate) fn provider_auth_ready(&self) -> Result<bool> {
-        self.config.can_prepare_provider_auth()
+    pub(crate) fn current_provider_auth_ready(&self) -> Result<bool> {
+        self.config.current_store_provider_auth_ready()
     }
 }
 
@@ -589,7 +589,7 @@ mod tests {
 
     fn service_dispatcher() -> ServiceDispatcher {
         ServiceDispatcher::new(
-            super::super::dispatcher::ServiceSnapshot::new(false),
+            super::super::dispatcher::ServiceSnapshot::new(|| Ok(false)),
             super::super::dispatcher::ServiceTransportCapabilities::new(vec!["test".to_string()]),
         )
     }
@@ -868,7 +868,7 @@ mod tests {
         });
         let mut manager = ServiceTurnManager::new_with_worker(runtime, sender, worker);
         let dispatcher = ServiceDispatcher::new(
-            super::super::dispatcher::ServiceSnapshot::new(false),
+            super::super::dispatcher::ServiceSnapshot::new(|| Ok(false)),
             super::super::dispatcher::ServiceTransportCapabilities::new(vec!["test".to_string()]),
         );
         let guard = dispatcher.begin_request("request-1").unwrap();

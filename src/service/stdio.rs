@@ -17,12 +17,8 @@ pub(crate) fn run_stdio() -> anyhow::Result<()> {
     let runtime = Arc::new(ServiceRuntime::load().map_err(|_| {
         anyhow::anyhow!("application service startup failed: configuration unavailable")
     })?);
-    let provider_auth_ready = runtime.provider_auth_ready().map_err(|_| {
-        anyhow::anyhow!("application service startup failed: configuration unavailable")
-    })?;
     let coordinator = ServiceCoordinator::new(
         runtime,
-        provider_auth_ready,
         ServiceTransportCapabilities::new(vec![STDIO_TRANSPORT.to_string()]),
     );
     let reader = BufReader::new(io::stdin());
@@ -299,7 +295,10 @@ fn strip_line_ending(bytes: &mut Vec<u8>) {
 mod tests {
     use super::*;
     use crate::{
-        config::{EffectiveConfig, McPaths, ProviderCredential, Settings},
+        config::{
+            Auth, AuthProviderRecord, EffectiveConfig, McPaths, ProviderCredential, Settings,
+            write_auth,
+        },
         thinking::ThinkingLevel,
     };
     use serde_json::{Value, json};
@@ -328,10 +327,62 @@ mod tests {
         })
     }
 
+    fn codex_runtime(temp: &TempDir) -> Arc<ServiceRuntime> {
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        Arc::new(ServiceRuntime {
+            config: EffectiveConfig {
+                provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+                model: Some("test-model".to_string()),
+                no_color: true,
+                file_autocomplete_respects_gitignore: true,
+                custom_providers: BTreeMap::new(),
+                thinking_level: ThinkingLevel::Default,
+                api_key: None,
+                // A cached startup credential must not override current-store status.
+                auth: Some(ProviderCredential::OAuth {
+                    access: "cached-access".to_string(),
+                    account_id: Some("cached-account".to_string()),
+                }),
+                paths: paths.clone(),
+            },
+            settings: Settings::default(),
+            instructions: Vec::new(),
+            skills: crate::skills::SkillDiscovery::default(),
+            session_manager: crate::sessions::SessionManager::new(paths.sessions),
+            cwd: temp.path().to_path_buf(),
+            mcp: None,
+        })
+    }
+
+    fn dispatch_value(
+        coordinator: &mut ServiceCoordinator,
+        id: &str,
+        method: &str,
+        payload: Value,
+        session_id: Option<&str>,
+    ) -> Value {
+        let mut request = protocol::ServiceRequest::new(id, method, payload);
+        request.session_id = session_id.map(str::to_string);
+        let outbound = coordinator.dispatch_request(request);
+        serde_json::to_value(outbound.messages().first().unwrap()).unwrap()
+    }
+
+    fn assert_status(value: &Value, id: &str, session_id: &str, ready: bool) {
+        assert_eq!(value["protocol_version"], protocol::PROTOCOL_VERSION);
+        assert_eq!(value["kind"], "response");
+        assert_eq!(value["request_id"], id);
+        assert_eq!(value["session_id"], session_id);
+        assert_eq!(value["method"], "status");
+        assert_eq!(value["payload"]["service"], "ready");
+        assert_eq!(value["payload"]["provider_auth_ready"], ready);
+        assert!(value["payload"].get("provider").is_none());
+        assert!(value["payload"].get("model").is_none());
+        assert!(value["error"].is_null());
+    }
+
     fn coordinator(temp: &TempDir) -> ServiceCoordinator {
         ServiceCoordinator::new(
             runtime(temp),
-            false,
             ServiceTransportCapabilities::new(vec![STDIO_TRANSPORT.to_string()]),
         )
     }
@@ -461,6 +512,134 @@ mod tests {
     }
 
     #[test]
+    fn service_status_reads_current_auth_for_one_long_lived_runtime() {
+        let temp = TempDir::new().unwrap();
+        let runtime = codex_runtime(&temp);
+        let paths = runtime.config.paths.clone();
+        let mut coordinator = ServiceCoordinator::new(
+            runtime,
+            ServiceTransportCapabilities::new(vec![STDIO_TRANSPORT.to_string()]),
+        );
+
+        let initialize = dispatch_value(
+            &mut coordinator,
+            "init-1",
+            "initialize",
+            json!({"supported_protocol_versions": [1]}),
+            None,
+        );
+        assert!(initialize["error"].is_null());
+
+        let missing = dispatch_value(
+            &mut coordinator,
+            "status-missing",
+            "status",
+            json!({}),
+            Some("session-1"),
+        );
+        assert_status(&missing, "status-missing", "session-1", false);
+
+        let mut auth = Auth::default();
+        auth.providers.insert(
+            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: "access".to_string(),
+                refresh: Some("refresh".to_string()),
+                expires: Some(chrono::Utc::now().timestamp() + 3_600),
+                account_id: Some("account".to_string()),
+            },
+        );
+        write_auth(&paths, &auth).unwrap();
+        let ready = dispatch_value(
+            &mut coordinator,
+            "status-ready",
+            "status",
+            json!({}),
+            Some("session-1"),
+        );
+        assert_status(&ready, "status-ready", "session-1", true);
+
+        auth.providers.insert(
+            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: String::new(),
+                refresh: Some("refresh".to_string()),
+                expires: Some(1),
+                account_id: None,
+            },
+        );
+        write_auth(&paths, &auth).unwrap();
+        let refreshable_auth_bytes = std::fs::read(&paths.auth_file).unwrap();
+        let refreshable = dispatch_value(
+            &mut coordinator,
+            "status-refreshable",
+            "status",
+            json!({}),
+            Some("session-1"),
+        );
+        assert_status(&refreshable, "status-refreshable", "session-1", true);
+        assert_eq!(
+            std::fs::read(&paths.auth_file).unwrap(),
+            refreshable_auth_bytes
+        );
+
+        write_auth(&paths, &Auth::default()).unwrap();
+        let removed = dispatch_value(
+            &mut coordinator,
+            "status-removed",
+            "status",
+            json!({}),
+            Some("session-1"),
+        );
+        assert_status(&removed, "status-removed", "session-1", false);
+    }
+
+    #[test]
+    fn service_status_sanitizes_shared_auth_read_failures_and_keeps_correlation() {
+        let temp = TempDir::new().unwrap();
+        let runtime = codex_runtime(&temp);
+        let paths = runtime.config.paths.clone();
+        let mut coordinator = ServiceCoordinator::new(
+            runtime,
+            ServiceTransportCapabilities::new(vec![STDIO_TRANSPORT.to_string()]),
+        );
+        let initialize = dispatch_value(
+            &mut coordinator,
+            "init-1",
+            "initialize",
+            json!({"supported_protocol_versions": [1]}),
+            None,
+        );
+        assert!(initialize["error"].is_null());
+
+        write_auth(&paths, &Auth::default()).unwrap();
+        std::fs::write(&paths.auth_file, b"{\"malformed\":\"raw-auth-data\"").unwrap();
+        let failure = dispatch_value(
+            &mut coordinator,
+            "status-read-failure",
+            "status",
+            json!({}),
+            Some("session-1"),
+        );
+
+        assert_eq!(failure["protocol_version"], protocol::PROTOCOL_VERSION);
+        assert_eq!(failure["kind"], "response");
+        assert_eq!(failure["request_id"], "status-read-failure");
+        assert_eq!(failure["session_id"], "session-1");
+        assert_eq!(failure["method"], "status");
+        assert!(failure["payload"].is_null());
+        assert_eq!(failure["error"]["code"], "internal_error");
+        assert_eq!(
+            failure["error"]["message"],
+            protocol::ServiceErrorCode::InternalError.message()
+        );
+        let encoded = failure.to_string();
+        assert!(!encoded.contains("raw-auth-data"));
+        assert!(!encoded.contains(&paths.auth_file.to_string_lossy().to_string()));
+        assert!(!encoded.contains(crate::providers::OPENAI_CODEX_PROVIDER));
+    }
+
+    #[test]
     fn outbound_writer_preserves_every_message_in_order() {
         let mut output = Vec::new();
         write_messages(
@@ -487,7 +666,7 @@ mod tests {
     #[test]
     fn outbound_batch_keeps_request_id_reserved_through_terminal_event_write() {
         let dispatcher = ServiceDispatcher::new(
-            ServiceSnapshot::new(false),
+            ServiceSnapshot::new(|| Ok(false)),
             ServiceTransportCapabilities::new(vec![STDIO_TRANSPORT.to_string()]),
         );
         let guard = dispatcher.begin_request("stream-1").unwrap();

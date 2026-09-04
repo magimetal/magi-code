@@ -28,13 +28,13 @@ pub(crate) struct ServiceWorkerOutput {
 impl ServiceCoordinator {
     pub(crate) fn new(
         runtime: Arc<ServiceRuntime>,
-        provider_auth_ready: bool,
         transport_capabilities: ServiceTransportCapabilities,
     ) -> Self {
         let (turn_sender, turn_receiver) = bounded(super::turns::TURN_EVENT_QUEUE_CAPACITY);
+        let readiness_runtime = Arc::clone(&runtime);
         Self {
             dispatcher: ServiceDispatcher::new(
-                ServiceSnapshot::new(provider_auth_ready),
+                ServiceSnapshot::new(move || readiness_runtime.current_provider_auth_ready()),
                 transport_capabilities,
             ),
             turns: ServiceTurnManager::new(runtime, turn_sender),
