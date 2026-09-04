@@ -283,10 +283,10 @@ pub(crate) fn build_compaction_request_from_events(
     conversation.push(ProviderConversationItem::Message(ChatMessage::user(
         final_instruction,
     )));
-    Ok(ProviderRequest::from_conversation_without_tools(
-        model.to_string(),
-        conversation,
-    ))
+    Ok(
+        ProviderRequest::from_conversation_without_tools(model.to_string(), conversation)
+            .with_conversation_id(crate::providers::conversation_id_for_session(session_id)),
+    )
 }
 
 fn ensure_compaction_request_fits(

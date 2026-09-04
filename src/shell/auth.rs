@@ -514,6 +514,7 @@ mod custom_provider_regression_tests {
             supports_text_verbosity: false,
             reasoning_protocol: CustomReasoningProtocol::AnthropicLike,
             extra_models: vec!["old-model".to_string()],
+            request_headers: Default::default(),
         };
         crate::config::write_settings(
             &paths,

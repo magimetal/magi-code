@@ -196,6 +196,9 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
         "models_dev_provider": "openrouter",
         "use_responses_endpoint": true,
         "supports_text_verbosity": true,
+        "request_headers": {
+          "x-opencode-session": { "source": "conversation_id" }
+        },
         "extra_models": [
           "provider-private-model"
         ]
@@ -351,6 +354,10 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
   }
 }
 ```
+
+Custom providers may set `request_headers` on inference requests. Each key is an HTTP header name and currently supports `{ "source": "conversation_id" }`. The resolved value is an opaque ID that stays stable across turns, tool continuations, retries, compaction, and resumed persisted sessions. Requests without a persisted session receive a provider-instance ID. These headers are not sent to the model catalog endpoint. Transport-owned names such as `authorization`, `content-type`, `accept`, and `user-agent` are rejected, names are compared case-insensitively, and at most 32 entries are allowed. Header values cannot be stored directly in settings; credentials remain in provider API-key environment variables or auth records.
+
+For OpenCode Go, configure `"x-opencode-session": { "source": "conversation_id" }` as shown above.
 
 Notes:
 

@@ -131,6 +131,7 @@ fn custom_provider_cache_rejects_legacy_none_fingerprint_for_provider_id_fallbac
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let legacy_fingerprint = CatalogCacheFingerprint {
         enrichment_version: Some(ENRICHMENT_VERSION),
@@ -163,6 +164,7 @@ fn custom_provider_cache_rejects_old_openai_base_namespace_when_provider_id_diff
         supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
+        request_headers: Default::default(),
     };
     let old_fingerprint = CatalogCacheFingerprint {
         enrichment_version: Some(ENRICHMENT_VERSION),

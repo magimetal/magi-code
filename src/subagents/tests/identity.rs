@@ -400,6 +400,7 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
             supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
+            request_headers: Default::default(),
         },
     );
     crate::config::write_settings(&paths, &settings).unwrap();

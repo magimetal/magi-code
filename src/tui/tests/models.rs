@@ -20,6 +20,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
                     supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
+                    request_headers: Default::default(),
                 },
             )]),
             ..Default::default()
@@ -366,6 +367,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
             use_responses_endpoint: false,
             supports_text_verbosity: false,
             extra_models: Vec::new(),
+            request_headers: Default::default(),
         },
     );
     crate::config::write_settings(
