@@ -266,6 +266,7 @@ impl MissionControlState {
         self.modals.system_prompt_modal = None;
         self.modals.skills_modal = None;
         self.modals.session_picker = None;
+        self.modals.subagent_viewer = None;
         self.selection = None;
         self.toast = None;
         self.clear_autocomplete();

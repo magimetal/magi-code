@@ -393,6 +393,7 @@ pub(crate) enum ScrollTarget {
     Rewind,
     Usage,
     SessionPreview,
+    SubagentViewer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -426,6 +427,13 @@ pub(crate) enum ModalCommand {
         preview_width: u16,
     },
     CloseSessionPicker,
+    CloseSubagentViewer,
+    SubagentViewerSelectNext,
+    SubagentViewerSelectPrevious,
+    SubagentViewerScrollHome,
+    SubagentViewerScrollEnd {
+        viewport: SystemPromptViewport,
+    },
     ThemeMove {
         amount: usize,
         down: bool,
@@ -513,8 +521,12 @@ pub(crate) enum MouseCommand {
     FollowSubagentCard {
         batch_id: crate::output::ActivityId,
     },
-    OpenSubagentTranscript {
+    OpenSubagentViewer {
+        batch_id: crate::output::ActivityId,
         task_id: crate::output::ActivityId,
+    },
+    SelectSubagentViewerTab {
+        visible_index: usize,
     },
 }
 
@@ -557,6 +569,7 @@ pub(crate) struct KeyViewports {
     pub(crate) logout_confirmation_action_row: Option<Rect>,
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
+    pub(crate) subagent_viewer: Option<SystemPromptViewport>,
     pub(crate) models_modal: Option<PickerViewport>,
     pub(crate) skills_modal: Option<PickerViewport>,
     pub(crate) skills_scope_visible: bool,
@@ -685,6 +698,10 @@ fn classify_key_inner_at(
         logout_confirmation_action_row: viewports.logout_confirmation_action_row,
         model_picker: model_picker_viewport,
         sessions_modal: sessions_modal_viewport,
+        subagent_viewer: viewports
+            .subagent_viewer
+            .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
+            .safe(),
         skills_modal: skills_modal_viewport,
         skills_scope_visible: viewports.skills_scope_visible,
         mcp_modal: mcp_modal_viewport,
@@ -1290,6 +1307,7 @@ pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && !state.system_prompt_modal_visible()
         && !state.usage_modal_visible()
         && !state.rewind_modal_visible()
+        && !state.subagent_viewer_visible()
         && state.modals.logout_confirmation.is_none()
         && state.modals.connect_provider.is_none()
         && state.modals.logout_picker.is_none()

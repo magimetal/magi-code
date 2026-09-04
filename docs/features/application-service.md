@@ -53,6 +53,7 @@ A request has this shape:
 `session_id` is optional. `request_id` and `method` are required. IDs are opaque strings; clients must not encode or infer filesystem paths, credentials, account identifiers, or session contents in them.
 
 `request_id` is the correlation key and must be unique among requests currently in flight in this service process. Synchronous request IDs are released after their response is written. A `turn.start` ID remains reserved from acceptance through that turn's terminal event. Reuse while reserved returns `duplicate_request_id`.
+For a parseable malformed record, duplicate checking takes precedence over decoder errors. An active safe `request_id` returns `duplicate_request_id`, preserves independently safe identity fields, and leaves the original reservation untouched. A fresh safe ID retains the decoder error and remains reserved until its response is written. Invalid JSON, record-too-large input, and records without a safe request ID are not correlated by `request_id`.
 
 A response always has this shape. Unused optional fields are `null`.
 
@@ -68,7 +69,7 @@ A response always has this shape. Unused optional fields are `null`.
 }
 ```
 
-A successful response has `payload` and `error: null`. An error response has `payload: null` and an error object. A response uses the server's current protocol version, including when it reports an unsupported request version. If a request is too malformed or unsafe to correlate, identity fields are `null`.
+A successful response has `payload` and `error: null`. An error response has `payload: null` and an error object. A response uses the server's current protocol version, including when it reports an unsupported request version. Identity fields that cannot be safely extracted are `null`.
 
 A service event has this shape:
 

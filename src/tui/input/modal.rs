@@ -1,7 +1,7 @@
 use super::{
     PickerViewport, SessionPickerViewport, SystemPromptViewport, printable_char_for_text_input,
 };
-use crate::tui::state::{ConnectProviderStage, MissionControlState};
+use crate::tui::state::{ConnectProviderStage, MissionControlState, ModalKind};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
@@ -19,6 +19,7 @@ pub(super) struct ModalKeyViewports {
     pub(super) logout_confirmation_action_row: Option<Rect>,
     pub(super) model_picker: Option<PickerViewport>,
     pub(super) sessions_modal: Option<SessionPickerViewport>,
+    pub(super) subagent_viewer: SystemPromptViewport,
     pub(super) skills_modal: Option<PickerViewport>,
     pub(super) skills_scope_visible: bool,
     pub(super) mcp_modal: Option<PickerViewport>,
@@ -37,86 +38,66 @@ pub(super) fn classify_modal_key(
     state: &MissionControlState,
     viewports: ModalKeyViewports,
 ) -> Option<super::InputCommand> {
-    if state.session_picker_visible() {
-        return Some(classify_session_picker_key(
+    match state.top_modal()? {
+        ModalKind::SubagentViewer => {
+            Some(classify_subagent_viewer_key(key, viewports.subagent_viewer))
+        }
+        ModalKind::SessionPicker => Some(classify_session_picker_key(
             key,
             state,
             viewports.sessions_modal,
-        ));
-    }
-
-    if state.skills_modal_visible() {
-        return Some(classify_settings_modal_key(
+        )),
+        ModalKind::Skills => Some(classify_settings_modal_key(
             key,
             state,
             super::SettingsModalKind::Skills,
             viewports.skills_modal,
             viewports.skills_scope_visible,
-        ));
-    }
-    if state.mcp_modal_visible() {
-        return Some(classify_settings_modal_key(
+        )),
+        ModalKind::Mcp => Some(classify_settings_modal_key(
             key,
             state,
             super::SettingsModalKind::Mcp,
             viewports.mcp_modal,
             false,
-        ));
-    }
-    if state.tools_modal_visible() {
-        return Some(classify_settings_modal_key(
+        )),
+        ModalKind::Tools => Some(classify_settings_modal_key(
             key,
             state,
             super::SettingsModalKind::Tools,
             viewports.tools_modal,
             viewports.tools_scope_visible,
-        ));
-    }
-    if state.subagents_modal_visible() {
-        return Some(classify_settings_modal_key(
+        )),
+        ModalKind::Subagents => Some(classify_settings_modal_key(
             key,
             state,
             super::SettingsModalKind::Subagents,
             viewports.subagents_modal,
             viewports.subagents_scope_visible,
-        ));
-    }
-    if state.models_modal_visible() {
-        return Some(classify_settings_modal_key(
+        )),
+        ModalKind::Models => Some(classify_settings_modal_key(
             key,
             state,
             super::SettingsModalKind::Models,
             viewports.models_modal,
             viewports.models_scope_visible,
-        ));
-    }
-
-    if state.usage_modal_visible() {
-        return Some(classify_system_scroll_modal_key(
+        )),
+        ModalKind::Usage => Some(classify_system_scroll_modal_key(
             key,
             super::ScrollTarget::Usage,
             viewports.usage_modal,
-        ));
-    }
-
-    if state.system_prompt_modal_visible() {
-        return Some(classify_system_scroll_modal_key(
+        )),
+        ModalKind::SystemPrompt => Some(classify_system_scroll_modal_key(
             key,
             super::ScrollTarget::SystemPrompt,
             viewports.system_prompt,
-        ));
-    }
-
-    if state.rewind_modal_visible() {
-        return Some(classify_rewind_modal_key(
+        )),
+        ModalKind::Rewind => Some(classify_rewind_modal_key(
             key,
             state,
             viewports.rewind_modal,
-        ));
-    }
-
-    if state.modals.connect_provider.is_some() {
-        return Some(handle_connect_provider_key(
+        )),
+        ModalKind::ConnectProvider => Some(handle_connect_provider_key(
             key,
             state,
             viewports.connect_provider,
@@ -124,43 +105,29 @@ pub(super) fn classify_modal_key(
             viewports.connect_provider_custom_field_visible,
             viewports.connect_provider_oauth_controls_visible,
             viewports.connect_provider_oauth_fallback_visible,
-        ));
-    }
-
-    if state.modals.logout_confirmation.is_some() {
-        return Some(classify_logout_confirmation_key(
+        )),
+        ModalKind::LogoutConfirmation => Some(classify_logout_confirmation_key(
             key,
             state,
             viewports.logout_confirmation_action_row,
-        ));
-    }
-
-    if state.modals.logout_picker.is_some() {
-        return Some(classify_logout_picker_key(
+        )),
+        ModalKind::LogoutPicker => Some(classify_logout_picker_key(
             key,
             state,
             viewports.logout_picker,
-        ));
-    }
-
-    if state.modals.model_picker.is_some() {
-        return Some(classify_model_picker_key(
+        )),
+        ModalKind::ModelPicker => Some(classify_model_picker_key(
             key,
             state,
             viewports.model_picker,
-        ));
-    }
-
-    if state.theme_picker_visible() {
-        return Some(classify_theme_picker_key(
+        )),
+        ModalKind::ThemePicker => Some(classify_theme_picker_key(
             key,
             state,
             viewports.theme_picker,
             viewports.theme_query_visible,
-        ));
+        )),
     }
-
-    None
 }
 
 fn handle_connect_provider_key(
@@ -553,6 +520,48 @@ fn theme_selected_id_after_edit(
         .get(selected.min(filtered_indices.len().saturating_sub(1)))
         .and_then(|index| picker.entries.get(*index))
         .map(|entry| entry.id.clone())
+}
+
+fn classify_subagent_viewer_key(
+    key: KeyEvent,
+    viewport: SystemPromptViewport,
+) -> super::InputCommand {
+    let display = |command| super::InputCommand::display(super::DisplayCommand::Modal(command));
+    let viewport = viewport.safe();
+    let scroll = |down, rows| {
+        super::InputCommand::display(super::DisplayCommand::Scroll(super::ScrollCommand {
+            target: super::ScrollTarget::SubagentViewer,
+            down,
+            rows,
+            visible_rows: viewport.visible_rows,
+            wrap_width: viewport.wrap_width,
+        }))
+    };
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, KeyModifiers::NONE) => display(super::ModalCommand::CloseSubagentViewer),
+        (KeyCode::Tab, KeyModifiers::NONE) | (KeyCode::Right, KeyModifiers::NONE) => {
+            display(super::ModalCommand::SubagentViewerSelectNext)
+        }
+        (KeyCode::BackTab, modifiers)
+            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+        {
+            display(super::ModalCommand::SubagentViewerSelectPrevious)
+        }
+        (KeyCode::Left, KeyModifiers::NONE) => {
+            display(super::ModalCommand::SubagentViewerSelectPrevious)
+        }
+        (KeyCode::Up, KeyModifiers::NONE) => scroll(false, 1),
+        (KeyCode::Down, KeyModifiers::NONE) => scroll(true, 1),
+        (KeyCode::PageUp, KeyModifiers::NONE) => scroll(false, viewport.visible_rows.max(1)),
+        (KeyCode::PageDown, KeyModifiers::NONE) => scroll(true, viewport.visible_rows.max(1)),
+        (KeyCode::Home, KeyModifiers::NONE) => {
+            display(super::ModalCommand::SubagentViewerScrollHome)
+        }
+        (KeyCode::End, KeyModifiers::NONE) => {
+            display(super::ModalCommand::SubagentViewerScrollEnd { viewport })
+        }
+        _ => super::InputCommand::None,
+    }
 }
 
 fn classify_session_picker_key(

@@ -201,3 +201,51 @@ fn modal_priority_prefers_session_picker_over_later_modals() {
     assert!(state.skills_modal_visible());
     assert!(state.modals.skills_modal.as_ref().unwrap().rows[0].enabled);
 }
+
+#[test]
+fn subagent_viewer_precedes_logout_confirmation_without_confirming_it() {
+    let mut state = MissionControlState::default();
+    let batch = ActivityId::new("precedence-batch");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: batch.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("subagents"),
+    });
+    let first = batch.child("g1");
+    let second = batch.child("g2");
+    for task in [&first, &second] {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: Some(batch.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(task.as_str()),
+        });
+    }
+    assert!(state.open_subagent_viewer(batch, first.clone()));
+    state.open_logout_confirmation("provider".to_string(), "Provider".to_string());
+
+    assert_eq!(
+        state.top_modal(),
+        Some(crate::tui::state::ModalKind::SubagentViewer)
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::None
+    );
+    assert_eq!(state.subagent_viewer_selected_task_id(), Some(first));
+    assert!(state.modals.logout_confirmation.is_some());
+
+    assert_eq!(
+        handle_key(key(KeyCode::Right), &mut state),
+        InputAction::None
+    );
+    assert_eq!(state.subagent_viewer_selected_task_id(), Some(second));
+    assert!(state.modals.logout_confirmation.is_some());
+
+    assert_eq!(handle_key(key(KeyCode::Esc), &mut state), InputAction::None);
+    assert!(!state.subagent_viewer_visible());
+    assert!(state.modals.logout_confirmation.is_some());
+}

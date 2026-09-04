@@ -289,3 +289,36 @@ fn hash_edit_card_sanitizes_and_preserves_copy_at_tiny_widths() {
         assert!(!copied.contains("Tool:"));
     }
 }
+#[test]
+fn activity_viewer_matches_canonical_hash_edit_card() {
+    let state = hash_edit_card_state(
+        "hash-edit-viewer-parity",
+        ActivityStatus::Success,
+        "raw patch",
+        serde_json::json!({
+            "outcome":"success", "added":2, "removed":1, "diff_truncated":false,
+            "files":[{"path":"src/a.rs","destination":null,"operation":"update","status":"committed"}]
+        }),
+        "applied",
+        Some("--- a/src/a.rs\n+++ b/src/a.rs\n-old\n+new"),
+    );
+    let id = ActivityId::new("hash-edit-viewer-parity");
+    let transcript = visual_lines(&state, 80);
+    let activity = activity_card_visual_lines(
+        &state,
+        state.nodes.get(&id).expect("hash-edit activity"),
+        80,
+        false,
+    );
+    assert_eq!(transcript.len(), activity.len() + 1);
+    assert_eq!(
+        transcript[..transcript.len() - 1]
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>(),
+        activity
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>()
+    );
+}

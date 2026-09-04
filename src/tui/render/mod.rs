@@ -20,8 +20,9 @@ pub(crate) use modals::{
     logout_picker_list_area, mcp_modal_list_area, model_picker_list_area, models_modal_list_area,
     rewind_modal_text_area, sessions_modal_areas, sessions_modal_list_area,
     sessions_modal_preview_area, settings_scope_visible, skills_modal_list_area,
-    subagents_modal_list_area, system_prompt_text_area, theme_picker_list_area,
-    theme_picker_query_visible, tools_modal_list_area, usage_modal_text_area,
+    subagent_viewer_tab_at, subagent_viewer_timeline_area, subagents_modal_list_area,
+    system_prompt_text_area, theme_picker_list_area, theme_picker_query_visible,
+    tools_modal_list_area, usage_modal_text_area,
 };
 use ratatui::{
     Frame,
@@ -358,20 +359,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     if let Some(help) = layout.help {
         header::draw_help(frame, help, state);
     }
-    modals::draw_system_prompt_modal(frame, frame.area(), state);
-    modals::draw_rewind_modal(frame, frame.area(), state);
-    modals::draw_sessions_modal(frame, frame.area(), state);
-    modals::draw_skills_modal(frame, frame.area(), state);
-    modals::draw_mcp_modal(frame, frame.area(), state);
-    modals::draw_tools_modal(frame, frame.area(), state);
-    modals::draw_subagents_modal(frame, frame.area(), state);
-    modals::draw_models_modal(frame, frame.area(), state);
-    modals::draw_usage_modal(frame, frame.area(), state);
-    modals::draw_model_picker(frame, frame.area(), state);
-    modals::draw_theme_picker(frame, frame.area(), state);
-    modals::draw_logout_picker(frame, frame.area(), state);
-    modals::draw_connect_provider(frame, frame.area(), state);
-    modals::draw_logout_confirmation(frame, frame.area(), state);
+    modals::draw_top_modal(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
 }
 

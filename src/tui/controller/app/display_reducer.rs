@@ -531,6 +531,21 @@ fn apply_scroll_command(
                 )
             }
         }
+        input::ScrollTarget::SubagentViewer => {
+            if command.down {
+                ui_state.scroll_subagent_viewer_down(
+                    command.rows,
+                    command.visible_rows,
+                    command.wrap_width,
+                )
+            } else {
+                ui_state.scroll_subagent_viewer_up(
+                    command.rows,
+                    command.visible_rows,
+                    command.wrap_width,
+                )
+            }
+        }
     };
     DisplayApplyResult::changed(changed)
 }
@@ -711,6 +726,15 @@ fn apply_modal_command(
                 ui_state.model_picker_up(visible_rows)
             }
         }
+        input::ModalCommand::CloseSubagentViewer => ui_state.close_subagent_viewer(),
+        input::ModalCommand::SubagentViewerSelectNext => ui_state.select_next_subagent_viewer_tab(),
+        input::ModalCommand::SubagentViewerSelectPrevious => {
+            ui_state.select_previous_subagent_viewer_tab()
+        }
+        input::ModalCommand::SubagentViewerScrollHome => ui_state.home_subagent_viewer(),
+        input::ModalCommand::SubagentViewerScrollEnd { viewport } => {
+            ui_state.end_subagent_viewer(viewport.visible_rows, viewport.wrap_width)
+        }
     };
     DisplayApplyResult::changed(changed)
 }
@@ -800,10 +824,11 @@ fn apply_mouse_command(
             ui_state.follow_subagent_card_live(batch_id);
             DisplayApplyResult::changed(true)
         }
-        input::MouseCommand::OpenSubagentTranscript { task_id } => {
-            let selection_changed = ui_state.clear_selection();
-            let opened = ui_state.open_subagent_card_transcript(task_id);
-            DisplayApplyResult::changed(selection_changed || opened)
+        input::MouseCommand::SelectSubagentViewerTab { visible_index } => {
+            DisplayApplyResult::changed(ui_state.select_subagent_viewer_tab(visible_index))
+        }
+        input::MouseCommand::OpenSubagentViewer { batch_id, task_id } => {
+            DisplayApplyResult::changed(ui_state.open_subagent_viewer(batch_id, task_id))
         }
     }
 }
