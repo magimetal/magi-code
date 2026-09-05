@@ -117,7 +117,9 @@ On Unix, session roots must be non-symlink, owner-private directories (`0700` or
 
 ### File checkpoints
 
-`/changes` reads per-session ledgers under `~/.magi-code/checkpoints`; `/rewind` records sanitized target turns, relative paths, statuses, and counts. Neither exposes file bytes, diffs, blob hashes, secret-looking paths, or denied paths. Older sessions without checkpoint directories simply show no changes and need no migration. See [restore controls and limits](commands-and-interfaces.md#maintain-sessions-and-restore-files).
+`/changes` reads per-session ledgers under `~/.magi-code/checkpoints`. File rewind records sanitized target turns, relative paths, statuses, and counts, without file bytes, diffs, blob hashes, secret-looking paths, or denied paths. Older sessions without checkpoints still offer conversation rewind. See [restore controls and limits](commands-and-interfaces.md#maintain-sessions-and-restore-files).
+
+Conversation rewind writes a new JSONL session containing the prefix before the selected prompt; it never truncates the source. A local diagnostic records the source session and selected prompt for restoring the unsent draft on load. These fields are excluded from provider replay. Earlier checkpoint references are copied to the fork, sharing existing blobs. Session history and its usage records before the target are inherited; no provider request is made. If checkpoint copying or result recording fails, the error identifies the preserved fork; do not assume files were restored. Ordinary retention rules apply to both sessions.
 
 Each ledger is ordered JSONL with serialized durable appends. Blobs synchronize before their records; complete records flush and synchronize before success, including the directory on first creation. A final sync failure after visible bytes reports committed-but-undurable, avoiding blind retries. Readers retain valid records before an incomplete final record and report that tail; malformed committed middle records are corruption. Pruning shares the checkpoint mutation lock and cannot pass an in-progress blob/record publication.
 

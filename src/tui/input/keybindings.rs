@@ -2,6 +2,9 @@ use crate::tui::state::RightColumnTab;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::LazyLock;
 
+pub(crate) const REWIND_MODE_KEY: KeyCode = KeyCode::Tab;
+pub(crate) const REWIND_MODE_HELP: &str = "[Tab] mode";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum KeyCommand {
     SubmitPrompt,
@@ -48,7 +51,6 @@ pub(crate) enum KeyCommand {
     CycleThinkingLevel,
     OpenSetModel,
     ToggleSummary,
-    SwitchSummarySection,
     ScrollSummaryUp,
     ScrollSummaryDown,
     PageSummaryUp,
@@ -91,13 +93,6 @@ pub(crate) struct KeyBinding {
 }
 
 const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
-    KeyBinding {
-        action: KeyCommand::SwitchSummarySection,
-        context: KeyContext::Summary,
-        key: KeyPattern::new(KeyCode::Char('f'), KeyModifiers::NONE),
-        label: "f",
-        description: "switch summary/files scrolling",
-    },
     KeyBinding {
         action: KeyCommand::ToggleSummary,
         context: KeyContext::Summary,
@@ -545,7 +540,7 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Tab] cycles Prompt, Transcript, and the selected tab's primary pane. Tabs: [Alt-1] Activity, [Alt-2] Summary; click either tab in the vertical rail."
+        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files. Tabs: [Alt-1] Activity, [Alt-2] Summary; selecting Summary keeps focus on Prompt."
             .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),

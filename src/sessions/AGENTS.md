@@ -18,6 +18,7 @@ Owns durable JSONL events, reads, metadata, retention, scope, export, and bounde
 | Secure storage preparation | `store.rs` |
 | Export archive and destination checks | `export.rs` |
 | Frontend list/replay, durable projection cursors, exclusive writer lease | `frontend.rs` |
+| Prompt targets and recoverable rewind forks | `rewind.rs` |
 
 ## Local rules
 
@@ -35,3 +36,4 @@ Owns durable JSONL events, reads, metadata, retention, scope, export, and bounde
 - Title events and metadata are recorded here; provider/background title work belongs to `../session_titles.rs`. Best-effort title/cache failures must not replace required append outcomes.
 - Export has its own cancellation and destination checks; do not bypass them with a direct archive write.
 - Usage checkpoints cover only the removed JSONL prefix; retain active-run records so suffix snapshots can replace partial usage without double counting. Missing or unfinished request usage remains incomplete.
+- Rewind forks copy the ordered prefix before a retained prompt, remap top-level session ids, and append through the normal durable batch path. Keep event-count compaction cutoffs intact; prompt numbering follows compaction aggregate counts. The source JSONL is never truncated. The unsent rewind prompt is local diagnostic metadata, not provider replay.

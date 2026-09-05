@@ -748,6 +748,16 @@ fn apply_modal_command(
                 ui_state.scroll_rewind_up_by(1, viewport.visible_rows, viewport.wrap_width)
             }
         }
+        input::ModalCommand::CycleRewindMode => {
+            if let Some(modal) = ui_state.modals.rewind_modal.as_mut()
+                && modal.show_mode_choices
+            {
+                modal.mode = modal.mode.next();
+                true
+            } else {
+                false
+            }
+        }
         input::ModalCommand::CloseRewind => ui_state.close_rewind_modal(),
         input::ModalCommand::CloseLogoutConfirmation => ui_state.close_logout_confirmation(),
         input::ModalCommand::CloseLogoutPicker => ui_state.close_logout_picker(),
@@ -994,6 +1004,47 @@ mod tests {
     }
 
     #[test]
+    fn rewind_mode_tab_cycles_three_choices_and_confirmation_keeps_choice() {
+        let mut state = state::MissionControlState::default();
+        let plan = crate::checkpoints::RestorePlan {
+            session_id: "session".into(),
+            target_turn: 1,
+            latest_turn: None,
+            operations: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        state.open_rewind_picker(vec![plan]);
+        assert_eq!(
+            state.modals.rewind_modal.as_ref().unwrap().mode,
+            crate::checkpoints::RewindMode::Conversation
+        );
+        for expected in [
+            crate::checkpoints::RewindMode::Files,
+            crate::checkpoints::RewindMode::Both,
+        ] {
+            let command = input::classify_key_with_all_viewports(
+                KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+                &state,
+                input::KeyViewports {
+                    rewind_modal: Some(input::SystemPromptViewport {
+                        visible_rows: 10,
+                        wrap_width: 80,
+                    }),
+                    ..Default::default()
+                },
+                &[],
+            );
+            let (_, display) = command.into_parts();
+            assert!(apply_display_command(display.unwrap(), &mut state, &[]).changed);
+            assert_eq!(state.modals.rewind_modal.as_ref().unwrap().mode, expected);
+        }
+        let (plan, mode) = state.take_rewind_plan().unwrap();
+        assert_eq!(plan.target_turn, 1);
+        assert_eq!(mode, crate::checkpoints::RewindMode::Both);
+        assert!(!state.rewind_modal_visible());
+    }
+
+    #[test]
     fn rewind_picker_scrolls_at_plan_boundaries_without_resetting_offset() {
         let plan = |target_turn| crate::checkpoints::RestorePlan {
             session_id: "session".to_string(),
@@ -1232,7 +1283,7 @@ mod tests {
         );
         assert!(result.changed);
         assert_eq!(state.right_column_tab, state::RightColumnTab::Summary);
-        assert!(state.is_summary_focused());
+        assert!(state.is_prompt_focused());
 
         let result = apply_display_command(
             input::DisplayCommand::Focus(input::FocusCommand::RightColumnTab(

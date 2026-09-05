@@ -1173,6 +1173,68 @@ mod tests {
     }
 
     #[test]
+    fn subagent_checkpoint_updates_and_clears_preserve_parent_recording() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mc = tempfile::tempdir().expect("mc");
+        let parent = runtime_with_checkpoints(dir.path(), mc.path());
+        let parent_context = parent.checkpoint_context().unwrap();
+        let child = parent
+            .clone_for_cwd_with_subagent_depth(dir.path(), 1)
+            .unwrap();
+        let child_context = SnapshotContext {
+            session_id: "child-session".to_string(),
+            user_turn: 7,
+            ..parent_context.clone()
+        };
+
+        // A new child must not record against its parent's session before setup.
+        assert!(child.checkpoint_context().is_none());
+        for (stage, context) in [
+            ("before-setup", None),
+            ("active", Some(child_context)),
+            ("cleared", None),
+        ] {
+            child.set_checkpoint_context(context).unwrap();
+            for (name, runtime) in [("parent", &parent), ("child", &child)] {
+                let result = runtime
+                    .write_file(
+                        WriteArgs {
+                            path: format!("{name}-{stage}.txt"),
+                            content: format!("{name} {stage}"),
+                        },
+                        &AgentCancellation::default(),
+                    )
+                    .unwrap();
+                assert!(result.success);
+            }
+        }
+
+        let parent_records = parent_context.store.read_records("session").records;
+        assert_eq!(parent_records.len(), 3);
+        for (record, stage) in parent_records
+            .iter()
+            .zip(["before-setup", "active", "cleared"])
+        {
+            assert_eq!(record.event.session_id, "session");
+            assert_eq!(record.event.user_turn, 1);
+            assert_eq!(
+                record.event.relative_path,
+                Path::new(&format!("parent-{stage}.txt"))
+            );
+            assert!(record.event.post.is_some());
+        }
+        let child_records = parent_context.store.read_records("child-session").records;
+        assert_eq!(child_records.len(), 1);
+        assert_eq!(child_records[0].event.session_id, "child-session");
+        assert_eq!(child_records[0].event.user_turn, 7);
+        assert_eq!(
+            child_records[0].event.relative_path,
+            Path::new("child-active.txt")
+        );
+        assert!(child_records[0].event.post.is_some());
+    }
+
+    #[test]
     fn write_file_records_created_file_snapshot() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mc = tempfile::tempdir().expect("mc");

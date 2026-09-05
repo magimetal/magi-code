@@ -45,7 +45,6 @@ impl MissionControlState {
         self.prompt_editor.cursor_at_position(position)
     }
 
-    #[cfg(test)]
     pub(crate) fn set_prompt_text(&mut self, text: &str, cursor: usize) -> PromptEditResult {
         let result = self.prompt_editor.set_text(text, cursor);
         self.apply_prompt_edit_result(result)

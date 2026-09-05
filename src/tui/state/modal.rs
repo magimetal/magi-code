@@ -609,6 +609,50 @@ pub(crate) struct RewindModalState {
     pub(crate) plan_previews: Vec<String>,
     pub(crate) selected: usize,
     pub(crate) dry_run: bool,
+    pub(crate) mode: crate::checkpoints::RewindMode,
+    pub(crate) show_mode_choices: bool,
+}
+
+impl RewindModalState {
+    pub(crate) fn display_text(&self) -> String {
+        let help = if self.plan.is_some() || !self.plans.is_empty() {
+            "[Enter] apply rewind • [Esc] cancel • [Up]/[Down] select/scroll"
+        } else {
+            "[Esc] close • [Up]/[Down] scroll"
+        };
+        if !self.show_mode_choices {
+            return format!("{help}\n\n{}", self.content);
+        }
+        let effect = match self.mode {
+            crate::checkpoints::RewindMode::Conversation => {
+                "Fork before this prompt; restore prompt for editing. Files unchanged."
+            }
+            crate::checkpoints::RewindMode::Files => {
+                "Restore tracked files from this prompt onward. Conversation unchanged."
+            }
+            crate::checkpoints::RewindMode::Both => {
+                "Fork before this prompt and restore tracked files. Restore prompt for editing."
+            }
+        };
+        let prefix = self
+            .plans
+            .get(self.selected)
+            .map(|plan| {
+                format!(
+                    "Target {}/{}: turn {}\n\n",
+                    self.selected + 1,
+                    self.plans.len(),
+                    plan.target_turn
+                )
+            })
+            .unwrap_or_default();
+        format!(
+            "{help} • {}\n\nModes: conversation only | files only | both\nSelected: {}\n{effect}\nOriginal conversation remains in the session picker.\n\n{prefix}{}",
+            crate::tui::input::REWIND_MODE_HELP,
+            self.mode.label(),
+            self.content
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1726,12 +1770,14 @@ impl MissionControlState {
         dry_run: bool,
     ) {
         self.modals.rewind_modal = Some(RewindModalState {
+            show_mode_choices: plan.is_some(),
             content,
             plan,
             plans: Vec::new(),
             plan_previews: Vec::new(),
             selected: 0,
             dry_run,
+            mode: crate::checkpoints::RewindMode::default(),
         });
         self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
         self.hide_autocomplete();
@@ -1756,12 +1802,14 @@ impl MissionControlState {
             .cloned()
             .unwrap_or_else(|| "no rewindable file changes".to_string());
         self.modals.rewind_modal = Some(RewindModalState {
+            show_mode_choices: true,
             content,
             plan: None,
             plans,
             plan_previews,
             selected: 0,
             dry_run: false,
+            mode: crate::checkpoints::RewindMode::default(),
         });
         self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
         self.hide_autocomplete();
@@ -1821,11 +1869,17 @@ impl MissionControlState {
         self.modals.rewind_modal.is_some()
     }
 
-    pub(crate) fn take_rewind_plan(&mut self) -> Option<crate::checkpoints::RestorePlan> {
+    pub(crate) fn take_rewind_plan(
+        &mut self,
+    ) -> Option<(
+        crate::checkpoints::RestorePlan,
+        crate::checkpoints::RewindMode,
+    )> {
         self.modals.rewind_modal.take().and_then(|modal| {
             modal
                 .plan
                 .or_else(|| modal.plans.get(modal.selected).cloned())
+                .map(|plan| (plan, modal.mode))
         })
     }
 
@@ -1863,7 +1917,7 @@ impl MissionControlState {
         let Some(modal) = &self.modals.rewind_modal else {
             return 0;
         };
-        transcript::ratatui_wrapped_visual_rows(&modal.content, wrap_width.max(1))
+        transcript::ratatui_wrapped_visual_rows(&modal.display_text(), wrap_width.max(1))
             .saturating_sub(visible_rows.max(1) as usize)
     }
 

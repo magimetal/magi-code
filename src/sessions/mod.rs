@@ -9,6 +9,7 @@ mod manager;
 mod metadata;
 mod prune;
 mod read;
+mod rewind;
 mod scope;
 mod store;
 pub(crate) mod usage;

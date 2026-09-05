@@ -1587,10 +1587,19 @@ pub(crate) fn parse_rewind_target(arg: Option<&str>) -> Result<ParsedRewindTarge
     };
     let mut dry_run = false;
     let mut target = None;
+    let mut mode = super::RewindMode::default();
     let mut tokens = arg.split_whitespace();
     while let Some(token) = tokens.next() {
         match token {
             "--dry-run" => dry_run = true,
+            "--mode" => {
+                mode = match tokens.next() {
+                    Some("conversation") => super::RewindMode::Conversation,
+                    Some("files") => super::RewindMode::Files,
+                    Some("both") => super::RewindMode::Both,
+                    _ => return Err("mode must be conversation, files, or both".to_string()),
+                };
+            }
             "--to" => {
                 let Some(value) = tokens.next() else {
                     return Err("missing turn after --to".to_string());
@@ -1607,6 +1616,7 @@ pub(crate) fn parse_rewind_target(arg: Option<&str>) -> Result<ParsedRewindTarge
     Ok(ParsedRewindTarget::Target {
         target_turn,
         dry_run,
+        mode,
     })
 }
 
@@ -1626,7 +1636,11 @@ fn parse_positive_turn(value: &str) -> Result<u64, String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParsedRewindTarget {
     NeedsSelection,
-    Target { target_turn: u64, dry_run: bool },
+    Target {
+        target_turn: u64,
+        dry_run: bool,
+        mode: super::RewindMode,
+    },
 }
 
 #[cfg(test)]
@@ -1796,6 +1810,7 @@ mod tests {
             ParsedRewindTarget::Target {
                 target_turn: 3,
                 dry_run: false,
+                mode: super::super::RewindMode::Conversation,
             }
         );
         assert_eq!(
@@ -1803,6 +1818,7 @@ mod tests {
             ParsedRewindTarget::Target {
                 target_turn: 3,
                 dry_run: true,
+                mode: super::super::RewindMode::Conversation,
             }
         );
         assert!(parse_rewind_target(Some("0")).is_err());

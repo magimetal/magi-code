@@ -1,6 +1,169 @@
 use super::*;
 
 #[test]
+fn steering_without_prior_tools_attributes_the_next_edit_to_the_accepted_prompt() {
+    for first_response in [
+        text_done("first answer"),
+        vec![
+            ProviderEvent::ReasoningSummaryComplete("thinking".into()),
+            done(),
+        ],
+        vec![done()],
+        text_done("I'll invoke tool X now."),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let tools = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            paths.clone(),
+            crate::config::Settings::default(),
+            None,
+        )
+        .unwrap();
+        let steering = AgentSteering::new();
+        steering.try_enqueue("write the file".to_string()).unwrap();
+        let provider = ScriptedProvider::new(vec![
+            first_response,
+            vec![
+                tool_call(
+                    "steered_write",
+                    "write",
+                    json!({"path": "file.txt", "content": "steered"}),
+                ),
+                done(),
+            ],
+            text_done("done"),
+        ]);
+        AgentSession::new("model", &[], &SkillDiscovery::default())
+            .run_print_with_tools_streaming_output_cancellable_with_steering(
+                &provider,
+                AgentRunRequest {
+                    tools: Some(&tools),
+                    session: Some(&session),
+                    ..run_request("invoke the tools", temp.path())
+                },
+                steering,
+            )
+            .unwrap();
+        let store = crate::checkpoints::CheckpointStore::from_paths(&paths);
+        let records = store.read_records(session.id());
+        assert!(records.diagnostics.is_empty());
+        assert_eq!(records.records.len(), 1);
+        assert_eq!(records.records[0].event.user_turn, 2);
+        let plan = store.plan_rewind(session.id(), temp.path(), 2);
+        let execution = store.execute_plan(&plan, temp.path());
+        assert_eq!(execution.results.len(), 1);
+        assert_eq!(
+            execution.results[0].status,
+            crate::checkpoints::RestoreStatus::DeletedCreated
+        );
+        assert!(!temp.path().join("file.txt").exists());
+    }
+}
+
+#[test]
+fn steering_rewind_restores_only_later_edits_and_forks_only_earlier_checkpoints() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let tools = ToolRuntime::new_with_full_settings_and_mcp(
+        temp.path(),
+        paths.clone(),
+        crate::config::Settings::default(),
+        None,
+    )
+    .unwrap();
+    let file = temp.path().join("file.txt");
+    std::fs::write(&file, "original").unwrap();
+    let steering = AgentSteering::new();
+    steering
+        .try_enqueue("make later edits".to_string())
+        .unwrap();
+    let write = |id: &str, path: &str, content: &str| {
+        tool_call(id, "write", json!({"path": path, "content": content}))
+    };
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            write("before", "file.txt", "before steering"),
+            write("before_other", "earlier.txt", "keep this"),
+            done(),
+        ],
+        vec![
+            write("after", "file.txt", "after steering"),
+            write("after_other", "later.txt", "remove this"),
+            done(),
+        ],
+        text_done("done"),
+    ]);
+    AgentSession::new("model", &[], &SkillDiscovery::default())
+        .run_print_with_tools_streaming_output_cancellable_with_steering(
+            &provider,
+            AgentRunRequest {
+                tools: Some(&tools),
+                session: Some(&session),
+                ..run_request("make earlier edits", temp.path())
+            },
+            steering.clone(),
+        )
+        .unwrap();
+
+    assert_eq!(steering.pending_count(), 0);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "after steering");
+    let prompts = session.rewind_prompts().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[1].text.ends_with("make later edits"));
+    let target = prompts[1].turn;
+    let store = crate::checkpoints::CheckpointStore::from_paths(&paths);
+    let records = store.read_records(session.id());
+    assert!(records.diagnostics.is_empty());
+    assert_eq!(
+        records
+            .records
+            .iter()
+            .map(|record| record.event.user_turn)
+            .collect::<Vec<_>>(),
+        vec![1, 1, target, target]
+    );
+
+    let fork = session.fork_before_prompt(&manager, target).unwrap();
+    store
+        .copy_before_turn(session.id(), fork.id(), target)
+        .unwrap();
+    let inherited = store.read_records(fork.id());
+    assert!(inherited.diagnostics.is_empty());
+    let mut expected = records.records[..2].to_vec();
+    for record in &mut expected {
+        record.event.session_id = fork.id().to_string();
+    }
+    assert_eq!(inherited.records, expected);
+
+    let plan = store.plan_rewind(session.id(), temp.path(), target);
+    assert!(plan.diagnostics.is_empty());
+    assert_eq!(plan.operations.len(), 2);
+    let result = store.execute_plan(&plan, temp.path());
+    assert!(result.results.iter().all(|result| matches!(
+        result.status,
+        crate::checkpoints::RestoreStatus::Restored
+            | crate::checkpoints::RestoreStatus::DeletedCreated
+    )));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "before steering");
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("earlier.txt")).unwrap(),
+        "keep this"
+    );
+    assert!(!temp.path().join("later.txt").exists());
+    // The inherited first-turn checkpoint remains useful after rewinding both.
+    let plan = store.plan_rewind(fork.id(), temp.path(), prompts[0].turn);
+    store.execute_plan(&plan, temp.path());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    assert!(!temp.path().join("earlier.txt").exists());
+}
+
+#[test]
 fn reasoning_only_turn_auto_continues_once() {
     let temp = tempfile::TempDir::new().unwrap();
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))

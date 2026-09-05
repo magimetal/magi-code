@@ -3,6 +3,64 @@ use super::{
     MissionControlApp, PendingRewind, RewindRequestKind, RewindWorker, RewindWorkerDelivery,
     RewindWorkerOutcome,
 };
+use crate::checkpoints::RewindMode;
+
+fn execute_conversation_rewind(
+    paths: &crate::config::McPaths,
+    cwd: &std::path::Path,
+    store: &crate::checkpoints::CheckpointStore,
+    plan: &crate::checkpoints::RestorePlan,
+    session: Option<&Session>,
+    mode: RewindMode,
+) -> anyhow::Result<TuiRewindWorkerResult> {
+    let source = session.ok_or_else(|| anyhow::anyhow!("rewind requires a persisted session"))?;
+    anyhow::ensure!(source.id() == plan.session_id, "rewind session changed");
+    let manager = SessionManager::new(paths.sessions.clone());
+    let fork = source.fork_before_prompt(&manager, plan.target_turn)?;
+    let mut text = format!(
+        "Rewind fork: {}. Original session: {}.",
+        fork.id(),
+        source.id()
+    );
+    if let Err(error) = store.copy_before_turn(source.id(), fork.id(), plan.target_turn) {
+        anyhow::bail!(
+            "fork {} preserved; files unchanged; checkpoint copy failed: {}",
+            fork.id(),
+            error
+        );
+    }
+    if mode == RewindMode::Both {
+        let execution = store.execute_plan(plan, cwd);
+        let payload = crate::checkpoints::rewind_event_payload(plan, &execution);
+        let record = record_session_event(Some(&fork), cwd, SessionEventKind::Rewind, payload);
+        text.push('\n');
+        text.push_str(&crate::shell::format_rewind_execution_for_tui(&execution));
+        if let Err(error) = record {
+            anyhow::bail!(
+                "fork {} preserved; files may have changed; session recording failed: {}",
+                fork.id(),
+                error
+            );
+        }
+    }
+    record_session_event(
+        Some(&fork),
+        cwd,
+        SessionEventKind::Diagnostic,
+        serde_json::json!({"level": "info", "message": text}),
+    )
+    .map_err(|error| {
+        anyhow::anyhow!(
+            "fork {} preserved; result recording failed: {}",
+            fork.id(),
+            error
+        )
+    })?;
+    Ok(TuiRewindWorkerResult::Forked {
+        session_id: fork.id().to_owned(),
+        text,
+    })
+}
 
 #[derive(Debug)]
 enum RewindJob {
@@ -11,10 +69,12 @@ enum RewindJob {
     Plan {
         target_turn: u64,
         dry_run: bool,
+        mode: RewindMode,
     },
     Execute {
         plan: crate::checkpoints::RestorePlan,
         session: Option<Session>,
+        mode: RewindMode,
     },
 }
 
@@ -31,6 +91,7 @@ fn rewind_worker_result_kind(result: &TuiRewindWorkerResult) -> RewindRequestKin
         TuiRewindWorkerResult::Changes { .. } => RewindRequestKind::Changes,
         TuiRewindWorkerResult::Plan { .. } => RewindRequestKind::Plan,
         TuiRewindWorkerResult::Execution { .. } => RewindRequestKind::Execute,
+        TuiRewindWorkerResult::Forked { .. } => RewindRequestKind::Execute,
     }
 }
 
@@ -65,16 +126,25 @@ fn run_rewind_job(
             }
             let text = crate::shell::format_changes_for_tui(&changes);
             let mut plans = Vec::new();
-            for turn in changes
-                .turns
-                .iter()
-                .filter(|turn| turn.changes.iter().any(|change| change.rewindable))
-            {
+            let session =
+                match SessionManager::new(paths.sessions.clone()).open_existing(&session_id) {
+                    Ok(session) => session,
+                    Err(error) => return Some(Err(bounded_rewind_diagnostic(error))),
+                };
+            let prompts = match session.rewind_prompts() {
+                Ok(prompts) => prompts,
+                Err(error) => return Some(Err(bounded_rewind_diagnostic(error))),
+            };
+            let first = prompts.len().saturating_sub(100);
+            for prompt in prompts.into_iter().skip(first) {
                 if cancel.load(Ordering::SeqCst) {
                     return None;
                 }
-                let plan = store.plan_rewind_from_read(&session_id, &cwd, turn.user_turn, &read);
-                let text = crate::shell::format_rewind_plan_for_tui(&plan);
+                let plan = store.plan_rewind_from_read(&session_id, &cwd, prompt.turn, &read);
+                let text = format!(
+                    "Latest 100 prompts; use /rewind --to <turn> for an earlier retained prompt.\n{}",
+                    crate::shell::format_rewind_prompt_text(&plan, &prompt.text)
+                );
                 plans.push(TuiRewindPlanPreview { plan, text });
             }
             Some(Ok(TuiRewindWorkerResult::Changes { text, plans }))
@@ -82,18 +152,44 @@ fn run_rewind_job(
         RewindJob::Plan {
             target_turn,
             dry_run,
+            mode,
         } => {
             let plan = store.plan_rewind(&session_id, &cwd, target_turn);
+            let text = match SessionManager::new(paths.sessions.clone())
+                .open_existing(&session_id)
+                .and_then(|session| crate::shell::format_rewind_prompt_preview(&session, &plan))
+            {
+                Ok(text) => text,
+                Err(error) => return Some(Err(bounded_rewind_diagnostic(error))),
+            };
             if cancel.load(Ordering::SeqCst) {
                 return None;
             }
             Some(Ok(TuiRewindWorkerResult::Plan {
-                text: crate::shell::format_rewind_plan_for_tui(&plan),
+                text,
                 plan,
                 dry_run,
+                mode,
             }))
         }
-        RewindJob::Execute { plan, session } => {
+        RewindJob::Execute {
+            plan,
+            session,
+            mode,
+        } => {
+            if mode != RewindMode::Files {
+                return Some(
+                    execute_conversation_rewind(
+                        &paths,
+                        &cwd,
+                        &store,
+                        &plan,
+                        session.as_ref(),
+                        mode,
+                    )
+                    .map_err(bounded_rewind_diagnostic),
+                );
+            }
             let execution = store.execute_plan(&plan, &cwd);
             // Once execution starts, always attempt the durable session record. The
             // filesystem mutation and its audit event must not diverge merely because
@@ -157,6 +253,7 @@ impl MissionControlApp {
             Ok(crate::checkpoints::ParsedRewindTarget::Target {
                 target_turn,
                 dry_run,
+                mode,
             }) => {
                 self.start_rewind_worker(
                     RewindRequestKind::Plan,
@@ -164,6 +261,7 @@ impl MissionControlApp {
                     RewindJob::Plan {
                         target_turn,
                         dry_run,
+                        mode,
                     },
                     ui_state,
                     "planning rewind…",
@@ -171,7 +269,7 @@ impl MissionControlApp {
             }
             Err(error) => {
                 ui_state.status = format!(
-                    "usage: /rewind [--dry-run] --to <turn>; {}",
+                    "usage: /rewind [--dry-run] --to <turn> [--mode conversation|files|both]; {}",
                     bounded_rewind_diagnostic(error)
                 );
             }
@@ -181,8 +279,13 @@ impl MissionControlApp {
     pub(super) fn start_rewind_execution(
         &mut self,
         plan: crate::checkpoints::RestorePlan,
+        mode: RewindMode,
         ui_state: &mut state::MissionControlState,
     ) {
+        if self.active_run || self.worker.is_some() || self.pending_session_switch.is_some() {
+            ui_state.status = "cannot rewind while a prompt or session switch is running".into();
+            return;
+        }
         let Some(session) = self.state.current_session.clone() else {
             ui_state.status = "rewind requires an active persisted session".to_string();
             return;
@@ -197,6 +300,7 @@ impl MissionControlApp {
             RewindJob::Execute {
                 plan,
                 session: Some(session),
+                mode,
             },
             ui_state,
             "applying rewind…",
@@ -320,7 +424,7 @@ impl MissionControlApp {
                         ui_state.status = if pending.kind == RewindRequestKind::Changes {
                             "showing rewindable changes"
                         } else {
-                            "no rewindable file changes"
+                            "no prompts available for rewind"
                         }
                         .to_string();
                     } else {
@@ -335,12 +439,17 @@ impl MissionControlApp {
                     plan,
                     text,
                     dry_run,
+                    mode,
                 }) => {
                     ui_state.open_rewind_modal(
                         text.clone(),
                         (!*dry_run).then_some(plan.clone()),
                         *dry_run,
                     );
+                    if let Some(modal) = ui_state.modals.rewind_modal.as_mut() {
+                        modal.mode = *mode;
+                        modal.show_mode_choices = true;
+                    }
                     ui_state.status = if *dry_run {
                         "showing rewind dry-run".to_string()
                     } else {
@@ -360,6 +469,10 @@ impl MissionControlApp {
                     }
                     ui_state.status = status;
                     ui_state.open_rewind_modal(text.clone(), None, true);
+                }
+                Ok(TuiRewindWorkerResult::Forked { session_id, text }) => {
+                    self.start_session_switch_worker(session_id.clone(), ui_state);
+                    ui_state.status = text.clone();
                 }
                 Err(error) => {
                     ui_state.status =
@@ -490,6 +603,18 @@ mod tests {
         let paths = McPaths::from_root(temp.path().join("mc"));
         let store = crate::checkpoints::CheckpointStore::from_paths(&paths);
         let file = temp.path().join("notes.txt");
+        let session = SessionManager::new(paths.sessions.clone())
+            .open("session")
+            .unwrap();
+        for text in ["first prompt", "second prompt", "no file changes"] {
+            record_session_event(
+                Some(&session),
+                temp.path(),
+                SessionEventKind::UserInput,
+                serde_json::json!({"text": text}),
+            )
+            .unwrap();
+        }
 
         fs::write(&file, "after one").unwrap();
         capture_file_snapshot(
@@ -541,13 +666,12 @@ mod tests {
                 .iter()
                 .map(|preview| preview.plan.target_turn)
                 .collect::<Vec<_>>(),
-            vec![1, 2]
+            vec![1, 2, 3]
         );
-        assert!(
-            plans
-                .iter()
-                .all(|preview| preview.text.contains("notes.txt"))
-        );
+        assert!(plans[0].text.contains("first prompt"));
+        assert!(plans[1].text.contains("second prompt"));
+        assert!(plans[2].text.contains("no file changes"));
+        assert!(plans[2].plan.operations.is_empty());
     }
 
     #[test]
@@ -601,6 +725,7 @@ mod tests {
             RewindJob::Execute {
                 plan,
                 session: Some(session.clone()),
+                mode: RewindMode::Files,
             },
             &AtomicBool::new(false),
         )
@@ -627,5 +752,242 @@ mod tests {
         assert_eq!(events[0].kind(), Some(SessionEventKind::Rewind));
         assert_eq!(events[0].payload["target_turn"], 1);
         assert!(!events[0].payload.to_string().contains("before"));
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+    use crate::providers::ProviderConversationItem;
+    use crate::sessions::record_session_event;
+    use serde_json::json;
+
+    #[test]
+    fn rewind_modes_preserve_source_and_resume_the_correct_provider_history() {
+        for mode in [
+            RewindMode::Conversation,
+            RewindMode::Files,
+            RewindMode::Both,
+        ] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+            let manager = SessionManager::new(paths.sessions.clone());
+            let source = manager.create().unwrap();
+            for (kind, text) in [
+                (SessionEventKind::UserInput, "keep this prompt"),
+                (SessionEventKind::AssistantOutput, "kept answer"),
+                (SessionEventKind::UserInput, "edit this prompt"),
+                (SessionEventKind::AssistantOutput, "discarded answer"),
+            ] {
+                record_session_event(Some(&source), temp.path(), kind, json!({"text": text}))
+                    .unwrap();
+            }
+            let original = std::fs::read(source.path()).unwrap();
+            let file = temp.path().join("notes.txt");
+            std::fs::write(&file, "after").unwrap();
+            let store = crate::checkpoints::CheckpointStore::from_paths(&paths);
+            for (turn, before, after) in [(1, "initial", "before"), (2, "before", "after")] {
+                crate::checkpoints::capture_file_snapshot(
+                    &crate::checkpoints::SnapshotContext {
+                        store: store.clone(),
+                        paths: paths.clone(),
+                        session_id: source.id().to_owned(),
+                        user_turn: turn,
+                    },
+                    temp.path(),
+                    crate::checkpoints::SnapshotTool::Edit,
+                    &file,
+                    Some(before.as_bytes()),
+                    Some(after.as_bytes()),
+                )
+                .unwrap();
+            }
+            let plan = store.plan_rewind(source.id(), temp.path(), 2);
+            let result = run_rewind_job(
+                paths,
+                source.id().to_owned(),
+                temp.path().to_owned(),
+                RewindJob::Execute {
+                    plan,
+                    session: Some(source.clone()),
+                    mode,
+                },
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .unwrap();
+            let active_id = match result {
+                TuiRewindWorkerResult::Forked { session_id, .. } => {
+                    assert_ne!(mode, RewindMode::Files);
+                    assert_eq!(std::fs::read(source.path()).unwrap(), original);
+                    session_id
+                }
+                TuiRewindWorkerResult::Execution {
+                    session_record_error,
+                    ..
+                } => {
+                    assert_eq!(mode, RewindMode::Files);
+                    assert!(session_record_error.is_none());
+                    source.id().to_owned()
+                }
+                _ => panic!("expected completed rewind"),
+            };
+            let resumed = manager.open_existing(&active_id).unwrap();
+            let replay = crate::context::build_conversation_replay(Some(&resumed)).unwrap();
+            let messages: Vec<_> = replay
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    ProviderConversationItem::Message(message) => Some(message.content.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(messages.contains(&"keep this prompt"));
+            assert!(messages.contains(&"kept answer"));
+            assert_eq!(
+                messages.contains(&"edit this prompt"),
+                mode == RewindMode::Files
+            );
+            assert_eq!(
+                messages.contains(&"discarded answer"),
+                mode == RewindMode::Files
+            );
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                if mode == RewindMode::Conversation {
+                    "after"
+                } else {
+                    "before"
+                }
+            );
+            let loaded = start_session_switch_load(&manager, None, &active_id).unwrap();
+            assert_eq!(
+                loaded.snapshot.rewind_prompt.as_deref(),
+                if mode == RewindMode::Files {
+                    None
+                } else {
+                    Some("edit this prompt")
+                }
+            );
+            let mut display = state::MissionControlState::default();
+            apply_session_hydration_snapshot(&mut display, loaded.snapshot.clone());
+            assert_eq!(
+                display.prompt_plain_text(),
+                if mode == RewindMode::Files {
+                    ""
+                } else {
+                    "edit this prompt"
+                }
+            );
+            display.set_prompt_text("existing draft", 14);
+            apply_session_hydration_snapshot(&mut display, loaded.snapshot);
+            assert_eq!(display.prompt_plain_text(), "existing draft");
+            record_session_event(
+                Some(&resumed),
+                temp.path(),
+                SessionEventKind::UserInput,
+                json!({"text": "edited replacement"}),
+            )
+            .unwrap();
+            assert!(
+                start_session_switch_load(&manager, None, &active_id)
+                    .unwrap()
+                    .snapshot
+                    .rewind_prompt
+                    .is_none()
+            );
+            let replay = crate::context::build_conversation_replay(Some(
+                &manager.open_existing(&active_id).unwrap(),
+            ))
+            .unwrap();
+            assert!(replay.items.iter().any(|item| matches!(item,
+                ProviderConversationItem::Message(message) if message.content == "edited replacement")));
+            if mode == RewindMode::Both {
+                let earlier = store.plan_rewind(&active_id, temp.path(), 1);
+                let execution = store.execute_plan(&earlier, temp.path());
+                assert_eq!(
+                    execution.results[0].status,
+                    crate::checkpoints::RestoreStatus::Restored
+                );
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), "initial");
+                assert_eq!(store.read_records(source.id()).records.len(), 2);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod controller_rewind_tests {
+    use super::*;
+
+    #[test]
+    fn confirmed_conversation_rewind_switches_active_session_and_restores_prompt() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = crossbeam_channel::bounded(8);
+        let mut app = super::super::tests::test_app(&temp, sender);
+        app.state.session_manager = SessionManager::new(app.config.paths.sessions.clone());
+        let source = app.state.session_manager.create().unwrap();
+        record_session_event(
+            Some(&source),
+            temp.path(),
+            SessionEventKind::UserInput,
+            serde_json::json!({"text": "original prompt"}),
+        )
+        .unwrap();
+        app.state.current_session = Some(source.clone());
+        let mut ui = state::MissionControlState::default();
+        app.start_rewind_command(Some("--to 1 --mode conversation"), &mut ui);
+        let mut result = DrainResult::default();
+        let TuiEvent::RewindFinished {
+            request_id,
+            session_id,
+            generation,
+            result: event_result,
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected preview");
+        };
+        result
+            .rewind_finished
+            .push((request_id, session_id, generation, *event_result));
+        assert!(app.handle_rewind_drain(&mut ui, &result));
+        let (plan, mode) = ui.take_rewind_plan().unwrap();
+        app.start_rewind_execution(plan, mode, &mut ui);
+        let TuiEvent::RewindFinished {
+            request_id,
+            session_id,
+            generation,
+            result: event_result,
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected execution");
+        };
+        let mut result = DrainResult::default();
+        result
+            .rewind_finished
+            .push((request_id, session_id, generation, *event_result));
+        assert!(app.handle_rewind_drain(&mut ui, &result));
+        let TuiEvent::SessionSwitchLoaded {
+            request_id,
+            session_id,
+            result: event_result,
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected session load");
+        };
+        let mut result = DrainResult::default();
+        result
+            .session_switch_loaded
+            .push((request_id, session_id, *event_result));
+        assert!(app.handle_session_switch_drain(&mut ui, &result, &receiver));
+        assert_ne!(app.state.active_session_id(), Some(source.id()));
+        assert_eq!(ui.prompt_plain_text(), "original prompt");
+        assert!(
+            crate::context::build_conversation_replay(app.state.current_session.as_ref())
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        assert_eq!(source.rewind_prompts().unwrap()[0].text, "original prompt");
     }
 }

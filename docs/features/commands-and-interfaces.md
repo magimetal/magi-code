@@ -68,7 +68,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/summarize-start`, `/summarize-stop` | Start or stop the active session's [Summary pane observer](session-summarizer.md); preserves existing entries. |
 | `/fast [on|off|status]` | Toggle Fast with no argument, set it with `on`/`off`, or report without writing with `status`. |
 | `/changes` | List sanitized file-tool snapshots by user turn, without file bytes or diffs. |
-| `/rewind [--to <turn>] [--dry-run]` | Preview or confirm restoring file-tool changes back through a target turn. |
+| `/rewind [--to <turn>] [--mode conversation\|files\|both] [--dry-run]` | Rewind before a selected prompt: conversation only (default), files only, or both. |
 | `/export` | Write an unencrypted, private local session ZIP. It may contain sensitive data; do not assume it is safe to share. |
 | `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
 | `/setmodel <provider>/<model-name>` | Validate against a discovered/cached catalog, switch provider/model, and persist settings. |
@@ -96,9 +96,15 @@ Accepted writes settle during cleanup, with no fixed total wait if filesystem wo
 
 ### Maintain sessions and restore files
 
-`/compact`, `/export`, `/changes`, `/rewind`, and `/prune-sessions` are local maintenance commands, not chat prompts. Only compaction calls a provider; changes and rewind need no provider auth. Mission Control rejects compaction, export, and pruning during active work.
+`/compact`, `/export`, `/changes`, `/rewind`, and `/prune-sessions` are local maintenance commands, not chat prompts. Only compaction calls a provider; changes and rewind need no provider auth. Mission Control rejects compaction, export, rewind execution, and pruning during active work.
 
-Rewind covers only this session's captured `write`/`hash_edit` changes, not the whole worktree or bash side effects. Without a target, Mission Control opens a picker. Confirmation requires Enter in the preview. `--dry-run` never mutates.
+`/rewind` opens a prompt picker, including prompts with no file changes. `Up`/`Down` selects a prompt; `Tab` cycles **conversation only**, **files only**, and **both**. `Enter` confirms; `Esc` cancels. The picker shows the latest 100 retained prompts; `/rewind --to <turn>` can select an earlier retained prompt. Use `--mode conversation|files|both` to preselect a mode. `--dry-run` never mutates.
+
+- **Conversation only** (default): creates and switches to a new session containing history strictly before the selected prompt. That prompt returns to the editor, unsent. The next provider request uses the new history; files stay unchanged.
+- **Files only**: restores captured changes from the selected prompt onward; the current conversation and session remain active.
+- **Both**: creates the conversation fork first, then restores files. File conflicts can make restoration partial; the result appears in the new transcript.
+
+The original conversation remains available in the session picker until pruned. Selecting it restores its conversation, not its files. Rewind is not a whole-worktree backup: file restoration covers captured `write`/`hash_edit` changes, not bash or external edits. Prompts removed from active JSONL by compaction are not selectable; retained prompts keep their turn numbers and earlier compaction summaries.
 
 Restore verifies hashes to avoid overwriting later user edits. Secret/denied paths, files over the 1 MiB snapshot limit, missing blobs, and hash conflicts are skipped and reported. Created files are removed directly using containment-safe filesystem operations, not OS trash. Their post-images remain recovery evidence while checkpoint references exist; pruning or storage failure can make snapshots unavailable. A final directory-sync failure after mutation reports a committed-but-undurable warning. Output never includes file bytes, diffs, blob hashes, denied paths, or secret-looking paths.
 

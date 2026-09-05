@@ -4,6 +4,7 @@ mod keybindings;
 mod modal;
 pub(in crate::tui) mod mouse;
 pub(in crate::tui) mod submit_command;
+pub(crate) use keybindings::REWIND_MODE_HELP;
 
 use self::keybindings::{
     KeyCommand, KeyContext, action_for_key, help_text as keybindings_help_text,
@@ -479,6 +480,7 @@ pub(crate) enum ModalCommand {
         down: bool,
         viewport: SystemPromptViewport,
     },
+    CycleRewindMode,
     CloseRewind,
     CloseLogoutConfirmation,
     CloseLogoutPicker,
@@ -972,11 +974,6 @@ fn classify_keybinding_action(
     };
     let has_activity = state.visible_node_count() != 0;
     match action {
-        KeyCommand::SwitchSummarySection => {
-            InputCommand::display(DisplayCommand::FocusSummarySection {
-                files: !state.session_files.focused,
-            })
-        }
         KeyCommand::ToggleSummary => InputCommand::display(DisplayCommand::ToggleSummary),
         KeyCommand::ScrollSummaryUp
         | KeyCommand::ScrollSummaryDown
