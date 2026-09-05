@@ -228,6 +228,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn reset_for_new_session(&mut self) {
+        self.session_files = Default::default();
         self.session_usage = Default::default();
         self.pending_compaction_transcript_index = None;
         self.nodes.clear();

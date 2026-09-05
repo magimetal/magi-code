@@ -319,6 +319,15 @@ impl MissionControlState {
             return;
         }
 
+        if let ActivityEvent::ToolResultDetail { detail, .. } = &event {
+            self.session_files.record(
+                &detail.tool_name,
+                detail.status == ActivityStatus::Success,
+                &detail.metadata,
+                &[],
+            );
+        }
+
         if let ActivityEvent::UsageSnapshot {
             id,
             usage,

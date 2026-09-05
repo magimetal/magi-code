@@ -1571,7 +1571,6 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
         .pane_area(render::TuiPane::Summary)
         .expect("summary pane");
     for kind in [
-        crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
         crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
         crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
     ] {
@@ -1902,4 +1901,46 @@ fn subagent_viewer_mouse_opens_for_a_tool_with_direct_sibling_tasks() {
     );
     assert_eq!(state.subagent_viewer_tabs(), vec![clicked, sibling]);
     assert_eq!((state.selected_activity_id(), state.focus_pane), before);
+}
+
+#[test]
+fn summary_files_mouse_scroll_targets_hovered_section() {
+    let mut state = state::MissionControlState::default();
+    state.focus_summary();
+    state.summary.entries = vec!["summary\n".repeat(100)];
+    for index in 0..100 {
+        state.session_files.record(
+            "write",
+            true,
+            &serde_json::json!({"path":format!("{index:03}.rs")}),
+            &[],
+        );
+    }
+    let area = ratatui::layout::Rect::new(0, 0, 120, 50);
+    let summary = render::layout_for(area, &state).summary.unwrap();
+    let files = render::summary_section_body(summary, true);
+    let log = render::summary_section_body(summary, false);
+    let down = crossterm::event::MouseEventKind::ScrollDown;
+    assert!(handle_mouse_event(
+        mouse(down, files.x, files.y),
+        area,
+        &mut state
+    ));
+    assert!(state.session_files.scroll > 0);
+    assert_eq!(state.summary.scroll, 0);
+    let before = state.session_files.scroll;
+    assert!(handle_mouse_event(
+        mouse(down, log.x, log.y),
+        area,
+        &mut state
+    ));
+    assert!(state.summary.scroll > 0);
+    assert_eq!(state.session_files.scroll, before);
+    let click = crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left);
+    assert!(handle_mouse_event(
+        mouse(click, files.x, files.y),
+        area,
+        &mut state
+    ));
+    assert!(state.session_files.focused);
 }

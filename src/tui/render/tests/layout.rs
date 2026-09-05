@@ -197,7 +197,7 @@ fn summary_renders_controls_status_errors_and_log_without_activity_panes() {
 #[test]
 fn summary_shows_latest_entry_and_scrollbar_after_new_entries() {
     let mut state = MissionControlState::default();
-    let area = Rect::new(0, 0, 40, 12);
+    let area = Rect::new(0, 0, 40, 30);
     state.summary.apply(crate::summarizer::SummarySnapshot {
         session_id: "summary-render".into(),
         enabled: true,
@@ -215,8 +215,9 @@ fn summary_shows_latest_entry_and_scrollbar_after_new_entries() {
     assert!(rendered.contains("Entry 20 · Latest"), "{rendered}");
     assert!(rendered.contains("Checkpoint 20"), "{rendered}");
     assert!(!rendered.contains("── Entry 1 ──"), "{rendered}");
-    let text_area =
-        pane_text_area(themed_block_with_theme(state.theme, "Summary", false).inner(area));
+    let text_area = pane_text_area(
+        themed_block_with_theme(state.theme, "Summary", false).inner(summary_sections(area)[0]),
+    );
     let scrollbar_x = text_area.right() - 1;
     assert_eq!(
         terminal.backend().buffer()[(scrollbar_x, text_area.bottom() - 1)].symbol(),
@@ -774,4 +775,30 @@ fn layout_routes_mouse_coordinates_to_hovered_pane() {
     state.show_help = true;
     let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
     assert_eq!(layout.pane_at(50, 15), Some(TuiPane::Help));
+}
+
+#[test]
+fn summary_files_split_and_small_viewports_render_safely() {
+    let mut state = MissionControlState::default();
+    state
+        .session_files
+        .record("read", true, &serde_json::json!({"path":"src/lib.rs"}), &[]);
+    let area = Rect::new(0, 0, 60, 30);
+    let sections = summary_sections(area);
+    assert_eq!(sections[0].height, 12);
+    assert_eq!(sections[1].height, 18);
+    let mut terminal = Terminal::new(TestBackend::new(60, 30)).unwrap();
+    terminal
+        .draw(|frame| draw_summary(frame, area, &state))
+        .unwrap();
+    let text = rendered_text_in_area(terminal.backend().buffer(), sections[1]);
+    assert!(text.contains("Session files"), "{text}");
+    assert!(text.contains("lib.rs R"), "{text}");
+    for width in 0..5 {
+        for height in 0..8 {
+            terminal
+                .draw(|frame| draw_summary(frame, Rect::new(0, 0, width, height), &state))
+                .unwrap();
+        }
+    }
 }
