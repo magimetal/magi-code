@@ -135,12 +135,12 @@ fn render_prompt_context_metadata_precedes_provider_and_stays_out_of_transcript(
 
     let buffer = terminal.backend().buffer();
     let layout = layout_for(area, &state);
-    let context = find_text_in_area(buffer, layout.prompt, "5%/272k").expect("context");
+    let context = find_text_in_area(buffer, layout.prompt, "5%/ 272k").expect("context");
     let provider = find_text_in_area(buffer, layout.prompt, "[Alt-M]").expect("provider hint");
     assert_eq!(context.1, layout.prompt.y + layout.prompt.height - 1);
     assert_eq!(provider.1, context.1);
     assert!(context.0 < provider.0);
-    assert!(!rendered_text_in_area(buffer, layout.transcript).contains("5%/272k"));
+    assert!(!rendered_text_in_area(buffer, layout.transcript).contains("5%/ 272k"));
 }
 
 #[test]

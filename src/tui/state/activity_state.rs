@@ -345,6 +345,7 @@ impl MissionControlState {
                     request_sequence: *request_sequence,
                     final_usage: *final_usage,
                 });
+            self.refresh_session_cache_percent();
             return;
         }
 

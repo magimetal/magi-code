@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Styled prompt-border usage with theme colors and fixed-width fields, removed the partial indicator, and retained each session's last known cache percentage while new usage is incomplete.
 - Embedded ast-grep search, read-only rewrite previews, and outlines in magi-code; no separate ast-grep installation is required. Parsing and extraction use bounded inputs and cooperative cancellation.
 - Made Summary entries easier to distinguish with bold numbered headings, a latest-entry marker, a scrollbar, and automatic scrolling on new entries.
 - Tightened the built-in summary prompt to request fewer meaningful outcomes and explicit subagent labels; skipped exact duplicates from recent entries.

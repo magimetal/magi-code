@@ -53,6 +53,7 @@ impl MissionControlApp {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner()),
         );
+        ui_state.refresh_session_cache_percent();
         if !worker.outcome_reconciled
             && worker.outcome.completion_delivery_failed()
             && let Some(event) = worker.outcome.final_event()
