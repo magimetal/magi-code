@@ -6,7 +6,7 @@
 
 `magi-code --app service` starts a local application-service process for a native frontend. It reads the normal configuration and provider credentials, then accepts bounded JSONL requests over stdio.
 
-Version 1 supports service discovery, durable sessions, streamed agent turns, authentication, and configuration:
+Version 1 supports service discovery, durable sessions, streamed agent turns and activity, authentication, and configuration:
 
 - `initialize`, `status`, and `capabilities` describe the service;
 - `session.list`, `session.create`, `session.open`, `session.replay`, and `session.close` manage sessions;
@@ -28,8 +28,8 @@ magi-code --app service
 `--app service` cannot be combined with normal prompt, print, TUI, provider, model, credential, color, theme, session, or subcommand arguments. Startup may create the normal runtime directories and generated settings schema. Sessions are created or attached only through session operations or a valid `turn.start` request.
 
 - **stdin:** newline-delimited JSON request records.
-- **stdout:** protocol JSONL only. Responses and turn events are flushed as they are ready. No banner, prompt, progress, tool log, or diagnostic text is written here.
-- **stderr:** startup and I/O diagnostics only. Provider and tool details are not exposed as service messages.
+- **stdout:** protocol JSONL only. Responses and events are flushed as they are ready. Progress appears only in structured events, never as banners, prompts, tool logs, or diagnostic text.
+- **stderr:** startup and I/O diagnostics only. Service activity exposes selected status and usage fields, not raw provider/tool details.
 - **EOF:** cancels active turns and login, drains their workers and any configuration worker, emits pending responses and terminal events when output is still available, and then ends the service.
 
 A record may use `LF` or `CRLF`. Blank and malformed records produce a structured error and do not stop the loop. An over-limit record is discarded through its newline, produces `record_too_large`, and the next record is still processed. The adapter writes each outbound batch before processing the next input record; streamed turn events can be written between later request responses.
@@ -130,7 +130,7 @@ The value is evaluated from reloaded settings, current shared auth, and the proc
 
 ### `capabilities`
 
-Payload must be `{}` and initialization must have succeeded. The result lists the supported protocol version, operations, turn events, stdio transport, and the fixed limits object.
+Payload must be `{}` and initialization must have succeeded. The result lists the supported protocol version, operations, events (including `turn.activity`), stdio transport, fixed limits, and the `activity` capability object described below. Initialization returns the same activity capabilities.
 
 ### Authentication
 
@@ -308,7 +308,7 @@ Each page has at most the requested item count and a complete encoded payload of
 - `resync_required:true` means `after` does not match the current projection: it may be invalid, from another session, or stale after compaction, rewind, corruption, or a moving tail window. The page contains no events and gives the current starting position in `next_cursor`. Discard the cached projection and replay without `after` (or from that starting cursor), following bounded pages.
 - `gap:true` reports read/checkpoint diagnostics or mismatched session records, including bounded-window omissions. A usable cursor can coexist with a gap. Show incomplete history; a resync cannot recover records absent from the available window, and the flag may persist.
 
-Cursors survive process restart and append-only changes **when the projected prefix stays unchanged**. They are not live `event_id` values or turn IDs. In-progress durable text may be replaced or regrouped as a turn settles, making a previously accepted prefix stale. Live `turn.assistant_delta` events are transient output, not durable replay notifications. Use `turn.terminal.assistant_text` to settle live display, then poll replay to reconcile durable history; do not concatenate live deltas onto replay items.
+Cursors survive process restart and append-only changes **when the projected prefix stays unchanged**. They are not live `event_id`, `sequence`, activity, or turn IDs. In-progress durable text may be replaced or regrouped as a turn settles, making a previously accepted prefix stale. Live `turn.assistant_delta` and `turn.activity` events are transient output, not durable replay notifications. Use `turn.terminal.assistant_text` to settle live display, then poll replay to reconcile durable history; do not concatenate live deltas onto replay items. Activity is not replayed, so replay cannot fill live activity gaps.
 
 #### Attachments, close, and conflicts
 
@@ -345,9 +345,9 @@ The successful response contains the assigned identities:
 }
 ```
 
-The response is followed by one `turn.started` event. Its payload contains `turn_id`, `session_id`, and `status: "started"`.
+The response is followed by one `turn.started` event. Its payload contains `turn_id`, `session_id`, `status: "started"`, and `sequence: 0`.
 
-After acceptance, the service runs the normal agent runtime: prompt preparation, configured provider selection, replay/context handling, configured built-in and MCP tools, skills, continuation behavior, cancellation checks, and durable session persistence. The service does not replace this path with a direct provider call. Tool, MCP, subagent, reasoning, and diagnostic activity remains an internal runtime concern in this slice; only assistant text deltas are exposed.
+After acceptance, the service runs the normal agent runtime: prompt preparation, configured provider selection, replay/context handling, configured built-in and MCP tools, skills, continuation behavior, cancellation checks, and durable session persistence. The service does not replace this path with a direct provider call. Alongside assistant deltas, `turn.activity` exposes selected runtime activity through the bounded projection below.
 
 Each worker reloads current selection, reasoning, and fast settings before provider execution. Wait for `config.set` success before starting a dependent turn; changes do not retarget an already-running turn. See [catalogs and configuration](#catalogs-and-configuration-issue-467) for persistence and startup-resource boundaries.
 
@@ -358,11 +358,73 @@ Each accepted assistant text delta is sent as an ordered event:
 ```json
 {
   "turn_id": "opaque-turn-1",
+  "sequence": 1,
   "text": "partial assistant text"
 }
 ```
 
 Deltas retain the runtime sink order. The service applies the advertised string and total-text bounds rather than silently truncating output.
+
+### Structured activity (issue #468)
+
+`turn.activity` uses the normal event envelope with the originating `turn.start` request ID and session ID. Its payload is:
+
+```json
+{
+  "turn_id": "opaque-turn-1",
+  "sequence": 2,
+  "activity": {
+    "activity_id": "<opaque-activity-id>",
+    "kind": "lifecycle",
+    "category": "subagent_task",
+    "status": "running",
+    "details_omitted": true
+  }
+}
+```
+
+Every activity has `activity_id` and `kind`. `parent_activity_id` is included only when supplied by a lifecycle start; otherwise it is omitted. IDs are namespace-prefixed SHA-256 hashes, not raw runtime names or paths. Scope activity display to the turn: IDs can recur across turns, and stream-level context/usage and reasoning updates reuse IDs. An activity ID is not a unique event ID.
+
+The following fields are flattened into `activity`, not nested under a separate data field. Nullable fields are present as `null` when unavailable.
+
+| `kind` | Fields and values |
+| --- | --- |
+| `lifecycle` | `category`: `tool`, `hook`, `context_injection`, `subagent_batch`, `subagent_task`, `assistant`, `diagnostic`, or `compaction` on start; `activity` on finish. `status`: `queued`, `running`, `writing`, `completed`, `failed`, or `cancelled`. `details_omitted`: always `true`. Correlate finishes by ID, not category. |
+| `tool` | `tool_id`: hashed tool name; `tool_name`: allowlisted built-in name or `null`; `server_id`: hashed MCP server name or `null`; `transport`: `local`, `mcp`, or `unknown`; `status`: lifecycle status above (main-agent starts use `running`, results use `completed` or `failed`); `timed_out`: boolean when supplied by a main-agent result, otherwise `null`; `details_omitted`: always `true`. Results are status-only, with optional timeout state, never result content. |
+| `reasoning_summary` | `text`: sanitized completed provider summary; `redacted`: whether sanitization changed it; `truncated`: whether the size bound removed text. Raw thinking and reasoning deltas are excluded. |
+| `context` | `current_tokens`, `max_tokens`: counts; `reasoning_tokens`: count or `null`; `request_sequence`: runtime request counter; `source`: `fallback_estimate`, `tokenizer_estimate`, `fallback_projection`, `tokenizer_projection`, `last_provider_usage`, `provider_exact`, or `provider_partial`. |
+| `usage` | `effective_input`, `output`, `cache_read`: token counts; `cache_known`: whether cache usage is known; `request_sequence`: runtime request counter; `final_usage`: boolean; `source`: `provider_request` or `subagent_aggregate` (whole-run child usage). These request counters are not live event sequences. |
+| `compaction` | `status`: `triggered`, `running`, `completed`, `failed`, or `cancelled`; `current_tokens`, `max_tokens`: counts for triggered/completed, otherwise `null`; `replay_required`: `true` for completed/failed/cancelled, otherwise `false`. Refresh durable replay when requested. |
+
+Subagent batches/tasks, their parent links, tool states, context counts, and aggregate usage are supported when emitted by the runtime. Activity delivery is best-effort, so clients must tolerate missing starts, updates, or finishes. Generic compaction lifecycle activity does not carry the richer fields of `kind:"compaction"`.
+
+#### Bounds and privacy
+
+`src/service/activity.rs` constructs this allowlisted projection; it does not serialize runtime display records. Tool arguments, commands, result bodies, raw metadata, arbitrary labels, child previews/output, provider payloads, and underlying error text are excluded. MCP tools expose hashed identities and status, not raw server/tool names, endpoints, or credentials.
+
+Reasoning summaries enter only through the dedicated `provider_reasoning_summary` callback after the provider completion is marked as a verified provider summary. Generic thinking-completion events do not establish that provenance and are not projected. Summary text uses the existing display sanitizer and is capped at 2,048 UTF-8 bytes, without splitting a character. Input over 16,384 bytes is omitted as `text:""`, `truncated:true`, `redacted:false`. Sanitization is not a guarantee against arbitrary user-written secrets or paths; `redacted:false` is not a security certification.
+
+General encoded payload/record limits still apply. Activity uses nonblocking sends to the bounded turn-event queue; overflow drops activity instead of waiting for queue capacity. Assistant text retains its acceptance and terminal-size checks and is not silently truncated or discarded as activity.
+
+#### Activity capabilities
+
+The `activity` object in initialization and capability responses currently contains:
+
+```json
+{
+  "events": true,
+  "approvals": false,
+  "steering": false,
+  "mcp_server_lifecycle": false,
+  "mcp_tool_activity": true,
+  "subagents": true,
+  "raw_tool_output": false,
+  "activity_replay": false,
+  "max_summary_bytes": 2048
+}
+```
+
+These are feature flags, not operation names for `requested_capabilities`. There are no approval or steering routes/events, nor MCP server connection/start/stop lifecycle events. MCP **tool** activity and subagent activity are supported; raw tool output and durable activity replay are not.
 
 ### `turn.cancel`
 
@@ -397,7 +459,11 @@ The terminal payload always includes the authoritative assembled assistant text:
   "turn_id": "opaque-turn-1",
   "session_id": "opaque-session-1",
   "status": "completed",
-  "assistant_text": "The complete answer."
+  "assistant_text": "The complete answer.",
+  "sequence": 4,
+  "activity_dropped": 1,
+  "activity_replay_available": false,
+  "replay_required": true
 }
 ```
 
@@ -407,8 +473,12 @@ For one turn, ordering is:
 
 1. the `turn.start` acceptance response;
 2. `turn.started`;
-3. zero or more ordered `turn.assistant_delta` events; and
+3. zero or more interleaved, ordered `turn.assistant_delta` and `turn.activity` events; and
 4. exactly one `turn.terminal` event.
+
+`sequence` is per-turn: started is `0`, each attempted activity or accepted assistant delta advances the shared counter, and terminal receives the next value. Child activity shares this order. Dropped activity consumes a sequence number. For example, started `0`, delta `1`, activity `2`, dropped activity `3`, terminal `4` produces the terminal payload above. Sequence gaps indicate omitted live progress, not missing durable conversation text. `event_id` remains an opaque envelope identity, not the ordering counter.
+
+Terminal `activity_dropped` is the authoritative count of activity enqueue failures, including drops after the last delivered progress event. Intentionally excluded runtime event kinds are not counted. `activity_replay_available:false` means these gaps cannot be recovered through replay. `replay_required:true` directs clients to reconcile durable conversation/compaction state through `session.replay`, not reconstruct activity. Terminal closes activity admission, including late child callbacks.
 
 No later event for that turn is emitted after `turn.terminal`. A cancellation response, when present, is a separate correlated response and does not replace the terminal event. If stdin closes, no cancellation response is possible, but the turn still resolves as cancelled before service shutdown when the output stream remains available.
 
@@ -476,13 +546,13 @@ These limits are fixed in protocol version `1` and are returned in `initialize.p
 | `max_session_list_scan_entries` | `20000` | Directory entries examined per list request. |
 | `max_catalog_page_items` | `32` | Maximum/default provider or model catalog page item count. |
 
-Request limits are checked before dispatch. Oversized input and live output are rejected rather than silently truncated; session projections use explicit paging, text parts, and gap/resync flags. The service uses bounded input, turn-event, and provider-cleanup workers; cancellation cleanup has a bounded join grace period and a wall-clock limit for abandoned provider reads.
+Request limits are checked before dispatch. Oversized input and assistant output are rejected rather than silently truncated; activity summaries use explicit truncation flags and activity queue overflow is reported through sequence gaps and the terminal counter. Session projections use explicit paging, text parts, and gap/resync flags. The service uses bounded input, turn-event, and provider-cleanup workers; cancellation cleanup has a bounded join grace period and a wall-clock limit for abandoned provider reads.
 
 ## Client boundary
 
 The client should depend only on this wire contract. It must not read `MC_HOME`, settings, auth files, session JSONL, provider payloads, or private runtime files to infer service state. Later service operations may provide other sanitized projections through this protocol.
 
-The dispatcher is transport-neutral: the composition/adapter boundary injects advertised transport names, and stdio framing is the current adapter. Persistent sockets, reconnect transport, destructive session operations, client tools, structured activity, and frontend UI integration are outside this slice.
+The dispatcher is transport-neutral: the composition/adapter boundary injects advertised transport names, and stdio framing is the current adapter. Persistent sockets, reconnect transport, destructive session operations, client tools, approvals, steering, MCP server lifecycle, and frontend UI integration remain unsupported.
 
 ---
 

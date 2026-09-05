@@ -53,6 +53,35 @@ pub(super) fn emit_activity(config: &SubagentRunConfig, event: ActivityEvent) {
     }
 }
 
+// Both direct sink events and dispatch-worker events cross this boundary. Keep
+// already-scoped descendants intact when a nested child's sender crosses it again.
+fn scope_child_activity(mut event: ActivityEvent, parent: &ActivityId) -> ActivityEvent {
+    let scope = |id: &mut ActivityId| {
+        if id != parent && !id.is_path_descendant_of(parent) {
+            *id = parent.child(id.as_str());
+        }
+    };
+    match &mut event {
+        ActivityEvent::Started { id, parent_id, .. } => {
+            scope(id);
+            if let Some(parent_id) = parent_id {
+                scope(parent_id);
+            } else {
+                *parent_id = Some(parent.clone());
+            }
+        }
+        ActivityEvent::Delta { id, .. }
+        | ActivityEvent::UsageUpdate { id, .. }
+        | ActivityEvent::UsageSnapshot { id, .. }
+        | ActivityEvent::ToolStartedDetail { id, .. }
+        | ActivityEvent::ToolResultDetail { id, .. }
+        | ActivityEvent::FinalPreview { id, .. }
+        | ActivityEvent::Finished { id, .. } => scope(id),
+        ActivityEvent::FastObservation { .. } => {}
+    }
+    event
+}
+
 #[derive(Debug)]
 pub(super) struct ActiveCompactionActivity {
     id: ActivityId,
@@ -380,7 +409,7 @@ impl SubagentActivitySink {
             progress();
         }
         if let Some(sender) = &self.activity_sender {
-            sender(event);
+            sender(scope_child_activity(event, &self.parent_id));
         }
         Ok(())
     }
@@ -572,7 +601,11 @@ impl AgentOutputSink for SubagentActivitySink {
     }
 
     fn activity_sender(&self) -> Option<ActivitySender> {
-        self.activity_sender.clone()
+        let sender = self.activity_sender.clone()?;
+        let parent = self.parent_id.clone();
+        Some(Arc::new(move |event| {
+            sender(scope_child_activity(event, &parent))
+        }))
     }
 
     fn current_parent_activity_id(&self) -> Option<ActivityId> {

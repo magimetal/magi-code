@@ -124,10 +124,55 @@ fn service_streams_fresh_turn_through_full_runtime_and_persists_authoritative_te
         .expect("write service turn requests");
     input_pipe.flush().expect("flush service turn requests");
 
-    let mut messages = Vec::new();
-    while messages.len() < 5 {
+    let mut messages: Vec<serde_json::Value> = Vec::new();
+    while messages
+        .last()
+        .is_none_or(|message| message["event"] != "turn.terminal")
+    {
         messages.push(receive_service_line(&line_receiver, &mut output));
     }
+    // A reconnecting frontend cannot replay display activity. Simulate losing
+    // one event, detect its sequence hole, then rebuild durable conversation.
+    let live = messages
+        .iter()
+        .filter(|message| message["kind"] == "event")
+        .collect::<Vec<_>>();
+    let missing = live
+        .iter()
+        .position(|message| message["event"] == "turn.activity")
+        .unwrap();
+    let received = live
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != missing)
+        .map(|(_, message)| message["payload"]["sequence"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert!(received.windows(2).any(|pair| pair[1] != pair[0] + 1));
+    let replay_request = service_request(
+        "replay-1",
+        "session.replay",
+        serde_json::json!({}),
+        messages[1]["payload"]["session_id"].as_str(),
+    );
+    writeln!(input_pipe, "{replay_request}").unwrap();
+    input_pipe.flush().unwrap();
+    let replay = receive_service_line(&line_receiver, &mut output);
+    assert_eq!(replay["request_id"], "replay-1");
+    assert!(replay["error"].is_null(), "{replay}");
+    let replay_events = replay["payload"]["events"].as_array().unwrap();
+    assert!(replay_events.iter().any(|event| event["kind"] == "message"
+        && event["role"] == "assistant"
+        && event["text"] == "SMOKE_DONE"));
+    assert!(
+        replay_events
+            .iter()
+            .any(|event| event["kind"] == "terminal" && event["status"] == "completed")
+    );
+    assert!(!replay.to_string().contains("fixture contents"));
+    assert_ne!(
+        replay["payload"]["next_cursor"],
+        messages.last().unwrap()["event_id"]
+    );
     drop(input_pipe);
     let output = output.wait_with_output().expect("wait for service turn");
     stdout_handle
@@ -140,6 +185,42 @@ fn service_streams_fresh_turn_through_full_runtime_and_persists_authoritative_te
 
     assert!(output.status.success(), "status: {}", output.status);
     assert!(output.stderr.is_empty(), "stderr: {:?}", output.stderr);
+    let activity = messages
+        .iter()
+        .filter(|message| message["event"] == "turn.activity")
+        .collect::<Vec<_>>();
+    let tool_events = activity
+        .iter()
+        .filter(|message| message["payload"]["activity"]["kind"] == "tool")
+        .collect::<Vec<_>>();
+    assert_eq!(tool_events.len(), 2, "{activity:?}");
+    assert_eq!(tool_events[0]["payload"]["activity"]["status"], "running");
+    assert_eq!(tool_events[1]["payload"]["activity"]["status"], "completed");
+    assert_eq!(
+        tool_events[0]["payload"]["activity"]["activity_id"],
+        tool_events[1]["payload"]["activity"]["activity_id"]
+    );
+    let encoded = serde_json::to_string(&activity).unwrap();
+    for private in ["fixture.txt", "fixture contents", "arguments", "metadata"] {
+        assert!(!encoded.contains(private), "{encoded}");
+    }
+    let live = messages
+        .iter()
+        .filter(|message| message["kind"] == "event")
+        .collect::<Vec<_>>();
+    for (sequence, event) in live.iter().enumerate() {
+        assert_eq!(event["payload"]["sequence"], sequence);
+    }
+    assert_eq!(live.last().unwrap()["payload"]["activity_dropped"], 0);
+    assert_eq!(
+        messages[0]["payload"]["capabilities"]["activity"]["approvals"],
+        false
+    );
+    assert_eq!(
+        messages[0]["payload"]["capabilities"]["activity"]["steering"],
+        false
+    );
+    messages.retain(|message| message["event"] != "turn.activity");
     assert_eq!(messages.len(), 5, "messages: {messages:?}");
     assert_eq!(messages[0]["kind"], "response");
     assert_eq!(messages[0]["request_id"], "init-1");
@@ -371,8 +452,11 @@ fn service_attaches_existing_session_through_full_runtime() {
         .expect("write attached service requests");
     input_pipe.flush().expect("flush attached service requests");
 
-    let mut messages = Vec::new();
-    while messages.len() < 5 {
+    let mut messages: Vec<serde_json::Value> = Vec::new();
+    while messages
+        .last()
+        .is_none_or(|message| message["event"] != "turn.terminal")
+    {
         messages.push(receive_service_line(&line_receiver, &mut output));
     }
     drop(input_pipe);
@@ -389,6 +473,7 @@ fn service_attaches_existing_session_through_full_runtime() {
 
     assert!(output.status.success(), "status: {}", output.status);
     assert!(output.stderr.is_empty(), "stderr: {:?}", output.stderr);
+    messages.retain(|message| message["event"] != "turn.activity");
     assert_eq!(messages.len(), 5, "messages: {messages:?}");
     assert_eq!(messages[1]["payload"]["session_id"], "service-existing");
     assert_eq!(messages[2]["event"], "turn.started");
@@ -509,8 +594,11 @@ fn service_sends_configured_skill_visibility_to_the_real_provider_request() {
         .expect("write skill service requests");
     input_pipe.flush().expect("flush skill service requests");
 
-    let mut messages = Vec::new();
-    while messages.len() < 5 {
+    let mut messages: Vec<serde_json::Value> = Vec::new();
+    while messages
+        .last()
+        .is_none_or(|message| message["event"] != "turn.terminal")
+    {
         messages.push(receive_service_line(&line_receiver, &mut child));
     }
     drop(input_pipe);
@@ -527,6 +615,7 @@ fn service_sends_configured_skill_visibility_to_the_real_provider_request() {
 
     assert!(output.status.success(), "status: {}", output.status);
     assert!(output.stderr.is_empty(), "stderr: {:?}", output.stderr);
+    messages.retain(|message| message["event"] != "turn.activity");
     assert_eq!(messages.len(), 5, "messages: {messages:?}");
     assert_eq!(messages[4]["event"], "turn.terminal");
     assert_eq!(messages[4]["payload"]["status"], "completed");
@@ -1405,7 +1494,13 @@ fn run_stalled_service_turn(
         receive_service_line(&line_receiver, &mut child),
         receive_service_line(&line_receiver, &mut child),
     ];
-    let partial = receive_service_line(&line_receiver, &mut child);
+    let partial = loop {
+        let message = receive_service_line(&line_receiver, &mut child);
+        if message["event"] != "turn.activity" {
+            break message;
+        }
+        messages.push(message);
+    };
     assert_eq!(
         partial["event"], "turn.assistant_delta",
         "messages: {messages:?}"

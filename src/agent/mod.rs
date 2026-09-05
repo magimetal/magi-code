@@ -126,6 +126,11 @@ pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
 pub trait AgentOutputSink {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
+    /// Receives only completed summaries from explicit provider summary fields.
+    /// Generic thinking output may contain raw reasoning and must not use this callback.
+    fn provider_reasoning_summary(&mut self, _text: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Reports the latest known token total for one provider request.
     fn request_token_total(&mut self, _sequence: u64, _total: u64) -> anyhow::Result<()> {
         Ok(())

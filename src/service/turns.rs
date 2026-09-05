@@ -417,12 +417,64 @@ fn guarded_error(
     )
 }
 
+#[derive(Default)]
+struct TurnEventOrder {
+    sequence: u64,
+    activity_dropped: u64,
+    closed: bool,
+}
+
+impl TurnEventOrder {
+    fn stamp(&mut self, event: &mut ServiceEvent) {
+        self.sequence = self.sequence.saturating_add(1);
+        event.payload["sequence"] = serde_json::json!(self.sequence);
+    }
+}
+
+#[derive(Clone)]
+struct ServiceActivitySender {
+    sender: Sender<TurnWorkerMessage>,
+    request_id: String,
+    session_id: String,
+    turn_id: String,
+    order: Arc<Mutex<TurnEventOrder>>,
+}
+
+impl ServiceActivitySender {
+    fn emit(&self, activity: super::activity::ActivityDto) {
+        let mut order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+        if order.closed {
+            return;
+        }
+        let mut event = ServiceEvent::new(
+            self.request_id.clone(),
+            Some(self.session_id.clone()),
+            super::activity::ACTIVITY_EVENT,
+            serde_json::json!({"turn_id": self.turn_id, "activity": activity}),
+        );
+        order.stamp(&mut event);
+        // Activity never waits for queue capacity. Missing progress is visible
+        // through sequence gaps and the authoritative terminal counter.
+        if self
+            .sender
+            .try_send(TurnWorkerMessage::Delta {
+                turn_id: self.turn_id.clone(),
+                event,
+            })
+            .is_err()
+        {
+            order.activity_dropped = order.activity_dropped.saturating_add(1);
+        }
+    }
+}
+
 struct ServiceTurnSink {
     sender: Sender<TurnWorkerMessage>,
     request_id: String,
     session_id: String,
     turn_id: String,
     assistant_text: String,
+    activity: ServiceActivitySender,
 }
 
 impl ServiceTurnSink {
@@ -433,6 +485,13 @@ impl ServiceTurnSink {
         turn_id: String,
     ) -> Self {
         Self {
+            activity: ServiceActivitySender {
+                sender: sender.clone(),
+                request_id: request_id.clone(),
+                session_id: session_id.clone(),
+                turn_id: turn_id.clone(),
+                order: Arc::new(Mutex::new(TurnEventOrder::default())),
+            },
             sender,
             request_id,
             session_id,
@@ -443,6 +502,17 @@ impl ServiceTurnSink {
 
     fn assistant_text(&self) -> &str {
         &self.assistant_text
+    }
+
+    fn finish(&self, event: &mut ServiceEvent) {
+        let mut order = self
+            .activity
+            .order
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        order.closed = true;
+        order.stamp(event);
+        event.payload["activity_dropped"] = serde_json::json!(order.activity_dropped);
     }
 }
 
@@ -466,12 +536,18 @@ impl AgentOutputSink for ServiceTurnSink {
         ) {
             anyhow::bail!("assistant output exceeds the service terminal envelope limit");
         }
-        let event = ServiceEvent::assistant_delta(
+        let mut event = ServiceEvent::assistant_delta(
             self.request_id.clone(),
             self.session_id.clone(),
             self.turn_id.clone(),
             text.to_string(),
         );
+        let mut order = self
+            .activity
+            .order
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        order.stamp(&mut event);
         self.sender
             .send(TurnWorkerMessage::Delta {
                 turn_id: self.turn_id.clone(),
@@ -485,8 +561,34 @@ impl AgentOutputSink for ServiceTurnSink {
     fn output_event(&mut self, event: OutputEvent) -> Result<()> {
         match event {
             OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
-            _ => Ok(()),
+            event => {
+                if let Some(activity) = super::activity::output(event) {
+                    self.activity.emit(activity);
+                }
+                Ok(())
+            }
         }
+    }
+
+    fn provider_reasoning_summary(&mut self, text: &str) -> Result<()> {
+        self.activity.emit(super::activity::provider_summary(text));
+        Ok(())
+    }
+
+    fn activity_event(&mut self, event: crate::output::ActivityEvent) -> Result<()> {
+        if let Some(activity) = super::activity::activity(event) {
+            self.activity.emit(activity);
+        }
+        Ok(())
+    }
+
+    fn activity_sender(&self) -> Option<crate::output::ActivitySender> {
+        let sender = self.activity.clone();
+        Some(Arc::new(move |event| {
+            if let Some(activity) = super::activity::activity(event) {
+                sender.emit(activity);
+            }
+        }))
     }
 
     fn tool_block(&mut self, _block: &str) -> Result<()> {
@@ -578,13 +680,14 @@ fn run_turn_worker(job: TurnWorkerJob) {
         }
     };
 
-    let terminal = ServiceEvent::turn_terminal(
+    let mut terminal = ServiceEvent::turn_terminal(
         job.request_id,
         session_id,
         turn_id.clone(),
         status,
         assistant_text,
     );
+    sink.finish(&mut terminal);
     let _ = job.sender.send(TurnWorkerMessage::Terminal {
         turn_id,
         event: terminal,
@@ -792,7 +895,57 @@ mod tests {
     }
 
     #[test]
-    fn service_sink_forwards_only_accepted_ordered_deltas_and_bounds_text() {
+    fn activity_overflow_is_detectable_and_late_children_cannot_follow_terminal() {
+        use crate::output::{
+            ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus,
+        };
+        let (sender, receiver) = bounded(1);
+        let mut sink =
+            ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+        let child = sink.activity_sender().unwrap();
+        child(ActivityEvent::Started {
+            id: ActivityId::new("child"),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("private"),
+        });
+        child(ActivityEvent::Finished {
+            id: ActivityId::new("child"),
+            status: ActivityStatus::Success,
+            metadata: None,
+        });
+        let TurnWorkerMessage::Delta { event, .. } = receiver.recv().unwrap() else {
+            panic!("activity expected")
+        };
+        assert_eq!(event.payload["sequence"], 1);
+        sink.assistant_delta("answer").unwrap();
+        let TurnWorkerMessage::Delta { event, .. } = receiver.recv().unwrap() else {
+            panic!("delta expected")
+        };
+        assert_eq!(event.payload["sequence"], 3);
+        let mut terminal = ServiceEvent::turn_terminal(
+            "request".into(),
+            "session".into(),
+            "turn".into(),
+            TurnTerminalStatus::Completed,
+            sink.assistant_text().into(),
+        );
+        sink.finish(&mut terminal);
+        assert_eq!(terminal.payload["sequence"], 4);
+        assert_eq!(terminal.payload["activity_dropped"], 1);
+        assert_eq!(terminal.payload["activity_replay_available"], false);
+        assert_eq!(terminal.payload["replay_required"], true);
+        child(ActivityEvent::Finished {
+            id: ActivityId::new("late"),
+            status: ActivityStatus::Failed,
+            metadata: None,
+        });
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn service_sink_orders_activity_with_accepted_deltas_and_bounds_text() {
         let (sender, receiver) = crossbeam_channel::bounded(4);
         let mut sink = ServiceTurnSink::new(
             sender,
@@ -819,9 +972,21 @@ mod tests {
         .unwrap();
         assert_eq!(sink.assistant_text(), "onetwo");
         let messages = receiver.try_iter().collect::<Vec<_>>();
-        assert_eq!(messages.len(), 2);
-        assert!(matches!(messages[0], TurnWorkerMessage::Delta { .. }));
-        assert!(matches!(messages[1], TurnWorkerMessage::Delta { .. }));
+        assert_eq!(messages.len(), 3);
+        for (index, message) in messages.iter().enumerate() {
+            let TurnWorkerMessage::Delta { event, .. } = message else {
+                panic!("expected live event")
+            };
+            assert_eq!(event.payload["sequence"], index + 1);
+            assert_eq!(
+                event.event,
+                if index == 0 {
+                    super::super::activity::ACTIVITY_EVENT
+                } else {
+                    ASSISTANT_DELTA_EVENT
+                }
+            );
+        }
         assert!(
             sink.assistant_delta(&"x".repeat(super::super::protocol::MAX_STRING_BYTES))
                 .is_err()
@@ -1285,7 +1450,7 @@ mod tests {
         assert!(error.contains("service terminal envelope limit"), "{error}");
         assert_eq!(sink.assistant_text(), segment);
         assert_eq!(provider.request_count(), 2);
-        let messages = receiver.try_iter().collect::<Vec<_>>();
+        let messages = receiver.try_iter().filter(|message| matches!(message, TurnWorkerMessage::Delta { event, .. } if event.event == ASSISTANT_DELTA_EVENT)).collect::<Vec<_>>();
         assert_eq!(messages.len(), 1);
         let TurnWorkerMessage::Delta { event, .. } = &messages[0] else {
             panic!("separator failure emitted a non-delta message");

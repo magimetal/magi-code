@@ -1266,6 +1266,7 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
                 text: "provider summary".to_string(),
                 item_id: Some("rs_1".to_string()),
                 turn_id: Some("turn_1".to_string()),
+                provider_summary: true,
             }),
             ProviderEvent::ResponseItem(json!({
                 "id":"rs_1",
@@ -1294,6 +1295,7 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
         .unwrap();
 
     assert_eq!(output.text, "answer");
+    assert_eq!(sink.provider_summaries, ["provider summary"]);
     assert!(sink.outputs.iter().any(|event| matches!(
         event,
         OutputEvent::ThinkingSummaryCompleteIdentified { text, .. } if text == "provider summary"
@@ -1326,6 +1328,86 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
             .contains("opaque")
     );
     assert!(format!("{:?}", provider.requests()[1]).contains("opaque"));
+}
+
+#[test]
+fn provider_summary_callback_excludes_raw_and_mixed_reasoning() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let raw = json!({"choices":[{"delta":{"reasoning_content":"private thought"}}]});
+    let summary_delta =
+        json!({"type":"response.reasoning_summary_text.delta","delta":"safe summary"});
+    let summary_done = json!({"type":"response.reasoning_summary_text.done","text":"safe summary"});
+    let cases = [
+        (vec![raw.clone()], false),
+        (
+            vec![
+                json!({"type":"response.reasoning_summary_text.delta","choices":[{"delta":{"reasoning_content":"private thought"}}]}),
+            ],
+            false,
+        ),
+        (
+            vec![json!({"choices":[{"message":{"reasoning_content":"private thought"}}]})],
+            false,
+        ),
+        (
+            vec![json!({"choices":[{"delta":{"content":"<think>private thought</think>"}}]})],
+            false,
+        ),
+        (
+            vec![json!({"choices":[{"delta":{"content":"private thought</think>"}}]})],
+            false,
+        ),
+        (vec![raw.clone(), summary_delta.clone()], false),
+        (vec![summary_delta], true),
+        (vec![raw, summary_done.clone()], true),
+        (vec![summary_done], true),
+        (
+            vec![
+                json!({"type":"response.output_item.done","item":{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"safe summary"}]}}),
+            ],
+            true,
+        ),
+    ];
+    for (payloads, verified) in cases {
+        let wire = payloads
+            .iter()
+            .map(|value| format!("data: {value}\n\n"))
+            .collect::<String>();
+        let mut parser = crate::providers::StreamParser::default();
+        let mut events = parser.push_chunk(&wire).unwrap();
+        events.push(text("answer"));
+        events.extend(parser.push_chunk("data: [DONE]\n\n").unwrap());
+        let provider = ScriptedProvider::new(vec![events]);
+        let mut sink = CapturingOutputSink::default();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "hello",
+                None,
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+        assert_eq!(output.text, "answer", "{wire}");
+        assert_eq!(
+            sink.provider_summaries,
+            if verified {
+                vec!["safe summary"]
+            } else {
+                vec![]
+            },
+            "{wire}"
+        );
+        assert!(
+            sink.outputs.iter().any(|event| matches!(
+                event,
+                OutputEvent::ThinkingSummaryCompleteIdentified { .. }
+            )),
+            "reasoning still reaches local displays: {wire}"
+        );
+    }
 }
 
 #[test]
