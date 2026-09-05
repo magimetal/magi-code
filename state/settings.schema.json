@@ -1266,10 +1266,6 @@
             "max_image_bytes": 5242880
           }
         },
-        "web_extract": {
-          "$ref": "#/$defs/WebExtractToolSettings",
-          "default": {}
-        },
         "write": {
           "$ref": "#/$defs/WriteToolSettings",
           "default": {
@@ -1355,18 +1351,6 @@
         "provider",
         "model"
       ]
-    },
-    "WebExtractToolSettings": {
-      "type": "object",
-      "properties": {
-        "ax_path": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "pattern": "\\S"
-        }
-      }
     },
     "WriteToolSettings": {
       "type": "object",

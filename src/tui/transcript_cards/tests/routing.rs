@@ -1,7 +1,7 @@
 use super::*;
 use crate::tools::ToolCapability;
 
-fn all_tool_capabilities() -> [ToolCapability; 14] {
+fn all_tool_capabilities() -> [ToolCapability; 11] {
     [
         ToolCapability::Read,
         ToolCapability::ViewImage,
@@ -12,11 +12,8 @@ fn all_tool_capabilities() -> [ToolCapability; 14] {
         ToolCapability::Find,
         ToolCapability::ListFiles,
         ToolCapability::Subagents,
-        ToolCapability::Browser,
-        ToolCapability::WebSearch,
-        ToolCapability::CodeSearch,
+        ToolCapability::Web,
         ToolCapability::AstGrep,
-        ToolCapability::WebExtract,
     ]
 }
 
@@ -31,11 +28,8 @@ fn expected_card_role(capability: ToolCapability) -> TranscriptCardRole {
         ToolCapability::Find => TranscriptCardRole::Find,
         ToolCapability::ListFiles => TranscriptCardRole::ListFiles,
         ToolCapability::Subagents => TranscriptCardRole::SubagentBatch,
-        ToolCapability::Browser => TranscriptCardRole::Browser,
-        ToolCapability::WebSearch => TranscriptCardRole::WebSearch,
-        ToolCapability::CodeSearch => TranscriptCardRole::CodeSearch,
+        ToolCapability::Web => TranscriptCardRole::Tool,
         ToolCapability::AstGrep => TranscriptCardRole::AstGrep,
-        ToolCapability::WebExtract => TranscriptCardRole::Tool,
     }
 }
 

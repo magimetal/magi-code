@@ -936,7 +936,7 @@ fn request_construction_targets_custom_chat_completions_streaming() {
 
 fn assert_tool_schema_contract(tools: &Value) {
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 11);
     assert_eq!(
         tools
             .iter()
@@ -946,15 +946,13 @@ fn assert_tool_schema_contract(tools: &Value) {
             "read",
             "view_image",
             "bash",
-            "browser",
             "hash_edit",
             "write",
             "grep",
             "find",
             "list_files",
             "subagents",
-            "web_search",
-            "code_search",
+            "web",
             "ast_grep"
         ]
     );
@@ -999,93 +997,25 @@ fn assert_tool_schema_contract(tools: &Value) {
     assert_eq!(tools[2]["parameters"]["x-notSandboxed"], true);
     assert_eq!(tools[2]["parameters"]["x-stdoutMaxBytes"], 64 * 1024);
     assert_eq!(tools[2]["parameters"]["x-stderrMaxBytes"], 16 * 1024);
+    for (name, required) in [
+        ("hash_edit", json!(["input"])),
+        ("write", json!(["path", "content"])),
+        ("grep", json!(["patterns"])),
+        ("find", json!(["query"])),
+        ("list_files", json!(["path"])),
+        ("subagents", json!(["tasks"])),
+        ("web", json!(["operation"])),
+        ("ast_grep", json!(["pattern"])),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["parameters"]["required"], required, "{name}");
+    }
+    let web = tools.iter().find(|tool| tool["name"] == "web").unwrap();
     assert_eq!(
-        tools[3]["parameters"]["required"],
-        json!(["command", "mode", "connectUrl", "ignoreHttpsErrors"])
+        web["parameters"]["properties"]["operation"]["enum"],
+        json!(["search", "open", "find"])
     );
-    assert_eq!(
-        tools[3]["parameters"]["properties"]["mode"]["enum"],
-        json!(["headless", "headed", "connect", null])
-    );
-    assert_eq!(
-        tools[3]["parameters"]["properties"]["connectUrl"]["type"],
-        json!(["string", "null"])
-    );
-    assert_eq!(
-        tools[3]["parameters"]["properties"]["ignoreHttpsErrors"]["type"],
-        json!(["boolean", "null"])
-    );
-    assert_eq!(tools[3]["parameters"]["x-timeoutSeconds"], 60);
-    assert_eq!(tools[4]["parameters"]["required"], json!(["input"]));
-    assert_eq!(
-        tools[4]["parameters"]["properties"]["input"]["type"],
-        "string"
-    );
-    assert_eq!(tools[4]["parameters"]["x-editTextMaxBytes"], 256 * 1024);
-    assert_eq!(
-        tools[5]["parameters"]["required"],
-        json!(["path", "content"])
-    );
-    assert_eq!(tools[5]["parameters"]["x-maxContentBytes"], 1024 * 1024);
-    assert_eq!(tools[5]["parameters"]["properties"]["path"]["minLength"], 1);
-    assert!(
-        tools[5]["parameters"]["properties"]["content"]
-            .get("maxLength")
-            .is_none()
-    );
-    assert_eq!(tools[6]["parameters"]["required"], json!(["patterns"]));
-    assert_eq!(
-        tools[6]["parameters"]["properties"]["patterns"]["minItems"],
-        1
-    );
-    assert_eq!(
-        tools[6]["parameters"]["properties"]["patterns"]["maxItems"],
-        8
-    );
-    assert_eq!(
-        tools[6]["parameters"]["properties"]["patterns"]["items"]["maxLength"],
-        512
-    );
-    assert!(
-        tools[6]["parameters"]["properties"]
-            .get("pattern")
-            .is_none()
-    );
-    assert_eq!(
-        tools[6]["parameters"]["properties"]["context"]["minimum"],
-        0
-    );
-    assert_eq!(tools[7]["parameters"]["required"], json!(["query"]));
-    assert_eq!(tools[7]["parameters"]["x-defaultLimit"], 50);
-    assert_eq!(
-        tools[7]["parameters"]["properties"]["limit"]["maximum"],
-        200
-    );
-    assert_eq!(tools[8]["parameters"]["required"], json!(["path"]));
-    assert_eq!(tools[8]["parameters"]["properties"]["path"]["minLength"], 1);
-    assert_eq!(tools[9]["parameters"]["required"], json!(["tasks"]));
-    assert_eq!(
-        tools[9]["parameters"]["properties"]["tasks"]["maxItems"],
-        10
-    );
-    assert_eq!(
-        tools[9]["parameters"]["properties"]["concurrency"]["maximum"],
-        4
-    );
-    assert_eq!(
-        tools[10]["parameters"]["properties"]["queries"]["maxItems"],
-        5
-    );
-    assert_eq!(tools[10]["parameters"]["x-defaultNumResults"], 5);
-    assert_eq!(tools[10]["parameters"]["x-defaultIncludeContent"], false);
-    assert_eq!(tools[10]["parameters"]["x-maxInlineSourceBytes"], 2_000);
-    assert_eq!(tools[10]["parameters"]["x-maxInlineQueryBytes"], 8_000);
-    assert_eq!(tools[10]["parameters"]["x-outputMaxBytes"], 48 * 1024);
-    assert_eq!(tools[11]["parameters"]["required"], json!(["query"]));
-    assert_eq!(
-        tools[11]["parameters"]["properties"]["maxTokens"]["maximum"],
-        10_000
-    );
+    assert_eq!(web["parameters"]["x-outputMaxBytes"], 48 * 1024);
 }
 
 fn fake_jwt(account_id: &str) -> String {

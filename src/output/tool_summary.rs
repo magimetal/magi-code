@@ -366,50 +366,30 @@ mod tests {
 
     #[test]
     fn search_summaries_show_queries_results_and_pending_state() {
-        let pending =
-            pending_tool_display_summary(&call("web_search", json!({"queries":["rust", "cargo"]})))
-                .unwrap();
-        assert_eq!(pending.label, "web_search 2 queries");
-        assert_eq!(
-            pending.metadata,
-            vec![("query_count".to_string(), "2".to_string())]
-        );
+        let pending = pending_tool_display_summary(&call(
+            "web",
+            json!({"operation":"search", "query":"rust"}),
+        ))
+        .unwrap();
+        assert_eq!(pending.label, "web rust");
+        assert!(pending.metadata.is_empty());
 
         let web = tool_display_summary(
-            &call("web_search", json!({"queries":["rust"]})),
+            &call("web", json!({"operation":"search", "query":"rust"})),
             &result(
-                "web_search",
+                "web",
                 true,
                 "ok",
-                json!({"query_count":1,"total_results":2,"truncated":false,"timeout":false}),
+                json!({"results":2,"truncated":false,"timeout":false}),
             ),
         );
-        assert_eq!(web.label, "web_search rust");
+        assert_eq!(web.label, "web rust");
         assert_eq!(
             web.metadata,
             vec![
-                ("query_count".to_string(), "1".to_string()),
                 ("results".to_string(), "2".to_string()),
                 ("truncated".to_string(), "false".to_string()),
                 ("timeout".to_string(), "false".to_string()),
-            ]
-        );
-
-        let code = tool_display_summary(
-            &call("code_search", json!({"query":"reqwest timeout"})),
-            &result(
-                "code_search",
-                true,
-                "ok",
-                json!({"results":3,"truncated":true}),
-            ),
-        );
-        assert_eq!(code.label, "code_search reqwest timeout");
-        assert_eq!(
-            code.metadata,
-            vec![
-                ("results".to_string(), "3".to_string()),
-                ("truncated".to_string(), "true".to_string()),
             ]
         );
     }
@@ -470,46 +450,5 @@ mod tests {
         assert!(
             pending_tool_display_summary(&call("read", json!({"path":"src/lib.rs"}))).is_none()
         );
-    }
-
-    #[test]
-    fn browser_summary_and_pending_display_redact_connect_url() {
-        let call = call(
-            "browser",
-            json!({"command":"snapshot -i","mode":"connect","connectUrl":"http://user:secret@localhost:9222?token=sk-liveSecret123456"}),
-        );
-        let pending = pending_tool_display_summary(&call).unwrap();
-        assert_eq!(pending.label, "browser snapshot -i");
-        assert_eq!(pending.status, ToolStatus::Running);
-        assert!(
-            pending
-                .metadata
-                .iter()
-                .any(|(key, value)| key == "mode" && value == "connect")
-        );
-
-        let summary = tool_display_summary(
-            &call,
-            &result(
-                "browser",
-                false,
-                "failed",
-                json!({"action":"snapshot","mode":"connect","connect_url":"http://<redacted>@localhost:9222?<redacted>","exit_code":7,"timed_out":false,"truncated":false}),
-            ),
-        );
-        assert_eq!(summary.label, "browser snapshot -i");
-        assert!(
-            summary
-                .metadata
-                .iter()
-                .any(|(key, value)| key == "action" && value == "snapshot")
-        );
-        assert!(
-            summary
-                .metadata
-                .iter()
-                .any(|(key, value)| key == "exit_code" && value == "7")
-        );
-        assert!(!format!("{summary:?}").contains("sk-liveSecret"));
     }
 }

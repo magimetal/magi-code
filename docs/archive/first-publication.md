@@ -1,3 +1,11 @@
+# Historical first-publication runbook
+
+Archived first-publication plan, not the current release procedure. Statements below about an unpublished crate, suggested versions, and migration approval refer to that original plan, not current publication state. Commands assume the repository root as the working directory.
+
+Use the [current release procedure](../release.md) for normal releases. If observed crates.io state genuinely requires first publication, review this historical runbook and its separate checkpoints before proceeding; this archive grants no release authorization.
+
+---
+
 # First crates.io publication runbook
 
 Manual operator guide for first `magi-code` publication. This document does not authorize publication before merge.
@@ -22,7 +30,7 @@ CRATE=magi-code
 
 Replace `VERSION` only after deliberate operator review. `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, README version references, package archive, published crates.io version, Git tag, and GitHub Release must agree.
 
-The package uses `license-file = "LICENSE"`. Describe terms as **Apache License 2.0 plus Commons Clause License Condition v1.0**, source-available and non-OSI. Do not label package plain Apache-2.0 or open source. See [ADR-0054](docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md).
+The package uses `license-file = "LICENSE"`. Describe terms as **Apache License 2.0 plus Commons Clause License Condition v1.0**, source-available and non-OSI. Do not label package plain Apache-2.0 or open source. See [ADR-0054](../adr/0054-apache-2-with-commons-clause-for-magi-code.md).
 
 ## 1. Post-merge preflight
 
@@ -330,6 +338,6 @@ If tag or GitHub Release creation fails after publication: leave published versi
 
 ## References
 
-- [Release policy and merge handoff](docs/release.md)
-- [ADR-0054: Apache 2.0 plus Commons Clause](docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md)
-- [LICENSE](LICENSE)
+- [Release policy and merge handoff](../release.md)
+- [ADR-0054: Apache 2.0 plus Commons Clause](../adr/0054-apache-2-with-commons-clause-for-magi-code.md)
+- [LICENSE](../../LICENSE)

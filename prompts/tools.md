@@ -7,5 +7,6 @@ Keep tool output focused and bounded:
 - Do not batch several large files in one `read` call.
 - Review each batch before requesting more, and avoid rereading content already returned.
 - Narrow search paths, patterns, context, and result limits before broadening.
+- Use `web` search/open/find for public research, including programming documentation. Use `read` for direct public URL text. Browser interaction is not built in.
 
 </Tools>

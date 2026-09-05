@@ -4,7 +4,7 @@ use super::{
         RequestIdentity, ResponsePayload, ServiceErrorCode, ServiceEvent, ServiceMessage,
         ServiceRequest, ServiceResponse,
     },
-    turns::ServiceRuntime,
+    runtime::ServiceRuntime,
 };
 use crate::{
     config,

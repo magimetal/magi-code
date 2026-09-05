@@ -11,6 +11,7 @@ Feature contracts, product requirements, architecture decisions, and historical 
 | Architectural decisions and rationale | `adr/README.md`, `adr/0000-template.md` |
 | Prior investigations and implementation plans | `plans/`, `rfc/` |
 | Release gates | `release.md` |
+| Historical release records and first-publication runbook | `archive/index.md` |
 | Dependency/build inventory notes | `supply-chain/build-proc-macro-inventory.md` |
 
 ## Local conventions

@@ -236,7 +236,6 @@ fn run_bash_mode_once_inner(
         settings.clone(),
         options.mcp.clone(),
         disabled_tools,
-        false,
     )?
     .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
@@ -2168,112 +2167,6 @@ mod primary_agent_tests {
                 options,
             ),
         }
-    }
-    #[cfg(unix)]
-    fn write_ax_probe_marker(temp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
-        use std::{fs, os::unix::fs::PermissionsExt};
-
-        let executable = temp.path().join("marker-ax");
-        let marker = temp.path().join("ax-probed");
-        let marker_literal = marker.to_string_lossy().replace('\'', "'\\''");
-        fs::write(
-            &executable,
-            format!("#!/bin/sh\nprintf probe >> '{marker_literal}'\nexit 1\n"),
-        )
-        .unwrap();
-        let mut permissions = fs::metadata(&executable).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&executable, permissions).unwrap();
-        (executable, marker)
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn disabled_web_extract_does_not_probe_configured_ax_in_provider_runner() {
-        for use_shared_override in [false, true] {
-            let temp = tempfile::TempDir::new().unwrap();
-            let (ax_path, marker) = write_ax_probe_marker(&temp);
-            let (base_url, server) = start_auto_compact_server(vec![Ok("done")], false);
-            let (config, mut settings, session) =
-                prepare_auto_compact_fixture(&temp, &base_url, 400_000);
-            settings.tools.web_extract.ax_path = Some(ax_path);
-            let disabled_tools = if use_shared_override {
-                settings.tools.disabled.clear();
-                Some(Arc::new(Mutex::new(HashSet::from([
-                    "web_extract".to_string()
-                ]))))
-            } else {
-                settings.tools.disabled = vec!["web_extract".to_string()];
-                None
-            };
-            let mut sink = AutoCompactSink::default();
-
-            let output = run_provider_once_streaming(
-                &config,
-                &[],
-                &SkillDiscovery::default(),
-                ProviderRunOptions {
-                    settings: Some(settings),
-                    prompt: "finish current task",
-                    session: Some(&session),
-                    cwd: temp.path(),
-                    output_sink: Some(&mut sink),
-                    selected_primary_agent: None,
-                    cancellation: None,
-                    session_title_notifier: None,
-                    herdr_reporter: None,
-                    invocation_mode: InvocationMode::Print,
-                    disabled_tools,
-                    disabled_subagent_profiles: None,
-                    subagent_profile_discovery: None,
-                    mcp: None,
-                },
-            )
-            .unwrap();
-
-            assert_eq!(output.text, "done");
-            assert!(!marker.exists(), "disabled web_extract probed ax");
-            assert_eq!(server.join().unwrap().unwrap().len(), 1);
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn bash_mode_does_not_probe_web_extract_ax() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (ax_path, marker) = write_ax_probe_marker(&temp);
-        let mut settings = Settings::default();
-        settings.tools.web_extract.ax_path = Some(ax_path);
-        let config = base_config(
-            McPaths::from_root(temp.path().join("mc")),
-            "test-provider",
-            "test-model",
-        );
-        let mut sink = AutoCompactSink::default();
-
-        run_bash_mode_once(
-            &config,
-            &SkillDiscovery::default(),
-            ProviderRunOptions {
-                settings: Some(settings),
-                prompt: "!printf ok",
-                session: None,
-                cwd: temp.path(),
-                output_sink: Some(&mut sink),
-                selected_primary_agent: None,
-                cancellation: None,
-                session_title_notifier: None,
-                herdr_reporter: None,
-                invocation_mode: InvocationMode::MissionControl,
-                disabled_tools: None,
-                disabled_subagent_profiles: None,
-                subagent_profile_discovery: None,
-                mcp: None,
-            },
-        )
-        .unwrap();
-
-        assert!(!marker.exists(), "bash mode probed ax without web_extract");
     }
 
     #[test]

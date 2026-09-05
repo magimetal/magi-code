@@ -3,6 +3,7 @@ mod configuration;
 mod coordinator;
 mod dispatcher;
 mod protocol;
+mod runtime;
 mod sessions;
 mod stdio;
 mod turns;
