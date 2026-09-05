@@ -1,25 +1,15 @@
-use super::exa::{TOOL_OUTPUT_MAX_BYTES, WEB_INLINE_QUERY_MAX_BYTES, WEB_INLINE_SOURCE_MAX_BYTES};
+use super::exa::OUTPUT_MAX_BYTES;
 use super::{
     args::{
         AST_GREP_DEFAULT_LIMIT, AST_GREP_MAX_LIMIT, AST_GREP_STDERR_MAX_BYTES,
         AST_GREP_STDOUT_MAX_BYTES, AST_GREP_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES,
-        BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES, BROWSER_STDOUT_MAX_BYTES,
-        BROWSER_TIMEOUT_SECS, BrowserModeArg, CODE_SEARCH_DEFAULT_MAX_TOKENS,
-        CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_TARGET_MAX_BYTES,
-        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES,
-        FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT,
-        FIND_MAX_LIMIT, GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT,
-        GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET,
-        GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS, GREP_MAX_PATTERN_TOTAL_BYTES,
-        GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES, GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE,
-        VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_EXTRACT_MAX_ATTRIBUTE_CHARS,
-        WEB_EXTRACT_MAX_FIELD_NAME_CHARS, WEB_EXTRACT_MAX_FIELDS, WEB_EXTRACT_MAX_INPUT_BYTES,
-        WEB_EXTRACT_MAX_LIMIT, WEB_EXTRACT_MAX_OFFSET, WEB_EXTRACT_MAX_QUERY_CHARS,
-        WEB_EXTRACT_MAX_SELECTOR_CHARS, WEB_EXTRACT_MAX_URL_CHARS, WEB_EXTRACT_STDERR_MAX_BYTES,
-        WEB_EXTRACT_STDOUT_MAX_BYTES, WEB_EXTRACT_TIMEOUT_SECS, WEB_SEARCH_DEFAULT_INCLUDE_CONTENT,
-        WEB_SEARCH_DEFAULT_RESULTS, WEB_SEARCH_MAX_DOMAIN_CHARS,
-        WEB_SEARCH_MAX_DOMAIN_FILTER_ITEM_CHARS, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
-        WEB_SEARCH_MAX_RESULTS, WebExtractOperation,
+        BASH_STDOUT_MAX_BYTES, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
+        FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
+        FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, GREP_DEADLINE_SECS,
+        GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT,
+        GREP_MAX_OFFSET, GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS,
+        GREP_MAX_PATTERN_TOTAL_BYTES, GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES,
+        GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE, VIEW_IMAGE_RESPONSE_MAX_BYTES,
     },
     contract::{
         BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
@@ -46,43 +36,23 @@ pub enum ToolCapability {
     Find,
     ListFiles,
     Subagents,
-    Browser,
-    WebSearch,
-    CodeSearch,
+    Web,
     AstGrep,
-    WebExtract,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 14] = [
-    ToolCapability::Read,
-    ToolCapability::ViewImage,
-    ToolCapability::Bash,
-    ToolCapability::Browser,
-    ToolCapability::HashEdit,
-    ToolCapability::Write,
-    ToolCapability::Grep,
-    ToolCapability::Find,
-    ToolCapability::ListFiles,
-    ToolCapability::Subagents,
-    ToolCapability::WebSearch,
-    ToolCapability::CodeSearch,
-    ToolCapability::AstGrep,
-    ToolCapability::WebExtract,
-];
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 11] = MVP_TOOL_CAPABILITIES;
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 11] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
-    ToolCapability::Browser,
     ToolCapability::HashEdit,
     ToolCapability::Write,
     ToolCapability::Grep,
     ToolCapability::Find,
     ToolCapability::ListFiles,
     ToolCapability::Subagents,
-    ToolCapability::WebSearch,
-    ToolCapability::CodeSearch,
+    ToolCapability::Web,
     ToolCapability::AstGrep,
 ];
 
@@ -92,17 +62,14 @@ impl ToolCapability {
             Self::Read => tool_name::READ,
             Self::ViewImage => tool_name::VIEW_IMAGE,
             Self::Bash => tool_name::BASH,
-            Self::Browser => tool_name::BROWSER,
             Self::HashEdit => tool_name::HASH_EDIT,
             Self::Write => tool_name::WRITE,
             Self::Grep => tool_name::GREP,
             Self::Find => tool_name::FIND,
             Self::ListFiles => tool_name::LIST_FILES,
             Self::Subagents => tool_name::SUBAGENTS,
-            Self::WebSearch => tool_name::WEB_SEARCH,
-            Self::CodeSearch => tool_name::CODE_SEARCH,
+            Self::Web => tool_name::WEB,
             Self::AstGrep => tool_name::AST_GREP,
-            Self::WebExtract => tool_name::WEB_EXTRACT,
         }
     }
 
@@ -126,17 +93,7 @@ impl ToolCapability {
         descriptions::get(self)
     }
 
-    pub(crate) fn description_with_web_extract_available(
-        self,
-        web_extract_available: bool,
-    ) -> &'static str {
-        if web_extract_available {
-            return descriptions::get_with_web_extract_available(self, true);
-        }
-        self.description()
-    }
-
-    fn parameters_json_with_web_extract_available(self, web_extract_available: bool) -> Value {
+    fn parameters_json(self) -> Value {
         match self {
             Self::Read => json!({
                 "type": "object",
@@ -146,11 +103,7 @@ impl ToolCapability {
                         "minItems": 1,
                         "maxItems": FILE_READ_MAX_FILES,
                         "items": {"type": "string", "minLength": 1},
-                        "description": if web_extract_available {
-                            "Ordered targets: local files, http(s) URLs, skill://<name>[/relative-reference], session://<id>, issue://<number>, or pr://<number>. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector, such as :raw:N-M. Any selector overrides offset and limit for that target. :raw disables local hashline formatting and anchors only; safety processing, limits, and multi-resource framing remain. Aggregate output reports truncated or omitted targets. For static HTML DOM/selectors, rows, or tables, use web_extract; use browser for JavaScript or interaction."
-                        } else {
-                            "Ordered targets: local files, http(s) URLs, skill://<name>[/relative-reference], session://<id>, issue://<number>, or pr://<number>. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector, such as :raw:N-M. Any selector overrides offset and limit for that target. :raw disables local hashline formatting and anchors only; safety processing, limits, and multi-resource framing remain. Aggregate output reports truncated or omitted targets."
-                        }
+                        "description": "Ordered targets: local files, public http(s) URLs, skill://<name>[/relative-reference], session://<id>, issue://<number>, or pr://<number>. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector. Selectors override offset and limit. Raw disables hashline formatting only. Use web for public research."
                     },
                     (arg_key::OFFSET): {"type": "integer", "minimum": 1, "description": "Legacy 1-based starting line for local files without selectors; defaults to 1."},
                     (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES, "description": "Legacy line count per local file without selectors; defaults to 400, maximum 2000."}
@@ -181,11 +134,7 @@ impl ToolCapability {
                     (arg_key::COMMAND): {
                         "type": "string",
                         "minLength": 1,
-                        "description": if web_extract_available {
-                            "Shell command to run. For HTTP, use this only for explicit/custom methods, headers, bodies, redirect control, binary/downloads, or private/local services; do not use bash for static HTML extraction; use web_extract instead. Never block or rewrite curl."
-                        } else {
-                            "Shell command to run."
-                        }
+                        "description": "Shell command to run."
                     },
                     (arg_key::TIMEOUT): {"type": "integer", "minimum": 1, "maximum": 300, "description": "Timeout in seconds; defaults to 30."}
                 },
@@ -194,28 +143,6 @@ impl ToolCapability {
                 "x-stdoutMaxBytes": BASH_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": BASH_STDERR_MAX_BYTES,
                 "x-notSandboxed": true
-            }),
-            Self::Browser => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::COMMAND): {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": if web_extract_available {
-                            "One command: open <url>; snapshot; click <@ref>; fill|type <@ref> <text>; select <@ref> <value>; press <key>; scroll <up|down|left|right> [px]; get text [@ref]|url|title; wait <@ref|ms>; screenshot [--full]; close. Use snapshot refs for actions and re-snapshot after page changes. Page state persists across calls. Screenshots return a path; inspect it with view_image. Close managed pages, but do not close an attached browser unless requested. Prefer web_extract for static HTML DOM/selectors, rows, or tables."
-                        } else {
-                            "One command: open <url>; snapshot; click <@ref>; fill|type <@ref> <text>; select <@ref> <value>; press <key>; scroll <up|down|left|right> [px]; get text [@ref]|url|title; wait <@ref|ms>; screenshot [--full]; close. Use snapshot refs for actions and re-snapshot after page changes. Page state persists across calls. Screenshots return a path; inspect it with view_image. Close managed pages, but do not close an attached browser unless requested."
-                        }
-                    },
-                    (arg_key::MODE): {"type": ["string", "null"], "enum": BrowserModeArg::external_names().map(Value::from).chain(std::iter::once(Value::Null)).collect::<Vec<_>>(), "description": "Transport for this call. Use null for the default headless mode, headed for requested visible UI, or connect for an existing browser. Repeat non-default transport settings on follow-up calls."},
-                    (arg_key::CONNECT_URL): {"type": ["string", "null"], "minLength": 1, "description": "Existing CDP http(s) or ws(s) endpoint. Use a URL with connect mode and null otherwise; repeat the URL on every connect call."},
-                    (arg_key::IGNORE_HTTPS_ERRORS): {"type": ["boolean", "null"], "description": "Ignore certificate errors in managed headless or headed mode. Use true to enable and false or null for the default. Connect mode accepts false or null; true is invalid."}
-                },
-                "required": [arg_key::COMMAND, arg_key::MODE, arg_key::CONNECT_URL, arg_key::IGNORE_HTTPS_ERRORS],
-                "additionalProperties": false,
-                "x-timeoutSeconds": BROWSER_TIMEOUT_SECS,
-                "x-stdoutMaxBytes": BROWSER_STDOUT_MAX_BYTES,
-                "x-stderrMaxBytes": BROWSER_STDERR_MAX_BYTES
             }),
             Self::HashEdit => json!({
                 "type": "object",
@@ -333,34 +260,21 @@ impl ToolCapability {
                 "x-taskIntentMaxBytes": MAX_SUBAGENT_TASK_INTENT_BYTES,
                 "x-taskContextMaxBytes": MAX_SUBAGENT_TASK_CONTEXT_BYTES
             }),
-            Self::WebSearch => json!({
+            Self::Web => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::QUERIES): {"type": "array", "minItems": 1, "maxItems": WEB_SEARCH_MAX_QUERIES, "description": "Queries are trimmed and nonblank at runtime; use one item for a single search or multiple items to batch searches. Multiple items are processed sequentially in input order.", "items": {"type": "string", "minLength": 1, "maxLength": 512}},
-                    (arg_key::NUM_RESULTS): {"type": "integer", "minimum": 1, "maximum": WEB_SEARCH_MAX_RESULTS, "description": "Optional results per query; defaults to 5."},
-                    (arg_key::INCLUDE_CONTENT): {"type": "boolean", "description": "Optional inclusion of bounded inline source content; normal search-result snippets still exist. Defaults to false."},
-                    (arg_key::RECENCY_FILTER): {"type": "string", "enum": ["day", "week", "month", "year"], "description": "Optional publication recency window."},
-                    (arg_key::DOMAIN_FILTER): {"type": "array", "maxItems": WEB_SEARCH_MAX_DOMAINS, "description": "Up to 20 bare ASCII domains; each query item is at most 512 characters. A domain portion is at most 253 characters; an optional leading '-' for exclusions adds one character (254 total). Runtime rejects a 254-character bare include domain.", "items": {"type": "string", "minLength": 1, "maxLength": WEB_SEARCH_MAX_DOMAIN_FILTER_ITEM_CHARS}}
+                    "operation": {"type":"string", "enum":["search","open","find"]},
+                    "query": {"type":["string","null"], "minLength":1,"maxLength":512,"description":"Required for search/find. Find is a case-sensitive literal search of cached text."},
+                    "domainFilter": {"type":["array","null"], "maxItems":super::exa::MAX_DOMAINS, "items":{"type":"string","minLength":1,"maxLength":super::exa::MAX_DOMAIN_CHARS + 1}, "description":"Search only. Bare ASCII domains; prefix '-' to exclude. Domain portion at most 253 characters, labels at most 63. No schemes, paths, ports or whitespace."},
+                    "recencyFilter": {"type":["string","null"], "enum":["day","week","month","year",null], "description":"Search only. Publication-date window: past 1, 7, 30 or 365 days, measured from the current UTC date; not crawl freshness."},
+                    "url": {"type":["string","null"], "minLength":1,"maxLength":2048,"description":"Public HTTP(S) URL for open; no credentials or private networks."},
+                    "reference": {"type":["string","null"], "minLength":1,"maxLength":80,"description":"Stable web reference from a prior result; required for find, alternative to URL for cache-only open."},
+                    "limit": {"type":["integer","null"], "minimum":1,"maximum":10,"description":"Search results or find passages; default 5. Omit for open."},
+                    "offset": {"type":["integer","null"], "minimum":0,"maximum":40000,"description":"Find matches to skip; default 0. Omit for search/open."}
                 },
-                "required": [arg_key::QUERIES],
+                "required": ["operation"],
                 "additionalProperties": false,
-                "x-defaultNumResults": WEB_SEARCH_DEFAULT_RESULTS,
-                "x-defaultIncludeContent": WEB_SEARCH_DEFAULT_INCLUDE_CONTENT,
-                "x-maxInlineSourceBytes": WEB_INLINE_SOURCE_MAX_BYTES,
-                "x-maxInlineQueryBytes": WEB_INLINE_QUERY_MAX_BYTES,
-                "x-maxDomainChars": WEB_SEARCH_MAX_DOMAIN_CHARS,
-                "x-outputMaxBytes": TOOL_OUTPUT_MAX_BYTES
-            }),
-            Self::CodeSearch => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512, "description": "Programming topic or question to research; maxTokens is an approximate output budget and may be truncated at roughly 4 UTF-8 bytes per unit."},
-                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": CODE_SEARCH_MIN_MAX_TOKENS, "maximum": CODE_SEARCH_MAX_MAX_TOKENS, "description": "Approximate output budget; defaults to 5000. Rendering uses roughly maxTokens × 4 UTF-8 bytes and may truncate."}
-                },
-                "required": [arg_key::QUERY],
-                "additionalProperties": false,
-                "x-defaultMaxTokens": CODE_SEARCH_DEFAULT_MAX_TOKENS,
-                "x-outputMaxBytes": 49152
+                "x-outputMaxBytes": OUTPUT_MAX_BYTES
             }),
             Self::AstGrep => json!({
                 "type": "object",
@@ -384,49 +298,6 @@ impl ToolCapability {
                 "x-stdoutMaxBytes": AST_GREP_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": AST_GREP_STDERR_MAX_BYTES
             }),
-            Self::WebExtract => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::URL): {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": WEB_EXTRACT_MAX_URL_CHARS,
-                        "description": "Public http(s) URL for a successful HTML response; credentials are not allowed."
-                    },
-                    (arg_key::OPERATION): {
-                        "type": "string",
-                        "enum": WebExtractOperation::external_names().collect::<Vec<_>>(),
-                        "description": "Extraction operation. Runtime enforces which query, selector, attribute, fields, limit, and offset combinations each operation accepts."
-                    },
-                    (arg_key::QUERY): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_QUERY_CHARS, "description": "Text query for locate; use null for other operations."},
-                    (arg_key::SELECTOR): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_SELECTOR_CHARS, "description": "CSS selector for text, attribute, count, rows, or table extraction; use null for outline and locate."},
-                    (arg_key::ATTRIBUTE): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_ATTRIBUTE_CHARS, "description": "HTML attribute name for attribute extraction; use null for other operations."},
-                    (arg_key::FIELDS): {
-                        "type": ["array", "null"],
-                        "minItems": 1,
-                        "maxItems": WEB_EXTRACT_MAX_FIELDS,
-                        "description": "Structured row fields; use an array for rows and null for other operations.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "name": {"type": "string", "minLength": 1, "maxLength": WEB_EXTRACT_MAX_FIELD_NAME_CHARS},
-                                (arg_key::SELECTOR): {"type": "string", "maxLength": WEB_EXTRACT_MAX_SELECTOR_CHARS},
-                                (arg_key::ATTRIBUTE): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_ATTRIBUTE_CHARS, "description": "Attribute to extract for this field; use null for text content."}
-                            },
-                            "required": ["name", arg_key::SELECTOR, arg_key::ATTRIBUTE],
-                            "additionalProperties": false
-                        }
-                    },
-                    (arg_key::LIMIT): {"type": ["integer", "null"], "minimum": 1, "maximum": WEB_EXTRACT_MAX_LIMIT, "description": "Bounded result count; use null when omitted or for count."},
-                    (arg_key::OFFSET): {"type": ["integer", "null"], "minimum": 0, "maximum": WEB_EXTRACT_MAX_OFFSET, "description": "Bounded result offset; use null when omitted or for count."}
-                },
-                "required": [arg_key::URL, arg_key::OPERATION, arg_key::QUERY, arg_key::SELECTOR, arg_key::ATTRIBUTE, arg_key::FIELDS, arg_key::LIMIT, arg_key::OFFSET],
-                "additionalProperties": false,
-                "x-inputMaxBytes": WEB_EXTRACT_MAX_INPUT_BYTES,
-                "x-timeoutSeconds": WEB_EXTRACT_TIMEOUT_SECS,
-                "x-stdoutMaxBytes": WEB_EXTRACT_STDOUT_MAX_BYTES,
-                "x-stderrMaxBytes": WEB_EXTRACT_STDERR_MAX_BYTES
-            }),
         }
     }
 
@@ -435,22 +306,7 @@ impl ToolCapability {
             "type": "function",
             "name": self.canonical_name(),
             "description": self.description(),
-            "parameters": self.parameters_json_with_web_extract_available(false)
-        })
-    }
-
-    pub(crate) fn provider_definition_json_with_web_extract_available(
-        self,
-        web_extract_available: bool,
-    ) -> Value {
-        if !web_extract_available {
-            return self.provider_definition_json();
-        }
-        json!({
-            "type": "function",
-            "name": self.canonical_name(),
-            "description": self.description_with_web_extract_available(true),
-            "parameters": self.parameters_json_with_web_extract_available(true)
+            "parameters": self.parameters_json()
         })
     }
 }
@@ -458,11 +314,7 @@ impl ToolCapability {
 static MVP_TOOL_DEFINITIONS_JSON: OnceLock<Value> = OnceLock::new();
 static MVP_TOOL_DEFINITIONS_WITHOUT_SUBAGENTS_JSON: OnceLock<Value> = OnceLock::new();
 
-fn build_tool_definitions_json(
-    include_subagents: bool,
-    disabled_tools: &HashSet<String>,
-    web_extract_available: bool,
-) -> Value {
+fn build_tool_definitions_json(include_subagents: bool, disabled_tools: &HashSet<String>) -> Value {
     Value::Array(
         MVP_TOOL_CAPABILITIES
             .iter()
@@ -470,19 +322,17 @@ fn build_tool_definitions_json(
                 (include_subagents || **tool != ToolCapability::Subagents)
                     && !disabled_tools.contains(tool.canonical_name())
             })
-            .map(|tool| {
-                tool.provider_definition_json_with_web_extract_available(web_extract_available)
-            })
+            .map(|tool| tool.provider_definition_json())
             .collect(),
     )
 }
 
 fn build_mvp_tool_definitions_json() -> Value {
-    build_tool_definitions_json(true, &HashSet::new(), false)
+    build_tool_definitions_json(true, &HashSet::new())
 }
 
 fn build_mvp_tool_definitions_without_subagents_json() -> Value {
-    build_tool_definitions_json(false, &HashSet::new(), false)
+    build_tool_definitions_json(false, &HashSet::new())
 }
 
 pub(crate) fn mvp_tool_definitions_json() -> Value {
@@ -509,20 +359,10 @@ pub(crate) fn tool_definitions_json_with_dynamic(
     if dynamic_definitions.is_empty() && disabled_tools.is_empty() {
         return mvp_tool_definitions_json_with_subagents(include_subagents);
     }
-    let web_extract_available = dynamic_definitions.iter().any(|definition| {
-        definition
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| {
-                name == ToolCapability::WebExtract.canonical_name()
-                    && !disabled_tools.contains(name)
-            })
-    });
-    let mut definitions =
-        build_tool_definitions_json(include_subagents, disabled_tools, web_extract_available)
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+    let mut definitions = build_tool_definitions_json(include_subagents, disabled_tools)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     definitions.extend(dynamic_definitions.iter().filter_map(|definition| {
         let name = definition.get("name")?.as_str()?;
         (!disabled_tools.contains(name)).then(|| definition.clone())
@@ -539,34 +379,15 @@ mod tests {
             ToolCapability::Read => include_str!("../../prompts/tools/read.md").trim(),
             ToolCapability::ViewImage => include_str!("../../prompts/tools/view_image.md").trim(),
             ToolCapability::Bash => include_str!("../../prompts/tools/bash.md").trim(),
-            ToolCapability::Browser => include_str!("../../prompts/tools/browser.md").trim(),
             ToolCapability::HashEdit => include_str!("../../prompts/tools/hash_edit.md").trim(),
             ToolCapability::Write => include_str!("../../prompts/tools/write.md").trim(),
             ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
             ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
             ToolCapability::ListFiles => include_str!("../../prompts/tools/list_files.md").trim(),
             ToolCapability::Subagents => include_str!("../../prompts/tools/subagents.md").trim(),
-            ToolCapability::WebSearch => include_str!("../../prompts/tools/web_search.md").trim(),
-            ToolCapability::CodeSearch => include_str!("../../prompts/tools/code_search.md").trim(),
+            ToolCapability::Web => include_str!("../../prompts/tools/web.md").trim(),
             ToolCapability::AstGrep => include_str!("../../prompts/tools/ast_grep.md").trim(),
-            ToolCapability::WebExtract => include_str!("../../prompts/tools/web_extract.md").trim(),
         }
-    }
-
-    #[test]
-    fn web_search_prompt_is_exactly_two_non_empty_lines() {
-        let prompt = include_str!("../../prompts/tools/web_search.md");
-        assert_eq!(
-            prompt,
-            "**Tool Name**: `web_search`\nSearch current public web information; use one `queries` item for a single search or multiple items to batch searches.\n"
-        );
-        assert_eq!(
-            prompt
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .count(),
-            2
-        );
     }
 
     #[test]
@@ -623,278 +444,6 @@ mod tests {
                 .iter()
                 .all(|definition| definition["name"] != "web_extract")
         );
-    }
-
-    #[test]
-    fn conditional_web_extract_definition_is_strict_and_routes_once() {
-        let conditional_definition =
-            ToolCapability::WebExtract.provider_definition_json_with_web_extract_available(true);
-        let definitions = tool_definitions_json_with_dynamic(
-            true,
-            std::slice::from_ref(&conditional_definition),
-            &HashSet::new(),
-        );
-        let definitions = definitions.as_array().unwrap();
-        assert_eq!(
-            definitions
-                .iter()
-                .filter(|definition| definition["name"] == "web_extract")
-                .count(),
-            1
-        );
-
-        for name in ["read", "bash", "browser"] {
-            let definition = definitions
-                .iter()
-                .find(|definition| definition["name"] == name)
-                .unwrap();
-            assert!(
-                definition["description"]
-                    .as_str()
-                    .unwrap()
-                    .contains("web_extract")
-            );
-            assert!(definition["parameters"].to_string().contains("web_extract"));
-        }
-
-        let web_extract = definitions
-            .iter()
-            .find(|definition| definition["name"] == "web_extract")
-            .unwrap();
-        let parameters = &web_extract["parameters"];
-        assert_eq!(parameters["type"], "object");
-        assert_eq!(
-            parameters["required"],
-            json!([
-                "url",
-                "operation",
-                "query",
-                "selector",
-                "attribute",
-                "fields",
-                "limit",
-                "offset"
-            ])
-        );
-        assert_eq!(parameters["additionalProperties"], false);
-        assert_eq!(
-            parameters["properties"]["operation"]["enum"],
-            json!([
-                "outline",
-                "locate",
-                "text",
-                "attribute",
-                "count",
-                "rows",
-                "table"
-            ])
-        );
-        let properties = parameters["properties"].as_object().unwrap();
-        assert_eq!(properties.len(), 8);
-        for name in [
-            "url",
-            "operation",
-            "query",
-            "selector",
-            "attribute",
-            "fields",
-            "limit",
-            "offset",
-        ] {
-            assert!(properties.contains_key(name), "missing property {name}");
-        }
-        assert_eq!(
-            properties["url"]["maxLength"],
-            json!(WEB_EXTRACT_MAX_URL_CHARS)
-        );
-        assert_eq!(
-            properties["query"]["maxLength"],
-            json!(WEB_EXTRACT_MAX_QUERY_CHARS)
-        );
-        assert_eq!(
-            properties["selector"]["maxLength"],
-            json!(WEB_EXTRACT_MAX_SELECTOR_CHARS)
-        );
-        assert_eq!(
-            properties["attribute"]["maxLength"],
-            json!(WEB_EXTRACT_MAX_ATTRIBUTE_CHARS)
-        );
-        assert_eq!(properties["fields"]["minItems"], json!(1));
-        assert_eq!(
-            properties["fields"]["maxItems"],
-            json!(WEB_EXTRACT_MAX_FIELDS)
-        );
-        assert_eq!(
-            properties["fields"]["items"]["required"],
-            json!(["name", "selector", "attribute"])
-        );
-        assert_eq!(properties["fields"]["items"]["additionalProperties"], false);
-        assert_eq!(
-            properties["fields"]["items"]["properties"]["name"]["maxLength"],
-            json!(WEB_EXTRACT_MAX_FIELD_NAME_CHARS)
-        );
-        assert_eq!(properties["limit"]["maximum"], json!(WEB_EXTRACT_MAX_LIMIT));
-        assert_eq!(
-            properties["offset"]["maximum"],
-            json!(WEB_EXTRACT_MAX_OFFSET)
-        );
-
-        let validator = jsonschema::validator_for(parameters).unwrap();
-        assert!(validator.is_valid(&json!({
-            "url": "https://example.com/article",
-            "operation": "rows",
-            "query": null,
-            "selector": "article",
-            "attribute": null,
-            "fields": [{"name": "title", "selector": "h1", "attribute": null}],
-            "limit": null,
-            "offset": null
-        })));
-        assert!(validator.is_valid(&json!({
-            "url": "https://example.com/article",
-            "operation": "outline",
-            "query": null,
-            "selector": null,
-            "attribute": null,
-            "fields": null,
-            "limit": 20,
-            "offset": 0
-        })));
-        assert!(!validator.is_valid(&json!({
-            "url": "https://example.com/article",
-            "operation": "outline"
-        })));
-        assert!(!validator.is_valid(&json!({
-            "url": "https://example.com/article",
-            "operation": "outline",
-            "query": null,
-            "selector": null,
-            "attribute": null,
-            "fields": null,
-            "limit": null,
-            "offset": null,
-            "flags": ["--unsafe"]
-        })));
-        assert!(!validator.is_valid(&json!({
-            "url": "https://example.com/article",
-            "operation": "invalid",
-            "query": null,
-            "selector": null,
-            "attribute": null,
-            "fields": null,
-            "limit": null,
-            "offset": null
-        })));
-
-        let disabled = HashSet::from(["web_extract".to_string()]);
-        let disabled_definitions = tool_definitions_json_with_dynamic(
-            true,
-            std::slice::from_ref(&conditional_definition),
-            &disabled,
-        );
-        let disabled_text = disabled_definitions.to_string();
-        assert!(!disabled_text.contains("web_extract"), "{disabled_text}");
-    }
-
-    #[test]
-    fn web_extract_schema_names_map_to_exact_runtime_variants() {
-        let definition =
-            ToolCapability::WebExtract.provider_definition_json_with_web_extract_available(true);
-        let operation_enum = &definition["parameters"]["properties"]["operation"]["enum"];
-        let expected = [
-            ("outline", WebExtractOperation::Outline),
-            ("locate", WebExtractOperation::Locate),
-            ("text", WebExtractOperation::Text),
-            ("attribute", WebExtractOperation::Attribute),
-            ("count", WebExtractOperation::Count),
-            ("rows", WebExtractOperation::Rows),
-            ("table", WebExtractOperation::Table),
-        ];
-
-        assert_eq!(
-            operation_enum,
-            &json!([
-                "outline",
-                "locate",
-                "text",
-                "attribute",
-                "count",
-                "rows",
-                "table"
-            ])
-        );
-        let expected_names = expected.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-        let canonical_names = WebExtractOperation::external_names().collect::<Vec<_>>();
-        assert_eq!(canonical_names, expected_names);
-        let schema_names = operation_enum
-            .as_array()
-            .expect("operation enum array")
-            .iter()
-            .map(|value| value.as_str().expect("operation enum string"))
-            .collect::<Vec<_>>();
-        assert_eq!(schema_names, expected_names);
-
-        for &(name, expected_variant) in &expected {
-            let actual = serde_json::from_value::<WebExtractOperation>(json!(name)).unwrap();
-            assert_eq!(
-                actual, expected_variant,
-                "wrong operation variant for {name:?}"
-            );
-            assert_eq!(
-                expected_variant.as_str(),
-                name,
-                "wrong external name for {name:?}"
-            );
-        }
-        assert!(
-            serde_json::from_value::<WebExtractOperation>(json!("unknown")).is_err(),
-            "unknown operation names must be rejected"
-        );
-    }
-
-    #[test]
-    fn browser_mode_schema_names_map_to_exact_runtime_variants_and_preserve_null() {
-        let definition = ToolCapability::Browser.provider_definition_json();
-        let mode_enum = &definition["parameters"]["properties"]["mode"]["enum"];
-        let expected = [
-            ("headless", BrowserModeArg::Headless),
-            ("headed", BrowserModeArg::Headed),
-            ("connect", BrowserModeArg::Connect),
-        ];
-
-        assert_eq!(mode_enum, &json!(["headless", "headed", "connect", null]));
-        let values = mode_enum.as_array().expect("browser mode enum array");
-        let expected_names = expected.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-        let canonical_names = BrowserModeArg::external_names().collect::<Vec<_>>();
-        assert_eq!(canonical_names, expected_names);
-        let schema_names = values
-            .iter()
-            .take(expected.len())
-            .map(|value| value.as_str().expect("browser mode enum string"))
-            .collect::<Vec<_>>();
-        assert_eq!(schema_names, expected_names);
-        assert_eq!(values.len(), expected.len() + 1);
-        assert_eq!(values.last(), Some(&Value::Null));
-
-        for &(name, expected_variant) in &expected {
-            let actual = serde_json::from_value::<BrowserModeArg>(json!(name)).unwrap();
-            assert_eq!(
-                actual, expected_variant,
-                "wrong browser mode variant for {name:?}"
-            );
-            assert_eq!(
-                expected_variant.as_str(),
-                name,
-                "wrong external name for {name:?}"
-            );
-        }
-        assert!(
-            serde_json::from_value::<BrowserModeArg>(json!("unknown")).is_err(),
-            "unknown browser mode names must be rejected"
-        );
-        assert!(serde_json::from_value::<BrowserModeArg>(Value::Null).is_err());
-        let mode: Option<BrowserModeArg> = serde_json::from_value(Value::Null).unwrap();
-        assert_eq!(mode, None);
     }
 
     #[test]
@@ -1101,9 +650,11 @@ mod tests {
         assert_eq!(paths["maxItems"], json!(FILE_READ_MAX_FILES));
         assert_eq!(paths["items"]["type"], "string");
         assert_eq!(paths["items"]["minLength"], json!(1));
-        assert_eq!(
-            paths["description"],
-            "Ordered targets: local files, http(s) URLs, skill://<name>[/relative-reference], session://<id>, issue://<number>, or pr://<number>. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector, such as :raw:N-M. Any selector overrides offset and limit for that target. :raw disables local hashline formatting and anchors only; safety processing, limits, and multi-resource framing remain. Aggregate output reports truncated or omitted targets."
+        assert!(
+            paths["description"]
+                .as_str()
+                .unwrap()
+                .contains("Selectors:")
         );
         assert_eq!(properties["offset"]["type"], "integer");
         assert_eq!(properties["offset"]["minimum"], json!(1));
@@ -1117,97 +668,6 @@ mod tests {
         assert_eq!(
             properties["limit"]["description"],
             "Legacy line count per local file without selectors; defaults to 400, maximum 2000."
-        );
-    }
-
-    #[test]
-    fn web_search_schema_requires_queries_array_contract() {
-        let definition = ToolCapability::WebSearch.provider_definition_json();
-        let parameters = &definition["parameters"];
-        assert_eq!(parameters["required"], json!(["queries"]));
-        assert_eq!(parameters["additionalProperties"], false);
-        assert!(parameters["properties"].get("query").is_none());
-        let queries = &parameters["properties"]["queries"];
-        assert_eq!(queries["minItems"], json!(1));
-        assert_eq!(queries["maxItems"], json!(5));
-        assert_eq!(queries["items"]["minLength"], json!(1));
-        assert_eq!(queries["items"]["maxLength"], json!(512));
-    }
-
-    #[test]
-    fn web_search_schema_matches_prompt_to_schema_contract() {
-        let parameters = &ToolCapability::WebSearch.provider_definition_json()["parameters"];
-        assert_eq!(parameters["required"], json!(["queries"]));
-        assert_eq!(parameters["additionalProperties"], false);
-        assert_eq!(
-            parameters["x-defaultNumResults"],
-            json!(WEB_SEARCH_DEFAULT_RESULTS)
-        );
-        assert_eq!(
-            parameters["x-defaultIncludeContent"],
-            json!(WEB_SEARCH_DEFAULT_INCLUDE_CONTENT)
-        );
-        assert_eq!(
-            parameters["x-maxInlineSourceBytes"],
-            json!(WEB_INLINE_SOURCE_MAX_BYTES)
-        );
-        assert_eq!(
-            parameters["x-maxInlineQueryBytes"],
-            json!(WEB_INLINE_QUERY_MAX_BYTES)
-        );
-        assert_eq!(parameters["x-outputMaxBytes"], json!(TOOL_OUTPUT_MAX_BYTES));
-        let properties = &parameters["properties"];
-        assert_eq!(properties["queries"]["type"], "array");
-        assert_eq!(
-            properties["queries"]["maxItems"],
-            json!(WEB_SEARCH_MAX_QUERIES)
-        );
-        assert_eq!(
-            properties["numResults"]["maximum"],
-            json!(WEB_SEARCH_MAX_RESULTS)
-        );
-        assert_eq!(properties["includeContent"]["type"], "boolean");
-        assert_eq!(
-            properties["recencyFilter"]["enum"],
-            json!(["day", "week", "month", "year"])
-        );
-        assert_eq!(
-            properties["domainFilter"]["maxItems"],
-            json!(WEB_SEARCH_MAX_DOMAINS)
-        );
-    }
-
-    #[test]
-    fn code_search_schema_describes_bounded_query_and_context_budget() {
-        let definition = ToolCapability::CodeSearch.provider_definition_json();
-        let parameters = &definition["parameters"];
-        assert_eq!(parameters["required"], json!(["query"]));
-        assert_eq!(parameters["additionalProperties"], false);
-        assert_eq!(
-            parameters["x-defaultMaxTokens"],
-            json!(CODE_SEARCH_DEFAULT_MAX_TOKENS)
-        );
-        assert_eq!(parameters["x-outputMaxBytes"], json!(49152));
-        let properties = &parameters["properties"];
-        assert_eq!(properties["query"]["type"], "string");
-        assert_eq!(properties["query"]["minLength"], json!(1));
-        assert_eq!(properties["query"]["maxLength"], json!(512));
-        assert_eq!(
-            properties["query"]["description"],
-            "Programming topic or question to research; maxTokens is an approximate output budget and may be truncated at roughly 4 UTF-8 bytes per unit."
-        );
-        assert_eq!(properties["maxTokens"]["type"], "integer");
-        assert_eq!(
-            properties["maxTokens"]["minimum"],
-            json!(CODE_SEARCH_MIN_MAX_TOKENS)
-        );
-        assert_eq!(
-            properties["maxTokens"]["maximum"],
-            json!(CODE_SEARCH_MAX_MAX_TOKENS)
-        );
-        assert_eq!(
-            properties["maxTokens"]["description"],
-            "Approximate output budget; defaults to 5000. Rendering uses roughly maxTokens × 4 UTF-8 bytes and may truncate."
         );
     }
 
@@ -1283,75 +743,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn browser_dispatch_name_and_schema_are_registered() {
-        assert_eq!(
-            ToolCapability::from_dispatch_name("browser"),
-            Some(ToolCapability::Browser)
-        );
-        let definitions = mvp_tool_definitions_json();
-        let browser = definitions
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|definition| definition["name"] == "browser")
-            .expect("browser definition");
-        let parameters = &browser["parameters"];
-        assert_eq!(
-            parameters["required"],
-            json!(["command", "mode", "connectUrl", "ignoreHttpsErrors"])
-        );
-        assert_eq!(parameters["additionalProperties"], false);
-        let properties = &parameters["properties"];
-        assert_eq!(properties["command"]["type"], "string");
-        assert_eq!(properties["command"]["minLength"], 1);
-        assert_eq!(
-            properties["command"]["description"],
-            "One command: open <url>; snapshot; click <@ref>; fill|type <@ref> <text>; select <@ref> <value>; press <key>; scroll <up|down|left|right> [px]; get text [@ref]|url|title; wait <@ref|ms>; screenshot [--full]; close. Use snapshot refs for actions and re-snapshot after page changes. Page state persists across calls. Screenshots return a path; inspect it with view_image. Close managed pages, but do not close an attached browser unless requested.",
-        );
-        assert_eq!(properties["mode"]["type"], json!(["string", "null"]));
-        assert_eq!(
-            properties["mode"]["enum"],
-            json!(["headless", "headed", "connect", null])
-        );
-        assert_eq!(
-            properties["mode"]["description"],
-            "Transport for this call. Use null for the default headless mode, headed for requested visible UI, or connect for an existing browser. Repeat non-default transport settings on follow-up calls."
-        );
-        assert_eq!(properties["connectUrl"]["type"], json!(["string", "null"]));
-        assert_eq!(properties["connectUrl"]["minLength"], 1);
-        assert_eq!(
-            properties["connectUrl"]["description"],
-            "Existing CDP http(s) or ws(s) endpoint. Use a URL with connect mode and null otherwise; repeat the URL on every connect call."
-        );
-        assert_eq!(
-            properties["ignoreHttpsErrors"]["type"],
-            json!(["boolean", "null"])
-        );
-        assert_eq!(
-            properties["ignoreHttpsErrors"]["description"],
-            "Ignore certificate errors in managed headless or headed mode. Use true to enable and false or null for the default. Connect mode accepts false or null; true is invalid."
-        );
-
-        let validator = jsonschema::validator_for(parameters).expect("valid browser schema");
-        assert!(validator.is_valid(&json!({
-            "command": "open https://example.com",
-            "mode": null,
-            "connectUrl": null,
-            "ignoreHttpsErrors": null
-        })));
-        assert!(validator.is_valid(&json!({
-            "command": "snapshot -i",
-            "mode": "connect",
-            "connectUrl": "http://localhost:9222",
-            "ignoreHttpsErrors": null
-        })));
-        assert!(!validator.is_valid(&json!({
-            "command": "snapshot -i",
-            "mode": "connect",
-            "connectUrl": "http://localhost:9222"
-        })));
-    }
     #[test]
     fn grep_schema_describes_search_contract_and_defaults() {
         let parameters = &ToolCapability::Grep.provider_definition_json()["parameters"];

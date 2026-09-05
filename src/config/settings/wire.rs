@@ -22,8 +22,7 @@ use super::{
     tools::{
         AstGrepToolSettings, BashToolSettings, FindToolSettings, GrepToolSettings,
         HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, SubagentsToolSettings,
-        ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings, WebExtractToolSettings,
-        WriteToolSettings,
+        ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings, WriteToolSettings,
     },
 };
 use crate::config::{CustomProviderConfig, HookSettings};
@@ -175,8 +174,6 @@ struct ToolCapabilitiesSettingsSchema {
     pub list_files: ListFilesToolSettings,
     #[serde(default)]
     pub ast_grep: AstGrepToolSettings,
-    #[serde(default)]
-    pub web_extract: WebExtractToolSettings,
     #[serde(default)]
     pub bash: BashToolSettings,
     #[serde(default)]

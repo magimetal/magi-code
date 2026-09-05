@@ -1,6 +1,6 @@
 use super::{
     protocol::{ServiceErrorCode, ServiceRequest},
-    turns::ServiceRuntime,
+    runtime::ServiceRuntime,
 };
 use crate::sessions::{Session, SessionEvent, SessionEventKind, SessionWriterLease};
 use serde::Deserialize;

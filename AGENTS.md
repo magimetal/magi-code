@@ -20,6 +20,7 @@ The runtime uses blocking provider HTTP, worker threads, crossbeam channels, bou
 | Settings, credentials, durable writes | `src/config/`, `src/persistence.rs`, `src/login.rs` |
 | Session history, context, compaction | `src/sessions/`, `src/context/`, `src/compaction.rs` |
 | Built-in tools, processes, MCP, diagnostics | `src/tools/`, `src/shell/`, `src/mcp/`, `src/lsp/` |
+| Public web research and runtime page cache | `src/tools/exa.rs`; direct URL reads remain in `src/tools/url_fetch.rs` |
 | Provider-visible guidance | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/` |
 | Hooks and terminal output | `src/hooks/`, `src/output/`, `src/rendering/` |
 | Mission Control | `src/tui/` |

@@ -90,7 +90,7 @@ Maintain in `docs/adr/README.md`:
 | 0021 | Configurable Tool-Call Bash Hooks | Accepted | 2026-05-21 |
 | 0022 | Session Title Metadata and Generation Boundary | Accepted | 2026-05-21 |
 | 0023 | Use Full Structured Conversation Replay for Session Continuity | Accepted | 2026-05-23 |
-| 0024 | Use Direct EXA REST for Bounded Search Tools | Accepted | 2026-05-26 |
+| 0024 | Direct Exa REST for Bounded Web Research | Accepted; updated for consolidation | 2026-05-26 |
 | 0025 | Config-Controlled TUI Hook Visibility | Superseded by ADR-0026 | 2026-05-26 |
 | 0026 | Session-Persisted Hook Activity | Accepted | 2026-05-26 |
 | 0027 | Inherited Hooks for Subagent Runs | Accepted | 2026-05-26 |
