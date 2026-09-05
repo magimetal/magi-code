@@ -72,6 +72,8 @@ Settings and saved state default to `~/.magi-code`; set `MC_HOME` to use another
 
 ## Development
 
+Start with [Contributing](CONTRIBUTING.md) for source setup, the folder map, and contributor guidance.
+
 See the [testing guide](docs/features/risk-based-testing.md), [release checklist](docs/release.md), and [architecture decisions](docs/adr/).
 
 ## License
