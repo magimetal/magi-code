@@ -1572,7 +1572,6 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
         .expect("summary pane");
     for kind in [
         crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        crossterm::event::MouseEventKind::ScrollDown,
         crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
         crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
     ] {
@@ -1581,6 +1580,28 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
             Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
         );
     }
+    let text = render::content_text_area_for_pane(render::TuiPane::Summary, summary);
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            text.x,
+            text.y
+        ),
+        area,
+        &mut state
+    ));
+    assert_eq!(state.summary.requested_enabled, Some(true));
+    state.summary.entries = vec!["summary line\n".repeat(100)];
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::ScrollDown,
+            text.x,
+            text.y + 2
+        ),
+        area,
+        &mut state
+    ));
+    assert!(state.summary.scroll > 0);
 
     let activity_tab = render::layout_for(area, &state)
         .right_column_tab_area(crate::tui::state::RightColumnTab::Activity)

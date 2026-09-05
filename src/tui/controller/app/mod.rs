@@ -515,6 +515,7 @@ impl MissionControlApp {
         if self.handle_background_session_drain(ui_state, &drain_outcome.result, context.receiver) {
             redraw_requested = true;
         }
+        redraw_requested |= self.poll_summarizer(ui_state);
 
         // A queued normal prompt may become launchable after the critical
         // readiness result above. It still needs the painted frame and input
@@ -608,9 +609,40 @@ enum PendingModelCatalogConsumer {
     ModelsModal,
 }
 
+impl MissionControlApp {
+    fn poll_summarizer(&mut self, ui_state: &mut state::MissionControlState) -> bool {
+        self.summarizer.refresh_config(&self.config, &self.settings);
+        self.summarizer
+            .set_session(self.state.current_session.clone());
+        let mut changed = false;
+        if ui_state.summary.session_id.as_deref() != self.state.active_session_id() {
+            ui_state.summary = Default::default();
+            ui_state.summary.session_id = self.state.active_session_id().map(str::to_string);
+            changed = true;
+        }
+        if let Some(enabled) = ui_state.summary.take_requested_enabled() {
+            if self.state.current_session.is_some() {
+                self.summarizer.set_enabled(enabled);
+            } else {
+                ui_state.summary.enabled = false;
+                ui_state.summary.error =
+                    Some("Start a session before using summary controls.".into());
+            }
+            changed = true;
+        }
+        if let Some(snapshot) = self.summarizer.poll()
+            && Some(snapshot.session_id.as_str()) == self.state.active_session_id()
+        {
+            ui_state.summary.apply(snapshot);
+            changed = true;
+        }
+        changed
+    }
+}
 pub(crate) struct MissionControlApp {
     pub(crate) config: EffectiveConfig,
     pub(crate) settings: crate::config::Settings,
+    summarizer: crate::summarizer::SummarizerRuntime,
     pub(crate) appearance: crate::appearance::RuntimeAppearance,
     pub(crate) theme_cli_override: bool,
     pub(crate) instructions: Vec<InstructionFile>,
@@ -749,6 +781,10 @@ impl MissionControlApp {
         .with_config(config.config.clone())
         .with_herdr_reporter(herdr_reporter);
         Self {
+            summarizer: crate::summarizer::SummarizerRuntime::new(
+                config.config.clone(),
+                config.settings.clone(),
+            ),
             config: config.config,
             settings: config.settings,
             appearance,
@@ -1276,6 +1312,16 @@ impl MissionControlApp {
                         timeout
                             .unwrap_or(Duration::MAX)
                             .min(Duration::from_millis(20)),
+                    )
+                } else {
+                    timeout
+                };
+                // Summary snapshots have their own bounded mailbox, not a TUI wake event.
+                let timeout = if self.state.current_session.is_some() {
+                    Some(
+                        timeout
+                            .unwrap_or(Duration::MAX)
+                            .min(Duration::from_millis(100)),
                     )
                 } else {
                     timeout

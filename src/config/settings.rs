@@ -12,6 +12,7 @@ mod tools;
 mod validation;
 mod wire;
 
+pub use agent::SummarizerSettings;
 pub(crate) use agent::{AutoCompactionLimit, DEFAULT_TUI_SUBAGENT_CARD_ROWS};
 #[allow(unused_imports)]
 pub use agent::{

@@ -10,6 +10,8 @@ pub enum BuiltInCommand {
     Logout,
     Compact,
     Fast,
+    SummarizeStart,
+    SummarizeStop,
     Theme,
     New,
     Changes,
@@ -49,12 +51,14 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Help,
         Self::Login,
         Self::Logout,
         Self::Compact,
         Self::Fast,
+        Self::SummarizeStart,
+        Self::SummarizeStop,
         Self::Theme,
         Self::New,
         Self::Changes,
@@ -80,6 +84,8 @@ impl BuiltInCommand {
             Self::Logout => "logout",
             Self::Compact => "compact",
             Self::Fast => "fast",
+            Self::SummarizeStart => "summarize-start",
+            Self::SummarizeStop => "summarize-stop",
             Self::Theme => "theme",
             Self::New => "new",
             Self::Changes => "changes",
@@ -108,6 +114,8 @@ impl BuiltInCommand {
             Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
             Self::Fast => "toggle global Fast mode",
+            Self::SummarizeStart => "start the session summary",
+            Self::SummarizeStop => "stop the session summary",
             Self::Theme => "preview and save the Mission Control theme",
             Self::Changes => "show rewindable local filesystem changes for this session",
             Self::Rewind => "preview or restore local filesystem changes from prior turns",
@@ -345,6 +353,8 @@ mod tests {
                 "setmodel",
                 "skills",
                 "subagents",
+                "summarize-start",
+                "summarize-stop",
                 "system-prompt",
                 "theme",
                 "tools",

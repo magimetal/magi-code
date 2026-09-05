@@ -280,6 +280,39 @@ pub(super) fn update_raw_from_settings(
 
     let mut updated = normalized;
     apply_canonical_changes(&mut updated, &before_value, &after_value, &[])?;
+    if before.summarizer.auto_start != after.summarizer.auto_start {
+        // Pin false too, including when disabling returns the whole group to defaults.
+        set_path(
+            &mut updated,
+            &["agent", "summarizer", "auto_start"],
+            Value::Bool(after.summarizer.auto_start),
+        )?;
+    }
+    if scope == SettingsScope::Project {
+        for (field, cleared) in [
+            (
+                "provider",
+                before.summarizer.provider.is_some() && after.summarizer.provider.is_none(),
+            ),
+            (
+                "model",
+                before.summarizer.model.is_some() && after.summarizer.model.is_none(),
+            ),
+            (
+                "reasoning",
+                before.summarizer.reasoning.is_some() && after.summarizer.reasoning.is_none(),
+            ),
+            (
+                "prompt",
+                before.summarizer.prompt.is_some() && after.summarizer.prompt.is_none(),
+            ),
+        ] {
+            if cleared {
+                // Null clears a global override; omission would inherit it again.
+                set_path(&mut updated, &["agent", "summarizer", field], Value::Null)?;
+            }
+        }
+    }
     if context_was_cleared {
         // Keep an explicit null when a configured context is cleared. This is
         // distinct from an omitted context and preserves the existing wire

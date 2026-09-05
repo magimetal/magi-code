@@ -273,7 +273,7 @@ fn alt_a_preserves_selected_tab_and_hides_or_restores_its_rail() {
 }
 
 #[test]
-fn summary_focus_ignores_activity_arrows_and_scroll_keys() {
+fn summary_controls_scroll_without_changing_activity_selection() {
     let mut state = state_with_activity();
     state.focus_activity_tree();
     state.selected = 1;
@@ -283,6 +283,17 @@ fn summary_focus_ignores_activity_arrows_and_scroll_keys() {
     state.set_scroll_offset(&state.scroll_views.activity_tree, 1);
     state.set_scroll_offset(&state.scroll_views.detail, 2);
     state.focus_summary();
+    state.summary.entries = vec!["summary line\n".repeat(100)];
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::None
+    );
+    assert_eq!(state.summary.requested_enabled, Some(true));
+    assert_eq!(
+        handle_key(key(KeyCode::Down), &mut state),
+        InputAction::None
+    );
+    assert_eq!(state.summary.scroll, 1);
     let before = (
         state.selected,
         state.expanded.clone(),

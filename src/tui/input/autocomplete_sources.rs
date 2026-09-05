@@ -291,6 +291,8 @@ mod tests {
                 "setmodel",
                 "skills",
                 "subagents",
+                "summarize-start",
+                "summarize-stop",
                 "system-prompt",
                 "theme",
                 "tools",

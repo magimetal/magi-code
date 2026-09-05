@@ -294,6 +294,29 @@ pub(crate) fn classify_mouse_event(
             input::FocusCommand::RightColumnTab(tab),
         ));
     }
+    if let Some(area) = layout.summary {
+        let text = render::content_text_area_for_pane(render::TuiPane::Summary, area);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && mouse.row == text.y
+            && mouse.column >= text.x
+            && mouse.column < text.x.saturating_add(9).min(text.right())
+        {
+            return Some(input::DisplayCommand::ToggleSummary);
+        }
+        if point_in_rect(mouse.column, mouse.row, area)
+            && matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            )
+        {
+            return Some(input::DisplayCommand::ScrollSummary {
+                down: mouse.kind == MouseEventKind::ScrollDown,
+                rows: scroll_rows,
+                width: text.width,
+                height: text.height.saturating_sub(2),
+            });
+        }
+    }
     if matches!(
         layout.pane_at(mouse.column, mouse.row),
         Some(render::TuiPane::RightColumnRail | render::TuiPane::Summary)

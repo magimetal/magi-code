@@ -34,6 +34,7 @@ pub mod sessions;
 mod shell;
 mod skills;
 mod subagents;
+mod summarizer;
 #[cfg(test)]
 mod test_support;
 mod thinking;

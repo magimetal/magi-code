@@ -7,7 +7,7 @@ pub(in crate::tui) mod transcript;
 #[cfg(test)]
 pub(crate) use super::layout::RIGHT_COLUMN_RAIL_WIDTH;
 pub(crate) use super::layout::{TuiPane, layout_for};
-use super::state::{MissionControlState, RightColumnTab, SUMMARY_TEXT};
+use super::state::{MissionControlState, RightColumnTab};
 use super::theme::MissionControlTheme;
 #[cfg(test)]
 pub(in crate::tui::render) use modals::{
@@ -426,11 +426,42 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) 
     if text_area.width == 0 || text_area.height == 0 {
         return;
     }
+    let summary = &state.summary;
+    let button = if summary.enabled {
+        "[ Stop ]"
+    } else {
+        "[ Start ]"
+    };
+    let status = if summary.running {
+        "Running"
+    } else if summary.enabled {
+        "Waiting"
+    } else {
+        "Stopped"
+    };
     frame.render_widget(
-        Paragraph::new(SUMMARY_TEXT)
+        Paragraph::new(format!("{button} {status} · Enter")).style(theme.pane()),
+        Rect {
+            height: 1,
+            ..text_area
+        },
+    );
+    let body = Rect {
+        y: text_area.y.saturating_add(2),
+        height: text_area.height.saturating_sub(2),
+        ..text_area
+    };
+    frame.render_widget(
+        Paragraph::new(summary.text())
             .style(theme.pane())
-            .wrap(ratatui::widgets::Wrap { trim: false }),
-        text_area,
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .scroll((
+                summary
+                    .scroll
+                    .min(summary.max_scroll(body.width, body.height)),
+                0,
+            )),
+        body,
     );
 }
 

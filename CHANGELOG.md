@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added reusable synthetic application-service consumer fixtures and negotiation/lifecycle checks for frontend integration (issue [#497](https://github.com/magimetal/magi-code/issues/497)).
+- Added Mission Control session summaries with Start/Stop controls, `/summarize-start` and `/summarize-stop`, live primary/subagent observation, and saved per-session logs. Configure the summarizer provider, model, reasoning, prompt, and automatic start in `agent.summarizer`.
 
 ### Changed
 
@@ -22,6 +23,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Defined application-service protocol evolution, bounded optional output decoding, client preflight, and the Companion integration handoff without changing runtime behavior.
 - Documented embedded AST language support, work limits, and cancellation behavior.
+- Documented summarizer settings, controls, storage, provider costs, and Mission Control-only support.
 
 ## [0.75.0] - 2026-09-05
 

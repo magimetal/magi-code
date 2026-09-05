@@ -1675,6 +1675,7 @@ fn subagents_final_result_is_sent_to_parent_continuation() {
         profiles: Default::default(),
         subagent_profiles_prompt: None,
         sessions_root: None,
+        parent_session_id: None,
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,
@@ -1685,6 +1686,7 @@ fn subagents_final_result_is_sent_to_parent_continuation() {
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
+        config.parent_session_id = context.hook_context.session_id;
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_subagents(arguments, config)
@@ -1749,6 +1751,7 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
         profiles: Default::default(),
         subagent_profiles_prompt: None,
         sessions_root: None,
+        parent_session_id: None,
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,
@@ -1759,6 +1762,7 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
+        config.parent_session_id = context.hook_context.session_id;
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_subagents(arguments, config)
@@ -1856,6 +1860,7 @@ fn inherited_child_hook_context_stays_child_local() {
         profiles: Default::default(),
         subagent_profiles_prompt: None,
         sessions_root: Some(session_root.clone()),
+        parent_session_id: None,
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,
@@ -1866,6 +1871,7 @@ fn inherited_child_hook_context_stays_child_local() {
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
+        config.parent_session_id = context.hook_context.session_id;
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_subagents(arguments, config)
@@ -1978,6 +1984,7 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
         profiles: Default::default(),
         subagent_profiles_prompt: None,
         sessions_root: Some(temp.path().join("sessions")),
+        parent_session_id: None,
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,
@@ -1988,6 +1995,7 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
+        config.parent_session_id = context.hook_context.session_id;
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_subagents(arguments, config)

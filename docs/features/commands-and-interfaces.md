@@ -65,6 +65,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/logout <custom-provider-id>` | Remove local custom-provider metadata after confirmation. |
 | `/new` | Create and switch to a new session. |
 | `/compact [custom instructions]` | Summarize the active persisted session for future requests; retain raw history locally. |
+| `/summarize-start`, `/summarize-stop` | Start or stop the active session's [Summary pane observer](session-summarizer.md); preserves existing entries. |
 | `/fast [on|off|status]` | Toggle Fast with no argument, set it with `on`/`off`, or report without writing with `status`. |
 | `/changes` | List sanitized file-tool snapshots by user turn, without file bytes or diffs. |
 | `/rewind [--to <turn>] [--dry-run]` | Preview or confirm restoring file-tool changes back through a target turn. |
