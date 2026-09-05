@@ -416,10 +416,33 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     );
 }
 
+pub(crate) fn summary_sections(area: Rect) -> [Rect; 2] {
+    let sections = ratatui::layout::Layout::vertical([
+        ratatui::layout::Constraint::Percentage(40),
+        ratatui::layout::Constraint::Percentage(60),
+    ])
+    .split(area);
+    [sections[0], sections[1]]
+}
+
+pub(crate) fn summary_section_body(area: Rect, files: bool) -> Rect {
+    let section = summary_sections(area)[usize::from(files)];
+    let text = content_text_area_for_pane(TuiPane::Summary, section);
+    let controls = if files { 0 } else { 2 };
+    Rect {
+        y: text.y.saturating_add(controls),
+        height: text.height.saturating_sub(controls),
+        ..text
+    }
+}
+
 fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let [summary_area, files_area] = summary_sections(area);
+    draw_session_files(frame, files_area, state);
+    let area = summary_area;
     let theme = state.theme;
-    let active = state.is_summary_focused();
-    let block = themed_block_with_theme(theme, "Summary", active);
+    let active = state.is_summary_focused() && !state.session_files.focused;
+    let block = themed_block_with_theme(theme, "Summary · f: files", active);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
@@ -480,6 +503,36 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) 
             .thumb_style(Style::default().fg(theme.border_active())),
         body,
         &mut scrollbar_state,
+    );
+}
+
+fn draw_session_files(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let block = themed_block_with_theme(
+        state.theme,
+        "Session files · R read W written E edited · f",
+        state.is_summary_focused() && state.session_files.focused,
+    );
+    let body = pane_text_area(block.inner(area));
+    frame.render_widget(block, area);
+    let max_scroll = state.session_files.max_scroll(body.height);
+    let offset = state.session_files.scroll.min(max_scroll);
+    let content = Rect {
+        width: body.width.saturating_sub(1),
+        ..body
+    };
+    frame.render_widget(
+        Paragraph::new(state.session_files.visible_text(offset, body.height))
+            .style(state.theme.pane()),
+        content,
+    );
+    let mut scrollbar =
+        ScrollbarState::new(usize::from(max_scroll) + 1).position(usize::from(offset));
+    frame.render_stateful_widget(
+        Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None),
+        body,
+        &mut scrollbar,
     );
 }
 

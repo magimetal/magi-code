@@ -319,6 +319,14 @@ impl MissionControlState {
             return;
         }
 
+        if let ActivityEvent::ToolResultDetail { detail, .. } = &event {
+            self.session_files.record(
+                &detail.tool_name,
+                detail.status == ActivityStatus::Success,
+                &detail.metadata,
+                &[],
+            );
+        }
         let previous_visible_len = self.visible_node_count();
         let previous_selected = self.selected_activity_id();
         let was_following_activity_tail = previous_visible_len == 0 || self.activity_follow_tail;

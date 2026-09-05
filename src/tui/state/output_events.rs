@@ -26,6 +26,11 @@ impl MissionControlState {
                 model,
                 cwd,
             } => {
+                if &self.session_files.session_id != session_id {
+                    self.session_files = Default::default();
+                    self.session_files.session_id = session_id.clone();
+                }
+                self.session_files.cwd = cwd.clone();
                 let header = LastSessionHeader {
                     session_id: session_id.clone(),
                     model: model.clone(),
@@ -206,8 +211,14 @@ impl MissionControlState {
                 call,
                 result,
                 summary,
-                ..
+                changed_paths,
             } => {
+                self.session_files.record(
+                    &call.name,
+                    result.success,
+                    &result.metadata,
+                    changed_paths,
+                );
                 self.finish_hard_stream_boundary();
                 self.finish_tool_transcript(
                     ActivityId::new(call.id.clone()),

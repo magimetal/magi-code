@@ -83,6 +83,7 @@ pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 #[cfg(test)]
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 1;
 
+pub(crate) mod session_files;
 mod summary;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -275,6 +276,7 @@ pub(crate) struct MissionControlState {
     pub(crate) activity_column_hidden: bool,
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) summary: summary::SummaryDisplay,
+    pub(crate) session_files: session_files::SessionFiles,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,

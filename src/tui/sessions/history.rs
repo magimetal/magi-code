@@ -23,6 +23,10 @@ pub(crate) fn hydrate_session_history(
     events: &[SessionEvent],
     injected_content_settings: &InjectedContentSettings,
 ) {
+    if let Some(event) = events.first() {
+        ui_state.session_files.session_id = Some(event.session_id.clone());
+        ui_state.session_files.cwd = event.cwd.clone();
+    }
     let provider_context_content =
         provider_context_content_pairs(events, injected_content_settings);
     let mut tool_calls = std::collections::HashMap::<String, ToolCall>::new();
