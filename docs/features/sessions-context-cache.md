@@ -4,42 +4,31 @@
 
 ## Purpose
 
-Understand persisted JSONL sessions, full structured history replay, private fidelity-preserving export archives, automatic retention cleanup, manual and opt-in automatic compaction, context budget behavior, and local cache records.
+Resume work, shorten provider context without losing local history, export a session, or remove old sessions. Paths use `~/.magi-code` by default; `MC_HOME` relocates that directory.
 
 ## Details
 
-Sessions are JSONL files under `~/.magi-code/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, rewind events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active. `/changes` reads per-session checkpoint ledgers under `~/.magi-code/checkpoints` and reports only sanitized file-tool snapshot metadata. `/rewind` appends a sanitized local rewind event with target turn, relative paths, statuses, and counts; file bytes, diffs, blob hashes, secret-looking paths, and denied paths are omitted. Existing sessions without checkpoint dirs show empty `/changes` and need no migration. `/prune-sessions [days]` provides manual destructive cleanup; command syntax and interaction behavior live in [Commands and interfaces](commands-and-interfaces.md).
+### Resume or start fresh
 
-`/export` creates a new owner-private ZIP at `$MC_HOME/exports/<session-id>-<UTC>[-N].zip` (or `~/.magi-code/exports/<session-id>-<UTC>[-N].zip` by default) for the active persisted session. It copies session JSONL byte-for-byte and includes the optional primary metadata sidecar, immutable compaction-history generations, referenced child-session JSONL/metadata/history, and `manifest.json` with member sizes, SHA-256 digests, child relationships, and completeness warnings. Missing or unsafe optional descendants are omitted with bounded warnings; unsafe or missing primary data aborts the export. Existing destination files are never overwritten, and a successful export does not change the active session or invoke a provider.
+Use `magi-code --continue` for the latest eligible session, `--resume <SESSION_ID>` for a specific one, or `/new` for a fresh session. `--no-session` disables persistence and cannot be combined with attachment flags.
 
-Checkpoint ledgers remain one ordered JSONL file per session, but new records use serialized durable append rather than rereading and rewriting prior records. Snapshot blobs are synchronized before their referencing record is published. A complete record is flushed and synchronized before success; first-file creation also synchronizes the ledger directory. If final synchronization fails after bytes become visible, the append reports a committed-but-undurable outcome so callers do not retry blindly. Readers accept earlier valid records when a final record is incomplete, report that tail separately, and continue to treat malformed committed middle records as corruption. Blob and session pruning retain the shared checkpoint mutation lock, so pruning cannot pass an in-progress blob/record publication.
+Sessions are JSONL files under `~/.magi-code/sessions`. They record prompts, responses, diagnostics, tool calls/results, context/cache events, rewind events, and subagent summaries. Slash-command errors become diagnostics when a session is active.
 
-Default context budget:
+Provider requests replay the full ordered conversation until a valid compaction checkpoint exists. User turns, assistant text, provider response items, tool calls, and results stay distinct. Failed/cancelled partial assistant text remains provider-visible history. History is not silently summarized, recent-sliced, or truncated.
 
-| Setting | Default |
-| --- | ---: |
-| `agent.context.enabled` | `true` |
-| `agent.context.max_tokens` | `128000` |
-| `agent.context.reserve_tokens` | `16384` |
-| `agent.context.keep_recent_tokens` | `20000` (legacy; not used for active provider replay) |
+Local-only events (`hook_diagnostic`, `hook_lifecycle`, `context_cache`, `session_title`, and `diagnostic`) are excluded from provider replay. Hook lifecycle records preserve sanitized start/success/failure history for local audit and TUI replay without rerunning hooks; they also stay out of recent-context helpers, budget accounting, and cache keys.
 
-Active session continuity replays full provider-visible JSONL history as ordered structured conversation records before the current user prompt until a valid `/compact` checkpoint exists. Prior user turns, assistant text, provider response items, tool calls, and tool results remain distinct; local telemetry such as hook diagnostics, hook lifecycle records, session titles, and context-cache events is excluded.
+### Compact a long session
 
-Local-only event types include `hook_diagnostic`, `hook_lifecycle`, `context_cache`, `session_title`, and `diagnostic`. `hook_lifecycle` records preserve sanitized hook start/success/failure history for local audit and Mission Control replay without rerunning hooks. They are excluded from provider replay, recent context helpers, context-budget accounting, and cache-key material. No session history is silently summarized, recent-sliced, or truncated for provider requests.
+Run `/compact [custom instructions]` to summarize an active persisted session. It uses the active provider/model unless both non-blank `agent.compaction.provider` and `agent.compaction.model` are set. A partial/blank override, missing session, disabled persistence, auth/config failure, or oversized compaction request fails without a checkpoint.
 
-OpenAI Responses diagnostics retain bounded metadata per HTTP attempt: requested model, optional provider-reported `response.model`, optional `x-request-id`, attempt sequence, and outcome. Metadata is local-only, excluded from provider replay, recent-context text, and cache-key material. An ordinary successful first attempt is silent. After a successful terminal attempt, recovery after retries emits one informational diagnostic; any requested/reported model mismatch observed across those attempts instead emits one warning. The displayed diagnostic is also persisted locally. A terminal provider error remains the only displayed error for an unsuccessful request. `response.model` is provider-reported observability data, not proof or cryptographic attestation of routing correctness; values may be absent or differ across retries.
+Summary instructions come from bundled `prompts/compact.md` or its user override (`$MC_HOME/prompts/compact.md`). The request includes current structured replay, including historical tool calls/results, but has no tools or tool definitions.
 
-`/compact [custom instructions]` creates an explicit replay checkpoint for an active persisted session. The command sends the current provider-visible replay state to the selected compaction model with `prompts/compact.md`, no tool execution, and no tool definitions. On success, the current active JSONL is copied byte-for-byte into an immutable `.history/<session-id>/` archive under the sessions root, then the top-level active file is atomically replaced with one checkpoint plus any events appended after the bounded snapshot. The active file is the only provider replay source; archives preserve local audit history but are never sent to providers or used for normal listing/title reads. Raw earlier JSONL events remain durable. Future provider requests include exactly the latest valid summary boundary plus provider-visible events after that checkpoint. Repeated compaction rotates each active generation. Sessions disabled with `--no-session` or missing an active session fail locally before provider dispatch.
+On success, compaction copies the current JSONL byte-for-byte into an immutable `.history/<session-id>/` generation, then atomically replaces the active file with a checkpoint plus events appended after the bounded snapshot. Future requests use only the latest valid summary and later provider-visible events. Archives retain raw audit history but never supply normal replay, listing, or title reads. Repeated compaction rotates each active generation; `/new` instead starts a separate session.
 
-`/prune-sessions [days]` selects only regular top-level `*.jsonl` session files under the configured session root. Activity age comes from the latest valid event timestamp when available, with file mtime as fallback for empty or malformed legacy files. Files newer than or equal to the cutoff stay; files strictly older than the cutoff are removed unless they have a live writer lease. Directories, nested files, symlinks, wrong extensions, invalid session ids, cache files, auth/settings files, and non-session `~/.magi-code` data are ignored. After primary deletion it attempts to remove the matching metadata sidecar, validated `.history` archive, checkpoint ledger, and any checkpoint blobs left unreferenced; blobs referenced by another ledger stay. Results report deleted count, skipped active-session count when applicable, and failed deletion count with bounded categories such as `permission_denied` or `not_found`; raw paths, JSONL content, and OS error chains are never shown. Deleted session files cannot be resumed through `magi-code`.
+### Enable automatic compaction
 
-Background retention cleanup is scheduled before TUI entry on an unjoined background thread and may overlap interactive startup; it is not readiness-critical and does not block interactive launch. Configure its retention window or disable it with `sessions.retention_days` as documented in [Configuration](configuration.md). Each run reuses manual primary-session pruning, then removes old subagent JSONL files by mtime. After primary or subagent deletion it attempts to remove the matching metadata sidecar, validated `.history` archive, checkpoint ledger, and any checkpoint blobs left unreferenced. The cleanup also retries old orphan sidecars, history archives, and checkpoint ledgers, and removes unreferenced checkpoint blobs. Fresh sessions, the active primary session, and sessions with a live writer lease stay. Cleanup is best-effort; filesystem failures never fail agent startup. Manual `/prune-sessions` remains available.
-
-Session storage trust boundary: configured session root must be a non-symlink, owner-private directory on Unix (`0700` or stricter). Top-level primary JSONL and metadata sidecar files must be owner-private regular files (`0600` or stricter), use names derived from validated session IDs, and reject symlinks, directories, replacements, unsafe owners, or unsafe permissions. Opens use no-follow protection on Unix and bind opened objects to expected paths. Windows reports permission repair as unsupported. Existing unsafe objects are rejected rather than followed. For recognized broad legacy layouts, run `magi-code sessions repair-permissions`; it resolves `MC_HOME`, prompts by default, supports `--yes` and `--dry-run`, never recurses or follows links, and fails closed on unknown or unsafe entries. Unsafe layouts require manual inspection.
-
-Compaction uses the active provider/model by default. To override, set both non-blank `agent.compaction.provider` and `agent.compaction.model` in `settings.json`; partial or blank override fails without writing a checkpoint. Use `/new` when you want a clean session instead of a summarized continuation boundary.
-
-Automatic compaction is disabled when `agent.compaction.auto` is missing or `agent.compaction.auto.enabled` is false. Enable it with one or both triggers:
+Automatic compaction is off when `agent.compaction.auto` is absent or `enabled` is false. To enable it, choose one or both triggers:
 
 ```json
 {
@@ -54,34 +43,88 @@ Automatic compaction is disabled when `agent.compaction.auto` is missing or `age
   } }
 ```
 
-- `threshold_percent` accepts `1` through `100`; `threshold_tokens` accepts any value greater than `0`; `max_compactions_per_run` is optional, defaults to `4` when omitted, accepts `0` through `255`, and uses `0` only to remove the per-run compaction-count cap. Existing provider, tool, context, and cancellation bounds still apply. Enabling without either trigger is invalid, while both triggers are valid. With both triggers set, the first reached condition triggers compaction; the effective continuation cutoff is the lower of the percentage-derived ceiling (`ceil(max_tokens * percent / 100)`) and fixed token value. Percentage mode compares projected next-request tokens with active model maximum, and token mode compares projection with fixed count. This trigger is independent of `agent.context.max_tokens - agent.context.reserve_tokens`, though automatic scheduling still requires context budgeting enabled.
+| Setting | Rule |
+| --- | --- |
+| `threshold_percent` | `1` to `100`; projected next-request tokens as a percentage of the active model maximum. |
+| `threshold_tokens` | Positive fixed projected token count. |
+| `max_compactions_per_run` | `0` to `255`, default `4`; `0` removes only the per-run count cap, not provider, tool, context, or cancellation bounds. |
 
-Automatic scheduling runs for normal persisted primary sessions and persisted child-agent sessions at clean successful boundaries: completed turns or settled tool continuations after required session writes and cancellation checks. It does not run while tools are active or during incomplete-stream, reasoning-only, TTSR, cancelled, failed, partial, or unsafe-tool-progress recovery. It also excludes `--no-session`, title/vision/tool-internal provider jobs, and compaction requests. Child compaction is strictly scoped to that child's JSONL under `sessions/subagents/`; it never rotates the parent session.
+At least one trigger is required. With both, the first reached wins: the effective cutoff is `min(ceil(max_tokens * percent / 100), threshold_tokens)`. This differs from the hard usable budget (`max_tokens - reserve_tokens`), but scheduling still requires context budgeting enabled.
 
-- At an eligible settled tool boundary, magi-code projects the pending provider continuation. Primary runs include observed steering without acknowledging it; child runs have no steering. At an eligible completed-turn boundary, it projects pending primary steering when available, otherwise literal lowercase `continue`. Below configured trigger, execution continues normally. At or above trigger, runtime compacts before another provider request, reusing `/compact` provider/model selection, prompt, summary validation, immutable archive rotation, and a checkpoint in the same primary or child session. It verifies the compacted request falls below the same configured trigger before continuing. New provider-visible growth can trigger another compaction in the same run, up to the configured finite limit. Setting `0` removes only the per-run compaction-count cap; existing provider, tool, context, and cancellation bounds still apply. A hard-budget preflight compaction counts as one finite-limit attempt.
+Automatic compaction applies to persisted primary and child sessions at successful completed-turn or settled tool-continuation boundaries, after required writes and cancellation checks. It excludes active tools, incomplete-stream/reasoning-only/TTSR recovery, cancelled/failed/partial runs, unsafe tool-progress recovery, `--no-session`, title/vision/tool-internal jobs, and compaction requests. Child compaction affects only that child's file in `sessions/subagents/`.
 
-After successful automatic compaction, pending Mission Control steering replaces fallback for primary runs and is submitted in existing collapsed order. Without steering—including every child run—the runtime durably appends and submits literal `continue`; persisted `user_input` payload has `origin: "automatic_compaction"`, while CLI and Mission Control render it as `you [automatic]: continue`. Manual `/compact` never adds this continuation solely because auto mode is enabled.
+At a tool boundary, the runtime projects the pending continuation, including observed primary steering without acknowledging it. At a completed turn, it projects pending primary steering or literal lowercase `continue`. At or above the cutoff it compacts before the next request, using the manual compaction rules, then checks that the compacted request falls below the same cutoff. Another compaction needs new provider-visible growth and remaining count allowance. Hard-budget preflight counts toward a finite cap.
 
-Failure stops automatic continuation. Before checkpoint commit, the existing active file for the affected primary or child session remains authoritative. After checkpoint commit but before continuation append, the new checkpoint for that same session remains authoritative. No provider request is sent without durable continuation input; pending steering is acknowledged only after its append succeeds. Diagnostics are bounded and sanitized. Recovery remains explicit: after fixing the reported provider, auth, settings, or persistence issue, retry the affected primary input or child task. `/compact` and `/new` are primary-session recovery options, not child commands.
+After successful compaction, primary steering takes precedence and is submitted in its existing collapsed order. Otherwise, including every child run, the runtime durably appends and sends `continue` with `origin: "automatic_compaction"`; CLI/TUI show `you [automatic]: continue`. Manual `/compact` does not add this continuation just because auto mode is enabled.
+
+Failure stops continuation. Before checkpoint commit, the prior active file remains authoritative; afterward, the new checkpoint does. No request is sent without durable continuation input, and steering is acknowledged only after append succeeds. Fix the bounded, sanitized reported error, then retry the primary input or child task. `/compact` and `/new` are primary-session recovery commands, not child commands.
+
 ### Compaction visibility and authority
 
-Mission Control reconciles each manual or automatic compaction into exactly one primary transcript card. The card first shows progress, then replaces it with the sanitized checkpoint summary when compaction completes; the same summary is retained in the existing child compaction activity item, with bounded display projection and truncation metadata. Classic, plain, and rich CLI output remain status-only. A committed checkpoint remains authoritative even if continuation validation or append work fails afterward. Reopening a session rebuilds the summary card from the durable checkpoint event. Cancellation does not discard a committed summary.
+Mission Control shows one primary transcript card per compaction: progress becomes the sanitized checkpoint summary. Child compaction activity retains the same summary with bounded display/truncation metadata. Classic, plain, and rich CLI output show status only. Reopening a session rebuilds the summary card from its checkpoint. Cancellation or a later continuation failure does not discard a committed checkpoint.
 
+### Handle context limits
 
-Incomplete provider streams in primary and child agent loops receive one ephemeral automatic continuation when recoverable partial assistant text or parser-only partial tool-call progress exists and no completed tool call or provider function-response item entered agent state. This includes transport/body failures: incomplete tool arguments are abandoned and never executed or reconstructed. Recovery appends available partial assistant text plus `Continue` only to in-memory provider replay, emits `AutomaticUserPrompt`, and does not persist synthetic `user_input`; completed tool/protocol items, cancellation, and a second failure remain terminal.
+| Setting | Default |
+| --- | ---: |
+| `agent.context.enabled` | `true` |
+| `agent.context.max_tokens` | `128000` |
+| `agent.context.reserve_tokens` | `16384` |
+| `agent.context.keep_recent_tokens` | `20000`; only bounded non-provider helpers, not active replay |
 
-Context budget resolution starts from the global/default `agent.context` settings, then uses cached model-catalog context-window metadata when available, then applies `agent.context.model_overrides["provider/model"]` when the active provider/model key matches exactly. Explicit overrides win over cached catalog metadata and affect normal runs, context usage display, and `/compact` request-fit checks. They are local budget settings only; setting a larger limit than the provider really supports can still produce a provider-side rejection.
+Budget resolution starts with global/default context settings, uses cached model-catalog context-window metadata when available, then applies exact `agent.context.model_overrides["provider/model"]`. Overrides affect normal runs, context display, and compaction fit checks. They cannot increase the provider's actual limit.
 
-Token counting is local. The agent loop uses `tiktoken-rs` with embedded `o200k_base` and `cl100k_base` tokenizer tables, selects by model family, and projects token budget without a provider round-trip.
+Counting is local: `tiktoken-rs` uses embedded `o200k_base`/`cl100k_base` tables selected by model family, without a provider round-trip. Catalog budgets use explicit context/input metadata only, never output-token limits.
 
-If full assembled request exceeds `agent.context.max_tokens - agent.context.reserve_tokens` while `agent.context.enabled` is `true`, an eligible persisted primary or child run preflights automatic compaction before recording or sending current input. This hard-budget rescue is independent of configured post-turn trigger. It preserves expanded prompt injections, verifies current input fits after compaction, then sends original input once; no automatic `continue` follows. Child preflight rotates only that child session. Preflight does not run when automatic compaction is disabled, the relevant session is absent, cancellation is already active, or prompt plus static request content exceeds hard budget even without history. Current remediation is run `/compact` for a primary session, choose a larger compaction model/context override, shorten current input, or start `/new`.
+If the full request exceeds `max_tokens - reserve_tokens`, eligible persisted primary/child runs can automatically compact before recording or sending the current input, independently of the post-turn trigger. This preflight preserves expanded prompt injections, checks fit, and sends the original input once without an automatic `continue`. It requires enabled auto compaction, a session, no active cancellation, and input plus static request content that fits without history. Child preflight rotates only that child's session.
 
-`agent.context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
+If preflight cannot help, use `/compact` for a primary session, choose a larger compaction model/context override, shorten the input, or use `/new`.
+
+### Recover an incomplete stream
+
+Primary and child loops allow one ephemeral continuation for recoverable partial assistant text or parser-only partial tool-call progress, provided no completed tool call or provider function-response item entered agent state. This includes transport/body failures. Incomplete arguments are abandoned, never executed or reconstructed.
+
+Recovery adds available partial assistant text plus `Continue` only to in-memory replay and emits `AutomaticUserPrompt`; it does not persist synthetic `user_input`. Completed tool/protocol items, cancellation, or a second failure remain terminal.
+
+### Export a session
+
+`/export` creates `$MC_HOME/exports/<session-id>-<UTC>[-N].zip` for the active persisted session. It is Unix-only in v1, accepts no arguments or custom destination, never overwrites, and has no import command. It neither changes the active session nor calls a provider.
+
+The ZIP contains byte-for-byte session JSONL, optional primary metadata, immutable compaction generations, referenced child JSONL/metadata/history, and `manifest.json` with sizes, SHA-256 digests, child relationships, and completeness warnings. Missing/unsafe optional descendants are omitted with bounded warnings; missing/unsafe primary data aborts. Session locks remain held through publication.
+
+The archive is unencrypted and contains raw, potentially sensitive session, project, and tool data. Owner-private permissions do not make it safe to share. Mission Control runs export off the UI loop while idle; see [TUI export behavior](mission-control-tui.md#switch-or-export-a-session).
+
+### Delete old sessions
+
+`/prune-sessions` uses 30 days; `/prune-sessions 7` uses seven. The argument must be a positive integer. Deletion is permanent for resume purposes. Mission Control rejects pruning during an active prompt/tool run.
+
+Manual pruning considers only regular top-level `*.jsonl` files with valid IDs. Age comes from the latest valid event timestamp, or mtime for empty/malformed legacy files. Files at or newer than the cutoff and live writer leases stay. It ignores directories, nested files, symlinks, other extensions, caches, auth/settings, and non-session data.
+
+After deleting primary data, pruning attempts its metadata sidecar, validated `.history` archive, checkpoint ledger, and unreferenced checkpoint blobs. Other ledgers' blobs stay. It continues after individual failures, reporting deleted/skipped-active/failed counts with bounded categories such as `permission_denied` or `not_found`, never raw paths, content, or OS error chains.
+
+Background cleanup uses `sessions.retention_days`; see [Configuration](configuration.md) to set or disable it. It is scheduled before TUI entry on an unjoined thread, may overlap startup, and never blocks readiness or fails startup. It reuses manual primary pruning, then removes old subagent JSONL by mtime and associated artifacts. It also retries old orphan sidecars/history/ledgers and unreferenced blobs. Fresh sessions, the active primary, and live writers stay; filesystem cleanup is best effort.
+
+### Repair legacy permissions
+
+```sh
+magi-code sessions repair-permissions --dry-run
+magi-code sessions repair-permissions
+```
+
+The command resolves `MC_HOME` first. Default mode prompts on a TTY; `--yes` applies non-interactively and conflicts with `--dry-run`. It repairs only recognized legacy objects, never recurses or follows links, and fails closed on unknown/unsafe entries. Inspect unsafe layouts manually. Windows permission repair is unsupported.
+
+On Unix, session roots must be non-symlink, owner-private directories (`0700` or stricter). Primary JSONL and metadata must be owner-private regular files (`0600` or stricter) named from validated IDs. Opens use no-follow protection and bind objects to expected paths; unsafe owners, permissions, links, directories, or replacements are rejected rather than followed.
+
+### File checkpoints
+
+`/changes` reads per-session ledgers under `~/.magi-code/checkpoints`; `/rewind` records sanitized target turns, relative paths, statuses, and counts. Neither exposes file bytes, diffs, blob hashes, secret-looking paths, or denied paths. Older sessions without checkpoint directories simply show no changes and need no migration. See [restore controls and limits](commands-and-interfaces.md#maintain-sessions-and-restore-files).
+
+Each ledger is ordered JSONL with serialized durable appends. Blobs synchronize before their records; complete records flush and synchronize before success, including the directory on first creation. A final sync failure after visible bytes reports committed-but-undurable, avoiding blind retries. Readers retain valid records before an incomplete final record and report that tail; malformed committed middle records are corruption. Pruning shares the checkpoint mutation lock and cannot pass an in-progress blob/record publication.
+
+### Local diagnostics and cache
+
+OpenAI Responses keeps bounded local metadata per HTTP attempt: requested model, optional reported `response.model` and `x-request-id`, attempt sequence, and outcome. It is excluded from replay, recent-context text, and cache keys. A normal first-attempt success is silent. Successful retry recovery emits one informational diagnostic, or one warning if any attempt reported a model mismatch; it is also persisted. Failed requests display only the terminal provider error. Reported models may be absent or differ across attempts and are not proof of routing correctness.
 
 Normal runs do not read or write diagnostic conversation snapshots under `~/.magi-code/cache`. Token counting and replay reuse stay in memory; old snapshot files are left untouched. This is separate from provider-side prompt caching, whose hits remain opportunistic.
 
-OpenAI Codex and custom-provider model catalogs are cached under `~/.magi-code/cache/model-catalog/<provider>.json`. Catalog cache entries contain sanitized model identifiers and display metadata only, never API keys, OAuth tokens, bearer headers, account ids, or raw provider responses. Context budgets use only explicit context/input metadata; output-token limits remain separate output metadata and are never used as context-window fallback.
-
----
-
-[Back to feature docs](README.md) · [Back to repository README](../../README.md)
+Codex and custom-provider catalogs live at `cache/model-catalog/<provider>.json`. They contain sanitized model IDs/display metadata, never API keys, OAuth tokens, bearer headers, account IDs, or raw provider responses.

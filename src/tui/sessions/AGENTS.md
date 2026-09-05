@@ -1,33 +1,23 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../../AGENTS_CUSTOM.MD`-->
-# src/tui/sessions KNOWLEDGE BASE
+# Session display agent guide
 
-## OVERVIEW
-Mission Control session picker command/workflow plus history projection: `commands.rs` owns picker actions, session loading, and bounded previews; `history.rs` maps replayed events into display state.
+## Where to look
 
-## STRUCTURE
-```text
-src/tui/sessions/
-├── mod.rs       # picker module boundary and display types
-├── commands.rs  # picker commands/workflows, rows, previews, and session switching
-└── history.rs   # session event → display projection only
-```
+| Task | Location |
+| --- | --- |
+| Module facade | `mod.rs` |
+| Picker rows, preview reads, command workflows | `commands.rs` |
+| Recorded events to display state | `history.rs` |
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| Picker workflows | `commands.rs` | Picker commands, scoped rows, bounded previews, and session switching. |
-| History projection | `history.rs` | Projection-only hydration of bounded session events into display state. |
-| Durable source | `../../sessions/` | JSONL/session manager remains authoritative. |
+## Local conventions
 
-## CONVENTIONS
-- `commands.rs` owns picker command/workflow logic and bounded session reads; route durable changes through session/command APIs.
-- `history.rs` is projection-only: map bounded session events into display state without writes or command execution.
-- Treat metadata and previews as cache/navigation data; load durable truth through the session boundary when an action needs it.
-- Keep list ordering, selection bounds, preview size, and display labels deterministic. Normalize paths for display without exposing sensitive internals.
-- Picker actions return controller commands; opening, resuming, pruning, or rewinding use explicit command/session runtime boundaries.
-- Sanitize preview text and preserve redaction/byte caps. Missing or corrupt metadata should degrade to a bounded row, not crash the TUI.
+- `commands.rs` may read session files and invoke owning command/session APIs. `history.rs` only hydrates display state; do not execute commands or write session data there.
+- Picker rows use metadata summaries filtered to the resolved cwd scope and reverse manager ordering. Metadata and preview text are not durable session truth.
+- Preserve preview scan limits in both directions, event caps, and message caps. Missing files yield empty previews; failures become compact error states.
+- Partial previews must remain marked partial rather than implying that a bounded scan found the entire history.
+- `preserve_critical_tui_events` requeues critical events in order while discarding preview traffic. Do not lose final reconciliation during session workflows.
+- History hydration preserves recorded timestamps and automatic-prompt provenance; it groups reasoning and restores terminal assistant text without duplicating streamed chunks.
+- Keep subagent replay JSON size and hydration depth bounded. Sanitize/redact projected history and preview text before display.
 
-## ANTI-PATTERNS
-- Do not write JSONL, trust stale sidecars as truth, or embed full session content in UI state.
-- Do not render malformed line text, credentials, raw provider data, or unbounded previews.
-- Do not let history projection execute commands or let a picker bypass action routing.
+## Boundary
+
+Route switch results through the controller's request/session validation. A picker preview must never replace active session state directly.

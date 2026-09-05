@@ -2,133 +2,98 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
+## Install and start
 
-Install, run, and manually update `magi-code` from crates.io, a source checkout, or a GitHub release tag.
-
-## Requirements
-
-- Rust 1.88.0+ toolchain with Cargo: <https://rustup.rs/>
-- Network access for live provider calls.
-- Credentials for at least one provider:
-  - ChatGPT/Codex OAuth for `openai-codex`;
-  - Anthropic API key via `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth;
-  - or a configured OpenAI-compatible custom provider.
-- Content search uses the native bounded Rust `grep` engine; external `rg`/ripgrep is not required. `ffgrep` remains a compatibility alias.
-
-Check your local tools:
+You need [Rust 1.88.0+ with Cargo](https://rustup.rs/), network access for live provider calls, and a configured provider. Built-in content search does not require ripgrep; `ffgrep` remains an alias for `grep`.
 
 ```sh
 rustc --version
 cargo --version
-rg --version   # optional
+cargo install magi-code --locked
 ```
 
-## Quick start
+This installs the latest published version. To select the README's release explicitly:
+
+```sh
+cargo install magi-code --version 0.74.2 --locked
+```
+
+Make sure Cargo's bin directory is on `PATH`, then launch from the repository you want to work in:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+cd /path/to/your/repository
+magi-code
+```
+
+Connect a provider in the interactive shell or Mission Control:
+
+```text
+/login
+/login openai-codex
+```
+
+Use ChatGPT/Codex OAuth, an Anthropic API key, or a configured OpenAI-compatible provider. See [Provider authentication](provider-authentication.md).
+
+```sh
+magi-code --print "Summarize this repository."
+magi-code --tui
+```
+
+A trailing prompt without `--print` uses the same one-shot print path:
+
+```sh
+magi-code "Summarize the current directory."
+```
+
+## Update manually
+
+Choose a published version and reinstall it:
+
+```sh
+cargo install magi-code --version X.Y.Z --locked --force
+```
+
+Publication and updates are manual. There is no self-update command. Cargo uses its own authentication; magi-code neither accesses Cargo credentials nor uses provider credentials for installation.
+
+## Build or install from source
 
 ```sh
 git clone https://github.com/magimetal/magi-code.git
 cd magi-code
 cargo build
 cargo run --bin magi-code -- --help
-```
-
-Start an interactive shell through Cargo:
-
-```sh
 cargo run --bin magi-code --
-```
-
-Authenticate from the interactive shell:
-
-```text
-/login openai-codex
-```
-
-Run a script-safe one-shot prompt:
-
-```sh
-cargo run --bin magi-code -- --print "Summarize this repository."
-```
-
-Launch Mission Control:
-
-```sh
-cargo run --bin magi-code -- --tui
-```
-
-## Install and run
-
-### Run through Cargo
-
-```sh
-cargo run --bin magi-code
 cargo run --bin magi-code -- --print "Find the main entrypoints."
 cargo run --bin magi-code -- --tui
 ```
 
-A trailing prompt without `--print` uses the same one-shot print path:
+Run a built binary or install the checkout:
 
 ```sh
-cargo run --bin magi-code -- "Summarize the current directory."
-```
-
-### Run a built binary
-
-```sh
-cargo build
 ./target/debug/magi-code
-
 cargo build --release
 ./target/release/magi-code
-```
-
-### Install from this clone
-
-```sh
 cargo install --path . --locked
-magi-code
 ```
 
-Make sure Cargo's bin directory is on `PATH`:
+### Install from a GitHub tag
 
-```sh
-export PATH="$HOME/.cargo/bin:$PATH"
-```
-
-### Install from crates.io
-
-After first publication, install exact version:
-
-```sh
-cargo install magi-code --version X.Y.Z --locked
-```
-
-Update by choosing and reinstalling an exact version:
-
-```sh
-cargo install magi-code --version X.Y.Z --locked --force
-```
-
-Publication and updates are manual operator actions. `magi-code` has no self-update command and does not access Cargo credentials.
-
-### Install from GitHub
-
-GitHub tags remain release references and source-install fallback:
+Tags are release references and a source-install fallback:
 
 ```sh
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked magi-code
 ```
 
-Do not use `main` as normal install target.
-
-For a moving development snapshot:
+Use `main` only for a moving development snapshot, not a normal release install:
 
 ```sh
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force magi-code
 ```
 
-### Recommended aliases
+## Optional aliases
+
+The crate ships one binary, `magi-code`, not `mc`. Add aliases in your shell if useful:
 
 ```sh
 alias mc='magi-code'
@@ -136,19 +101,10 @@ alias mcp='magi-code --print'
 alias mcc='magi-code --continue'
 ```
 
-For a checked-out development copy that you do not want to install:
+To run an uninstalled development checkout from another repository:
 
 ```sh
 alias magi-code-dev='cargo run --manifest-path /absolute/path/to/magi-code/Cargo.toml --bin magi-code --'
-```
-
-Use it from any repository:
-
-```sh
 magi-code-dev
 magi-code-dev --print "Summarize this repo."
 ```
-
----
-
-[Back to feature docs](README.md) · [Back to repository README](../../README.md)

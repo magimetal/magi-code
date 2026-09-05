@@ -1,29 +1,25 @@
-# src/tui/render agent guide
-
-## Overview
-
-Pure Ratatui projection for Mission Control panes, modals, transcript cards, activity details, prompt input, and redacted display text.
+# Render agent guide
 
 ## Where to look
 
-| Need | Path | Signal |
-| --- | --- | --- |
-| Render entry | `mod.rs` | `draw`, pane dispatch, modal geometry, and shared helpers. |
-| Transcript widget | `transcript.rs` | Visible lines, scroll labels, title, selection, and transcript pane layout. |
-| Shared transcript projection | `../transcript_projection.rs` | Windowed visible lines and selection overlay built from card primitives. |
-| Activity | `activity.rs` | Tree rows, detail lines, roles, and redaction. |
-| Prompt | `prompt.rs` | Wrapping, cursor/selection, bash styling, and autocomplete overlay. |
-| Modals | `modals/` | Pure provider, session, skill, tool, usage, MCP, auth, and system-prompt views. |
+| Task | Location |
+| --- | --- |
+| Frame drawing, shared pane helpers | `mod.rs` |
+| Transcript pane and scroll labels | `transcript.rs` |
+| Activity tree/detail projection | `activity.rs` |
+| Prompt, cursor, selection, completion overlay | `prompt.rs` |
+| Header projection | `header.rs` |
+| Top-modal dispatch and shared geometry | `modals/mod.rs` |
+| Auth, model, session, settings, usage views | Corresponding files in `modals/` |
+| Subagent timeline and theme picker | `modals/subagent_viewer.rs`, `modals/theme.rs` |
 
 ## Local conventions
 
-- Render functions consume state and a `Rect`; they do not mutate state, apply events, send channels, or call worker/provider/session/config code.
-- Keep the same state and rect deterministic. Guard zero-size panes and use saturating coordinate, wrap, and scroll arithmetic.
-- Keep transcript projection windowed. Card formatting belongs in `../transcript_cards/`; selection-aware orchestration belongs in `../transcript_projection.rs`.
-- Use shared display roles/helpers for markdown, code, diff, activity, and transcript text. Redact and sanitize before spans, modals, details, copied text, and snapshots.
-- TestBackend tests prove layout/labels/projection only, not real TTY compatibility, throughput, or flush behavior.
-
-## Boundaries
-
-- Do not persist layout, focus, scroll, cursor, modal, or cache state; do not render secrets, unredacted URLs, raw control sequences, or unbounded diagnostics.
-- Do not reintroduce TachyonFX or duplicate domain parsing, wrapping, card, or selection logic across panes.
+- Draw from display state; do not apply events or perform provider, worker, config, or session operations here.
+- Keep layout deterministic for the supplied state and rectangle. Guard empty areas and use saturating coordinate/scroll arithmetic.
+- `render_scroll_view_persistent_impl` copies scroll state locally before rendering; do not write widget-adjusted offsets back into application state from drawing.
+- Preserve windowed transcript projection. Card formatting belongs in `../transcript_cards/`; selection overlays belong in `../transcript_projection.rs`.
+- Reuse shared display roles for markdown, code, diffs, and activity rather than parsing the same content per pane.
+- Modal geometry helpers are also exported for input hit testing. Update drawing and hit targets together, including tiny-area behavior and list windows.
+- `draw_top_modal` follows `state.top_modal()`; modal renderers display workflow state, while controller actions perform durable changes.
+- Preserve bounded/redacted modal text and stable help labels. Do not reintroduce TachyonFX effects into this projection layer.

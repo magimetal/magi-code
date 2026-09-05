@@ -10,9 +10,10 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-// Cache schema 8 invalidates catalogs built before Codex service-tier metadata.
+// Cache schema 8 invalidates catalogs built before Codex service-tier metadata. Enrichment version 3 invalidates catalogs built before provider reasoning metadata parsing.
 pub(super) const CACHE_SCHEMA_VERSION: u32 = 8;
-pub(super) const ENRICHMENT_VERSION: u32 = 2;
+pub(super) const ENRICHMENT_VERSION: u32 = 3;
+
 pub(super) const CATALOG_TTL_HOURS: i64 = 24;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -23,6 +24,8 @@ pub(super) struct CatalogCacheFingerprint {
     pub(super) models_dev_provider: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) extra_models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) codex_client_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,15 +55,21 @@ pub(crate) fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<Path
     }
 }
 
-pub(super) fn built_in_catalog_cache_fingerprint() -> CatalogCacheFingerprint {
+pub(super) fn built_in_catalog_cache_fingerprint(provider: &str) -> CatalogCacheFingerprint {
     CatalogCacheFingerprint {
         enrichment_version: Some(ENRICHMENT_VERSION),
+        codex_client_version: (provider == crate::providers::OPENAI_CODEX_PROVIDER)
+            .then(|| crate::providers::CODEX_MODEL_CATALOG_CLIENT_VERSION.to_string()),
         ..Default::default()
     }
 }
 
 pub(super) fn read_catalog_cache(paths: &McPaths, provider: &str) -> Option<CachedCatalog> {
-    read_catalog_cache_with_fingerprint(paths, provider, &built_in_catalog_cache_fingerprint())
+    read_catalog_cache_with_fingerprint(
+        paths,
+        provider,
+        &built_in_catalog_cache_fingerprint(provider),
+    )
 }
 
 pub(super) fn read_custom_provider_catalog_cache(
@@ -76,8 +85,8 @@ pub(super) fn read_catalog_cache_for_configured_provider(
     paths: &McPaths,
     provider: &str,
 ) -> Option<CachedCatalog> {
-    // These are the only built-in catalogs. Keep the cache layer independent from provider
-    // implementations; provider transport code depends on the catalog types.
+    // These are the only built-in catalogs. Keep cache validation separate from provider
+    // transport implementations; provider-specific identity metadata is populated above.
     if matches!(provider, "openai-codex" | "anthropic") {
         return read_catalog_cache(paths, provider);
     }
@@ -129,6 +138,7 @@ pub(super) fn custom_provider_catalog_cache_fingerprint(
             effective_custom_provider_models_dev_namespace(provider, custom).to_string(),
         ),
         extra_models: crate::config::normalized_extra_models(&custom.extra_models)?,
+        ..Default::default()
     })
 }
 
@@ -140,7 +150,7 @@ pub(crate) fn write_catalog_cache(
     write_catalog_cache_with_fingerprint(
         paths,
         provider,
-        &built_in_catalog_cache_fingerprint(),
+        &built_in_catalog_cache_fingerprint(provider),
         entries,
     )
 }

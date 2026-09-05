@@ -2,24 +2,27 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
+## Protect credentials and local data
 
-Keep credentials out of docs, sessions, transcripts, update flows, and provider-mismatched auth paths while understanding local tool boundaries.
+- Never commit `auth.json`, tokens, API keys, account ids, live auth output, or transcripts containing secrets. Review tool calls and output in sensitive repositories.
+- Keep `settings.json` non-secret. Use environment references for sensitive MCP HTTP headers and store MCP OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`.
+- Use provider-keyed auth: Codex requires OAuth; Anthropic uses `ANTHROPIC_API_KEY` or the `anthropic` API-key record. OpenAI keys are not substitutes for either.
+- Prefer environment variables for short-lived tests and private `auth.json` for longer-lived use. On Unix, it must be owner-only (`0600` or stricter); CLI writes use `0600` and reject symlinked auth files before parsing.
+- Provider credentials authenticate assistant transport only, never Cargo, Git, or GitHub. Cargo installation uses Cargo's own authentication and is not performed by magi-code.
+- Search tools read `EXA_API_KEY` only from the process environment, not settings/auth files or other provider keys.
+- Set `MC_HOME` to isolate test config/state; otherwise files live under `~/.magi-code`. To inspect broad legacy session permissions, run `magi-code sessions repair-permissions --dry-run`. The repair never follows links or recurses and fails closed on unsafe layouts. See [Troubleshooting](troubleshooting.md#session-context-and-skill-problems).
 
-## Details
+Codex refreshes OAuth before applicable use, performs network exchange outside auth locks, and rejects stale/competing refresh writes. Provider generations survive logout. See [Provider authentication](provider-authentication.md).
 
-- Do not commit `~/.magi-code/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
-- Use provider-keyed auth records so OpenAI API keys and Codex OAuth tokens cannot be confused.
-- For Anthropic, use `ANTHROPIC_API_KEY` or the provider-keyed `anthropic` API-key record; OAuth and OpenAI keys are not substitutes.
-- Prefer environment variables for short-lived local smoke tests and `~/.magi-code/auth.json` with restrictive permissions for longer-lived local use.
-- On Unix, `auth.json` must be owner-only (`0600` or stricter); CLI writes use `0600`, and symlinked auth files are rejected before parsing.
-- Review tool calls and transcript output when working in sensitive repositories.
-- Provider credentials are assistant transport credentials only. They are never used for Cargo, Git, or GitHub authentication.
-- Set `MC_HOME` to an isolated directory when testing with disposable config/state.
-- `read` URL resources fetch public HTTP(S) only: no auth/custom headers/cookies/body, no redirects, no JavaScript rendering, and no local/private destinations; 512 KiB download cap and 48 KiB redacted output cap. It rejects private, loopback, link-local, unspecified, and multicast resolved IPs before network access and pins validated DNS addresses into the request.
-- `web_extract` is advertised only when compatibility probes accept a compatible external `ax` for the current provider-run invocation. It uses the same protected public URL fetch, accepts successful HTML GETs only, and allows no redirects, no JavaScript rendering, and no local/private destinations; authentication, custom headers, cookies, bodies, and custom methods are rejected. It uses no ambient proxy and passes decoded HTML—not a URL—to `ax` through stdin. Detection runs once for that invocation and is cached for inherited subagents; it does not copy, hash, or cryptographically pin the binary.
-- The `ax` child runs directly with a minimized environment; compatibility probes use the Ast-grep/`ax` probe profile below, while HTML execution uses the direct-`ax` profile below. It is bounded to 30s, 64 KiB stdout, and 16 KiB stderr. Failed parser output is discarded; no `ax` URL fetch or cache is used. Magi-code never installs `ax` or rewrites `curl`; install the separate binary only through the official [ax install guidance](https://ax.yusuke.run/#install).
-- `bash` / `shell` has guardrails but no OS-level isolation. Use additional sandboxing for hostile repositories or untrusted prompts.
+MCP names must be `mcp__<server>__<tool>`, at most 64 UTF-8 bytes total. Both components must be non-empty ASCII letters, digits, `_`, or `-`, without `__`. Server ids cannot end in `_`; tool names may. See [MCP tools](mcp-stdio-tools.md).
+
+## Understand tool boundaries
+
+`bash`/`shell` guardrails are not OS-level isolation. Sandbox hostile repositories or untrusted prompts separately. File containment checks also do not prevent every filesystem race; see [Tools and safety](tools-and-safety.md#safety-boundaries).
+
+`read` URL resources accept only public HTTP(S): no auth, custom headers, cookies, bodies, redirects, JavaScript, or local/private destinations. Downloads are capped at 512 KiB and redacted output at 48 KiB. Resolved private, loopback, link-local, unspecified, and multicast IPs are rejected before network access; validated DNS addresses are pinned.
+
+`web_extract` uses the protected fetch for successful public HTML GETs only, with no custom methods or ambient proxy. It passes decoded HTML, not a URL, to a compatible external `ax` through stdin. Detection is once per provider-run invocation and inherited by subagents; it caches the path/version without copying, hashing, or cryptographically pinning the binary. Parser runs use the profiles below and are capped at 30s, 64 KiB stdout, and 16 KiB stderr. Failed output is discarded; `ax` fetching/cache are not used. Magi-code never installs `ax` or rewrites `curl`. Use official [ax install guidance](https://ax.yusuke.run/#install); full [extraction limits](tools-and-safety.md#web_extract-contract) are in the tool reference.
 
 ## Subprocess environment boundaries
 
@@ -36,7 +39,3 @@ The profiled child processes below use explicit deny-by-default environment prof
 | MCP stdio | `PATH` plus the Windows startup baseline on Windows, then the explicit configured MCP `env` overlay. |
 
 For the Shell, Ast-grep/`ax` probe, and Browser profiles, the locale entries are exactly `LC_CTYPE`, `LC_NUMERIC`, `LC_TIME`, `LC_COLLATE`, `LC_MONETARY`, `LC_MESSAGES`, `LC_PAPER`, `LC_NAME`, `LC_ADDRESS`, `LC_TELEPHONE`, `LC_MEASUREMENT`, `LC_IDENTIFICATION`, and `LC_ALL`; no other `LC_*` variables are included. The Windows startup baseline is exactly `ComSpec`, `PATHEXT`, `SystemRoot`, and `WINDIR`, where the profile includes it. These are environment controls, not OS-level sandboxing; host and explicitly configured child processes retain normal permissions.
-
----
-
-[Back to feature docs](README.md) · [Back to repository README](../../README.md)

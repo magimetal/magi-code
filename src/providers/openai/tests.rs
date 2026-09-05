@@ -166,12 +166,29 @@ fn custom_request_headers_resolve_stable_conversation_ids_for_inference_only() {
 
 #[test]
 fn codex_headers_use_codex_cli_rs_user_agent() {
-    let expected = "codex_cli_rs/0.144.0";
+    let expected = "codex_cli_rs/0.153.2";
 
     assert_eq!(codex_sse_headers("token", "acct")["user-agent"], expected);
     assert_eq!(
         codex_model_catalog_headers("token", "acct")["user-agent"],
         expected
+    );
+}
+
+#[test]
+fn codex_catalog_request_uses_compatible_client_version() {
+    let provider = OpenAiCodexProvider::new(
+        "gpt-5.5",
+        "<TOKEN>",
+        Some("acct".to_string()),
+        NoopTransport,
+    );
+
+    let request = provider.build_model_catalog_request().unwrap();
+
+    assert_eq!(
+        request.url,
+        "https://chatgpt.com/backend-api/codex/models?client_version=0.153.2"
     );
 }
 
