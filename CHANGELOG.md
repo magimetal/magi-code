@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added full-runtime streamed agent turns to the app-service protocol, including fresh or existing sessions, ordered assistant deltas, authoritative terminal text, and cancellation on request or stdio EOF (issue [#464](https://github.com/magimetal/magi-code/issues/464)).
 - Added application-service authentication status, transient Codex OAuth login/callback/cancellation events, and confirmed provider logout, with protected shared storage and stale-login protection (issue [#466](https://github.com/magimetal/magi-code/issues/466)).
 - Added application-service session list/create/open/replay/close operations, bounded durable replay with resumable cursors and gap/resync flags, exclusive attachments, and cancellation-aware close without deleting history (issue [#465](https://github.com/magimetal/magi-code/issues/465)).
+- Added application-service provider/model catalogs, explicit catalog refresh, and scoped selection, reasoning, and fast-mode settings with bounded responses that omit credentials and reload settings for new turns (issue [#467](https://github.com/magimetal/magi-code/issues/467)).
 
 ### Fixed
 

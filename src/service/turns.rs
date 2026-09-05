@@ -86,11 +86,26 @@ impl ServiceRuntime {
     }
 
     pub(crate) fn current_provider_auth_ready(&self) -> Result<bool> {
-        self.config.current_store_provider_auth_ready()
+        self.reloaded()?.config.current_store_provider_auth_ready()
+    }
+
+    fn reloaded(&self) -> Result<Self> {
+        let mut runtime = self.clone();
+        let settings = crate::config::read_settings(&self.config.paths)?;
+        runtime.config = EffectiveConfig::from_loaded_settings(
+            self.config.paths.clone(),
+            CliConfigOverrides::default(),
+            settings.clone(),
+        )?;
+        // Only these frontend-controlled settings change without rebuilding runtime resources.
+        runtime.settings.selected_model = settings.selected_model;
+        runtime.settings.fast = settings.fast;
+        Ok(runtime)
     }
 }
 
 pub(crate) enum TurnWorkerMessage {
+    Configuration(super::dispatcher::ServiceOutbound),
     Delta {
         turn_id: String,
         event: ServiceEvent,
@@ -287,6 +302,7 @@ impl ServiceTurnManager {
         let (turn_id, event, is_terminal) = match message {
             TurnWorkerMessage::Delta { turn_id, event } => (turn_id, event, false),
             TurnWorkerMessage::Terminal { turn_id, event } => (turn_id, event, true),
+            TurnWorkerMessage::Configuration(_) => return None,
         };
         let active = self.active.get_mut(&turn_id)?;
         if active.terminal_seen {
@@ -489,12 +505,13 @@ fn run_turn_worker(job: TurnWorkerJob) {
         turn_id.clone(),
     );
     let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let runtime = job.runtime.reloaded()?;
         agent::runner::run_provider_once_streaming(
-            &job.runtime.config,
-            &job.runtime.instructions,
-            &job.runtime.skills,
+            &runtime.config,
+            &runtime.instructions,
+            &runtime.skills,
             agent::runner::ProviderRunOptions {
-                settings: Some(job.runtime.settings.clone()),
+                settings: Some(runtime.settings.clone()),
                 prompt: &job.prompt,
                 session: Some(&job.session),
                 cwd: &job.runtime.cwd,
@@ -733,6 +750,34 @@ mod tests {
             cwd: temp.path().to_path_buf(),
             mcp: None,
         })
+    }
+
+    #[test]
+    fn new_turn_snapshot_reloads_frontend_settings_without_mutating_running_snapshot() {
+        let env = crate::test_support::env::env_lock();
+        let _provider = env.save("MC_PROVIDER");
+        let _model = env.save("MC_MODEL");
+        env.remove_var("MC_PROVIDER");
+        env.remove_var("MC_MODEL");
+        let temp = TempDir::new().unwrap();
+        let original = runtime(&temp);
+        original.config.paths.ensure_runtime_dirs().unwrap();
+        let mut settings = Settings::default();
+        settings.selected_model.provider = Some("anthropic".into());
+        settings.selected_model.model = Some("claude-new".into());
+        settings.selected_model.thinking_level = Some(crate::thinking::ThinkingLevel::High);
+        settings.fast.enabled = true;
+        crate::config::write_settings(&original.config.paths, &settings).unwrap();
+        let updated = original.reloaded().unwrap();
+        assert_eq!(updated.config.provider.as_deref(), Some("anthropic"));
+        assert_eq!(updated.config.model.as_deref(), Some("claude-new"));
+        assert_eq!(
+            updated.config.thinking_level,
+            crate::thinking::ThinkingLevel::High
+        );
+        assert!(updated.settings.fast.enabled);
+        assert_eq!(original.config.model.as_deref(), Some("test-model"));
+        assert!(!original.settings.fast.enabled);
     }
 
     fn request(id: &str, method: &str, payload: Value, session_id: Option<&str>) -> ServiceRequest {
