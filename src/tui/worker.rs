@@ -274,11 +274,13 @@ pub(super) fn apply_worker_final_event(
 ) -> WorkerFinalEventEffect {
     match event {
         WorkerFinalEvent::Done => {
+            state.highlight_live_completion(std::time::Instant::now());
             state.finish_assistant_streaming();
             state.status = "run complete".to_string();
             WorkerFinalEventEffect::None
         }
         WorkerFinalEvent::RunCanceled { prompt } => {
+            state.activity_motion = Default::default();
             state.finish_assistant_streaming();
             let preview = crate::tui::transcript::sanitize_preview(&prompt);
             state.mark_running_prompt_canceled();
@@ -287,6 +289,7 @@ pub(super) fn apply_worker_final_event(
             WorkerFinalEventEffect::None
         }
         WorkerFinalEvent::Error(error) => {
+            state.activity_motion = Default::default();
             state.finish_assistant_streaming();
             if error.starts_with("provider not configured for '")
                 || error.starts_with("openai-codex credential refresh failed:")

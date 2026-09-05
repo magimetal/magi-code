@@ -24,9 +24,20 @@ use footer::draw_prompt_footer;
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
     let is_bash_mode = state.prompt_starts_with_bang();
-    let block = prompt_block(theme, state.is_prompt_focused(), is_bash_mode)
-        .title(prompt_status_title(state, is_bash_mode, theme))
-        .title(prompt_agent_title(state, theme).alignment(Alignment::Right));
+    let agent_title = prompt_agent_title(state, theme);
+    let available = usize::from(area.width.saturating_sub(2));
+    let show_agent = available >= agent_title.width() + 30;
+    let status_width = available.saturating_sub(if show_agent {
+        agent_title.width() + 1
+    } else {
+        0
+    });
+    let mut block = prompt_block(theme, state.is_prompt_focused(), is_bash_mode).title(
+        prompt_status_title(state, is_bash_mode, theme, status_width),
+    );
+    if show_agent {
+        block = block.title(agent_title.alignment(Alignment::Right));
+    }
     let inner = block.inner(area);
     frame.render_widget(block, area);
     draw_prompt_footer(frame, area, state);
@@ -65,6 +76,7 @@ fn prompt_status_title(
     state: &MissionControlState,
     is_bash_mode: bool,
     theme: MissionControlTheme,
+    width: usize,
 ) -> Line<'static> {
     if state.status.is_empty()
         && !state.running_prompt_cancelable()
@@ -97,7 +109,7 @@ fn prompt_status_title(
         }
     }
     if !state.status.is_empty() {
-        spans.push(Span::styled(state.status.clone(), title_style));
+        spans.extend(animated_status_spans(state, title_style));
     }
     if state.running_prompt_cancelable() {
         spans.push(Span::styled(" ", title_style));
@@ -105,6 +117,43 @@ fn prompt_status_title(
         spans.push(Span::styled(" to cancel", title_style));
     }
     spans.push(Span::styled(" ", title_style));
+    let title = Line::from(spans);
+    if title.width() > width {
+        return compact_status_title(state, title_style, width);
+    }
+    if state.activity_motion_running() && title.width() + 9 <= width {
+        let mut spans = title.spans;
+        spans.insert(
+            1,
+            Span::styled(format!("{} ", state.activity_scanner()), title_style),
+        );
+        return Line::from(spans);
+    }
+    title
+}
+
+fn compact_status_title(state: &MissionControlState, style: Style, width: usize) -> Line<'static> {
+    let cancel = state.running_prompt_cancelable() && width >= 7;
+    let cancel_suffix = if cancel && width >= 18 {
+        " to cancel "
+    } else {
+        ""
+    };
+    let remaining = width.saturating_sub(if cancel { 7 + cancel_suffix.len() } else { 0 });
+    let mut text = String::new();
+    let mut used = 0;
+    for grapheme in state.status.graphemes(true) {
+        used += UnicodeWidthStr::width(grapheme);
+        if used > remaining {
+            break;
+        }
+        text.push_str(grapheme);
+    }
+    let mut spans = vec![Span::styled(text, style)];
+    if cancel {
+        spans.push(hotkey_span_with_theme(state.theme, "[Alt-C]"));
+        spans.push(Span::styled(cancel_suffix, style));
+    }
     Line::from(spans)
 }
 
@@ -318,6 +367,15 @@ pub(super) fn draw_autocomplete(
     frame.render_widget(block, area);
     let text_area = render_overlay_fill_horizontal_with_theme(frame, inner, theme);
     frame.render_widget(Paragraph::new(lines).style(theme.panel_alt()), text_area);
+}
+
+fn animated_status_spans(state: &MissionControlState, title_style: Style) -> Vec<Span<'static>> {
+    let style = if state.completion_highlight_visible() && state.status == "run complete" {
+        title_style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+    } else {
+        title_style
+    };
+    vec![Span::styled(state.status.clone(), style)]
 }
 
 #[cfg(test)]
@@ -618,6 +676,63 @@ mod tests {
         assert_eq!(
             metadata_text(&state),
             " [Alt-M] openai-codex/gpt-5.5 [Alt-T] (default) • Fast: WillRequest "
+        );
+    }
+
+    #[test]
+    fn activity_scanner_bounces_and_yields_to_cancel_label_on_narrow_titles() {
+        let mut state = MissionControlState::default();
+        state.start_running_prompt("work".into());
+        state.status = "e\u{301}界working".into();
+        let first = prompt_status_title(&state, true, state.theme, 100);
+        assert!(first.to_string().contains("[>.....]"));
+        state.activity_motion.phase = 5;
+        assert_eq!(state.activity_scanner(), "[.....<]");
+        state.activity_motion.phase = 6;
+        assert_eq!(state.activity_scanner(), "[....<.]");
+        state.activity_motion.phase = 10;
+        assert_eq!(state.activity_scanner(), "[>.....]");
+        for width in [0, 1, 8, 18, 24, 40] {
+            let title = prompt_status_title(&state, true, state.theme, width);
+            assert!(title.width() <= width);
+            if width >= 18 {
+                assert!(title.to_string().contains("[Alt-C] to cancel"));
+            }
+        }
+        state.reduced_motion = true;
+        assert!(
+            !prompt_status_title(&state, true, state.theme, 100)
+                .to_string()
+                .contains("[>.....]")
+        );
+        state.reduced_motion = false;
+        state.request_running_prompt_cancel();
+        assert!(
+            !prompt_status_title(&state, true, state.theme, 100)
+                .to_string()
+                .contains("[>.....]")
+        );
+    }
+
+    #[test]
+    fn live_completion_accent_settles_without_changing_prompt_text() {
+        let mut state = MissionControlState::default();
+        state.start_running_prompt("work".into());
+        state.status = "run complete".into();
+        let now = std::time::Instant::now();
+        state.highlight_live_completion(now);
+        state.clear_running_prompt();
+        let style = state.theme.title(state.is_prompt_focused());
+        assert!(
+            animated_status_spans(&state, style)[0]
+                .style
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        );
+        assert!(state.tick_activity_motion(now + std::time::Duration::from_secs(1)));
+        assert_eq!(
+            animated_status_spans(&state, style),
+            vec![Span::styled("run complete", style)]
         );
     }
 }

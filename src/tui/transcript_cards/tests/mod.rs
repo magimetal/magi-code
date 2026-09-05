@@ -11,6 +11,7 @@ pub(super) mod visual_lines {
     pub(super) use super::super::visual_lines::{TranscriptHitRegion, TranscriptHitTarget};
 }
 
+mod activity_motion;
 mod assistant_rendering;
 mod ast_grep;
 mod bash;

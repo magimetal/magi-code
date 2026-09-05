@@ -180,6 +180,7 @@ fn apply_output_event_to_state(
     event: OutputEvent,
     result: &mut DrainResult,
 ) {
+    state.observe_live_tool_result_completion(&event, Instant::now());
     state.apply_output_event(&event);
     result.changed = true;
 }
@@ -189,6 +190,7 @@ pub(crate) fn apply_activity_event_to_state(
     event: ActivityEvent,
     result: &mut DrainResult,
 ) {
+    state.observe_live_card_completion(&event, std::time::Instant::now());
     state.apply_activity_event(event);
     result.changed = true;
 }
@@ -496,4 +498,63 @@ pub(crate) fn picker_visible_rows(list_area: Option<ratatui::layout::Rect>) -> u
     list_area
         .map(|area| area.height.max(1) as usize)
         .unwrap_or(input::DEFAULT_PICKER_VISIBLE_ROWS as usize)
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+    use crate::output::{
+        ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ToolActivityDetail,
+    };
+
+    #[test]
+    fn activity_motion_live_delivery_highlights_each_success_event_shape_once() {
+        let id = ActivityId::new("tool");
+        let events = [
+            ActivityEvent::Finished {
+                id: id.clone(),
+                status: ActivityStatus::Success,
+                metadata: None,
+            },
+            ActivityEvent::FinalPreview {
+                id: id.clone(),
+                status: Some(ActivityStatus::Success),
+                metadata: None,
+                preview: "done".into(),
+            },
+            ActivityEvent::ToolResultDetail {
+                id: id.clone(),
+                detail: ToolActivityDetail {
+                    tool_name: "write".into(),
+                    label: "write file".into(),
+                    params: serde_json::json!({}),
+                    metadata: serde_json::json!({}),
+                    status: ActivityStatus::Success,
+                    output: "done".into(),
+                    applied_diff: None,
+                },
+            },
+        ];
+        for event in events {
+            let mut state = state::MissionControlState::default();
+            state.start_running_prompt("work".into());
+            let mut result = DrainResult::default();
+            apply_activity_event_to_state(
+                &mut state,
+                ActivityEvent::Started {
+                    id: id.clone(),
+                    parent_id: None,
+                    kind: ActivityKind::Tool,
+                    status: ActivityStatus::Writing,
+                    metadata: ActivityMetadata::new("write file"),
+                },
+                &mut result,
+            );
+            apply_activity_event_to_state(&mut state, event.clone(), &mut result);
+            assert!(state.card_completion_highlight_visible(&id));
+            state.tick_activity_motion(Instant::now() + Duration::from_secs(1));
+            apply_activity_event_to_state(&mut state, event, &mut result);
+            assert!(!state.card_completion_highlight_visible(&id));
+        }
+    }
 }

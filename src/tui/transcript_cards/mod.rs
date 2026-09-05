@@ -16,8 +16,7 @@ pub(crate) use projection::{
 pub(crate) use visual_lines::{
     TranscriptHitTarget, TranscriptVisualLine, VisibleTranscriptLines, activity_card_visual_lines,
     activity_viewer_notice_visual_line, cached_visual_rows, rendered_line_text,
-    visible_scrollback_lines, visible_scrollback_visual_lines, visible_tail_lines,
-    visual_line_rows,
+    visible_scrollback_visual_lines, visual_line_rows,
 };
 #[cfg(test)]
 pub(crate) use visual_lines::{cached_visual_lines_ref, visual_lines};

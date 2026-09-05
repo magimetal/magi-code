@@ -383,6 +383,7 @@ pub(crate) fn apply_session_hydration_snapshot(
     ui_state: &mut state::MissionControlState,
     snapshot: SessionHydrationSnapshot,
 ) {
+    ui_state.activity_motion = Default::default();
     ui_state.session_usage = snapshot.session_usage;
     ui_state.transcript = snapshot.transcript;
     ui_state.thinking_transcript_identities = snapshot.thinking_transcript_identities;

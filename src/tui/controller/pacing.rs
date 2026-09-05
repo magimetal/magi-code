@@ -34,6 +34,9 @@ pub(crate) fn next_ui_timer_timeout(
             .unwrap_or_else(|| now + FAST_MODE_RAINBOW_FRAME_INTERVAL);
         next_due = next_due.min(next_rainbow_due);
     }
+    if let Some(timeout) = state.activity_motion_timeout(now) {
+        next_due = next_due.min(now + timeout);
+    }
     Some(next_due.saturating_duration_since(now))
 }
 
@@ -524,6 +527,20 @@ mod tests {
 
     fn timeout(state: &state::MissionControlState, now: Instant) -> Duration {
         next_ui_timer_timeout(state, now, now, Some(now), now).unwrap()
+    }
+
+    #[test]
+    fn activity_timer_wakes_without_fast_mode_and_settles_after_completion() {
+        let now = Instant::now();
+        let mut state = rainbow_state();
+        state.fast_mode_enabled = false;
+        state.start_running_prompt("work".into());
+        assert_eq!(timeout(&state, now), Duration::from_millis(83));
+        state.highlight_live_completion(now);
+        state.clear_running_prompt();
+        assert_eq!(timeout(&state, now), Duration::from_millis(650));
+        assert!(state.tick_activity_motion(now + Duration::from_millis(650)));
+        assert_eq!(timeout(&state, now), FOOTER_GIT_BRANCH_REFRESH_INTERVAL);
     }
 
     #[test]

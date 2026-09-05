@@ -244,6 +244,7 @@ impl MissionControlState {
         self.subagent_card_selection.clear();
         self.activity_update_sequence = 0;
         self.running_prompt = None;
+        self.activity_motion = Default::default();
         self.active_worker_id = None;
         self.last_run_finished_worker_id = None;
         self.assistant_streaming = false;

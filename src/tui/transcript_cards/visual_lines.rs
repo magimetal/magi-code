@@ -97,6 +97,7 @@ pub(crate) struct TranscriptVisualLine {
     pub(crate) hit_regions: Vec<TranscriptHitRegion>,
     pub(crate) visual_copy_column_offset: u16,
     pub(crate) visual_copy_byte_boundaries: Vec<usize>,
+    pub(crate) status_indicators: Vec<(u16, Option<crate::output::ActivityId>)>,
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
@@ -195,24 +196,6 @@ pub(crate) fn cached_visual_rows(state: &MissionControlState, width: u16) -> usi
         .unwrap_or_default()
 }
 
-pub(crate) fn visible_scrollback_lines(
-    state: &MissionControlState,
-    width: u16,
-    visible_rows: u16,
-    scrollback_rows: usize,
-) -> VisibleTranscriptLines {
-    visible_scrollback_visual_lines(state, width, visible_rows, scrollback_rows)
-        .into_visible_lines()
-}
-
-pub(crate) fn visible_tail_lines(
-    state: &MissionControlState,
-    width: u16,
-    visible_rows: u16,
-) -> VisibleTranscriptLines {
-    visible_scrollback_lines(state, width, visible_rows, 0)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TranscriptScrollbarMetrics {
     pub(crate) content_length: usize,
@@ -247,16 +230,6 @@ pub(crate) struct VisibleTranscriptVisualLines {
     pub(crate) has_overflow_above: bool,
     #[cfg(test)]
     pub(crate) visual_start_row: usize,
-}
-
-impl VisibleTranscriptVisualLines {
-    fn into_visible_lines(self) -> VisibleTranscriptLines {
-        VisibleTranscriptLines {
-            lines: self.lines.into_iter().map(|line| line.line).collect(),
-            scroll_offset: self.scroll_offset,
-            scrollbar: self.scrollbar,
-        }
-    }
 }
 
 fn annotate_copy_byte_ranges(lines: &mut [TranscriptVisualLine]) {
@@ -653,6 +626,7 @@ pub(crate) fn activity_viewer_notice_visual_line(
     let width = width.max(1);
     let style = state.theme.muted(false).bg(state.theme.surface_panel());
     TranscriptVisualLine {
+        status_indicators: Vec::new(),
         line: wide_body_line(vec![Span::styled(text.into(), style)], width, style),
         copy_text: String::new(),
         copy_byte_range: None,
@@ -876,6 +850,22 @@ fn append_wide_card_lines(
         header_spans = pad_full_width_spans(header_spans, width);
     }
     lines.push(TranscriptVisualLine {
+        status_indicators: if status_visible
+            && matches!(
+                card.status,
+                TranscriptCardStatus::Running | TranscriptCardStatus::Success
+            ) {
+            vec![(
+                display_width_to_u16(leading_width),
+                state
+                    .transcript
+                    .activity_links()
+                    .get(&card.id.entry_index)
+                    .map(|link| link.activity_id.clone()),
+            )]
+        } else {
+            Vec::new()
+        },
         line: Line::from(header_spans),
         copy_text,
         copy_byte_range: None,
@@ -896,6 +886,7 @@ fn push_body_blank(
     theme: MissionControlTheme,
 ) {
     lines.push(TranscriptVisualLine {
+        status_indicators: Vec::new(),
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
             Style::default().bg(card_body_background(card.role, theme)),
@@ -1192,6 +1183,7 @@ fn push_user_prompt_row(
     let copyable = copy_column.is_some() || force_copyable;
     let left = horizontal_padding(width).0;
     lines.push(TranscriptVisualLine {
+        status_indicators: Vec::new(),
         line: wide_body_line(spans, width, body_style),
         copy_text,
         copy_byte_range: None,
@@ -1375,24 +1367,31 @@ fn append_subagent_card_body_lines(
     if let Some(selected) = selected {
         push_subagent_card_row(
             lines,
-            vec![SubagentCardSegment::plain(
-                format!(
-                    "{} {}{}{}",
-                    subagent_card_status_glyph(selected.status),
-                    selected.task_id,
-                    selected
-                        .identity
-                        .as_ref()
-                        .map(|identity| format!(" · {identity}"))
-                        .unwrap_or_default(),
-                    selected
-                        .model_line
-                        .as_ref()
-                        .map(|model| format!(" · {model}"))
-                        .unwrap_or_default(),
+            vec![
+                SubagentCardSegment::plain(
+                    format!(
+                        "{} {}{}{}",
+                        subagent_card_status_glyph(selected.status),
+                        selected.task_id,
+                        selected
+                            .identity
+                            .as_ref()
+                            .map(|identity| format!(" · {identity}"))
+                            .unwrap_or_default(),
+                        selected
+                            .model_line
+                            .as_ref()
+                            .map(|model| format!(" · {model}"))
+                            .unwrap_or_default(),
+                    ),
+                    child_status_style(selected.status, theme),
+                )
+                .with_status_indicator(
+                    selected.status,
+                    Some(0),
+                    selected.activity_id.clone(),
                 ),
-                child_status_style(selected.status, theme),
-            )],
+            ],
             width,
             body_style,
         );
@@ -1711,14 +1710,23 @@ fn append_subagent_card_roster(
                     Modifier::empty()
                 });
             if let Some(task_id) = child.activity_id.clone() {
-                segments.push(SubagentCardSegment::control(
-                    subagent_card_chip_text(child),
-                    style,
-                    TranscriptHitTarget::SelectTask {
-                        batch_id: batch_id.clone(),
-                        task_id,
-                    },
-                ));
+                let chip_text = subagent_card_chip_text(child);
+                let indicator_byte = chip_text.rfind(subagent_card_status_glyph(child.status));
+                segments.push(
+                    SubagentCardSegment::control(
+                        chip_text,
+                        style,
+                        TranscriptHitTarget::SelectTask {
+                            batch_id: batch_id.clone(),
+                            task_id,
+                        },
+                    )
+                    .with_status_indicator(
+                        child.status,
+                        indicator_byte,
+                        child.activity_id.clone(),
+                    ),
+                );
             }
         }
         if row_index + 1 == rows.len() && omitted > 0 {
@@ -1741,14 +1749,31 @@ struct SubagentCardSegment {
     text: String,
     style: Style,
     target: Option<TranscriptHitTarget>,
+    status_indicator: Option<(usize, Option<crate::output::ActivityId>)>,
 }
 
 impl SubagentCardSegment {
+    fn with_status_indicator(
+        mut self,
+        status: TranscriptCardStatus,
+        byte: Option<usize>,
+        id: Option<crate::output::ActivityId>,
+    ) -> Self {
+        if matches!(
+            status,
+            TranscriptCardStatus::Running | TranscriptCardStatus::Success
+        ) {
+            self.status_indicator = byte.map(|byte| (byte, id));
+        }
+        self
+    }
+
     fn plain(text: impl Into<String>, style: Style) -> Self {
         Self {
             text: text.into(),
             style,
             target: None,
+            status_indicator: None,
         }
     }
 
@@ -1757,6 +1782,7 @@ impl SubagentCardSegment {
             text: text.into(),
             style,
             target: Some(target),
+            status_indicator: None,
         }
     }
 }
@@ -1777,6 +1803,7 @@ fn push_subagent_card_row(
     let left = horizontal_padding(width).0;
     let mut spans = Vec::new();
     let mut hit_regions = Vec::new();
+    let mut status_indicators = Vec::new();
     let indent = " ".repeat(SUBAGENT_CARD_CONTENT_INDENT.min(available));
     let mut used = UnicodeWidthStr::width(indent.as_str());
     if !indent.is_empty() {
@@ -1791,6 +1818,16 @@ fn push_subagent_card_row(
         if visible_width == 0 {
             continue;
         }
+        if let Some((byte, id)) = segment.status_indicator
+            && visible
+                .get(byte..)
+                .is_some_and(|tail| tail.starts_with(['●', '✓']))
+        {
+            status_indicators.push((
+                display_width_to_u16(left + used + UnicodeWidthStr::width(&visible[..byte])),
+                id,
+            ));
+        }
         if let Some(target) = segment.target {
             hit_regions.push(TranscriptHitRegion {
                 columns: display_width_to_u16(left.saturating_add(used))
@@ -1803,6 +1840,7 @@ fn push_subagent_card_row(
     }
     let copy_text = spans_text(&spans);
     lines.push(TranscriptVisualLine {
+        status_indicators,
         line: wide_body_line(spans, width, body_style),
         copy_text,
         copy_byte_range: None,
@@ -1857,6 +1895,7 @@ fn push_wide_spans(
     {
         let copy_text = spans_text(&row_spans);
         lines.push(TranscriptVisualLine {
+            status_indicators: Vec::new(),
             line: wide_body_line(row_spans, width, edge_style),
             copy_text,
             copy_byte_range: None,
@@ -1905,6 +1944,7 @@ fn push_wide_assistant_spans(
         let copy_text = assistant_wide_copy_text(&row_spans);
         let gutter = assistant_code_gutter_width(&row_spans);
         lines.push(TranscriptVisualLine {
+            status_indicators: Vec::new(),
             line: wide_body_line(
                 row_spans
                     .into_iter()
@@ -2109,6 +2149,7 @@ pub(super) fn spans_display_width(spans: &[Span<'static>]) -> usize {
 
 fn transcript_gap_visual_line(width: u16, theme: MissionControlTheme) -> TranscriptVisualLine {
     TranscriptVisualLine {
+        status_indicators: Vec::new(),
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
             theme.pane().bg(theme.surface_background()),

@@ -900,6 +900,7 @@ mod tests {
         let keyboard = "\u{2328}\u{FE0F}";
         let copy_text = format!("x{family}{keyboard}e\u{0301}z");
         let visual_line = crate::tui::transcript_cards::TranscriptVisualLine {
+            status_indicators: Vec::new(),
             line: Line::from(vec![Span::styled(
                 copy_text.clone(),
                 MissionControlTheme::default().pane(),

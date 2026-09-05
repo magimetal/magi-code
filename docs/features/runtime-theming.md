@@ -21,6 +21,8 @@ Resolution order is: explicit temporary `--theme ID`, saved `interface.appearanc
 
 Saved `interface.no_color` and `NO_COLOR` control terminal color, followed by terminal detection. Exact detection is truecolor when `COLORTERM` is `truecolor` or `24bit`, ANSI-256 when `TERM` contains `256color`, ANSI-16 for a color terminal, and None when color is disabled. Unicode and animation are separate from color; there is no CLI color override.
 
+During a live run, the prompt border shows a fixed-width ASCII scanner (`[>.....]`) moving back and forth; it yields space to status and cancel labels in narrow panes. Running tool/subagent cards use dot-orbit indicators. Successful live card indicators and the run-completion status receive a brief bold, underlined accent (650 ms); replay, errors, and cancellation do not trigger it. These cues hide behind modals and are disabled by `interface.appearance.reduced_motion`. They never change copied transcript text or session history.
+
 ## Complete custom theme example
 
 Save this self-contained parser-valid file as `$MC_HOME/themes/Solarized.toml` (the ID is `custom:Solarized.toml`):
