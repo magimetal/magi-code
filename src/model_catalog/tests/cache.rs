@@ -61,6 +61,67 @@ fn model_catalog_cache_round_trips_under_mc_cache_without_secrets() {
 }
 
 #[test]
+fn codex_catalog_cache_fingerprint_invalidates_pre_version_cache() {
+    let temp = TempDir::new().unwrap();
+    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
+    let legacy_fingerprint = CatalogCacheFingerprint {
+        enrichment_version: Some(ENRICHMENT_VERSION),
+        ..Default::default()
+    };
+    write_catalog_cache_with_fingerprint(
+        &paths,
+        providers::OPENAI_CODEX_PROVIDER,
+        &legacy_fingerprint,
+        &[ModelCatalogEntry::new_codex("gpt-test")],
+    )
+    .unwrap();
+
+    assert!(
+        read_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER).is_none(),
+        "a Codex cache without client-version identity must not be reused"
+    );
+
+    write_catalog_cache(
+        &paths,
+        providers::OPENAI_CODEX_PROVIDER,
+        &[ModelCatalogEntry::new_codex("gpt-test")],
+    )
+    .unwrap();
+    let cached = read_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER)
+        .expect("cache written with current Codex identity");
+    assert_eq!(
+        cached.cache_fingerprint.codex_client_version.as_deref(),
+        Some(crate::providers::CODEX_MODEL_CATALOG_CLIENT_VERSION)
+    );
+}
+
+#[test]
+fn codex_catalog_cache_invalidates_previous_enrichment_version() {
+    let temp = TempDir::new().unwrap();
+    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
+    let previous_fingerprint = CatalogCacheFingerprint {
+        enrichment_version: Some(ENRICHMENT_VERSION - 1),
+        codex_client_version: Some(
+            crate::providers::CODEX_MODEL_CATALOG_CLIENT_VERSION.to_string(),
+        ),
+        ..Default::default()
+    };
+
+    write_catalog_cache_with_fingerprint(
+        &paths,
+        providers::OPENAI_CODEX_PROVIDER,
+        &previous_fingerprint,
+        &[ModelCatalogEntry::new_codex("gpt-6-astra")],
+    )
+    .unwrap();
+
+    assert!(
+        read_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER).is_none(),
+        "a catalog without provider reasoning metadata must not be reused"
+    );
+}
+
+#[test]
 fn model_catalog_cache_ignores_custom_provider_endpoint_mode() {
     let temp = TempDir::new().unwrap();
     let paths = super::super::McPaths::from_root(temp.path().join("mc"));
@@ -137,6 +198,7 @@ fn custom_provider_cache_rejects_legacy_none_fingerprint_for_provider_id_fallbac
         enrichment_version: Some(ENRICHMENT_VERSION),
         models_dev_provider: None,
         extra_models: Vec::new(),
+        ..Default::default()
     };
     write_catalog_cache_with_fingerprint(
         &paths,
@@ -170,6 +232,7 @@ fn custom_provider_cache_rejects_old_openai_base_namespace_when_provider_id_diff
         enrichment_version: Some(ENRICHMENT_VERSION),
         models_dev_provider: Some("openai".to_string()),
         extra_models: Vec::new(),
+        ..Default::default()
     };
     write_catalog_cache_with_fingerprint(
         &paths,
@@ -358,6 +421,34 @@ fn custom_metadata_supported_model_exposes_thinking_levels() {
             ThinkingCapabilityScope::BuiltIn
         ),
         vec![ThinkingLevel::Default]
+    );
+}
+
+#[test]
+fn codex_catalog_reasoning_metadata_reaches_thinking_choices() {
+    let temp = TempDir::new().unwrap();
+    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
+    let mut entry = ModelCatalogEntry::new_codex("gpt-6-astra");
+    entry.reasoning_efforts = Some(ThinkingLevel::ALL.to_vec());
+    entry.supports_reasoning = Some(true);
+    write_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER, &[entry]).unwrap();
+
+    let metadata =
+        cached_model_thinking_metadata(&paths, providers::OPENAI_CODEX_PROVIDER, "gpt-6-astra")
+            .unwrap();
+
+    assert_eq!(
+        metadata.reasoning_efforts,
+        Some(ThinkingLevel::ALL.to_vec())
+    );
+    assert_eq!(
+        thinking::available_thinking_levels(
+            providers::OPENAI_CODEX_PROVIDER,
+            "gpt-6-astra",
+            Some(&metadata),
+            ThinkingCapabilityScope::BuiltIn,
+        ),
+        ThinkingLevel::ALL.to_vec()
     );
 }
 

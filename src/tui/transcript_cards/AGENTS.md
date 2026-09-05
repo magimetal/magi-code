@@ -1,27 +1,22 @@
-# src/tui/transcript_cards agent guide
-
-## Overview
-
-This directory provides transcript-card primitives: card projection rows, wrapped visual lines, copy mapping, activity links, and selectable display regions.
+# Transcript cards agent guide
 
 ## Where to look
 
-| Need | File | Signal |
-| --- | --- | --- |
-| Card model and facade | `mod.rs` | Card kinds, row identity, and shared projection types. |
-| Card projection | `projection.rs`, `projection/` | Facade maps transcript/activity rows; private children handle span caching, subagent aggregation, and tool adapters. |
-| Wrapping and roles | `visual_lines.rs` | Width-aware lines, display roles, and copy boundaries. |
-| Copy mapping | `copy_mapping.rs` | Visible rows/columns to copyable source text. |
-| Selection-aware window | `../transcript_projection.rs` | Coordinates visible rows and overlays active selection using these primitives. |
+| Task | Location |
+| --- | --- |
+| Shared facade and display limits | `mod.rs` |
+| Card types and transcript/activity conversion | `projection.rs` |
+| Span cache, subagent grouping, tool adapters | `projection/` |
+| Wrapped visual lines and visible windows | `visual_lines.rs` |
+| Display cells to source-text copy positions | `copy_mapping.rs` |
+| Selection-aware orchestration | `../transcript_projection.rs` |
 
 ## Local conventions
 
-- Cards are display-only. Preserve source/activity ids for navigation without making card state durable.
-- Keep wrapping deterministic for a width, respect grapheme/display-column boundaries, and window large transcript histories.
-- Sanitize and redact before visual lines and copy mapping. Keep markdown/code/diff roles supplied by shared rendering helpers.
-- Selection/copy operations expose local UI results; provider, session, tool, controller, and persistence policy stays outside this directory.
-- Keep final/critical events able to rebuild the projection; dropped preview cards are not durable data loss.
-
-## Boundaries
-
-- Do not mutate transcript state while projecting, persist card/layout/selection caches, duplicate renderer/domain parsing, or expose raw control sequences, credentials, unredacted URLs, or hidden provider/tool metadata through copied text.
+- Card types live in `projection.rs`; `mod.rs` reexports the shared surface. Keep projection implementation children private to that module.
+- Preserve source/activity ids for navigation and cache identity without turning cards into durable session records.
+- Keep wrapping width-aware and deterministic, respecting grapheme boundaries and terminal display columns. Copy mapping must agree with visual wrapping, including narrow panes.
+- Window visible history and preserve cache reuse rather than rebuilding every card per frame.
+- Use shared rendering roles and tool adapters. Redact and sanitize both visible lines and copied text; copy must not reveal hidden metadata or control sequences.
+- Do not mutate source transcript rows while projecting. Display caches may accelerate projection, but final events must still rebuild meaningful content after preview drops.
+- Keep selection orchestration outside card primitives and runtime/provider/session decisions outside this directory.

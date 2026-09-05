@@ -23,11 +23,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Kept request IDs reserved until correlated response/event batches are successfully written; oversized outbound messages now fail closed without an uncorrelated fallback.
 - Refreshed app-service `status` provider-auth readiness from current shared auth on every valid request, including login/logout transitions, with a correlated sanitized error when the store cannot be read (issue [#475](https://github.com/magimetal/magi-code/issues/475)).
 - Returned `duplicate_request_id` when a parseable malformed request reuses an active safe request ID, preserving safe correlation and the original reservation (issue [#476](https://github.com/magimetal/magi-code/issues/476)).
+- Updated Codex model discovery and refreshed cached catalogs; preserved provider-supported reasoning choices without inventing levels for unknown or malformed values.
 
 ### Changed
 
 - Widened Mission Control's vertical Activity/Summary rail and added padding around each tab label for clearer spacing and larger mouse targets.
 - Added horizontal padding to Mission Control's footer and muted its working-directory and branch text using the active theme.
+
+### Documentation
+
+- Shortened the README to setup and first use, moved detailed guidance into feature docs, and simplified the main guides with task-based navigation.
 
 ## [0.74.2] - 2026-09-03
 

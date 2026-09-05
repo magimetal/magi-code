@@ -1,31 +1,26 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/output KNOWLEDGE BASE
+# Output guide
 
-## OVERVIEW
-Normalized output seam between runtime events and CLI/TUI presentation: event DTOs, redaction, streaming buffers, renderer projections, and bounded activity/tool summaries.
+## Scope
 
-## STRUCTURE
-```text
-src/output/
-├── mod.rs        # event/rendering facade
-├── events.rs     # OutputEvent, ActivityEvent, context/hook metadata
-├── redaction.rs  # sensitive-key detection and streaming redactor
-└── renderers/    # CLI/plain/rich transcript projection
-```
+Defines runtime output events, display redaction, and CLI transcript renderers.
 
-## WHERE TO LOOK
-| Need | Location | Notes |
-|------|----------|-------|
-| Event contract | `events.rs` | Agent/TUI/CLI normalized payloads. |
-| Secret scrubbing | `redaction.rs` | Text/key detection and cross-delta buffering. |
-| CLI display | `renderers/` | Plain/rich/CLI transcript and status labels. |
+## Where to look
 
-## CONVENTIONS
-- Keep output events, provider payloads, session JSONL, and TUI state as separate contracts.
-- Redact before terminal/TUI/snapshot display. Keep streaming redaction state across deltas and flush it at hard stream boundaries.
-- Display summaries are bounded and factual; raw tool output remains local display data or capped provider result content.
-- Renderer labels are presentation-only. Add focused tests for event shape, redaction, bounds, and status text changes.
+| Task | Path |
+| --- | --- |
+| Event contracts | `events.rs`, `mod.rs` |
+| Sensitive text and terminal controls | `redaction.rs` |
+| Renderer exports and Fast observation ordering | `renderers/mod.rs` |
+| CLI tool/activity summaries | `renderers/cli.rs` |
+| Plain transcript | `renderers/plain.rs` |
+| Styled transcript | `renderers/rich.rs` |
 
-## ANTI-PATTERNS
-- Do not leak keys, tokens, auth codes, bearer headers, account ids, credential JSON, or unredacted sensitive URLs.
-- Do not persist `OutputEvent` directly, put provider request shaping/tool dispatch here, or expose renderer labels to provider context.
+## Local rules
+
+- `OutputEvent` is not a session record or provider request. In particular, Fast telemetry is local-only.
+- Preserve `StreamingRedactor` state across deltas; a secret may span chunks. Flush/reset the appropriate stream at hard boundaries before non-stream rows.
+- Redaction and terminal-control sanitization are distinct. Apply display sanitization before writing or styling untrusted text.
+- Plain and rich renderers must preserve event/completion order. Plain output must not depend on color support.
+- Keep status labels and pending summaries in renderer code, not provider conversations or durable session data.
+- Fast observations are ordered by run/accept sequence and warnings are deduplicated; late events must not overwrite newer observations.
+- Renderers project accepted events. They do not decide whether the agent may commit a stream delta.

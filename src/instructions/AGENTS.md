@@ -1,31 +1,21 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/instructions KNOWLEDGE BASE
+# Instructions agent guide
 
-## OVERVIEW
-Runtime instruction discovery and assembly. It finds eligible project/user guidance, applies hierarchy and filtering, and produces ordered provider-visible instruction fragments.
+This module loads startup guidance and discovers local guides for touched paths.
 
-## STRUCTURE
-```text
-src/instructions/
-├── mod.rs       # instruction model, discovery, ordering, assembly
-└── subdir.rs    # directory traversal and local-guide handling
-```
+## Where to look
 
-## WHERE TO LOOK
-| Need | File | Signal |
-|------|------|-------|
-| Instruction model | `mod.rs` | Source labels, ordering, size limits, prompt fragments. |
-| Directory walk | `subdir.rs` | Ancestor/child guide discovery and containment. |
-| Prompt handoff | `mod.rs`, `agent/prompt.rs` | Final ordered bundle and redaction boundary. |
+- `mod.rs`: instruction source kinds, startup order, configured Markdown, and aggregate budget.
+- `subdir.rs`: nearest-first discovery, canonical identity, and nonfatal diagnostics.
+- Both files contain focused discovery tests.
 
-## CONVENTIONS
-- Touched-path ancestor discovery is nearest-first; skip the project root and already-claimed files.
-- Canonicalize the root, touched path, and candidate guides; require each canonical candidate to remain contained in the canonical root. In-root symlinks may load when their canonical target remains contained.
-- Bound each instruction and the assembled provider-visible bundle. Preserve source identity for diagnostics without exposing local-only metadata to the provider.
-- Generated `AGENTS.md` files are runtime inputs; manual memory belongs in the matching `AGENTS_CUSTOM.MD` file.
-- Prompt-visible instruction changes need deterministic ordering and focused fixture/replay checks.
+## Local contracts
 
-## ANTI-PATTERNS
-- Do not flatten all repository text into context or duplicate a parent guide in its child bundle.
-- Do not inject credentials, hook output, TUI state, or raw diagnostics as instructions.
-- Do not make instruction discovery perform tools, shell commands, network access, or durable writes.
+- Startup order is user `AGENTS.md`, explicit project-root `AGENTS.md`, then configured Markdown paths in listed order. Do not scan arbitrary ancestors or automatically load `CLAUDE.md`.
+- Configured Markdown entries must be absolute `.md` paths. Preserve the indexed setting name in errors so users can identify the bad entry.
+- Startup files are capped at 256 KiB each and 1 MiB combined. Missing optional guides are ignored; other startup read failures propagate.
+- Touched-path discovery walks nearest-first, excluding the root guide and already-loaded canonical paths.
+- Canonicalize root, touched path, and candidate guides. An in-root link may load only if its canonical target remains inside the root; do not impose the stricter skill/profile symlink policy here.
+- Local guides have a 256 KiB per-file cap. Return discovery/read diagnostics alongside successfully loaded guides rather than failing the whole local walk.
+- Preserve source kind, path, and order for the caller. Discovery loads text only; it does not execute instructions or write memory files.
+
+`AGENTS_CUSTOM.MD` is a repository maintenance convention, not another automatically discovered instruction filename.

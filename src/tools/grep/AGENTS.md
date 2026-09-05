@@ -1,34 +1,21 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../../AGENTS_CUSTOM.MD`-->
-# src/tools/grep KNOWLEDGE BASE
+# Grep agent guide
 
-## OVERVIEW
-Bounded literal/regex search engine used by the grep tool. It owns matcher setup, file reading, path filtering, hit limits, and truncation metadata.
+This engine performs bounded content search; the parent owns tool routing and path settings.
 
-## STRUCTURE
-```text
-src/tools/grep/
-├── mod.rs      # tool-facing facade and result types
-├── engine.rs   # traversal/search orchestration
-├── matcher.rs  # literal/regex matcher behavior
-└── reader.rs   # bounded file/line reading
-```
+## Where to look
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| Search flow | `engine.rs` | Paths, traversal, match collection, caps. |
-| Pattern behavior | `matcher.rs` | Literal/regex compilation and matching. |
-| File input | `reader.rs` | Binary/encoding/line limits and safe reads. |
-| Tool contract | `mod.rs` | Provider result and display summary shape. |
+- `engine.rs`: traversal, ranking, pagination, context, and budget accounting.
+- `matcher.rs`: case-sensitive regex compilation, syntax adjustments, and literal fallback.
+- `reader.rs`: bounded regular-file reads and recoverable file races.
+- `mod.rs`: provider content and scan metadata.
+- `../tests/grep_search.rs`: tool-level pagination and output-cap regressions.
 
-## CONVENTIONS
-- Resolve search roots through the parent tool runtime; respect ignore/hidden/binary/path policies already selected by the caller.
-- Bound files, lines, matches, bytes, and scan work. Return explicit truncation status rather than pretending a partial result is complete.
-- Keep provider-visible hits concise and sanitized; local display data may carry bounded context/details.
-- Cancellation must interrupt traversal and reading. Preserve stable ordering where the caller/schema expects it.
-- Add focused tests for regex errors, binary files, ignored paths, caps, cancellation, and empty results.
+## Local contracts
 
-## ANTI-PATTERNS
-- Do not scan outside allowed roots, follow unsafe write/path policies, or return unbounded file content.
-- Do not hide matcher/reader errors, treat truncation as a full result, or log raw sensitive matches.
-- Do not add alternate dispatch names or bypass the canonical grep schema.
+- Patterns use OR semantics. Invalid regex syntax can be adjusted or fall back to a literal; preserve the adjustment/fallback counters rather than treating every compile failure as fatal.
+- Ranked mode groups by file and caps primary matches per file. Raw mode orders path/line records and uses one extra primary match to establish pagination.
+- Pagination counts primary matching lines, not context rows; preserve that distinction in `limit`, `offset`, `next_offset`, and the `has_more` flag.
+- Report budget-limited scans separately from an intentional raw-pagination stop. Do not claim an exhaustive result when traversal, bytes, time, or output was capped.
+- The reader distinguishes per-file prefix truncation from invocation-wide byte exhaustion. Preserve both signals in the engine.
+- Non-regular files are skipped; disappeared/unreadable files have a separate recoverable outcome. Do not turn these into empty successful reads.
+- Keep ignore/hidden/binary filtering, cancellation, deterministic raw ordering, and bounded context covered when changing traversal or rendering.

@@ -2,29 +2,11 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
+Use trusted local hooks for auditing, policy checks, notifications, or context injection. Hooks are disabled by default and run in the active agent cwd, including the child cwd for inherited subagent hooks.
 
-Run optional local before/after shell hooks around built-in tool calls for auditing, policy gates, notifications, or trusted validation.
+Hooks wrap `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, and `code_search`. Message hooks also run after complete assistant messages or reasoning summaries. They run separately from the `bash` tool and do not recurse.
 
-## Details
-
-Hooks are optional local shell commands that run immediately before or after built-in tool calls. Use them for local auditing, policy gates, notifications, or trusted validation that should stay outside provider prompts.
-
-Hook facts:
-
-- Disabled by default. No hook process starts unless `automation.hooks.enabled` is `true` and at least one matching hook is configured.
-- Successful hook visibility in Mission Control is separate and off by default. Set `automation.hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
-- Provider context injection visibility in Mission Control uses separate `automation.hooks.injected_content.*` settings. `automation.hooks.show_in_tui` does not control injected-content transcript or activity-tree rows.
-- Hooks wrap built-in tools only: `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, and `code_search`.
-- Each hook receives one JSON payload on stdin and runs in the active agent cwd. For subagent child tool calls, inherited hooks run in the child task cwd, not the parent cwd.
-- Hook stdout/stderr is local diagnostic material by default. It is not sent to providers and cannot rewrite tool arguments or results. Exception: successful `after_tool`, `after_assistant`, and `after_reasoning` hooks can opt in to provider-visible context injection with `provider_context_injection: true` and a bounded `context_items` JSON stdout contract.
-- `before_tool` hooks never inject provider-visible context, even if injection fields are present for config symmetry.
-- `after_assistant` hooks fire after the assistant produces a complete message; `after_reasoning` hooks fire after a complete reasoning summary. These message-phase hooks do not wrap a tool call, so `include_tools`/`exclude_tools` do not apply.
-- Hook execution is separate from the provider-callable `bash` tool, so hooks do not recurse through tool calls.
-- Hook processes are bounded. On supported platforms, magi-code cleans up the hook's process tree after the shell exits, including successful exits, and after timeout or cancellation. Do not use hooks to launch background jobs that must outlive the hook invocation.
-- Hook diagnostics and hook lifecycle records are recorded as local-only session events. They are excluded from provider replay. A blocked tool result is still returned to the assistant, but with a sanitized message only.
-- Successful hook lifecycle records persist to active session JSONL as `hook_lifecycle` events even when `automation.hooks.show_in_tui` is `false`; that setting controls live TUI rows only.
-- `subagents` is wrapped as one top-level parent tool call. Parent hooks can match `subagents`. Child subagent tool calls automatically inherit the parent hook configuration when hooks are enabled and non-inert; child hook lifecycle/diagnostic records persist only in child session JSONL under `sessions/subagents/` and are excluded from parent provider replay and parent `subagents` results.
+Each hook receives JSON on stdin. Its stdout/stderr stays local and cannot rewrite tool arguments or results. Only successful, explicitly enabled after hooks can inject provider context. Hook processes are bounded and cleaned up even after success; do not launch background jobs that must survive them.
 
 ## Quick start
 
@@ -59,30 +41,17 @@ Add this to `~/.magi-code/settings.json` under `automation.hooks`:
   }}
 ```
 
-Create scripts in the repository where you launch `magi-code`:
+Create the configured scripts in the launch repository. Both audit scripts can use this body:
 
 ```sh
-mkdir -p scripts/magi-hooks
-cat > scripts/magi-hooks/audit-before.sh <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p .magi-hooks
 cat >> .magi-hooks/tool-hooks.jsonl
 printf '\n' >> .magi-hooks/tool-hooks.jsonl
-SH
-chmod +x scripts/magi-hooks/audit-before.sh
-
-cat > scripts/magi-hooks/audit-after.sh <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-mkdir -p .magi-hooks
-cat >> .magi-hooks/tool-hooks.jsonl
-printf '\n' >> .magi-hooks/tool-hooks.jsonl
-SH
-chmod +x scripts/magi-hooks/audit-after.sh
 ```
 
-Configured hook command strings must pass magi-code's conservative preflight. Prefer script paths like `./scripts/magi-hooks/audit-before.sh` over inline shell.
+Mark them executable. Prefer reviewed script paths over inline shell; configured commands must pass the preflight below. Audit files can contain sensitive local data, especially with full payloads.
 
 ### Configuration schema
 
@@ -99,7 +68,7 @@ Global settings under `automation.hooks`:
 | `timeout_seconds` | integer | `5` | `1` to `60` | Per-hook process timeout. Timeout is hook failure. |
 | `stdout_max_bytes` | integer | `8192` | `1` to `65536` | Max captured stdout bytes. Exceeding cap is hook failure; output is suppressed in diagnostics. |
 | `stderr_max_bytes` | integer | `8192` | `1` to `65536` | Max captured stderr bytes. Exceeding cap is hook failure; output is suppressed in diagnostics. |
-| `provider_context_injection` | boolean | `false` | `true` or `false` | Default opt-in for successful `after_tool` hooks to parse stdout `context_items` as provider-visible user messages. |
+| `provider_context_injection` | boolean | `false` | `true` or `false` | Allow successful `after_tool`, `after_assistant`, and `after_reasoning` hooks to parse stdout `context_items` as provider-visible user messages. |
 | `provider_context_max_bytes` | integer | `4096` | `1` to `16384` | Max total UTF-8 bytes of injected context content per hook. |
 | `failure_policy` | string | `"warn"` | `"ignore"`, `"warn"`, `"block"`, `"fail"` | Default handling for hook failures. `block` is valid only for `before_tool`. |
 | `before_tool` | array | `[]` | hook definitions | Hooks run before matching tool dispatch. |
@@ -107,7 +76,7 @@ Global settings under `automation.hooks`:
 | `after_assistant` | array | `[]` | hook definitions | Hooks run after the assistant produces a complete message. `failure_policy: "block"` is rejected. `include_tools`/`exclude_tools` do not apply. |
 | `after_reasoning` | array | `[]` | hook definitions | Hooks run after a complete reasoning summary. `failure_policy: "block"` is rejected. `include_tools`/`exclude_tools` do not apply. |
 
-Hook definition fields inside `before_tool` or `after_tool`:
+Per-hook fields apply to all four phase arrays:
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -118,7 +87,7 @@ Hook definition fields inside `before_tool` or `after_tool`:
 | `timeout_seconds` | integer | global `automation.hooks.timeout_seconds` | Override timeout, `1` to `60`. |
 | `stdout_max_bytes` | integer | global `automation.hooks.stdout_max_bytes` | Override stdout cap, `1` to `65536`. |
 | `stderr_max_bytes` | integer | global `automation.hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
-| `provider_context_injection` | boolean | global `automation.hooks.provider_context_injection` | Per-hook override for `after_tool` provider context injection. Has no runtime effect for `before_tool`. |
+| `provider_context_injection` | boolean | global `automation.hooks.provider_context_injection` | Per-hook context-injection override for after phases. No runtime effect for `before_tool`. |
 | `provider_context_max_bytes` | integer | global `automation.hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
 | `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, `code_search`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
@@ -127,48 +96,7 @@ Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are
 
 Hooks that exit or stop reading stdin early can cause a `BrokenPipe` while payload writer cleans up. This is normal hook behavior and is ignored for classification; hook exit status, timeout, cleanup warnings, and output limits still determine result. Only non-`BrokenPipe` stdin write or envelope failures are `stdin` failures.
 
-Complete example:
-
-```json
-{
-  "automation": { "hooks": {
-    "enabled": true,
-    "show_in_tui": true,
-    "injected_content": {
-      "show_in_transcript": false,
-      "show_in_activity_tree": false,
-      "style": "content"
-    },
-    "payload": "redacted",
-    "timeout_seconds": 5,
-    "stdout_max_bytes": 8192,
-    "stderr_max_bytes": 8192,
-    "failure_policy": "warn",
-    "before_tool": [
-      {
-        "label": "audit-before",
-        "command": "./scripts/magi-hooks/audit-jsonl.sh",
-        "include_tools": ["bash", "write", "hash_edit"]
-      },
-      {
-        "label": "block-dangerous-bash",
-        "command": "./scripts/magi-hooks/block-dangerous-bash.sh",
-        "payload": "full",
-        "failure_policy": "block",
-        "include_tools": ["bash"]
-      }
-    ],
-    "after_tool": [
-      {
-        "label": "after-log",
-        "command": "./scripts/magi-hooks/after-log.sh",
-        "failure_policy": "ignore",
-        "exclude_tools": ["read", "ffgrep"]
-      }
-    ]
-  }
-  }}
-```
+Use `include_tools: ["bash", "write", "hash_edit"]` to select tools, or `exclude_tools: ["read", "grep"]` to skip them. Matching is exact; exclusions win. For a before-only policy gate, set `failure_policy: "block"` on that hook rather than globally.
 
 ### Lifecycle
 
@@ -198,41 +126,13 @@ Hook failure categories are `exit`, `timeout`, `runner`, `stdin`, and `output-li
 
 ### Mission Control visibility
 
-`automation.hooks.show_in_tui` is an opt-in display setting for `magi-code --tui`:
+All display settings default off and do not enable hook execution or context injection:
 
-```json
-{
-  "automation": { "hooks": {
-    "enabled": true,
-    "show_in_tui": true,
-    "before_tool": [
-      { "label": "audit", "command": "./scripts/magi-hooks/audit-jsonl.sh" }
-    ]
-  }
-  }}
-```
+- `automation.hooks.show_in_tui` shows live hook rows under the related tool or child task: phase, label, tool, running/success/failure, and relevant category/policy. Success does not create a `hook_diagnostic` event.
+- `automation.hooks.injected_content.show_in_transcript` shows a separate injection row; `show_in_activity_tree` shows a related child row, or a root row without a parent. These controls are independent of `show_in_tui` and each other.
+- `injected_content.style` defaults to `content` (redacted/truncated text). `metadata` shows only label, status, item count, and byte count. Neither changes what the provider receives.
 
-When enabled, matching hooks appear live as child rows under the related tool activity with phase, label, target tool, running/success/failure status, and failure category/policy when relevant. Successful live hook rows do not create `hook_diagnostic` session JSONL and are not provider-visible. Inherited subagent hook rows may appear under the child task/tool activity; this is local Mission Control activity only and is not parent provider replay or parent tool-result material. If `automation.hooks.enabled` is `false`, `show_in_tui` alone does nothing.
-
-Provider context injection visibility is controlled by `automation.hooks.injected_content`, not `automation.hooks.show_in_tui`:
-
-```json
-{
-  "automation": { "hooks": {
-    "enabled": true,
-    "provider_context_injection": true,
-    "injected_content": {
-      "show_in_transcript": true,
-      "show_in_activity_tree": true,
-      "style": "metadata"
-    }
-  }
-  }}
-```
-
-`show_in_transcript` adds a distinct local/system transcript row such as `provider context injection · memory-after · success · 1 item · 42 bytes`. `show_in_activity_tree` adds a child row under the related tool/message activity when available, or a root row when no parent exists. Both gates default to `false` and are independent from each other. Default `style` is `content`, which shows redacted/truncated injected content when a surface gate is enabled; `style: "metadata"` hides injected content and shows only label, status, item count, and byte count. These settings do not enable provider context injection and do not change provider-visible injected content.
-
-Persisted `hook_lifecycle` history is independent of `automation.hooks.show_in_tui`: resumed Mission Control session history displays recorded hook rows from JSONL without rerunning hook commands. Provider context injection display also hydrates from session JSONL when `automation.hooks.injected_content.show_in_transcript` or `automation.hooks.injected_content.show_in_activity_tree` is enabled.
+`hook_lifecycle` events persist even with live rows hidden. Resumed history shows recorded hooks without rerunning commands; injection history follows its display settings.
 
 ### Payloads
 
@@ -286,50 +186,7 @@ Before payload shape:
 }
 ```
 
-After payload shape:
-
-```json
-{
-  "schema": "magi-code.tool_hook",
-  "schema_version": 1,
-  "phase": "after_tool",
-  "hook": { "label": "after-log", "index": 0, "failure_policy": "ignore", "payload_mode": "redacted" },
-  "tool": { "name": "write", "call_id": "call_def456" },
-  "context": { "cwd": "/Users/example/project", "invocation_mode": "print", "subagent": false },
-  "affected_paths": [
-    { "path": "notes.txt", "kind": "write_target", "source": "request.path" }
-  ],
-  "payload": {
-    "inline": true,
-    "status": "inline",
-    "data": {
-      "request": {
-        "path": "notes.txt",
-        "content": { "redacted": true, "kind": "content", "bytes": 20 }
-      },
-      "result": {
-        "tool_name": "write",
-        "success": true,
-        "content": "<redacted:tool-output>",
-        "metadata": { "path": "notes.txt" }
-      }
-    }
-  },
-  "payload_ref": null,
-  "cwd": "/Users/example/project",
-  "payload_mode": "redacted",
-  "request": {
-    "path": "notes.txt",
-    "content": { "redacted": true, "kind": "content", "bytes": 20 }
-  },
-  "result": {
-    "tool_name": "write",
-    "success": true,
-    "content": "<redacted:tool-output>",
-    "metadata": { "path": "notes.txt" }
-  }
-}
-```
+After-tool payloads use the same envelope with `phase: "after_tool"` and a `result` in both `payload.data` and the legacy top level. Results contain `tool_name`, `success`, `content`, and `metadata`; redacted content is `"<redacted:tool-output>"`. A write target can appear as `{ "path": "notes.txt", "kind": "write_target", "source": "request.path" }` in `affected_paths`.
 
 Context metadata availability:
 
@@ -355,33 +212,6 @@ Context metadata availability:
 
 `payload: "full"` sends original tool request JSON and full tool result JSON to the hook process. Use it only for trusted local scripts because it can expose command bodies, file contents, tool output, and secrets already present in tool inputs/results.
 
-Full before payload example for trusted validation:
-
-```json
-{
-  "schema": "magi-code.tool_hook",
-  "schema_version": 1,
-  "phase": "before_tool",
-  "hook": { "label": "trusted-write-validator", "index": 0, "failure_policy": "block", "payload_mode": "full" },
-  "tool": { "name": "write", "call_id": "call_xyz789" },
-  "payload_mode": "full",
-  "request": {
-    "path": "src/generated.rs",
-    "content": "pub fn generated() -> &'static str { \"ok\" }"
-  },
-  "payload": {
-    "inline": true,
-    "status": "inline",
-    "data": {
-      "request": {
-        "path": "src/generated.rs",
-        "content": "pub fn generated() -> &'static str { \"ok\" }"
-      }
-    }
-  },
-  "payload_ref": null
-}
-```
 
 Large full payload behavior:
 
@@ -392,29 +222,6 @@ Large full payload behavior:
 - If spill capture cannot be created or a hard cap is exceeded, hooks receive `payload.status: "omitted_too_large"`; legacy top-level `request`/`result` contain bounded summaries with `original_bytes`, `omitted_fields`, and `reason` rather than truncated JSON or raw large bytes.
 - `payload_ref` paths, spill bytes, hook stdin, stdout/stderr, and hook diagnostics are local-only. They are excluded from provider requests, provider continuations, context-cache material, and parent subagent summaries.
 
-Payload-ref stdin example:
-
-```json
-{
-  "schema": "magi-code.tool_hook",
-  "schema_version": 1,
-  "phase": "before_tool",
-  "tool": { "name": "write", "call_id": "call_big" },
-  "payload": { "inline": false, "status": "referenced" },
-  "payload_ref": {
-    "path": "/private/tmp/magi-code-hook-payloads/.../payload.json",
-    "bytes": 2097152,
-    "payload_mode": "full",
-    "media_type": "application/json",
-    "digest_sha256": "sha256:..."
-  },
-  "request": {
-    "status": "moved_to_payload_ref",
-    "original_bytes": 2097152,
-    "omitted_fields": ["request", "result"]
-  }
-}
-```
 
 ### Provider context injection
 
@@ -463,72 +270,7 @@ Rules:
 
 #### `after_assistant` and `after_reasoning` phases
 
-These phases fire outside tool dispatch and give trusted local scripts two additional context injection points.
-
-```json
-{
-  "automation": {
-    "hooks": {
-      "enabled": true,
-      "after_assistant": [
-        {
-          "label": "memory-inject-assistant",
-          "command": "./scripts/magi-hooks/memory-after-assistant.sh",
-          "provider_context_injection": true,
-          "provider_context_max_bytes": 4096
-        }
-      ],
-      "after_reasoning": [
-        {
-          "label": "memory-inject-reasoning",
-          "command": "./scripts/magi-hooks/memory-after-reasoning.sh",
-          "provider_context_injection": true,
-          "provider_context_max_bytes": 4096
-        }
-      ]
-    }
-  }
-}
-
-Payload shape for `after_assistant`:
-
-```json
-{
-  "schema": "magi-code.tool_hook",
-  "schema_version": 1,
-  "phase": "after_assistant",
-  "hook": { "label": "memory-inject-assistant", "index": 0, "failure_policy": "warn", "payload_mode": "redacted" },
-  "tool": { "name": "assistant", "call_id": "assistant-turn-0" },
-  "context": { "cwd": "/Users/example/project", "invocation_mode": "print", "subagent": false },
-  "affected_paths": [],
-  "payload": { "inline": true, "status": "inline", "data": { "request": { "text": "<full assistant message text>" } } },
-  "payload_ref": null,
-  "cwd": "/Users/example/project",
-  "payload_mode": "redacted",
-  "request": { "text": "<full assistant message text>" }
-}
-```
-
-Payload shape for `after_reasoning`:
-
-```json
-{
-  "schema": "magi-code.tool_hook",
-  "schema_version": 1,
-  "phase": "after_reasoning",
-  "hook": { "label": "memory-inject-reasoning", "index": 0, "failure_policy": "warn", "payload_mode": "redacted" },
-  "tool": { "name": "reasoning", "call_id": "reasoning-turn-0" },
-  "context": { "cwd": "/Users/example/project", "invocation_mode": "print", "subagent": false },
-  "affected_paths": [],
-  "payload": { "inline": true, "status": "inline", "data": { "request": { "text": "<full reasoning summary text>" } } },
-  "payload_ref": null,
-  "cwd": "/Users/example/project",
-  "payload_mode": "redacted",
-  "request": { "text": "<full reasoning summary text>" }
-}
-```
-
-The `request.text` field contains the full assistant message or reasoning summary. The `result` field is absent (`null`) for these phases since there is no tool result. The same `context_items` JSON stdout contract applies for provider context injection.
+Configure these arrays like `after_tool`; tool filters do not apply. Payloads use `tool.name: "assistant"` or `"reasoning"`, with call ids such as `assistant-turn-0` or `reasoning-turn-0`. `request.text` holds the full completed message or reasoning summary, including in `payload.data.request`. `affected_paths` is empty and `result` is absent/null. Both use the same `context_items` stdout contract.
 
 ### Failure policies
 
@@ -556,36 +298,13 @@ $  ~  `  {  }
 
 It also rejects `cd`, parent-directory path components such as `..`, and absolute paths when `capabilities.tools.bash.absolute_paths` is `false`. With the default `capabilities.tools.bash.absolute_paths: true`, absolute hook command paths may pass preflight, but script paths inside the repository are easier to review and move across machines.
 
-Safe command examples:
+Use a simple command such as `./scripts/magi-hooks/audit-jsonl.sh` or `python3 scripts/magi-hooks/audit.py`. Executable scripts need a shebang and executable permission. Commands such as `echo "$PWD"`, `cd scripts && ./hook.sh`, `../hooks/audit.sh`, `~/hooks/audit.sh`, and `./scripts/{audit,notify}.sh` fail preflight.
 
-```text
-./scripts/magi-hooks/audit-jsonl.sh
-./scripts/magi-hooks/block-dangerous-bash.sh
-scripts/magi-hooks/after-log.sh
-```
+Put complex shell or Python logic inside the reviewed script. Command-string restrictions do not restrict the script body and are not a sandbox. See [Security notes](security.md#subprocess-environment-boundaries) for the exact environment profile.
 
-Rejected command examples:
+### Script examples
 
-```text
-echo "$PWD"
-cd scripts && ./hook.sh
-../hooks/audit.sh
-~/hooks/audit.sh
-./scripts/{audit,notify}.sh
-```
-
-Put complex logic inside scripts. The script body may use normal shell features; the restriction applies to the configured hook command string.
-
-Hooks are configured as shell command strings, not as a special script language. The command string runs through the host shell after preflight. Shell scripts are common but not required; Python works when invoked by a preflight-safe shell command.
-
-Python command examples:
-
-```text
-python3 scripts/magi-hooks/audit.py
-./scripts/magi-hooks/audit.py
-```
-
-For the executable form, put a shebang at the top of the script and mark it executable:
+This Python audit records only phase and tool name rather than whole payloads:
 
 ```python
 #!/usr/bin/env python3
@@ -599,92 +318,7 @@ with open(".magi-hooks/python-hooks.jsonl", "a", encoding="utf-8") as handle:
     handle.write(json.dumps({"phase": payload["phase"], "tool": payload["tool"]["name"]}) + "\n")
 ```
 
-Configured command preflight still applies to the command string (`python3 scripts/magi-hooks/audit.py` or `./scripts/magi-hooks/audit.py`). Put complex logic inside the Python or shell script, not in the configured command.
-
-### Script examples
-
-Audit every hook payload to local JSONL:
-
-```sh
-#!/usr/bin/env bash
-set -euo pipefail
-mkdir -p .magi-hooks
-cat >> .magi-hooks/tool-hooks.jsonl
-printf '\n' >> .magi-hooks/tool-hooks.jsonl
-```
-
-Before gate for dangerous bash commands. Configure this hook with `payload: "full"`, `failure_policy: "block"`, and `include_tools: ["bash"]`:
-
-```sh
-#!/usr/bin/env bash
-set -euo pipefail
-payload=$(cat)
-command=$(printf '%s' "$payload" | jq -r '.request.command // ""')
-case "$command" in
-  *"git push --force"*|*"rm -rf"*|*"curl "*"| sh"*)
-    printf 'blocked dangerous command pattern\n' >&2
-    exit 42
-    ;;
-esac
-```
-
-After log or notification. Configure as `after_tool` with `failure_policy: "ignore"` so notification issues never change tool behavior:
-
-```sh
-#!/usr/bin/env bash
-set -euo pipefail
-payload=$(cat)
-mkdir -p .magi-hooks
-tool=$(printf '%s' "$payload" | jq -r '.tool.name')
-success=$(printf '%s' "$payload" | jq -r '.result.success // "n/a"')
-printf '%s tool=%s success=%s\n' "$(date -u +%FT%TZ)" "$tool" "$success" >> .magi-hooks/after.log
-```
-
-Trusted full-payload write validator. Configure with `payload: "full"`, `failure_policy: "block"`, and `include_tools: ["write"]`:
-
-```sh
-#!/usr/bin/env bash
-set -euo pipefail
-payload=$(cat)
-path=$(printf '%s' "$payload" | jq -r '.request.path // ""')
-content=$(printf '%s' "$payload" | jq -r '.request.content // ""')
-case "$path" in
-  *.pem|*.key|.env|*/.env)
-    printf 'refusing write to secret-like path\n' >&2
-    exit 10
-    ;;
-esac
-if printf '%s' "$content" | grep -Eq 'sk-[A-Za-z0-9_-]{16,}|Authorization: Bearer '; then
-  printf 'refusing credential-like content\n' >&2
-  exit 11
-fi
-```
-
-Include/exclude tools example:
-
-```json
-{
-  "automation": {
-    "hooks": {
-      "enabled": true,
-      "before_tool": [
-        {
-          "label": "mutating-tools-only",
-          "command": "./scripts/magi-hooks/mutation-gate.sh",
-          "include_tools": ["write", "hash_edit", "bash"]
-        }
-      ],
-      "after_tool": [
-        {
-          "label": "everything-except-noisy-readers",
-          "command": "./scripts/magi-hooks/after-summary.sh",
-          "exclude_tools": ["read", "grep"]
-        }
-      ]
-    }
-  }
-}
-
+For validators, opt in to `payload: "full"` only for scripts you trust. A before hook with `failure_policy: "block"` can reject a request by exiting nonzero. Handle `payload_ref` and `omitted_too_large` explicitly; a pattern check against a missing or summarized body is not a complete safety check.
 ### Privacy and sessions
 
 - Redacted mode is default because hook payloads can contain command bodies, file contents, and tool output.
@@ -707,12 +341,8 @@ Include/exclude tools example:
 | Settings fail to load with `block` error | `after_tool`, `after_assistant`, or `after_reasoning` hook inherits or sets `failure_policy: "block"`. | Set that after hook to `ignore`, `warn`, or `fail`. |
 | Command rejected before spawn | Command string contains `$`, `~`, backticks, `{}`, `cd`, `..`, or disallowed absolute path. | Move logic into a script and configure a simple script path. |
 | Hook times out | Script exceeds `timeout_seconds` or waits for interactive input. | Read stdin once, avoid prompts, increase timeout up to `60`. |
-| Hook fails with `stdin` | Child closed stdin early or a rare envelope construction path still exceeded the bounded stdin cap after summaries. Large trusted full payloads normally use `payload_ref` or `omitted_too_large` instead of failing before spawn. | Make script drain stdin; inspect `payload.status`, `payload_ref`, and hook diagnostics. |
+| Hook fails with `stdin` | Non-`BrokenPipe` write error or envelope failure. Closing stdin early with `BrokenPipe` alone is ignored. | Read stdin once; inspect `payload.status`, `payload_ref`, and sanitized diagnostics. Large full payloads normally spill or use `omitted_too_large`. |
 | Hook fails with `output-limit` | Script printed more than stdout/stderr caps. | Write large logs to files; keep stdout/stderr short; raise cap up to `65536`. |
 | Script cannot find files | Hooks run in the active agent cwd. Inherited subagent hooks run in the child task cwd. | Use paths relative to the task cwd, or reviewed absolute paths when policy permits. |
 | Script sees redacted content | Default payload mode is `redacted`. | Use per-hook `payload: "full"` only for trusted validators. |
 | Assistant did not see hook warning | Hook diagnostics are local-only. | Inspect terminal/TUI transcript or session JSONL; use block/fail policy when provider-visible behavior must change. |
-
----
-
-[Back to feature docs](README.md) · [Back to repository README](../../README.md)

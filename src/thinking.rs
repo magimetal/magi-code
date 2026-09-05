@@ -230,6 +230,13 @@ fn resolve_capability_levels(
             default_thinking_levels()
         };
     }
+    if provider == crate::providers::OPENAI_CODEX_PROVIDER
+        && matches!(scope, ThinkingCapabilityScope::BuiltIn)
+        && catalog.and_then(|metadata| metadata.supports_reasoning) == Some(false)
+    {
+        return default_thinking_levels();
+    }
+
     if let Some(levels) = built_in_thinking_levels(provider, model) {
         return levels.to_vec();
     }
@@ -434,6 +441,19 @@ mod tests {
                 ThinkingCapabilityScope::BuiltIn,
             ),
             ThinkingLevel::EFFORT_FULL.to_vec()
+        );
+        let negative = CatalogThinkingMetadata {
+            reasoning_efforts: None,
+            supports_reasoning: Some(false),
+        };
+        assert_eq!(
+            available_thinking_levels(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                "gpt-5",
+                Some(&negative),
+                ThinkingCapabilityScope::BuiltIn,
+            ),
+            default_thinking_levels()
         );
         assert_eq!(
             available_thinking_levels(

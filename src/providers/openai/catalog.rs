@@ -9,6 +9,7 @@ use crate::{
             read_bounded_redacted_response_body, sanitize_provider_error_url,
         },
     },
+    thinking::ThinkingLevel,
 };
 use serde_json::Value;
 use std::{
@@ -195,6 +196,9 @@ pub(crate) fn parse_codex_model_catalog_response(
             continue;
         }
         let mut entry = ModelCatalogEntry::new_codex(slug);
+        let (reasoning_efforts, supports_reasoning) = parse_codex_reasoning_metadata(model);
+        entry.reasoning_efforts = reasoning_efforts;
+        entry.supports_reasoning = supports_reasoning;
         entry.service_tiers = parse_codex_service_tiers(model);
         entry.display_name = model
             .get("display_name")
@@ -217,6 +221,28 @@ pub(crate) fn parse_codex_model_catalog_response(
         anyhow::bail!("openai-codex model discovery returned no usable models");
     }
     Ok(entries)
+}
+
+fn parse_codex_reasoning_metadata(model: &Value) -> (Option<Vec<ThinkingLevel>>, Option<bool>) {
+    let Some(levels) = model
+        .get("supported_reasoning_levels")
+        .and_then(Value::as_array)
+    else {
+        return (None, None);
+    };
+    let recognized = levels
+        .iter()
+        .filter_map(|level| level.get("effort").and_then(Value::as_str))
+        .filter_map(|effort| {
+            let effort = effort.trim();
+            (effort.eq_ignore_ascii_case("none"))
+                .then_some(ThinkingLevel::Default)
+                .or_else(|| effort.parse().ok())
+        })
+        .collect::<Vec<_>>();
+    let efforts =
+        (!recognized.is_empty()).then(|| crate::thinking::normalize_thinking_levels(&recognized));
+    (efforts, Some(!recognized.is_empty()))
 }
 
 fn parse_codex_service_tiers(model: &Value) -> Option<Vec<ModelCatalogServiceTier>> {
@@ -344,6 +370,62 @@ mod tests {
         )
         .unwrap();
         assert_eq!(absent[0].service_tiers, None);
+    }
+
+    #[test]
+    fn codex_catalog_parses_provider_supported_reasoning_levels() {
+        let supported = ["low", "medium", "high", "xhigh", "max", "ultra"]
+            .into_iter()
+            .map(|effort| json!({"effort": effort}))
+            .collect::<Vec<_>>();
+        let entries = parse_codex_model_catalog_response(
+            &json!({
+                "models": [
+                    {"slug": "gpt-6-astra", "supported_reasoning_levels": supported.clone()},
+                    {"slug": "gpt-5.6-sol", "supported_reasoning_levels": supported}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["openai-codex/gpt-6-astra", "openai-codex/gpt-5.6-sol"]
+        );
+        for entry in entries {
+            assert_eq!(
+                entry.reasoning_efforts,
+                Some(crate::thinking::ThinkingLevel::ALL.to_vec())
+            );
+            assert_eq!(entry.supports_reasoning, Some(true));
+        }
+    }
+
+    #[test]
+    fn codex_catalog_requires_recognized_reasoning_levels_for_support() {
+        let cases = [
+            ("gpt-5", json!([{"effort": "ultra"}])),
+            (
+                "gpt-malformed-effort",
+                json!([{"effort": 42}, {"wrong_field": "low"}, null]),
+            ),
+            ("gpt-empty-efforts", json!([])),
+        ];
+        let models = cases
+            .iter()
+            .map(|(slug, levels)| json!({"slug": slug, "supported_reasoning_levels": levels}))
+            .collect::<Vec<_>>();
+        let entries =
+            parse_codex_model_catalog_response(&json!({"models": models}).to_string()).unwrap();
+
+        for entry in entries {
+            assert_eq!(entry.reasoning_efforts, None);
+            assert_eq!(entry.supports_reasoning, Some(false));
+        }
     }
 
     #[test]

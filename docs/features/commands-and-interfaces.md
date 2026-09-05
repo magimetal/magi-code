@@ -4,11 +4,11 @@
 
 ## Purpose
 
-Use startup flags, one-shot print mode, classic interactive shell commands, and Mission Control command entry points.
+Start an interactive session, run a prompt from a script, or open Mission Control. The only shipped binary is `magi-code`; for a shorter command, define `alias mc='magi-code'`.
 
 ## Details
 
-Startup flags:
+### Choose an interface
 
 ```sh
 magi-code                         # start a new interactive session
@@ -26,96 +26,98 @@ magi-code --tui                   # opt-in Mission Control TUI; requires TTY std
 magi-code --tui --prompt "Prompt" # launch Mission Control with an initial prompt
 magi-code --app service           # app-service JSONL protocol over stdin/stdout
 ```
-`--app service` is the machine-facing interface. It writes only versioned protocol JSONL to stdout and sends startup/I/O diagnostics to stderr. It supports `initialize`, `status`, `capabilities`, `turn.start`, `turn.cancel`, `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout`. Turns use the configured full agent runtime and can create or attach sessions; authentication uses the protected shared store without exposing credentials. See [Application service](application-service.md) for the companion-facing contract.
 
-`--prompt` is named and TUI-only; it rejects whitespace-only text. Positional `PROMPT` keeps existing classic/print behavior and is rejected with `--tui`. Mission Control also rejects `--print` and requires TTY stdin/stdout. The CLI still loads settings/config, instructions, skills, and session setup/discovery before entering the TUI runtime. It schedules automatic session pruning before TUI entry on an unjoined background thread; pruning may overlap interactive startup and is not readiness-critical. Once that runtime starts, it paints an interactive first frame before Mission Control readiness completes. The accepted controlled `TestBackend` responsiveness gate is strict `<50 ms>` from process-side edit receipt through bounded post-drain/state projection to completed Ratatui draw; `<16 ms>` remains a non-gating, unverified physical-terminal target, and no physical TTY test has been performed. See [Mission Control TUI](mission-control-tui.md) for readiness, queue, and failure behavior.
+Use `--print` or a trailing prompt for scripts, pipes, logs, and command substitution. Mission Control requires TTY stdin/stdout and rejects `--print` and positional prompts. Its named `--prompt` flag is TUI-only and rejects whitespace-only text.
+
+`--app service` writes only versioned protocol JSONL to stdout; startup and I/O diagnostics go to stderr. It supports `initialize`, `status`, `capabilities`, `turn.start`, `turn.cancel`, `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout`. Turns use the full agent runtime and can create or attach sessions; authentication uses the protected shared store without exposing credentials. See [Application service](application-service.md) for protocol details and limits.
+
+`--resume` rejects invalid IDs as usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1), without exposing paths or persisted content. `--continue` resumes the latest eligible session or creates one if none exists. Neither attachment flag can be combined with `--no-session`.
 
 ### Mission Control startup queue
 
-Mission Control execution waits for the current settings/policy snapshot, selected primary-agent resolution, enabled subagent profiles, and every configured enabled MCP server through connect, initialize, and `tools/list`. Autocomplete, session titles, Git/branch data, and other display metadata do not block the gate. Decoration is best effort and may be detached after a short shutdown grace. During the gate, one normal prompt may be accepted into an immutable queue; the editor clears for a new draft, a second submission is rejected, and `Alt-C` cancels the queued prompt while preserving that draft. `/help` and `/quit` are immediate; other slash commands wait until readiness.
+During startup, you can edit immediately and queue one prompt. The editor clears for a separate draft; a second submission is rejected. `Alt-C` cancels the queue without losing the draft. `/help` and `/quit` work immediately; other slash commands are blocked until readiness. An untouched `--prompt` uses the same queue and runs once after readiness and the input fence.
 
-After readiness, an input fence releases the queued prompt exactly once. An untouched `--prompt` follows the same path. An execution-critical startup failure restores the terminal before worker cleanup, exits nonzero, and never runs the queue. Critical/provider cleanup requests cancellation first and bounds each worker join to 2 s before detach/error. Mission Control may require every configured enabled MCP server to be ready even though classic/print execution and standalone `mcp list`/`mcp test` diagnostics keep their best-effort per-server behavior; see [MCP stdio and HTTP tools](mcp-stdio-tools.md) for blocking HTTP request limits.
+Execution waits for settings/policy, the selected primary agent, enabled subagent profiles, and every enabled MCP server. Display metadata does not block it. Critical startup failure restores the terminal, exits nonzero, and never runs the queue. See [startup and readiness](mission-control-tui.md#startup-and-readiness) and [cleanup limits](mission-control-tui.md#exit-and-cleanup-limits) for timing, strict MCP startup, and worker bounds.
 
-Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output by default, but `--color=always` forces ANSI color even when stdout is not a TTY and `--color=never` suppresses it.
+### Add prompt context
 
-`--resume` validates session IDs as usage input (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution with a runtime diagnostic (exit 1) that omits paths and persisted content. `--continue` resumes latest eligible session or creates one when none exists. `--no-session` cannot be combined with either attachment flag.
+```text
+Review current changes. #git-status
+Map repository layout first. #tree
+```
 
-Session maintenance: `magi-code sessions repair-permissions` repairs only recognized existing legacy session objects. Default mode prompts on TTY; `--yes` applies non-interactively; `--dry-run` previews count without mutation. `--yes` and `--dry-run` conflict. `MC_HOME` is resolved before inspection; unsafe layouts fail closed.
+Exact standalone `#tree` and `#git-status` expand after submission in print mode, classic shell, and Mission Control, before request construction and context-budget checks. They run bounded `tree` and `git status` commands in the active cwd through guarded bash. Missing commands and other failures become bounded context blocks rather than aborting the prompt. Unknown tags, `#40`, Markdown headings, and embedded forms such as `abc#tree` stay ordinary text.
 
-Provider-callable built-in tools include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `repo_map`, `bash`/`shell`, `browser`, `view_image`, `subagents`, `web_search`, `code_search`, and `ast_grep`. `web_extract` is added only when compatibility probes accept a compatible external `ax` for the current provider-run invocation and the tool is not disabled. Detection runs once per provider-run invocation; its resolved path/version result is cached for that invocation and inherited by subagents. If no compatible `ax` is available or the tool is disabled, `web_extract` and its routing guidance are not advertised. `grep` and `find` also accept the dispatch aliases `ffgrep` and `fffind`; `parallel_subagents` is only a legacy settings-key alias, not a callable tool. LSP support is opt-in and adds post-edit diagnostics injection to successful `write` and `hash_edit` results; see [LSP diagnostics](lsp-diagnostics.md).
+### Color and exit codes
 
-Top-level prompt context tags expand after submission in `--print`, classic shell, and Mission Control before provider request construction and context-budget checks. Supported tags are exact standalone `#tree` for bounded `tree` output and `#git-status` for bounded `git status` output. Commands run from the active working directory through the existing guarded bash execution path; failures such as missing `tree` or a non-Git directory are included as bounded context blocks. Unknown tags, issue references such as `#40`, Markdown headings, and embedded forms such as `abc#tree` remain ordinary prompt text.
-
-Classic interactive shell output uses terminal styling only when stdout is a TTY unless `--color=always` forces ANSI color. Color precedence is `--color` > `interface.no_color` > `NO_COLOR` > auto TTY detection. `NO_COLOR` disables ANSI color only; Unicode marks and line editor stay gated by stdin/stdout TTY, not color settings.
+Color precedence is `--color` > `interface.no_color` > `NO_COLOR` > automatic TTY detection. `--color=always` forces ANSI color even in print mode or redirected output; `--color=never` suppresses it. `NO_COLOR` affects ANSI color only. Unicode marks and the line editor still depend on stdin/stdout TTY status.
 
 Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usage/config/launch-validation failure.
 
-Interactive slash commands:
+### Slash commands
 
-| Command | Behavior |
+| Command | Use |
 | --- | --- |
-| `/help` | Open the Mission Control help overlay; classic shell reports that it is TUI-only. |
-| `/login` | List providers in classic shell; open the staged **Connect Provider** modal in Mission Control. |
-| `/login openai-codex` | Start OpenAI Codex OAuth, or select OpenAI Codex in the Mission Control modal. |
-| `/login custom-provider` | Configure custom-provider metadata; the Mission Control form accepts a label, base URL, and optional API-key environment-variable name, never the key value. |
-| `/logout` | List logout-capable providers in classic shell; open a logout provider modal in Mission Control. |
-| `/logout openai-codex` | Remove local OpenAI Codex auth after confirmation/cancel handling. |
-| `/logout anthropic` | Remove only the provider-keyed local `anthropic` auth record after confirmation. It cannot unset or override `ANTHROPIC_API_KEY`, which has highest precedence. |
-| `/logout <custom-provider-id>` | Remove local custom provider metadata from settings after confirmation. |
-| `/compact [custom instructions]` | Run manual session compaction for the active persisted session. Older turns stay in JSONL history; future provider requests use the generated summary boundary plus later turns. Fails locally with no checkpoint when sessions are disabled, no active session exists, provider/auth/config fails, or the compaction request exceeds context budget. Mission Control rejects it while another provider run is active. |
-| `/fast [on|off|status]` | Toggle global Fast mode; no argument toggles, `on`/`off` set it, and `status` reports without mutation. Invalid arguments print `usage: /fast [on|off|status]`. |
+| `/help` | Open Mission Control help, also available with `F1`. |
+| `/login` | List providers in classic shell; open Connect Provider in Mission Control. |
+| `/login openai-codex` | Start Codex OAuth or select it in the TUI modal. |
+| `/login custom-provider` | Configure a label, base URL, and optional API-key environment-variable name, never the key value. |
+| `/logout` | List logout-capable providers in classic shell; open the TUI logout picker. |
+| `/logout openai-codex` | Remove local Codex auth after confirmation. |
+| `/logout anthropic` | Remove the local provider-keyed auth record after confirmation; cannot unset or override higher-priority `ANTHROPIC_API_KEY`. |
+| `/logout <custom-provider-id>` | Remove local custom-provider metadata after confirmation. |
 | `/new` | Create and switch to a new session. |
-| `/changes` | Show sanitized, read-only file changes from this session that can be rewound. Lists write/hash_edit tool snapshots by user turn and marks excluded, oversized, missing-blob, secret-path, and other non-rewindable entries without file bytes or diffs. Bash side effects are non-rewindable and not snapshotted. |
-| `/rewind [--to <turn>] [--dry-run]` | Preview or apply filesystem restore from the latest rewindable turn back through `<turn>`. No-arg interactive shell prompts for a turn; Mission Control opens a picker modal across rewindable target turns. Mutation requires confirmation: shell defaults `y/N` to No, TUI requires Enter in the preview modal. `--dry-run` never mutates. Secret paths, denied paths, oversized files, missing blobs, and hash conflicts are skipped/reported as non-rewindable or unavailable. |
-| `/export` | Write the active persisted session to a unique `$MC_HOME/exports/<SESSION_ID>-<UTC>.zip` archive. Unix-only in v1; the ZIP is unencrypted and contains raw potentially sensitive session, project, and tool data, so private local permissions do not make it safe to share. It refuses arguments, overwrite, custom destinations, and import. |
-| `/prune-sessions [days]` | Delete old local sessions. With no argument it prunes sessions older than 30 days; with one positive integer such as `/prune-sessions 7` it uses that many days. Active sessions are never deleted, Mission Control rejects pruning while a prompt/tool run is active, and partial deletion continues while reporting bounded per-session categories such as `permission_denied` or `not_found`. |
-| `/setmodel <provider>/<model-name>` | Validate against discovered or cached provider catalog, switch active provider/model, and persist settings. |
-| `/setmodel` | Print provider-qualified usage in classic shell; open the TUI model picker in Mission Control. [Alt-M] opens the same picker from the prompt border when no prompt is running. Disabled models stay visible with `[disabled]` and cannot be selected. CLI `--model` bypasses disabled model settings. |
-| `/models` | Open Mission Control model enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |
-| `/usage` | Open Mission Control provider usage/quota modal backed by `quota-axi --json`; missing `quota-axi` shows install instructions; classic shell reports that it is TUI-only. |
-| `/sessions` | Open a two-column Mission Control session switcher with selected-session preview; classic shell reports that it is TUI-only. |
-| `/skills` | Open Mission Control skill enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |
-| `/tools` | Open Mission Control tool enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |
-| `/subagents` | Open Mission Control subagent profile enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |
-| `/mcp` | Open the Mission Control MCP server enable/disable modal; classic shell reports that it is TUI-only. Changes persist to settings and take effect on the next magi-code launch, not after an in-process `/new`. |
-| `/system-prompt` | Open a read-only Mission Control modal showing the computed system prompt. |
-| `/quit` | Exit the shell or TUI. |
+| `/compact [custom instructions]` | Summarize the active persisted session for future requests; retain raw history locally. |
+| `/fast [on|off|status]` | Toggle Fast with no argument, set it with `on`/`off`, or report without writing with `status`. |
+| `/changes` | List sanitized file-tool snapshots by user turn, without file bytes or diffs. |
+| `/rewind [--to <turn>] [--dry-run]` | Preview or confirm restoring file-tool changes back through a target turn. |
+| `/export` | Write an unencrypted, private local session ZIP. It may contain sensitive data; do not assume it is safe to share. |
+| `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
+| `/setmodel <provider>/<model-name>` | Validate against a discovered/cached catalog, switch provider/model, and persist settings. |
+| `/setmodel` | Show usage in classic shell; open the TUI picker, also available with `Alt-M` while idle. |
+| `/models` | Enable/disable models in Mission Control. |
+| `/usage` | Show provider quota in Mission Control using `quota-axi --json`. |
+| `/sessions` | Open the Mission Control session list and preview. |
+| `/skills`, `/tools`, `/subagents` | Enable/disable discovered items in Mission Control. |
+| `/mcp` | Toggle configured MCP servers; changes apply on the next launch, not `/new`. |
+| `/system-prompt` | Inspect the computed system prompt in a read-only Mission Control modal. |
+| `/theme` | Change appearance; see [Runtime theming](runtime-theming.md). |
+| `/quit` | Exit. |
+
+`/help`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/models`, `/usage`, `/mcp`, and `/system-prompt` are TUI-only. Unknown slash commands report an error and record a diagnostic when a session is active.
 
 ### Mission Control provider connection
 
-`/login` uses one staged **Connect Provider** modal. Its first stage lists OpenAI Codex, Anthropic, and Custom Provider with current status; `Up`/`Down` selects a row and `Enter` starts setup.
-
-- **OpenAI Codex:** OAuth stays in the modal. `Ctrl-Y` copies the authorization URL; `Ctrl-O` opens it in the browser. Paste the final redirect URL or authorization code into the transient, redacted fallback field and press `Enter`. `Esc` cancels active OAuth.
-- **Anthropic:** The modal shows environment/API-key setup guidance instead of requesting or storing the key.
-- **Custom Provider:** Enter a label, base URL, and optional API-key environment-variable name. The form never accepts the key value. `Tab` and `Shift-Tab` move between fields. Reusing an existing provider id requires explicit replacement confirmation; `Enter` replaces it and `Esc` returns to the form.
-- **Outcomes:** Success closes with `Enter` or `Esc`. An error offers `Enter` to retry, `Backspace` or `Left` to go back, and `Esc` to close. Before Saving, cancel preserves existing credentials and settings; OAuth cancellation stops active OAuth. Saving is non-cancellable once durable custom-provider persistence begins: the modal stays open and reconciles completion.
+`/login` opens the staged Connect Provider modal with current provider status. OAuth stays in the modal; API-key providers show environment setup guidance rather than collecting keys. See [Provider connection](mission-control-tui.md#provider-connection) for keys, cancellation, and replacement confirmation.
 
 ### Fast mode behavior
 
-`/fast` is available in classic shell and Mission Control. It writes non-secret `agent.fast.enabled` in global settings; `status` never writes. In Mission Control, mutations are idle-only. `/fast status` and invalid usage remain available during an active run. Persistence runs off the UI loop and the in-memory value changes only after disk success. While a write is pending, a second Fast mutation and a new prompt or compaction launch are blocked and their input is restored; status, help, and quit remain usable. Accepted persistence is settled during cleanup; cleanup waits for accepted Fast persistence workers without a fixed total bound if filesystem work after lock acquisition stalls.
+`/fast` writes the non-secret global `agent.fast.enabled` setting; invalid arguments print `usage: /fast [on|off|status]`. A run keeps its starting settings snapshot. In Mission Control, writes are idle-only and run off the UI loop; memory changes only after disk success. While a write is pending, another mutation, prompt, or compaction is blocked and input restored. Status, invalid usage, help, and quit remain available during active work.
 
-A run keeps the settings snapshot captured at start. In Mission Control, the startup snapshot is authoritative; after a successful `/fast` write, later work uses the updated snapshot. See [Configuration](configuration.md) and [Mission Control TUI](mission-control-tui.md) for scope and display behavior.
+Accepted writes settle during cleanup, with no fixed total wait if filesystem work stalls after lock acquisition. Later work uses the updated snapshot after a successful write. See [Configuration](configuration.md) for eligibility and [Fast mode](mission-control-tui.md#fast-mode) for display states and failure handling.
 
-`/compact` is maintenance command, not chat input. It uses the active provider/model unless `settings.json` contains both non-blank `agent.compaction.provider` and `agent.compaction.model`, loads summary instructions from bundled `prompts/compact.md` or `~/.magi-code/prompts/compact.md`, runs without tools/tool definitions, and preserves historical tool call/result replay inside the compaction request. `/new` starts a fresh session; `/compact` keeps current session file and appends one checkpoint event.
+### Maintain sessions and restore files
 
-`/export` is local maintenance, not chat input. Classic shell creates the archive directly; Mission Control requires an idle run and performs the work off the UI loop. It is Unix-only in v1, has no custom destination or import, and warns that the unencrypted archive contains raw potentially sensitive session/project/tool data; private permissions do not make it safe to share. Export holds session locks through publication and reports bounded diagnostics.
+`/compact`, `/export`, `/changes`, `/rewind`, and `/prune-sessions` are local maintenance commands, not chat prompts. Only compaction calls a provider; changes and rewind need no provider auth. Mission Control rejects compaction, export, and pruning during active work.
 
-`/changes` and `/rewind` are local maintenance commands, not chat input. They never route to the provider and do not require provider auth. Rewind covers agent file-tool writes/edits captured in the current session only; it is not whole-worktree rollback. Restore is hash-gated to avoid clobbering later user edits. Created files are removed directly through containment-safe filesystem operations after hash verification; no OS trash operation is used. The checkpoint post-image remains in local checkpoint storage as recovery evidence while its ledger reference is retained; snapshots are limited to 1 MiB and can be unavailable after pruning or storage failure. A committed filesystem mutation whose final directory sync fails is reported with a committed-but-undurable warning. File bytes, diffs, blob hashes, denied paths, and secret-looking paths are never printed.
+Rewind covers only this session's captured `write`/`hash_edit` changes, not the whole worktree or bash side effects. Without a target, classic shell asks for a turn and Mission Control opens a picker. Shell confirmation defaults to No (`y/N`); TUI confirmation requires Enter in the preview. `--dry-run` never mutates.
 
-`/prune-sessions [days]` is destructive local cleanup, not chat input. It reports deleted, skipped, and failed counts; deleted sessions cannot be resumed through `magi-code`. Storage selection, retention age, associated artifact cleanup, and writer-safety behavior are documented in [Sessions, context, and cache](sessions-context-cache.md).
+Restore verifies hashes to avoid overwriting later user edits. Secret/denied paths, files over the 1 MiB snapshot limit, missing blobs, and hash conflicts are skipped and reported. Created files are removed directly using containment-safe filesystem operations, not OS trash. Their post-images remain recovery evidence while checkpoint references exist; pruning or storage failure can make snapshots unavailable. A final directory-sync failure after mutation reports a committed-but-undurable warning. Output never includes file bytes, diffs, blob hashes, denied paths, or secret-looking paths.
 
-`/help`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/models`, `/usage`, `/mcp`, and `/system-prompt` are Mission Control-only modal commands. `/help` opens the same help overlay as `F1`.
+For retention, export contents, compaction, and permission repair, see [Sessions, context, and cache](sessions-context-cache.md). Deleted sessions cannot be resumed; pruning continues after individual failures and reports deleted, skipped, and failed counts with bounded error categories.
 
-`/sessions` opens an expanded switcher. Large terminals show a session list on the left and selected-session preview on the right. Preview shows first and most recent conversational user/assistant messages when found within bounded reads; metadata, hook, diagnostic, and tool-only events are ignored and preview text is sanitized/redacted before display. While modal is open, `Tab`/terminal-delivered `Shift-Tab` moves focus between list and preview, `Up`/`Down` moves list or scrolls preview by focus, mouse wheel scrolls hovered column, `Enter` switches, and `Esc` closes without switching.
+### Use Mission Control settings modals
 
-`/skills`, `/tools`, `/subagents`, and `/models` open keyboard-only toggle modals in Mission Control. Rows show enabled checkboxes. `[Tab]` switches active settings scope between Global (`MC_HOME/settings.json` or `~/.magi-code/settings.json`) and Project (exact cwd `<cwd>/.magi-code/settings.json`; no parent search). `Enter` writes only active scope, creating project settings on first mutation. Project disabled lists replace global disabled lists for that cwd, so an explicit empty project list can re-enable globally disabled entries. `Esc` closes. `/models` stores canonical `provider/model` strings under `providers.catalog.disabled`; disabled models remain visible in `/setmodel` with `[disabled]`, but `/setmodel` rejects selection. Current active model is not auto-switched if later disabled. CLI `--model provider/model` remains explicit override.
+`/skills`, `/tools`, `/subagents`, and `/models` use keyboard-only checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope, creating project settings on first change; `Esc` closes. Project disabled lists replace global lists, so an empty project list can re-enable globally disabled items.
 
-`/mcp` opens a keyboard-only MCP server toggle modal in Mission Control. Rows show configured server name, stdio/http type, and enabled checkbox. `Up`/`Down` moves, `Enter` toggles and saves `capabilities.mcp.<name>.enabled` in `settings.json`, and `Esc` closes. Changes do not reconnect live MCP managers; the persisted setting takes effect on the next magi-code launch (the next Mission Control process), not after an in-process `/new`.
+`/models` stores canonical `provider/model` IDs in `providers.catalog.disabled`. Disabled models stay visible as `[disabled]` but cannot be selected with `/setmodel`. Disabling the active model does not switch it. CLI `--model` is an explicit override.
 
-`/usage` runs `quota-axi --json` off the UI thread, parses schema v2 usage JSON, and shows providers/windows with percentage remaining gauge bars. Providers with no displayable quota window are omitted. Missing CLI shows `npm install -g quota-axi` instructions. `Esc`/`q` closes; `Up`/`Down`, `PgUp`/`PgDn`, `Home`, and `End` scroll.
+`/mcp` lists each configured server's name, stdio/http type, and enabled checkbox. `Up`/`Down` selects, `Enter` saves `capabilities.mcp.<name>.enabled`, and `Esc` closes. It does not reconnect live managers.
 
-Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
+`/usage` runs `quota-axi --json` off the UI thread and reads schema v2. It shows percentage-remaining gauges and omits providers without displayable windows. If missing, it shows `npm install -g quota-axi`. `Esc`/`q` closes; arrows, `PgUp`/`PgDn`, `Home`, and `End` scroll. Session-switcher controls are in the [TUI guide](mission-control-tui.md#switch-or-export-a-session).
 
----
+### Available tools
 
-[Back to feature docs](README.md) · [Back to repository README](../../README.md)
+Built-ins include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `repo_map`, `bash`/`shell`, `browser`, `view_image`, `subagents`, `web_search`, `code_search`, and `ast_grep`. `ffgrep` and `fffind` are dispatch aliases; `parallel_subagents` is only a legacy settings-key alias, not a callable tool.
+
+`web_extract` and its guidance appear only when enabled and a compatible external `ax` passes probes. Detection runs once per provider-run invocation; subagents inherit its cached path/version. Optional LSP diagnostics accompany successful edits. See [Tools and safety](tools-and-safety.md) and [LSP diagnostics](lsp-diagnostics.md).
