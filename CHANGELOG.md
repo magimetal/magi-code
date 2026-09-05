@@ -10,9 +10,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added reusable synthetic application-service consumer fixtures and negotiation/lifecycle checks for frontend integration (issue [#497](https://github.com/magimetal/magi-code/issues/497)).
 
+### Changed
+
+- Embedded ast-grep search, read-only rewrite previews, and outlines in magi-code; no separate ast-grep installation is required. Parsing and extraction use bounded inputs and cooperative cancellation.
+
+### Fixed
+
+- Preserved trailing comments in AST rewrite previews and parent/member boundaries when filtering outlines; checked AST traversal deadlines on directory-only worksets.
+
 ### Documentation
 
 - Defined application-service protocol evolution, bounded optional output decoding, client preflight, and the Companion integration handoff without changing runtime behavior.
+- Documented embedded AST language support, work limits, and cancellation behavior.
 
 ## [0.75.0] - 2026-09-05
 

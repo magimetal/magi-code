@@ -14,8 +14,6 @@ use std::{
 pub(crate) enum SubprocessEnvProfile {
     /// Hook and other sanitized shell execution: shell locale and identity variables.
     Shell,
-    /// The ast-grep executable and its runtime: path, home, temporary directory, and locale.
-    AstGrep,
     /// LSP servers intentionally receive PATH only.
     Lsp,
     /// MCP stdio servers receive PATH and the portable baseline before configured values.
@@ -46,7 +44,6 @@ const LOCALE_VARIABLES: &[&str] = &[
     "LC_ALL",
 ];
 const SHELL_VARIABLES: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"];
-const TOOL_VARIABLES: &[&str] = &["PATH", "HOME", "TMPDIR", "LANG"];
 const PATH_ONLY: &[&str] = &["PATH"];
 
 #[cfg(windows)]
@@ -64,11 +61,6 @@ impl SubprocessEnvProfile {
         match self {
             Self::Shell => ProfileRules {
                 exact: SHELL_VARIABLES,
-                locale: LOCALE_VARIABLES,
-                include_windows_startup: true,
-            },
-            Self::AstGrep => ProfileRules {
-                exact: TOOL_VARIABLES,
                 locale: LOCALE_VARIABLES,
                 include_windows_startup: true,
             },
@@ -189,10 +181,9 @@ mod tests {
             .collect()
     }
 
-    fn all_profiles() -> [SubprocessEnvProfile; 4] {
+    fn all_profiles() -> [SubprocessEnvProfile; 3] {
         [
             SubprocessEnvProfile::Shell,
-            SubprocessEnvProfile::AstGrep,
             SubprocessEnvProfile::Lsp,
             SubprocessEnvProfile::McpStdio,
         ]
@@ -202,9 +193,8 @@ mod tests {
     fn profiles_keep_distinct_allowlists() {
         assert!(SubprocessEnvProfile::Shell.allows_ambient(OsStr::new("USER")));
         assert!(SubprocessEnvProfile::Shell.allows_ambient(OsStr::new("SHELL")));
-        assert!(!SubprocessEnvProfile::AstGrep.allows_ambient(OsStr::new("USER")));
-        assert!(!SubprocessEnvProfile::AstGrep.allows_ambient(OsStr::new("DISPLAY")));
-        assert!(SubprocessEnvProfile::AstGrep.allows_ambient(OsStr::new("LC_ALL")));
+        assert!(!SubprocessEnvProfile::Shell.allows_ambient(OsStr::new("DISPLAY")));
+        assert!(SubprocessEnvProfile::Shell.allows_ambient(OsStr::new("LC_ALL")));
         assert!(!SubprocessEnvProfile::Lsp.allows_ambient(OsStr::new("HOME")));
         assert!(SubprocessEnvProfile::McpStdio.allows_ambient(OsStr::new("PATH")));
     }
@@ -232,7 +222,7 @@ mod tests {
 
     #[test]
     fn locale_allowlist_uses_exact_standard_names_and_platform_case_rules() {
-        let locale_profiles = [SubprocessEnvProfile::Shell, SubprocessEnvProfile::AstGrep];
+        let locale_profiles = [SubprocessEnvProfile::Shell];
         for profile in locale_profiles {
             for name in [
                 "LANG",
@@ -302,7 +292,6 @@ mod tests {
             #[cfg(windows)]
             {
                 assert!(SubprocessEnvProfile::Shell.allows_ambient(OsStr::new(name)));
-                assert!(SubprocessEnvProfile::AstGrep.allows_ambient(OsStr::new(name)));
                 assert!(SubprocessEnvProfile::McpStdio.allows_ambient(OsStr::new(name)));
                 assert!(!SubprocessEnvProfile::Lsp.allows_ambient(OsStr::new(name)));
             }
@@ -319,7 +308,7 @@ mod tests {
         command.env("STALE_VALUE", "must disappear");
         apply_profile_from(
             &mut command,
-            SubprocessEnvProfile::AstGrep,
+            SubprocessEnvProfile::Shell,
             environment(&[
                 ("PATH", "path"),
                 ("HOME", "home"),

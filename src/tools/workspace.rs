@@ -5,6 +5,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 #[derive(Debug, Default)]
@@ -113,17 +114,49 @@ impl WorkspaceWalker {
         cancellation: Option<&AgentCancellation>,
         environment: &P4Environment,
         sorted: bool,
+        visitor: F,
+    ) -> anyhow::Result<WorkspaceVisitStatus>
+    where
+        F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
+    {
+        self.visit_entries_with_environment_and_deadline(
+            options,
+            cancellation,
+            environment,
+            sorted,
+            None,
+            visitor,
+        )
+    }
+
+    fn visit_entries_with_environment_and_deadline<F>(
+        &self,
+        options: WorkspaceWalkOptions<'_>,
+        cancellation: Option<&AgentCancellation>,
+        environment: &P4Environment,
+        sorted: bool,
+        deadline: Option<Instant>,
         mut visitor: F,
     ) -> anyhow::Result<WorkspaceVisitStatus>
     where
         F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
     {
-        let (walker, p4_matcher) = configured_walk(&options, environment, sorted)?;
+        if let Some(c) = cancellation {
+            c.check()?;
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Ok(WorkspaceVisitStatus::default());
+        }
+        let (walker, p4_matcher) = configured_walk(&options, environment, sorted, deadline)?;
         let mut status = WorkspaceVisitStatus {
             completed: true,
             ..WorkspaceVisitStatus::default()
         };
         for (index, entry) in walker.enumerate() {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                status.completed = false;
+                break;
+            }
             if index % options.cancel_interval.max(1) == 0
                 && let Some(c) = cancellation
             {
@@ -151,6 +184,10 @@ impl WorkspaceWalker {
                 break;
             }
         }
+        if let Some(c) = cancellation {
+            c.check()?;
+        }
+        status.completed &= deadline.is_none_or(|deadline| Instant::now() < deadline);
         if let Some(error) = p4_matcher.take_error() {
             return Err(error);
         }
@@ -171,23 +208,30 @@ impl WorkspaceWalker {
         Ok(status)
     }
 
-    pub(super) fn visit_files<F>(
+    pub(super) fn visit_files_with_deadline<F>(
         &self,
         options: WorkspaceWalkOptions<'_>,
         cancellation: Option<&AgentCancellation>,
+        deadline: Option<Instant>,
         mut visitor: F,
-    ) -> anyhow::Result<()>
+    ) -> anyhow::Result<WorkspaceVisitStatus>
     where
         F: FnMut(PathBuf) -> anyhow::Result<bool>,
     {
-        self.visit_entries(options, cancellation, |path, ty| {
-            if ty.is_file() {
-                visitor(path.to_path_buf())
-            } else {
-                Ok(true)
-            }
-        })?;
-        Ok(())
+        self.visit_entries_with_environment_and_deadline(
+            options,
+            cancellation,
+            &P4Environment::process(),
+            false,
+            deadline,
+            |path, ty| {
+                if ty.is_file() {
+                    visitor(path.to_path_buf())
+                } else {
+                    Ok(true)
+                }
+            },
+        )
     }
 }
 
@@ -195,6 +239,7 @@ fn configured_walk(
     options: &WorkspaceWalkOptions<'_>,
     environment: &P4Environment,
     sorted: bool,
+    deadline: Option<Instant>,
 ) -> anyhow::Result<(ignore::Walk, P4Matcher)> {
     let skip_dirs = options
         .skip_dirs
@@ -210,6 +255,12 @@ fn configured_walk(
         builder.sort_by_file_path(|a, b| a.cmp(b));
     }
     builder.filter_entry(move |entry| {
+        // Yield an expired entry so the outer loop can stop, rather than
+        // rejecting entries and making next() scan the remaining siblings.
+        // ignore applies its built-in ignore filters before this callback.
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return true;
+        }
         let is_dir = entry.file_type().is_some_and(|x| x.is_dir());
         let name = entry.file_name().to_string_lossy();
         !(is_dir
@@ -254,6 +305,32 @@ mod tests {
     }
 
     #[test]
+    fn directory_only_walk_reports_expired_deadline() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("nested/empty")).unwrap();
+        fs::create_dir_all(temp.path().join(".hidden/empty")).unwrap();
+        let walk = |deadline| {
+            WorkspaceWalker::default()
+                .visit_files_with_deadline(
+                    WorkspaceWalkOptions {
+                        root: temp.path(),
+                        skip_dirs: &[],
+                        cancel_interval: 32,
+                    },
+                    None,
+                    deadline,
+                    |_| panic!("directory-only tree must not visit files"),
+                )
+                .unwrap()
+        };
+        assert!(walk(None).completed);
+        let status = walk(Some(Instant::now()));
+        assert!(!status.completed);
+        assert_eq!(status.walk_errors, 0);
+        assert_eq!(status.entries_omitted, 0);
+    }
+
+    #[test]
     fn visit_files_respects_gitignore() {
         let temp = tempfile::TempDir::new().unwrap();
         fs::create_dir(temp.path().join(".git")).unwrap();
@@ -262,12 +339,13 @@ mod tests {
         fs::write(temp.path().join("visible.txt"), "shown").unwrap();
         let mut paths = Vec::new();
         WorkspaceWalker::default()
-            .visit_files(
+            .visit_files_with_deadline(
                 WorkspaceWalkOptions {
                     root: temp.path(),
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
+                None,
                 None,
                 |path| {
                     paths.push(path);
@@ -289,12 +367,13 @@ mod tests {
         fs::write(temp.path().join("nested/AGENTS.md"), "nested").unwrap();
         let mut paths = Vec::new();
         WorkspaceWalker::default()
-            .visit_files(
+            .visit_files_with_deadline(
                 WorkspaceWalkOptions {
                     root: temp.path(),
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
+                None,
                 None,
                 |path| {
                     paths.push(path);
