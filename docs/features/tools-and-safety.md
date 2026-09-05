@@ -18,6 +18,21 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 | `web` | Public research and programming documentation through Exa. `search` accepts a query; `open` accepts a public URL or cached reference; `find` searches cached text without refetching. See below. |
 
+## AST search and outlines
+
+`ast_grep` defaults to `operation: "search"`, which requires `pattern` and accepts optional `rewrite` for a read-only diff preview. Use `operation: "outline"` to inspect symbols before reading source:
+
+```json
+{"operation":"outline","path":"src","language":"rust","limit":30}
+```
+
+- Outline rejects `pattern` and `rewrite`. Its outline-only fields are `items` (`structure` by default, or `exports`, `imports`, `all`), `view` (`digest` by default, or `names`, `signatures`, `expanded`), `name` (Rust regex over top-level name/signature/first source line), `symbol_type` (comma-separated lower camel case types), and `pub_members` (default false). Filters do not select members directly. Name/type filters are capped at 512 bytes.
+- Explicit `structure`/`digest` defaults retain internal symbols for both directory and file requests. Outline requires an installed ast-grep supporting [outline JSON streaming](https://ast-grep.github.io/reference/cli/outline); unsupported versions return upgrade instructions.
+- Each output line is a complete JSON object with `path`, `language`, and `item`. Items contain names, types, signatures, export/import flags, ranges, and any direct members selected by the view. Line and column positions are 1-based; range ends remain exclusive. Byte offsets are omitted.
+- `limit` counts top-level entries, not member or source lines (default 100, maximum 500). A parent and its selected members are kept together or omitted together. The runner shares the 30-second timeout, cancellation, visible-file traversal, path settings, 64 KiB stdout and 16 KiB stderr budgets with search. Returned entry text is also capped at 64 KiB.
+- Check `symbols_returned`, `partial`, and `truncated` metadata. Incomplete file JSON at an interrupted output boundary is discarded; complete earlier file objects can still supply entries. Invalid JSON or unapproved output paths fail without exposing raw subprocess JSON. Empty outlines succeed.
+- Outline uses a private empty config, removed after the call. Project/ancestor `sgconfig.yml`, custom language libraries, and custom outline rules are deliberately disabled so they cannot bypass approved file paths. Only explicit walker-approved files are passed after `--`; subprocess paths must match that batch.
+
 
 ## URL routing
 

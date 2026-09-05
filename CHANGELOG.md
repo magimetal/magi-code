@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Removed automatic disk context snapshots and the unused cache-directory builder; existing files and in-memory replay/token caches remain untouched.
 ### Added
 
+- Added `ast_grep` outline support for bounded symbol, signature, and member discovery, with filters, source ranges, and incomplete-result reporting.
 - Added automatic prompt focus when typing letters or numbers in another Mission Control pane, preserving the first character and grouped typing without overriding shortcuts or dialogs.
 - Added validated custom-provider inference headers with stable opaque conversation IDs, including OpenCode Go's `x-opencode-session` requirement.
 - Added a live `View Subagent` modal with batch tabs and shared transcript-card visuals.

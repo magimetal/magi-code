@@ -11,6 +11,7 @@ Built-in tool contracts, routing, filesystem access, and external bridges live h
 | Routing and runtime state | `dispatch.rs`, `runtime.rs`, `mod.rs` |
 | Paths and mutations | `fs.rs`, `workspace.rs`, `fs_cache.rs` |
 | Anchored editing and content search | `hash_edit/`, `grep/`; read their local guides |
+| AST search and outline | `ast_grep.rs`; `ast_grep/outline.rs` owns bounded structured output parsing and isolated outline config |
 | Process execution | `bash.rs`, `process.rs` |
 | Public research and runtime page cache | `exa.rs`; direct URL reads stay in `url_fetch.rs` |
 | Skill references | `skill.rs` |

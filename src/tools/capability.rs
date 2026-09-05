@@ -279,13 +279,19 @@ impl ToolCapability {
             Self::AstGrep => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::PATTERN): {"type": "string", "minLength": 1, "description": "AST pattern. $X matches one named node; $$$X matches zero or more nodes."},
+                    (arg_key::OPERATION): {"type": "string", "enum": ["search", "outline"], "description": "Defaults to search. Outline returns complete top-level symbols with direct members and 1-based ranges."},
+                    (arg_key::PATTERN): {"type": "string", "minLength": 1, "description": "Required for search; omit for outline. $X matches one named node; $$$X matches zero or more nodes."},
                     (arg_key::LANGUAGE): {"type": "string", "description": "Language hint; inferred from file extensions when omitted."},
                     (arg_key::PATH): {"type": "string", "description": "File or directory to search; relative paths and the default resolve from cwd."},
                     (arg_key::REWRITE): {"type": "string", "description": "Replacement pattern; may reuse pattern metavariables. Previews a diff without modifying files."},
-                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": AST_GREP_MAX_LIMIT}
+                    "items": {"type": "string", "enum": ["structure", "exports", "imports", "all"], "description": "Outline only. Defaults to structure, including internal symbols."},
+                    "view": {"type": "string", "enum": ["names", "signatures", "digest", "expanded"], "description": "Outline only. Defaults to digest; controls included signatures and direct members."},
+                    "name": {"type": "string", "minLength": 1, "maxLength": 512, "description": "Outline only: case-sensitive Rust regex over top-level name, signature and first source line. Runtime maximum 512 bytes."},
+                    "symbol_type": {"type": "string", "minLength": 1, "maxLength": 512, "description": "Outline only: comma-separated lower camel case symbol types, e.g. class,function. Runtime maximum 512 bytes."},
+                    "pub_members": {"type": "boolean", "description": "Outline only: restrict direct members to public ones; defaults to false."},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": AST_GREP_MAX_LIMIT, "description": "Maximum search lines or complete top-level outline entries; defaults to 100. Output byte and work budgets also apply."}
                 },
-                "required": [arg_key::PATTERN],
+                "required": [],
                 "additionalProperties": false,
                 "x-defaultLimit": AST_GREP_DEFAULT_LIMIT,
                 "x-timeoutSeconds": AST_GREP_TIMEOUT_SECS,
