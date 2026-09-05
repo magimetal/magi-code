@@ -221,11 +221,11 @@ impl MissionControlApp {
         };
         let result = worker.handle.take_result();
         let change = worker.change.clone();
-        if worker.handle.ready_to_reap() {
-            if let Some(worker) = self.settings_persistence.worker.take() {
-                // The outcome was taken above; only reap a finished thread.
-                let _ = worker.handle.join();
-            }
+        if worker.handle.ready_to_reap()
+            && let Some(worker) = self.settings_persistence.worker.take()
+        {
+            // The outcome was taken above; only reap a finished thread.
+            let _ = worker.handle.join();
         }
         let Some(result) = result else {
             return false;

@@ -131,10 +131,10 @@ impl MissionControlApp {
         };
         let result = worker.handle.take_result();
         let generation = worker.generation;
-        if worker.handle.ready_to_reap() {
-            if let Some(worker) = self.system_prompt.worker.take() {
-                let _ = worker.handle.join();
-            }
+        if worker.handle.ready_to_reap()
+            && let Some(worker) = self.system_prompt.worker.take()
+        {
+            let _ = worker.handle.join();
         }
         let Some(result) = result else {
             return false;

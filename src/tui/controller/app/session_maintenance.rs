@@ -116,10 +116,10 @@ impl MissionControlApp {
             // The operation is complete even if the thread is still exiting.
             worker.pruning = false;
         }
-        if worker.handle.ready_to_reap() {
-            if let Some(worker) = self.session_maintenance.worker.take() {
-                let _ = worker.handle.join();
-            }
+        if worker.handle.ready_to_reap()
+            && let Some(worker) = self.session_maintenance.worker.take()
+        {
+            let _ = worker.handle.join();
         }
         let Some(result) = result else {
             return false;
