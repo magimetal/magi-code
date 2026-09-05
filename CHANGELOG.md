@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Reduced Mission Control transcript copying and repeated subagent activity scans while preserving scrolling and copy behavior.
 - Simplified internal request configuration, credential storage, active-session tracking, settings parsing, and session recording without changing runtime behavior.
 - Made Mission Control the default conversation interface; use `--prompt` for an initial prompt and `--app service` for native frontend integration. Removed the legacy interactive shell, one-shot print mode, positional prompts, and `--tui`, `--print`, and `--color` flags while retaining maintenance commands.
 - Removed legacy text transcript renderers and the `rustyline` dependency while preserving shared runtime and tool-summary helpers.
@@ -29,6 +30,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Moved Mission Control settings saves, session listing and pruning, and system-prompt preparation off the UI thread, with retained worker results and prompt completion wake-ups.
+- Prevented session switching from sending critical events back into its own queue, recovered footer refreshes after missed wake-ups, and bounded scroll batches so drawing can resume.
 - Preserved tool dispatch errors during output compression and kept original output unless the complete summary saves tokens under both embedded tokenizers.
 - Kept missing provider usage distinct from reported zero and recognized Chat Completions reasoning-token details.
 - Included reported retry and automatic-compaction usage in main-agent and subagent token totals.
@@ -45,6 +48,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Refreshed the UI responsiveness audit skill with current worker paths, startup events, performance-counter requirements, and a profiling command that runs the ignored benchmarks.
 - Shortened the README to setup and first use, moved detailed guidance into feature docs, and simplified the main guides with task-based navigation.
 
 ## [0.74.2] - 2026-09-03

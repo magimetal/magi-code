@@ -62,6 +62,10 @@ impl MissionControlApp {
         model_id: &str,
         ui_state: &mut state::MissionControlState,
     ) {
+        if self.settings_persistence.is_pending() {
+            ui_state.status = "settings persistence pending; action blocked".to_string();
+            return;
+        }
         if self.active_run || self.worker.is_some() {
             Self::apply_ui_error(ui_state, "cannot change model while a prompt is running");
             return;

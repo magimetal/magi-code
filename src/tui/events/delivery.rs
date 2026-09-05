@@ -58,6 +58,7 @@ pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
 
 pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
     match event {
+        TuiEvent::WorkerOutcomeReady => EventDelivery::BestEffort,
         TuiEvent::Output(event) => output_event_delivery(event),
         TuiEvent::Activity(event) => activity_event_delivery(event),
         TuiEvent::Error(_)

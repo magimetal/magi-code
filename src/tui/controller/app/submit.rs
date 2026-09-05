@@ -70,6 +70,20 @@ impl MissionControlApp {
         }
 
         let command = tui_submit_command(&prompt, &self.commands);
+        if self.session_maintenance.is_pruning()
+            && !matches!(&command, TuiSubmitCommand::Quit | TuiSubmitCommand::Help)
+        {
+            Self::restore_prompt_input(ui_state, prompt);
+            ui_state.status = "session pruning in progress; please wait".into();
+            return false;
+        }
+        if self.settings_persistence.is_pending()
+            && !matches!(&command, TuiSubmitCommand::Quit | TuiSubmitCommand::Help)
+        {
+            Self::restore_prompt_input(ui_state, prompt);
+            ui_state.status = "settings persistence pending; action blocked".to_string();
+            return false;
+        }
         if self.fast_mode_persistence.is_pending()
             && !matches!(
                 &command,
@@ -262,84 +276,7 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::SystemPrompt => {
-                let mut run_config = self
-                    .state
-                    .config
-                    .clone()
-                    .unwrap_or_else(|| self.config.clone());
-                run_config.model = Some(self.state.model.clone());
-                let disabled_tools = self
-                    .disabled_tools
-                    .lock()
-                    .map(|disabled| disabled.clone())
-                    .unwrap_or_else(|_| {
-                        crate::tools::MVP_TOOL_CAPABILITIES
-                            .iter()
-                            .map(|tool| tool.canonical_name().to_string())
-                            .collect()
-                    });
-                let disabled_subagent_profiles = self
-                    .disabled_subagent_profiles
-                    .lock()
-                    .map(|disabled| disabled.clone());
-                let subagents_section = match disabled_subagent_profiles {
-                    Ok(disabled_subagent_profiles) => {
-                        let discovery = crate::subagents::profiles::filter_enabled_profiles(
-                            &self.subagent_profile_discovery,
-                            &disabled_subagent_profiles,
-                        );
-                        if disabled_tools.contains(crate::tools::contract::tool_name::SUBAGENTS) {
-                            Ok(None)
-                        } else {
-                            crate::subagents::profiles::render_subagent_profiles_prompt(
-                                Some(&run_config.paths.prompts),
-                                &discovery,
-                            )
-                        }
-                    }
-                    Err(_) => Err(anyhow::anyhow!("disabled subagent profiles lock poisoned")),
-                };
-                let agent = subagents_section.and_then(|subagents_section| {
-                    crate::agent::AgentSession::new_with_prompt_dir_and_subagents(
-                        run_config
-                            .model
-                            .clone()
-                            .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string()),
-                        Some(&run_config.paths.prompts),
-                        &self.instructions,
-                        &self.skills,
-                        subagents_section.as_deref(),
-                    )
-                });
-                match agent {
-                    Ok(agent) => {
-                        let agent = append_primary_agent_to_main_prompt(
-                            agent,
-                            ui_state.selected_primary_agent_profile().as_ref(),
-                        );
-                        let prompt = agent.system_prompt();
-                        let provider_id = run_config.provider_id();
-                        let model = run_config.model.as_deref().unwrap_or_else(|| {
-                            crate::providers::default_model_for_provider(provider_id)
-                        });
-                        let count = crate::context::project_text_tokens(provider_id, model, prompt);
-                        let max_tokens = crate::config::load_context_budget(&run_config)
-                            .unwrap_or_default()
-                            .max_tokens;
-                        let percent = count.tokens * 100 / max_tokens.max(1);
-                        ui_state.open_system_prompt_modal(format!(
-                            "~{} tokens / {} max ({}%)\n\n{}",
-                            count.tokens, max_tokens, percent, prompt
-                        ));
-                        ui_state.status = "showing current computed system prompt".to_string();
-                    }
-                    Err(error) => {
-                        ui_state.open_system_prompt_modal(format!(
-                            "Failed to compute system prompt: {error}"
-                        ));
-                        ui_state.status = "failed to compute system prompt".to_string();
-                    }
-                }
+                self.start_system_prompt_preparation(ui_state);
                 return false;
             }
             TuiSubmitCommand::New => {
@@ -355,13 +292,7 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::PruneSessions(arg) => {
-                match execute_prune_sessions_command(&mut self.state, ui_state, arg) {
-                    Ok(status) => {
-                        ui_state.status = status;
-                        self.request_selected_session_preview(ui_state);
-                    }
-                    Err(error) => ui_state.status = error.to_string(),
-                }
+                self.start_session_maintenance(Some(arg.unwrap_or("").to_owned()), None, ui_state);
                 return false;
             }
             TuiSubmitCommand::Changes => {
@@ -670,5 +601,65 @@ impl MissionControlApp {
             accepts_steering: !is_bash_mode,
         });
         true
+    }
+}
+
+#[cfg(test)]
+mod system_prompt_tests {
+    use super::*;
+
+    #[test]
+    fn system_prompt_worker_ignores_closed_or_replaced_session_without_wake_delivery() {
+        for changed_session in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (sender, receiver) = bounded::<TuiEvent>(1);
+            drop(receiver);
+            let mut app = super::super::tests::test_app(&temp, sender);
+            let mut ui = state::MissionControlState::default();
+            app.start_system_prompt_preparation(&mut ui);
+            assert!(ui.system_prompt_modal_visible());
+            app.start_system_prompt_preparation(&mut ui);
+            assert_eq!(ui.status, "system prompt preparation already in progress");
+            if changed_session {
+                app.session_generation += 1;
+            } else {
+                ui.close_system_prompt_modal();
+            }
+            ui.status = "newer action".into();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.system_prompt.is_pending() {
+                assert!(!app.reconcile_system_prompt_worker(&mut ui));
+                assert!(
+                    Instant::now() < deadline,
+                    "system prompt worker did not finish"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(ui.status, "newer action");
+            assert_eq!(ui.system_prompt_modal_visible(), changed_session);
+        }
+    }
+
+    #[test]
+    fn system_prompt_worker_publishes_prompt_without_wake_delivery() {
+        for disconnected in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (sender, receiver) = bounded::<TuiEvent>(1);
+            sender.send(TuiEvent::WorkerOutcomeReady).unwrap();
+            let receiver = if disconnected { None } else { Some(receiver) };
+            let mut app = super::super::tests::test_app(&temp, sender);
+            let mut ui = state::MissionControlState::default();
+            app.start_system_prompt_preparation(&mut ui);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !app.reconcile_system_prompt_worker(&mut ui) {
+                assert!(Instant::now() < deadline, "system prompt result was lost");
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(ui.status, "showing current computed system prompt");
+            assert!(ui.system_prompt_modal_visible());
+            app.cleanup_after_run().unwrap();
+            assert!(!app.system_prompt.is_pending());
+            drop(receiver);
+        }
     }
 }

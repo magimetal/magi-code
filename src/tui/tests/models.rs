@@ -98,6 +98,11 @@ fn primary_agent_selection_persistence_writes_id_and_none() {
     let mut state = state::MissionControlState::default();
 
     app.persist_primary_agent_selection(Some("tars"), &mut state);
+    reap_owned_worker(
+        &mut app,
+        &mut state,
+        MissionControlApp::reap_settings_persistence_worker,
+    );
     assert_eq!(state.status, "primary agent selected: tars");
     assert_eq!(
         crate::config::selected_primary_agent(&app.config.paths)
@@ -107,6 +112,11 @@ fn primary_agent_selection_persistence_writes_id_and_none() {
     );
 
     app.persist_primary_agent_selection(None, &mut state);
+    reap_owned_worker(
+        &mut app,
+        &mut state,
+        MissionControlApp::reap_settings_persistence_worker,
+    );
     assert_eq!(state.status, "primary agent selection cleared");
     assert_eq!(
         crate::config::selected_primary_agent(&app.config.paths).unwrap(),
@@ -126,10 +136,13 @@ fn primary_agent_selection_persistence_reports_invalid_id_without_write() {
     let mut state = state::MissionControlState::default();
 
     app.persist_primary_agent_selection(Some("bad/id"), &mut state);
+    reap_owned_worker(
+        &mut app,
+        &mut state,
+        MissionControlApp::reap_settings_persistence_worker,
+    );
     assert!(
-        state
-            .status
-            .contains("failed to save primary agent selection"),
+        state.status.contains("failed to save setting"),
         "{}",
         state.status
     );

@@ -349,6 +349,23 @@ impl MissionControlApp {
         errors.extend(model_selection_worker_errors);
         errors.extend(export_worker_errors);
         errors.extend(self.fast_mode_persistence.cleanup());
+        errors.extend(self.settings_persistence.cleanup());
+        errors.extend(self.session_maintenance.cleanup());
+        errors.extend(self.system_prompt.cleanup());
+        if let Some(worker) = self.footer_git_branch_worker.take() {
+            let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
+            while !worker.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if worker.is_finished() {
+                if let Err(error) = worker.join() {
+                    errors.push(format!("footer branch worker: {error}"));
+                }
+            } else {
+                errors.push("footer branch worker did not finish before shutdown".into());
+            }
+        }
+        self.pending_footer_git_branch_request_id = None;
 
         if let Some(worker) = critical_worker
             && let Some(error) = join_critical_or_provider_worker(worker, "critical startup worker")

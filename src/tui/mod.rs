@@ -171,6 +171,8 @@ pub(crate) struct TuiExportWorkerResult {
 
 #[derive(Clone)]
 pub(crate) enum TuiEvent {
+    /// Wake only; the owning runtime retains the result for reconciliation.
+    WorkerOutcomeReady,
     Output(OutputEvent),
     Activity(ActivityEvent),
     Error(String),
@@ -283,6 +285,7 @@ fn debug_result_status<T, E>(result: &Result<T, E>) -> &'static str {
 impl std::fmt::Debug for TuiEvent {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::WorkerOutcomeReady => formatter.write_str("TuiEvent::WorkerOutcomeReady"),
             Self::Output(_) => formatter
                 .debug_tuple("TuiEvent::Output")
                 .field(&"<redacted>")

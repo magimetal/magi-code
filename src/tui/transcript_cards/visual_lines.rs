@@ -21,7 +21,7 @@ use ratatui::{
 };
 #[cfg(test)]
 use std::cell::Cell;
-use std::{cell::Ref, ops::Range};
+use std::{cell::Ref, ops::Range, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -126,12 +126,12 @@ fn visual_lines_with_rows(
         for span in project_card_spans(state) {
             let block = cached_card_visual_block(state, &span, width);
             rows = rows.saturating_add(block.rows);
-            lines.extend(block.lines);
+            lines.extend(block.lines.iter().cloned());
         }
     }
     lines.push(transcript_bottom_padding_visual_line(width, state.theme));
     rows = rows.saturating_add(1);
-    annotate_copy_byte_ranges(&mut lines, 0, false);
+    annotate_copy_byte_ranges(&mut lines);
     (lines, rows)
 }
 
@@ -259,26 +259,29 @@ impl VisibleTranscriptVisualLines {
     }
 }
 
-fn annotate_copy_byte_ranges(
-    lines: &mut [TranscriptVisualLine],
-    mut byte_base: usize,
-    mut copy_line_seen: bool,
-) -> (usize, bool) {
+fn annotate_copy_byte_ranges(lines: &mut [TranscriptVisualLine]) {
+    let mut byte_base = 0;
+    let mut copy_line_seen = false;
     for line in lines {
-        line.copy_byte_range = None;
-        if !line.copyable {
-            continue;
-        }
-        if !line.copy_continuation && copy_line_seen {
-            byte_base = byte_base.saturating_add(1);
-        }
-        copy_line_seen = true;
-        let line_start = byte_base;
-        let line_end = line_start.saturating_add(line.copy_text.len());
-        line.copy_byte_range = Some((line_start, line_end));
-        byte_base = line_end;
+        line.copy_byte_range = advance_copy_byte_range(line, &mut byte_base, &mut copy_line_seen);
     }
-    (byte_base, copy_line_seen)
+}
+
+fn advance_copy_byte_range(
+    line: &TranscriptVisualLine,
+    byte_base: &mut usize,
+    copy_line_seen: &mut bool,
+) -> Option<(usize, usize)> {
+    if !line.copyable {
+        return None;
+    }
+    if !line.copy_continuation && *copy_line_seen {
+        *byte_base = byte_base.saturating_add(1);
+    }
+    *copy_line_seen = true;
+    let start = *byte_base;
+    *byte_base = byte_base.saturating_add(line.copy_text.len());
+    Some((start, *byte_base))
 }
 
 pub(crate) fn visible_visual_lines_windowed(
@@ -324,13 +327,8 @@ pub(crate) fn visible_visual_lines_windowed(
     let mut byte_base = 0usize;
     let mut copy_line_seen = false;
     for span in project_card_spans(state) {
-        let mut block = cached_card_visual_block(state, &span, width);
-        let (next_byte_base, next_copy_line_seen) =
-            annotate_copy_byte_ranges(&mut block.lines, byte_base, copy_line_seen);
-        byte_base = next_byte_base;
-        copy_line_seen = next_copy_line_seen;
-        let line_rows = block.line_rows;
-        for (line, rows) in block.lines.into_iter().zip(line_rows) {
+        let block = cached_card_visual_block(state, &span, width);
+        for (line, &rows) in block.lines.iter().zip(&block.line_rows) {
             if current_row >= stop_row {
                 return VisibleTranscriptVisualLines {
                     #[cfg(test)]
@@ -346,15 +344,18 @@ pub(crate) fn visible_visual_lines_windowed(
                     ),
                 };
             }
-            append_visible_visual_line_with_rows(
-                line,
-                rows,
-                visible_start,
-                visible_end,
-                &mut current_row,
-                &mut visible_lines,
-                &mut scroll_offset,
-            );
+            let copy_byte_range =
+                advance_copy_byte_range(line, &mut byte_base, &mut copy_line_seen);
+            let next_row = current_row.saturating_add(rows);
+            if next_row > visible_start && current_row < visible_end {
+                if visible_lines.is_empty() {
+                    scroll_offset = visible_start.saturating_sub(current_row);
+                }
+                let mut line = line.clone();
+                line.copy_byte_range = copy_byte_range;
+                visible_lines.push(line);
+            }
+            current_row = next_row;
         }
     }
     append_visible_visual_line_with_rows(
@@ -397,23 +398,15 @@ pub(crate) fn visible_scrollback_visual_lines(
     }
 
     let mut blocks = Vec::new();
-    let mut collected_rows = 0usize;
+    // Bottom padding belongs to the viewport, not to the shared cached block.
+    let mut collected_rows = 1usize;
     let mut consumed_source_rows = 0usize;
     let mut reached_start = false;
-    let mut newest_card = true;
     for span in project_card_spans_reverse(state) {
         let entry_index = span.first_entry_index;
         consumed_source_rows =
             consumed_source_rows.saturating_add(span.end_entry_index.saturating_sub(entry_index));
-        let mut block = cached_card_visual_block(state, &span, width);
-        if newest_card {
-            block
-                .lines
-                .push(transcript_bottom_padding_visual_line(width, state.theme));
-            block.line_rows.push(1);
-            block.rows = block.rows.saturating_add(1);
-            newest_card = false;
-        }
+        let block = cached_card_visual_block(state, &span, width);
         collected_rows = collected_rows.saturating_add(block.rows);
         blocks.push(block);
         if entry_index == 0 {
@@ -462,8 +455,12 @@ pub(crate) fn visible_scrollback_visual_lines(
     let visible_start = collected_rows
         .saturating_sub(visible_rows)
         .saturating_sub(scrollback_rows);
-    let mut visible =
-        visible_visual_lines_from_cached_blocks(blocks, visible_start, visible_rows as u16);
+    let mut visible = visible_visual_lines_from_cached_blocks(
+        blocks,
+        transcript_bottom_padding_visual_line(width, state.theme),
+        visible_start,
+        visible_rows as u16,
+    );
     #[cfg(test)]
     {
         visible.has_overflow_above = !reached_start || visible_start > 0;
@@ -516,7 +513,8 @@ fn append_visible_visual_line_with_rows(
 }
 
 fn visible_visual_lines_from_cached_blocks(
-    blocks: Vec<transcript::CachedTranscriptVisualBlock>,
+    blocks: Vec<Arc<transcript::CachedTranscriptVisualBlock>>,
+    bottom_padding: TranscriptVisualLine,
     visible_start: usize,
     visible_rows: u16,
 ) -> VisibleTranscriptVisualLines {
@@ -527,8 +525,12 @@ fn visible_visual_lines_from_cached_blocks(
 
     'blocks: for block in blocks.into_iter().rev() {
         debug_assert_eq!(block.lines.len(), block.line_rows.len());
-        let line_rows = block.line_rows;
-        for (visual_line, rows) in block.lines.into_iter().zip(line_rows) {
+        let next_block_row = current_row.saturating_add(block.rows);
+        if next_block_row <= visible_start {
+            current_row = next_block_row;
+            continue;
+        }
+        for (visual_line, &rows) in block.lines.iter().zip(&block.line_rows) {
             let next_row = current_row.saturating_add(rows);
             if next_row <= visible_start {
                 current_row = next_row;
@@ -540,10 +542,19 @@ fn visible_visual_lines_from_cached_blocks(
             if visible_lines.is_empty() {
                 scroll_offset = visible_start.saturating_sub(current_row);
             }
-            visible_lines.push(visual_line);
+            visible_lines.push(visual_line.clone());
             current_row = next_row;
         }
     }
+    append_visible_visual_line_with_rows(
+        bottom_padding,
+        1,
+        visible_start,
+        visible_end,
+        &mut current_row,
+        &mut visible_lines,
+        &mut scroll_offset,
+    );
 
     VisibleTranscriptVisualLines {
         lines: visible_lines,
@@ -564,7 +575,7 @@ fn cached_card_visual_block(
     state: &MissionControlState,
     span: &ProjectedTranscriptCard,
     width: u16,
-) -> transcript::CachedTranscriptVisualBlock {
+) -> Arc<transcript::CachedTranscriptVisualBlock> {
     let width = width.max(1);
     let entry_index = span.first_entry_index;
     let cache_index = state
@@ -594,7 +605,7 @@ fn cached_card_visual_block(
                     && block.subagent_card_rows == subagent_card_rows
             })
         {
-            return block.clone();
+            return Arc::clone(block);
         }
     }
 
@@ -607,7 +618,7 @@ fn cached_card_visual_block(
         .map(|line| visual_line_rows(line, width))
         .collect::<Vec<_>>();
     let rows = line_rows.iter().copied().sum();
-    let block = transcript::CachedTranscriptVisualBlock {
+    let block = Arc::new(transcript::CachedTranscriptVisualBlock {
         content_marker: span.content_marker,
         theme_revision,
         active,
@@ -616,11 +627,11 @@ fn cached_card_visual_block(
         lines,
         line_rows,
         rows,
-    };
+    });
     state
         .transcript_cache
         .borrow_mut()
-        .insert_visual_block(width, cache_index, block.clone());
+        .insert_visual_block(width, cache_index, Arc::clone(&block));
     block
 }
 

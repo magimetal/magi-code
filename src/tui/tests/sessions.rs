@@ -27,6 +27,15 @@ fn sessions_command_opens_modal_without_provider_submission() {
     );
 
     assert!(ui_state.session_picker_visible());
+    assert!(matches!(
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
+        TuiEvent::WorkerOutcomeReady
+    ));
+    reap_owned_worker(
+        &mut app,
+        &mut ui_state,
+        MissionControlApp::reap_session_maintenance,
+    );
     assert_eq!(
         ui_state.modals.session_picker.as_ref().unwrap().rows.len(),
         1
@@ -271,7 +280,7 @@ fn selected_session_is_used_for_next_provider_run() {
         &mut ui_state,
         target.id(),
         &receiver,
-        &sender,
+        &mut std::collections::VecDeque::new(),
     )
     .unwrap();
     assert!(app.submit(

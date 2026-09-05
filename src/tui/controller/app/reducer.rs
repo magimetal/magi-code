@@ -6,11 +6,15 @@ use super::{
 };
 
 impl MissionControlApp {
-    fn start_session_switch_worker(
+    pub(super) fn start_session_switch_worker(
         &mut self,
         session_id: String,
         ui_state: &mut state::MissionControlState,
     ) {
+        if self.session_maintenance.is_pruning() {
+            ui_state.status = "session pruning in progress; please wait".into();
+            return;
+        }
         if self.pending_export.is_some() {
             ui_state.status = "session export is in progress; please wait".to_string();
             return;
@@ -177,10 +181,6 @@ impl MissionControlApp {
             }
             input::InputAction::SetSkillEnabled { name, enabled } => {
                 self.set_skill_enabled(&name, enabled, ui_state);
-                refresh_skill_autocomplete_candidates(
-                    context.autocomplete_candidates,
-                    &self.skills,
-                );
             }
             input::InputAction::ToggleSkillsSettingsScope => {
                 self.toggle_skills_settings_scope(ui_state, context.last_area);

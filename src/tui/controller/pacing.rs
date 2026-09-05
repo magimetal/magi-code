@@ -2,6 +2,9 @@ use super::*;
 
 pub(crate) const FAST_MODE_RAINBOW_FRAME_INTERVAL: Duration = Duration::from_millis(83);
 
+const SCROLL_COALESCE_MAX_EVENTS: usize = 128;
+const SCROLL_COALESCE_MAX_DURATION: Duration = Duration::from_millis(2);
+
 pub(crate) fn prompt_cursor_blink_due(
     state: &state::MissionControlState,
     last_blink: Instant,
@@ -98,19 +101,28 @@ pub(crate) fn coalesce_mouse_scroll_event(
     };
     let mut notches = 1u16;
     let mut coalesced_events: usize = 0;
-    while let Ok(event) = bridged_events.try_recv() {
+    let started = Instant::now();
+    while coalesced_events < SCROLL_COALESCE_MAX_EVENTS
+        && started.elapsed() < SCROLL_COALESCE_MAX_DURATION
+    {
+        let Some(event) = pending_events
+            .pop_front()
+            .or_else(|| bridged_events.try_recv().ok())
+        else {
+            break;
+        };
         let TerminalInputEvent::Event(crossterm::event::Event::Mouse(mouse)) = event else {
-            pending_events.push_back(event);
+            pending_events.push_front(event);
             break;
         };
         let Some(next_batch) = mouse_scroll_batch(mouse, terminal_area, state) else {
-            pending_events.push_back(TerminalInputEvent::Event(crossterm::event::Event::Mouse(
+            pending_events.push_front(TerminalInputEvent::Event(crossterm::event::Event::Mouse(
                 mouse,
             )));
             break;
         };
         if !first_batch.coalesces_with(next_batch) {
-            pending_events.push_back(TerminalInputEvent::Event(crossterm::event::Event::Mouse(
+            pending_events.push_front(TerminalInputEvent::Event(crossterm::event::Event::Mouse(
                 mouse,
             )));
             break;
@@ -415,6 +427,73 @@ mod tests {
     }
 
     #[test]
+    fn scroll_coalescing_yields_with_distance_and_queue_order_intact() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let state = state::MissionControlState::default();
+        let queued = SCROLL_COALESCE_MAX_EVENTS * 3;
+        let (sender, receiver) = bounded(queued + 1);
+        for _ in 0..queued {
+            sender
+                .send(scroll_event(
+                    crossterm::event::MouseEventKind::ScrollUp,
+                    1,
+                    4,
+                ))
+                .unwrap();
+        }
+        let boundary = TerminalInputEvent::Event(crossterm::event::Event::Resize(80, 24));
+        sender.send(boundary.clone()).unwrap();
+        let mut pending = VecDeque::new();
+        let mut total_rows = 0usize;
+        let mut first = mouse(crossterm::event::MouseEventKind::ScrollUp, 1, 4);
+        loop {
+            let (_, rows, coalesced) =
+                coalesce_mouse_scroll_event(first, area, &state, &receiver, &mut pending);
+            assert!(coalesced <= SCROLL_COALESCE_MAX_EVENTS);
+            total_rows += usize::from(rows);
+            let next = pending
+                .pop_front()
+                .or_else(|| receiver.try_recv().ok())
+                .unwrap();
+            match next {
+                TerminalInputEvent::Event(crossterm::event::Event::Mouse(mouse)) => first = mouse,
+                event => {
+                    assert_eq!(event, boundary);
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            total_rows,
+            (queued + 1) * usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
+        );
+        assert!(pending.is_empty());
+        assert!(receiver.is_empty());
+    }
+
+    #[test]
+    fn scroll_coalescing_does_not_skip_older_pending_input() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let state = state::MissionControlState::default();
+        let (sender, receiver) = bounded(2);
+        let scroll = scroll_event(crossterm::event::MouseEventKind::ScrollUp, 1, 4);
+        sender.send(scroll.clone()).unwrap();
+        let boundary = TerminalInputEvent::Event(crossterm::event::Event::Resize(80, 24));
+        let mut pending = VecDeque::from([scroll.clone(), boundary.clone(), scroll.clone()]);
+        let (_, rows, coalesced) = coalesce_mouse_scroll_event(
+            mouse(crossterm::event::MouseEventKind::ScrollUp, 1, 4),
+            area,
+            &state,
+            &receiver,
+            &mut pending,
+        );
+        assert_eq!(coalesced, 1);
+        assert_eq!(rows, 2 * state::MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(pending, VecDeque::from([boundary, scroll.clone()]));
+        assert_eq!(receiver.try_recv().unwrap(), scroll);
+    }
+
+    #[test]
     #[ignore = "release-mode scroll burst measurement; run with --release --ignored --nocapture"]
     fn scroll_coalescing_burst_measurement() {
         let area = ratatui::layout::Rect::new(0, 0, 100, 30);
@@ -447,7 +526,8 @@ mod tests {
                 started.elapsed().as_micros(),
                 pending.len()
             );
-            assert_eq!(coalesced, queued);
+            assert!(coalesced <= queued.min(SCROLL_COALESCE_MAX_EVENTS));
+            assert_eq!(receiver.len() + pending.len() + coalesced, queued);
         }
     }
 

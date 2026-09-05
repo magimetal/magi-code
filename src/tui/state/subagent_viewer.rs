@@ -7,7 +7,7 @@ use crate::{
     tui::{normalize_inline_separators, transcript, transcript_cards::TranscriptVisualLine},
 };
 use std::cell::Ref;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -589,66 +589,36 @@ fn subagent_viewer_activity_ids_with_omitted(
     state: &MissionControlState,
     task_id: &ActivityId,
 ) -> (Vec<ActivityId>, usize) {
-    fn visit(
-        state: &MissionControlState,
-        parent_id: &ActivityId,
-        visited: &mut HashSet<ActivityId>,
-        out: &mut Vec<ActivityId>,
-    ) {
-        let mut child_ids = state
-            .children
-            .get(parent_id)
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
-        child_ids.extend(
-            state
-                .nodes
-                .values()
-                .filter(|node| node.parent_id.as_ref() == Some(parent_id))
-                .map(|node| node.id.clone()),
-        );
-
-        let mut seen = HashSet::new();
-        child_ids.retain(|child_id| {
-            seen.insert(child_id.clone())
-                && state
-                    .nodes
-                    .get(child_id)
-                    .is_some_and(|node| node.parent_id.as_ref() == Some(parent_id))
-        });
-
-        for child_id in child_ids {
-            if !visited.insert(child_id.clone()) {
-                continue;
-            }
-            out.push(child_id.clone());
-            visit(state, &child_id, visited, out);
+    // Parent links are authoritative. Build the fallback adjacency once rather
+    // than scanning every node at every depth; this also tolerates an absent or
+    // stale children index without retaining another cache to invalidate.
+    let mut children: HashMap<&ActivityId, Vec<&ActivityId>> = HashMap::new();
+    for node in state.nodes.values() {
+        if let Some(parent) = node.parent_id.as_ref() {
+            children.entry(parent).or_default().push(&node.id);
         }
     }
 
-    let mut visited = HashSet::from([task_id.clone()]);
-    let mut ids = Vec::new();
-    visit(state, task_id, &mut visited, &mut ids);
-    ids.sort_by(|left, right| {
-        let left_node = state.nodes.get(left);
-        let right_node = state.nodes.get(right);
-        left_node
-            .map(|node| node.own_update_sequence)
-            .cmp(&right_node.map(|node| node.own_update_sequence))
-            .then_with(|| {
-                left_node
-                    .map(|node| node.update_sequence)
-                    .cmp(&right_node.map(|node| node.update_sequence))
-            })
-            .then_with(|| left.as_str().cmp(right.as_str()))
-    });
-
-    let omitted = ids.len().saturating_sub(MAX_SUBAGENT_VIEWER_ACTIVITY_NODES);
-    if omitted > 0 {
-        ids.drain(..omitted);
+    let mut visited = HashSet::from([task_id]);
+    let mut pending = vec![task_id];
+    let mut newest = BTreeSet::new();
+    let mut count = 0usize;
+    while let Some(parent) = pending.pop() {
+        for child in children.get(parent).into_iter().flatten().copied() {
+            if !visited.insert(child) {
+                continue;
+            }
+            pending.push(child);
+            let node = &state.nodes[child];
+            count = count.saturating_add(1);
+            newest.insert((node.own_update_sequence, node.update_sequence, child));
+            if newest.len() > MAX_SUBAGENT_VIEWER_ACTIVITY_NODES {
+                newest.pop_first();
+            }
+        }
     }
+    let omitted = count.saturating_sub(MAX_SUBAGENT_VIEWER_ACTIVITY_NODES);
+    let ids = newest.into_iter().map(|(_, _, id)| id.clone()).collect();
     (ids, omitted)
 }
 
@@ -752,6 +722,51 @@ mod tests {
             visual_copy_column_offset: 0,
             visual_copy_byte_boundaries: Vec::new(),
         }
+    }
+
+    #[test]
+    fn viewer_traversal_uses_parent_links_with_missing_and_stale_child_indexes() {
+        let (mut state, _, tasks) = viewer_state(2);
+        add_diagnostic(&mut state, &tasks[0], "child", "child preview".into());
+        let child = ActivityId::new("child");
+        add_diagnostic(&mut state, &child, "grandchild", "nested preview".into());
+        let grandchild = ActivityId::new("grandchild");
+        add_diagnostic(&mut state, &tasks[1], "other", "unrelated".into());
+        state.children.clear();
+        state.children.insert(
+            tasks[0].clone(),
+            vec![ActivityId::new("other"), child.clone(), child.clone()],
+        );
+        assert_eq!(
+            subagent_viewer_activity_ids_with_omitted(&state, &tasks[0]),
+            (vec![child.clone(), grandchild.clone()], 0)
+        );
+
+        // Corrupt parent links must not recurse forever or include the root.
+        state.nodes.get_mut(&tasks[0]).unwrap().parent_id = Some(grandchild);
+        assert_eq!(
+            subagent_viewer_activity_ids_with_omitted(&state, &tasks[0])
+                .0
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn viewer_retains_newest_descendants_even_below_omitted_ancestors() {
+        let (mut state, _, tasks) = viewer_state(1);
+        let mut parent = tasks[0].clone();
+        let mut descendants = Vec::new();
+        for index in 0..MAX_SUBAGENT_VIEWER_ACTIVITY_NODES + 8 {
+            let id = format!("nested-{index}");
+            add_diagnostic(&mut state, &parent, &id, "preview".into());
+            parent = ActivityId::new(id);
+            descendants.push(parent.clone());
+        }
+        state.children.clear();
+        let (ids, omitted) = subagent_viewer_activity_ids_with_omitted(&state, &tasks[0]);
+        assert_eq!(omitted, 8);
+        assert_eq!(ids, descendants[8..]);
     }
 
     #[test]

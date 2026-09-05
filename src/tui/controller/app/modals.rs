@@ -147,36 +147,15 @@ impl MissionControlApp {
             .unwrap_or_default())
     }
 
-    fn refresh_effective_disabled_settings(&mut self) -> anyhow::Result<()> {
-        let settings = crate::config::read_settings(&self.config.paths)?;
-        let disabled_tools = crate::config::disabled_tool_names_from_settings(&settings)
-            .into_iter()
-            .collect();
-        let disabled_subagents =
-            crate::config::disabled_subagent_profile_names_from_settings(&settings)
-                .into_iter()
-                .collect();
-        *self
-            .disabled_tools
-            .lock()
-            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))? = disabled_tools;
-        *self
-            .disabled_subagent_profiles
-            .lock()
-            .map_err(|_| anyhow::anyhow!("disabled subagent profiles lock poisoned"))? =
-            disabled_subagents;
-        self.skills = filter_enabled_skills(
-            &self.discovered_skills,
-            &crate::config::disabled_skill_names_from_settings(&settings),
-        );
-        Ok(())
-    }
-
     pub(crate) fn toggle_skills_settings_scope(
         &mut self,
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
+        if self.settings_persistence.is_pending() {
+            ui_state.status = "settings save pending; scope change blocked".into();
+            return;
+        }
         let scope = ui_state
             .skills_modal_scope()
             .unwrap_or(SettingsScope::Global)
@@ -200,6 +179,10 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
+        if self.settings_persistence.is_pending() {
+            ui_state.status = "settings save pending; scope change blocked".into();
+            return;
+        }
         let scope = ui_state
             .tools_modal_scope()
             .unwrap_or(SettingsScope::Global)
@@ -223,6 +206,10 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
+        if self.settings_persistence.is_pending() {
+            ui_state.status = "settings save pending; scope change blocked".into();
+            return;
+        }
         let scope = ui_state
             .subagents_modal_scope()
             .unwrap_or(SettingsScope::Global)
@@ -246,6 +233,10 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
+        if self.settings_persistence.is_pending() {
+            ui_state.status = "settings save pending; scope change blocked".into();
+            return;
+        }
         let scope = ui_state
             .models_modal_scope()
             .unwrap_or(SettingsScope::Global)
@@ -442,20 +433,11 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        match session_picker_rows(
-            &self.state.session_manager,
-            self.state.active_session_id(),
-            &self.state.cwd,
-        ) {
-            Ok(rows) => {
-                ui_state.open_session_picker(rows, session_picker_visible_rows(terminal_area));
-                self.request_selected_session_preview(ui_state);
-                ui_state.status = "select session".to_string();
-            }
-            Err(error) => {
-                ui_state.status = format!("failed to list sessions: {error}");
-            }
-        }
+        self.start_session_maintenance(
+            None,
+            Some(session_picker_visible_rows(terminal_area)),
+            ui_state,
+        );
     }
 
     pub(crate) fn request_selected_session_preview(
@@ -561,31 +543,15 @@ impl MissionControlApp {
         let scope = ui_state
             .skills_modal_scope()
             .unwrap_or(SettingsScope::Global);
-        match crate::config::set_skill_disabled_for_scope(&self.config.paths, scope, name, !enabled)
-        {
-            Ok(_) => {
-                if let Err(error) = self.refresh_effective_disabled_settings() {
-                    ui_state.set_skill_row_enabled(name, !enabled);
-                    ui_state.status = format!("failed to refresh skill settings: {error}");
-                    return;
-                }
-                ui_state.status = if enabled {
-                    format!(
-                        "skill enabled in {} settings: {name}",
-                        scope.label().to_ascii_lowercase()
-                    )
-                } else {
-                    format!(
-                        "skill disabled in {} settings: {name}",
-                        scope.label().to_ascii_lowercase()
-                    )
-                };
-            }
-            Err(error) => {
-                ui_state.set_skill_row_enabled(name, !enabled);
-                ui_state.status = format!("failed to save skill setting: {error}");
-            }
-        }
+        self.start_settings_persistence(
+            super::settings_persistence::SettingsChange::Toggle {
+                kind: SettingsListKind::Skills,
+                scope,
+                name: name.to_string(),
+                enabled,
+            },
+            ui_state,
+        );
     }
 
     pub(crate) fn set_mcp_server_enabled(
@@ -594,19 +560,13 @@ impl MissionControlApp {
         enabled: bool,
         ui_state: &mut state::MissionControlState,
     ) {
-        match crate::config::set_mcp_server_enabled(&self.config.paths, name, enabled) {
-            Ok(()) => {
-                ui_state.status = if enabled {
-                    format!("MCP server enabled: {name}; takes effect next magi-code launch")
-                } else {
-                    format!("MCP server disabled: {name}; takes effect next magi-code launch")
-                };
-            }
-            Err(error) => {
-                ui_state.set_mcp_server_row_enabled(name, !enabled);
-                ui_state.status = format!("failed to save MCP server setting: {error}");
-            }
-        }
+        self.start_settings_persistence(
+            super::settings_persistence::SettingsChange::Mcp {
+                name: name.to_string(),
+                enabled,
+            },
+            ui_state,
+        );
     }
 
     pub(crate) fn set_tool_enabled(
@@ -618,30 +578,15 @@ impl MissionControlApp {
         let scope = ui_state
             .tools_modal_scope()
             .unwrap_or(SettingsScope::Global);
-        match crate::config::set_tool_disabled(&self.config.paths, scope, name, !enabled) {
-            Ok(_) => {
-                if let Err(error) = self.refresh_effective_disabled_settings() {
-                    ui_state.set_tool_row_enabled(name, !enabled);
-                    ui_state.status = format!("failed to refresh tool settings: {error}");
-                    return;
-                }
-                ui_state.status = if enabled {
-                    format!(
-                        "tool enabled in {} settings: {name}",
-                        scope.label().to_ascii_lowercase()
-                    )
-                } else {
-                    format!(
-                        "tool disabled in {} settings: {name}",
-                        scope.label().to_ascii_lowercase()
-                    )
-                };
-            }
-            Err(error) => {
-                ui_state.set_tool_row_enabled(name, !enabled);
-                ui_state.status = format!("failed to update tool setting: {error}");
-            }
-        }
+        self.start_settings_persistence(
+            super::settings_persistence::SettingsChange::Toggle {
+                kind: SettingsListKind::Tools,
+                scope,
+                name: name.to_string(),
+                enabled,
+            },
+            ui_state,
+        );
     }
 
     pub(crate) fn set_subagent_profile_enabled(
@@ -658,31 +603,15 @@ impl MissionControlApp {
         let scope = ui_state
             .subagents_modal_scope()
             .unwrap_or(SettingsScope::Global);
-        match crate::config::set_subagent_profile_disabled(&self.config.paths, scope, id, !enabled)
-        {
-            Ok(_) => {
-                if let Err(error) = self.refresh_effective_disabled_settings() {
-                    ui_state.set_subagent_profile_row_enabled(id, !enabled);
-                    ui_state.status = format!("failed to refresh subagent settings: {error}");
-                    return;
-                }
-                ui_state.status = if enabled {
-                    format!(
-                        "subagent enabled in {} settings: {id}",
-                        scope.label().to_ascii_lowercase()
-                    )
-                } else {
-                    format!(
-                        "subagent disabled in {} settings: {id}",
-                        scope.label().to_ascii_lowercase()
-                    )
-                };
-            }
-            Err(error) => {
-                ui_state.set_subagent_profile_row_enabled(id, !enabled);
-                ui_state.status = format!("failed to update subagent profile: {error}");
-            }
-        }
+        self.start_settings_persistence(
+            super::settings_persistence::SettingsChange::Toggle {
+                kind: SettingsListKind::Subagents,
+                scope,
+                name: id.to_string(),
+                enabled,
+            },
+            ui_state,
+        );
     }
 
     pub(crate) fn set_model_enabled(
@@ -694,28 +623,15 @@ impl MissionControlApp {
         let scope = ui_state
             .models_modal_scope()
             .unwrap_or(SettingsScope::Global);
-        match crate::config::set_model_disabled_for_scope(&self.config.paths, scope, id, !enabled) {
-            Ok(_) => {
-                if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
-                    self.settings = settings;
-                }
-                ui_state.status = if enabled {
-                    format!(
-                        "model enabled in {} settings: {id}",
-                        scope.label().to_ascii_lowercase()
-                    )
-                } else {
-                    format!(
-                        "model disabled in {} settings: {id}",
-                        scope.label().to_ascii_lowercase()
-                    )
-                };
-            }
-            Err(error) => {
-                ui_state.set_model_row_enabled(id, !enabled);
-                ui_state.status = format!("failed to update model setting: {error}");
-            }
-        }
+        self.start_settings_persistence(
+            super::settings_persistence::SettingsChange::Toggle {
+                kind: SettingsListKind::Models,
+                scope,
+                name: id.to_string(),
+                enabled,
+            },
+            ui_state,
+        );
     }
 
     pub(crate) fn handle_model_catalog_drain(
@@ -818,23 +734,10 @@ impl MissionControlApp {
             ui_state.status = "cannot change thinking while a prompt is running".to_string();
             return;
         }
-        match crate::config::set_thinking_level(&self.config.paths, level) {
-            Ok(level) => {
-                self.config.thinking_level = level;
-                if let Some(config) = &mut self.state.config {
-                    config.thinking_level = level;
-                }
-                ui_state.refresh_thinking_levels(level, ui_state.thinking_levels.clone());
-                ui_state.status = format!("thinking level selected: {}", ui_state.thinking_label());
-            }
-            Err(error) => {
-                ui_state.refresh_thinking_levels(
-                    self.config.thinking_level,
-                    ui_state.thinking_levels.clone(),
-                );
-                ui_state.status = format!("failed to save thinking level: {error}");
-            }
-        }
+        self.start_settings_persistence(
+            super::settings_persistence::SettingsChange::Thinking(level),
+            ui_state,
+        );
     }
 
     pub(crate) fn persist_primary_agent_selection(
@@ -842,12 +745,11 @@ impl MissionControlApp {
         selected_id: Option<&str>,
         ui_state: &mut state::MissionControlState,
     ) {
-        match crate::config::set_selected_primary_agent(&self.config.paths, selected_id) {
-            Ok(Some(id)) => ui_state.status = format!("primary agent selected: {id}"),
-            Ok(None) => ui_state.status = "primary agent selection cleared".to_string(),
-            Err(error) => {
-                ui_state.status = format!("failed to save primary agent selection: {error}");
-            }
-        }
+        self.start_settings_persistence(
+            super::settings_persistence::SettingsChange::PrimaryAgent(
+                selected_id.map(str::to_string),
+            ),
+            ui_state,
+        );
     }
 }

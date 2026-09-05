@@ -380,6 +380,12 @@ impl MissionControlApp {
         context: PostDrainContext<'_>,
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
+        redraw_requested |= self.reap_session_maintenance(ui_state);
+        redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
+        if self.reap_settings_persistence_worker(ui_state) {
+            refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);
+            redraw_requested = true;
+        }
         if self.reap_rewind_workers(ui_state) {
             redraw_requested = true;
         }
@@ -655,6 +661,9 @@ pub(crate) struct MissionControlApp {
     queued_session_preview: Option<String>,
     pending_session_switch: Option<PendingSessionSwitch>,
     fast_mode_persistence: fast_mode_persistence::FastModePersistenceRuntime,
+    settings_persistence: settings_persistence::SettingsPersistenceRuntime,
+    session_maintenance: session_maintenance::SessionMaintenanceRuntime,
+    system_prompt: system_prompt::SystemPromptRuntime,
     theme_catalog: Option<crate::appearance::ThemeCatalog>,
     theme_catalog_request_id: u64,
     theme_picker_runtime: Option<ThemePickerRuntime>,
@@ -672,6 +681,8 @@ pub(crate) struct MissionControlApp {
 
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
+    footer_git_branch_worker: Option<completion_worker::CompletionWorker<TuiEvent>>,
+    pending_critical_events: VecDeque<TuiEvent>,
     #[cfg(any(test, debug_assertions))]
     tui_perf_enabled: bool,
 }
@@ -680,7 +691,11 @@ mod actions;
 mod auth;
 mod catalog;
 mod compaction;
+mod completion_worker;
 mod fast_mode_persistence;
+mod session_maintenance;
+mod settings_persistence;
+mod system_prompt;
 use fast_mode_persistence::FastModePersistenceRuntime;
 mod display_reducer;
 #[cfg(test)]
@@ -791,6 +806,9 @@ impl MissionControlApp {
             next_session_switch_request_id: 0,
             pending_session_switch: None,
             fast_mode_persistence: FastModePersistenceRuntime::new(),
+            settings_persistence: settings_persistence::SettingsPersistenceRuntime::default(),
+            session_maintenance: session_maintenance::SessionMaintenanceRuntime::default(),
+            system_prompt: system_prompt::SystemPromptRuntime::default(),
             theme_catalog: None,
             theme_catalog_request_id: 0,
             theme_picker_runtime: None,
@@ -804,12 +822,16 @@ impl MissionControlApp {
             export_workers: Vec::new(),
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
+            footer_git_branch_worker: None,
+            pending_critical_events: VecDeque::new(),
             #[cfg(any(test, debug_assertions))]
             tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
         }
     }
     fn request_footer_git_branch_refresh(&mut self) {
-        if self.pending_footer_git_branch_request_id.is_some() {
+        if self.pending_footer_git_branch_request_id.is_some()
+            || self.footer_git_branch_worker.is_some()
+        {
             return;
         }
         self.next_footer_git_branch_request_id =
@@ -817,14 +839,19 @@ impl MissionControlApp {
         let request_id = self.next_footer_git_branch_request_id;
         self.pending_footer_git_branch_request_id = Some(request_id);
         let cwd = self.state.cwd.clone();
-        let sender = self.events.clone();
-        thread::spawn(move || {
-            let branch = crate::tui::sessions::commands::current_git_branch(&cwd);
-            let _ = send_tui_event(
-                &sender,
-                TuiEvent::FooterGitBranchLoaded { request_id, branch },
-            );
-        });
+        match completion_worker::CompletionWorker::spawn(
+            "magi-footer-branch",
+            self.events.clone(),
+            move || {
+                Ok(TuiEvent::FooterGitBranchLoaded {
+                    request_id,
+                    branch: crate::tui::sessions::commands::current_git_branch(&cwd),
+                })
+            },
+        ) {
+            Ok(worker) => self.footer_git_branch_worker = Some(worker),
+            Err(_) => self.pending_footer_git_branch_request_id = None,
+        }
     }
 
     fn handle_footer_git_branch_drain(
@@ -833,7 +860,23 @@ impl MissionControlApp {
         drain_result: &DrainResult,
     ) -> bool {
         let mut changed = false;
-        for (request_id, branch) in &drain_result.footer_git_branch_loaded {
+        let mut owned = DrainResult::default();
+        if let Some(worker) = self.footer_git_branch_worker.as_mut() {
+            if let Some(result) = worker.take_result() {
+                match result {
+                    Ok(event) => apply_control_event_to_state(ui_state, event, &mut owned),
+                    Err(_) => self.pending_footer_git_branch_request_id = None,
+                }
+            }
+            if worker.ready_to_reap() {
+                let _ = self.footer_git_branch_worker.take().unwrap().join();
+            }
+        }
+        for (request_id, branch) in owned
+            .footer_git_branch_loaded
+            .iter()
+            .chain(&drain_result.footer_git_branch_loaded)
+        {
             if self.pending_footer_git_branch_request_id != Some(*request_id) {
                 continue;
             }
@@ -909,11 +952,7 @@ impl MissionControlApp {
                         changed = true;
                         continue;
                     }
-                    if let Err(error) = preserve_critical_tui_events(receiver, &self.events) {
-                        ui_state.status = error.to_string();
-                        changed = true;
-                        continue;
-                    }
+                    preserve_critical_tui_events(receiver, &mut self.pending_critical_events);
                     self.state.current_session = Some(loaded.session.clone());
                     self.state.clear_fast_observations();
                     self.session_generation = self.session_generation.saturating_add(1);
@@ -1113,20 +1152,34 @@ impl MissionControlApp {
                         if state.perf.enabled() {
                             state.perf.set_backlog_before_drain(receiver.len());
                             let started = Instant::now();
-                            let outcome =
-                                drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET);
+                            let outcome = drain_tui_events_with_pending(
+                                &receiver,
+                                &mut self.pending_critical_events,
+                                &mut state,
+                                UI_DRAIN_BUDGET,
+                            );
                             state.perf.record_drain_us(
                                 Instant::now().duration_since(started).as_micros() as u64,
                             );
                             state.perf.set_backlog_after_drain(receiver.len());
                             outcome
                         } else {
-                            drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
+                            drain_tui_events_with_pending(
+                                &receiver,
+                                &mut self.pending_critical_events,
+                                &mut state,
+                                UI_DRAIN_BUDGET,
+                            )
                         }
                     }
                     #[cfg(not(any(test, debug_assertions)))]
                     {
-                        drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
+                        drain_tui_events_with_pending(
+                            &receiver,
+                            &mut self.pending_critical_events,
+                            &mut state,
+                            UI_DRAIN_BUDGET,
+                        )
                     }
                 } else {
                     DrainOutcome::default()
@@ -1199,6 +1252,11 @@ impl MissionControlApp {
                 self.consume_startup_input_boundary_event();
                 (event, Instant::now())
             } else {
+                // A retained snapshot precedes the live receiver. Never wait
+                // on or consume the receiver until that snapshot is drained.
+                if !self.pending_critical_events.is_empty() {
+                    continue;
+                }
                 let now = Instant::now();
                 let timeout = next_ui_timer_timeout(
                     &state,
@@ -1207,6 +1265,21 @@ impl MissionControlApp {
                     last_fast_mode_rainbow,
                     now,
                 );
+                // Mailbox outcomes can arrive after their wake was coalesced.
+                // Poll while ownership remains, including the thread-exit tail.
+                let timeout = if self.settings_persistence.is_pending()
+                    || self.session_maintenance.is_pending()
+                    || self.system_prompt.is_pending()
+                    || self.footer_git_branch_worker.is_some()
+                {
+                    Some(
+                        timeout
+                            .unwrap_or(Duration::MAX)
+                            .min(Duration::from_millis(20)),
+                    )
+                } else {
+                    timeout
+                };
                 crossbeam_channel::select_biased! {
                     recv(receiver) -> event => {
                         match event {
@@ -2832,12 +2905,13 @@ pub(super) mod tests {
         assert_eq!(app.state.active_session_id(), Some(target.id()));
         assert_eq!(ui_state.transcript, vec!["you: target prompt".to_string()]);
         assert!(matches!(
-            receiver.try_recv(),
-            Ok(TuiEvent::RunFinished {
+            app.pending_critical_events.pop_front(),
+            Some(TuiEvent::RunFinished {
                 worker_id: _,
                 final_event: None,
             })
         ));
+        assert!(receiver.is_empty());
         assert!(app.pending_session_switch.is_none());
         app.state.herdr_reporter = None;
         assert!(app.submit(
@@ -3049,11 +3123,127 @@ pub(super) mod tests {
         let mut ui_state = state::MissionControlState::default();
         let mut drain_result = DrainResult::default();
         apply_control_event_to_state(&mut ui_state, event, &mut drain_result);
-        assert_eq!(drain_result.footer_git_branch_loaded.len(), 1);
-        assert_eq!(drain_result.footer_git_branch_loaded[0].0, request_id);
+        assert!(drain_result.footer_git_branch_loaded.is_empty());
         assert!(!app.handle_footer_git_branch_drain(&mut ui_state, &drain_result));
         assert!(app.pending_footer_git_branch_request_id.is_none());
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn footer_branch_refresh_recovers_without_wake_delivery() {
+        for disconnected in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            std::fs::create_dir(temp.path().join(".git")).unwrap();
+            std::fs::write(temp.path().join(".git/HEAD"), "ref: refs/heads/recovered\n").unwrap();
+            let (sender, receiver) = bounded::<TuiEvent>(1);
+            sender.send(TuiEvent::WorkerOutcomeReady).unwrap();
+            let receiver = if disconnected { None } else { Some(receiver) };
+            let mut app = test_app(&temp, sender);
+            app.request_footer_git_branch_refresh();
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while !app.footer_git_branch_worker.as_ref().unwrap().is_finished() {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            let mut ui_state = state::MissionControlState::default();
+            assert!(app.handle_footer_git_branch_drain(&mut ui_state, &DrainResult::default()));
+            assert_eq!(ui_state.footer_git_branch.as_deref(), Some("recovered"));
+            assert!(app.pending_footer_git_branch_request_id.is_none());
+            assert!(app.footer_git_branch_worker.is_none());
+            app.request_footer_git_branch_refresh();
+            assert_eq!(app.next_footer_git_branch_request_id, 2);
+            drop(receiver);
+            app.cleanup_after_run().unwrap();
+            assert!(app.footer_git_branch_worker.is_none());
+            assert!(app.pending_footer_git_branch_request_id.is_none());
+        }
+    }
+
+    #[test]
+    fn retained_critical_snapshot_is_bounded_and_drains_before_refilled_queue() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        for worker_id in 0..4 {
+            sender
+                .try_send(TuiEvent::SessionTitleUpdated {
+                    session_id: worker_id.to_string(),
+                    title: "retained".into(),
+                })
+                .unwrap();
+        }
+        let mut pending = VecDeque::new();
+        preserve_critical_tui_events(&receiver, &mut pending);
+        for worker_id in 4..8 {
+            sender
+                .try_send(TuiEvent::SessionTitleUpdated {
+                    session_id: worker_id.to_string(),
+                    title: "live".into(),
+                })
+                .unwrap();
+        }
+        preserve_critical_tui_events(&receiver, &mut pending);
+        assert_eq!(pending.len(), 4);
+        assert_eq!(receiver.len(), 4);
+        let mut ui_state = state::MissionControlState::default();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let drained = drain_tui_events_with_pending(
+                &receiver,
+                &mut pending,
+                &mut ui_state,
+                DrainBudget {
+                    max_events: 2,
+                    max_elapsed: Duration::from_secs(1),
+                },
+            );
+            assert_eq!(drained.processed, 2);
+            seen.extend(
+                drained
+                    .result
+                    .session_title_updated
+                    .into_iter()
+                    .map(|(id, _)| id),
+            );
+        }
+        assert_eq!(seen, (0..8).map(|id| id.to_string()).collect::<Vec<_>>());
+        assert!(pending.is_empty());
+        assert!(receiver.is_empty());
+    }
+
+    #[test]
+    fn retained_critical_drain_obeys_elapsed_budget_before_live_queue() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender
+            .try_send(TuiEvent::SessionTitleUpdated {
+                session_id: "3".into(),
+                title: "live".into(),
+            })
+            .unwrap();
+        let mut pending = VecDeque::from([
+            TuiEvent::SessionTitleUpdated {
+                session_id: "1".into(),
+                title: "first".into(),
+            },
+            TuiEvent::SessionTitleUpdated {
+                session_id: "2".into(),
+                title: "second".into(),
+            },
+        ]);
+        let drained = drain_tui_events_with_pending(
+            &receiver,
+            &mut pending,
+            &mut state::MissionControlState::default(),
+            DrainBudget {
+                max_events: 128,
+                max_elapsed: Duration::ZERO,
+            },
+        );
+        assert!(drained.exhausted);
+        assert_eq!(
+            drained.result.session_title_updated,
+            vec![("1".into(), "first".into())]
+        );
+        assert_eq!(pending.len(), 1);
+        assert_eq!(receiver.len(), 1);
     }
 
     #[test]
@@ -3394,6 +3584,117 @@ pub(super) mod tests {
         );
     }
 
+    fn finish_settings_save(app: &mut MissionControlApp, ui: &mut state::MissionControlState) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.settings_persistence.is_pending() {
+            app.reap_settings_persistence_worker(ui);
+            assert!(Instant::now() < deadline, "settings worker did not finish");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn session_maintenance_lists_without_event_delivery_and_ignores_closed_picker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        drop(receiver);
+        let mut ui = state::MissionControlState::default();
+        app.open_sessions_modal(&mut ui, ratatui::layout::Rect::new(0, 0, 80, 24));
+        assert_eq!(ui.status, "loading sessions…");
+        app.open_sessions_modal(&mut ui, ratatui::layout::Rect::new(0, 0, 80, 24));
+        assert_eq!(ui.status, "session maintenance already in progress");
+        ui.close_session_picker();
+        ui.status = "closed".into();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.session_maintenance.is_pending() {
+            app.reap_session_maintenance(&mut ui);
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(ui.status, "closed");
+        assert!(ui.modals.session_picker.is_none());
+        app.open_sessions_modal(&mut ui, ratatui::layout::Rect::new(0, 0, 80, 24));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.reap_session_maintenance(&mut ui) {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(ui.status, "select session");
+        assert!(ui.modals.session_picker.is_some());
+    }
+
+    #[test]
+    fn session_maintenance_prune_errors_and_session_switch_guard() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let mut ui = state::MissionControlState::default();
+        app.start_session_maintenance(Some("invalid".into()), None, &mut ui);
+        app.start_session_switch_worker("other-session".into(), &mut ui);
+        assert_eq!(ui.status, "session pruning in progress; please wait");
+        assert!(app.pending_session_switch.is_none());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.reap_session_maintenance(&mut ui) {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(ui.status.contains("usage: /prune-sessions [days]"));
+        assert!(!app.session_maintenance.is_pruning());
+    }
+
+    #[test]
+    fn settings_save_does_not_wait_for_derived_settings_lock_and_rejects_overlap() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        drop(receiver); // Completion must not depend on event delivery.
+        let tools = Arc::clone(&app.disabled_tools);
+        let held = tools.lock().unwrap();
+        let mut ui = state::MissionControlState::default();
+        app.set_tool_enabled("read", false, &mut ui);
+        assert!(app.settings_persistence.is_pending());
+        assert!(!app.reap_settings_persistence_worker(&mut ui));
+        app.set_tool_enabled("write", false, &mut ui);
+        assert_eq!(ui.status, "settings persistence already in progress");
+        drop(held);
+        finish_settings_save(&mut app, &mut ui);
+        let settings = crate::config::read_settings(&app.config.paths).unwrap();
+        let disabled = crate::config::disabled_tool_names_from_settings(&settings);
+        assert!(disabled.contains("read"));
+        assert!(!disabled.contains("write"));
+        assert!(tools.lock().unwrap().contains("read"));
+    }
+
+    #[test]
+    fn settings_failure_rolls_back_rows_and_is_reported_at_cleanup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        app.config.paths.settings_file = temp.path().to_path_buf();
+        let mut ui = state::MissionControlState::default();
+        ui.open_models_modal_scoped(
+            vec![state::ModelToggleRow {
+                id: "openai-codex/gpt-a".into(),
+                provider: "openai-codex".into(),
+                display_name: "gpt-a".into(),
+                enabled: false,
+            }],
+            5,
+            crate::config::SettingsScope::Global,
+            "Global".into(),
+            false,
+        );
+        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        assert!(ui.modals.models_modal.as_ref().unwrap().rows[0].enabled);
+        assert!(ui.status.contains("failed to save setting"));
+        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui);
+        assert!(ui.status.contains("restart Mission Control"));
+        assert!(!app.settings_persistence.is_pending());
+        assert!(app.cleanup_after_run().is_err());
+    }
+
     #[test]
     fn reducer_set_skill_enabled_refreshes_skill_autocomplete_candidates() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -3424,14 +3725,16 @@ pub(super) mod tests {
         let result = app.apply_input_action(
             input::InputAction::SetSkillEnabled {
                 name: "demo".to_string(),
-                enabled: true,
+                enabled: false,
             },
             &mut ui_state,
             &mut context,
         );
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
-        assert!(autocomplete_candidates.iter().any(|candidate| {
+        finish_settings_save(&mut app, &mut ui_state);
+        refresh_skill_autocomplete_candidates(&mut autocomplete_candidates, &app.skills);
+        assert!(!autocomplete_candidates.iter().any(|candidate| {
             candidate.kind == state::AutocompleteKind::SkillTag && candidate.name == "demo"
         }));
     }
@@ -3822,6 +4125,59 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn pending_global_save_blocks_scope_switch_until_inherited_rows_are_current() {
+        use crate::config::SettingsScope;
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        std::fs::create_dir_all(temp.path().join("project")).unwrap();
+        let mut ui = state::MissionControlState::default();
+        app.open_tools_modal(&mut ui, test_area());
+        let tools = Arc::clone(&app.disabled_tools);
+        let held = tools.lock().unwrap();
+        app.set_tool_enabled("read", false, &mut ui);
+        app.toggle_tools_settings_scope(&mut ui, test_area());
+        assert_eq!(ui.tools_modal_scope(), Some(SettingsScope::Global));
+        assert_eq!(ui.status, "settings save pending; scope change blocked");
+        drop(held);
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(1)).unwrap(),
+            TuiEvent::WorkerOutcomeReady
+        ));
+        // The wake must make the result immediately consumable, even before
+        // the worker thread has finished exiting.
+        assert!(app.reap_settings_persistence_worker(&mut ui));
+        finish_settings_save(&mut app, &mut ui);
+        app.toggle_tools_settings_scope(&mut ui, test_area());
+        assert_eq!(ui.tools_modal_scope(), Some(SettingsScope::Project));
+        let modal = ui.modals.tools_modal.as_ref().unwrap();
+        assert!(
+            !modal
+                .rows
+                .iter()
+                .find(|row| row.name == "read")
+                .unwrap()
+                .enabled
+        );
+    }
+
+    #[test]
+    fn session_listing_wake_has_an_immediately_available_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui = state::MissionControlState::default();
+        app.open_sessions_modal(&mut ui, test_area());
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(1)).unwrap(),
+            TuiEvent::WorkerOutcomeReady
+        ));
+        assert!(app.reap_session_maintenance(&mut ui));
+        assert_eq!(ui.status, "select session");
+        assert!(app.session_maintenance.cleanup().is_empty());
+    }
+
+    #[test]
     fn toggle_models_scope_rebuilds_rows_for_new_scope() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, _receiver) = bounded::<TuiEvent>(4);
@@ -3884,6 +4240,7 @@ pub(super) mod tests {
         );
 
         app.set_model_enabled("openai-codex/gpt-a", false, &mut ui_state);
+        finish_settings_save(&mut app, &mut ui_state);
 
         let global = crate::config::read_settings_for_scope(
             &app.config.paths,
@@ -4077,7 +4434,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn session_switch_preservation_failure_releases_pending_state() {
+    fn session_switch_preserves_events_with_disconnected_wake_queue() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let active = manager.open("active-session").unwrap();
@@ -4125,12 +4482,15 @@ pub(super) mod tests {
 
         assert!(app.handle_session_switch_drain(&mut ui_state, &result, &preserved_receiver));
         assert!(app.pending_session_switch.is_none());
-        assert_eq!(app.state.active_session_id(), Some(active.id()));
-        assert!(
-            ui_state
-                .status
-                .contains("tui event channel blocked or closed")
-        );
+        assert_eq!(app.state.active_session_id(), Some(target.id()));
+        assert!(preserved_receiver.is_empty());
+        assert!(matches!(
+            app.pending_critical_events.front(),
+            Some(TuiEvent::RunFinished {
+                worker_id: 0,
+                final_event: None
+            })
+        ));
 
         assert!(!app.submit(
             "/new".to_string(),

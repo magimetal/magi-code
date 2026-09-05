@@ -630,11 +630,26 @@ impl MissionControlState {
                 .get(&parent_id)
                 .and_then(|node| node.parent_id.clone());
         }
-        for node in self.nodes.values() {
-            if matches!(node.kind, ActivityKind::SubagentTask)
-                && (node.id == *id || self.activity_is_descendant_of(id, &node.id))
-            {
-                affected.insert(node.id.clone());
+        // Visual ancestors were already collected above. Path ancestry applies
+        // only when the event has no declared or attached parent; look up its
+        // slash-delimited prefixes instead of scanning every subagent task.
+        let use_path_fallback = self.nodes.get(id).is_none_or(|node| {
+            node.parent_id.is_none()
+                && matches!(
+                    node.parent_provenance,
+                    ActivityParentProvenance::Unavailable
+                )
+        });
+        if use_path_fallback {
+            for (index, _) in id.as_str().match_indices('/') {
+                let ancestor = ActivityId::new(&id.as_str()[..index]);
+                if self
+                    .nodes
+                    .get(&ancestor)
+                    .is_some_and(|node| node.kind == ActivityKind::SubagentTask)
+                {
+                    affected.insert(ancestor);
+                }
             }
         }
         for affected_id in affected {
@@ -1114,6 +1129,56 @@ impl MissionControlState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_sequences_follow_visual_parents_and_only_unavailable_path_fallback() {
+        let mut state = MissionControlState::default();
+        let path_parent = ActivityId::new("batch/g1");
+        let graph_parent = ActivityId::new("other");
+        for id in [&path_parent, &graph_parent] {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: id.clone(),
+                parent_id: None,
+                kind: ActivityKind::SubagentTask,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new("task"),
+            });
+        }
+        let child = path_parent.child("tool");
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: child.clone(),
+            preview: "early preview".into(),
+        });
+        assert_eq!(
+            state.nodes[&path_parent].update_sequence,
+            state.nodes[&child].own_update_sequence
+        );
+        let path_sequence = state.nodes[&path_parent].update_sequence;
+
+        // Both an explicit root and an unresolved declaration suppress fallback.
+        for parent_id in [
+            None,
+            Some(ActivityId::new("missing")),
+            Some(graph_parent.clone()),
+        ] {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: child.clone(),
+                parent_id,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new("tool"),
+            });
+            state.apply_activity_event(ActivityEvent::Delta {
+                id: child.clone(),
+                preview: "new preview".into(),
+            });
+            assert_eq!(state.nodes[&path_parent].update_sequence, path_sequence);
+        }
+        assert_eq!(
+            state.nodes[&graph_parent].update_sequence,
+            state.nodes[&child].own_update_sequence
+        );
+    }
 
     #[test]
     fn bounded_transcript_label_truncates_by_display_width() {

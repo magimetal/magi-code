@@ -283,6 +283,42 @@ pub(crate) fn drain_tui_events(
     result
 }
 
+/// Retained session-switch events precede newly queued events and share the
+/// same count/time budget. The snapshot never goes back through its sender.
+pub(crate) fn drain_tui_events_with_pending(
+    receiver: &Receiver<TuiEvent>,
+    pending: &mut VecDeque<TuiEvent>,
+    state: &mut state::MissionControlState,
+    budget: DrainBudget,
+) -> DrainOutcome {
+    let started = Instant::now();
+    let mut outcome = DrainOutcome::default();
+    while !pending.is_empty() {
+        if outcome.processed >= budget.max_events
+            || (outcome.processed > 0 && started.elapsed() >= budget.max_elapsed)
+        {
+            outcome.exhausted = true;
+            return outcome;
+        }
+        let event = pending.pop_front().unwrap();
+        apply_tui_event_to_state(state, event, &mut outcome.result);
+        outcome.processed += 1;
+    }
+    let tail = drain_tui_events_budgeted_from(
+        receiver,
+        state,
+        budget,
+        outcome.processed,
+        started,
+        Instant::now,
+    );
+    outcome.processed = tail.processed;
+    outcome.exhausted = tail.exhausted;
+    outcome.result.merge(tail.result);
+    outcome
+}
+
+#[cfg(test)]
 pub(crate) fn drain_tui_events_budgeted(
     receiver: &Receiver<TuiEvent>,
     state: &mut state::MissionControlState,
@@ -291,6 +327,7 @@ pub(crate) fn drain_tui_events_budgeted(
     drain_tui_events_budgeted_with_clock(receiver, state, budget, Instant::now)
 }
 
+#[cfg(test)]
 pub(crate) fn drain_tui_events_budgeted_with_clock(
     receiver: &Receiver<TuiEvent>,
     state: &mut state::MissionControlState,
@@ -388,6 +425,7 @@ pub(crate) fn apply_control_event_to_state(
     result: &mut DrainResult,
 ) {
     match event {
+        TuiEvent::WorkerOutcomeReady => {}
         TuiEvent::Error(error) => {
             apply_worker_final_event_to_state(state, TuiEvent::Error(error), result);
         }

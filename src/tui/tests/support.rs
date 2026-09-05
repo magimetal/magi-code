@@ -4,6 +4,19 @@ pub(super) fn test_area() -> ratatui::layout::Rect {
     ratatui::layout::Rect::new(0, 0, 100, 30)
 }
 
+// Poll the owned completion result, not status text or a fixed sleep duration.
+pub(super) fn reap_owned_worker(
+    app: &mut MissionControlApp,
+    ui_state: &mut state::MissionControlState,
+    reap: impl Fn(&mut MissionControlApp, &mut state::MissionControlState) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reap(app, ui_state) {
+        assert!(Instant::now() < deadline, "owned worker did not finish");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 pub(super) fn reap_provider_worker(
     app: &mut MissionControlApp,
     ui_state: &mut state::MissionControlState,
@@ -35,22 +48,36 @@ pub(super) fn reap_model_selection_worker(
 ) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
+        // Reap before draining: a finished worker may have queued its final
+        // event since the previous poll. Drain that event before returning.
+        let worker_reaped = app.reap_model_selection_workers(ui_state);
         let mut drain = DrainResult::default();
         while let Ok(event) = receiver.try_recv() {
             apply_control_event_to_state(ui_state, event, &mut drain);
         }
         let completion_seen = !drain.model_selection_finished.is_empty();
         app.handle_model_selection_drain(ui_state, &drain);
-        let worker_reaped = app.reap_model_selection_workers(ui_state);
-        if completion_seen {
-            let errors = app.join_model_selection_workers_for_cleanup();
-            assert!(
-                errors.is_empty(),
-                "model selection worker cleanup: {errors:?}"
-            );
+        if worker_reaped {
             return;
         }
-        if worker_reaped {
+        if completion_seen {
+            // Cleanup also reports command errors, not just thread failures.
+            // Match the delivered errors rather than rejecting expected input
+            // validation failures when the event arrives before thread exit.
+            let expected_errors: Vec<_> = drain
+                .model_selection_finished
+                .iter()
+                .filter_map(|finished| {
+                    finished.result.as_ref().err().map(|error| {
+                        format!(
+                            "model selection worker {} failed: {}",
+                            finished.request_id, error
+                        )
+                    })
+                })
+                .collect();
+            let errors = app.join_model_selection_workers_for_cleanup();
+            assert_eq!(errors, expected_errors, "model selection worker cleanup");
             return;
         }
         assert!(
