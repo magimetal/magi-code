@@ -14,7 +14,7 @@ The pane shows **Running** during a provider request, **Waiting** while enabled 
 
 The Summary tab uses its top 40% for the summary log and controls, and its bottom 60% for **Session files**. The alphabetical folder tree keeps one entry per normalized path, accumulating `R` (read), `W` (written), and `E` (edited) labels. It works even when summarizing is stopped.
 
-Click either section or press `f` while Summary is focused to choose which section the arrow and Page Up/Down keys scroll. The mouse wheel scrolls the section under the pointer. Each section keeps its own position.
+Selecting the Summary tab keeps focus on the prompt. `Tab` cycles Prompt, Transcript, Summary, and Session files. Click either section to focus it directly. Arrow and Page Up/Down keys scroll the focused section; the mouse wheel scrolls the section under the pointer. Each section keeps its own position. Plain `f` types into the prompt instead of switching sections.
 
 File activity comes from dedicated `read`, `write`, and `hash_edit` results, including live subagent tool details. Successful items in partial results are retained; moves and deletions count as edits. Bash commands and other tools are not tracked. Resume restores evidence available in the loaded session's recorded tool results; it does not scan child session files. Missing metadata and relative child paths from other working directories can make this view incomplete. This display adds no durable session fields and is not an audit log. It holds up to 4,096 paths and marks omissions; exceptionally long or deeply nested paths are also omitted.
 

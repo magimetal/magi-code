@@ -1,3 +1,5 @@
+use crate::tui::theme::MissionControlTheme;
+use ratatui::style::Color;
 use ratatui::text::{Line, Text};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -15,7 +17,7 @@ pub(crate) struct SessionFiles {
     omitted: bool,
     tree_omitted: bool,
     paths: BTreeMap<String, u8>,
-    lines: Vec<String>,
+    lines: Vec<(String, u8)>,
     pub(crate) scroll: u16,
     pub(crate) focused: bool,
 }
@@ -133,13 +135,18 @@ impl SessionFiles {
         self.tree_omitted |= !tree.append_lines("", &mut self.lines, &mut bytes);
     }
 
-    pub(crate) fn visible_text(&self, offset: u16, height: u16) -> Text<'_> {
+    pub(crate) fn visible_text(
+        &self,
+        offset: u16,
+        height: u16,
+        theme: MissionControlTheme,
+    ) -> Text<'_> {
         let count = self.lines.len().max(1) + usize::from(self.has_omissions());
         let lines = (usize::from(offset)..count)
             .take(usize::from(height))
             .map(|index| {
-                if let Some(line) = self.lines.get(index) {
-                    Line::raw(line.as_str())
+                if let Some((line, reasons)) = self.lines.get(index) {
+                    Line::styled(line.as_str(), file_reason_color(theme, *reasons))
                 } else if index == 0 && self.lines.is_empty() {
                     Line::raw("No recorded file activity.")
                 } else {
@@ -152,7 +159,7 @@ impl SessionFiles {
 
     #[cfg(test)]
     fn text(&self) -> Text<'_> {
-        self.visible_text(0, u16::MAX)
+        self.visible_text(0, u16::MAX, MissionControlTheme::default())
     }
 
     fn has_omissions(&self) -> bool {
@@ -166,6 +173,19 @@ impl SessionFiles {
             .saturating_add(usize::from(self.has_omissions()))
             .saturating_sub(usize::from(height))
             .min(usize::from(u16::MAX)) as u16
+    }
+}
+
+/// Edits take precedence over writes, then reads; all reason letters remain visible.
+pub(crate) fn file_reason_color(theme: MissionControlTheme, reasons: u8) -> Color {
+    if reasons & 4 != 0 {
+        theme.diff_changed_color()
+    } else if reasons & 2 != 0 {
+        theme.diff_inserted_color()
+    } else if reasons & 1 != 0 {
+        theme.text_accent()
+    } else {
+        theme.text_primary()
     }
 }
 
@@ -197,7 +217,7 @@ impl FileTree {
         true
     }
 
-    fn append_lines(&self, prefix: &str, lines: &mut Vec<String>, bytes: &mut usize) -> bool {
+    fn append_lines(&self, prefix: &str, lines: &mut Vec<(String, u8)>, bytes: &mut usize) -> bool {
         for (index, (name, node)) in self.children.iter().enumerate() {
             let last = index + 1 == self.children.len();
             let branch = if last { "└── " } else { "├── " };
@@ -217,7 +237,7 @@ impl FileTree {
                 return false;
             }
             *bytes += line.len() + 1;
-            lines.push(line);
+            lines.push((line, node.labels));
             if !node.append_lines(
                 &format!("{prefix}{}", if last { "    " } else { "│   " }),
                 lines,
@@ -267,10 +287,31 @@ mod tests {
         assert!(files.lines.len() < MAX_TREE_ROWS);
         assert!(files.text().to_string().len() <= MAX_TREE_BYTES);
         let offset = files.max_scroll(3);
-        let visible = files.visible_text(offset, 3);
+        let visible = files.visible_text(offset, 3, MissionControlTheme::default());
         assert_eq!(visible.lines.len(), 3);
         assert!(visible.to_string().ends_with(OMITTED_NOTICE));
-        assert!(files.visible_text(offset, 0).lines.is_empty());
+        assert!(
+            files
+                .visible_text(offset, 0, MissionControlTheme::default())
+                .lines
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn recorded_file_reasons_color_rows_and_keep_combined_labels() {
+        let mut files = SessionFiles::default();
+        let theme = MissionControlTheme::default();
+        files.record("read", true, &json!({"path":"a"}), &[]);
+        files.record("write", true, &json!({"path":"b"}), &[]);
+        files.record("read", true, &json!({"path":"c"}), &[]);
+        files.record("write", true, &json!({"path":"c"}), &[]);
+        files.record("hash_edit", true, &json!({}), &[PathBuf::from("c")]);
+        let text = files.visible_text(0, 3, theme);
+        assert_eq!(text.lines[0].style.fg, Some(theme.text_accent()));
+        assert_eq!(text.lines[1].style.fg, Some(theme.diff_inserted_color()));
+        assert_eq!(text.lines[2].style.fg, Some(theme.diff_changed_color()));
+        assert!(text.lines[2].to_string().ends_with("c R W E"));
     }
 
     #[test]
@@ -282,7 +323,9 @@ mod tests {
         files.record("read", true, &json!({"results":results}), &[]);
         assert_eq!(files.text().lines.len(), MAX_TREE_ROWS);
         assert_eq!(
-            files.visible_text(files.max_scroll(1), 1).to_string(),
+            files
+                .visible_text(files.max_scroll(1), 1, MissionControlTheme::default())
+                .to_string(),
             OMITTED_NOTICE
         );
     }

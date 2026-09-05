@@ -972,11 +972,6 @@ fn classify_keybinding_action(
     };
     let has_activity = state.visible_node_count() != 0;
     match action {
-        KeyCommand::SwitchSummarySection => {
-            InputCommand::display(DisplayCommand::FocusSummarySection {
-                files: !state.session_files.focused,
-            })
-        }
         KeyCommand::ToggleSummary => InputCommand::display(DisplayCommand::ToggleSummary),
         KeyCommand::ScrollSummaryUp
         | KeyCommand::ScrollSummaryDown

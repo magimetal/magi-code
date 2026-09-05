@@ -62,9 +62,9 @@ Movement is character-based, not guaranteed grapheme-safe. Logical text, cursor,
 
 ### Follow activity
 
-The right column is visible by default. Its far-right rail, when space allows, selects Activity or Summary. Activity contains the tree and Selected Activity Detail; Summary is currently a placeholder. `Alt-1`/`Alt-2` selects a tab and focuses its pane when visible; clicking a rail label does the same. `Alt-A` hides/shows the entire column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
+The right column is visible by default. Its far-right rail, when space allows, selects Activity or Summary. Activity contains the tree and Selected Activity Detail; Summary contains the summary log and Session files. `Alt-1` selects Activity and focuses it when visible. `Alt-2` selects Summary and returns focus to the prompt when visible. Clicking a rail label does the same. `Alt-A` hides/shows the entire column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
 
-Normal `Tab` cycles Prompt, Transcript, and the selected tab's primary pane, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
+Normal `Tab` cycles Prompt, Transcript, and Activity Tree, or Prompt, Transcript, Summary, and Session files when Summary is selected, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
 
 The prompt border shows running/cancel status and Bash Mode upper-left, with agent selection upper-right. Lower-left shows `Session:  123k(in)│  18k(out)│ 76%(cache) · [######..|.]  62%/ 200k · Auto at 80%`. Token counts and percentages use fixed-width fields and theme colors; unknown context reserves the same space, including the bar. Session totals include primary and subagent activity and persist across resume and compaction. Cache share is total cached input divided by total input. While usage is incomplete, the display retains this session's last known cache percentage; `—` appears only before a known value. There is no partial indicator. Older history cannot recover usage that was never recorded.
 
@@ -152,8 +152,8 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Alt-A` | Hide/show right column and rail; hiding moves its focus to Transcript, showing keeps focus. Not persisted. |
 | `Alt-P` | Focus Prompt and close help. |
 | `Esc` | Focus Prompt, close help/modal, or cancel a modal action; provider Saving cannot be cancelled. |
-| `Tab` | Cycle Prompt/Transcript/selected primary pane, revealing it if hidden; accept autocomplete; move form fields or session-list/preview focus in modals. |
-| `Alt-1` / `Alt-2` | Select Activity/Summary and focus it when visible; future tabs continue the sequence. |
+| `Tab` | Cycle Prompt/Transcript/Activity Tree or Prompt/Transcript/Summary/Session files, revealing the column if hidden; accept autocomplete; move modal focus. |
+| `Alt-1` / `Alt-2` | Select Activity/Summary; visible Activity receives focus, Summary returns focus to Prompt. |
 | `Shift-Tab` | Cycle primary agent; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
 | `Ctrl-T` | Focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Activity-focused/transcript-focused columns; `Alt-Right`/`Alt-Left` are terminal-dependent aliases. |
