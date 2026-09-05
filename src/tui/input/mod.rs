@@ -808,6 +808,22 @@ fn classify_key_inner_at(
         return prepend_non_standalone_clear(key, command);
     }
 
+    if !state.is_prompt_focused()
+        && let Some(ch) = printable_char_for_text_input(key).filter(|ch| ch.is_alphanumeric())
+    {
+        return prepend_non_standalone_clear(
+            key,
+            InputCommand::display(DisplayCommand::batch([
+                DisplayCommand::Focus(FocusCommand::Prompt { close_help: true }),
+                DisplayCommand::Prompt(PromptCommand::Edit {
+                    operation: PromptEditCommand::InsertChar(ch),
+                    viewport,
+                    refresh_autocomplete: true,
+                }),
+            ])),
+        );
+    }
+
     if state.is_prompt_focused() {
         let command = match key.code {
             KeyCode::Backspace if key.modifiers == KeyModifiers::NONE => {
