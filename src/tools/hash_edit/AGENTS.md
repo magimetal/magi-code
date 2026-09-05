@@ -1,42 +1,25 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../../AGENTS_CUSTOM.MD`-->
-# src/tools/hash_edit KNOWLEDGE BASE
+# Hash-edit agent guide
 
-## OVERVIEW
-Hashline edit engine: parse anchored patch input, validate blocks/ranges, apply safe replacements, recover from stale anchors, and preserve edit snapshots.
+Anchored patches are parsed, prepared against snapshots, and committed through the tool filesystem policy.
 
-## STRUCTURE
-```text
-src/tools/hash_edit/
-├── mod.rs        # tool boundary and result flow
-├── input.rs      # incoming patch envelope
-├── parser.rs     # operation/range parsing
-├── tokenizer.rs  # hashline/token recognition
-├── model.rs      # typed patch operations and anchors
-├── normalize.rs  # line/range normalization
-├── block.rs      # syntax-block selection
-├── apply.rs      # checked mutation application
-├── recovery.rs   # stale/failed anchor recovery
-├── snapshots.rs  # bounded before/after context
-├── format.rs     # diagnostics/formatting
-└── tool.rs       # provider tool adapter
-```
+## Where to look
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| Syntax | `parser.rs`, `tokenizer.rs`, `model.rs` | Operations, hashes, ranges, block anchors. |
-| Apply | `apply.rs`, `normalize.rs` | Overlap/order/containment and write handoff. |
-| Recovery | `recovery.rs`, `snapshots.rs` | Stale anchors and bounded context. |
-| Provider seam | `tool.rs`, `format.rs` | Typed result, safe diagnostics, display summary. |
+| Change | Files |
+| --- | --- |
+| Patch envelope and syntax | `input.rs`, `parser.rs`, `tokenizer.rs`, `model.rs` |
+| Line and block operations | `apply.rs`, `block.rs`, `normalize.rs` |
+| Stale tags and retained snapshots | `recovery.rs`, `snapshots.rs` |
+| Preparation, locking, commit, metadata | `tool.rs` |
+| Diagnostic text | `format.rs` |
 
-## CONVENTIONS
-- Parse the complete patch before mutation. Reject malformed, missing, ambiguous, overlapping, or out-of-range anchors explicitly.
-- Apply changes through the parent filesystem/write lock and containment policy; never bypass symlink checks or atomic write semantics.
-- Preserve source line endings/anchors as required by the hashline contract and make recovery suggestions bounded and factual.
-- Do not apply later operations against shifted coordinates from the same original snapshot; operation addressing follows the tool contract.
-- Add focused cases for block selection, multi-hunk edits, stale hashes, overlaps, recovery, and failed writes.
+## Local contracts
 
-## ANTI-PATTERNS
-- Do not silently fuzzy-match a stale anchor, partially apply a malformed patch, or hide an overlap/write failure.
-- Do not follow final symlink targets, mutate outside the configured root, or emit unbounded source snapshots.
-- Do not change hashline tokens, operation syntax, or recovery markers without updating prompt/schema tests.
+- Address all operations against the original tagged snapshot, not line numbers shifted by earlier operations. Preserve overlap/range validation and block-selection rules.
+- Prepare and validate sections before commit. Do not describe a multi-file patch as an all-or-nothing filesystem transaction: later commit failures can leave earlier sections written.
+- Preserve per-file statuses and changed-path reporting, including committed-but-undurable writes and moves whose destination was written but source retained.
+- Stale-tag recovery is intentional. Keep recovery tied to the existing snapshot/remapping checks and emit recovery warnings/metadata; do not add silent fuzzy matching.
+- Restore original file shape, including BOM and line-ending handling, through `tool.rs` rather than writing normalized snapshot text directly.
+- Keep mutation and cross-process locks, path checks, and atomic-write error handling on every write/move/remove route.
+- Recovery snapshots and diagnostic context must remain bounded. Syntax or recovery-marker changes also require matching schema/prompt coverage in the parent tool layer.
+
+Use existing module tests and `../tests/edit_write.rs` for multi-operation addressing, stale recovery, and write-failure regressions.

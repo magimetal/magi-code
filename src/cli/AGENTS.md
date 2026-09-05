@@ -1,39 +1,27 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/cli KNOWLEDGE BASE
+# CLI guide
 
-## OVERVIEW
-CLI boundary for Clap-like argument parsing, validation, mode selection, output selection, sessions, MCP, and diagnostics. It routes work; runtime modules own behavior.
+## Scope
 
-## STRUCTURE
-```text
-src/cli/
-├── mod.rs          # args and top-level run routing
-├── validation.rs   # cross-flag and mode validation
-├── interactive.rs  # interactive/TUI startup
-├── print.rs        # non-interactive transcript path
-├── output.rs       # output-mode selection
-├── sessions.rs     # session list/resume/prune routes
-├── mcp.rs          # MCP setup route
-├── diagnostics.rs  # diagnostic commands
-```
+Parses Clap arguments, validates launch modes, and hands work to runtime owners.
 
-## WHERE TO LOOK
-| Need | File | Signal |
-|------|------|--------|
-| Flags/modes | `mod.rs`, `validation.rs` | Parse once, reject invalid combinations before side effects. |
-| Interactive run | `interactive.rs` | TUI/non-TUI startup and runtime handoff. |
-| Plain output | `print.rs`, `output.rs` | Transcript mode and renderer selection. |
-| Session/MCP | `sessions.rs`, `mcp.rs` | Command routing into owning managers. |
-| Diagnostics | `diagnostics.rs` | Bounded, redacted inspection paths. |
+## Where to look
 
-## CONVENTIONS
-- Keep CLI glue thin: parse flags, select mode, construct the runtime boundary, and return user-visible errors.
-- Provider/auth/model precedence and tool/session semantics belong below `cli/`; do not recreate them in flag handlers.
-- Validate path, output, provider, and mode combinations before creating sessions, starting workers, or opening providers.
-- Preserve stable flag names, exit behavior, output-mode distinctions, and redacted diagnostics when changing the interface.
-- Interactive workers stay on the blocking runtime/thread path; TUI launch does not introduce a second agent loop.
+| Task | Path |
+| --- | --- |
+| Arguments, subcommands, startup routing | `mod.rs` |
+| Cross-flag/mode validation | `validation.rs` |
+| Interactive and TUI startup | `interactive.rs` |
+| Non-interactive run | `print.rs` |
+| Runtime output sink | `output.rs` |
+| Session operations | `sessions.rs` |
+| MCP commands | `mcp.rs` |
+| Inspection commands | `diagnostics.rs` |
 
-## ANTI-PATTERNS
-- Do not drive provider streams, dispatch tools, or write session JSONL directly from CLI parsing code.
-- Do not expose secrets in `--help`, errors, or diagnostic output.
-- Do not add a second binary target or silently reinterpret an invalid flag combination.
+## Local rules
+
+- Keep invalid usage distinct from runtime failure: `AppError::Usage` exits with 2; `AppError::Runtime` exits with 1.
+- Validate launch combinations before session/worker/provider side effects. Application-service mode rejects prompt, provider/model/auth, appearance, session-selection, and subcommand inputs intended for normal startup.
+- Keep parsing in Clap types and cross-mode rules in `validation.rs`; do not scatter alternate argument parsing into runtime modules.
+- Pass CLI overrides into configuration resolution instead of recreating provider/auth precedence in handlers.
+- Keep the print output sink separate from provider streaming and session storage. TUI launch must hand off to the existing worker-backed runtime.
+- Session, MCP, and diagnostic subcommands call their owning subsystems; CLI errors must not expose credentials or raw sensitive responses.

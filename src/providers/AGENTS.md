@@ -1,37 +1,34 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/providers KNOWLEDGE BASE
+# Provider guide
 
-## OVERVIEW
-Provider boundary for Codex OAuth, Anthropic API-key Messages API, and configured OpenAI-compatible/no-auth endpoints. The agent runner preparation path resolves provider selection and invokes the factory; this layer validates selections, constructs concrete providers, and owns request bodies, headers, stream parsing, retry/cancel behavior, model catalogs, and redacted diagnostics.
+## Scope
 
-## STRUCTURE
-```text
-src/providers/
-├── mod.rs, request.rs       # provider exports/types, conversation/tool items
-├── factory.rs               # validate selections and construct concrete providers
-├── openai/                  # Codex Responses and compatible endpoint logic
-├── stream/                  # stream parsers and event assembly
-├── openai_stream.rs         # OpenAI-family attempts and semantic timeout
-├── transport.rs, error.rs   # blocking HTTP and error categories
-└── anthropic.rs             # Messages API and SSE parser
-```
+Owns provider construction, request formats, HTTP transport, catalogs, and stream parsing.
 
-## WHERE TO LOOK
-| Need | Location | Contract |
-|------|----------|----------|
-| Request shape | `request.rs`, `openai/`, `anthropic.rs` | Provider-specific conversation/tool/body fields. |
-| Selection validation/construction | `factory.rs` | Validates runner-provided selection and constructs concrete providers with provider-keyed auth. |
-| Stream events | `stream/`, `openai_stream.rs` | Text/reasoning/tool/usage/done ordering and assembly. |
-| HTTP | `transport.rs` | Blocking reqwest, read-idle watchdog, bounded error body. |
-| Auth/catalog | provider modules | Provider-keyed credentials and model fetches. |
+## Where to look
 
-## CONVENTIONS
-- Keep Codex OAuth/account headers, Anthropic `x-api-key`, and custom configured env/no-auth lanes separate.
-- Preserve text, reasoning, response item, tool-call, usage, and done ordering; keep call ids and accumulated arguments exact.
-- Retry only before semantic progress. The 120s read-idle diagnostic means no bytes; the 60s semantic-progress diagnostic means chunks arrived without parsed progress.
-- Keep transport timeout/cancel checks through header wait, stream read, and backoff. Sanitize bodies, URLs, headers, and catalog errors.
-- Provider internals stay crate-private; normalize events upward without moving body/header quirks into agent, CLI, or TUI.
+| Task | Path |
+| --- | --- |
+| Validate selection and construct providers | `factory.rs` |
+| Conversation and request types | `request.rs` |
+| Codex and compatible endpoints | `openai/codex.rs`, `openai/compatible.rs` |
+| Request bodies, headers, model discovery | `openai/bodies.rs`, `openai/headers.rs`, `openai/catalog.rs` |
+| Anthropic Messages and parser | `anthropic.rs`, `anthropic/stream.rs` |
+| Attempts, cancellation, semantic timeout | `openai_stream.rs` |
+| Blocking HTTP and byte-idle watchdog | `transport.rs` |
+| SSE framing and diagnostics | `sse.rs` |
+| Chat/Responses event assembly | `stream/mod.rs`, `stream/chat_completions.rs`, `stream/openai_responses.rs` |
+| Inline calls and reasoning summaries | `stream/inline_tools.rs`, `stream/reasoning.rs` |
 
-## ANTI-PATTERNS
-- Do not route Codex/global credentials into Anthropic or custom providers.
-- Do not emit `Done` early, drop call ids, collapse tool chunks prematurely, or widen retry/buffer/timeout caps without tests.
+## Local rules
+
+- The agent preparation path selects the provider; the factory validates and builds it. The shared `Provider` trait is defined in `openai/mod.rs` despite its family-specific location.
+- Keep Codex OAuth/account headers, Anthropic API-key headers, and custom env/no-auth headers separate. Keep Chat Completions and Responses body builders distinct.
+- Apply the root manual companion's Codex replay sanitization in `openai/bodies.rs`; retain function-call and function-output items.
+- Parsed text, reasoning, tool, usage, or completion events determine semantic progress. Receiving bytes or Fast service-tier metadata alone does not.
+- Preserve call ids, partial arguments, response-item order, and terminal events. Keep SSE-event and argument buffers bounded; retry decisions belong above parsers.
+- Distinguish transport byte-idle failures from semantic-progress failures; use the configured request timeout rather than assuming one timeout for all workloads.
+- Keep catalog and wire diagnostics redacted. Terminal streaming-redaction boundaries belong to output renderers, not these parsers.
+
+## Verification landmarks
+
+Request/auth/replay tests live in `openai/tests.rs` and `tests.rs`; parser tests also live inline and in `anthropic/stream/tests.rs`.

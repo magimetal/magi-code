@@ -1,41 +1,29 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/sessions KNOWLEDGE BASE
+# Session storage guide
 
-## OVERVIEW
-JSONL session boundary: ids, durable append, tolerant/strict replay, metadata cache, pruning, compaction checkpoints, and git-worktree scope. Title-provider/background orchestration lives in `../session_titles.rs`; this directory owns durable recording.
+## Scope
 
-## STRUCTURE
-```text
-src/sessions/
-├── event.rs       # stable event model and local-only classification
-├── manager.rs     # SessionManager/Session lifecycle
-├── read.rs        # bounded strict/tolerant JSONL reads
-├── write.rs       # redacted durable append and record helpers
-├── metadata.rs    # sidecar cache/rebuild and compaction lookup
-├── prune.rs       # retention parsing/deletion
-├── scope.rs       # primary worktree normalization
-└── store.rs       # secure session-root preparation and repair
-```
+Owns durable JSONL events, reads, metadata, retention, scope, and export.
 
-## WHERE TO LOOK
-| Need | File | Contract |
-|------|------|----------|
-| Lifecycle | `manager.rs` | Safe ids, create/open/list, `{id}.jsonl` paths. |
-| Append | `write.rs` | Lock, redact, append, flush/sync, rollback, metadata update. |
-| Replay | `read.rs`, `event.rs` | Bounded bytes, tolerant diagnostics, local-only filtering. |
-| Metadata | `metadata.rs` | Marker validation; JSONL remains source of truth. |
-| Title persistence | `write.rs`, `metadata.rs`; orchestration in `../session_titles.rs` | Bounded title events and latest-title metadata. |
-| Prune/scope/store | `prune.rs`, `scope.rs`, `store.rs` | Retention, linked worktree rules, and secure root preparation. |
+## Where to look
 
-## CONVENTIONS
-- Validate ids before path access: no empty, absolute, separator, `..`, dot-extension, or invalid characters.
-- New sessions need not create JSONL until first append. `Session::append_with_outcome` enters the durability path; internal `append_owned_batch` performs validation, redaction, locking, durable append/rollback, and metadata update.
-- Metadata is a cache and invalidates on JSONL length/mtime/schema/id marker mismatch. Replay byte budgets use original line bytes, not reserialized values.
-- Tolerant reads report line number and safe error only; never include malformed line text. Keep diagnostic caps bounded.
-- Unknown event types remain replay-tolerated. Local-only events stay out of provider replay unless explicitly selected. Cancelled/failed partial assistant text remains replayable with terminal status.
-- Primary worktree scope is recorded for linked worktrees. Title persistence is bounded and best effort; title provider orchestration is outside this module.
+| Task | Path |
+| --- | --- |
+| Event kinds and local-only classification | `event.rs` |
+| Session creation/open/list | `manager.rs` |
+| Id validation and bounded reads | `read.rs` |
+| Append outcomes and record helpers | `write.rs` |
+| Sidecar validation and compaction lookup | `metadata.rs` |
+| Retention and worktree scope | `prune.rs`, `scope.rs` |
+| Secure storage preparation | `store.rs` |
+| Export archive and destination checks | `export.rs` |
 
-## ANTI-PATTERNS
-- Do not bypass `Session::append_with_outcome`, locks, atomic/durable semantics, redaction, or id validation.
-- Do not trust stale sidecars, rewrite partial JSONL, expose malformed content, or change persisted `event_type` strings without migration/tests.
-- Do not let title or best-effort metadata work abort active provider/tool execution.
+## Local rules
+
+- Validate session ids before constructing paths. A new session may have no JSONL file until its first append.
+- Use `Session::append_with_outcome`; `append_owned_batch` owns validation, redaction, locking, durable writes, rollback, and metadata updates. Preserve the distinction between rolled-back and uncertain append outcomes.
+- Metadata markers include session id, schema, file length, and modification time. Rebuild stale sidecars from JSONL rather than repairing JSONL from a cache.
+- Read limits count original line bytes. Tolerant diagnostics report line numbers and safe errors, never malformed line contents.
+- Unknown event kinds remain readable. Provider replay selection lives in `../context/replay.rs`; retain terminal partial-text records required by the root manual companion.
+- Keep linked-worktree scope normalization in `scope.rs` and retention deletion in `prune.rs`.
+- Title events and metadata are recorded here; provider/background title work belongs to `../session_titles.rs`. Best-effort title/cache failures must not replace required append outcomes.
+- Export has its own cancellation and destination checks; do not bypass them with a direct archive write.

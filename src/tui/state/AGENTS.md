@@ -1,31 +1,24 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../../AGENTS_CUSTOM.MD`-->
-# src/tui/state KNOWLEDGE BASE
+# State agent guide
 
-## OVERVIEW
-Display-only Mission Control state: normalized-event reducers, activity/transcript projections, focus/layout/scroll, modal state, and render-cache invalidation.
+## Where to look
 
-## WHERE TO LOOK
-| Need | Path | Signal |
-|------|------|-------|
-| Module/reducers | `mod.rs` | `MissionControlState`, enums, `apply_output_event`, cache hooks. |
-| Activity | `activity_state.rs` | Nodes, roots, children, subagent rows, tool lines. |
-| Transcript | `transcript_state.rs` | Context usage, tool metadata, transient status filtering. |
-| Modals/prompt | `modal.rs`, `prompt_state.rs` | Selection/input affordances and run lifecycle. |
-| Primary agents/tests | `primary_agent_state.rs`, `tests/` | Projection and transition coverage; no child guide. |
+| Task | Location |
+| --- | --- |
+| `MissionControlState`, shared models, cache access | `mod.rs` |
+| Output events and streaming reconciliation | `output_events.rs` |
+| Activity graph, tool/subagent links | `activity_state.rs` |
+| Transcript navigation and selection | `transcript_state.rs` |
+| Prompt lifecycle and display commands | `prompt_state.rs`, `prompt_actions.rs` |
+| Modal selection/input models | `modal.rs` |
+| Pane layout and focus | `layout.rs` |
+| Agent and provider-context views | `primary_agent_state.rs`, `subagent_viewer.rs`, `provider_context.rs` |
 
-## CONVENTIONS
-- `MissionControlState` is UI projection, not execution truth. Reducers consume normalized events; provider/tool/session policy remains outside.
-- `apply_output_event` updates transcript, tool rows, assistant/thinking deltas, and context usage. Final events reconcile complete text; preview loss may be partial.
-- Clear live assistant/thinking redaction buffers at hard stream boundaries before non-stream rows.
-- Activity ids back tree selection, transcript links, and active-tool replacement. Invalidate caches whenever source rows change.
-- Modal structs contain selection, scroll, and input affordances only; controller/input owns commands and durable writes.
+## Local conventions
 
-## ANTI-PATTERNS
-- Do not serialize focus, layout, selected rows, scroll, modal, toast, cursor, or render caches into sessions, settings, provider payloads, or cache keys.
-- Do not add auth, request shaping, tool dispatch, or replay logic here.
-- Do not treat dropped previews as data loss, leave indices unchecked after row removal, or render raw control sequences.
-- Keep selected rows and scroll offsets clamped after every reducer replacement/removal.
-- Treat modal previews as navigation summaries, not durable session records.
-- Add a focused reducer test for each state-transition regression.
-- Keep display-only state crate-private unless an external seam is proven.
-- State changes must remain reconstructible from normalized final/critical events.
+- `apply_output_event` lives in `output_events.rs`, not the facade. Final assistant/thinking events reconcile text after dropped preview deltas.
+- Finish live redaction and control-sanitizer state at hard stream boundaries before appending unrelated rows; otherwise fragments can leak across messages.
+- Preserve activity ids used by tree selection, transcript links, and active-tool replacement. Explicit parent relationships take precedence over inferred id ancestry; reject cycles.
+- Invalidate affected transcript/activity caches when source rows change. Normalize tool indices, selected rows, and scroll offsets after removals or replacements.
+- Modal previews remain navigation summaries; modal structs hold selection/input affordances, not durable workflow ownership.
+- Keep cache/focus/layout state local and reconstruct meaningful display content from normalized final events.
+- Extend existing reducer/transition tests in `tests/` or the owning module when behavior changes; no separate test-directory guide.

@@ -1,47 +1,28 @@
-# src/tui/controller agent guide
-
-## Overview
-
-The controller owns Mission Control's event drain, action dispatch, redraw pacing, input bridge, worker lifecycle, and side-effectful UI commands.
-
-## Structure
-
-```text
-src/tui/controller/
-├── mod.rs, app_support.rs  # controller boundary and shared UI helpers
-├── drain.rs                # event application and `DrainResult`
-├── pacing.rs               # redraw intent, blink/timer, and scroll coalescing
-└── app/                    # `MissionControlApp` split implementations
-    ├── mod.rs               # loop, app state, and module wiring
-    ├── actions.rs           # action context and control flow
-    ├── display_reducer.rs   # display-only command application
-    ├── reducer.rs           # input actions and session-switch effects
-    ├── startup.rs           # readiness and initial-prompt fence
-    ├── submit.rs            # prompt, slash, steering, and worker start
-    ├── workers.rs           # cancel/join/reconcile/timeout
-    ├── fast_mode_persistence.rs # global fast-mode save worker and failures
-    └── auth.rs, catalog.rs, compaction.rs, modals.rs, theme.rs # workflows
-```
+# Controller agent guide
 
 ## Where to look
 
-| Need | Path | Signal |
-| --- | --- | --- |
-| Main loop | `app/mod.rs::run()` | Event select, bounded drain, draw, input, and timer. |
-| Event effects | `drain.rs` | Output/activity/control → state reducers and redraw intent. |
-| Input actions | `app/actions.rs`, `app/reducer.rs` | Typed context, app control flow, state effects, and session validation. |
-| Startup | `app/startup.rs` | Critical/decorative readiness, paint fence, and bounded joins. |
-| Run lifecycle | `app/submit.rs`, `app/workers.rs` | Prompt submission, cancellation, completion, and final reconciliation. |
-| Durable UI handoffs | `app/fast_mode_persistence.rs`, `app/modals.rs`, `app/auth.rs`, `app/theme.rs` | Worker-backed settings/auth/theme effects and bounded status. |
+| Task | Location |
+| --- | --- |
+| Loop and app state | `app/mod.rs` |
+| Event application contract | `drain.rs` (`DrainResult`, `DrainOutcome`) |
+| Terminal capture and flush fence | `input_bridge.rs` |
+| Redraw intent, cursor timers, scroll coalescing | `pacing.rs` |
+| Typed actions and display effects | `app/actions.rs`, `app/reducer.rs`, `app/display_reducer.rs` |
+| Startup readiness and initial prompt | `app/startup.rs` |
+| Prompt/slash/steering submission and run lifecycle | `app/submit.rs`, `app/workers.rs` |
+| Settings workflows | `app/modals.rs`, `app/auth.rs`, `app/theme.rs`, `app/catalog.rs` |
+| Compaction, rewind, export | `app/compaction.rs`, `app/rewind.rs`, `app/export.rs` |
+| Global fast-mode persistence | `app/fast_mode_persistence.rs` |
 
 ## Local conventions
 
-- Input handlers emit actions; reducers apply display effects and explicitly call owning runtime/config/session APIs for durable work.
-- Worker threads are tracked and polled with `is_finished()`; cancellation uses the shared atomic flag and the main loop never blocks on joins.
-- Keep `DrainResult` as the event-application contract. Preserve critical-event reconciliation and bounded redraw/pacing decisions.
-- Fast-mode persistence keeps request identity, pending state, cleanup, and failure handling in its dedicated runtime; do not update durable state optimistically.
-
-## Boundaries
-
-- Do not spawn provider work outside the worker path, block on joins, bypass `DrainResult`, or let input helpers perform durable work directly.
-- Do not let stale session results, modal scope changes, or paste/scroll coalescing cross their request, pane, or reducer boundaries.
+- Drain at most 128 events or 2ms per pass. Preserve `DrainResult` as the handoff from event application to app effects.
+- Preserve input-to-paint barriers and redraw decisions when draining backlog; input feedback must not wait behind another unbounded drain.
+- Normal loop joins poll `is_finished()` first. Shutdown uses explicit bounded join policies; do not turn cleanup into an indefinite wait.
+- Reconcile worker outcomes and matching completion identities before replacing the active worker; queued completion markers can outlive a worker.
+- Session-switch results must match the pending request and session generation. Rewind, export, and model-selection results also validate their captured session context.
+- Separate critical startup readiness from decorative loads. A queued initial prompt needs both the painted-frame barrier and input flush fence before launch.
+- Keep action/context values data-only; apply display commands in the display reducer and durable work through the owning runtime APIs.
+- Fast-mode persistence is global: match request ids, retain delivery/join failures, clean up workers, and block retries after restart-required failure. Update memory only after successful persistence confirmation.
+- Modal scope changes retain global/project separation and refresh derived disabled settings. Keep status/error text bounded and sanitized.

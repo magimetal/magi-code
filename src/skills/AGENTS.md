@@ -1,30 +1,21 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/skills KNOWLEDGE BASE
+# Skills agent guide
 
-## OVERVIEW
-Skill discovery and provider-visible invocation guidance. It finds configured skill markdown/reference files and exposes bounded, ordered bundles to the agent.
+`mod.rs` discovers skill descriptors; reading a selected skill or reference belongs to `../tools/skill.rs`.
 
-## STRUCTURE
-```text
-src/skills/
-└── mod.rs       # discovery, validation, rendering, and skill metadata
-```
+## Discovery contracts
 
-## WHERE TO LOOK
-| Need | Location | Notes |
-|------|----------|-------|
-| Discovery | `mod.rs` | Configured roots, ids, enabled/disabled filtering. |
-| Prompt bundle | `mod.rs`, `agent/prompt.rs` | Ordered skill text and source metadata boundary. |
-| Tool access | `tools/skill.rs` | Constrained reference reads, not arbitrary file reads. |
-| User profiles | `$MC_HOME/skills/` | External markdown inputs; validate before use. |
+- Discover `SKILL.md` under a skill directory or one grouping directory below it. This is a shallow scan, not arbitrary recursive discovery.
+- Collision priority is repository `.agents/skills`, configured additional roots, `$MC_HOME/skills`, then legacy `~/.agents/skills`.
+- Additional roots must be absolute. They are processed in listed order, with later discoveries replacing earlier entries of the same name.
+- Sort discovered paths and retain diagnostics for duplicate names within one root. `BTreeMap` keeps the resulting skill list deterministic.
+- The skill name comes from the containing directory, not frontmatter `name`.
+- Reject non-regular descriptor files, including symlinked `SKILL.md`; directory traversal does not recurse through symlink entries.
+- Descriptor reads have a 1 MiB cap. Keep discovery failures as per-path diagnostics rather than aborting all roots.
 
-## CONVENTIONS
-- Validate skill ids and source paths, reject unsafe/symlink sources as required by the runtime policy, and keep discovery within configured roots.
-- Preserve deterministic ordering, explicit enablement, bounded text, and unique provider-visible source. Local paths/metadata are not model instructions unless intentionally rendered.
-- Skill guidance changes are prompt-visible: keep claims aligned with tool schemas, limits, auth lanes, and current CLI behavior.
-- Skill invocation does not itself execute tools or shell; selected behavior returns through the normal agent/tool boundary.
+## Metadata and enablement
 
-## ANTI-PATTERNS
-- Do not scan arbitrary filesystem paths, follow unsafe source links, duplicate parent instructions, or include secrets in skill text.
-- Do not silently enable every discovered skill, broaden tool permissions, or turn a skill read into command execution.
-- Do not document retired providers, effects, flags, or unsupported tools as active guidance.
+- Frontmatter is a flat key/value parser, not a general YAML implementation. Preserve CRLF handling, scalar quoting, and malformed-marker diagnostics.
+- `filter_enabled_skills` removes names in the disabled set; discovery is not an explicit opt-in list.
+- Keep discovery separate from reference loading and execution. Tool-level reference containment remains enforced even after a descriptor has been discovered.
+
+Existing tests in `mod.rs` cover root precedence, shallow discovery, frontmatter, duplicates, filtering, and unsafe sources; extend those when changing these contracts.

@@ -1,32 +1,28 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/mcp KNOWLEDGE BASE
+# MCP guide
 
-## OVERVIEW
-MCP client boundary: stdio and Streamable HTTP transports, JSON-RPC, OAuth 2.1 PKCE, tool discovery, qualified routing, cancellation, and teardown.
+## Scope
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| Client lifecycle | `client.rs` | Connect, initialize, list/call, cancellable requests. |
-| Registry/routing | `manager.rs` | Settings, server isolation, `mcp__server__tool` routes/schemas. |
-| Protocol | `protocol.rs`, `jsonrpc.rs` | Versioned params/results and request ids. |
-| Stdio | `stdio.rs` | Child process, newline JSON-RPC, bounded stderr, reader shutdown. |
-| HTTP | `http.rs`, `sse.rs` | POST JSON/SSE, best-effort GET SSE, session id, DELETE. |
-| OAuth/headers | `oauth.rs`, `oauth/`, `headers.rs` | OAuth is a private facade with discovery, login, storage, and token helpers; keep PKCE/token files, env header references, and redaction behind it. |
-| Schemas | `tool_schema.rs` | Name validation and provider JSON schema conversion. |
+Connects configured MCP servers, discovers tools, and routes cancellable calls.
 
-## CONVENTIONS
-- Protocol version is `2025-03-26`; reject unsupported initialization. Tool names are non-empty ASCII alphanumeric/underscore/hyphen, contain no `__`, and qualified names cap at 64 bytes.
-- A bad server is isolated. Duplicate qualified names are configuration errors. Provider-visible names use `mcp__server__tool`.
-- Stdio uses newline-delimited JSON-RPC with a 1 MiB frame cap; EOF fails pending requests and `Drop` kills/joins the child.
-- HTTP POST accepts JSON or SSE and carries the session id. HTTP GET opens notification SSE best effort; tolerate 404/405 and never block the POST request flow.
-- GET-SSE runs in an isolated Tokio current-thread runtime/thread because the core stays blocking. Cancellation and shutdown stop it; teardown sends DELETE for the HTTP session.
-- Request loops check `AgentCancellation`; configured timeout failure terminates the connection. OAuth token files use `$MC_HOME/mcp-tokens/`, locks, and `0600` permissions.
-- Sensitive headers require `{env:VAR}` references. Sanitize URL userinfo/query/fragment and header/token values in errors and debug output.
-- Keep the OAuth child modules private and never expose credentials, verifier/state values, or token contents through public MCP types or diagnostics.
+## Where to look
 
-## ANTI-PATTERNS
-- Do not bypass route validation, name/length checks, server isolation, cancellation, or connection teardown.
-- Do not store literal sensitive headers, unlocked/unprotected OAuth tokens, or URLs with secret query data in diagnostics.
-- Do not turn the GET notification stream into a shared async runtime or let its failure break POST tool calls.
-- Do not make MCP types public or leak tool definitions/credentials through logs and provider errors.
+| Task | Path |
+| --- | --- |
+| Initialize and request lifecycle | `client.rs`, `protocol.rs`, `jsonrpc.rs` |
+| Server isolation and registry | `manager.rs` |
+| Qualified names and schema conversion | `names.rs`, `tool_schema.rs` |
+| Child transport | `stdio.rs` |
+| HTTP requests and notification streams | `http.rs`, `sse.rs` |
+| Header references | `headers.rs` |
+| OAuth facade and helpers | `oauth.rs`, `oauth/discovery.rs`, `oauth/login.rs`, `oauth/storage.rs`, `oauth/tokens.rs` |
+
+## Local rules
+
+- Initialization uses protocol `2025-03-26`. Keep validation with the protocol/client boundary.
+- Construct and parse routes through `QualifiedMcpToolName`: `mcp__server__tool`, at most 64 bytes, non-empty ASCII name components without `__`. Server names must not end in `_` because that makes routing ambiguous.
+- Keep bad-server isolation and duplicate-route detection in the manager; do not advertise ambiguous names.
+- Stdio uses newline JSON-RPC, not LSP Content-Length framing. Preserve the 1 MiB frame limit and pending-request failure on EOF.
+- POST accepts JSON or SSE and carries the HTTP session id. GET notification SSE is best effort; unsupported GET must not break POST calls.
+- The isolated current-thread Tokio runtime is only for GET-SSE notifications. Preserve shutdown/cancellation and HTTP-session DELETE teardown.
+- Request timeout terminates the connection; do not leave a timed-out request usable for later calls.
+- Sensitive headers use environment references. OAuth storage remains behind its private facade with token locks and protected files under the configured home.

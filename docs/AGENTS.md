@@ -1,50 +1,25 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../AGENTS_CUSTOM.MD`-->
-# docs KNOWLEDGE BASE
+# Documentation agent guide
 
-## OVERVIEW
-`docs/` records shipped feature contracts, product scope, architecture decisions, release policy, and implementation history for `magi-code`.
+Feature contracts, product requirements, architecture decisions, and historical plans have different authority here.
 
-## STRUCTURE
-```text
-docs/
-├── prd/          # product scope, acceptance criteria, lifecycle index
-├── adr/          # architecture decisions and supersession history
-├── features/     # current CLI, auth, tools, sessions, TUI, and workflow contracts
-├── plans/        # implementation/audit history; not runtime authority
-├── rfc/          # design notes and historical rationale
-├── release.md    # crates.io release and verification policy
-└── supply-chain/ # dependency/build inventory notes
-```
+## Where to look
 
-## WHERE TO LOOK
-| Need | Location | Notes |
-|------|----------|-------|
-| Shipped behavior | `../README.md`, `../src/`, `features/` | Source/tests win when records disagree. |
-| Product scope | `prd/` | Read lifecycle/index rows with the record. |
-| Architecture rationale | `adr/` | Decisions, consequences, and verification. |
-| User/maintainer contracts | `features/` | Bounded examples and troubleshooting. |
-| History | `rfc/`, `plans/` | Context only; plans are never runtime truth. |
-| Release/dependencies | `release.md`, `supply-chain/` | Follow exact scripts and approval gates. |
+| Need | Location |
+| --- | --- |
+| Detailed shipped behavior and troubleshooting | `features/README.md` and linked contracts |
+| Product scope and acceptance criteria | `prd/README.md`, `prd/0000-template.md` |
+| Architectural decisions and rationale | `adr/README.md`, `adr/0000-template.md` |
+| Prior investigations and implementation plans | `plans/`, `rfc/` |
+| Release gates | `release.md` |
+| Dependency/build inventory notes | `supply-chain/build-proc-macro-inventory.md` |
 
-## CONVENTIONS
-- PRDs and ADRs use numbered filenames plus synchronized README indexes and status history.
-- User-visible behavior changes update the root README and the relevant feature contract together.
-- Preserve historical wording; use supersession/status notes instead of rewriting old decisions into present tense.
-- Keep examples, evidence, and snapshots free of keys, tokens, account ids, auth codes, bearer headers, and raw session/provider data.
-- Check source and tests before copying a historical constraint into current guidance.
+## Local conventions
 
-## ANTI-PATTERNS
-- Do not treat `docs/plans` or historical `docs/rfc` text as shipped behavior.
-- Do not copy retired `~/.mc`, TachyonFX, LSP-query, or Phase-1-only MCP claims without current source evidence.
-- Do not change a PRD/ADR status without its index update and required status-history entry.
-- Do not silently merge retained duplicate numeric records; use full filenames and index context.
-- Do not put secrets in docs or verification artifacts.
-
-## NOTES
-`~/.magi-code` and `MC_HOME` are current configuration paths; older `~/.mc` wording may be intentional historical record. The four high-volume governance directories have no local generated guide in this hierarchy; this parent is their applicable guidance.
-
-## COMMANDS
-```bash
-sh scripts/build-deps-inventory.sh
-git diff --check
-```
+- Use current source and tests to resolve disagreements. Historical plans and RFCs explain intent, not proof that behavior shipped.
+- The repository README is an overview; detailed behavior, examples, and troubleshooting belong in the matching feature contract. Keep both consistent when visible behavior changes.
+- PRDs and ADRs use `NNNN-short-slug.md`, their local templates, and synchronized README indexes. Check full filenames: retained duplicate numeric prefixes are not permission to merge records.
+- PRDs begin as `Draft`, then `Active`; shipped work becomes `Completed`. Narrowing the same intent updates Revision History; materially changed scope gets a new PRD and a supersession note.
+- ADRs begin as `Accepted`, not `Proposed`. Material decision changes get a new ADR; deprecation needs a date and reason in Status History.
+- Preserve superseded records and cross-link replacements rather than rewriting old decisions as current policy. Keep record status/history and index rows aligned.
+- Treat old `~/.mc`, provider, MCP, and effects descriptions as historical until current source confirms them; current configuration uses `MC_HOME` and `~/.magi-code`.
+- Follow release and inventory instructions at their source documents rather than copying commands into additional guides where they can drift.

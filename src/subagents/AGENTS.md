@@ -1,30 +1,26 @@
-# src/subagents agent guide
+# Subagents agent guide
 
-## Overview
-
-This subsystem runs bounded child agents with task dispatch, identity profiles, isolated cwd/session/activity state, worker scheduling, cancellation, and truncated results.
+This subsystem schedules child runs with separate cwd/session/activity state and bounded results.
 
 ## Where to look
 
-| Need | Path | Signal |
-| --- | --- | --- |
-| Dispatch and limits | `mod.rs`, `dto.rs` | Task/result DTOs, depth checks, and task/concurrency caps. |
-| Inherited runtime | `config.rs`, `cwd.rs` | Parent settings, canonical child paths, and safety inheritance. |
-| Profiles | `profiles.rs` | `$MC_HOME/subagents/*.md`, id validation, filtering, and prompt metadata. |
-| Scheduling | `scheduler.rs` | Stable `gN` ids, bounded workers, waiting, and cancellation. |
-| Child execution | `worker.rs` | Runner/provider/session setup and bounded result assembly. |
-| Activity and output | `activity.rs`, `output_schema.rs` | Parent batch/task trees, structured output, and truncation. |
-| Regression coverage | `tests/` | Split tests for activity, cwd, hooks, identity, nesting, scheduling, serialization, and workers. |
+| Change | Files |
+| --- | --- |
+| Dispatch, task/result shape, limits | `mod.rs`, `dto.rs` |
+| Inheritance and child paths | `config.rs`, `cwd.rs` |
+| Identity profiles | `profiles.rs` |
+| Worker scheduling and waiting | `scheduler.rs` |
+| Child runner and result truncation | `worker.rs` |
+| Activity tree and structured output | `activity.rs`, `output_schema.rs` |
+| Regressions | `tests/`, plus profile-local tests |
 
-## Local conventions
+## Local contracts
 
-- Hard bounds are at most 10 tasks, 4 concurrent workers, and default depth 2. Check depth before scheduling and inherit parent safety, cwd, hooks, cancellation, tools, and subagent limits.
-- Resolve child cwd with `resolve_child_cwd`: canonicalize first, then apply parent/root policy. Do not use path strings as a safety check.
-- Identity is opt-in through `SubagentTask.identity`; `agent` is only a label/persona. Profile files must be regular markdown files under `$MC_HOME/subagents` and must not be symlinks.
-- Keep result ids stable (`g1`, `g2`, ...), preserve the activity tree, and keep output/session paths bounded and safe. Parent cancellation must reach provider, tool, and worker loops.
-
-## Boundaries
-
-- Do not widen task, concurrency, depth, time, output, cwd, or tool limits to make a child succeed.
-- Do not auto-select identities, expose raw child output, persist display state, or bypass inherited hooks/tools/cancellation.
-- Keep result truncation markers stable for rendering and follow-up decisions.
+- `dto.rs` caps tasks at 10 and concurrent workers at 4. Default depth is 2; maximum configurable depth is 4. Check depth before scheduling, including nested tool availability.
+- Resolve child cwd through `resolve_child_cwd`, canonicalizing before applying the inherited absolute-path policy.
+- `SubagentTask.identity` selects a profile; `agent` is only a label/persona. Do not infer identity from that label.
+- Profiles come from `$MC_HOME/subagents/*.md`; validate identity ids and reject symlinked profile files before prompt reads.
+- Preserve inherited settings, hooks, tool restrictions, and cancellation. Identity-selected tool filtering must also affect the child provider schema.
+- Keep stable `gN` result ids and the parent batch/task activity tree even when workers finish out of order.
+- Preserve bounded output, truncation markers, session references, and structured-output serialization. A child's failure must remain visible in the batch summary.
+- Do not widen inherited cwd, tool, time, output, task, or depth limits to make a child succeed.
