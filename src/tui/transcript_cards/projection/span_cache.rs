@@ -14,18 +14,13 @@ fn project_card_span(
 ) -> ProjectedTranscriptCard {
     let first_entry = state.transcript.get(first).expect("transcript entry");
     let mut content_marker = transcript_card_content_marker(state, first, first_entry);
-    let mut card = cached_project_entry(state, first, first_entry);
-    if card.role == TranscriptCardRole::Reasoning && end > first + 1 {
-        Arc::make_mut(&mut card).body = (first..end)
-            .filter_map(|index| state.transcript.get(index))
-            .map(|entry| entry.body().trim_end_matches('\n'))
-            .collect::<Vec<_>>()
-            .join("\n\n");
+    if first_entry.kind().is_thinking() && end > first + 1 {
         for index in first + 1..end {
             content_marker = hash_combine(content_marker, state.transcript_entry_revision(index));
         }
     }
     content_marker = hash_combine(content_marker, end.saturating_sub(first) as u64);
+    let card = cached_project_entry(state, first, end, first_entry, content_marker);
     ProjectedTranscriptCard {
         card,
         first_entry_index: first,
@@ -98,9 +93,10 @@ pub(crate) fn project_card_spans_reverse(
 fn cached_project_entry(
     state: &MissionControlState,
     entry_index: usize,
+    end_entry_index: usize,
     entry: &TranscriptEntry,
+    content_marker: u64,
 ) -> Arc<TranscriptCard> {
-    let content_marker = transcript_card_content_marker(state, entry_index, entry);
     let cache_index = state
         .transcript_absolute_index(entry_index)
         .unwrap_or(entry_index);
@@ -110,11 +106,15 @@ fn cached_project_entry(
         return Arc::clone(&cached.card);
     }
 
-    let card = Arc::new(normalize_projected_card(project_entry(
-        state,
-        entry_index,
-        entry,
-    )));
+    let mut card = normalize_projected_card(project_entry(state, entry_index, entry));
+    if card.role == TranscriptCardRole::Reasoning && end_entry_index > entry_index + 1 {
+        card.body = (entry_index..end_entry_index)
+            .filter_map(|index| state.transcript.get(index))
+            .map(|entry| entry.body().trim_end_matches('\n'))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
+    let card = Arc::new(card);
     state.transcript_cache.borrow_mut().cards.insert(
         cache_index,
         transcript::CachedTranscriptCard {
@@ -130,11 +130,7 @@ pub(crate) fn cached_card_ptr_for_test(
     state: &MissionControlState,
     entry_index: usize,
 ) -> *const TranscriptCard {
-    Arc::as_ptr(&cached_project_entry(
-        state,
-        entry_index,
-        state.transcript.get(entry_index).expect("transcript entry"),
-    ))
+    Arc::as_ptr(&project_card_span(state, entry_index, next_forward_span(state, entry_index)).card)
 }
 
 fn transcript_card_content_marker(

@@ -22,16 +22,18 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
   <Hot-Path-Map>
     Everything reachable from these runs on the UI thread and is in scope:
     - `src/tui/controller/app/mod.rs::run()` — main loop: select, drain, dispatch, draw.
-    - `src/tui/controller/drain.rs` — event application (`drain_tui_events`) mutates display state.
+    - `src/tui/controller/drain.rs` — production event application (`drain_tui_events_budgeted`
+      and `drain_tui_events_budgeted_from`) mutates display state; `drain_tui_events` is test-only.
     - `src/tui/controller/pacing.rs` — `RedrawIntent`, timers, mouse scroll coalescing.
     - `src/tui/render/` — everything called from `render::draw(frame, state)`.
     - `src/tui/state/` — reducers and selectors invoked during drain and draw.
     - `src/tui/input/` — key/mouse/paste handlers dispatched from the loop.
     Off-thread seams already established (extend these, do not bypass them):
     - Worker threads via `thread::spawn` + `Sender<TuiEvent>` (see `controller/app/submit.rs`,
-      `app/git.rs`, `app/auth.rs`, `app/compaction.rs`, `app_support.rs`).
-    - `controller/input_bridge.rs` — dedicated crossterm reader thread.
-    - `controller/git_refresh.rs` — coalesced/deduped background git refresh.
+      `controller/app/auth.rs`, `controller/app/compaction.rs`, `controller/app/startup.rs`,
+      `controller/app_support.rs`; paths here are relative to `src/tui/`).
+    - `controller/input_bridge.rs` — dedicated crossterm reader thread, including the Windows
+      key-burst paste fallback.
   </Hot-Path-Map>
 
   <Audit-Checklist>
@@ -50,7 +52,7 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
        - Work in `render::draw` that is O(transcript) or O(events) every frame without a cache:
          re-wrapping, re-sanitizing, re-parsing, re-highlighting, re-measuring unicode width.
        - Cache invalidation that clears more than it must (e.g. whole-cache clear on one-entry change);
-         reference: `state/activity_state.rs` targeted invalidation, `state/git_state.rs` diff_wrap_cache.
+         reference: `state/activity_state.rs` targeted invalidation.
        - Allocation churn: building `Vec<Line>`/`String` from scratch per frame for unchanged content.
        - Layout solves or regex compiles inside the draw closure instead of hoisted/lazy-static.
 
@@ -64,11 +66,13 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
        - Coalescing that drops rather than defers: preview deltas may drop, but final/critical events
          must always force reconstruction and a frame.
        - Startup: anything added to the pre-first-frame path (`draw_initial_frame` must run before
-         `load_startup_data`-style loading; slow loads must arrive via `TuiStartupLoaded` events).
+         slow loading; `controller/app/startup.rs` splits worker results into
+         `TuiEvent::StartupCriticalLoaded` and `TuiEvent::StartupDecorativeLoaded`).
 
     4. Event backpressure and floods
        - Paste bursts, streaming token floods, mouse scroll storms: confirm coalescing paths still
-         batch (scroll coalescing in `pacing.rs`, paste-burst heuristic in `app/mod.rs`).
+         batch (scroll coalescing in `pacing.rs`, Windows key-burst paste fallback in
+         `controller/input_bridge.rs`, not the UI loop).
        - `send_critical` vs `send_best_effort`: hot producers using critical sends can stall workers;
          critical-path consumers relying on best-effort can lose required repaints.
 
@@ -97,11 +101,14 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
 
   <Measurement>
     Back findings with numbers where possible; do not report guesses as measurements.
-    - `MC_TUI_PERF=1` (or `MAGI_TUI_PERF=1`) enables `src/tui/perf.rs` counters:
+    - `MC_TUI_PERF=1` (or `MAGI_TUI_PERF=1`) enables `src/tui/perf.rs` counters only in
+      test/debug-assertion builds (`cfg(any(test, debug_assertions))`), not normal release builds:
       drain us, draw us, projected cards, backlog before/after drain — cites real frame costs.
-    - Profile harness: `src/test_support/profile_harness.rs` has `profile_tui_render_pipeline*`
-      scenarios (idle, streaming, heavy_transcript, scroll). Run the relevant ones with
-      `cargo test --quiet profile_tui_render_pipeline` to get before/after numbers for a fix.
+    - Profile harness: `src/test_support/profile_harness.rs` has ignored `profile_tui_render_pipeline*`
+      scenarios (including idle, streaming, heavy_transcript, scroll). Run the aggregate with
+      `cargo test --quiet --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture`.
+      For one scenario, append its suffix (e.g. `_streaming`) to the test name; keep `--exact`
+      to avoid also running every matching scenario. Use the same command for before/after numbers.
     - When a finding is fixed, re-run the same scenario and report the delta.
   </Measurement>
 

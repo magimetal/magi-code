@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Reduced Mission Control transcript copying and repeated subagent activity scans while preserving scrolling and copy behavior.
 - Shared settings format definitions across reading, writing, and schema generation; consolidated transcript row metadata and removed unused event-batch comparisons.
 - Kept tool-card details and filesystem changes structured through internal processing instead of reconstructing them from display text or JSON.
 - Simplified internal request configuration, credential storage, active-session tracking, settings parsing, and session recording without changing runtime behavior.
@@ -32,6 +33,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Moved Mission Control settings saves, session listing and pruning, and system-prompt preparation off the UI thread, with retained worker results and prompt completion wake-ups.
+- Prevented session switching from sending critical events back into its own queue, recovered footer refreshes after missed wake-ups, and bounded scroll batches so drawing can resume.
 - Made disabled-item settings changes atomic, including empty project overrides, to prevent concurrent updates from overwriting each other.
 - Preserved provider-specific stream parsing across retries, including Gemma inline tool calls.
 - Preserved subagent changed-file reporting for partial writes, moves, deletions, and failed runs.
@@ -52,6 +55,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Refreshed the UI responsiveness audit skill with current worker paths, startup events, performance-counter requirements, and a profiling command that runs the ignored benchmarks.
 - Shortened the README to setup and first use, moved detailed guidance into feature docs, and simplified the main guides with task-based navigation.
 
 ## [0.74.2] - 2026-09-03

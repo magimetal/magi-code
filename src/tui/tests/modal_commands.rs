@@ -56,7 +56,7 @@ fn submit_system_prompt_and_quit_preserve_active_run_bypass_behavior() {
 }
 
 #[test]
-fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
+fn submit_system_prompt_prepares_modal_without_provider_worker_or_session_event() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let session = SessionManager::new(temp.path().join("sessions"))
@@ -84,6 +84,12 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
         &mut ui_state,
         &receiver,
         test_area(),
+    );
+    assert_eq!(ui_state.status, "preparing system prompt…");
+    reap_owned_worker(
+        &mut app,
+        &mut ui_state,
+        MissionControlApp::reconcile_system_prompt_worker,
     );
 
     let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
@@ -114,7 +120,10 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
     assert_eq!(ui_state.detail_offset(), 3);
     assert!(!app.active_run);
     assert!(app.worker.is_none());
-    assert!(receiver.try_recv().is_err());
+    assert!(matches!(
+        receiver.recv_timeout(Duration::from_secs(1)),
+        Ok(TuiEvent::WorkerOutcomeReady)
+    ));
     assert!(session.read_events().unwrap().is_empty());
 }
 
@@ -222,10 +231,15 @@ fn set_mcp_server_enabled_persists_setting_without_reloading_runtime_manager() {
     let mut ui_state = state::MissionControlState::default();
 
     app.set_mcp_server_enabled("alpha", false, &mut ui_state);
+    reap_owned_worker(
+        &mut app,
+        &mut ui_state,
+        MissionControlApp::reap_settings_persistence_worker,
+    );
 
     assert_eq!(
         ui_state.status,
-        "MCP server disabled: alpha; takes effect next magi-code launch"
+        "MCP server setting saved; takes effect next magi-code launch"
     );
     assert!(
         app.mcp
@@ -257,13 +271,18 @@ fn failed_mcp_server_enabled_save_rolls_back_optimistic_row() {
     );
 
     app.set_mcp_server_enabled("missing-server", false, &mut ui_state);
+    reap_owned_worker(
+        &mut app,
+        &mut ui_state,
+        MissionControlApp::reap_settings_persistence_worker,
+    );
 
     let modal = ui_state.modals.mcp_modal.as_ref().unwrap();
     assert!(modal.rows[0].enabled);
     assert!(
         ui_state
             .status
-            .contains("failed to save MCP server setting: mcp server not found: missing-server"),
+            .contains("failed to save setting: mcp server not found: missing-server"),
         "{}",
         ui_state.status
     );

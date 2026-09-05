@@ -1,6 +1,117 @@
 use super::*;
 
 #[test]
+fn cached_large_block_windows_preserve_copy_ranges_and_bottom_padding() {
+    let mut state = MissionControlState::default();
+    state.transcript.push_back(format!(
+        "assistant: {}",
+        (0..200)
+            .map(|index| format!("row {index} café 界\n"))
+            .collect::<String>()
+    ));
+    let width = 24;
+    let full = visual_lines(&state, width);
+    let total_rows: usize = full.iter().map(|line| visual_line_rows(line, width)).sum();
+    let snapshot = |lines: &[TranscriptVisualLine]| {
+        lines
+            .iter()
+            .map(|line| {
+                (
+                    line.line.clone(),
+                    line.copy_text.clone(),
+                    line.copy_byte_range,
+                    line.copyable,
+                    line.copy_continuation,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for start in [0, 50, total_rows - 5] {
+        let mut row = 0;
+        let expected = full
+            .iter()
+            .filter(|line| {
+                let next = row + visual_line_rows(line, width);
+                let visible = next > start && row < start + 5;
+                row = next;
+                visible
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for _ in 0..2 {
+            let window =
+                super::super::visual_lines::visible_visual_lines_windowed(&state, width, start, 5);
+            assert_eq!(snapshot(&window.lines), snapshot(&expected));
+            let tail = visible_scrollback_visual_lines(&state, width, 5, total_rows - start - 5);
+            assert_eq!(
+                tail.lines
+                    .iter()
+                    .map(|line| line.line.clone())
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|line| line.line.clone())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(tail.scroll_offset, window.scroll_offset);
+            assert_eq!(tail.scrollbar.position, start);
+        }
+    }
+    let cached = std::sync::Arc::clone(&state.transcript_cache.borrow().visual_blocks[&width][&0]);
+    let rows = cached.rows;
+    let _ = visible_scrollback_visual_lines(&state, width, 5, 0);
+    assert!(std::sync::Arc::ptr_eq(
+        &cached,
+        &state.transcript_cache.borrow().visual_blocks[&width][&0]
+    ));
+    assert_eq!(cached.rows, rows);
+    assert_eq!(
+        rows + 1,
+        total_rows,
+        "bottom padding must stay outside the cache"
+    );
+}
+
+#[test]
+fn grouped_reasoning_reuses_assembled_card_and_refreshes_after_growth() {
+    let mut state = MissionControlState::default();
+    let summary = |id: &str, text: &str| OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: text.into(),
+        item_id: Some(id.into()),
+        turn_id: Some("turn".into()),
+    };
+    state.apply_output_event(&summary("first", "first"));
+    state.apply_output_event(&summary("second", "second"));
+    let first = super::super::projection::project_card_spans(&state)
+        .next()
+        .unwrap()
+        .card;
+    let second = super::super::projection::project_card_spans(&state)
+        .next()
+        .unwrap()
+        .card;
+    assert_eq!(first.body, "first\n\nsecond");
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    state.apply_output_event(&summary("third", "third"));
+    let grown = super::super::projection::project_card_spans(&state)
+        .next()
+        .unwrap()
+        .card;
+    assert_eq!(grown.body, "first\n\nsecond\n\nthird");
+    assert!(!std::sync::Arc::ptr_eq(&first, &grown));
+    assert_eq!(first.body, "first\n\nsecond");
+    // Revising a later member must refresh the cached group without clearing
+    // the entire cache or changing the first member's revision.
+    state.apply_output_event(&summary("second", "revised"));
+    let revised = super::super::projection::project_card_spans_reverse(&state)
+        .next()
+        .unwrap()
+        .card;
+    assert_eq!(revised.body, "first\n\nrevised\n\nthird");
+    assert!(!std::sync::Arc::ptr_eq(&grown, &revised));
+}
+
+#[test]
 fn unchanged_projection_reuses_shared_card_and_thinking_invalidates_only_changed_entry() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {

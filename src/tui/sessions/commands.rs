@@ -9,11 +9,12 @@ use crate::{
     tui::{
         PADDED_INLINE_SEPARATOR, TuiEvent,
         events::delivery::{EventDelivery, tui_event_delivery},
-        send_critical, state,
+        state,
     },
 };
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Receiver;
 use std::{
+    collections::VecDeque,
     fs,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -21,18 +22,22 @@ use std::{
 
 pub(crate) fn preserve_critical_tui_events(
     receiver: &Receiver<TuiEvent>,
-    sender: &Sender<TuiEvent>,
-) -> anyhow::Result<()> {
-    let mut critical = Vec::new();
-    while let Ok(event) = receiver.try_recv() {
+    pending: &mut VecDeque<TuiEvent>,
+) {
+    // Only one finite snapshot can be retained. Repeated switches cannot
+    // accumulate a second backlog while producers refill the live channel.
+    if !pending.is_empty() {
+        return;
+    }
+    let snapshot_len = receiver.len().min(1024);
+    for _ in 0..snapshot_len {
+        let Ok(event) = receiver.try_recv() else {
+            break;
+        };
         if tui_event_delivery(&event) == EventDelivery::Critical {
-            critical.push(event);
+            pending.push_back(event);
         }
     }
-    for event in critical {
-        send_critical(sender, event)?;
-    }
-    Ok(())
 }
 
 pub(crate) fn session_picker_rows(
@@ -436,7 +441,7 @@ pub(crate) fn execute_switch_session_command(
     ui_state: &mut state::MissionControlState,
     session_id: &str,
     receiver: &Receiver<TuiEvent>,
-    sender: &Sender<TuiEvent>,
+    pending: &mut VecDeque<TuiEvent>,
 ) -> anyhow::Result<String> {
     let sessions = shell_state.session_manager.list_metadata_summaries()?;
     let target_summary = sessions
@@ -457,7 +462,7 @@ pub(crate) fn execute_switch_session_command(
     let tolerant = session
         .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
     let events = tolerant.events;
-    preserve_critical_tui_events(receiver, sender)?;
+    preserve_critical_tui_events(receiver, pending);
     shell_state.current_session = Some(session);
     shell_state.clear_fast_observations();
     ui_state.reset_for_new_session();
@@ -502,48 +507,12 @@ pub(crate) fn execute_new_session_command(
 }
 
 pub(crate) fn execute_prune_sessions_command(
-    shell_state: &mut ShellState,
-    ui_state: &mut state::MissionControlState,
+    manager: &SessionManager,
+    active_session_id: Option<&str>,
     arg: Option<&str>,
 ) -> anyhow::Result<String> {
     let retention_days = parse_prune_sessions_days(arg).map_err(|usage| anyhow::anyhow!(usage))?;
-    let report = shell_state
-        .session_manager
-        .prune_sessions(retention_days, shell_state.active_session_id())?;
-    if ui_state.modals.session_picker.is_some() {
-        let rows = session_picker_rows(
-            &shell_state.session_manager,
-            shell_state.active_session_id(),
-            &shell_state.cwd,
-        )?;
-        let selected = ui_state
-            .modals
-            .session_picker
-            .as_ref()
-            .map(|picker| picker.selected.min(rows.len().saturating_sub(1)))
-            .unwrap_or(0);
-        if let Some(picker) = &mut ui_state.modals.session_picker {
-            picker.rows = rows;
-            picker.selected = selected;
-        }
-        ui_state.set_scroll_offset(&ui_state.scroll_views.session_list, 0);
-        ui_state.set_scroll_offset(&ui_state.scroll_views.session_preview, 0);
-    }
-    let active_latest_title = shell_state.active_session_id().and_then(|active_id| {
-        shell_state
-            .session_manager
-            .list_metadata_summaries()
-            .ok()?
-            .into_iter()
-            .find(|summary| summary.session.id() == active_id)
-            .and_then(|summary| summary.latest_title)
-    });
-    apply_footer_context(
-        ui_state,
-        shell_state.current_session.as_ref(),
-        active_latest_title.as_deref(),
-        &shell_state.cwd,
-    );
+    let report = manager.prune_sessions(retention_days, active_session_id)?;
     Ok(report.summary())
 }
 
@@ -686,16 +655,18 @@ mod tests {
             })
             .unwrap();
 
-        preserve_critical_tui_events(&receiver, &sender).unwrap();
+        let mut pending = VecDeque::new();
+        preserve_critical_tui_events(&receiver, &mut pending);
 
         assert!(matches!(
-            receiver.try_recv(),
-            Ok(TuiEvent::RunFinished {
+            pending.pop_front(),
+            Some(TuiEvent::RunFinished {
                 worker_id: 0,
                 final_event: None,
             })
         ));
         assert!(receiver.try_recv().is_err());
+        assert!(pending.is_empty());
     }
 
     #[test]
@@ -1134,7 +1105,7 @@ mod tests {
         )
         .unwrap();
         crate::sessions::secure_test_session_root(target.path().parent().unwrap());
-        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -1151,7 +1122,7 @@ mod tests {
             &mut ui_state,
             target.id(),
             &receiver,
-            &sender,
+            &mut VecDeque::new(),
         )
         .unwrap();
 
@@ -1193,7 +1164,7 @@ mod tests {
         lines.push(serde_json::to_string(&prompt).unwrap());
         fs::write(target.path(), format!("{}\n", lines.join("\n"))).unwrap();
         crate::sessions::secure_test_session_root(target.path().parent().unwrap());
-        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -1210,7 +1181,7 @@ mod tests {
             &mut ui_state,
             target.id(),
             &receiver,
-            &sender,
+            &mut VecDeque::new(),
         )
         .unwrap();
 
@@ -1246,7 +1217,7 @@ mod tests {
             .unwrap();
         fs::write(target.path(), "x".repeat(SESSION_SWITCH_MAX_BYTES + 1)).unwrap();
         crate::sessions::secure_test_session_root(target.path().parent().unwrap());
-        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -1263,7 +1234,7 @@ mod tests {
             &mut ui_state,
             target.id(),
             &receiver,
-            &sender,
+            &mut VecDeque::new(),
         )
         .unwrap_err();
 
@@ -1356,7 +1327,7 @@ mod tests {
             &mut ui_state,
             target.id(),
             &receiver,
-            &sender,
+            &mut VecDeque::new(),
         )
         .unwrap();
 
@@ -1394,7 +1365,7 @@ mod tests {
                 serde_json::json!({}),
             ))
             .unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -1413,7 +1384,7 @@ mod tests {
             &mut ui_state,
             "deleted-session",
             &receiver,
-            &sender,
+            &mut VecDeque::new(),
         )
         .unwrap_err()
         .to_string();
@@ -1423,14 +1394,14 @@ mod tests {
     }
 
     #[test]
-    fn execute_prune_sessions_command_refreshes_picker_and_preserves_display_state() {
+    fn execute_prune_sessions_command_preserves_active_session() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let active = manager.open("active-session").unwrap();
         let old = manager.open("old-session").unwrap();
         append_session_event_at(&active, temp.path(), 2020, 1, 1);
         append_session_event_at(&old, temp.path(), 2020, 1, 1);
-        let mut shell_state = ShellState::new(
+        let shell_state = ShellState::new(
             manager,
             Some(active.clone()),
             temp.path().to_path_buf(),
@@ -1439,41 +1410,18 @@ mod tests {
                 provider: "openai".to_string(),
             },
         );
-        let mut ui_state = state::MissionControlState {
-            transcript: state::TranscriptEntries::from(vec!["keep transcript".to_string()]),
-            ..Default::default()
-        };
-        ui_state.open_session_picker(
-            vec![
-                state::SessionPickerRow {
-                    id: old.id().into(),
-                    label: old.id().into(),
-                    is_current: false,
-                    preview: None,
-                },
-                state::SessionPickerRow {
-                    id: active.id().into(),
-                    label: active.id().into(),
-                    is_current: true,
-                    preview: None,
-                },
-            ],
-            4,
-        );
 
-        let status =
-            execute_prune_sessions_command(&mut shell_state, &mut ui_state, Some("1")).unwrap();
+        let status = execute_prune_sessions_command(
+            &shell_state.session_manager,
+            shell_state.active_session_id(),
+            Some("1"),
+        )
+        .unwrap();
 
         assert!(status.contains("pruned 1 sessions older than 1 days"));
         assert!(status.contains("skipped active session"));
         assert!(!old.path().exists());
         assert!(active.path().exists());
-        let picker = ui_state.modals.session_picker.as_ref().unwrap();
-        assert_eq!(picker.rows.len(), 1);
-        assert_eq!(picker.rows[0].id, active.id());
-        assert!(picker.rows[0].is_current);
-        assert_eq!(ui_state.transcript, vec!["keep transcript".to_string()]);
-        assert_eq!(ui_state.help_offset(), 0);
     }
 
     #[test]
@@ -1482,7 +1430,7 @@ mod tests {
         let manager = SessionManager::new(temp.path().join("sessions"));
         let old = manager.open("old-session").unwrap();
         append_session_event_at(&old, temp.path(), 2020, 1, 1);
-        let mut shell_state = ShellState::new(
+        let shell_state = ShellState::new(
             manager,
             None,
             temp.path().to_path_buf(),
@@ -1491,11 +1439,11 @@ mod tests {
                 provider: "openai".to_string(),
             },
         );
-        let mut ui_state = state::MissionControlState::default();
 
-        let error = execute_prune_sessions_command(&mut shell_state, &mut ui_state, Some("7 now"))
-            .unwrap_err()
-            .to_string();
+        let error =
+            execute_prune_sessions_command(&shell_state.session_manager, None, Some("7 now"))
+                .unwrap_err()
+                .to_string();
 
         assert!(error.contains("usage: /prune-sessions [days]"));
         assert!(old.path().exists());
@@ -1527,7 +1475,7 @@ mod tests {
                 serde_json::json!({}),
             ))
             .unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -1553,7 +1501,7 @@ mod tests {
             &mut ui_state,
             active.id(),
             &receiver,
-            &sender,
+            &mut VecDeque::new(),
         )
         .unwrap();
         assert!(status.contains("session unchanged"));

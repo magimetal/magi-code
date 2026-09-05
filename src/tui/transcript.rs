@@ -21,7 +21,7 @@ pub(crate) struct CachedTranscriptCard {
     pub(crate) card: Arc<crate::tui::transcript_cards::TranscriptCard>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct CachedTranscriptVisualBlock {
     pub(crate) content_marker: u64,
     pub(crate) theme_revision: u64,
@@ -58,7 +58,7 @@ pub(crate) struct TranscriptRenderCache {
     pub(crate) scrollbar_rows: HashMap<u16, CachedTranscriptScrollbarRows>,
     pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
     pub(crate) visual_lines: HashMap<u16, CachedTranscriptVisualLines>,
-    pub(crate) visual_blocks: HashMap<u16, BTreeMap<usize, CachedTranscriptVisualBlock>>,
+    pub(crate) visual_blocks: HashMap<u16, BTreeMap<usize, Arc<CachedTranscriptVisualBlock>>>,
     visual_widths: VecDeque<u16>,
 }
 
@@ -111,7 +111,7 @@ impl TranscriptRenderCache {
         &mut self,
         width: u16,
         entry_index: usize,
-        block: CachedTranscriptVisualBlock,
+        block: Arc<CachedTranscriptVisualBlock>,
     ) {
         let width = width.max(1);
         self.touch_visual_width(width);
