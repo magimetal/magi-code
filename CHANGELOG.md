@@ -28,6 +28,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Widened Mission Control's vertical Activity/Summary rail and added padding around each tab label for clearer spacing and larger mouse targets.
 - Added horizontal padding to Mission Control's footer and muted its working-directory and branch text using the active theme.
 
+### Documentation
+
+- Shortened the README to setup and first use, moved detailed guidance into feature docs, and simplified the main guides with task-based navigation.
+
 ## [0.74.2] - 2026-09-03
 
 ### Fixed

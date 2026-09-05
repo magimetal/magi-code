@@ -2,36 +2,44 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
+## Connect a provider
 
-Authenticate `openai-codex` with provider-keyed OAuth, use first-class Anthropic Messages API-key auth, or configure OpenAI-compatible custom providers without mixing credential types.
+Run `/login` in the interactive shell or Mission Control. Choose OpenAI Codex for ChatGPT OAuth, Anthropic for Messages API access billed through Anthropic API credits, or Custom Provider for an OpenAI-compatible service.
 
-## Details
+Never commit credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets. Settings contain non-secret options only; credentials belong in the provider's environment variable or private `auth.json` under `~/.magi-code` (or `$MC_HOME`).
 
-Never commit real credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets.
+### OpenAI Codex
 
-### Mission Control `/login`
+```text
+/login openai-codex
+```
 
-In Mission Control, `/login` opens one staged **Connect Provider** modal. The first stage lists OpenAI Codex, Anthropic, and Custom Provider with current status; use `Up`/`Down` and `Enter` to choose one.
+Complete the ChatGPT browser OAuth flow, then check access:
 
-- **OpenAI Codex:** OAuth remains in the modal. `Ctrl-Y` copies the authorization URL, `Ctrl-O` opens it in the browser, and `Enter` submits a final redirect URL or authorization code in the transient, redacted fallback field. `Esc` cancels active OAuth.
-- **API-key providers:** The modal shows environment setup guidance instead of asking for or storing an API-key value.
-- **Custom Provider:** The form accepts a label, base URL, and optional API-key environment-variable name only. `Tab`/`Shift-Tab` navigate fields. Reusing an id requires explicit replacement confirmation (`Enter` replaces; `Esc` returns to the form).
-- **Results:** Success closes with `Enter` or `Esc`. Errors offer `Enter` to retry, `Backspace` or `Left` to go back, or `Esc` to close. Before Saving, cancel preserves existing credentials and settings; OAuth cancellation stops active OAuth. Saving is non-cancellable once durable custom-provider persistence begins: the modal stays open and reconciles completion.
+```sh
+magi-code --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
+```
 
-### Anthropic API-key provider: `anthropic`
+`openai-codex` requires provider-keyed OAuth credentials and a ChatGPT account id. It calls `https://chatgpt.com/backend-api/codex/responses`. Inference and model discovery do not use `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, or custom-provider keys. Do not pass OAuth tokens through those options: runtime-token/API-key auth is refused for Codex.
 
-`anthropic` is a first-class Anthropic Messages API provider. It uses Anthropic API billing credits and supports API-key authentication only.
+Login displays an authorization URL and binds `127.0.0.1:1455` for the registered redirect URI `http://localhost:1455/auth/callback`. Credentials are saved in `auth.json`. The visible URL is transient and redacted from logs/debug output. Manual redirect/code input is visually redacted, never stored in settings or sessions or sent to the model, and goes to the token exchange only when explicitly submitted.
 
-Runtime auth checks `ANTHROPIC_API_KEY` first, then provider-keyed `anthropic` API-key auth in `~/.magi-code/auth.json`. OAuth and no-auth configurations are rejected. `--api-key`, `MC_API_KEY`, and OpenAI keys such as `OPENAI_API_KEY` are not used for Anthropic.
-`/logout anthropic` removes only the provider-keyed local `anthropic` API-key record from `auth.json`. It cannot unset or override an active `ANTHROPIC_API_KEY`; that environment variable remains highest precedence.
+```text
+/logout openai-codex
+```
+
+Logout removes the local OAuth record only. It does not revoke remote tokens or sign out browser sessions.
+
+### Anthropic
 
 ```sh
 export ANTHROPIC_API_KEY="<ANTHROPIC_API_KEY>"
 magi-code --provider anthropic --model claude-sonnet-4-5-20250929 --print "Reply with only: ok"
 ```
 
-Non-secret selected model example:
+Auth checks `ANTHROPIC_API_KEY` first, then the provider-keyed `anthropic` API-key record in `auth.json`. OAuth and no-auth configurations are rejected. Anthropic ignores `--api-key`, `MC_API_KEY`, and OpenAI keys such as `OPENAI_API_KEY`.
+
+To save the model selection without storing a key:
 
 ```json
 {
@@ -42,25 +50,38 @@ Non-secret selected model example:
   } }
 ```
 
-Use `/setmodel anthropic/<model-name>` after model catalog discovery. Missing Anthropic auth does not block Codex or custom provider catalogs.
+After catalog discovery, use `/setmodel anthropic/<model-name>`. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
 
-### Migrating retired `claude-code` selections
+#### Migrating retired `claude-code` selections
 
-The `claude-code` provider and Claude Code subscription/OAuth support are retired. A stale `claude-code/<model>` selection fails instead of being silently remapped. Select `anthropic/<model>` and configure an Anthropic API key through `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth in `~/.magi-code/auth.json`. The key must be an Anthropic API key; no model or auth migration is automatic, and Claude Code OAuth/subscription credentials are not migrated or reused.
+Claude Code subscription/OAuth support is retired. A stale `claude-code/<model>` selection fails rather than being remapped. Select `anthropic/<model>` and supply an Anthropic API key. Models and credentials are not migrated automatically; Claude Code OAuth/subscription credentials are not reused.
 
 ### Custom OpenAI-compatible providers
 
-Setup stores only non-secret metadata in `~/.magi-code/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, optional provider-local `use_responses_endpoint` endpoint mode, optional `supports_text_verbosity` capability, optional nested `fast_mode` capability metadata, and optional `extra_models` catalog override ids.
+Use `/login custom-provider` to enter a label, API-root base URL, and optional API-key environment-variable name. Setup saves non-secret metadata, never a key value. Provider ids use lowercase slugs such as `local-provider`; `openai-codex` is reserved. An id such as `openai` can use the custom-provider workflow.
 
-Custom providers use `{base_url}/chat/completions` by default. Set non-secret `providers.custom.<id>.use_responses_endpoint` to `true` in `settings.json` to use `{base_url}/responses` instead; model discovery still uses `{base_url}/models`. Set `supports_text_verbosity` to `true` only when provider accepts OpenAI Responses `text.verbosity`; capability defaults false. Shared `providers.openai_responses.text_verbosity` must also be set for field emission. `/login custom-provider` does not prompt for these fields, and there is no automatic endpoint detection. `openai-codex` remains separate and unaffected.
+If you configure an API-key variable, only that named variable is read and it must be non-empty for the provider to be ready. Without one, you can use a no-auth local provider:
 
-Custom providers support Fast only through explicit nested `providers.custom.<id>.fast_mode` metadata, for example `"fast_mode":{"service_tier":"priority","models":["model-name"]}`. Models match exact IDs or the sole wildcard `"*"`; capability is never inferred from provider or model names. The service tier is trimmed of outer whitespace when loaded. Model IDs are preserved exactly, are not trimmed, and leading, trailing, or internal whitespace is invalid. IDs are limited to 200 Unicode characters; runtime also rejects control characters and secret-like values, which remain runtime-only checks.
+```sh
+# No-auth local provider:
+magi-code --provider local-provider --model model-name --print "Reply with only: ok"
 
-`providers.openai_responses.text_verbosity` is optional and accepts `low`, `medium`, or `high`. Codex uses the shared value first and otherwise falls back to legacy `providers.openai_codex.text_verbosity`; custom Responses providers never inherit the legacy Codex value and emit `text.verbosity` only when the shared value exists, `providers.custom.<id>.use_responses_endpoint` is enabled, and `supports_text_verbosity` is true. When no applicable value is set, the request field stays omitted. Verbosity controls visible answer detail and may affect output size, latency, and cost; it does not control reasoning effort, hidden chain-of-thought, tool calls, or hard output-token limits.
+# Env-var-backed provider:
+export HOSTED_PROVIDER_API_KEY="<CUSTOM_PROVIDER_API_KEY>"
+magi-code --provider hosted-provider --model model-name --print "Reply with only: ok"
+```
 
-Provider ids use lowercase slug syntax such as `local-provider`; `openai-codex` is reserved. You may use a custom provider id such as `openai` if you want to configure OpenAI through the custom-provider workflow. If an API-key env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
+Custom requests use `{base_url}/chat/completions` by default. The URL is a normalized API root, not a request endpoint. Model discovery uses `{base_url}/models`. Edit `providers.custom.<id>` in `settings.json` for options not prompted by login:
 
-If provider `/models` omits a working model, add provider-local non-secret `extra_models`. Example for Z.ai Coding Plan:
+| Option | Behavior |
+| --- | --- |
+| `use_responses_endpoint: true` | Uses `{base_url}/responses`; discovery stays on `/models`. There is no automatic endpoint detection. Codex is unaffected. |
+| `supports_text_verbosity: true` | Declares Responses `text.verbosity` support; defaults `false`. Emission also requires Responses mode and shared `providers.openai_responses.text_verbosity`. |
+| `fast_mode` | Explicit service tier and exact model ids, or sole `"*"` entry. No capability inference from names. See [Fast mode](#fast-mode). |
+| `extra_models` | Adds provider-local model ids omitted by `/models`; dedupes against discovered ids and does not change the endpoint. |
+| `models_dev_provider` | Exact `models.dev` namespace for matching context/reasoning/output-token metadata, not auth. Defaults to the provider id. |
+
+For a Z.ai Coding Plan model omitted by `/models`:
 
 ```json
 {
@@ -75,63 +96,43 @@ If provider `/models` omits a working model, add provider-local non-secret `extr
   } }
 ```
 
-`extra_models` augments discovered `/models` results and dedupes if upstream later lists same model. It does not store API keys, does not accept `zai/glm-5.2` qualified ids, and does not change chat-completions vs responses endpoint behavior.
+Use `glm-5.2`, not `zai/glm-5.2`, in `extra_models`. Catalog enrichment requires an exact namespace and model id match, never a label, host, prefix, or base-URL guess. For example, id `openai` uses namespace `openai`; id `custom-openai` needs `models_dev_provider: "openai"` to use that metadata. An explicit namespace always wins.
 
-`models_dev_provider` is not auth. It is optional non-secret exact `models.dev` provider namespace metadata, for example `openrouter`, used only to enrich matching custom model ids with context/reasoning/output-token metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`providers.custom.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires exact namespace and model id matches, with no label, host, model-prefix, or base-URL inference. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata.
+`/logout <custom-provider-id>` removes local custom-provider metadata. It leaves credentials, sessions, unrelated settings, and other providers untouched.
 
-```sh
-# No-auth local provider:
-magi-code --provider local-provider --model model-name --print "Reply with only: ok"
+## Mission Control login controls
 
-# Env-var-backed provider:
-export HOSTED_PROVIDER_API_KEY="<CUSTOM_PROVIDER_API_KEY>"
-magi-code --provider hosted-provider --model model-name --print "Reply with only: ok"
-```
+`/login` opens the staged **Connect Provider** modal with provider status. Use `Up`/`Down` and `Enter` to choose.
 
-Use `/logout <custom-provider-id>` to remove local custom provider metadata. This does not touch credentials, sessions, unrelated settings, or other providers.
+- Codex: `Ctrl-Y` copies the URL, `Ctrl-O` opens it, and `Enter` submits a redirect URL or authorization code in the transient redacted fallback field. `Esc` cancels active OAuth.
+- API keys: the modal shows environment setup instructions, not a key-entry field.
+- Custom providers: `Tab`/`Shift-Tab` move between fields. Reusing an id requires confirmation: `Enter` replaces; `Esc` returns to the form.
+- Success: `Enter` or `Esc` closes. Errors: `Enter` retries, `Backspace` or `Left` goes back, and `Esc` closes.
 
-### Codex backend provider: `openai-codex`
+Cancelling before Saving preserves existing credentials and settings. Once durable custom-provider saving begins, it cannot be cancelled; the modal stays open until completion is reconciled.
 
-`openai-codex` uses the Codex backend responses endpoint at `https://chatgpt.com/backend-api/codex/responses` and requires provider-keyed OAuth credentials plus a ChatGPT account id.
+## Fast mode
 
-Recommended setup:
+Use `/fast on` or set global `agent.fast.enabled: true`. It defaults off, ignores project overrides, and applies to eligible primary turns, subagents, and manual or automatic blocking compaction, not session titles.
 
-```text
-/login openai-codex
-```
+Codex selects the exact catalog-advertised Fast tier id. Discovery reads `service_tiers` and legacy `additional_speed_tiers`, matching Fast display/name case-insensitively. Explicit tier metadata without Fast keeps the request Standard. Only missing tier metadata or a missing catalog entry permits the fallback: strictly normalized Codex GPT versions `>=5.4` use `fast`. Unsupported models/providers request no Fast tier.
 
-The login flow starts a ChatGPT account browser OAuth flow, displays the authorization URL in the active interface, binds a loopback listener to `127.0.0.1:1455` for the registered redirect URI `http://localhost:1455/auth/callback`, and stores credentials in `~/.magi-code/auth.json` or `$MC_HOME/auth.json`. In Mission Control, these steps run inside the Connect Provider modal; the authorization URL is intentionally visible there for copying or opening, but remains transient and is redacted from debug and log output. The manual fallback input is transient, visually redacted, never stored in settings/sessions or included in model-visible events; it is sent only to the OAuth token exchange when explicitly submitted.
+Codex OAuth Responses requests include a Codex-only `x-codex-routing-hint: model=<normalized-model>`, even with Fast off, unless it is invalid as an HTTP header value. With a selected Fast tier, it adds `;tier=<service-tier-id>` and the body includes the exact `service_tier`. The hint is not sent to catalogs or custom providers.
 
-Do not pass Codex OAuth tokens through `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY`. The runtime refuses API-key/runtime-token auth for `openai-codex` to avoid sending the wrong secret to the wrong transport.
+Custom providers require explicit `providers.custom.<id>.fast_mode`, for example `{"service_tier":"priority","models":["model-name"]}`. The tier is trimmed; model ids are preserved exactly. Ids must contain 1 to 200 Unicode characters without whitespace, control characters, or secret-like values. `"*"` must be the sole entry. See [Configuration](configuration.md) for schema validation rules.
 
-Logout is local-only:
+Fast is not an entitlement check or speed guarantee. The provider controls access, routing, speed, and billing/credits. A ChatGPT-auth response may report a different tier such as `default`; the reported tier does not prove faster execution. In Mission Control, an unacknowledged Fast persistence-worker failure without an event blocks retry until restart; a delivered failure is cleared when its matching event is handled.
 
-```text
-/logout openai-codex
-```
+## Response detail
 
-It removes the local OpenAI Codex OAuth record from `auth.json`; it does not revoke remote provider tokens or sign out browser sessions.
+`providers.openai_responses.text_verbosity` accepts `low`, `medium`, or `high`. Codex uses it first, then legacy `providers.openai_codex.text_verbosity` (default `low`). Custom Responses providers never inherit the legacy value: they require the shared value plus both `use_responses_endpoint` and `supports_text_verbosity`. Otherwise they omit the field.
 
-`auth.json` remains private and owner-only on Unix. It may contain non-secret internal `revision` and `provider_generations` metadata alongside provider records for refresh coordination. Users must not edit this metadata. Provider generations survive logout, so a delayed refresh cannot mistake a removed and later recreated record for the same provider record (same-provider ABA protection).
+Verbosity affects visible detail, output size, latency, and cost. It does not control reasoning effort, expose hidden/encrypted reasoning, control tool calls, or impose a hard output-token limit or exact answer length.
 
-Before Codex use, near-expired or expired credentials are refreshed when a refresh token is available. Applicable auxiliary work, including model discovery, uses the same refresh-before-use path. Network token exchange runs outside the auth locks. The commit reacquires the in-process lock and then the cross-process file lock, and succeeds only when the same provider generation and full source record still match. Stale or competing refresh responses cannot overwrite newer auth; stale refresh errors are checked against current state so a newer usable credential can win. Auth writes preserve unrelated provider records.
+## Credential storage and refresh
 
-Live smoke after authentication:
+`auth.json` is private and owner-only on Unix. Provider records may sit alongside internal non-secret `revision` and `provider_generations` metadata; do not edit that metadata. Writes preserve unrelated provider records.
 
-```sh
-magi-code --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
-```
+Before Codex use, including applicable auxiliary work such as model discovery, near-expired or expired credentials refresh if a refresh token is available. Network exchange runs outside auth locks. Saving reacquires the in-process lock, then the cross-process file lock, and requires the same provider generation and full source record to still match. Stale/competing responses cannot overwrite newer auth; stale errors are checked against current state so newer usable credentials can win. Generations survive logout, protecting removed and recreated records from delayed refreshes.
 
-#### Fast mode
-
-Enable Fast with `/fast on` or by setting the global `agent.fast.enabled` to `true`.
-
-Codex runtime OAuth Responses requests always include the Codex-only `x-codex-routing-hint` header with `model=<normalized-model>`, whether Fast is enabled or not. This model-only hint is not sent on model-catalog or custom-provider requests and is omitted if it is not a valid HTTP header value. When Fast is enabled and a service tier is selected, the hint additionally includes `;tier=<service-tier-id>`, and the request body includes `service_tier` with the exact catalog-advertised Fast service-tier ID. Codex catalog discovery reads current `service_tiers` and legacy `additional_speed_tiers`; the Fast display/name match is case-insensitive, and the matched tier ID is sent unchanged.
-
-If explicit service-tier metadata is present but has no Fast entry, the request stays Standard. With missing service-tier metadata or no matching catalog entry, the compatibility fallback applies only to strictly normalized Codex GPT versions `>=5.4` and uses `fast`. Unsupported providers or models do not request a Fast service tier.
-
-Fast selection is not an entitlement check. Do not infer subscription access from a GPT version alone: the provider controls tier availability, routing, actual speed, and credit/billing behavior. ChatGPT-auth responses may report a different tier such as `default` even when the request is correctly formed, so a reported tier does not prove faster execution.
-
----
-
-[Back to feature docs](README.md) · [Back to repository README](../../README.md)
+See [Configuration](configuration.md) for file limits, paths, and credential boundaries.

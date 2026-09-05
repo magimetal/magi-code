@@ -30,6 +30,28 @@ P2 claims are limited to these representative samples; they do not claim exhaust
 
 The applied cleanup consolidates direct helper redaction assertions under `src/output/redaction.rs`, keeps plain renderer split-delta coverage under `src/output/renderers/plain.rs`, and owns session duplicate coverage in `src/sessions/write.rs`. The metadata failure case explicitly asserts `SessionAppendOutcome::DurableJsonlMetadataUpdateFailed` while checking readable JSONL and the metadata path's directory boundary.
 
+## Local checks
+
+Run focused checks while working, then the full suite before merging:
+
+```sh
+cargo test --locked --lib agent::
+cargo test --locked --lib providers::
+cargo test --locked --lib tools::
+cargo test --locked --lib tui::
+cargo test --locked --lib mcp::
+cargo test --locked --lib config::
+cargo test --locked --lib sessions::
+cargo test --locked --lib context::
+cargo test --locked --bin magi-code
+cargo test --locked --test foundation
+cargo test --locked --test cli_smoke
+cargo test --locked --doc
+cargo test --locked --quiet
+```
+
+CI checks public Rust API compatibility with `cargo semver-checks` against the pull request's base branch. New public exports need an intended external use, covered by `tests/foundation.rs` or equivalent evidence.
+
 ## Test health and CI
 
 `cargo test --quiet` is the canonical full-suite command. CI runs root library, binary, foundation, CLI smoke, and doctest partitions in named failure-isolated steps. Each step appends one TSV row with status, duration, run id, attempt, and SHA; the combined per-attempt artifact is named `test-health-${{ github.run_attempt }}`, so failed workflow reruns remain available for flake comparison. Artifacts across run history expose these fields for later analysis, but the workflow does not create an automatic historical graph. A flake means fail then pass on an explicit workflow rerun; there are no automatic retries.
