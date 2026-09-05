@@ -30,6 +30,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Kept keyboard focus when selecting Activity with `Alt-1` or its rail label, except when moving out of the now-hidden Summary pane.
 - Fixed subagents overwriting the parent session's checkpoint destination and corrected file-checkpoint attribution after mid-response prompts.
 - Corrected Activity Detail scrollbar positioning and page-key scrolling; enabled Usage mouse-wheel scrolling and consistent wheel handling over scrollbar columns.
 - Preserved trailing comments in AST rewrite previews and parent/member boundaries when filtering outlines; checked AST traversal deadlines on directory-only worksets.

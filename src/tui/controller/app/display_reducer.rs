@@ -1294,7 +1294,7 @@ mod tests {
         );
         assert!(result.changed);
         assert_eq!(state.right_column_tab, state::RightColumnTab::Activity);
-        assert!(state.is_activity_detail_focused());
+        assert!(state.is_prompt_focused());
 
         let result = apply_display_command(
             input::DisplayCommand::Focus(input::FocusCommand::RightColumnTab(

@@ -540,7 +540,7 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files. Tabs: [Alt-1] Activity, [Alt-2] Summary; selecting Summary keeps focus on Prompt."
+        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files. Tabs: [Alt-1] Activity, [Alt-2] Summary; selecting Activity preserves focus unless Summary is focused; selecting Summary keeps focus on Prompt."
             .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
