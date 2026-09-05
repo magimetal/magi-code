@@ -35,6 +35,9 @@ pub(crate) const TURN_EVENT_QUEUE_CAPACITY: usize = 128;
 
 pub(crate) enum TurnWorkerMessage {
     Configuration(super::dispatcher::ServiceOutbound),
+    Persisting {
+        turn_id: String,
+    },
     Delta {
         turn_id: String,
         event: ServiceEvent,
@@ -45,18 +48,20 @@ pub(crate) enum TurnWorkerMessage {
     },
 }
 
-struct TurnWorkerJob {
-    runtime: Arc<ServiceRuntime>,
-    session: Session,
-    prompt: String,
-    turn_id: String,
-    request_id: String,
-    cancellation: Arc<AtomicBool>,
-    sender: Sender<TurnWorkerMessage>,
-    baseline_replay_generation: u64,
+pub(super) struct TurnWorkerJob {
+    pub(super) runtime: Arc<ServiceRuntime>,
+    pub(super) settings_captured_at_admission: bool,
+    pub(super) maximum_sequence: u64,
+    pub(super) session: Session,
+    pub(super) prompt: String,
+    pub(super) turn_id: String,
+    pub(super) request_id: String,
+    pub(super) cancellation: Arc<AtomicBool>,
+    pub(super) sender: Sender<TurnWorkerMessage>,
+    pub(super) baseline_replay_generation: u64,
 }
 
-type TurnWorker = Arc<dyn Fn(TurnWorkerJob) + Send + Sync + 'static>;
+pub(super) type TurnWorker = Arc<dyn Fn(TurnWorkerJob) + Send + Sync + 'static>;
 
 struct ActiveTurn {
     request_id_guard: Option<RequestIdGuard>,
@@ -100,12 +105,40 @@ impl ServiceTurnManager {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn set_worker(&mut self, worker: TurnWorker) {
+        self.worker = worker;
+    }
+
+    pub(super) fn claim_session(&mut self, id: &str) -> Result<(), ServiceErrorCode> {
+        self.sessions.claim(id)
+    }
+
+    pub(super) fn detach_session(&mut self, id: &str) {
+        self.sessions.detach(id, self.session_is_active(id));
+    }
+
+    #[cfg(test)]
     pub(crate) fn start(
         &mut self,
         request: ServiceRequest,
         guard: RequestIdGuard,
         initialized: bool,
     ) -> ServiceOutbound {
+        self.start_with_settings_capture(request, guard, initialized, None, u64::MAX)
+    }
+
+    /// Supports admission-time capture for persistent coordination; stdio retains its
+    /// worker-start reload. Both choices execute the same worker and agent runtime.
+    pub(crate) fn start_with_settings_capture(
+        &mut self,
+        request: ServiceRequest,
+        guard: RequestIdGuard,
+        initialized: bool,
+        prepared_runtime: Option<Arc<ServiceRuntime>>,
+        maximum_sequence: u64,
+    ) -> ServiceOutbound {
+        let capture_settings_at_admission = prepared_runtime.is_some();
         let identity = super::protocol::RequestIdentity::from_request(&request);
         if !initialized {
             return guarded_error(identity, guard, ServiceErrorCode::NotInitialized);
@@ -119,9 +152,16 @@ impl ServiceTurnManager {
         if params.prompt.trim().is_empty() {
             return guarded_error(identity, guard, ServiceErrorCode::InvalidPayload);
         }
-        if self.active.len() >= MAX_ACTIVE_TURNS {
+        let max_active = if capture_settings_at_admission {
+            16
+        } else {
+            MAX_ACTIVE_TURNS
+        };
+        if self.active.len() >= max_active {
             return guarded_error(identity, guard, ServiceErrorCode::TooManyActiveTurns);
         }
+
+        let runtime = prepared_runtime.unwrap_or_else(|| Arc::clone(&self.runtime));
 
         let (session, baseline_replay_generation) =
             match self.session_for_request(request.session_id.as_deref()) {
@@ -136,7 +176,8 @@ impl ServiceTurnManager {
         let turn_id = Uuid::new_v4().to_string();
         let cancellation = Arc::new(AtomicBool::new(false));
         let job = TurnWorkerJob {
-            runtime: Arc::clone(&self.runtime),
+            runtime,
+            settings_captured_at_admission: capture_settings_at_admission,
             session,
             prompt: params.prompt,
             turn_id: turn_id.clone(),
@@ -144,6 +185,7 @@ impl ServiceTurnManager {
             cancellation: Arc::clone(&cancellation),
             sender: self.sender.clone(),
             baseline_replay_generation,
+            maximum_sequence,
         };
         let worker = Arc::clone(&self.worker);
         let join_handle = match thread::Builder::new()
@@ -227,7 +269,9 @@ impl ServiceTurnManager {
         let (turn_id, event, is_terminal) = match message {
             TurnWorkerMessage::Delta { turn_id, event } => (turn_id, event, false),
             TurnWorkerMessage::Terminal { turn_id, event } => (turn_id, event, true),
-            TurnWorkerMessage::Configuration(_) => return None,
+            TurnWorkerMessage::Configuration(_) | TurnWorkerMessage::Persisting { .. } => {
+                return None;
+            }
         };
         let active = self.active.get_mut(&turn_id)?;
         if active.terminal_seen {
@@ -237,6 +281,21 @@ impl ServiceTurnManager {
             active.terminal_seen = true;
         }
         Some((turn_id, event, is_terminal))
+    }
+
+    pub(super) fn worker_finished(&self, turn_id: &str) -> bool {
+        self.active.get(turn_id).is_some_and(|active| {
+            active
+                .join_handle
+                .as_ref()
+                .is_none_or(JoinHandle::is_finished)
+        })
+    }
+
+    pub(super) fn release_request_guard(&mut self, turn_id: &str) {
+        if let Some(active) = self.active.get_mut(turn_id) {
+            active.request_id_guard = None;
+        }
     }
 
     pub(crate) fn finish_output(&mut self, turn_id: &str) {
@@ -351,12 +410,24 @@ struct TurnEventOrder {
     sequence: u64,
     activity_dropped: u64,
     closed: bool,
+    maximum_sequence: Option<u64>,
+    exhausted: bool,
+    cancellation: Option<Arc<AtomicBool>>,
 }
 
 impl TurnEventOrder {
-    fn stamp(&mut self, event: &mut ServiceEvent) {
-        self.sequence = self.sequence.saturating_add(1);
+    fn stamp(&mut self, event: &mut ServiceEvent) -> bool {
+        // Reserve the last available sequence for the terminal event.
+        if self.sequence >= self.maximum_sequence.unwrap_or(u64::MAX).saturating_sub(1) {
+            self.exhausted = true;
+            if let Some(cancellation) = &self.cancellation {
+                cancellation.store(true, Ordering::SeqCst);
+            }
+            return false;
+        }
+        self.sequence += 1;
         event.payload["sequence"] = serde_json::json!(self.sequence);
+        true
     }
 }
 
@@ -381,7 +452,9 @@ impl ServiceActivitySender {
             super::activity::ACTIVITY_EVENT,
             serde_json::json!({"turn_id": self.turn_id, "activity": activity}),
         );
-        order.stamp(&mut event);
+        if !order.stamp(&mut event) {
+            return;
+        }
         // Activity never waits for queue capacity. Missing progress is visible
         // through sequence gaps and the authoritative terminal counter.
         if self
@@ -397,17 +470,19 @@ impl ServiceActivitySender {
     }
 }
 
-struct ServiceTurnSink {
+pub(super) struct ServiceTurnSink {
     sender: Sender<TurnWorkerMessage>,
     request_id: String,
     session_id: String,
     turn_id: String,
     assistant_text: String,
     activity: ServiceActivitySender,
+    persistent: bool,
+    output_limit_exceeded: bool,
 }
 
 impl ServiceTurnSink {
-    fn new(
+    pub(super) fn new(
         sender: Sender<TurnWorkerMessage>,
         request_id: String,
         session_id: String,
@@ -426,26 +501,33 @@ impl ServiceTurnSink {
             session_id,
             turn_id,
             assistant_text: String::new(),
+            persistent: false,
+            output_limit_exceeded: false,
         }
     }
 
-    fn assistant_text(&self) -> &str {
+    pub(super) fn assistant_text(&self) -> &str {
         &self.assistant_text
     }
 
-    fn finish(&self, event: &mut ServiceEvent) {
+    pub(super) fn finish(&self, event: &mut ServiceEvent) {
         let mut order = self
             .activity
             .order
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         order.closed = true;
-        order.stamp(event);
+        order.sequence = order.sequence.saturating_add(1);
+        event.payload["sequence"] = serde_json::json!(order.sequence);
         event.payload["activity_dropped"] = serde_json::json!(order.activity_dropped);
     }
 }
 
 impl AgentOutputSink for ServiceTurnSink {
+    fn wait_for_session_title_worker(&self) -> bool {
+        self.persistent
+    }
+
     fn assistant_delta(&mut self, text: &str) -> Result<()> {
         if text.len() > super::protocol::MAX_STRING_BYTES
             || self
@@ -454,6 +536,7 @@ impl AgentOutputSink for ServiceTurnSink {
                 .checked_add(text.len())
                 .is_none_or(|length| length > super::protocol::MAX_STRING_BYTES)
         {
+            self.output_limit_exceeded = true;
             anyhow::bail!("assistant output exceeds the service text limit");
         }
         let candidate = format!("{}{}", self.assistant_text, text);
@@ -463,7 +546,14 @@ impl AgentOutputSink for ServiceTurnSink {
             &self.turn_id,
             &candidate,
         ) {
+            self.output_limit_exceeded = true;
             anyhow::bail!("assistant output exceeds the service terminal envelope limit");
+        }
+        // Reserve 4 KiB for worst-case identities, counters and enclosing snapshot fields.
+        // Escaped text, not raw UTF-8 size, determines the remaining snapshot budget.
+        if self.persistent && serde_json::to_vec(&candidate)?.len() > 20_000 {
+            self.output_limit_exceeded = true;
+            anyhow::bail!("assistant output exceeds the service snapshot limit");
         }
         let mut event = ServiceEvent::assistant_delta(
             self.request_id.clone(),
@@ -476,7 +566,10 @@ impl AgentOutputSink for ServiceTurnSink {
             .order
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        order.stamp(&mut event);
+        if !order.stamp(&mut event) {
+            self.output_limit_exceeded = true;
+            anyhow::bail!("service event sequence limit reached");
+        }
         self.sender
             .send(TurnWorkerMessage::Delta {
                 turn_id: self.turn_id.clone(),
@@ -535,8 +628,24 @@ fn run_turn_worker(job: TurnWorkerJob) {
         session_id.clone(),
         turn_id.clone(),
     );
+    sink.persistent = job.settings_captured_at_admission;
+    {
+        let mut order = sink
+            .activity
+            .order
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        order.maximum_sequence = Some(job.maximum_sequence);
+        order.cancellation = Some(Arc::clone(&job.cancellation));
+    }
     let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let runtime = job.runtime.reloaded()?;
+        let reloaded;
+        let runtime = if job.settings_captured_at_admission {
+            &job.runtime
+        } else {
+            reloaded = Arc::new(job.runtime.reloaded()?);
+            &reloaded
+        };
         agent::runner::run_provider_once_streaming(
             &runtime.config,
             &runtime.instructions,
@@ -559,55 +668,50 @@ fn run_turn_worker(job: TurnWorkerJob) {
             },
         )
     }));
+    sink.activity
+        .order
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .closed = true;
+    if job.settings_captured_at_admission {
+        let _ = job.sender.send(TurnWorkerMessage::Persisting {
+            turn_id: turn_id.clone(),
+        });
+    }
 
-    let (status, assistant_text) = match run_result {
-        Ok(Ok(_output)) => {
-            record_missing_terminal_status(
-                &job.session,
-                &job.runtime.cwd,
-                job.baseline_replay_generation,
-                TurnStatus::Complete,
-                sink.assistant_text(),
-            );
-            (
-                TurnTerminalStatus::Completed,
-                sink.assistant_text().to_string(),
-            )
+    let mut status = match run_result {
+        Ok(Ok(_)) => TurnTerminalStatus::Completed,
+        Ok(Err(error)) if cancellation.load(Ordering::SeqCst) || is_run_canceled(&error) => {
+            TurnTerminalStatus::Cancelled
         }
-        Ok(Err(error)) => {
-            let status = if cancellation.load(Ordering::SeqCst) || is_run_canceled(&error) {
-                TurnTerminalStatus::Cancelled
-            } else {
-                TurnTerminalStatus::Failed
-            };
-            let durable_status = match status {
-                TurnTerminalStatus::Cancelled => TurnStatus::Cancelled,
-                TurnTerminalStatus::Failed => TurnStatus::Failed,
-                TurnTerminalStatus::Completed => TurnStatus::Complete,
-            };
-            record_missing_terminal_status(
-                &job.session,
-                &job.runtime.cwd,
-                job.baseline_replay_generation,
-                durable_status,
-                sink.assistant_text(),
-            );
-            (status, sink.assistant_text().to_string())
-        }
-        Err(_) => {
-            record_missing_terminal_status(
-                &job.session,
-                &job.runtime.cwd,
-                job.baseline_replay_generation,
-                TurnStatus::Failed,
-                sink.assistant_text(),
-            );
-            (
-                TurnTerminalStatus::Failed,
-                sink.assistant_text().to_string(),
-            )
-        }
+        Ok(Err(_)) | Err(_) => TurnTerminalStatus::Failed,
     };
+    sink.output_limit_exceeded |= sink
+        .activity
+        .order
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .exhausted;
+    if sink.output_limit_exceeded {
+        status = TurnTerminalStatus::Failed;
+    }
+    let durable_status = match status {
+        TurnTerminalStatus::Completed => TurnStatus::Complete,
+        TurnTerminalStatus::Cancelled => TurnStatus::Cancelled,
+        TurnTerminalStatus::Failed => TurnStatus::Failed,
+    };
+    let persistence_failed = record_missing_terminal_status(
+        &job.session,
+        &job.runtime.cwd,
+        job.baseline_replay_generation,
+        durable_status,
+        sink.assistant_text(),
+    )
+    .is_err();
+    if persistence_failed {
+        status = TurnTerminalStatus::Failed;
+    }
+    let assistant_text = sink.assistant_text().to_string();
 
     let mut terminal = ServiceEvent::turn_terminal(
         job.request_id,
@@ -617,6 +721,26 @@ fn run_turn_worker(job: TurnWorkerJob) {
         assistant_text,
     );
     sink.finish(&mut terminal);
+    if job.settings_captured_at_admission {
+        terminal.payload["persistence"] = serde_json::json!(if persistence_failed {
+            "failed"
+        } else {
+            "committed"
+        });
+        let code = if persistence_failed {
+            Some(ServiceErrorCode::PersistenceFailed)
+        } else if sink.output_limit_exceeded {
+            Some(ServiceErrorCode::OutputLimitExceeded)
+        } else if status == TurnTerminalStatus::Failed {
+            Some(ServiceErrorCode::InternalError)
+        } else {
+            None
+        };
+        terminal.payload["error"] = code.map_or(
+            serde_json::Value::Null,
+            |code| serde_json::json!({"code":code,"message":code.message()}),
+        );
+    }
     let _ = job.sender.send(TurnWorkerMessage::Terminal {
         turn_id,
         event: terminal,
@@ -629,19 +753,13 @@ fn record_missing_terminal_status(
     baseline_replay_generation: u64,
     status: TurnStatus,
     assistant_text: &str,
-) {
+) -> Result<()> {
     if session.terminal_status_recorded_since(baseline_replay_generation) {
-        return;
+        return Ok(());
     }
-    let Ok(payload) = TurnStatusPayload::new(status, Some(assistant_text)).into_value() else {
-        return;
-    };
-    let _ = crate::sessions::record_session_event(
-        Some(session),
-        cwd,
-        SessionEventKind::TurnStatus,
-        payload,
-    );
+    let payload = TurnStatusPayload::new(status, Some(assistant_text)).into_value()?;
+    crate::sessions::record_session_event(Some(session), cwd, SessionEventKind::TurnStatus, payload)
+        .map(|_| ())
 }
 #[cfg(test)]
 mod tests {
@@ -765,7 +883,8 @@ mod tests {
     use tempfile::TempDir;
 
     fn runtime(temp: &TempDir) -> Arc<ServiceRuntime> {
-        let paths = McPaths::from_root(temp.path().join("mc"));
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().to_owned());
         Arc::new(ServiceRuntime {
             config: EffectiveConfig {
                 provider: Some("test".to_string()),
@@ -784,6 +903,42 @@ mod tests {
             cwd: temp.path().to_path_buf(),
             mcp: None,
         })
+    }
+
+    #[test]
+    fn persistent_output_reserves_snapshot_and_terminal_sequence_capacity() {
+        let (sender, receiver) = bounded(4);
+        let mut sink =
+            ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+        sink.persistent = true;
+        let accepted = "\"".repeat(9_999);
+        sink.assistant_delta(&accepted).unwrap();
+        assert!(sink.assistant_delta("\"").is_err());
+        assert_eq!(sink.assistant_text(), accepted);
+        assert_eq!(receiver.len(), 1);
+
+        let (sender, _receiver) = bounded(4);
+        let mut sink =
+            ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+        sink.assistant_delta("accepted").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut order = sink.activity.order.lock().unwrap();
+            order.maximum_sequence = Some(2);
+            order.cancellation = Some(Arc::clone(&cancel));
+        }
+        // There is room for terminal sequence 2, but no more accepted nonterminal events.
+        assert!(sink.assistant_delta("x").is_err());
+        assert!(cancel.load(Ordering::SeqCst));
+        let mut terminal = ServiceEvent::turn_terminal(
+            "request".into(),
+            "session".into(),
+            "turn".into(),
+            TurnTerminalStatus::Failed,
+            "accepted".into(),
+        );
+        sink.finish(&mut terminal);
+        assert_eq!(terminal.payload["sequence"], 2);
     }
 
     #[test]
@@ -812,6 +967,112 @@ mod tests {
         assert!(updated.settings.fast.enabled);
         assert_eq!(original.config.model.as_deref(), Some("test-model"));
         assert!(!original.settings.fast.enabled);
+    }
+
+    #[test]
+    fn admitted_worker_uses_settings_captured_before_later_commit() {
+        let env = crate::test_support::env::env_lock();
+        let _provider = env.save("MC_PROVIDER");
+        let _model = env.save("MC_MODEL");
+        env.remove_var("MC_PROVIDER");
+        env.remove_var("MC_MODEL");
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        runtime.config.paths.ensure_runtime_dirs().unwrap();
+        let mut settings = Settings::default();
+        settings.selected_model.provider = Some("anthropic".into());
+        settings.selected_model.model = Some("before-admission".into());
+        crate::config::write_settings(&runtime.config.paths, &settings).unwrap();
+        let (sender, receiver) = bounded(8);
+        let (release, wait) = bounded(1);
+        let (observed, observation) = bounded(1);
+        let worker: TurnWorker = Arc::new(move |job| {
+            wait.recv().unwrap();
+            observed.send(job.runtime.config.model.clone()).unwrap();
+            let event = ServiceEvent::turn_terminal(
+                job.request_id,
+                job.session.id().into(),
+                job.turn_id.clone(),
+                TurnTerminalStatus::Completed,
+                String::new(),
+            );
+            job.sender
+                .send(TurnWorkerMessage::Terminal {
+                    turn_id: job.turn_id,
+                    event,
+                })
+                .unwrap();
+        });
+        let mut manager = ServiceTurnManager::new_with_worker(Arc::clone(&runtime), sender, worker);
+        let dispatcher = service_dispatcher();
+        let outbound = manager.start_with_settings_capture(
+            request(
+                "captured",
+                "turn.start",
+                json!({"prompt":"synthetic"}),
+                None,
+            ),
+            dispatcher.begin_request("captured").unwrap(),
+            true,
+            Some(Arc::new(runtime.capture_turn_settings().unwrap())),
+            u64::MAX,
+        );
+        let (turn_id, _) = accepted_turn_identity(&outbound);
+        settings.selected_model.model = Some("after-admission".into());
+        crate::config::write_settings(&runtime.config.paths, &settings).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(
+            observation.recv().unwrap().as_deref(),
+            Some("before-admission")
+        );
+        let (_, _, terminal) = manager
+            .handle_worker_message(receiver.recv().unwrap())
+            .unwrap();
+        assert!(terminal);
+        manager.finish_output(&turn_id);
+        assert_eq!(
+            runtime.reloaded().unwrap().config.model.as_deref(),
+            Some("after-admission")
+        );
+    }
+
+    #[test]
+    fn terminal_append_failure_is_reported_and_can_be_retried() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let session = runtime
+            .session_manager
+            .create()
+            .unwrap()
+            .activate()
+            .unwrap();
+        let baseline = session.replay_generation();
+        // A directory at the JSONL path reliably rejects append on every platform.
+        std::fs::create_dir(session.path()).unwrap();
+        assert!(
+            record_missing_terminal_status(
+                &session,
+                &runtime.cwd,
+                baseline,
+                TurnStatus::Complete,
+                "accepted"
+            )
+            .is_err()
+        );
+        assert!(!session.terminal_status_recorded_since(baseline));
+        std::fs::remove_dir(session.path()).unwrap();
+        record_missing_terminal_status(
+            &session,
+            &runtime.cwd,
+            baseline,
+            TurnStatus::Failed,
+            "accepted",
+        )
+        .unwrap();
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].payload["status"], "failed");
+        assert_eq!(events[0].payload["assistant_text"], "accepted");
     }
 
     fn request(id: &str, method: &str, payload: Value, session_id: Option<&str>) -> ServiceRequest {
@@ -958,7 +1219,8 @@ mod tests {
             baseline,
             TurnStatus::Cancelled,
             "partial",
-        );
+        )
+        .unwrap();
         assert_eq!(session.read_events().unwrap().len(), 1);
         record_missing_terminal_status(
             &session,
@@ -966,7 +1228,8 @@ mod tests {
             baseline,
             TurnStatus::Cancelled,
             "partial",
-        );
+        )
+        .unwrap();
         assert_eq!(session.read_events().unwrap().len(), 1);
 
         crate::sessions::record_session_compaction(
@@ -984,7 +1247,8 @@ mod tests {
             baseline,
             TurnStatus::Failed,
             "partial",
-        );
+        )
+        .unwrap();
         assert_eq!(
             session
                 .read_events()
@@ -1528,7 +1792,8 @@ mod tests {
                 job.baseline_replay_generation,
                 TurnStatus::Cancelled,
                 "partial before close",
-            );
+            )
+            .unwrap();
             job.sender
                 .send(TurnWorkerMessage::Terminal {
                     turn_id: job.turn_id.clone(),

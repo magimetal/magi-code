@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added the transport-independent persistent service core: turns survive frontend disconnect, control claims are fenced, reconnect snapshots and operation lookup are bounded, and session leases remain held through persistence and cleanup (issue #502). Stdio retains cancel-and-drain behavior; socket integration remains separate.
 - Added reusable synthetic application-service consumer fixtures and negotiation/lifecycle checks for frontend integration (issue [#497](https://github.com/magimetal/magi-code/issues/497)).
 - Added Mission Control session summaries with Start/Stop controls, `/summarize-start` and `/summarize-stop`, live primary/subagent observation, and saved per-session logs. Configure the summarizer provider, model, reasoning, prompt, and automatic start in `agent.summarizer`.
 

@@ -182,6 +182,31 @@ impl ServiceSessions {
         }
     }
 
+    pub(super) fn claim(&mut self, id: &str) -> Result<(), ServiceErrorCode> {
+        let already_attached = self.attachments.contains_key(id);
+        let session = self.attach(Some(id), true)?;
+        if !already_attached {
+            let replay = session.read_events_tolerant_bounded(
+                crate::context::REPLAY_JSONL_MAX_LINES,
+                crate::context::REPLAY_JSONL_MAX_BYTES,
+            );
+            if !matches!(replay, Ok(ref replay) if replay.diagnostics.is_empty()) {
+                self.attachments.remove(id);
+                return Err(ServiceErrorCode::SessionUnavailable);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn detach(&mut self, id: &str, active: bool) {
+        if active {
+            if let Some(attachment) = self.attachments.get_mut(id) {
+                attachment.explicit = false;
+            }
+        } else {
+            self.attachments.remove(id);
+        }
+    }
     pub(super) fn finish_turn(&mut self, id: &str) {
         if self
             .attachments

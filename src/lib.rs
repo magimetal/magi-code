@@ -53,6 +53,9 @@ mod tui;
 // persistence internals stay private to the crate.
 
 pub use providers::{ChatMessage, MessageRole, Usage};
+// Explicit transport-independent owner for the persistent service adapter (#502/#503).
+// This does not expose runtime internals or add a CLI/socket transport.
+pub use service::PersistentService;
 pub use thinking::ThinkingLevel;
 
 use anyhow::Result;

@@ -25,9 +25,24 @@ pub(super) struct ServiceRuntime {
 
 impl ServiceRuntime {
     pub(super) fn load() -> Result<Self> {
+        Self::load_for_profile(false)
+    }
+
+    pub(super) fn load_persistent() -> Result<Self> {
+        Self::load_for_profile(true)
+    }
+
+    fn load_for_profile(canonical_paths: bool) -> Result<Self> {
         let cwd = env::current_dir()?;
         let paths = McPaths::resolve()?;
         paths.ensure_runtime_dirs()?;
+        let (cwd, paths) = if canonical_paths {
+            let cwd = cwd.canonicalize()?;
+            let paths = McPaths::from_root_and_project_dir(paths.root.canonicalize()?, cwd.clone());
+            (cwd, paths)
+        } else {
+            (cwd, paths)
+        };
         let (config, settings, _, _) = crate::config::load_startup_config_with_settings(
             paths.clone(),
             CliConfigOverrides::default(),
@@ -64,16 +79,23 @@ impl ServiceRuntime {
     }
 
     pub(super) fn reloaded(&self) -> Result<Self> {
+        self.with_frontend_settings(crate::config::read_settings(&self.config.paths)?)
+    }
+
+    pub(super) fn capture_turn_settings(&self) -> Result<Self> {
+        self.with_frontend_settings(crate::config::read_settings_locked(&self.config.paths)?)
+    }
+
+    fn with_frontend_settings(&self, settings: Settings) -> Result<Self> {
         let mut runtime = self.clone();
-        let settings = crate::config::read_settings(&self.config.paths)?;
+        // Provider definitions, instructions and tools remain the startup snapshot.
+        runtime.settings.selected_model = settings.selected_model;
+        runtime.settings.fast = settings.fast;
         runtime.config = EffectiveConfig::from_loaded_settings(
             self.config.paths.clone(),
             CliConfigOverrides::default(),
-            settings.clone(),
+            runtime.settings.clone(),
         )?;
-        // Only these frontend-controlled settings change without rebuilding runtime resources.
-        runtime.settings.selected_model = settings.selected_model;
-        runtime.settings.fast = settings.fast;
         Ok(runtime)
     }
 }

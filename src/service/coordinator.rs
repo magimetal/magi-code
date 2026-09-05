@@ -31,6 +31,7 @@ pub(crate) struct ServiceWorkerOutput {
 }
 
 impl ServiceCoordinator {
+    /// Select the connection-owned stdio lifecycle. Persistent adapters use `persistent`.
     pub(crate) fn new(
         runtime: Arc<ServiceRuntime>,
         transport_capabilities: ServiceTransportCapabilities,
@@ -51,20 +52,75 @@ impl ServiceCoordinator {
         }
     }
 
+    pub(super) fn persistent(runtime: Arc<ServiceRuntime>) -> Self {
+        let mut coordinator = Self::new(runtime, ServiceTransportCapabilities::new(vec![]));
+        coordinator.dispatch_request(ServiceRequest {
+            protocol_version: 1,
+            kind: super::protocol::MessageKind::Request,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            session_id: None,
+            method: "initialize".into(),
+            payload: serde_json::json!({"supported_protocol_versions":[1]}),
+        });
+        coordinator
+    }
+
+    pub(super) fn claim_session(&mut self, id: &str) -> Result<(), ServiceErrorCode> {
+        self.turns.claim_session(id)
+    }
+
+    pub(super) fn detach_session(&mut self, id: &str) {
+        self.turns.detach_session(id);
+    }
+
+    pub(super) fn release_turn_request(&mut self, id: &str) {
+        self.turns.release_request_guard(id);
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_turn_worker(&mut self, worker: super::turns::TurnWorker) {
+        self.turns.set_worker(worker);
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_login_worker(&mut self, worker: super::auth::LoginWorker) {
+        self.auth.set_worker(worker);
+    }
+
+    pub(super) fn worker_finished(&self, id: &str) -> bool {
+        self.turns.worker_finished(id)
+    }
+
+    pub(super) fn cancel_login(&self) {
+        self.auth.cancel_all();
+    }
+    pub(super) fn prepare_logout(
+        &self,
+        request: &ServiceRequest,
+    ) -> Result<Option<Arc<std::sync::atomic::AtomicBool>>, ServiceErrorCode> {
+        let provider = self.auth.validate_logout(request)?;
+        if provider == crate::providers::OPENAI_CODEX_PROVIDER {
+            self.auth.cancel_all();
+            Ok(self.auth.cancellation_barrier())
+        } else {
+            Ok(None)
+        }
+    }
+
     pub(crate) fn dispatch_request(&mut self, request: ServiceRequest) -> ServiceOutbound {
         match request.method.as_str() {
             "catalog.providers" | "catalog.models" | "catalog.refresh" | "config.get"
-            | "config.set" => self.dispatch_turn_request(request),
+            | "config.set" => self.dispatch_turn_request(request, u64::MAX),
             "session.list" | "session.create" | "session.open" | "session.replay"
-            | "session.close" => self.dispatch_turn_request(request),
+            | "session.close" => self.dispatch_turn_request(request, u64::MAX),
             super::protocol::TURN_START_METHOD | super::protocol::TURN_CANCEL_METHOD => {
-                self.dispatch_turn_request(request)
+                self.dispatch_turn_request(request, u64::MAX)
             }
             "auth.status"
             | "auth.login.start"
             | "auth.login.callback"
             | "auth.login.cancel"
-            | "auth.logout" => self.dispatch_turn_request(request),
+            | "auth.logout" => self.dispatch_turn_request(request, u64::MAX),
             _ => self.dispatcher.dispatch(request),
         }
     }
@@ -77,7 +133,24 @@ impl ServiceCoordinator {
         self.dispatcher.error_outbound(identity, code)
     }
 
-    fn dispatch_turn_request(&mut self, request: ServiceRequest) -> ServiceOutbound {
+    pub(super) fn configuration_busy(&self) -> bool {
+        self.configuration_worker.is_some()
+    }
+
+    pub(super) fn dispatch_turn_request(
+        &mut self,
+        request: ServiceRequest,
+        maximum_sequence: u64,
+    ) -> ServiceOutbound {
+        self.dispatch_prepared_turn_request(request, maximum_sequence, None)
+    }
+
+    pub(super) fn dispatch_prepared_turn_request(
+        &mut self,
+        request: ServiceRequest,
+        maximum_sequence: u64,
+        prepared_runtime: Option<Arc<ServiceRuntime>>,
+    ) -> ServiceOutbound {
         let identity = RequestIdentity::from_request(&request);
         let guard = match self.dispatcher.begin_request(&request.request_id) {
             Ok(guard) => guard,
@@ -158,10 +231,13 @@ impl ServiceCoordinator {
                 self.turns
                     .dispatch_session(request, guard, self.dispatcher.is_initialized())
             }
-            super::protocol::TURN_START_METHOD => {
-                self.turns
-                    .start(request, guard, self.dispatcher.is_initialized())
-            }
+            super::protocol::TURN_START_METHOD => self.turns.start_with_settings_capture(
+                request,
+                guard,
+                self.dispatcher.is_initialized(),
+                prepared_runtime,
+                maximum_sequence,
+            ),
             super::protocol::TURN_CANCEL_METHOD => {
                 self.turns
                     .cancel(request, guard, self.dispatcher.is_initialized())
