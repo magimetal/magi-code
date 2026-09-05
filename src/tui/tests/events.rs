@@ -134,7 +134,9 @@ fn idle_worker_completion_events_are_ignored() {
     };
     let result = drain_tui_events(&receiver, &mut state);
 
-    assert_eq!(result, DrainResult::default());
+    assert!(!result.changed);
+    assert!(!result.run_finished);
+    assert!(result.run_finished_worker_ids.is_empty());
     assert_eq!(state.status, "idle");
     assert!(state.active_worker_id.is_none());
     assert!(state.transcript.is_empty());
@@ -569,10 +571,9 @@ fn drain_tui_events_applies_all_pending_events() {
     assert_eq!(state.transcript, vec!["assistant: fast enough".to_string()]);
     assert_eq!(state.status, "run complete");
     assert!(receiver.try_recv().is_err());
-    assert_eq!(
-        drain_tui_events(&receiver, &mut state),
-        DrainResult::default()
-    );
+    let empty = drain_tui_events(&receiver, &mut state);
+    assert!(!empty.changed);
+    assert!(!empty.run_finished);
 }
 
 #[test]

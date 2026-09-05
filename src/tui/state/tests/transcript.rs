@@ -90,7 +90,8 @@ fn tool_activity_started_before_tool_started_links_row_to_existing_node() {
     assert_eq!(state.transcript.len(), 1);
     assert_eq!(
         state
-            .transcript_activity_links
+            .transcript
+            .activity_links()
             .get(&0)
             .map(|link| &link.activity_id),
         Some(&id)
@@ -2027,6 +2028,7 @@ fn bash_tool_result_transcript_uses_compact_label_but_detail_keeps_command() {
     let summary = crate::output::tool_display_summary(&call, &result);
 
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -2067,6 +2069,7 @@ fn successful_read_tool_result_transcript_shows_status_label_and_lines() {
     let summary = crate::output::tool_display_summary(&call, &result);
 
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -2122,6 +2125,7 @@ fn transcript_tool_metadata_uses_singular_and_plural_count_labels() {
 fn subagents_transcript_omits_duplicate_task_metadata() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(crate::providers::ToolCall {
             id: "call_subagents".to_string(),
             name: "subagents".to_string(),
@@ -2157,6 +2161,7 @@ fn subagents_transcript_omits_duplicate_task_metadata() {
 fn subagents_transcript_includes_selected_task_identities() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(crate::providers::ToolCall {
             id: "call_subagents_identity".to_string(),
             name: "subagents".to_string(),
@@ -2193,6 +2198,7 @@ fn subagents_transcript_includes_selected_task_identities() {
 fn subagents_transcript_uses_singular_task_label_without_duplicate_metadata() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(crate::providers::ToolCall {
             id: "call_subagents_one".to_string(),
             name: "subagents".to_string(),
@@ -2243,6 +2249,7 @@ fn failed_bash_tool_result_transcript_shows_status_exit_and_lines_without_comman
     let summary = crate::output::tool_display_summary(&call, &result);
 
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -2273,13 +2280,13 @@ fn transcript_rollover_keeps_bookkeeping_bounded_and_tool_behavior_visible() {
         label: "src/lib.rs".to_string(),
     });
     assert_eq!(state.active_tool_transcripts.len(), 1);
-    assert_eq!(state.transcript_activity_links.len(), 1);
+    assert_eq!(state.transcript.activity_links().len(), 1);
 
     for index in 0..501 {
         state.push_transcript(format!("info: rollover {index}"));
     }
     assert!(state.active_tool_transcripts.is_empty());
-    assert!(state.transcript_activity_links.is_empty());
+    assert!(state.transcript.activity_links().is_empty());
 
     let result = crate::tools::ToolResult {
         tool_name: "read".to_string(),
@@ -2290,6 +2297,7 @@ fn transcript_rollover_keeps_bookkeeping_bounded_and_tool_behavior_visible() {
     };
     let summary = crate::output::tool_display_summary(&call, &result);
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -2298,7 +2306,7 @@ fn transcript_rollover_keeps_bookkeeping_bounded_and_tool_behavior_visible() {
     assert_eq!(state.transcript.len(), 500);
     assert!(state.transcript.back().unwrap().starts_with("tool: "));
     assert!(state.active_tool_transcripts.is_empty());
-    assert_eq!(state.transcript_activity_links.len(), 1);
+    assert_eq!(state.transcript.activity_links().len(), 1);
 }
 
 #[test]
@@ -2464,6 +2472,7 @@ fn transcript_timestamps_preserve_live_replacements_and_prune_with_rows() {
     );
     tool.apply_output_event_at(
         &OutputEvent::ToolResult {
+            changed_paths: Vec::new(),
             call: Box::new(call),
             result: Box::new(result),
             summary: Box::new(summary),
@@ -2484,13 +2493,13 @@ fn transcript_timestamps_preserve_live_replacements_and_prune_with_rows() {
             Some(second),
         );
     }
-    assert!(tool.transcript_index_base > 0);
-    assert!(!tool.transcript_timestamps.contains_key(&0));
+    assert!(tool.transcript.index_base() > 0);
+    assert!(!tool.transcript.timestamps().contains_key(&0));
     assert_eq!(
         tool.transcript_timestamp(0),
         Some(second.with_timezone(&chrono::Local))
     );
 
     tool.reset_for_new_session();
-    assert!(tool.transcript_timestamps.is_empty());
+    assert!(tool.transcript.timestamps().is_empty());
 }

@@ -38,7 +38,7 @@ fn topology_change_invalidates_old_ancestor_subagent_card_cache() {
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: ancestor.clone(),

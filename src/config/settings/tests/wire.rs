@@ -454,3 +454,79 @@ fn settings_update_removes_last_entries_from_dynamic_maps() {
     assert!(raw.pointer("/agent/context/model_overrides").is_none());
     assert_eq!(raw["future_root"]["keep"], true);
 }
+
+#[test]
+fn shared_wire_preserves_null_empty_and_explicit_false_projections() {
+    let cases = [
+        (json!({}), json!({"schema_version": 2})),
+        (
+            json!({
+                "agent": {"primary_agent": null, "context": null, "subagents": {"disabled": []}},
+                "providers": {"anthropic": {"cache_ttl": null}, "custom": {}, "catalog": {"disabled": []}},
+                "capabilities": {"tools": {"disabled": []}, "mcp": {}},
+                "knowledge": {"skills": {"disabled": []}},
+                "automation": {}, "sessions": {"retention_days": 7},
+                "interface": {"no_color": null}
+            }),
+            json!({"schema_version": 2}),
+        ),
+        (
+            json!({"interface": {"no_color": false, "tui": {"autocomplete": {"respects_gitignore": false}}}}),
+            json!({"schema_version": 2, "interface": {"no_color": false, "tui": {"autocomplete": {"respects_gitignore": false}}}}),
+        ),
+        (
+            json!({"interface": {"tui": {"autocomplete": {"respects_gitignore": true}}}}),
+            json!({"schema_version": 2, "interface": {"tui": {}}}),
+        ),
+        (
+            json!({"agent": {"subagents": {"execution": {"max_depth": 3}, "future": 42}},
+                "interface": {"tui": {"future": true, "autocomplete": {"respects_gitignore": true, "future": 42}}}}),
+            json!({"schema_version": 2, "agent": {"subagents": {"execution": {"absolute_paths": true, "max_depth": 3}, "future": 42}},
+                "interface": {"tui": {"future": true, "autocomplete": {"future": 42}}}}),
+        ),
+    ];
+    for (input, expected) in cases {
+        let settings: Settings = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(settings).unwrap(),
+            expected,
+            "input: {input}"
+        );
+    }
+}
+
+#[test]
+fn shared_wire_rejects_non_object_groups_and_non_optional_nulls() {
+    for path in [
+        vec!["agent"],
+        vec!["providers"],
+        vec!["capabilities"],
+        vec!["knowledge"],
+        vec!["automation"],
+        vec!["sessions"],
+        vec!["interface"],
+        vec!["providers", "anthropic"],
+        vec!["interface", "tui"],
+        vec!["interface", "tui", "autocomplete"],
+    ] {
+        for value in [json!([]), json!(null), json!(false)] {
+            let mut raw = json!({"schema_version": 2});
+            super::super::json::set_path(&mut raw, &path, value).unwrap();
+            assert!(
+                serde_json::from_value::<Settings>(raw.clone()).is_err(),
+                "accepted {raw}"
+            );
+        }
+    }
+    for raw in [
+        json!({"agent": {"fast": null}}),
+        json!({"agent": {"subagents": {"execution": null}}}),
+        json!({"knowledge": {"skills": null}}),
+        json!({"interface": {"tui": {"autocomplete": {"respects_gitignore": null}}}}),
+    ] {
+        assert!(
+            serde_json::from_value::<Settings>(raw.clone()).is_err(),
+            "accepted {raw}"
+        );
+    }
+}

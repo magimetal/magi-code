@@ -1005,7 +1005,7 @@ fn assert_tool_schema_contract(tools: &Value) {
         ("list_files", json!(["path"])),
         ("subagents", json!(["tasks"])),
         ("web", json!(["operation"])),
-        ("ast_grep", json!(["pattern"])),
+        ("ast_grep", json!([])),
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         assert_eq!(tool["parameters"]["required"], required, "{name}");

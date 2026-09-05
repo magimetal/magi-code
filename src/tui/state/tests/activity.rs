@@ -1053,7 +1053,7 @@ fn transcript_pruning_clears_stale_subagent_card_selection() {
     let mut state = MissionControlState::default();
     let batch = ActivityId::new("pruned-batch");
     state.transcript.push_back("tool: ⟳ subagents".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         crate::tui::transcript_cards::TranscriptActivityLink {
             activity_id: batch.clone(),
@@ -1063,7 +1063,9 @@ fn transcript_pruning_clears_stale_subagent_card_selection() {
     state.pin_subagent_card_task(batch.clone(), ActivityId::new("pruned-batch/g1"));
     assert!(state.subagent_card_selection.contains_key(&batch));
 
-    state.transcript_index_base = 1;
+    for index in 0..500 {
+        state.push_transcript(format!("info: rollover {index}"));
+    }
     state.retain_valid_active_tool_transcripts();
     assert!(!state.subagent_card_selection.contains_key(&batch));
 }
@@ -1693,6 +1695,7 @@ fn tool_result_reconciles_final_preview_and_metadata_when_delta_dropped() {
         metadata: ActivityMetadata::new("bash printf hi"),
     });
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -1717,6 +1720,7 @@ fn selected_activity_text_uses_namespaced_tool_result_id() {
         metadata: ActivityMetadata::new("bash old"),
     });
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(crate::providers::ToolCall {
             id: "run-1/call_bash".to_string(),
             name: "bash".to_string(),

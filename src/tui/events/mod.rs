@@ -254,6 +254,7 @@ fn namespace_output_event(event: OutputEvent, activity_namespace: &str) -> Outpu
             call,
             result,
             summary,
+            changed_paths,
         } => {
             let mut call = *call;
             if !call.id.trim().is_empty() {
@@ -263,6 +264,7 @@ fn namespace_output_event(event: OutputEvent, activity_namespace: &str) -> Outpu
                 call: Box::new(call),
                 result,
                 summary,
+                changed_paths,
             }
         }
         OutputEvent::FastObservation {
@@ -406,6 +408,7 @@ mod tests {
         };
         let event = namespace_output_event(
             OutputEvent::ToolResult {
+                changed_paths: Vec::new(),
                 call: Box::new(raw_call.clone()),
                 result: Box::new(ToolResult {
                     tool_name: "read".to_string(),

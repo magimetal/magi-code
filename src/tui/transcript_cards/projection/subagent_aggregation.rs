@@ -11,7 +11,7 @@ fn subagent_card_total_from_fields(node: &crate::tui::activity::ActivityNode) ->
 pub(super) fn subagent_children(
     state: &MissionControlState,
     activity_id: Option<&ActivityId>,
-    body: &str,
+    entry_index: usize,
 ) -> Vec<TranscriptCardChild> {
     let from_activity = activity_id
         .and_then(|id| state.children.get(id))
@@ -21,7 +21,16 @@ pub(super) fn subagent_children(
                 .filter_map(|child_id| {
                     let node = state.nodes.get(child_id)?;
                     let label = normalize_inline_separators(&node.metadata.label);
-                    let (task_id, intent) = parse_subagent_intent(&label);
+                    let task_id = node
+                        .transcript_subagent
+                        .as_ref()
+                        .map(|summary| summary.task_id.clone())
+                        .unwrap_or_default();
+                    let intent = node
+                        .transcript_subagent
+                        .as_ref()
+                        .map(|summary| summary.intent.clone())
+                        .unwrap_or_else(|| label.clone());
                     let identity = identity_from_fields(&node.metadata.fields);
                     let agent = agent_from_fields(&node.metadata.fields);
                     let model_line = model_line_from_fields(&node.metadata.fields);
@@ -55,73 +64,34 @@ pub(super) fn subagent_children(
         return from_activity;
     }
 
-    body.lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            let rest = trimmed
-                .strip_prefix("├─ ")
-                .or_else(|| trimmed.strip_prefix("└─ "))?;
-            let (label, status) = rsplit_once_inline_separator(rest)
-                .map(|(label, status)| (label, subagent_card_status_from_text(status)))
-                .unwrap_or((rest, TranscriptCardStatus::None));
-            let sanitized = transcript::sanitize_preview(label);
-            let (task_id, intent) = parse_subagent_intent(&sanitized);
-            Some(TranscriptCardChild {
-                label: sanitized,
-                status,
-                metadata: Vec::new(),
-                body: String::new(),
-                task_id,
-                intent,
-                identity: None,
-                agent: None,
-                model_line: None,
-                usage: None,
-                live_tail: Vec::new(),
-                activity_id: None,
-                update_sequence: 0,
-            })
+    state
+        .transcript
+        .get(entry_index)
+        .and_then(TranscriptEntry::tool_data)
+        .map(|data| {
+            data.children
+                .iter()
+                .map(|child| TranscriptCardChild {
+                    label: child.label.clone(),
+                    status: child
+                        .status
+                        .map(subagent_card_status_from_activity)
+                        .unwrap_or(TranscriptCardStatus::None),
+                    metadata: Vec::new(),
+                    body: String::new(),
+                    task_id: child.task_id.clone(),
+                    intent: child.intent.clone(),
+                    identity: None,
+                    agent: None,
+                    model_line: None,
+                    usage: None,
+                    live_tail: Vec::new(),
+                    activity_id: None,
+                    update_sequence: 0,
+                })
+                .collect()
         })
-        .collect()
-}
-
-/// Splits a subagent activity label into `(task_id, intent)`, dropping
-/// `depth N` plumbing. Handles two shapes:
-///  - `"g1 • depth 2 • implement the card"` (inline-separator) -> ("g1", "implement the card")
-///  - `"g1 inspect"` (whitespace, fallback path) -> ("g1", "inspect")
-///
-/// Falls back to `("", full_label)` when the label doesn't match the shape.
-fn parse_subagent_intent(label: &str) -> (String, String) {
-    let (task_id, rest) = extract_task_id(label);
-    if task_id.is_empty() {
-        return (String::new(), label.trim().to_string());
-    }
-    let intent = rest
-        .split([INLINE_SEPARATOR_CHAR, '·'])
-        .map(str::trim)
-        .filter(|segment| !segment.is_empty() && !segment.starts_with("depth"))
-        .collect::<Vec<_>>()
-        .join(" • ");
-    (task_id, intent)
-}
-
-/// Pulls a leading `gN` task id off the label, returning `(task_id, rest)`.
-/// Handles both `"gN • ..."` (separator) and `"gN ..."` (whitespace) shapes.
-fn extract_task_id(label: &str) -> (String, &str) {
-    let trimmed = label.trim();
-    let Some(rest_after_g) = trimmed.strip_prefix('g') else {
-        return (String::new(), trimmed);
-    };
-    let digits_end = rest_after_g
-        .bytes()
-        .position(|byte| !byte.is_ascii_digit())
-        .unwrap_or(rest_after_g.len());
-    if digits_end == 0 {
-        return (String::new(), trimmed);
-    }
-    let task_id = format!("g{}", &rest_after_g[..digits_end]);
-    let remainder = rest_after_g[digits_end..].trim_start_matches(['•', '·', ' ', '\t']);
-    (task_id, remainder)
+        .unwrap_or_default()
 }
 
 fn metadata_field_from_fields(fields: &[(String, String)], key: &str) -> Option<String> {
@@ -201,12 +171,12 @@ fn activity_is_descendant_of(
 }
 
 fn subagent_card_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
+    if let Some(summary) = &node.transcript_reasoning {
+        return subagent_card_reasoning_activity_lines(node, summary);
+    }
     match node.kind {
         crate::output::ActivityKind::SubagentTask if node.preview.trim().is_empty() => Vec::new(),
         crate::output::ActivityKind::Tool => subagent_card_tool_activity_lines(node),
-        crate::output::ActivityKind::Assistant if node.metadata.label.starts_with("reasoning") => {
-            subagent_card_reasoning_activity_lines(node)
-        }
         crate::output::ActivityKind::Assistant => {
             let source = if node.preview.trim().is_empty() {
                 &node.metadata.label
@@ -243,37 +213,24 @@ fn subagent_card_activity_lines(node: &crate::tui::activity::ActivityNode) -> Ve
 
 fn subagent_card_reasoning_activity_lines(
     node: &crate::tui::activity::ActivityNode,
+    summary: &crate::tui::activity::ActivityReasoningSummary,
 ) -> Vec<String> {
     let label = subagent_card_sanitized_line(&node.metadata.label)
         .unwrap_or_else(|| "reasoning".to_string());
-    let latest = node
-        .metadata
-        .detail
+    let latest = summary
+        .latest
         .as_deref()
-        .and_then(|detail| detail.lines().rev().find(|line| !line.trim().is_empty()))
-        .and_then(subagent_card_sanitized_line)
-        .map(|line| strip_reasoning_number(&line));
-    let count = label
-        .strip_prefix("reasoning summaries ×")
-        .and_then(|count| count.parse::<usize>().ok());
+        .and_then(subagent_card_sanitized_line);
+    let count = summary.count;
 
     match (count, latest) {
         (Some(0 | 1), Some(latest)) => vec![format!("reasoning • {latest}")],
         (Some(count), Some(latest)) => {
             vec![format!("reasoning summaries ×{count} • {latest}")]
         }
-        (_, Some(latest)) if !label.contains('•') => vec![format!("reasoning • {latest}")],
+        (_, Some(latest)) => vec![format!("reasoning • {latest}")],
         _ => vec![label],
     }
-}
-
-fn strip_reasoning_number(line: &str) -> String {
-    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-    line.get(digits..)
-        .and_then(|rest| rest.strip_prefix('.'))
-        .map(str::trim_start)
-        .unwrap_or(line)
-        .to_string()
 }
 
 fn subagent_card_tool_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
@@ -396,14 +353,6 @@ fn subagent_card_status_from_activity(status: ActivityStatus) -> TranscriptCardS
     match status {
         ActivityStatus::Queued => TranscriptCardStatus::None,
         status => transcript_status_from_activity(status),
-    }
-}
-
-fn subagent_card_status_from_text(text: &str) -> TranscriptCardStatus {
-    if text.trim() == "queued" {
-        TranscriptCardStatus::None
-    } else {
-        status_from_text(text)
     }
 }
 

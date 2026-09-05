@@ -1453,3 +1453,105 @@ fn pre_v2_backup_preserves_source_permission_mode() {
         & 0o777;
     assert_eq!(backup_mode, 0o640);
 }
+
+#[test]
+fn concurrent_disabled_list_mutations_preserve_every_change() {
+    for scope in [SettingsScope::Global, SettingsScope::Project] {
+        for kind in [
+            SettingsListKind::Skills,
+            SettingsListKind::Tools,
+            SettingsListKind::Subagents,
+            SettingsListKind::Models,
+        ] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (paths, _) = paths_with_local_settings(&temp);
+            let barrier = std::sync::Barrier::new(8);
+            std::thread::scope(|threads| {
+                let handles: Vec<_> = (0..8)
+                    .map(|index| {
+                        let paths = &paths;
+                        let barrier = &barrier;
+                        threads.spawn(move || {
+                            barrier.wait();
+                            let name = format!("entry-{index}");
+                            match kind {
+                                SettingsListKind::Skills => {
+                                    set_skill_disabled_for_scope(paths, scope, &name, true)
+                                }
+                                SettingsListKind::Tools => {
+                                    set_tool_disabled(paths, scope, &name, true)
+                                }
+                                SettingsListKind::Subagents => {
+                                    set_subagent_profile_disabled(paths, scope, &name, true)
+                                }
+                                SettingsListKind::Models => {
+                                    set_model_disabled_for_scope(paths, scope, &name, true)
+                                }
+                            }
+                            .unwrap();
+                        })
+                    })
+                    .collect();
+                for handle in handles {
+                    handle.join().unwrap();
+                }
+            });
+            let names = disabled_names_for_modal_scope(&paths, scope, kind).unwrap();
+            assert_eq!(
+                names,
+                (0..8).map(|index| format!("entry-{index}")).collect(),
+                "{scope:?} {kind:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_project_disabled_lists_override_inheritance_and_preserve_unknown_fields() {
+    for (kind, pointer) in [
+        (SettingsListKind::Skills, "/knowledge/skills"),
+        (SettingsListKind::Tools, "/capabilities/tools"),
+        (SettingsListKind::Subagents, "/agent/subagents"),
+        (SettingsListKind::Models, "/providers/catalog"),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local) = paths_with_local_settings(&temp);
+        let set_disabled = |scope, name: &str, disabled| match kind {
+            SettingsListKind::Skills => set_skill_disabled_for_scope(&paths, scope, name, disabled),
+            SettingsListKind::Tools => set_tool_disabled(&paths, scope, name, disabled),
+            SettingsListKind::Subagents => {
+                set_subagent_profile_disabled(&paths, scope, name, disabled)
+            }
+            SettingsListKind::Models => set_model_disabled_for_scope(&paths, scope, name, disabled),
+        };
+        set_disabled(SettingsScope::Global, "inherited", true).unwrap();
+        let mut raw = json!({});
+        let segments: Vec<_> = pointer.trim_start_matches('/').split('/').collect();
+        super::super::json::set_path(&mut raw, &segments, json!({"future": {"keep": true}}))
+            .unwrap();
+        fs::write(&local, serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(
+            set_disabled(SettingsScope::Project, "inherited", false)
+                .unwrap()
+                .is_empty()
+        );
+        // A no-op enable must also retain the explicit empty override.
+        set_disabled(SettingsScope::Project, "absent", false).unwrap();
+        set_disabled(SettingsScope::Global, "later-global", true).unwrap();
+        let local_raw: serde_json::Value =
+            serde_json::from_slice(&fs::read(&local).unwrap()).unwrap();
+        assert_eq!(
+            local_raw.pointer(&format!("{pointer}/disabled")),
+            Some(&json!([]))
+        );
+        assert_eq!(
+            local_raw.pointer(&format!("{pointer}/future")),
+            Some(&json!({"keep": true}))
+        );
+        assert!(
+            disabled_names_for_modal_scope(&paths, SettingsScope::Project, kind)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

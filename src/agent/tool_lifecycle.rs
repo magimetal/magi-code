@@ -198,6 +198,7 @@ pub(crate) fn execute_tool_call(
                         summary: Box::new(tool_display_summary(&call, &result)),
                         call: Box::new(display_tool_result_call(&call, &context)),
                         result: Box::new(result.clone()),
+                        changed_paths: Vec::new(),
                     })?;
                 }
                 let provider_result = ProviderToolResult {
@@ -227,6 +228,7 @@ pub(crate) fn execute_tool_call(
                         summary: Box::new(tool_display_summary(&call, &result)),
                         call: Box::new(display_tool_result_call(&call, &context)),
                         result: Box::new(result.clone()),
+                        changed_paths: Vec::new(),
                     })?;
                 }
                 return Ok(ToolExecutionOutcome::BeforeHookFailed {
@@ -247,6 +249,7 @@ pub(crate) fn execute_tool_call(
                 display: ToolResultDisplay::default(),
             },
             touched_paths: Vec::new(),
+            changed_paths: Vec::new(),
         },
         |tools| {
             tools.dispatch_with_context_outcome(&call.name, call.arguments.clone(), context.clone())
@@ -270,6 +273,7 @@ pub(crate) fn execute_tool_call(
             summary: Box::new(tool_display_summary(&call, &result)),
             call: Box::new(display_tool_result_call(&call, &context)),
             result: Box::new(result.clone()),
+            changed_paths: dispatch_outcome.changed_paths,
         })?;
     }
     let provider_output = tools
@@ -1181,7 +1185,21 @@ while True:
                     .as_str()
                     .is_some_and(|content| content.contains("boom from lifecycle"))
         }));
-        assert!(capture.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { result, .. } if result.content.contains("boom from lifecycle"))));
+        assert!(capture.outputs.iter().any(|event| matches!(
+            event,
+            OutputEvent::ToolResult { result, changed_paths, .. }
+                if result.content.contains("boom from lifecycle")
+                    && changed_paths == &vec![temp.path().canonicalize().unwrap().join("lib.rs")]
+        )));
+        let recorded = session.read_events().unwrap();
+        let recorded_result = recorded
+            .iter()
+            .find(|event| event.event_type == "tool_result")
+            .unwrap();
+        assert_eq!(
+            recorded_result.payload,
+            json!({"call_id": "call_lsp", "result": tool_result})
+        );
     }
 
     #[test]
@@ -1197,7 +1215,8 @@ while True:
             .and_then(|rest| rest.split(']').next())
             .expect("hashline tag");
         let mut session_persistence = SessionPersistence::new(None, temp.path());
-        let mut output_sink = None;
+        let mut capture = CaptureSink::default();
+        let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
 
         let outcome = execute_tool_call(
             Some(&tools),
@@ -1220,6 +1239,11 @@ while True:
         assert!(tool_result.success, "{}", tool_result.content);
         assert!(tool_result.content.contains("DIAGNOSTICS"));
         assert!(tool_result.content.contains("boom from lifecycle"));
+        assert!(capture.outputs.iter().any(|event| matches!(
+            event,
+            OutputEvent::ToolResult { changed_paths, .. }
+                if changed_paths == &vec![temp.path().canonicalize().unwrap().join("lib.rs")]
+        )));
     }
 
     #[test]

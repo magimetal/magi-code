@@ -991,6 +991,10 @@ fn subagent_provider_retry_skips_task_after_file_write() {
 
     assert_eq!(output.results[0].status, SubagentStatus::Failed);
     assert!(temp.path().join("child.txt").exists());
+    assert_eq!(
+        output.results[0].changed_files,
+        vec![temp.path().canonicalize().unwrap().join("child.txt")]
+    );
     assert_eq!(provider.requests.lock().unwrap().len(), 2);
 }
 
@@ -1288,46 +1292,101 @@ fn child_session_creation_failure_is_reported() {
 }
 
 #[test]
-fn changed_files_reports_successful_write_and_hash_edit_only_sorted_unique() {
-    let results = vec![
-        ToolResult {
-            tool_name: "bash".into(),
-            success: true,
-            content: String::new(),
-            metadata: json!({"path":"z.txt"}),
-            display: crate::tools::ToolResultDisplay::default(),
-        },
-        ToolResult {
-            tool_name: "write".into(),
-            success: false,
-            content: String::new(),
-            metadata: json!({"path":"b.txt"}),
-            display: crate::tools::ToolResultDisplay::default(),
-        },
-        ToolResult {
-            tool_name: "write".into(),
-            success: true,
-            content: String::new(),
-            metadata: json!({"path":"b.txt"}),
-            display: crate::tools::ToolResultDisplay::default(),
-        },
-        ToolResult {
-            tool_name: "hash_edit".into(),
-            success: true,
-            content: String::new(),
-            metadata: json!({"path":"a.txt"}),
-            display: crate::tools::ToolResultDisplay::default(),
-        },
-        ToolResult {
-            tool_name: "write".into(),
-            success: true,
-            content: String::new(),
-            metadata: json!({"path":"b.txt"}),
-            display: crate::tools::ToolResultDisplay::default(),
-        },
-    ];
-    assert_eq!(
-        changed_files_from_tool_results(&results),
-        vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")]
-    );
+fn subagent_result_reports_multi_file_edits_moves_and_deletions_even_on_failure() {
+    struct EditingProvider {
+        step: AtomicUsize,
+        fail_on_continuation: bool,
+    }
+
+    impl Provider for EditingProvider {
+        fn stream_cancellable(
+            &self,
+            request: ProviderRequest,
+            _cancellation: &AgentCancellation,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            match self.step.fetch_add(1, Ordering::SeqCst) {
+                0 => on_event(ProviderEvent::ToolCall(ToolCall {
+                    id: "read-files".into(),
+                    name: "read".into(),
+                    arguments: json!({"paths": ["edit.txt", "source.txt", "delete.txt"]}),
+                }))?,
+                1 => {
+                    let results = request.tool_results();
+                    let headers: Vec<_> = results[0]
+                        .output
+                        .lines()
+                        .filter(|line| line.starts_with('[') && line.contains('#'))
+                        .collect();
+                    assert_eq!(headers.len(), 3, "{}", results[0].output);
+                    on_event(ProviderEvent::ToolCall(ToolCall {
+                        id: "edit-files".into(),
+                        name: "hash_edit".into(),
+                        arguments: json!({"input": format!(
+                            "{}\nSWAP 1.=1:\n+updated\n{}\nMV moved.txt\n{}\nREM",
+                            headers[0], headers[1], headers[2]
+                        )}),
+                    }))?;
+                }
+                _ => {
+                    if self.fail_on_continuation {
+                        anyhow::bail!("provider failed after edits");
+                    }
+                    on_event(ProviderEvent::TextDelta("done".into()))?;
+                }
+            }
+            on_event(ProviderEvent::Done)
+        }
+    }
+
+    for fail_on_continuation in [false, true] {
+        let temp = tempfile::TempDir::new().unwrap();
+        for name in ["edit.txt", "source.txt", "delete.txt"] {
+            std::fs::write(temp.path().join(name), "original\n").unwrap();
+        }
+        let provider = Arc::new(EditingProvider {
+            step: AtomicUsize::new(0),
+            fail_on_continuation,
+        });
+        let output = run_subagents(
+            SubagentsArgs {
+                concurrency: None,
+                tasks: vec![SubagentTask {
+                    intent: "edit, move, and delete child files".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            config(provider, temp.path()),
+        )
+        .unwrap();
+        assert_eq!(
+            output.results[0].status,
+            if fail_on_continuation {
+                SubagentStatus::Failed
+            } else {
+                SubagentStatus::Completed
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join("edit.txt")).unwrap(),
+            "updated\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join("moved.txt")).unwrap(),
+            "original\n"
+        );
+        assert!(!temp.path().join("source.txt").exists());
+        assert!(!temp.path().join("delete.txt").exists());
+        assert_eq!(
+            output.results[0].changed_files,
+            ["delete.txt", "edit.txt", "moved.txt", "source.txt"].map(|name| temp
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join(name))
+        );
+    }
 }

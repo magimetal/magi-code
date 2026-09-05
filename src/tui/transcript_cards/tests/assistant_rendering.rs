@@ -7,7 +7,7 @@ fn activity_preview_updates_invalidate_generic_tool_card_projection() {
     state
         .transcript
         .push_back("tool: ⟳ dynamic_tool • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),

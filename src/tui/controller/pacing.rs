@@ -261,28 +261,6 @@ mod tests {
     }
 
     #[test]
-    fn drain_result_equality_includes_theme_fields() {
-        let mut left = DrainResult::default();
-        left.theme_catalog_loaded.push((1, Err("left".to_string())));
-        let mut right = DrainResult::default();
-        right
-            .theme_catalog_loaded
-            .push((1, Err("right".to_string())));
-
-        assert_ne!(left, right);
-
-        let mut left = DrainResult::default();
-        left.theme_persisted
-            .push((1, "theme".to_string(), 2, Ok(())));
-        let mut right = DrainResult::default();
-        right
-            .theme_persisted
-            .push((1, "other".to_string(), 2, Ok(())));
-
-        assert_ne!(left, right);
-    }
-
-    #[test]
     fn tail_drain_merge_keeps_theme_completion_after_first_event() {
         let (sender, receiver) = bounded::<TuiEvent>(2);
         sender

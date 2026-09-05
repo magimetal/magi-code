@@ -10,6 +10,7 @@ use unicode_width::UnicodeWidthStr;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ActiveToolTranscript {
     pub(super) index: usize,
+    pub(super) tool_name: String,
     pub(super) label: String,
     pub(super) activity: String,
     pub(super) subagents: Option<ActiveSubagentTranscript>,
@@ -62,7 +63,28 @@ impl ActiveToolTranscript {
         transcript::sanitize_preview(&line)
     }
     pub(super) fn render_entry(&self) -> transcript::TranscriptEntry {
-        transcript::TranscriptEntry::tool(self.render_body())
+        transcript::TranscriptEntry::tool(
+            self.render_body(),
+            transcript::TranscriptToolData {
+                identity: transcript::TranscriptToolIdentity::Named {
+                    name: self.tool_name.clone(),
+                    status: Some(ActivityStatus::Running),
+                },
+                children: self
+                    .subagents
+                    .as_ref()
+                    .map(|subagents| {
+                        subagents
+                            .tasks
+                            .iter()
+                            .map(|task| {
+                                transcript::subagent_summary(&task.label, Some(task.status))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            },
+        )
     }
 }
 
@@ -385,6 +407,10 @@ impl MissionControlState {
                     id.clone(),
                     ActivityNode {
                         id: id.clone(),
+                        transcript_tool_name: None,
+                        transcript_subagent: None,
+                        transcript_reasoning: None,
+                        transcript_bash_command: None,
                         parent_id: attached_parent_id,
                         parent_provenance,
                         kind: kind.clone(),
@@ -427,6 +453,10 @@ impl MissionControlState {
                         id.clone(),
                         ActivityNode {
                             id: id.clone(),
+                            transcript_tool_name: None,
+                            transcript_subagent: None,
+                            transcript_reasoning: None,
+                            transcript_bash_command: None,
                             parent_id: None,
                             parent_provenance: ActivityParentProvenance::Unavailable,
                             kind: ActivityKind::Diagnostic,
@@ -482,6 +512,10 @@ impl MissionControlState {
                         id.clone(),
                         ActivityNode {
                             id: id.clone(),
+                            transcript_tool_name: None,
+                            transcript_subagent: None,
+                            transcript_reasoning: None,
+                            transcript_bash_command: None,
                             parent_id: None,
                             parent_provenance: ActivityParentProvenance::Unavailable,
                             kind: ActivityKind::Tool,
@@ -549,6 +583,10 @@ impl MissionControlState {
                         id.clone(),
                         ActivityNode {
                             id: id.clone(),
+                            transcript_tool_name: None,
+                            transcript_subagent: None,
+                            transcript_reasoning: None,
+                            transcript_bash_command: None,
                             parent_id: None,
                             parent_provenance: ActivityParentProvenance::Unavailable,
                             kind: ActivityKind::Diagnostic,
@@ -595,6 +633,9 @@ impl MissionControlState {
             }
         }
 
+        if let Some(node) = self.nodes.get_mut(&activity_event_id) {
+            node.refresh_transcript_data();
+        }
         self.mark_activity_updated(&activity_event_id);
         invalidate_selected_detail |=
             self.activity_update_affects_selected_detail(&previous_selected, &activity_event_id);
@@ -697,14 +738,15 @@ impl MissionControlState {
     }
 
     fn transcript_activity_entries_for_event(&self, id: &ActivityId) -> Vec<usize> {
-        if self.transcript_activity_links.is_empty() {
+        if self.transcript.activity_links().is_empty() {
             return Vec::new();
         }
-        self.transcript_activity_links
+        self.transcript
+            .activity_links()
             .iter()
             .filter_map(|(index, link)| {
                 self.activity_event_affects_transcript_link(id, &link.activity_id)
-                    .then(|| self.transcript_local_index(*index))
+                    .then(|| self.transcript_local_index(index.index()))
                     .flatten()
             })
             .collect()

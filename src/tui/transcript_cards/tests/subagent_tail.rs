@@ -53,7 +53,10 @@ fn subagent_card_rows_deduplicate_tool_names_and_format_reasoning_counts() {
 
 #[test]
 fn subagent_card_live_tail_uses_five_latest_lines_from_one_streaming_agent() {
-    let mut state = MissionControlState::default();
+    let mut state = MissionControlState {
+        subagent_card_rows: 5,
+        ..Default::default()
+    };
     append_subagent_card_batch(&mut state, "stream-tail", &[ActivityStatus::Running]);
     let task = ActivityId::new("stream-tail/g1");
     let assistant = ActivityId::new("stream-tail/g1/assistant");
@@ -144,5 +147,50 @@ fn subagent_card_live_tail_uses_plain_category_labels_without_duplicates() {
             "subagent batch • 2 tasks",
             "compaction • reclaim context",
         ]
+    );
+}
+
+#[test]
+fn reasoning_tail_uses_ingested_summary_and_refreshes_on_final_event() {
+    let mut state = MissionControlState::default();
+    append_subagent_card_batch(&mut state, "typed-reasoning", &[ActivityStatus::Running]);
+    let id = ActivityId::new("typed-reasoning/g1/reasoning");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(ActivityId::new("typed-reasoning/g1")),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::reasoning(&["checked inputs".into(), "planned fix".into()]),
+    });
+    // Changing display text must not change the decoded meaning during projection.
+    let node = state.nodes.get_mut(&id).unwrap();
+    node.metadata = ActivityMetadata::new("agent");
+    assert_eq!(
+        project_cards(&state)[0].children[0].live_tail,
+        ["reasoning summaries ×2 • planned fix"]
+    );
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id: id.clone(),
+        preview: String::new(),
+        metadata: Some(ActivityMetadata::reasoning(&[
+            "checked inputs".into(),
+            "planned fix".into(),
+            "verified fix".into(),
+        ])),
+        status: Some(ActivityStatus::Success),
+    });
+    assert_eq!(
+        project_cards(&state)[0].children[0].live_tail,
+        ["reasoning summaries ×3 • verified fix"]
+    );
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "finished".into(),
+        metadata: Some(ActivityMetadata::new("agent")),
+        status: Some(ActivityStatus::Success),
+    });
+    assert_eq!(
+        project_cards(&state)[0].children[0].live_tail,
+        ["agent • finished"]
     );
 }

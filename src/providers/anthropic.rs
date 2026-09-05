@@ -137,7 +137,7 @@ impl<T: HttpTransport + Send + Sync> crate::providers::Provider for AnthropicPro
             self.build_http_request(&request),
             cancellation,
             semantic_progress_timeout,
-            AnthropicStreamParser::default(),
+            AnthropicStreamParser::default,
             on_event,
         )
     }

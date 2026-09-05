@@ -173,6 +173,15 @@ pub(crate) fn update_settings_for_scope_preserving_unknown_top_level_fields(
     scope: SettingsScope,
     mutate: impl FnOnce(&mut Settings),
 ) -> anyhow::Result<()> {
+    update_settings_for_scope_with_disabled_list(paths, scope, None, mutate)
+}
+
+pub(super) fn update_settings_for_scope_with_disabled_list(
+    paths: &McPaths,
+    scope: SettingsScope,
+    explicit_disabled_list: Option<SettingsListKind>,
+    mutate: impl FnOnce(&mut Settings),
+) -> anyhow::Result<()> {
     update_settings_json(paths, scope, |raw| {
         let before: Settings = if scope == SettingsScope::Project {
             let global_raw = read_settings_json_or_empty(&paths.settings_file)?;
@@ -183,10 +192,19 @@ pub(crate) fn update_settings_for_scope_preserving_unknown_top_level_fields(
         } else {
             serde_json::from_value(raw.clone())?
         };
+        if explicit_disabled_list.is_some() {
+            validate_settings(&before)?;
+        }
         let mut after = before.clone();
         mutate(&mut after);
         validate_settings(&after)?;
-        update_raw_from_settings(raw, &before, &after, scope)
+        update_raw_from_settings(raw, &before, &after, scope)?;
+        if scope == SettingsScope::Project
+            && let Some(kind) = explicit_disabled_list
+        {
+            preserve_explicit_disabled_list(raw, &after, kind)?;
+        }
+        Ok(())
     })?;
     Ok(())
 }
@@ -376,21 +394,20 @@ fn is_dynamic_map(path: &[&str]) -> bool {
 pub(super) const KNOWN_SUBAGENTS_KEYS: &[&str] =
     &["disabled", "schema_validation_max_retries", "execution"];
 
-pub(super) fn preserve_explicit_empty_disabled_list(
-    paths: &McPaths,
-    scope: SettingsScope,
+fn preserve_explicit_disabled_list(
+    raw: &mut Value,
+    settings: &Settings,
     kind: SettingsListKind,
 ) -> anyhow::Result<()> {
-    update_settings_json(paths, scope, |raw| {
-        let (group, key): (&[&str], &str) = match kind {
-            SettingsListKind::Skills => (&["knowledge", "skills"], "disabled"),
-            SettingsListKind::Tools => (&["capabilities", "tools"], "disabled"),
-            SettingsListKind::Subagents => (&["agent", "subagents"], "disabled"),
-            SettingsListKind::Models => (&["providers", "catalog"], "disabled"),
-        };
+    let (group, list): (&[&str], &[String]) = match kind {
+        SettingsListKind::Skills => (&["knowledge", "skills"], &settings.skills.disabled),
+        SettingsListKind::Tools => (&["capabilities", "tools"], &settings.tools.disabled),
+        SettingsListKind::Subagents => (&["agent", "subagents"], &settings.subagents.disabled),
+        SettingsListKind::Models => (&["providers", "catalog"], &settings.models.disabled),
+    };
+    if list.is_empty() {
         let group_value = value_at_path_mut_or_create(raw, group)?;
-        group_value.insert(key.to_string(), serde_json::Value::Array(Vec::new()));
-        Ok(())
-    })?;
+        group_value.insert("disabled".to_string(), Value::Array(Vec::new()));
+    }
     Ok(())
 }

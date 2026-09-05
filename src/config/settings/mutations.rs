@@ -17,8 +17,9 @@ use super::{
     core::{AppearanceSettings, Settings, SettingsListKind, SettingsScope},
     json::{has_path, set_path},
     persistence::{
-        preserve_explicit_empty_disabled_list, read_settings, read_settings_for_scope,
+        read_settings, read_settings_for_scope,
         update_settings_for_scope_preserving_unknown_top_level_fields,
+        update_settings_for_scope_with_disabled_list,
         update_settings_preserving_unknown_top_level_fields,
     },
     validation::{validate_mcp_server_name, validate_settings},
@@ -223,30 +224,22 @@ fn update_disabled_name_for_scope(
     if name.is_empty() {
         anyhow::bail!("setting name must be non-empty");
     }
-    let mut effective = if scope == SettingsScope::Project {
-        // A project file can be a partial override, so derive the list from
-        // the validated effective settings even when the local list exists.
-        disabled_names_from_settings(&read_settings(paths)?, kind)
-    } else {
-        disabled_names_from_settings(&read_settings_for_scope(paths, scope)?, kind)
-    };
-    if disabled {
-        effective.insert(name.to_string());
-    } else {
-        effective.remove(name);
-    }
-    let list = effective.iter().cloned().collect::<Vec<_>>();
-    update_settings_for_scope_preserving_unknown_top_level_fields(paths, scope, |settings| {
+    let mut effective = BTreeSet::new();
+    update_settings_for_scope_with_disabled_list(paths, scope, Some(kind), |settings| {
+        effective = disabled_names_from_settings(settings, kind);
+        if disabled {
+            effective.insert(name.to_string());
+        } else {
+            effective.remove(name);
+        }
+        let list = effective.iter().cloned().collect();
         match kind {
-            SettingsListKind::Skills => settings.skills.disabled = list.clone(),
-            SettingsListKind::Tools => settings.tools.disabled = list.clone(),
-            SettingsListKind::Subagents => settings.subagents.disabled = list.clone(),
-            SettingsListKind::Models => settings.models.disabled = list.clone(),
+            SettingsListKind::Skills => settings.skills.disabled = list,
+            SettingsListKind::Tools => settings.tools.disabled = list,
+            SettingsListKind::Subagents => settings.subagents.disabled = list,
+            SettingsListKind::Models => settings.models.disabled = list,
         }
     })?;
-    if scope == SettingsScope::Project && list.is_empty() {
-        preserve_explicit_empty_disabled_list(paths, scope, kind)?;
-    }
     Ok(effective)
 }
 

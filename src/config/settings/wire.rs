@@ -19,11 +19,7 @@ use super::{
     helpers::default_file_autocomplete_respects_gitignore,
     providers::{ProviderStreamSettings, SelectedModelSettings, TtsrSettings},
     services::{LspSettings, McpServersSettings},
-    tools::{
-        AstGrepToolSettings, BashToolSettings, FindToolSettings, GrepToolSettings,
-        HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, SubagentsToolSettings,
-        ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings, WriteToolSettings,
-    },
+    tools::{SubagentsToolSettings, ToolSettings},
 };
 use crate::config::{CustomProviderConfig, HookSettings};
 
@@ -75,129 +71,156 @@ struct SettingsSchema {
     #[schemars(range(min = 2, max = 2))]
     pub schema_version: u64,
     #[serde(default)]
+    #[schemars(skip_serializing_if = "omit_schema_default")]
     pub agent: AgentSettingsSchema,
     #[serde(default)]
+    #[schemars(skip_serializing_if = "omit_schema_default")]
     pub providers: ProvidersSettingsSchema,
     #[serde(default)]
+    #[schemars(skip_serializing_if = "omit_schema_default")]
     pub capabilities: CapabilitiesSettingsSchema,
     #[serde(default)]
+    #[schemars(skip_serializing_if = "omit_schema_default")]
     pub knowledge: KnowledgeSettingsSchema,
     #[serde(default)]
+    #[schemars(skip_serializing_if = "omit_schema_default")]
     pub automation: AutomationSettingsSchema,
     #[serde(default)]
     pub sessions: SessionsSettingsSchema,
     #[serde(default)]
+    #[schemars(skip_serializing_if = "omit_schema_default")]
     pub interface: InterfaceSettingsSchema,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+// These private wire groups are shared by reading, writing, and schema generation.
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 struct AgentSettingsSchema {
-    #[serde(default)]
-    pub primary_agent: Option<String>,
-    #[serde(default)]
-    pub model: SelectedModelSettings,
-    #[serde(default)]
-    pub fast: FastSettings,
-    #[serde(default)]
-    pub context: Option<crate::context::ContextBudget>,
-    #[serde(default)]
-    pub compaction: CompactionSettings,
-    #[serde(default)]
-    pub subagents: AgentSubagentsSettingsSchema,
-    #[serde(default)]
-    pub reminders: TtsrSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(!skip_serializing_if)]
+    primary_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    model: SelectedModelSettings,
+    #[serde(default, skip_serializing_if = "FastSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    fast: FastSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(!skip_serializing_if)]
+    context: Option<crate::context::ContextBudget>,
+    #[serde(default, skip_serializing_if = "CompactionSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    compaction: CompactionSettings,
+    #[serde(
+        default,
+        skip_serializing_if = "AgentSubagentsSettingsSchema::is_default"
+    )]
+    subagents: AgentSubagentsSettingsSchema,
+    #[serde(default, skip_serializing_if = "TtsrSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    reminders: TtsrSettings,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = subagents_schema_defaults)]
 struct AgentSubagentsSettingsSchema {
-    #[serde(default)]
-    pub disabled: Vec<String>,
-    #[serde(default)]
-    pub schema_validation_max_retries: Option<u64>,
-    #[serde(default)]
-    pub execution: SubagentsToolSettings,
+    #[serde(flatten)]
+    settings: super::agent::SubagentsSettings,
+    #[serde(default, skip_serializing_if = "SubagentsToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    execution: SubagentsToolSettings,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+impl AgentSubagentsSettingsSchema {
+    fn is_default(&self) -> bool {
+        self.settings == super::agent::SubagentsSettings::default() && self.execution.is_default()
+    }
+}
+
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 struct ProvidersSettingsSchema {
-    #[serde(default)]
-    pub openai_codex: OpenAiCodexSettings,
-    #[serde(default)]
-    pub openai_responses: OpenAiResponsesSettings,
-    #[serde(default)]
-    pub anthropic: AnthropicProviderSettingsSchema,
-    #[serde(default)]
-    pub custom: BTreeMap<String, CustomProviderConfig>,
-    #[serde(default)]
-    pub catalog: ModelsSettings,
-    #[serde(default)]
-    pub streaming: ProviderStreamSettings,
+    #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    openai_codex: OpenAiCodexSettings,
+    #[serde(default, skip_serializing_if = "OpenAiResponsesSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    openai_responses: OpenAiResponsesSettings,
+    #[serde(
+        default,
+        skip_serializing_if = "AnthropicProviderSettingsSchema::is_default"
+    )]
+    anthropic: AnthropicProviderSettingsSchema,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(!skip_serializing_if)]
+    custom: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default, skip_serializing_if = "ModelsSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    catalog: ModelsSettings,
+    #[serde(default, skip_serializing_if = "ProviderStreamSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    streaming: ProviderStreamSettings,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 struct AnthropicProviderSettingsSchema {
-    #[serde(default)]
-    pub cache_ttl: Option<AnthropicCacheTtl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(!skip_serializing_if)]
+    cache_ttl: Option<AnthropicCacheTtl>,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+impl AnthropicProviderSettingsSchema {
+    fn is_default(&self) -> bool {
+        self.cache_ttl.is_none()
+    }
+}
+
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 struct CapabilitiesSettingsSchema {
-    #[serde(default)]
-    pub tools: ToolCapabilitiesSettingsSchema,
-    #[serde(default)]
-    pub mcp: McpServersSettings,
-    #[serde(default)]
-    pub lsp: LspSettings,
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(with = "ToolCapabilitiesSettingsSchema")]
+    tools: ToolSettings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(!skip_serializing_if)]
+    mcp: McpServersSettings,
+    #[serde(default, skip_serializing_if = "LspSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    lsp: LspSettings,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
-struct ToolCapabilitiesSettingsSchema {
-    #[serde(default)]
-    pub read: ReadToolSettings,
-    #[serde(default)]
-    pub view_image: ViewImageToolSettings,
-    #[serde(default)]
-    pub hash_edit: HashEditToolSettings,
-    #[serde(default)]
-    pub write: WriteToolSettings,
-    #[serde(default)]
-    pub grep: GrepToolSettings,
-    #[serde(default)]
-    pub find: FindToolSettings,
-    #[serde(default)]
-    pub list_files: ListFilesToolSettings,
-    #[serde(default)]
-    pub ast_grep: AstGrepToolSettings,
-    #[serde(default)]
-    pub bash: BashToolSettings,
-    #[serde(default)]
-    pub output_compression: ToolOutputCompressionSettings,
-    #[serde(default)]
-    pub disabled: Vec<String>,
+// Reuse the tool wire schema, excluding execution (owned by agent.subagents).
+struct ToolCapabilitiesSettingsSchema;
+
+impl JsonSchema for ToolCapabilitiesSettingsSchema {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ToolCapabilitiesSettingsSchema".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let mut schema = ToolSettings::json_schema(generator);
+        if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+            properties.remove("subagents");
+        }
+        schema
+    }
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 struct KnowledgeSettingsSchema {
-    #[serde(default)]
-    pub instructions: InstructionsSettings,
-    #[serde(default)]
-    pub skills: SkillsSettings,
+    #[serde(default, skip_serializing_if = "InstructionsSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    instructions: InstructionsSettings,
+    #[serde(default, skip_serializing_if = "SkillsSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    skills: SkillsSettings,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 struct AutomationSettingsSchema {
-    #[serde(default)]
-    pub hooks: HookSettings,
-    #[serde(default)]
-    pub integrations: IntegrationsSettings,
+    #[serde(default, skip_serializing_if = "HookSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    hooks: HookSettings,
+    #[serde(default, skip_serializing_if = "IntegrationsSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    integrations: IntegrationsSettings,
 }
 
 #[allow(dead_code)]
@@ -205,36 +228,91 @@ struct AutomationSettingsSchema {
 struct SessionsSettingsSchema {
     #[serde(default = "default_session_retention_days")]
     pub retention_days: u64,
-    #[serde(default)]
-    pub titles: SessionTitleSettings,
+    #[serde(flatten)]
+    titles: SessionTitlesWire,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+// Retention belongs to SessionSettings, not the mutable Settings projection.
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+struct SessionTitlesWire {
+    #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    titles: SessionTitleSettings,
+}
+
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 struct InterfaceSettingsSchema {
-    #[serde(default)]
-    pub appearance: AppearanceSettings,
-    #[serde(default)]
-    pub no_color: Option<bool>,
-    #[serde(default)]
-    pub tui: InterfaceTuiSettingsSchema,
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(!skip_serializing_if)]
+    appearance: AppearanceSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(!skip_serializing_if)]
+    no_color: Option<bool>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    tui: InterfaceTuiSettingsSchema,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+#[derive(Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = tui_schema_defaults)]
 struct InterfaceTuiSettingsSchema {
-    #[serde(default)]
-    #[schemars(range(min = 1, max = 50))]
-    pub subagent_card_rows: Option<usize>,
-    #[serde(default)]
-    pub autocomplete: AutocompleteSettingsSchema,
+    #[serde(flatten)]
+    settings: super::agent::TuiSettings,
+    #[serde(default, skip_serializing_if = "is_default")]
+    autocomplete: AutocompleteSettingsSchema,
 }
 
-#[allow(dead_code)]
-#[derive(Default, JsonSchema)]
+#[derive(PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = implicit_additional_properties)]
 struct AutocompleteSettingsSchema {
-    #[serde(default = "default_file_autocomplete_respects_gitignore")]
-    pub respects_gitignore: bool,
+    #[serde(
+        default = "default_file_autocomplete_respects_gitignore",
+        skip_serializing_if = "is_true"
+    )]
+    #[schemars(!skip_serializing_if)]
+    respects_gitignore: bool,
+    #[serde(default, flatten)]
+    extra: BTreeMap<String, Value>,
+}
+
+impl Default for AutocompleteSettingsSchema {
+    fn default() -> Self {
+        Self {
+            respects_gitignore: default_file_autocomplete_respects_gitignore(),
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+// Keep the published schema's default annotations independent of sparse writes.
+fn omit_schema_default<T>(_: &T) -> bool {
+    true
+}
+
+fn implicit_additional_properties(schema: &mut schemars::Schema) {
+    schema.remove("additionalProperties");
+}
+
+fn subagents_schema_defaults(schema: &mut schemars::Schema) {
+    implicit_additional_properties(schema);
+    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+        properties["disabled"]["default"] = json!([]);
+        properties["schema_validation_max_retries"]["default"] = Value::Null;
+    }
+}
+
+fn tui_schema_defaults(schema: &mut schemars::Schema) {
+    implicit_additional_properties(schema);
+    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+        properties["subagent_card_rows"]["default"] = Value::Null;
+    }
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 impl JsonSchema for Settings {
@@ -304,150 +382,112 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
         Value::Number(SETTINGS_SCHEMA_VERSION.into()),
     );
 
-    let mut agent = Map::new();
-    let model = serde_json::to_value(&settings.selected_model)?;
-    if !settings.selected_model.is_default() {
-        agent.insert("model".to_string(), model);
-    }
-    if settings.selected_primary_agent.is_some() {
-        agent.insert(
-            "primary_agent".to_string(),
-            serde_json::to_value(&settings.selected_primary_agent)?,
-        );
-    }
-    let fast = serde_json::to_value(&settings.fast)?;
-    if !settings.fast.is_default() {
-        agent.insert("fast".to_string(), fast);
-    }
-    if let Some(context) = &settings.context {
-        agent.insert("context".to_string(), serde_json::to_value(context)?);
-    }
-    let compaction = serde_json::to_value(&settings.compaction)?;
-    if !settings.compaction.is_default() {
-        agent.insert("compaction".to_string(), compaction);
-    }
-    let mut subagents = serde_json::to_value(&settings.subagents)?;
-    if settings.tools.subagents != SubagentsToolSettings::default() {
-        ensure_object(&mut subagents, "agent.subagents")?.insert(
-            "execution".to_string(),
-            serde_json::to_value(&settings.tools.subagents)?,
-        );
-    }
-    if !value_is_empty_object(&subagents) {
-        agent.insert("subagents".to_string(), subagents);
-    }
-    let reminders = serde_json::to_value(&settings.ttsr)?;
-    if !settings.ttsr.is_default() {
-        agent.insert("reminders".to_string(), reminders);
-    }
-    if !agent.is_empty() {
-        root.insert("agent".to_string(), Value::Object(agent));
-    }
+    insert_wire_group(
+        &mut root,
+        "agent",
+        &AgentSettingsSchema {
+            primary_agent: settings.selected_primary_agent.clone(),
+            model: settings.selected_model.clone(),
+            fast: settings.fast.clone(),
+            context: settings.context.clone(),
+            compaction: settings.compaction.clone(),
+            subagents: AgentSubagentsSettingsSchema {
+                settings: settings.subagents.clone(),
+                execution: settings.tools.subagents.clone(),
+            },
+            reminders: settings.ttsr.clone(),
+        },
+    )?;
+    insert_wire_group(
+        &mut root,
+        "providers",
+        &ProvidersSettingsSchema {
+            openai_codex: settings.openai_codex.clone(),
+            openai_responses: settings.openai_responses.clone(),
+            anthropic: AnthropicProviderSettingsSchema {
+                cache_ttl: settings.anthropic_cache_ttl,
+            },
+            custom: settings.custom_providers.clone(),
+            catalog: settings.models.clone(),
+            streaming: settings.provider_stream.clone(),
+        },
+    )?;
 
-    let mut providers = Map::new();
-    let openai_codex = serde_json::to_value(&settings.openai_codex)?;
-    if !settings.openai_codex.is_default() {
-        providers.insert("openai_codex".to_string(), openai_codex);
-    }
-    let openai_responses = serde_json::to_value(&settings.openai_responses)?;
-    if !settings.openai_responses.is_default() {
-        providers.insert("openai_responses".to_string(), openai_responses);
-    }
-    if let Some(cache_ttl) = settings.anthropic_cache_ttl {
-        providers.insert("anthropic".to_string(), json!({"cache_ttl": cache_ttl}));
-    }
-    if !settings.custom_providers.is_empty() {
-        providers.insert(
-            "custom".to_string(),
-            serde_json::to_value(&settings.custom_providers)?,
-        );
-    }
-    let catalog = serde_json::to_value(&settings.models)?;
-    if !settings.models.is_default() {
-        providers.insert("catalog".to_string(), catalog);
-    }
-    let streaming = serde_json::to_value(&settings.provider_stream)?;
-    if !settings.provider_stream.is_default() {
-        providers.insert("streaming".to_string(), streaming);
-    }
-    if !providers.is_empty() {
-        root.insert("providers".to_string(), Value::Object(providers));
-    }
+    let mut tools = settings.tools.clone();
+    tools.subagents = SubagentsToolSettings::default();
+    insert_wire_group(
+        &mut root,
+        "capabilities",
+        &CapabilitiesSettingsSchema {
+            tools,
+            mcp: settings.mcp_servers.clone(),
+            lsp: settings.lsp.clone(),
+        },
+    )?;
 
-    let mut capabilities = Map::new();
-    let mut tools = serde_json::to_value(&settings.tools)?;
-    if let Some(tools_object) = tools.as_object_mut() {
-        tools_object.remove("subagents");
-        tools_object.remove("parallel_subagents");
-        tools_object.remove("ffgrep");
-        tools_object.remove("fffind");
-    }
-    if !value_is_empty_object(&tools) {
-        capabilities.insert("tools".to_string(), tools);
-    }
-    if !settings.mcp_servers.is_empty() {
-        capabilities.insert(
-            "mcp".to_string(),
-            serde_json::to_value(&settings.mcp_servers)?,
-        );
-    }
-    if !settings.lsp.is_default() {
-        capabilities.insert("lsp".to_string(), serde_json::to_value(&settings.lsp)?);
-    }
-    if !capabilities.is_empty() {
-        root.insert("capabilities".to_string(), Value::Object(capabilities));
-    }
+    insert_wire_group(
+        &mut root,
+        "knowledge",
+        &KnowledgeSettingsSchema {
+            instructions: settings.instructions.clone(),
+            skills: settings.skills.clone(),
+        },
+    )?;
+    insert_wire_group(
+        &mut root,
+        "automation",
+        &AutomationSettingsSchema {
+            hooks: settings.hooks.clone(),
+            integrations: settings.integrations.clone(),
+        },
+    )?;
 
-    let mut knowledge = Map::new();
-    let instructions = serde_json::to_value(&settings.instructions)?;
-    if !settings.instructions.is_default() {
-        knowledge.insert("instructions".to_string(), instructions);
-    }
-    let skills = serde_json::to_value(&settings.skills)?;
-    if !settings.skills.is_default() {
-        knowledge.insert("skills".to_string(), skills);
-    }
-    if !knowledge.is_empty() {
-        root.insert("knowledge".to_string(), Value::Object(knowledge));
-    }
+    insert_wire_group(
+        &mut root,
+        "sessions",
+        &SessionTitlesWire {
+            titles: settings.session_titles.clone(),
+        },
+    )?;
 
-    let mut automation = Map::new();
-    let hooks = serde_json::to_value(&settings.hooks)?;
-    if !settings.hooks.is_default() {
-        automation.insert("hooks".to_string(), hooks);
-    }
-    let integrations = serde_json::to_value(&settings.integrations)?;
-    if !settings.integrations.is_default() {
-        automation.insert("integrations".to_string(), integrations);
-    }
-    if !automation.is_empty() {
-        root.insert("automation".to_string(), Value::Object(automation));
-    }
-
-    if !settings.session_titles.is_default() {
-        root.insert(
-            "sessions".to_string(),
-            json!({"titles": serde_json::to_value(&settings.session_titles)?}),
-        );
-    }
-
-    let mut interface = Map::new();
-    if settings.no_color.is_some() {
-        interface.insert(
-            "no_color".to_string(),
-            serde_json::to_value(settings.no_color)?,
-        );
-    }
-    let mut tui = serde_json::to_value(&settings.tui)?;
-    set_autocomplete_value(&mut tui, settings.file_autocomplete_respects_gitignore)?;
-    if !settings.tui.is_default() || !settings.file_autocomplete_respects_gitignore {
-        interface.insert("tui".to_string(), tui);
-    }
-    if !interface.is_empty() {
-        root.insert("interface".to_string(), Value::Object(interface));
+    insert_wire_group(
+        &mut root,
+        "interface",
+        &InterfaceSettingsSchema {
+            appearance: AppearanceSettings::default(),
+            no_color: settings.no_color,
+            tui: {
+                let mut tui: InterfaceTuiSettingsSchema =
+                    serde_json::from_value(serde_json::to_value(&settings.tui)?)?;
+                tui.autocomplete.respects_gitignore = settings.file_autocomplete_respects_gitignore;
+                tui
+            },
+        },
+    )?;
+    // The domain TUI retains raw autocomplete keys, including explicit defaults.
+    // Preserve its historical explicit empty projection rather than dropping the group.
+    if !settings.tui.is_default() {
+        let interface = root.entry("interface").or_insert_with(|| json!({}));
+        interface
+            .as_object_mut()
+            .expect("serialized interface is an object")
+            .entry("tui")
+            .or_insert_with(|| json!({}));
     }
 
     Ok(Value::Object(root))
+}
+
+fn insert_wire_group(
+    root: &mut Map<String, Value>,
+    key: &str,
+    group: &impl Serialize,
+) -> anyhow::Result<()> {
+    let value = serde_json::to_value(group)?;
+    if !value_is_empty_object(&value) {
+        root.insert(key.to_string(), value);
+    }
+    Ok(())
 }
 
 pub(crate) fn migrate_settings_value(value: Value) -> anyhow::Result<Value> {
@@ -751,71 +791,62 @@ fn settings_from_normalized_value(value: &Value) -> anyhow::Result<Settings> {
     let root = value
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
-    let agent = group_object(root, "agent", "agent")?;
-    let providers = group_object(root, "providers", "providers")?;
-    let capabilities = group_object(root, "capabilities", "capabilities")?;
-    let knowledge = group_object(root, "knowledge", "knowledge")?;
-    let automation = group_object(root, "automation", "automation")?;
-    let sessions = group_object(root, "sessions", "sessions")?;
-    let interface = group_object(root, "interface", "interface")?;
-
-    let mut subagents_value = group_value(agent, "subagents");
-    let execution = subagents_value
-        .as_object_mut()
-        .and_then(|object| object.remove("execution"));
-    let subagents = parse_value_or_default(&subagents_value)?;
-
-    let mut tools: ToolSettings = parse_group(capabilities, "tools")?;
-    if let Some(execution) = execution {
-        tools.subagents = serde_json::from_value(execution)
-            .map_err(|error| anyhow::anyhow!("invalid agent.subagents.execution: {error}"))?;
+    // Serde structs also accept positional arrays; settings groups must remain objects.
+    for key in [
+        "agent",
+        "providers",
+        "capabilities",
+        "knowledge",
+        "automation",
+        "sessions",
+        "interface",
+    ] {
+        group_object(root, key, key)?;
     }
+    let providers_group = group_object(root, "providers", "providers")?;
+    group_object(providers_group, "anthropic", "providers.anthropic")?;
+    let interface_group = group_object(root, "interface", "interface")?;
+    let tui_group = group_object(interface_group, "tui", "interface.tui")?;
+    group_object(tui_group, "autocomplete", "interface.tui.autocomplete")?;
+    let agent: AgentSettingsSchema = parse_group(root, "agent")?;
+    let providers: ProvidersSettingsSchema = parse_group(root, "providers")?;
+    let capabilities: CapabilitiesSettingsSchema = parse_group(root, "capabilities")?;
+    let knowledge: KnowledgeSettingsSchema = parse_group(root, "knowledge")?;
+    let automation: AutomationSettingsSchema = parse_group(root, "automation")?;
+    let sessions: SessionTitlesWire = parse_group(root, "sessions")?;
+    let interface: InterfaceSettingsSchema = parse_group(root, "interface")?;
 
-    let no_color = parse_group(interface, "no_color")?;
-    let tui_group = group_object(interface, "tui", "interface.tui")?;
-    let file_autocomplete_respects_gitignore = match tui_group
-        .get("autocomplete")
-        .map(|value| group_object_from_value(value, "interface.tui.autocomplete"))
-        .transpose()?
-    {
-        Some(autocomplete) => parse_group_or_default(autocomplete, "respects_gitignore", true)?,
-        None => default_file_autocomplete_respects_gitignore(),
-    };
-
-    let anthropic = group_object(providers, "anthropic", "providers.anthropic")?;
-    let anthropic_cache_ttl = parse_group(anthropic, "cache_ttl")?;
+    let mut tools = capabilities.tools;
+    // Migration moves tool execution settings into agent.subagents.execution.
+    tools.subagents = agent.subagents.execution;
 
     let settings = Settings {
-        selected_model: parse_group(agent, "model")?,
-        fast: parse_group(agent, "fast")?,
-        openai_codex: parse_group(providers, "openai_codex")?,
-        openai_responses: parse_group(providers, "openai_responses")?,
-        no_color,
-        anthropic_cache_ttl,
-        file_autocomplete_respects_gitignore,
-        context: parse_group(agent, "context")?,
-        session_titles: parse_group(sessions, "titles")?,
-        compaction: parse_group(agent, "compaction")?,
+        selected_model: agent.model,
+        fast: agent.fast,
+        openai_codex: providers.openai_codex,
+        openai_responses: providers.openai_responses,
+        no_color: interface.no_color,
+        anthropic_cache_ttl: providers.anthropic.cache_ttl,
+        file_autocomplete_respects_gitignore: interface.tui.autocomplete.respects_gitignore,
+        context: agent.context,
+        session_titles: sessions.titles,
+        compaction: agent.compaction,
         tools,
-        subagents,
-        models: parse_group(providers, "catalog")?,
-        hooks: parse_group(automation, "hooks")?,
-        instructions: parse_group(knowledge, "instructions")?,
-        skills: parse_group(knowledge, "skills")?,
-        custom_providers: parse_group(providers, "custom")?,
-        mcp_servers: parse_group(capabilities, "mcp")?,
-        lsp: parse_group(capabilities, "lsp")?,
-        integrations: parse_group(automation, "integrations")?,
-        tui: parse_group(interface, "tui")?,
-        provider_stream: parse_group(providers, "streaming")?,
-        ttsr: parse_group(agent, "reminders")?,
-        selected_primary_agent: parse_group(agent, "primary_agent")?,
+        subagents: agent.subagents.settings,
+        models: providers.catalog,
+        hooks: automation.hooks,
+        instructions: knowledge.instructions,
+        skills: knowledge.skills,
+        custom_providers: providers.custom,
+        mcp_servers: capabilities.mcp,
+        lsp: capabilities.lsp,
+        integrations: automation.integrations,
+        tui: parse_group(group_object(root, "interface", "interface")?, "tui")?,
+        provider_stream: providers.streaming,
+        ttsr: agent.reminders,
+        selected_primary_agent: agent.primary_agent,
     };
     Ok(settings)
-}
-
-fn group_value(parent: &Map<String, Value>, key: &str) -> Value {
-    parent.get(key).cloned().unwrap_or_else(|| json!({}))
 }
 
 fn group_object<'a>(
@@ -829,15 +860,6 @@ fn group_object<'a>(
             .as_object()
             .ok_or_else(|| anyhow::anyhow!("{path} must be a JSON object")),
     }
-}
-
-fn group_object_from_value<'a>(
-    value: &'a Value,
-    path: &str,
-) -> anyhow::Result<&'a Map<String, Value>> {
-    value
-        .as_object()
-        .ok_or_else(|| anyhow::anyhow!("{path} must be a JSON object"))
 }
 
 fn empty_object() -> &'static Map<String, Value> {
@@ -856,60 +878,8 @@ where
         .map_or_else(|| Ok(T::default()), Ok)
 }
 
-fn parse_group_or_default<T>(
-    parent: &Map<String, Value>,
-    key: &str,
-    default: T,
-) -> anyhow::Result<T>
-where
-    T: DeserializeOwned,
-{
-    parent
-        .get(key)
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()?
-        .map_or(Ok(default), Ok)
-}
-
-fn parse_value_or_default<T>(value: &Value) -> anyhow::Result<T>
-where
-    T: DeserializeOwned + Default,
-{
-    if value.is_object() && value.as_object().is_some_and(Map::is_empty) {
-        Ok(T::default())
-    } else {
-        serde_json::from_value(value.clone()).map_err(Into::into)
-    }
-}
-
 fn value_is_empty_object(value: &Value) -> bool {
     value.as_object().is_some_and(Map::is_empty)
-}
-
-fn ensure_object<'a>(
-    value: &'a mut Value,
-    path: &str,
-) -> anyhow::Result<&'a mut Map<String, Value>> {
-    value
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("{path} must be a JSON object"))
-}
-
-fn set_autocomplete_value(value: &mut Value, respects_gitignore: bool) -> anyhow::Result<()> {
-    let object = ensure_object(value, "interface.tui")?;
-    let autocomplete = object
-        .entry("autocomplete".to_string())
-        .or_insert_with(|| json!({}));
-    let autocomplete_object = ensure_object(autocomplete, "interface.tui.autocomplete")?;
-    if respects_gitignore {
-        autocomplete_object.remove("respects_gitignore");
-    } else {
-        autocomplete_object.insert("respects_gitignore".to_string(), Value::Bool(false));
-    }
-    if autocomplete_object.is_empty() {
-        object.remove("autocomplete");
-    }
-    Ok(())
 }
 
 impl<'de> Deserialize<'de> for Settings {

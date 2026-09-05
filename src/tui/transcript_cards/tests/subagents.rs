@@ -7,7 +7,7 @@ fn detects_subagents_and_child_rows_from_activity() {
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: parent.clone(),
@@ -42,7 +42,7 @@ fn subagent_card_parses_intent_led_rows_and_aggregate_progress() {
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: parent.clone(),
@@ -321,7 +321,7 @@ fn long_subagent_card_intent_is_single_row_with_body_background() {
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: parent.clone(),
@@ -379,7 +379,7 @@ fn subagent_card_handles_no_separator_label_shape() {
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: parent.clone(),

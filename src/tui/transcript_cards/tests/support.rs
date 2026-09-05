@@ -21,7 +21,7 @@ pub(super) fn linked_tool_state(
         "tool: {} {activity_label}",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -63,7 +63,7 @@ pub(super) fn read_card_state(
         "tool: {} read",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -114,7 +114,7 @@ pub(super) fn bash_card_state(
         "tool: {} {tool_name}",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -150,7 +150,7 @@ pub(super) fn grep_card_state(
         "tool: {} {tool_name}",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -185,7 +185,7 @@ pub(super) fn ast_grep_card_state(
         "tool: {} ast_grep",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -221,7 +221,7 @@ pub(super) fn find_card_state(
         "tool: {} {tool_name}",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -256,7 +256,7 @@ pub(super) fn view_image_card_state(
         "tool: {} view_image",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -292,7 +292,7 @@ pub(super) fn hash_edit_card_state(
         "tool: {} hash_edit",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -334,7 +334,7 @@ pub(super) fn write_card_state(
         "tool: {} write",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: activity_id.clone(),
@@ -369,7 +369,7 @@ pub(super) fn list_files_card_state(
         "tool: {} list_files",
         status_mark(transcript_status_from_activity(status))
     ));
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -401,7 +401,7 @@ pub(super) fn append_subagent_card_batch(
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         index,
         TranscriptActivityLink {
             activity_id: batch_id.clone(),

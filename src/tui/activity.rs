@@ -71,6 +71,12 @@ pub(crate) enum ActivityParentProvenance {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ActivityReasoningSummary {
+    pub(crate) count: Option<usize>,
+    pub(crate) latest: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct ActivityNode {
     pub(crate) id: ActivityId,
     /// Parent used by the visible tree. This is `None` while a declared parent is unresolved.
@@ -88,6 +94,98 @@ pub(crate) struct ActivityNode {
     pub(crate) hash_edit_tree_summary: Option<HashEditActivityTreeSummary>,
     pub(crate) metadata: ActivityMetadata,
     pub(crate) usage: Option<crate::output::NormalizedUsageAggregate>,
+    pub(crate) transcript_tool_name: Option<String>,
+    pub(crate) transcript_subagent: Option<super::transcript::TranscriptSubagentSummary>,
+    pub(crate) transcript_reasoning: Option<ActivityReasoningSummary>,
+    pub(crate) transcript_bash_command: Option<String>,
+}
+
+impl ActivityNode {
+    /// Normalize label-only activity events at ingestion, never during card rendering.
+    pub(crate) fn refresh_transcript_data(&mut self) {
+        self.transcript_tool_name = match self.kind {
+            ActivityKind::SubagentBatch => Some("subagents".to_string()),
+            ActivityKind::Tool => self
+                .tool_detail
+                .as_ref()
+                .map(|detail| detail.tool_name.trim())
+                .filter(|name| !name.is_empty())
+                .or_else(|| {
+                    self.metadata
+                        .label
+                        .split(['•', '·'])
+                        .next()?
+                        .split_whitespace()
+                        .next()
+                })
+                .map(str::to_string),
+            _ => None,
+        };
+        self.transcript_subagent = (self.kind == ActivityKind::SubagentTask)
+            .then(|| super::transcript::subagent_summary(&self.metadata.label, Some(self.status)));
+        self.transcript_reasoning = (self.kind == ActivityKind::Assistant
+            && self.metadata.label.starts_with("reasoning"))
+        .then(|| {
+            let count = self
+                .metadata
+                .label
+                .trim()
+                .strip_prefix("reasoning summaries ×")
+                .and_then(|count| count.parse::<usize>().ok());
+            let latest = self
+                .metadata
+                .detail
+                .as_deref()
+                .and_then(|detail| detail.lines().rev().find(|line| !line.trim().is_empty()))
+                .filter(|_| {
+                    count.is_some()
+                        || !normalize_inline_separators(&self.metadata.label).contains('•')
+                })
+                .map(str::trim)
+                .map(|line| {
+                    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+                    line.get(digits..)
+                        .and_then(|rest| rest.strip_prefix('.'))
+                        .map(str::trim_start)
+                        .unwrap_or(line)
+                        .to_string()
+                });
+            ActivityReasoningSummary { count, latest }
+        });
+        self.transcript_bash_command = self
+            .tool_detail
+            .as_ref()
+            .and_then(|detail| {
+                ["command", "cmd"].iter().find_map(|key| {
+                    detail
+                        .params
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|command| !command.is_empty())
+                        .map(str::to_string)
+                })
+            })
+            .or_else(|| {
+                self.preview.lines().find_map(|line| {
+                    line.strip_prefix("COMMAND:")
+                        .map(str::trim)
+                        .filter(|command| !command.is_empty())
+                        .map(sanitize_preview)
+                })
+            })
+            .or_else(|| {
+                ["bash", "shell"].iter().find_map(|prefix| {
+                    self.metadata
+                        .label
+                        .trim()
+                        .strip_prefix(prefix)
+                        .map(str::trim)
+                        .filter(|command| !command.is_empty())
+                        .map(sanitize_preview)
+                })
+            });
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -957,6 +1055,10 @@ mod tests {
     ) -> ActivityNode {
         ActivityNode {
             id: ActivityId::new("activity"),
+            transcript_tool_name: None,
+            transcript_subagent: None,
+            transcript_reasoning: None,
+            transcript_bash_command: None,
             parent_id: None,
             parent_provenance: ActivityParentProvenance::Unavailable,
             kind,

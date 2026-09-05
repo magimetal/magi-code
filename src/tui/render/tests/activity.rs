@@ -137,6 +137,7 @@ fn render_read_activity_tree_uses_canonical_per_target_line_summaries() {
     });
     let summary = crate::output::tool_display_summary(&call, &result);
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -184,6 +185,7 @@ fn render_read_activity_tree_does_not_parse_existing_filename_suffixes() {
     });
     let summary = crate::output::tool_display_summary(&call, &result);
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -229,6 +231,7 @@ fn render_read_activity_tree_strips_signed_url_parts() {
     });
     let summary = crate::output::tool_display_summary(&call, &result);
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -312,6 +315,7 @@ fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_wi
     });
     let summary = crate::output::tool_display_summary(&call, &result);
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -449,6 +453,7 @@ fn render_hash_edit_activity_tree_preserves_original_malformed_bytes_after_redac
         label: "hash_edit".to_string(),
     });
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
