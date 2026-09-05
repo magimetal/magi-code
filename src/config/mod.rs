@@ -17,8 +17,9 @@ pub(crate) use auth::Auth;
 #[cfg(test)]
 pub(crate) use auth::write_auth;
 pub(crate) use auth::{
-    AuthProviderRecord, AuthState, ProviderCredential, persist_codex_login_if_current, read_auth,
-    read_auth_store, remove_provider_auth, resolve_provider_credential,
+    AuthProviderRecord, AuthState, ProviderCredential, cancel_codex_login_before_commit,
+    persist_codex_login_if_current, read_auth, read_auth_store, remove_provider_auth,
+    resolve_provider_credential,
 };
 pub(crate) use auth::{
     CredentialReadiness, classify_provider_auth_record, current_provider_auth_readiness,
@@ -84,8 +85,8 @@ pub(crate) use settings::{
     load_startup_config_with_settings,
 };
 pub(crate) use settings::{
-    disabled_names_for_modal_scope, fast_mode_enabled, read_settings, remove_custom_provider,
-    set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
+    disabled_names_for_modal_scope, fast_mode_enabled, read_settings, read_settings_locked,
+    remove_custom_provider, set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
     set_selected_primary_agent, set_skill_disabled_for_scope, set_subagent_profile_disabled,
     set_thinking_level, set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
 };

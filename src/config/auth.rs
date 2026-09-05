@@ -743,6 +743,21 @@ pub(crate) enum ConditionalAuthUpdate {
     Current(AuthStore),
 }
 
+/// Linearize cancellation against the local login's protected credential commit.
+/// The commit holds this same process lock across its cross-process lock and durable write.
+/// Cancellation needs no store mutation and must not revoke another process's login.
+pub(crate) fn cancel_codex_login_before_commit(
+    paths: &McPaths,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> anyhow::Result<()> {
+    let auth_lock = auth_file_lock(&paths.auth_file)?;
+    let _guard = auth_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 /// Commit a login only if no provider mutation or cancellation superseded it.
 pub(crate) fn persist_codex_login_if_current(
     paths: &McPaths,
@@ -841,6 +856,43 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(mode);
         fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn login_cancellation_waits_for_commit_lock_without_writing_credentials() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use std::time::Duration;
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("state"), temp.path().to_owned());
+        paths.ensure_runtime_dirs().unwrap();
+        let lock = auth_file_lock(&paths.auth_file).unwrap();
+        let commit_guard = lock.lock().unwrap();
+        let canceled = Arc::new(AtomicBool::new(false));
+        let worker_flag = Arc::clone(&canceled);
+        let worker_paths = paths.clone();
+        let (entered, started) = std::sync::mpsc::sync_channel(1);
+        let (finished, done) = std::sync::mpsc::sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            entered.send(()).unwrap();
+            cancel_codex_login_before_commit(&worker_paths, &worker_flag).unwrap();
+            finished.send(()).unwrap();
+        });
+        started.recv_timeout(Duration::from_secs(1)).unwrap();
+        let before_commit_release = done.recv_timeout(Duration::from_millis(25));
+        let flag_before_commit_release = canceled.load(Ordering::Relaxed);
+        drop(commit_guard);
+        worker.join().unwrap();
+        assert!(matches!(
+            before_commit_release,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert!(!flag_before_commit_release);
+        assert!(canceled.load(Ordering::Relaxed));
+        assert!(!paths.auth_file.exists());
     }
 
     #[test]

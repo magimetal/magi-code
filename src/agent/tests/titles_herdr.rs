@@ -86,6 +86,7 @@ fn print_mode_title_guard_finish_detaches_blocked_thread_non_blocking() {
             Some(worker),
             InvocationMode::Print,
             AgentCancellation::default(),
+            false,
         );
         guard.finish();
         true
@@ -106,6 +107,7 @@ fn print_mode_title_guard_drop_detaches_blocked_thread_non_blocking() {
             Some(worker),
             InvocationMode::Print,
             AgentCancellation::default(),
+            false,
         );
     });
     assert_blocked_operation_completes(receiver, operation, release_sender, worker_done);
@@ -120,9 +122,38 @@ fn print_mode_title_guard_skips_join_when_canceled() {
             Some(worker),
             InvocationMode::Print,
             AgentCancellation::new(cancel),
+            false,
         );
     });
     assert_blocked_operation_completes(receiver, operation, release_sender, worker_done);
+}
+
+#[test]
+fn exclusive_writer_title_cleanup_waits_even_after_cancellation() {
+    for canceled in [false, true] {
+        let (release_sender, worker_done, worker) = blocked_worker();
+        let (entered_sender, entered_receiver) = mpsc::channel();
+        let (receiver, operation) = run_operation(move || {
+            let guard = TitleGenerationGuard::new(
+                Some(worker),
+                InvocationMode::Print,
+                AgentCancellation::new(Arc::new(AtomicBool::new(canceled))),
+                true,
+            );
+            entered_sender.send(()).unwrap();
+            drop(guard);
+        });
+        entered_receiver.recv_timeout(OPERATION_TIMEOUT).unwrap();
+        let before_cleanup = receiver.recv_timeout(Duration::from_millis(25));
+        release_sender.send(()).unwrap();
+        operation.join().unwrap();
+        worker_done.recv_timeout(OPERATION_TIMEOUT).unwrap();
+        assert!(matches!(
+            before_cleanup,
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        receiver.recv_timeout(OPERATION_TIMEOUT).unwrap();
+    }
 }
 
 #[test]

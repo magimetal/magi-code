@@ -27,6 +27,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 - Preserve mutex, cross-process lock, permissions, atomic-replacement, and symlink checks at the storage boundary.
 - Keep Codex refresh coordination in `codex_auth.rs`; provider readiness must distinguish built-in credentials, custom environment references, and explicit no-auth configuration.
 - Service login commits check the provider generation under auth locks; local logout advances that generation even for an absent record. Fresh login must not inherit a prior account's refresh token.
+- Local login cancellation shares the commit's in-process auth lock before setting its flag. Do not replace it with an unlocked store that can race the protected credential write.
 - Long-lived runtime preparation rereads Anthropic credentials so logout cannot leave a usable startup key cached; environment-backed credentials remain process-owned.
 
 ## Verification landmarks

@@ -1,6 +1,6 @@
 # RFC-0002: Persistent application-service protocol
 
-Status: **Design specified; not implemented or advertised.** Wire version: **2**. Tracks [#501](https://github.com/magimetal/magi-code/issues/501), prerequisite to [#502](https://github.com/magimetal/magi-code/issues/502) and [#503](https://github.com/magimetal/magi-code/issues/503). Parent: [#500](https://github.com/magimetal/magi-code/issues/500).
+Status: **In-process coordinator implemented; Unix transport not shipped or advertised.** Wire version: **2**. The [core implementation boundary](../features/persistent-service-core.md) is separate from socket/startup work. Tracks [#501](https://github.com/magimetal/magi-code/issues/501), [#502](https://github.com/magimetal/magi-code/issues/502), and [#503](https://github.com/magimetal/magi-code/issues/503). Parent: [#500](https://github.com/magimetal/magi-code/issues/500).
 
 ## Scope and version boundary
 
@@ -211,4 +211,4 @@ Additional v2 error codes have fixed messages: `stale_instance` ("Daemon instanc
 
 [Versioned synthetic vectors](../../tests/fixtures/application_service/persistent_v2/README.md) cover the race and uncertainty rules. They are specification examples/consumer expectations, **not a server implementation or runtime test suite**. Follow #497's bounded extension and complete-event preflight rules. Preserve the existing schema-1 v1 fixture suite and Companion [#11](https://github.com/magimetal/magi-companion/issues/11)/[PR #14](https://github.com/magimetal/magi-companion/pull/14) baseline; new v2 cases do not relax it or prove Swift compatibility.
 
-Backend #502 must implement coordinator admission/leases/outcomes, #503 transport/startup, #504 Mission Control exclusion, #505 real macOS/Linux races and resource gates. Companion #12 must implement production DTO/preflight/reconnect paths using these names and vectors, then separately verify helper packaging. No live provider, private store, OS survival or signed-helper verification is claimed by publishing this RFC.
+Backend #502 owns coordinator admission/leases/outcomes, #503 transport/startup, #504 Mission Control exclusion, and #505 real macOS/Linux races and resource gates. The in-process core and its synthetic lifecycle tests are described in [persistent service core](../features/persistent-service-core.md). Companion #12 must implement production DTO/preflight/reconnect paths using these names and vectors, then separately verify helper packaging. No live provider, private store, OS survival or signed-helper verification is claimed by publishing this RFC.

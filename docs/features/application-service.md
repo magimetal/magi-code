@@ -17,7 +17,7 @@ Version 1 supports service discovery, durable sessions, streamed agent turns and
 
 The service is not a persistent daemon or reconnect transport. Session, turn, login, and replay cursor IDs are opaque values returned by the service; durable replay cursors can be reused by a later service process.
 
-The proposed persistent wire version 2 is specified separately in [RFC-0002](../rfc/0002-persistent-service-protocol.md). It is **not implemented or advertised**; its reconnect and ownership semantics do not change this stdio contract.
+Persistent wire version 2 is specified separately in [RFC-0002](../rfc/0002-persistent-service-protocol.md). An [in-process coordinator](persistent-service-core.md) now implements connection-independent execution. No Unix transport or persistent CLI mode is shipped or advertised; this stdio contract is unchanged.
 
 ## Launch and streams
 
