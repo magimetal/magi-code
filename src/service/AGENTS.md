@@ -2,7 +2,7 @@
 
 ## Overview
 
-Local frontend protocols, durable session attachments/replay, streamed turns and activity, authentication, and catalog/configuration access. Stdio follows `docs/features/application-service.md`; the separate in-process persistent coordinator follows RFC-0002 without advertising a Unix transport.
+Local frontend protocols, durable session attachments/replay, streamed turns and activity, authentication, and catalog/configuration access. Stdio follows `docs/features/application-service.md`; persistent coordination follows RFC-0002 and the Unix adapter follows `docs/features/unix-daemon.md`.
 
 ## Where to look
 
@@ -13,6 +13,7 @@ Local frontend protocols, durable session attachments/replay, streamed turns and
 | Request routing, worker queue, turn lifecycle | `coordinator.rs` |
 | Persistent connections, grants, snapshots, operation retention, adapter entrypoint | `persistent/` |
 | JSONL framing, output batches, shutdown draining | `stdio.rs` |
+| Private Unix transport, endpoint security, launch/stop | `unix.rs`, `unix/connect.rs` |
 | Shared runtime resources, startup loading, per-turn settings reload | `runtime.rs` |
 | Session admission, agent workers, ordered sinks, terminal persistence | `turns.rs` |
 | Allowlisted activity DTOs, hashed identities, summary bounds, capability flags | `activity.rs` |
@@ -23,6 +24,7 @@ Local frontend protocols, durable session attachments/replay, streamed turns and
 ## Local conventions
 
 - Keep framing and output in adapters; `ServiceCoordinator` owns routing, active turns, and the worker queue. New adapters should reuse it rather than copy turn orchestration.
+- Unix control handshakes never register persistent clients. Keep idle stop atomic in the core, peer UID checks on both socket ends, lifetime lock inodes intact, and launch context explicit. Never replace a live/incompatible service or treat timeout as stale-cleanup authority.
 - In stdio, keep each `ServiceOutbound` alive through encoding, writing, and flushing; call `finish_worker_output` after the write attempt. Persistent coordination instead joins finished workers and settles outcomes before queueing terminal delivery; output never owns execution cleanup.
 - Encode the entire batch before writing any message. Encoding failure must not emit a replacement response or lose event correlation; this is not a guarantee against partial physical writes on I/O failure.
 - Preserve per-turn order: acceptance response, `turn.started` at sequence 0, interleaved assistant/activity events, exactly one `turn.terminal`. Main and child activity share the sequence lock; stamp before enqueue, count activity drops, and close admission before stamping terminal. A cancellation response is separate, not terminal completion.
@@ -52,3 +54,4 @@ Local frontend protocols, durable session attachments/replay, streamed turns and
 - Stdio stdout is protocol JSONL only. Stdio EOF cancels active turns and login and drains workers; after output failure, continue cleanup without further output attempts. Persistent connection loss revokes control and cancels only that connection's login; dropping the daemon owner cancels/drains all workers.
 - Keep started turns on the normal agent path. Project only allowlisted activity, separate from assistant text. Advertise MCP tool/subagent support, but no approvals, steering, MCP server lifecycle, raw tool output, or activity replay.
 - Extend existing inline tests for lifecycle, activity ordering/overflow/provenance, privacy bounds, lease conflicts, close/cancellation races, disconnect cleanup, cursor/gap behavior, framing recovery, guard lifetime, and encoded payload limits when changing these contracts.
+- Unix process coverage lives in `../../tests/unix_daemon_process.rs` and `unix/survival_tests.rs`. Synthetic accepted-work survival does not establish Linux cgroup survival; Linux and cross-UID checks require their own platform gates.

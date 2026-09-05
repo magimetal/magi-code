@@ -226,6 +226,24 @@ fn install_tool_worker(
     }));
 }
 
+impl PersistentService {
+    /// Socket tests use the real coordinator with an offline, explicitly gated worker.
+    pub(crate) fn synthetic_socket_fixture(temp: &TempDir, release: Receiver<()>) -> Self {
+        std::fs::write(temp.path().join("evidence.txt"), "synthetic evidence").unwrap();
+        let mut coordinator = Coordinator::new(runtime(temp)).unwrap();
+        coordinator.unix_transport = true;
+        let (cleanup, cleanup_wait) = bounded(1);
+        cleanup.send(()).unwrap();
+        install_tool_worker(
+            &mut coordinator,
+            release,
+            Arc::new(AtomicUsize::new(0)),
+            cleanup_wait,
+        );
+        Self::spawn(coordinator).unwrap()
+    }
+}
+
 #[test]
 fn zero_clients_execute_tools_once_and_hold_lease_through_cleanup_and_late_claim() {
     let temp = TempDir::new().unwrap();

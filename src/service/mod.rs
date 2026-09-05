@@ -13,3 +13,6 @@ mod turns;
 pub(crate) use stdio::run_stdio;
 
 pub use persistent::PersistentService;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod unix;

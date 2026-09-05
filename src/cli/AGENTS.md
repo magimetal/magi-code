@@ -13,6 +13,7 @@ Parses Clap arguments, validates launch modes, and hands work to runtime owners.
 | Mission Control startup and service handoff | `mod.rs` |
 | Session operations | `sessions.rs` |
 | MCP commands | `mcp.rs` |
+| Private Unix daemon start/status/stop/foreground | `mod.rs` (`DaemonCommand`), `../service/unix.rs` |
 
 ## Local rules
 

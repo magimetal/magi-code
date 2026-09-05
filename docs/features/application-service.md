@@ -15,9 +15,9 @@ Version 1 supports service discovery, durable sessions, streamed agent turns and
 - `catalog.providers`, `catalog.models`, and `catalog.refresh` expose provider/model choices;
 - `config.get` and `config.set` read and persist frontend-controlled settings.
 
-The service is not a persistent daemon or reconnect transport. Session, turn, login, and replay cursor IDs are opaque values returned by the service; durable replay cursors can be reused by a later service process.
+The stdio service is not a persistent daemon or reconnect transport. Session, turn, login, and replay cursor IDs are opaque values returned by the service; durable replay cursors can be reused by a later service process.
 
-Persistent wire version 2 is specified separately in [RFC-0002](../rfc/0002-persistent-service-protocol.md). An [in-process coordinator](persistent-service-core.md) now implements connection-independent execution. No Unix transport or persistent CLI mode is shipped or advertised; this stdio contract is unchanged.
+Persistent wire version 2 is specified separately in [RFC-0002](../rfc/0002-persistent-service-protocol.md). The [persistent coordinator](persistent-service-core.md) also serves the [private Unix daemon](unix-daemon.md) on macOS and Linux. This stdio contract is unchanged.
 
 ## Launch and streams
 

@@ -32,6 +32,20 @@ impl ServiceRuntime {
         Self::load_for_profile(true)
     }
 
+    /// Load adapter-owned paths without consulting cwd or MC_HOME for their values.
+    pub(super) fn load_unix(workspace: PathBuf, state_root: PathBuf) -> Result<Self> {
+        anyhow::ensure!(
+            workspace.is_absolute() && state_root.is_absolute(),
+            "absolute service paths required"
+        );
+        let cwd = workspace.canonicalize()?;
+        anyhow::ensure!(cwd.is_dir(), "workspace must be a directory");
+        let paths = McPaths::from_root_and_project_dir(state_root, cwd.clone());
+        paths.ensure_runtime_dirs()?;
+        let paths = McPaths::from_root_and_project_dir(paths.root.canonicalize()?, cwd.clone());
+        Self::load_with_paths(cwd, paths)
+    }
+
     fn load_for_profile(canonical_paths: bool) -> Result<Self> {
         let cwd = env::current_dir()?;
         let paths = McPaths::resolve()?;
@@ -43,6 +57,10 @@ impl ServiceRuntime {
         } else {
             (cwd, paths)
         };
+        Self::load_with_paths(cwd, paths)
+    }
+
+    fn load_with_paths(cwd: PathBuf, paths: McPaths) -> Result<Self> {
         let (config, settings, _, _) = crate::config::load_startup_config_with_settings(
             paths.clone(),
             CliConfigOverrides::default(),
@@ -97,5 +115,26 @@ impl ServiceRuntime {
             runtime.settings.clone(),
         )?;
         Ok(runtime)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_runtime_paths_are_canonical_and_do_not_change_process_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = env::current_dir().unwrap();
+        let home = env::var_os("MC_HOME");
+        let workspace = temp.path().join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let root = temp.path().join("state");
+        let runtime = ServiceRuntime::load_unix(workspace.join("."), root.clone()).unwrap();
+        assert_eq!(runtime.cwd, workspace.canonicalize().unwrap());
+        assert_eq!(runtime.config.paths.root, root.canonicalize().unwrap());
+        assert_eq!(env::current_dir().unwrap(), cwd);
+        assert_eq!(env::var_os("MC_HOME"), home);
+        assert!(ServiceRuntime::load_unix(PathBuf::from("relative"), root).is_err());
     }
 }

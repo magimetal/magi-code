@@ -1,0 +1,370 @@
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::{
+        fs::{PermissionsExt, symlink},
+        net::{UnixListener, UnixStream},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    time::Duration,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    temp: TempDir,
+    workspace: PathBuf,
+    root: PathBuf,
+    executable: PathBuf,
+}
+impl Fixture {
+    fn new() -> Self {
+        let temp = TempDir::new().unwrap();
+        let workspace = temp.path().join("workspace");
+        let root = temp.path().join("state");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&root).unwrap();
+        let executable = temp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("magi-code-immutable-test");
+        fs::copy(env!("CARGO_BIN_EXE_magi-code"), &executable).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o555)).unwrap();
+        Self {
+            temp,
+            workspace,
+            root,
+            executable,
+        }
+    }
+    fn command(&self, action: &str, workspace: &Path, root: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_magi-code"));
+        command
+            .env_clear()
+            .env("HOME", self.temp.path())
+            .env("MC_HOME", root)
+            .arg("daemon")
+            .arg(action)
+            .arg("--workspace")
+            .arg(workspace)
+            .arg("--state-root")
+            .arg(root);
+        if action == "start-or-connect" {
+            command.arg("--executable").arg(&self.executable);
+        }
+        command
+    }
+    fn run(&self, action: &str, workspace: &Path, root: &Path) -> Value {
+        let output = self.command(action, workspace, root).output().unwrap();
+        parse_success(output)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self.command("stop", &self.workspace, &self.root).output();
+    }
+}
+fn parse_success(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+fn hello(
+    socket: &Path,
+    context: &Value,
+    version: &str,
+    action: &str,
+) -> (BufReader<UnixStream>, Value) {
+    let mut stream = UnixStream::connect(socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    writeln!(stream, "{}", json!({"version":version,"workspace":context["workspace"],"state_root":context["state_root"],"action":action})).unwrap();
+    let mut reader = BufReader::new(stream);
+    let reply = read_record(&mut reader);
+    (reader, reply)
+}
+
+#[test]
+fn aliases_long_paths_roots_and_concurrent_launchers() {
+    let mut fixture = Fixture::new();
+    for index in 0..8 {
+        fixture.workspace = fixture.workspace.join(format!(
+            "long-workspace-component-{index}-abcdefghijklmnopqrstuvwxyz"
+        ));
+    }
+    fs::create_dir_all(&fixture.workspace).unwrap();
+    let alias = fixture.temp.path().join("alias");
+    symlink(&fixture.workspace, &alias).unwrap();
+    let first = fixture
+        .command("start-or-connect", &fixture.workspace, &fixture.root)
+        .spawn()
+        .unwrap();
+    let second = fixture
+        .command("start-or-connect", &alias, &fixture.root)
+        .output()
+        .unwrap();
+    assert!(first.wait_with_output().unwrap().status.success());
+    let second = parse_success(second);
+    let status = fixture.run("status", &fixture.workspace, &fixture.root);
+    assert_eq!(status["socket"], second["socket"]);
+    assert_eq!(
+        status["workspace"],
+        json!(fixture.workspace.canonicalize().unwrap())
+    );
+    let socket = Path::new(status["socket"].as_str().unwrap());
+    assert!(socket.as_os_str().len() < 104);
+    assert_eq!(
+        fs::metadata(socket).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(socket.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    let other_root = fixture.temp.path().join("other-state");
+    let other = fixture.run("start-or-connect", &alias, &other_root);
+    assert_ne!(status["socket"], other["socket"]);
+    fixture.run("stop", &alias, &other_root);
+    let (_, incompatible) = hello(socket, &status, "invented-incompatible-version", "stop");
+    assert_eq!(incompatible["status"], "incompatible");
+    assert_eq!(
+        fixture.run("status", &alias, &fixture.root)["status"],
+        "ready"
+    );
+    let (client, ready) = hello(socket, &status, env!("CARGO_PKG_VERSION"), "connect");
+    assert_eq!(ready["status"], "ready");
+    // Give connection admission time to complete before asking for idle stop.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !fixture
+            .command("stop", &alias, &fixture.root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    drop(client);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        fixture.run("stop", &alias, &fixture.root)["status"],
+        "stopped"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        socket.with_extension("lock").exists(),
+        "lifetime lock inode must survive shutdown"
+    );
+}
+
+#[test]
+fn stale_socket_is_recovered_but_symlink_and_wrong_mode_are_rejected() {
+    let fixture = Fixture::new();
+    let status = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let socket = PathBuf::from(status["socket"].as_str().unwrap());
+    fixture.run("stop", &fixture.workspace, &fixture.root);
+    for _ in 0..100 {
+        if !socket.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    drop(listener);
+    fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    fixture.run("stop", &fixture.workspace, &fixture.root);
+    for _ in 0..100 {
+        if !socket.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let target = fixture.temp.path().join("never-delete");
+    fs::write(&target, "synthetic sentinel").unwrap();
+    symlink(&target, &socket).unwrap();
+    assert!(
+        !fixture
+            .command("start-or-connect", &fixture.workspace, &fixture.root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "synthetic sentinel");
+    fs::remove_file(&socket).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(
+        !fixture
+            .command("status", &fixture.workspace, &fixture.root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    drop(listener);
+    fs::remove_file(socket).unwrap();
+}
+
+fn read_record(reader: &mut BufReader<UnixStream>) -> Value {
+    let mut line = String::new();
+    assert!(reader.read_line(&mut line).unwrap() > 0);
+    assert_ne!(line, "\n", "JSONL transport emitted an empty record");
+    serde_json::from_str(&line).unwrap()
+}
+
+fn protocol_request(
+    stream: &mut BufReader<UnixStream>,
+    context: &Value,
+    method: &str,
+    operation: Option<&str>,
+) -> Value {
+    writeln!(stream.get_mut(), "{}", json!({"protocol_version":2,"kind":"request","request_id":"same-id",
+        "instance_id":context["instance_id"],"connection_id":context["connection_id"],
+        "session_id":null,"operation_id":operation,"control":null,"method":method,
+        "payload": if method == "initialize" { json!({"supported_protocol_versions":[2]}) } else { json!({}) }})).unwrap();
+    loop {
+        let response = read_record(stream);
+        if response["kind"] == "response" {
+            assert!(response["error"].is_null(), "{response}");
+            return response;
+        }
+    }
+}
+
+#[test]
+fn independent_clients_create_sessions_and_release_correlation_after_delivery() {
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut first, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let (mut second, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let first_context = protocol_request(&mut first, &Value::Null, "initialize", None);
+    let second_context = protocol_request(&mut second, &Value::Null, "initialize", None);
+    assert_ne!(
+        first_context["connection_id"],
+        second_context["connection_id"]
+    );
+    assert_eq!(first_context["instance_id"], second_context["instance_id"]);
+    let first_session = protocol_request(
+        &mut first,
+        &first_context,
+        "session.create",
+        Some("first-operation"),
+    );
+    let second_session = protocol_request(
+        &mut second,
+        &second_context,
+        "session.create",
+        Some("second-operation"),
+    );
+    assert_ne!(
+        first_session["payload"]["session_id"],
+        second_session["payload"]["session_id"]
+    );
+    assert!(first_session["payload"]["session_id"].is_string());
+    // Keep one reader across responses: discarded read-ahead used to hide extra newlines.
+    for _ in 0..3 {
+        protocol_request(&mut first, &first_context, "status", None);
+        protocol_request(&mut second, &second_context, "status", None);
+    }
+    drop(first);
+    drop(second);
+    std::thread::sleep(Duration::from_millis(100));
+}
+
+#[test]
+#[ignore = "subprocess helper, invoked by frontend_process_death_does_not_stop_daemon"]
+fn frontend_process_helper() {
+    let context: Value =
+        serde_json::from_str(&std::env::var("TEST_DAEMON_CONTEXT").unwrap()).unwrap();
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut stream, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    protocol_request(&mut stream, &Value::Null, "initialize", None);
+    fs::write(std::env::var_os("TEST_FRONTEND_READY").unwrap(), "ready").unwrap();
+    std::thread::sleep(Duration::from_secs(30));
+}
+
+#[test]
+fn frontend_process_death_does_not_stop_daemon() {
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let marker = fixture.temp.path().join("frontend-ready");
+    let mut frontend = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "frontend_process_helper"])
+        .env_clear()
+        .env("TEST_DAEMON_CONTEXT", context.to_string())
+        .env("TEST_FRONTEND_READY", &marker)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..200 {
+        if marker.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ready = marker.exists();
+    frontend.kill().unwrap();
+    frontend.wait().unwrap();
+    assert!(ready, "frontend failed to initialize");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        fixture.run("status", &fixture.workspace, &fixture.root)["status"],
+        "ready"
+    );
+    assert_eq!(
+        fixture.run("stop", &fixture.workspace, &fixture.root)["status"],
+        "stopped"
+    );
+}
+
+#[test]
+fn descriptor_exhaustion_preserves_existing_client_and_recovers_accepts() {
+    let fixture = Fixture::new();
+    let mut launcher = fixture.command("start-or-connect", &fixture.workspace, &fixture.root);
+    // SAFETY: the post-fork hook only calls async-signal-safe setrlimit; no shared
+    // state, allocation or locks. The daemon inherits this subprocess-only limit.
+    unsafe {
+        launcher.pre_exec(|| {
+            let limit = libc::rlimit {
+                rlim_cur: 32,
+                rlim_max: 32,
+            };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let context = parse_success(launcher.output().unwrap());
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut client, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let initialized = protocol_request(&mut client, &Value::Null, "initialize", None);
+    // More sockets than the child descriptor limit, below the listen backlog.
+    // Incomplete handshakes retain accepted descriptors until timeout or EOF.
+    let pending: Vec<_> = (0..32)
+        .map(|_| UnixStream::connect(socket).unwrap())
+        .collect();
+    std::thread::sleep(Duration::from_millis(400));
+    protocol_request(&mut client, &initialized, "session.active", None);
+    drop(pending);
+    // Existing initialized connection and instance must survive, not restart.
+    let (mut reconnected, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let after = protocol_request(&mut reconnected, &Value::Null, "initialize", None);
+    assert_eq!(initialized["instance_id"], after["instance_id"]);
+    protocol_request(&mut client, &initialized, "status", None);
+}

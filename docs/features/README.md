@@ -30,6 +30,7 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [Tool-call hooks](tool-call-hooks.md): run local scripts around tool calls and messages.
 - [Tool output compression](tool-output-compression.md): send shorter tool results to the provider while keeping raw results locally.
 - [Application service](application-service.md): connect a frontend through the JSONL protocol.
+- [Private Unix daemon](unix-daemon.md): launch, discover, and safely stop a persistent workspace service on macOS/Linux.
 
 ## Internals and maintainer references
 
