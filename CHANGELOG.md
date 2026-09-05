@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added prompt-based session rewind with conversation-only, files-only, and combined modes. Conversation rewind opens a new session before the selected prompt, preserves the original history, and restores the prompt for editing.
 - Added a moving prompt scanner, active-card dot spinners, and brief success highlights in Mission Control, with reduced-motion support and no changes to saved history or copied text.
 - Added a Session files folder tree below the Summary log in a 40/60 split, with read/write/edit labels, independent scrolling, and bounded display of recorded file-tool activity.
 - Added reusable synthetic application-service consumer fixtures and negotiation/lifecycle checks for frontend integration (issue [#497](https://github.com/magimetal/magi-code/issues/497)).
@@ -23,6 +24,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed subagents overwriting the parent session's checkpoint destination and corrected file-checkpoint attribution after mid-response prompts.
 - Corrected Activity Detail scrollbar positioning and page-key scrolling; enabled Usage mouse-wheel scrolling and consistent wheel handling over scrollbar columns.
 - Preserved trailing comments in AST rewrite previews and parent/member boundaries when filtering outlines; checked AST traversal deadlines on directory-only worksets.
 

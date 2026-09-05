@@ -2193,6 +2193,10 @@ impl AgentSession {
         if let Some(error) = assistant_complete_error {
             return Err(error);
         }
+        // Steering can persist a new user turn through several continuation paths.
+        // Refresh only between tool batches: the previous batch has finished, and
+        // queued but unpersisted steering must not claim this batch's edits.
+        self.update_tool_checkpoint_context(run)?;
         run_tool_lifecycle(ToolLifecycleRun {
             tool_calls,
             tools: run.tools,

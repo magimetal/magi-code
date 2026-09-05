@@ -24,22 +24,7 @@ pub(in crate::tui::render) fn draw_rewind_modal(
     else {
         return;
     };
-    let help = if modal.plan.is_some() || !modal.plans.is_empty() {
-        "[Enter] apply rewind • [Esc] cancel • [Up]/[Down] select/scroll"
-    } else {
-        "[Esc] close • [Up]/[Down] scroll"
-    };
-    let prefix = if modal.plans.len() > 1 {
-        format!(
-            "Target {}/{}: turn {}\n\n",
-            modal.selected + 1,
-            modal.plans.len(),
-            modal.plans[modal.selected].target_turn
-        )
-    } else {
-        String::new()
-    };
-    let content = format!("{help}\n\n{prefix}{}", modal.content);
+    let content = modal.display_text();
     let wrap_width = super::super::scroll_view_content_width(text_area).max(1);
     render_scroll_view_persistent_state_with_theme(
         frame,
@@ -53,4 +38,54 @@ pub(in crate::tui::render) fn draw_rewind_modal(
         &state.scroll_views.rewind_modal,
         theme,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewind_preview_renders_three_modes_and_scrolls_to_final_line() {
+        let mut state = MissionControlState::default();
+        let plan = crate::checkpoints::RestorePlan {
+            session_id: "session".into(),
+            target_turn: 1,
+            latest_turn: None,
+            operations: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        state.open_rewind_modal(
+            format!("{}\nfinal preview line", "preview row\n".repeat(40)),
+            Some(plan),
+            false,
+        );
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+        terminal
+            .draw(|frame| draw_rewind_modal(frame, frame.area(), &state))
+            .unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("conversation only | files only | both"));
+        assert!(rendered.contains("Selected: conversation only"));
+        let area = rewind_modal_text_area(Rect::new(0, 0, 120, 30)).unwrap();
+        let width = crate::tui::render::scroll_view_content_width(area);
+        state.scroll_rewind_down_by(u16::MAX, area.height, width);
+        terminal
+            .draw(|frame| draw_rewind_modal(frame, frame.area(), &state))
+            .unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("final preview line"));
+    }
 }

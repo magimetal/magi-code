@@ -118,7 +118,7 @@ impl BuiltInCommand {
             Self::SummarizeStop => "stop the session summary",
             Self::Theme => "preview and save the Mission Control theme",
             Self::Changes => "show rewindable local filesystem changes for this session",
-            Self::Rewind => "preview or restore local filesystem changes from prior turns",
+            Self::Rewind => "rewind to a prior prompt: conversation, files, or both",
             Self::Export => {
                 "export active session to a unique Unix-only unencrypted ZIP; contains sensitive raw data"
             }

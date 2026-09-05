@@ -22,3 +22,29 @@ pub(super) fn sanitized_diagnostic(message: String) -> String {
         .take(500)
         .collect()
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RewindMode {
+    #[default]
+    Conversation,
+    Files,
+    Both,
+}
+
+impl RewindMode {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Conversation => "conversation only",
+            Self::Files => "files only",
+            Self::Both => "conversation and files",
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Conversation => Self::Files,
+            Self::Files => Self::Both,
+            Self::Both => Self::Conversation,
+        }
+    }
+}

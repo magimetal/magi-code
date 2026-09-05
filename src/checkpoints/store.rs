@@ -93,6 +93,30 @@ impl CheckpointStore {
         Self::new(paths.checkpoints.clone())
     }
 
+    pub(crate) fn copy_before_turn(
+        &self,
+        source: &str,
+        target: &str,
+        turn: u64,
+    ) -> anyhow::Result<()> {
+        crate::sessions::validate_session_id(source.to_owned())?;
+        crate::sessions::validate_session_id(target.to_owned())?;
+        let read = self.read_records(source);
+        anyhow::ensure!(
+            read.diagnostics.is_empty(),
+            "cannot copy unreadable file checkpoints"
+        );
+        for mut record in read
+            .records
+            .into_iter()
+            .filter(|record| record.event.user_turn < turn)
+        {
+            record.event.session_id = target.to_owned();
+            self.append_record(&record)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn blobs_dir(&self) -> PathBuf {
         self.root.join("blobs")
     }

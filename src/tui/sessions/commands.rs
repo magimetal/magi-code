@@ -351,6 +351,7 @@ pub(crate) struct SessionHydrationSnapshot {
     pub(crate) active_tool_transcripts:
         std::collections::HashMap<crate::output::ActivityId, state::ActiveToolTranscript>,
     pub(crate) selected: usize,
+    pub(crate) rewind_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -369,6 +370,18 @@ pub(crate) fn hydrate_session_history_snapshot(
     let mut ui_state = state::MissionControlState::default();
     history::hydrate_session_history(&mut ui_state, events, injected_content_settings);
     SessionHydrationSnapshot {
+        rewind_prompt: events
+            .iter()
+            .rev()
+            .take_while(|event| event.kind() != Some(SessionEventKind::UserInput))
+            .filter(|event| event.kind() == Some(SessionEventKind::Diagnostic))
+            .find_map(|event| {
+                event
+                    .payload
+                    .get("rewind_prompt")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            }),
         session_usage: ui_state.session_usage,
         last_known_session_cache_percent: ui_state.last_known_session_cache_percent,
         transcript: ui_state.transcript,
@@ -387,6 +400,11 @@ pub(crate) fn apply_session_hydration_snapshot(
     ui_state: &mut state::MissionControlState,
     snapshot: SessionHydrationSnapshot,
 ) {
+    if ui_state.prompt_is_empty()
+        && let Some(prompt) = &snapshot.rewind_prompt
+    {
+        ui_state.set_prompt_text(prompt, prompt.len());
+    }
     ui_state.activity_motion = Default::default();
     ui_state.session_usage = snapshot.session_usage;
     ui_state.last_known_session_cache_percent = snapshot.last_known_session_cache_percent;

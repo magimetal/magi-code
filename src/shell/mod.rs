@@ -331,21 +331,54 @@ fn handle_changes_builtin(state: &ShellState) -> anyhow::Result<String> {
     Ok(format_changes_for_tui(&store.changes(&session_id)))
 }
 
+pub(crate) fn format_rewind_prompt_preview(
+    session: &Session,
+    plan: &RestorePlan,
+) -> anyhow::Result<String> {
+    let prompt = session
+        .rewind_prompts()?
+        .into_iter()
+        .find(|prompt| prompt.turn == plan.target_turn)
+        .ok_or_else(|| anyhow::anyhow!("prompt target is not in retained session history"))?;
+    Ok(format_rewind_prompt_text(plan, &prompt.text))
+}
+
+pub(crate) fn format_rewind_prompt_text(plan: &RestorePlan, prompt: &str) -> String {
+    format!(
+        "Prompt {}: {}\n\nFile preview (files/both only):\n{}",
+        plan.target_turn,
+        crate::output::sanitize_display_text(prompt)
+            .chars()
+            .take(500)
+            .collect::<String>(),
+        format_rewind_plan_for_tui(plan)
+    )
+}
+
 fn handle_rewind_builtin_noninteractive(
     arg: Option<&str>,
     state: &mut ShellState,
 ) -> anyhow::Result<String> {
     match parse_rewind_target(arg).map_err(|usage| anyhow::anyhow!(rewind_usage(&usage)))? {
         ParsedRewindTarget::NeedsSelection => {
-            anyhow::bail!("usage: /rewind --to <turn> [--dry-run]")
+            anyhow::bail!("usage: /rewind --to <turn> [--dry-run] [--mode conversation|files|both]")
         }
         ParsedRewindTarget::Target {
             target_turn,
             dry_run,
+            mode,
         } => {
             let (store, session_id) = checkpoint_store_and_session(state)?;
             let plan = store.plan_rewind(&session_id, &state.cwd, target_turn);
-            let preview = format_rewind_plan_for_tui(&plan);
+            let session = state
+                .current_session
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("rewind requires a persisted session"))?;
+            let preview = format!(
+                "Mode: {}\n{}",
+                mode.label(),
+                format_rewind_prompt_preview(session, &plan)?
+            );
             if dry_run {
                 Ok(preview)
             } else {
@@ -368,7 +401,7 @@ fn checkpoint_store_and_session(state: &ShellState) -> anyhow::Result<(Checkpoin
 }
 
 fn rewind_usage(reason: &str) -> String {
-    format!("usage: /rewind [--dry-run] --to <turn>; {reason}")
+    format!("usage: /rewind [--dry-run] --to <turn> [--mode conversation|files|both]; {reason}")
 }
 
 pub(crate) fn format_changes_for_tui(changes: &ChangesReadModel) -> String {
