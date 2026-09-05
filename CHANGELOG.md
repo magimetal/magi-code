@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-09-05
+
 ### Changed
 
 - Reduced Mission Control transcript copying and repeated subagent activity scans while preserving scrolling and copy behavior.
@@ -18,6 +20,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Removed the `repo_map` built-in tool, its settings, prompts, and display cards; repository discovery remains available through `find`, `grep`, and `ast_grep`.
 - Updated Mission Control selected subagent cards to compare whole-run and latest cache-read coverage while preserving usage across reload.
 - Removed automatic disk context snapshots and the unused cache-directory builder; existing files and in-memory replay/token caches remain untouched.
+- Increased the default Mission Control subagent-card activity rows from 5 to 16.
+- Widened Mission Control's vertical Activity/Summary rail and added padding around each tab label for clearer spacing and larger mouse targets.
+- Added horizontal padding to Mission Control's footer and muted its working-directory and branch text using the active theme.
+
 ### Added
 
 - Added `ast_grep` outline support for bounded symbol, signature, and member discovery, with filters, source ranges, and incomplete-result reporting.
@@ -47,11 +53,6 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Refreshed app-service `status` provider-auth readiness from current shared auth on every valid request, including login/logout transitions, with a correlated sanitized error when the store cannot be read (issue [#475](https://github.com/magimetal/magi-code/issues/475)).
 - Returned `duplicate_request_id` when a parseable malformed request reuses an active safe request ID, preserving safe correlation and the original reservation (issue [#476](https://github.com/magimetal/magi-code/issues/476)).
 - Updated Codex model discovery and refreshed cached catalogs; preserved provider-supported reasoning choices without inventing levels for unknown or malformed values.
-
-### Changed
-
-- Widened Mission Control's vertical Activity/Summary rail and added padding around each tab label for clearer spacing and larger mouse targets.
-- Added horizontal padding to Mission Control's footer and muted its working-directory and branch text using the active theme.
 
 ### Documentation
 
@@ -291,7 +292,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; [ADR-0057](docs/adr/0057-first-hit-dual-threshold-auto-compaction.md)); either condition can trigger first, and diagnostics retain both configured values.
 - Added an `Alt-A` toggle to hide or show the entire Mission Control Activity column; hidden mode expands Transcript to full width, while contextual title and help hints keep restoration discoverable.
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
-- Added `interface.tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `16`, valid range `1` through `50`).
+- Added `interface.tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
 - Mission Control transcript cards now show stable, right-aligned local timestamps, and restored sessions retain original event times.
 - Expanded optional, disabled-by-default local HERDR reporting with HERDR protocol state values (`idle`, `working`, and `blocked`), app-lifetime lifecycle messages/outcomes (`ready`, `thinking`, `running`, `done`, `cancelled`, and `needs attention`), a separate final `release` operation, selected-session ID-only and bounded/sanitized title metadata, and safe canonical/generic provider-tool labels plus direct `bash` progress; subagents remain excluded, reporting failures remain non-fatal, and native HERDR session recognition/restore is not supported yet (see [GitHub issue #366](https://github.com/magimetal/magi-code/issues/366)).
 - Added conditional `web_extract` for static public HTML through a separately installed compatible external `ax`, with bounded protected fetching and `tools.web_extract.ax_path` configuration.
