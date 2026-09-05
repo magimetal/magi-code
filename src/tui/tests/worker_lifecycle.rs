@@ -18,7 +18,6 @@ fn worker_handle_is_joined_after_run_finished() {
                 file_autocomplete_respects_gitignore: true,
                 custom_providers: std::collections::BTreeMap::new(),
                 thinking_level: crate::thinking::ThinkingLevel::Default,
-                api_key: None,
                 auth: None,
                 paths,
             },

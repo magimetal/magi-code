@@ -187,10 +187,6 @@ fn set_effective_config_auth(
     credential: Option<&ProviderCredential>,
 ) {
     if provider_id == crate::providers::ANTHROPIC_PROVIDER {
-        config.api_key = match credential {
-            Some(ProviderCredential::ApiKey { key }) => Some(key.clone()),
-            _ => None,
-        };
         config.auth = credential.cloned();
     } else {
         config.auth = None;

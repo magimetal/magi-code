@@ -3,7 +3,7 @@ use crate::{
     output::OutputEvent,
     sessions::{
         Session, SessionEventKind, SessionReadDiagnostic, TurnStatus, TurnStatusPayload,
-        record_session_event, try_record_session_event,
+        record_session_event,
     },
 };
 use serde_json::Value;
@@ -39,7 +39,7 @@ impl<'a> SessionPersistence<'a> {
     ) -> anyhow::Result<()> {
         if !self.incomplete_marker_attempted {
             self.incomplete_marker_attempted = true;
-            let _ = try_record_session_event(
+            let _ = record_session_event(
                 self.session,
                 self.cwd,
                 SessionEventKind::TurnStatus,
@@ -68,7 +68,7 @@ impl<'a> SessionPersistence<'a> {
         payload: Value,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
-        if let Err(error) = try_record_session_event(self.session, self.cwd, kind, payload) {
+        if let Err(error) = record_session_event(self.session, self.cwd, kind, payload) {
             self.warn_once(output_sink, &error)?;
         }
         Ok(())

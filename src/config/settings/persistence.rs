@@ -16,7 +16,7 @@ use super::{
     validation::validate_settings,
     wire::{
         SettingsDocument, canonical_settings_value, migrate_settings_value,
-        session_settings_from_value,
+        session_settings_from_normalized_value,
     },
 };
 
@@ -130,8 +130,9 @@ pub(super) fn read_settings_document_with_session_settings(
 fn parse_settings_document_with_session_settings(
     raw: serde_json::Value,
 ) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
-    let session_settings = session_settings_from_value(&raw)?;
-    let document = SettingsDocument::from_value(raw)?;
+    let normalized = migrate_settings_value(raw)?;
+    let session_settings = session_settings_from_normalized_value(&normalized)?;
+    let document = SettingsDocument::from_normalized_value(&normalized)?;
     validate_settings(&document.settings)?;
     Ok((document, session_settings))
 }

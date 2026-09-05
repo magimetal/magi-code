@@ -321,7 +321,6 @@ mod tests {
                 file_autocomplete_respects_gitignore: true,
                 custom_providers: BTreeMap::new(),
                 thinking_level: ThinkingLevel::Default,
-                api_key: None,
                 auth: Some(ProviderCredential::NoAuth),
                 paths: paths.clone(),
             },
@@ -350,7 +349,6 @@ mod tests {
                 file_autocomplete_respects_gitignore: true,
                 custom_providers: BTreeMap::new(),
                 thinking_level: ThinkingLevel::Default,
-                api_key: None,
                 // A cached startup credential must not override current-store status.
                 auth: Some(ProviderCredential::OAuth {
                     access: "cached-access".to_string(),

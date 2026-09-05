@@ -539,7 +539,6 @@ mod custom_provider_regression_tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::from([("local-ai".to_string(), custom)]),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: Some(ProviderCredential::NoAuth),
             paths,
         };

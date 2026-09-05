@@ -86,7 +86,7 @@ pub(crate) use validation::{
     validate_mcp_servers_settings, validate_settings,
 };
 #[allow(unused_imports)]
-pub(crate) use wire::{SettingsDocument, migrate_settings_value, session_settings_from_value};
+pub(crate) use wire::{SettingsDocument, migrate_settings_value};
 
 #[cfg(test)]
 pub(crate) use mutations::{disabled_skill_names, selected_primary_agent, set_skill_disabled};

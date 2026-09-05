@@ -416,7 +416,6 @@ fn run_persisted_child_auto_compaction_fixture_with_options(
         file_autocomplete_respects_gitignore: true,
         custom_providers: BTreeMap::from([("local-child".to_string(), custom)]),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        api_key: None,
         auth: Some(crate::config::ProviderCredential::NoAuth),
         paths: paths.clone(),
     };

@@ -336,7 +336,7 @@ fn dangling_tool_detector_uses_only_advertised_request_names() {
 }
 
 #[test]
-fn advertised_names_match_owned_and_shared_request_schemas() {
+fn advertised_names_and_settings_match_owned_and_shared_requests() {
     fn request_tool_names(request: &ProviderRequest) -> HashSet<String> {
         request
             .tool_definitions_json()
@@ -349,19 +349,36 @@ fn advertised_names_match_owned_and_shared_request_schemas() {
     }
 
     let temp = tempfile::TempDir::new().unwrap();
-    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    agent.thinking_level = crate::thinking::ThinkingLevel::High;
+    agent.text_verbosity = Some(crate::config::TextVerbosity::High);
+    agent.send_default_reasoning_summary = false;
     let conversation = vec![ProviderConversationItem::Message(ChatMessage::user(
         "prompt",
     ))];
     let assert_schema_matches_configuration = |tools: Option<&ToolRuntime>| {
         let configuration = tool_request_configuration(tools);
-        let owned = agent.request_from_conversation(conversation.clone(), None, None, tools);
+        let timeout = Some(Duration::from_secs(17));
+        let cache_key = Some("request-parity");
+        let owned =
+            agent.request_from_conversation(conversation.clone(), timeout, cache_key, tools);
         let shared = agent.request_from_shared_conversation(
             Arc::from(conversation.clone()),
             &[],
-            None,
-            None,
+            timeout,
+            cache_key,
             &configuration,
+        );
+        for request in [&owned, &shared] {
+            assert_eq!(request.thinking_level, agent.thinking_level);
+            assert_eq!(request.text_verbosity(), agent.text_verbosity);
+            assert!(!request.send_default_reasoning_summary());
+            assert_eq!(request.semantic_progress_timeout(), timeout);
+            assert_eq!(request.prompt_cache_key(), cache_key);
+        }
+        assert_eq!(
+            owned.tool_definitions_json(),
+            shared.tool_definitions_json()
         );
         assert_eq!(
             request_tool_names(&owned),

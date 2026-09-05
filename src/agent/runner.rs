@@ -404,7 +404,6 @@ mod primary_agent_tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: Some(ProviderCredential::OAuth {
                 access: "test-token".to_string(),
                 account_id: Some("acct".to_string()),
@@ -593,7 +592,6 @@ mod primary_agent_tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: Some("anthropic-key".to_string()),
             auth: Some(ProviderCredential::ApiKey {
                 key: "anthropic-key".to_string(),
             }),

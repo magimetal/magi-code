@@ -269,7 +269,11 @@ pub(crate) struct SettingsDocument {
 impl SettingsDocument {
     pub(super) fn from_value(value: Value) -> anyhow::Result<Self> {
         let normalized = migrate_settings_value(value)?;
-        let settings = settings_from_normalized_value(&normalized)?;
+        Self::from_normalized_value(&normalized)
+    }
+
+    pub(super) fn from_normalized_value(normalized: &Value) -> anyhow::Result<Self> {
+        let settings = settings_from_normalized_value(normalized)?;
         let root = normalized
             .as_object()
             .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
@@ -282,8 +286,9 @@ impl SettingsDocument {
     }
 }
 
-pub(crate) fn session_settings_from_value(value: &Value) -> anyhow::Result<SessionSettings> {
-    let normalized = migrate_settings_value(value.clone())?;
+pub(super) fn session_settings_from_normalized_value(
+    normalized: &Value,
+) -> anyhow::Result<SessionSettings> {
     let root = normalized
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;

@@ -201,7 +201,6 @@ impl MissionControlApp {
                     self.config.provider = config.provider.clone();
                     self.config.model = config.model.clone();
                     self.config.auth = config.auth.clone();
-                    self.config.api_key = config.api_key.clone();
                     self.config.custom_providers = config.custom_providers.clone();
                     self.config.thinking_level = config.thinking_level;
                     ui_state.provider = provider.clone();
