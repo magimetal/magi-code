@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use ratatui::{
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
 };
 #[cfg(test)]
@@ -1396,18 +1396,11 @@ fn append_subagent_card_body_lines(
             body_style,
         );
         if let Some(usage) = selected.usage {
-            for usage_line in format_subagent_usage(usage, width) {
-                push_subagent_card_row(
-                    lines,
-                    vec![SubagentCardSegment::plain(
-                        usage_line,
-                        theme
-                            .muted(active)
-                            .bg(card_body_background(card.role, theme)),
-                    )],
-                    width,
-                    body_style,
-                );
+            let usage_style = theme
+                .muted(active)
+                .bg(card_body_background(card.role, theme));
+            for usage_line in format_subagent_usage(usage, width, usage_style, theme) {
+                push_subagent_card_row(lines, usage_line, width, body_style);
             }
         }
         let intent = if selected.intent.is_empty() {
@@ -1525,50 +1518,63 @@ fn append_subagent_card_body_lines(
 fn format_subagent_usage(
     usage: crate::output::NormalizedUsageAggregate,
     width: u16,
-) -> Vec<String> {
-    let Some(usage_line) = format_subagent_usage_line(usage.whole_run, width) else {
+    style: Style,
+    theme: MissionControlTheme,
+) -> Vec<Vec<SubagentCardSegment>> {
+    let input = compact_token_count(usage.whole_run.effective_input);
+    let output = compact_token_count(usage.whole_run.output);
+    let Some(usage_line) = subagent_usage_row(
+        "Usage       ",
+        format!("{input} in"),
+        format!("{output} out"),
+        [theme.transcript_user_color(), theme.text_accent()],
+        width,
+        style,
+    ) else {
         return Vec::new();
     };
     let mut lines = vec![usage_line];
-    if let Some(cache_line) = format_subagent_cache_line(usage, width) {
-        lines.push(cache_line);
-    }
-    lines
-}
-
-fn format_subagent_usage_line(
-    usage: crate::output::NormalizedUsageSnapshot,
-    width: u16,
-) -> Option<String> {
-    let input = compact_token_count(usage.effective_input);
-    let output = compact_token_count(usage.output);
-    let variants = [
-        format!("Usage       {input} in · {output} out"),
-        format!("Usage       {input} in"),
-    ];
-    let available = subagent_card_content_width(width);
-    variants
-        .into_iter()
-        .find(|text| UnicodeWidthStr::width(text.as_str()) <= available)
-}
-
-fn format_subagent_cache_line(
-    usage: crate::output::NormalizedUsageAggregate,
-    width: u16,
-) -> Option<String> {
     let whole_run = cache_read_percent_text(usage.whole_run);
     let latest = usage
         .latest
         .map(cache_read_percent_text)
         .unwrap_or_else(|| "—".to_string());
-    let variants = [
-        format!("Cache read  {whole_run} whole run · {latest} latest"),
-        format!("Cache read  {whole_run} whole run"),
-    ];
+    let cache_color = theme.activity_status_color(crate::output::ActivityStatus::Success);
+    if let Some(cache_line) = subagent_usage_row(
+        "Cache read  ",
+        format!("{whole_run} whole run"),
+        format!("{latest} latest"),
+        [cache_color; 2],
+        width,
+        style,
+    ) {
+        lines.push(cache_line);
+    }
+    lines
+}
+
+fn subagent_usage_row(
+    label: &str,
+    first: String,
+    second: String,
+    colors: [Color; 2],
+    width: u16,
+    style: Style,
+) -> Option<Vec<SubagentCardSegment>> {
     let available = subagent_card_content_width(width);
-    variants
-        .into_iter()
-        .find(|text| UnicodeWidthStr::width(text.as_str()) <= available)
+    let first_width = UnicodeWidthStr::width(label) + UnicodeWidthStr::width(first.as_str());
+    if first_width > available {
+        return None;
+    }
+    let mut segments = vec![
+        SubagentCardSegment::plain(label, style),
+        SubagentCardSegment::plain(first, style.fg(colors[0])),
+    ];
+    if first_width + 3 + UnicodeWidthStr::width(second.as_str()) <= available {
+        segments.push(SubagentCardSegment::plain(" · ", style));
+        segments.push(SubagentCardSegment::plain(second, style.fg(colors[1])));
+    }
+    Some(segments)
 }
 
 fn cache_read_percent_text(usage: crate::output::NormalizedUsageSnapshot) -> String {

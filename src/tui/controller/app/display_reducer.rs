@@ -1283,7 +1283,7 @@ mod tests {
         );
         assert!(result.changed);
         assert_eq!(state.right_column_tab, state::RightColumnTab::Summary);
-        assert!(state.is_summary_focused());
+        assert!(state.is_prompt_focused());
 
         let result = apply_display_command(
             input::DisplayCommand::Focus(input::FocusCommand::RightColumnTab(

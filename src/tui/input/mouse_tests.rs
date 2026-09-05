@@ -1765,7 +1765,7 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
         area,
         &mut state,
     ));
-    assert!(state.is_summary_focused());
+    assert!(state.is_prompt_focused());
 
     let summary = render::layout_for(area, &state)
         .pane_area(render::TuiPane::Summary)

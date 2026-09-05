@@ -107,6 +107,21 @@ pub(crate) fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
     read_settings_document(paths).map(|document| document.settings)
 }
 
+/// Capture settings relative to cooperating writes, with the same global/project lock order.
+pub(crate) fn read_settings_locked(paths: &McPaths) -> anyhow::Result<Settings> {
+    use crate::config::settings_storage::with_settings_file_lock;
+    let deadline = std::time::Instant::now() + crate::persistence::LOCK_WAIT_TIMEOUT;
+    with_settings_file_lock(&paths.settings_file, deadline, || {
+        if paths.settings_file == paths.project_settings_file {
+            read_settings(paths)
+        } else {
+            with_settings_file_lock(&paths.project_settings_file, deadline, || {
+                read_settings(paths)
+            })
+        }
+    })
+}
+
 #[cfg(test)]
 pub(super) fn read_settings_with_session_settings(
     paths: &McPaths,

@@ -9,6 +9,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added prompt-based session rewind with conversation-only, files-only, and combined modes. Conversation rewind opens a new session before the selected prompt, preserves the original history, and restores the prompt for editing.
+- Added the transport-independent persistent service core: turns survive frontend disconnect, control claims are fenced, reconnect snapshots and operation lookup are bounded, and session leases remain held through persistence and cleanup (issue #502). Stdio retains cancel-and-drain behavior; socket integration remains separate.
+- Added a spinner above the Summary tab label that animates while the summary agent runs and stays muted and still when idle, with reduced-motion support.
 - Added a moving prompt scanner, active-card dot spinners, and brief success highlights in Mission Control, with reduced-motion support and no changes to saved history or copied text.
 - Added a Session files folder tree below the Summary log in a 40/60 split, with read/write/edit labels, independent scrolling, and bounded display of recorded file-tool activity.
 - Added reusable synthetic application-service consumer fixtures and negotiation/lifecycle checks for frontend integration (issue [#497](https://github.com/magimetal/magi-code/issues/497)).
@@ -16,6 +18,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Added spacing above the Session files tree and Summary tab spinner, and theme colors for read, written, and edited files and their legend.
+- Included Summary and Session files in normal Tab navigation, removed the `f` pane switch, and kept prompt focus when selecting Summary.
+- Matched subagent-card input, output, and cache-read colors to the prompt border while preserving labels, counts, and narrow-width layout.
 - Unified Mission Control scrollbar symbols, arrows, and theme colors across main panes, Summary, Session files, and modals.
 - Styled prompt-border usage with theme colors and fixed-width fields, removed the partial indicator, and retained each session's last known cache percentage while new usage is incomplete.
 - Embedded ast-grep search, read-only rewrite previews, and outlines in magi-code; no separate ast-grep installation is required. Parsing and extraction use bounded inputs and cooperative cancellation.

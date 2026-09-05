@@ -487,6 +487,37 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
         "Cache read  43% whole run · 99% latest"
     );
     assert!(cache.hit_regions.is_empty());
+    for (row, text, color) in [
+        (usage, "18.4k in", state.theme.transcript_user_color()),
+        (usage, "3.2k out", state.theme.text_accent()),
+        (
+            cache,
+            "43% whole run",
+            state.theme.activity_status_color(ActivityStatus::Success),
+        ),
+        (
+            cache,
+            "99% latest",
+            state.theme.activity_status_color(ActivityStatus::Success),
+        ),
+    ] {
+        let span = row
+            .line
+            .spans
+            .iter()
+            .find(|span| span.content == text)
+            .expect("colored token field");
+        assert_eq!(span.style.fg, Some(color));
+    }
+    for row in [usage, cache] {
+        let separator = row
+            .line
+            .spans
+            .iter()
+            .find(|span| span.content == " · ")
+            .expect("muted separator");
+        assert_eq!(separator.style.fg, state.theme.muted(false).fg);
+    }
 
     state.pin_subagent_card_task(parent.clone(), parent.child("g2"));
     assert!(

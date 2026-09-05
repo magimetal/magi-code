@@ -126,6 +126,12 @@ pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
 pub trait AgentOutputSink {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
+    /// Exclusive-writer callers must keep the session lease until title persistence stops.
+    /// This changes cleanup ownership, not the provider/tool execution path.
+    fn wait_for_session_title_worker(&self) -> bool {
+        false
+    }
+
     /// Receives only completed summaries from explicit provider summary fields.
     /// Generic thinking output may contain raw reasoning and must not use this callback.
     fn provider_reasoning_summary(&mut self, _text: &str) -> anyhow::Result<()> {
@@ -571,6 +577,7 @@ struct TitleGenerationGuard {
     handle: Option<std::thread::JoinHandle<()>>,
     invocation_mode: InvocationMode,
     cancellation: AgentCancellation,
+    wait_for_worker: bool,
 }
 
 impl TitleGenerationGuard {
@@ -578,22 +585,30 @@ impl TitleGenerationGuard {
         handle: Option<std::thread::JoinHandle<()>>,
         invocation_mode: InvocationMode,
         cancellation: AgentCancellation,
+        wait_for_worker: bool,
     ) -> Self {
         Self {
             handle,
             invocation_mode,
             cancellation,
+            wait_for_worker,
         }
     }
 
     fn finish(&mut self) {
-        finish_title_generation_for_mode(&mut self.handle, self.invocation_mode);
+        if self.wait_for_worker {
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        } else {
+            finish_title_generation_for_mode(&mut self.handle, self.invocation_mode);
+        }
     }
 }
 
 impl Drop for TitleGenerationGuard {
     fn drop(&mut self) {
-        if !self.cancellation.is_canceled() {
+        if self.wait_for_worker || !self.cancellation.is_canceled() {
             self.finish();
         }
     }
@@ -1653,7 +1668,16 @@ impl AgentSession {
             }
             title_handle = Some(crate::session_titles::spawn_background(job));
         }
-        TitleGenerationGuard::new(title_handle, run.invocation_mode, cancellation)
+        let wait_for_worker = run
+            .output_sink
+            .as_ref()
+            .is_some_and(|sink| sink.wait_for_session_title_worker());
+        TitleGenerationGuard::new(
+            title_handle,
+            run.invocation_mode,
+            cancellation,
+            wait_for_worker,
+        )
     }
     fn emit_initial_user_prompt_and_replay_diagnostics(
         &self,

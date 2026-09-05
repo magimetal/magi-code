@@ -134,7 +134,7 @@ fn alt_number_shortcuts_select_right_column_tabs() {
         state.right_column_tab,
         crate::tui::state::RightColumnTab::Summary
     );
-    assert!(state.is_summary_focused());
+    assert!(state.is_prompt_focused());
 
     assert_eq!(
         handle_key(
@@ -206,6 +206,12 @@ fn plain_tab_cycles_primary_panes_for_each_selected_tab() {
         assert!(state.is_transcript_focused());
         handle_key(key(KeyCode::Tab), &mut state);
         assert_eq!(state.focus_pane, expected_right_pane);
+        if state.is_summary_focused() {
+            assert!(!state.session_files.focused);
+            handle_key(key(KeyCode::Tab), &mut state);
+            assert!(state.is_summary_focused());
+            assert!(state.session_files.focused);
+        }
         handle_key(key(KeyCode::Tab), &mut state);
         assert!(state.is_prompt_focused());
     }
@@ -338,15 +344,31 @@ fn summary_files_keyboard_scroll_is_independent() {
     }
     handle_key(key(KeyCode::Down), &mut state);
     assert_eq!(state.summary.scroll, 1);
-    handle_key(key(KeyCode::Char('f')), &mut state);
+    handle_key(key(KeyCode::Tab), &mut state);
     assert!(state.session_files.focused);
     handle_key(key(KeyCode::Down), &mut state);
     assert_eq!(state.session_files.scroll, 1);
     assert_eq!(state.summary.scroll, 1);
     handle_key(key(KeyCode::PageDown), &mut state);
     assert!(state.session_files.scroll > 1);
-    handle_key(key(KeyCode::Char('f')), &mut state);
+    for _ in 0..3 {
+        handle_key(key(KeyCode::Tab), &mut state);
+    }
+    assert!(state.is_summary_focused());
+    assert!(!state.session_files.focused);
     handle_key(key(KeyCode::Up), &mut state);
     assert_eq!(state.summary.scroll, 0);
     assert!(state.session_files.scroll > 1);
+}
+
+#[test]
+fn plain_f_types_into_prompt_from_either_summary_section() {
+    for files in [false, true] {
+        let mut state = state_with_activity();
+        state.focus_summary();
+        state.session_files.focused = files;
+        handle_key(key(KeyCode::Char('f')), &mut state);
+        assert!(state.is_prompt_focused());
+        assert_eq!(state.prompt_plain_text(), "f");
+    }
 }

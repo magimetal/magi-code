@@ -1,6 +1,36 @@
 use super::*;
 
 use ratatui::Terminal;
+
+#[test]
+fn summary_tab_spinner_sits_above_label_and_tracks_summary_work() {
+    let mut state = MissionControlState::default();
+    let mut terminal = Terminal::new(TestBackend::new(5, 24)).unwrap();
+    for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
+        state.right_column_tab = tab;
+        for running in [false, true] {
+            state.summary.running = running;
+            state.activity_motion.phase = 3;
+            terminal
+                .draw(|frame| draw_right_column_rail(frame, frame.area(), &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let summary_y = (1..24).find(|&y| buffer[(2, y)].symbol() == "S").unwrap();
+            let spinner = &buffer[(2, summary_y - 1)];
+            assert_eq!(spinner.symbol(), if running { "⠸" } else { "⠋" });
+            assert_eq!(buffer[(2, summary_y - 2)].symbol(), " ");
+            assert_eq!(
+                spinner.fg,
+                if running {
+                    state.theme.text_accent()
+                } else {
+                    state.theme.text_muted()
+                }
+            );
+            assert_eq!(buffer[(2, summary_y + 1)].symbol(), "u");
+        }
+    }
+}
 #[test]
 fn modal_helpers_preserve_existing_centered_geometry() {
     let area = Rect::new(0, 0, 100, 30);
@@ -295,9 +325,15 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
             (RightColumnTab::Summary, "Summary"),
         ] {
             let tab_area = layout.right_column_tab_area(tab).expect("tab area");
-            assert_eq!(tab_area.height, label.chars().count() as u16 + 2);
+            assert_eq!(
+                tab_area.height,
+                label.chars().count() as u16 + 2 + u16::from(tab == RightColumnTab::Summary)
+            );
             for (row, character) in label.chars().enumerate() {
-                let position = (rail.x + 2, tab_area.y + 1 + row as u16);
+                let position = (
+                    rail.x + 2,
+                    tab_area.y + 1 + u16::from(tab == RightColumnTab::Summary) + row as u16,
+                );
                 assert_eq!(buffer[position].symbol(), character.to_string());
                 assert_eq!(buffer[(rail.x + 1, position.1)].symbol(), " ");
                 assert_eq!(buffer[(rail.x + 3, position.1)].symbol(), " ");
@@ -802,6 +838,13 @@ fn summary_files_split_and_small_viewports_render_safely() {
     let text = rendered_text_in_area(terminal.backend().buffer(), sections[1]);
     assert!(text.contains("Session files"), "{text}");
     assert!(text.contains("lib.rs R"), "{text}");
+    let body = summary_section_body(area, true);
+    let buffer = terminal.backend().buffer();
+    for x in body.x..body.right() {
+        assert_eq!(buffer[(x, body.y - 1)].symbol(), " ");
+    }
+    assert_eq!(buffer[(body.x, body.y)].symbol(), "└");
+    assert_eq!(buffer[(body.x, body.y + 1)].fg, state.theme.text_accent());
     for width in 0..5 {
         for height in 0..8 {
             terminal
