@@ -157,6 +157,10 @@ fn parser_accepts_silence_and_multiple_entries_but_rejects_invalid_output() {
             "Found a missing guard."
         ]
     );
+    assert_eq!(
+        parse_entries(r#"["a","b","c","d","e","f"]"#).unwrap().len(),
+        6
+    );
     for raw in [
         "not json",
         "{}",
@@ -167,6 +171,43 @@ fn parser_accepts_silence_and_multiple_entries_but_rejects_invalid_output() {
         assert!(parse_entries(raw).is_err(), "accepted {raw}");
     }
     assert!(parse_entries(&serde_json::to_string(&vec!["é".repeat(601)]).unwrap()).is_err());
+}
+
+#[test]
+fn repeated_outputs_are_skipped_against_recent_history_and_within_batch() {
+    let mut previous = vec!["Updated the parser.".into(), "Checks passed.".into()];
+    let entries = parse_entries(
+        r#"["Updated the parser.","Subagent child: Found a missing guard.","Checks passed.","Subagent child: Found a missing guard."]"#,
+    )
+    .unwrap();
+    append_unique_entries(&mut previous, entries.clone());
+    append_unique_entries(&mut previous, entries);
+    assert_eq!(
+        previous,
+        vec![
+            "Updated the parser.",
+            "Checks passed.",
+            "Subagent child: Found a missing guard."
+        ]
+    );
+}
+
+#[test]
+fn dedup_window_keeps_all_twelve_prior_entries_but_allows_older_outcomes() {
+    let mut previous = (0..13)
+        .map(|index| format!("Outcome {index}"))
+        .collect::<Vec<_>>();
+    append_unique_entries(
+        &mut previous,
+        vec![
+            "New outcome".into(),
+            "Outcome 1".into(),
+            "Outcome 0".into(),
+            "Outcome 12".into(),
+        ],
+    );
+    assert_eq!(previous.len(), 15);
+    assert_eq!(&previous[13..], &["New outcome", "Outcome 0"]);
 }
 
 #[test]
@@ -197,8 +238,14 @@ fn batches_follow_child_links_skip_local_events_and_resume_without_repetition() 
     );
     let (text, cursors, children) =
         collect_activity(&primary, &config, &Checkpoint::default()).unwrap();
-    assert!(text.contains("Fix the parser"));
-    assert!(text.contains("Added the missing guard."));
+    assert!(text.contains(&format!(
+        "Primary {} user_input: Fix the parser\n",
+        primary.id()
+    )));
+    assert!(text.contains(&format!(
+        "Subagent {} assistant_output: Added the missing guard.\n",
+        child.id()
+    )));
     assert!(!text.contains("private diagnostic"));
     assert_eq!(children, vec![child.id()]);
     let checkpoint = Checkpoint {
@@ -207,11 +254,23 @@ fn batches_follow_child_links_skip_local_events_and_resume_without_repetition() 
         children,
         entries: vec![],
     };
+    let log = SessionManager::new(config.paths.sessions.join("summaries"))
+        .open(primary.id())
+        .unwrap();
+    append(
+        &log,
+        "summary_checkpoint",
+        serde_json::to_value(&checkpoint).unwrap(),
+    );
+    let checkpoint = load(&log, false).unwrap();
     let (text, _, _) = collect_activity(&primary, &config, &checkpoint).unwrap();
     assert!(text.is_empty());
     append(&child, "assistant_output", json!({"text":"Tests passed."}));
     let (text, _, _) = collect_activity(&primary, &config, &checkpoint).unwrap();
-    assert!(text.contains("Tests passed."));
+    assert_eq!(
+        text,
+        format!("Subagent {} assistant_output: Tests passed.\n", child.id())
+    );
     assert!(!text.contains("Added the missing guard."));
 }
 

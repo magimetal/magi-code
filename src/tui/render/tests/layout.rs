@@ -194,6 +194,48 @@ fn summary_renders_controls_status_errors_and_log_without_activity_panes() {
 }
 
 #[test]
+fn summary_shows_latest_entry_and_scrollbar_after_new_entries() {
+    let mut state = MissionControlState::default();
+    let area = Rect::new(0, 0, 40, 12);
+    state.summary.apply(crate::summarizer::SummarySnapshot {
+        session_id: "summary-render".into(),
+        enabled: true,
+        running: false,
+        entries: (1..=20)
+            .map(|index| format!("Checkpoint {index}"))
+            .collect(),
+        error: None,
+    });
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal
+        .draw(|frame| draw_summary(frame, area, &state))
+        .unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(rendered.contains("Entry 20 · Latest"), "{rendered}");
+    assert!(rendered.contains("Checkpoint 20"), "{rendered}");
+    assert!(!rendered.contains("── Entry 1 ──"), "{rendered}");
+    let text_area =
+        pane_text_area(themed_block_with_theme(state.theme, "Summary", false).inner(area));
+    let scrollbar_x = text_area.right() - 1;
+    assert_eq!(
+        terminal.backend().buffer()[(scrollbar_x, text_area.bottom() - 1)].symbol(),
+        "┃"
+    );
+
+    state.summary.scroll = 0;
+    terminal
+        .draw(|frame| draw_summary(frame, area, &state))
+        .unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(rendered.contains("── Entry 1 ──"), "{rendered}");
+    assert!(!rendered.contains("Checkpoint 20"), "{rendered}");
+    assert_eq!(
+        terminal.backend().buffer()[(scrollbar_x, text_area.y + 2)].symbol(),
+        "┃"
+    );
+}
+
+#[test]
 fn right_column_rail_is_far_right_and_does_not_overlap_content() {
     let area = Rect::new(7, 4, 100, 30);
     let state = MissionControlState::default();

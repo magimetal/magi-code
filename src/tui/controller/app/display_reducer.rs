@@ -78,7 +78,7 @@ pub(super) fn apply_display_command(
             height,
         } => {
             let before = ui_state.summary.scroll;
-            let max = ui_state.summary.max_scroll(width, height);
+            let max = ui_state.summary.max_scroll(width.saturating_sub(1), height);
             ui_state.summary.scroll = if down {
                 before.min(max).saturating_add(rows).min(max)
             } else {

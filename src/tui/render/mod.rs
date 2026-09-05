@@ -451,17 +451,35 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) 
         height: text_area.height.saturating_sub(2),
         ..text_area
     };
+    if body.width < 2 || body.height == 0 {
+        return;
+    }
+    let content = Rect {
+        width: body.width.saturating_sub(1),
+        ..body
+    };
+    let max_scroll = summary.max_scroll(content.width, content.height);
+    let offset = summary.scroll.min(max_scroll);
     frame.render_widget(
         Paragraph::new(summary.text())
             .style(theme.pane())
             .wrap(ratatui::widgets::Wrap { trim: false })
-            .scroll((
-                summary
-                    .scroll
-                    .min(summary.max_scroll(body.width, body.height)),
-                0,
-            )),
+            .scroll((offset, 0)),
+        content,
+    );
+    let mut scrollbar_state = ScrollbarState::new(usize::from(max_scroll) + 1)
+        .position(usize::from(offset))
+        .viewport_content_length(usize::from(body.height));
+    frame.render_stateful_widget(
+        Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("│"))
+            .thumb_symbol("┃")
+            .track_style(Style::default().fg(theme.text_dim()))
+            .thumb_style(Style::default().fg(theme.border_active())),
         body,
+        &mut scrollbar_state,
     );
 }
 
