@@ -392,6 +392,29 @@ fn custom_provider_openai_current_fixture_covers_all_gpt56_models() {
 }
 
 #[test]
+fn models_dev_enrichment_preserves_provider_reasoning_metadata() {
+    let provider_levels = ThinkingLevel::ALL.to_vec();
+    let mut entry = ModelCatalogEntry::new_codex("gpt-6-astra");
+    entry.reasoning_efforts = Some(provider_levels.clone());
+    entry.supports_reasoning = Some(true);
+    let fixture = serde_json::json!({
+        "openai": {
+            "models": {
+                "gpt-6-astra": {
+                    "reasoning": true,
+                    "reasoning_options": [{"type": "effort", "values": ["low", "high"]}]
+                }
+            }
+        }
+    });
+
+    let entries = enrich_with_models_dev_namespace(vec![entry], &fixture, "openai");
+
+    assert_eq!(entries[0].reasoning_efforts, Some(provider_levels));
+    assert_eq!(entries[0].supports_reasoning, Some(true));
+}
+
+#[test]
 fn custom_provider_missing_models_dev_provider_falls_back_to_provider_id() {
     let fixture = serde_json::json!({
         "hosted-provider": {
