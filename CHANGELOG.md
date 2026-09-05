@@ -15,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Unified Mission Control scrollbar symbols, arrows, and theme colors across main panes, Summary, Session files, and modals.
 - Styled prompt-border usage with theme colors and fixed-width fields, removed the partial indicator, and retained each session's last known cache percentage while new usage is incomplete.
 - Embedded ast-grep search, read-only rewrite previews, and outlines in magi-code; no separate ast-grep installation is required. Parsing and extraction use bounded inputs and cooperative cancellation.
 - Made Summary entries easier to distinguish with bold numbered headings, a latest-entry marker, a scrollbar, and automatic scrolling on new entries.
@@ -22,6 +23,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Corrected Activity Detail scrollbar positioning and page-key scrolling; enabled Usage mouse-wheel scrolling and consistent wheel handling over scrollbar columns.
 - Preserved trailing comments in AST rewrite previews and parent/member boundaries when filtering outlines; checked AST traversal deadlines on directory-only worksets.
 
 ### Documentation

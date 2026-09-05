@@ -13,7 +13,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
-use tui_scrollview::{ScrollView, ScrollbarVisibility};
+use tui_scrollview::ScrollView;
 pub(crate) fn connect_provider_modal_visible(area: Rect) -> bool {
     modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL).is_some()
 }
@@ -246,9 +246,7 @@ fn draw_connect_provider_choice(
     if content_width == 0 {
         return;
     }
-    let mut view = ScrollView::new(Size::new(content_width, content_height))
-        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    let mut view = ScrollView::new(Size::new(content_width, content_height));
     let items = connect
         .entries
         .iter()
@@ -269,7 +267,14 @@ fn draw_connect_provider_choice(
         &mut list_state,
     );
     let mut local_scroll_state = *state.scroll_views.connect_provider.borrow();
-    frame.render_stateful_widget(view, list_area, &mut local_scroll_state);
+    super::super::render_prepared_scroll_view_with_theme(
+        frame,
+        list_area,
+        view,
+        &mut local_scroll_state,
+        None,
+        theme,
+    );
 }
 
 fn draw_connect_provider_custom(
@@ -660,9 +665,7 @@ pub(in crate::tui::render) fn draw_logout_picker(
     if content_width == 0 {
         return;
     }
-    let mut view = ScrollView::new(Size::new(content_width, content_height))
-        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    let mut view = ScrollView::new(Size::new(content_width, content_height));
     let items = picker
         .entries
         .iter()
@@ -683,10 +686,13 @@ pub(in crate::tui::render) fn draw_logout_picker(
         &mut list_state,
     );
     let mut local_scroll_state = *state.scroll_views.logout_picker.borrow();
-    frame.render_stateful_widget(
-        view,
+    super::super::render_prepared_scroll_view_with_theme(
+        frame,
         Rect::new(text_area.x, list_y, text_area.width, list_height),
+        view,
         &mut local_scroll_state,
+        None,
+        theme,
     );
 }
 

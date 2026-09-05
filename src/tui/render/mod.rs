@@ -170,64 +170,69 @@ fn render_scroll_view_persistent_impl<W: Widget>(
         content_width.min(area.width),
         content_height.max(area.height),
     );
-    let mut view = ScrollView::new(size)
-        .vertical_scrollbar_visibility(tui_scrollview::ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(tui_scrollview::ScrollbarVisibility::Never);
+    let mut view = ScrollView::new(size);
     view.render_widget(widget, Rect::new(0, 0, size.width, size.height));
     let mut local_scroll_state = *scroll_state.borrow();
     if local_scroll_state.offset() == Position::ORIGIN && offset != 0 {
         local_scroll_state.set_offset(Position::new(0, offset));
     }
-    frame.render_stateful_widget(view, area, &mut local_scroll_state);
-    if content_width < area.width {
-        frame.render_widget(
-            Block::default().style(Style::new().bg(theme.surface_background())),
-            Rect::new(
-                area.x.saturating_add(content_width),
-                area.y,
-                area.width.saturating_sub(content_width),
-                area.height,
-            ),
+    render_prepared_scroll_view_with_theme(
+        frame,
+        area,
+        view,
+        &mut local_scroll_state,
+        scrollbar_metrics,
+        theme,
+    );
+}
+
+fn render_prepared_scroll_view_with_theme(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    view: ScrollView,
+    scroll_state: &mut tui_scrollview::ScrollViewState,
+    scrollbar_metrics: Option<(usize, usize, usize)>,
+    theme: MissionControlTheme,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let content_height = view.size().height;
+    let content_width = view.size().width.min(area.width.saturating_sub(1));
+    // Reserve the gutter ourselves: native scrollbars must never show beneath the theme.
+    let view = view.scrollbars_visibility(tui_scrollview::ScrollbarVisibility::Never);
+    if content_width > 0 {
+        frame.render_stateful_widget(
+            view,
+            Rect {
+                width: content_width,
+                ..area
+            },
+            scroll_state,
         );
     }
-    let mut scrollbar_state =
-        if let Some((content_length, position, viewport_length)) = scrollbar_metrics {
-            ScrollbarState::new(content_length)
-                .viewport_content_length(viewport_length)
-                .position(position.min(content_length.saturating_sub(1)))
-        } else {
-            let overflow = content_height.saturating_sub(area.height);
-            ScrollbarState::new(usize::from(overflow.max(1)))
-                .position(usize::from(local_scroll_state.offset().y.min(overflow)))
-        };
-    let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-        .symbols(Set {
-            track: "│",
-            thumb: "┃",
-            begin: VERTICAL.begin,
-            end: VERTICAL.end,
-        })
-        .thumb_style(
-            Style::new()
-                .fg(theme.border_active())
-                .bg(theme.surface_background()),
-        )
-        .track_style(
-            Style::new()
-                .fg(theme.text_dim())
-                .bg(theme.surface_background()),
-        )
-        .begin_style(
-            Style::new()
-                .fg(theme.text_dim())
-                .bg(theme.surface_background()),
-        )
-        .end_style(
-            Style::new()
-                .fg(theme.text_dim())
-                .bg(theme.surface_background()),
-        );
-    frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
+    let gutter = Rect::new(
+        area.x.saturating_add(content_width),
+        area.y,
+        area.width.saturating_sub(content_width),
+        area.height,
+    );
+    frame.render_widget(Clear, gutter);
+    frame.render_widget(Block::default().style(theme.pane()), gutter);
+    let max_scroll = content_height.saturating_sub(area.height);
+    let (content_length, position, viewport_length) = scrollbar_metrics.unwrap_or((
+        usize::from(max_scroll) + 1,
+        usize::from(scroll_state.offset().y.min(max_scroll)),
+        usize::from(area.height),
+    ));
+    render_scrollbar_with_theme(
+        frame,
+        area,
+        content_length,
+        position,
+        viewport_length,
+        theme,
+    );
 }
 #[cfg(test)]
 #[expect(dead_code)]
@@ -490,19 +495,13 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) 
             .scroll((offset, 0)),
         content,
     );
-    let mut scrollbar_state = ScrollbarState::new(usize::from(max_scroll) + 1)
-        .position(usize::from(offset))
-        .viewport_content_length(usize::from(body.height));
-    frame.render_stateful_widget(
-        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .begin_symbol(None)
-            .end_symbol(None)
-            .track_symbol(Some("│"))
-            .thumb_symbol("┃")
-            .track_style(Style::default().fg(theme.text_dim()))
-            .thumb_style(Style::default().fg(theme.border_active())),
+    render_scrollbar_with_theme(
+        frame,
         body,
-        &mut scrollbar_state,
+        usize::from(max_scroll) + 1,
+        usize::from(offset),
+        usize::from(body.height),
+        theme,
     );
 }
 
@@ -525,14 +524,13 @@ fn draw_session_files(frame: &mut Frame<'_>, area: Rect, state: &MissionControlS
             .style(state.theme.pane()),
         content,
     );
-    let mut scrollbar =
-        ScrollbarState::new(usize::from(max_scroll) + 1).position(usize::from(offset));
-    frame.render_stateful_widget(
-        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .begin_symbol(None)
-            .end_symbol(None),
+    render_scrollbar_with_theme(
+        frame,
         body,
-        &mut scrollbar,
+        usize::from(max_scroll) + 1,
+        usize::from(offset),
+        usize::from(body.height),
+        state.theme,
     );
 }
 
@@ -794,3 +792,50 @@ mod tests;
 
 #[cfg(test)]
 mod primary_agent_render_tests;
+
+#[cfg(test)]
+mod scrollbar_alignment_tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    use std::cell::RefCell;
+
+    #[test]
+    fn shared_scroll_view_matches_scrollbar_metrics_without_changing_saved_offset() {
+        let theme = MissionControlTheme::default();
+        for (height, offset) in [(5, 0), (6, 0), (6, 1), (30, 12), (30, 25), (30, 99)] {
+            let state = RefCell::new(tui_scrollview::ScrollViewState::default());
+            state.borrow_mut().set_offset(Position::new(0, offset));
+            let mut terminal = Terminal::new(TestBackend::new(10, 5)).unwrap();
+            terminal
+                .draw(|frame| {
+                    render_scroll_view_persistent_with_theme(
+                        frame,
+                        Rect::new(0, 0, 5, 5),
+                        0,
+                        height,
+                        Paragraph::new("content"),
+                        &state,
+                        theme,
+                    );
+                    render_scrollbar_with_theme(
+                        frame,
+                        Rect::new(5, 0, 5, 5),
+                        usize::from(height.saturating_sub(5)) + 1,
+                        usize::from(offset),
+                        5,
+                        theme,
+                    );
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            for y in 0..5 {
+                assert_eq!(
+                    buffer[(4, y)],
+                    buffer[(9, y)],
+                    "height={height}, offset={offset}"
+                );
+            }
+            assert_eq!(state.borrow().offset().y, offset);
+        }
+    }
+}

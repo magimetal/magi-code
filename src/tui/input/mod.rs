@@ -1142,21 +1142,24 @@ fn classify_keybinding_action(
             }),
             true,
         )),
-        KeyCommand::ScrollDetailUp => InputCommand::display(display(
+        KeyCommand::ScrollDetailUp
+        | KeyCommand::ScrollDetailDown
+        | KeyCommand::PageDetailUp
+        | KeyCommand::PageDetailDown => InputCommand::display(display(
             DisplayCommand::Scroll(ScrollCommand {
                 target: ScrollTarget::Detail,
-                down: false,
-                rows: 1,
-                visible_rows: detail_viewport.visible_rows,
-                wrap_width: detail_viewport.wrap_width,
-            }),
-            true,
-        )),
-        KeyCommand::ScrollDetailDown => InputCommand::display(display(
-            DisplayCommand::Scroll(ScrollCommand {
-                target: ScrollTarget::Detail,
-                down: true,
-                rows: 1,
+                down: matches!(
+                    action,
+                    KeyCommand::ScrollDetailDown | KeyCommand::PageDetailDown
+                ),
+                rows: if matches!(
+                    action,
+                    KeyCommand::PageDetailUp | KeyCommand::PageDetailDown
+                ) {
+                    detail_viewport.visible_rows
+                } else {
+                    1
+                },
                 visible_rows: detail_viewport.visible_rows,
                 wrap_width: detail_viewport.wrap_width,
             }),

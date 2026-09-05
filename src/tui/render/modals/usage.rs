@@ -13,7 +13,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Gauge, Paragraph, Wrap},
 };
-use tui_scrollview::{ScrollView, ScrollbarVisibility};
+use tui_scrollview::ScrollView;
 
 const USAGE_MODAL: ModalSpec = ModalSpec {
     min_width: 24,
@@ -86,9 +86,7 @@ pub(in crate::tui::render) fn draw_usage_modal(
     let content_height =
         super::super::usize_to_u16_saturating(rows.len().max(usize::from(body.height)));
     let content_width = super::super::scroll_view_content_width(body);
-    let mut view = ScrollView::new(Size::new(content_width, content_height))
-        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    let mut view = ScrollView::new(Size::new(content_width, content_height));
     for (offset, row) in rows.into_iter().enumerate() {
         let row_area = Rect::new(
             0,
@@ -119,10 +117,14 @@ pub(in crate::tui::render) fn draw_usage_modal(
             }
         }
     }
-    frame.render_stateful_widget(
-        view,
+    let mut local_scroll_state = *state.scroll_views.usage_modal.borrow();
+    super::super::render_prepared_scroll_view_with_theme(
+        frame,
         body,
-        &mut *state.scroll_views.usage_modal.borrow_mut(),
+        view,
+        &mut local_scroll_state,
+        None,
+        theme,
     );
 }
 
