@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added a spinner above the Summary tab label that animates while the summary agent runs and stays muted and still when idle, with reduced-motion support.
 - Added a moving prompt scanner, active-card dot spinners, and brief success highlights in Mission Control, with reduced-motion support and no changes to saved history or copied text.
 - Added a Session files folder tree below the Summary log in a 40/60 split, with read/write/edit labels, independent scrolling, and bounded display of recorded file-tool activity.
 - Added reusable synthetic application-service consumer fixtures and negotiation/lifecycle checks for frontend integration (issue [#497](https://github.com/magimetal/magi-code/issues/497)).

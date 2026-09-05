@@ -1,6 +1,35 @@
 use super::*;
 
 use ratatui::Terminal;
+
+#[test]
+fn summary_tab_spinner_sits_above_label_and_tracks_summary_work() {
+    let mut state = MissionControlState::default();
+    let mut terminal = Terminal::new(TestBackend::new(5, 24)).unwrap();
+    for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
+        state.right_column_tab = tab;
+        for running in [false, true] {
+            state.summary.running = running;
+            state.activity_motion.phase = 3;
+            terminal
+                .draw(|frame| draw_right_column_rail(frame, frame.area(), &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let summary_y = (1..24).find(|&y| buffer[(2, y)].symbol() == "S").unwrap();
+            let spinner = &buffer[(2, summary_y - 1)];
+            assert_eq!(spinner.symbol(), if running { "⠸" } else { "⠋" });
+            assert_eq!(
+                spinner.fg,
+                if running {
+                    state.theme.text_accent()
+                } else {
+                    state.theme.text_muted()
+                }
+            );
+            assert_eq!(buffer[(2, summary_y + 1)].symbol(), "u");
+        }
+    }
+}
 #[test]
 fn modal_helpers_preserve_existing_centered_geometry() {
     let area = Rect::new(0, 0, 100, 30);
