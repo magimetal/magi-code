@@ -158,12 +158,13 @@ fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() 
     assert_eq!(compaction_nodes[0].status, ActivityStatus::Success);
     assert_eq!(compaction_nodes[0].preview, "tui override summary");
     let events = session.read_events().unwrap();
-    assert_eq!(
-        events.last().unwrap().payload["summary"],
-        "tui override summary"
-    );
-    assert_eq!(events.last().unwrap().payload["provider"], "local-provider");
-    assert_eq!(events.last().unwrap().payload["model"], "summary-model");
+    let compaction = events
+        .iter()
+        .find(|event| event.event_type == "compaction")
+        .unwrap();
+    assert_eq!(compaction.payload["summary"], "tui override summary");
+    assert_eq!(compaction.payload["provider"], "local-provider");
+    assert_eq!(compaction.payload["model"], "summary-model");
 }
 #[test]
 fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {

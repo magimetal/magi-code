@@ -90,7 +90,8 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(rendered.contains("Activity Tree"));
     assert!(!rendered.contains("hide right column"));
     assert!(rendered.contains("Selected Activity Detail"));
-    assert!(rendered.contains("Prompt"));
+    assert!(rendered.contains("Session: 0(in)"));
+    assert!(!rendered.contains("Prompt [Alt-P]"));
 
     state.show_help = true;
     terminal.draw(|frame| draw(frame, &state)).unwrap();

@@ -491,20 +491,6 @@ mod tests {
         )
     }
 
-    fn write_codex_auth(paths: &crate::config::McPaths) {
-        let mut auth = crate::config::Auth::default();
-        auth.providers.insert(
-            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::OAuth {
-                access: "access".into(),
-                refresh: Some("refresh".into()),
-                expires: None,
-                account_id: Some("acct".into()),
-            },
-        );
-        crate::config::write_auth(paths, &auth).unwrap();
-    }
-
     fn start_sse_server(summary: &'static str) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -556,23 +542,6 @@ mod tests {
             auth: None,
             paths,
         }
-    }
-
-    fn ready_codex_state(temp: &TempDir, paths: &crate::config::McPaths) -> ShellState {
-        let config = crate::config::EffectiveConfig {
-            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
-            model: Some("gpt-test".to_string()),
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: std::collections::BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            auth: Some(crate::config::ProviderCredential::OAuth {
-                access: "access".into(),
-                account_id: Some("acct".into()),
-            }),
-            paths: paths.clone(),
-        };
-        test_state(temp).with_config(config)
     }
 
     fn ready_anthropic_state(temp: &TempDir, paths: &crate::config::McPaths) -> ShellState {

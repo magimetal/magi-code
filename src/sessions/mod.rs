@@ -11,6 +11,7 @@ mod prune;
 mod read;
 mod scope;
 mod store;
+pub(crate) mod usage;
 mod write;
 
 pub(crate) use event::SessionEvent;
@@ -51,6 +52,6 @@ pub(crate) use store::{apply_repair_plan, discover_repair_plan};
 #[cfg(test)]
 pub(crate) use write::record_session_compaction;
 pub(crate) use write::{
-    CompactionRotationError, capture_session_snapshot,
-    record_session_compaction_at_byte_offset_with_snapshot, sanitize_compaction_summary,
+    CompactionRotationError, record_session_compaction_at_byte_offset_with_snapshot,
+    sanitize_compaction_summary,
 };
