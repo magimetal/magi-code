@@ -5,7 +5,8 @@ use super::{
     protocol::{
         RequestIdentity, ServiceErrorCode, ServiceMessage, ServiceRequest, ServiceResponse,
     },
-    turns::{ServiceRuntime, ServiceTurnManager, TurnWorkerMessage},
+    runtime::ServiceRuntime,
+    turns::{ServiceTurnManager, TurnWorkerMessage},
 };
 use crossbeam_channel::{Receiver, RecvError, bounded};
 use std::sync::Arc;
