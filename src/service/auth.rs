@@ -30,9 +30,46 @@ struct ActiveLogin {
     id: String,
     request_id: String,
     guard: Option<RequestIdGuard>,
-    cancel: Arc<AtomicBool>,
+    cancel_request: Sender<bool>,
+    cancellation_requested: Arc<AtomicBool>,
+    cancellation_finished: Arc<AtomicBool>,
     callback: Option<SyncSender<String>>,
     worker: JoinHandle<()>,
+}
+
+impl ActiveLogin {
+    fn request_cancellation(&self) {
+        // Stop deferred generation capture immediately. Only the cancellation worker
+        // changes the separate commit flag under the protected credential lock.
+        self.cancellation_requested.store(true, Ordering::Release);
+        let _ = self.cancel_request.try_send(true);
+    }
+}
+
+pub(super) struct LoginJob {
+    paths: config::McPaths,
+    generation: u64,
+    pub(super) cancel: Arc<AtomicBool>,
+    callback: std::sync::mpsc::Receiver<String>,
+    sender: Sender<AuthWorkerMessage>,
+}
+
+pub(super) type LoginWorker = Arc<dyn Fn(LoginJob) -> &'static str + Send + Sync>;
+
+fn run_login(job: LoginJob) -> &'static str {
+    crate::login::service_codex_login(
+        &job.paths,
+        job.generation,
+        &job.cancel,
+        &job.callback,
+        |state, url| {
+            let _ = job.sender.send(AuthWorkerMessage {
+                state,
+                url,
+                terminal: false,
+            });
+        },
+    )
 }
 
 pub(crate) struct ServiceAuthManager {
@@ -40,6 +77,7 @@ pub(crate) struct ServiceAuthManager {
     active: Option<ActiveLogin>,
     sender: Sender<AuthWorkerMessage>,
     pub(crate) receiver: Receiver<AuthWorkerMessage>,
+    worker: LoginWorker,
 }
 
 #[derive(Deserialize)]
@@ -74,7 +112,13 @@ impl ServiceAuthManager {
             active: None,
             sender,
             receiver,
+            worker: Arc::new(run_login),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_worker(&mut self, worker: LoginWorker) {
+        self.worker = worker;
     }
 
     pub(crate) fn dispatch(
@@ -118,7 +162,10 @@ impl ServiceAuthManager {
         }
     }
 
-    fn operation(&mut self, request: &ServiceRequest) -> Result<Value, ServiceErrorCode> {
+    pub(super) fn operation(
+        &mut self,
+        request: &ServiceRequest,
+    ) -> Result<Value, ServiceErrorCode> {
         let invalid = |_| ServiceErrorCode::InvalidPayload;
         match request.method.as_str() {
             "auth.status" => {
@@ -161,39 +208,51 @@ impl ServiceAuthManager {
                     .as_ref()
                     .filter(|a| a.id == params.login_id)
                     .ok_or(ServiceErrorCode::UnknownLogin)?;
-                active.cancel.store(true, Ordering::Relaxed);
+                active.request_cancellation();
                 Ok(json!({"login_id": active.id, "status": "cancellation_requested"}))
             }
             "auth.logout" => {
-                let params: LogoutParams =
-                    serde_json::from_value(request.payload.clone()).map_err(invalid)?;
-                if !params.confirmed {
-                    return Err(ServiceErrorCode::ConfirmationRequired);
-                }
-                if params.provider_id != OPENAI_CODEX_PROVIDER
-                    && params.provider_id != ANTHROPIC_PROVIDER
-                    && !self
-                        .runtime
-                        .config
-                        .custom_providers
-                        .contains_key(&params.provider_id)
-                {
-                    return Err(ServiceErrorCode::ProviderUnavailable);
-                }
-                if params.provider_id == OPENAI_CODEX_PROVIDER {
+                let provider_id = self.validate_logout(request)?;
+                if provider_id == OPENAI_CODEX_PROVIDER {
                     self.cancel_all();
+                    if let Some(barrier) = self.cancellation_barrier() {
+                        while !barrier.load(Ordering::Acquire) {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                    }
                 }
                 let removal =
-                    config::remove_provider_auth(&self.runtime.config.paths, &params.provider_id)
+                    config::remove_provider_auth(&self.runtime.config.paths, &provider_id)
                         .map_err(|_| ServiceErrorCode::InternalError)?;
                 Ok(
-                    json!({"provider_id": params.provider_id, "status": "logged_out", "removed": removal.removed, "environment_unchanged": true}),
+                    json!({"provider_id": provider_id, "status": "logged_out", "removed": removal.removed, "environment_unchanged": true}),
                 )
             }
             _ => Err(ServiceErrorCode::UnsupportedOperation),
         }
     }
 
+    pub(super) fn validate_logout(
+        &self,
+        request: &ServiceRequest,
+    ) -> Result<String, ServiceErrorCode> {
+        let params: LogoutParams = serde_json::from_value(request.payload.clone())
+            .map_err(|_| ServiceErrorCode::InvalidPayload)?;
+        if !params.confirmed {
+            return Err(ServiceErrorCode::ConfirmationRequired);
+        }
+        if params.provider_id != OPENAI_CODEX_PROVIDER
+            && params.provider_id != ANTHROPIC_PROVIDER
+            && !self
+                .runtime
+                .config
+                .custom_providers
+                .contains_key(&params.provider_id)
+        {
+            return Err(ServiceErrorCode::ProviderUnavailable);
+        }
+        Ok(params.provider_id)
+    }
     fn status(&self) -> Result<Value, ServiceErrorCode> {
         let auth = config::read_auth(&self.runtime.config.paths)
             .map_err(|_| ServiceErrorCode::InternalError)?;
@@ -240,33 +299,57 @@ impl ServiceAuthManager {
             return Err(ServiceErrorCode::AuthBusy);
         }
         let paths = self.runtime.config.paths.clone();
-        let generation = config::read_auth_store(&paths)
-            .map_err(|_| ServiceErrorCode::InternalError)?
-            .provider_generation(OPENAI_CODEX_PROVIDER);
         let id = uuid::Uuid::new_v4().to_string();
         let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
         let (callback, receiver) = sync_channel(1);
         let sender = self.sender.clone();
+        let login_worker = Arc::clone(&self.worker);
+        // Bound cancellation arbitration to one worker per login, never the coordinator.
+        let (cancel_request, cancellation) = bounded(1);
+        let cancellation_paths = paths.clone();
+        let cancellation_flag = Arc::clone(&cancel);
+        let cancellation_requested = Arc::new(AtomicBool::new(false));
+        let worker_requested = Arc::clone(&cancellation_requested);
+        let cancellation_finished = Arc::new(AtomicBool::new(false));
+        let worker_finished = Arc::clone(&cancellation_finished);
+        let cancellation_worker = std::thread::Builder::new()
+            .name("service-auth-cancel".into())
+            .spawn(move || {
+                if cancellation.recv() == Ok(true)
+                    && config::cancel_codex_login_before_commit(
+                        &cancellation_paths,
+                        &cancellation_flag,
+                    )
+                    .is_err()
+                {
+                    cancellation_flag.store(true, Ordering::Relaxed);
+                }
+                worker_finished.store(true, Ordering::Release);
+            })
+            .map_err(|_| ServiceErrorCode::InternalError)?;
+        let finish_cancellation = cancel_request.clone();
         let worker = std::thread::Builder::new()
             .name("service-auth".into())
             .spawn(move || {
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    crate::login::service_codex_login(
-                        &paths,
+                    let Ok(store) = config::read_auth_store(&paths) else {
+                        return "internal_error";
+                    };
+                    if worker_requested.load(Ordering::Acquire) {
+                        return "cancelled";
+                    }
+                    let generation = store.provider_generation(OPENAI_CODEX_PROVIDER);
+                    login_worker(LoginJob {
+                        paths,
                         generation,
-                        &worker_cancel,
-                        &receiver,
-                        |state, url| {
-                            let _ = sender.send(AuthWorkerMessage {
-                                state,
-                                url,
-                                terminal: false,
-                            });
-                        },
-                    )
+                        cancel,
+                        callback: receiver,
+                        sender: sender.clone(),
+                    })
                 }))
                 .unwrap_or("internal_error");
+                let _ = finish_cancellation.try_send(false);
+                let _ = cancellation_worker.join();
                 let _ = sender.send(AuthWorkerMessage {
                     state: outcome,
                     url: None,
@@ -278,7 +361,9 @@ impl ServiceAuthManager {
             id: id.clone(),
             request_id: request.request_id.clone(),
             guard: None,
-            cancel,
+            cancel_request,
+            cancellation_requested,
+            cancellation_finished,
             callback: Some(callback),
             worker,
         });
@@ -316,8 +401,13 @@ impl ServiceAuthManager {
 
     pub(crate) fn cancel_all(&self) {
         if let Some(active) = &self.active {
-            active.cancel.store(true, Ordering::Relaxed);
+            active.request_cancellation();
         }
+    }
+    pub(super) fn cancellation_barrier(&self) -> Option<Arc<AtomicBool>> {
+        self.active
+            .as_ref()
+            .map(|active| Arc::clone(&active.cancellation_finished))
     }
     pub(crate) fn is_active(&self) -> bool {
         self.active.is_some()

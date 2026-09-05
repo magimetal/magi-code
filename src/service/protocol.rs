@@ -167,7 +167,7 @@ impl ProtocolLimits {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct ServiceEvent {
     pub(crate) protocol_version: u16,
     pub(crate) kind: MessageKind,
@@ -295,6 +295,18 @@ pub(crate) enum ServiceErrorCode {
     CatalogUnavailable,
     CatalogStale,
     InternalError,
+    StaleInstance,
+    StaleConnection,
+    StaleGrant,
+    SessionControlled,
+    OperationIdentityMismatch,
+    OperationAlreadyKnown,
+    OperationExpired,
+    OperationCapacity,
+    AlreadyInitialized,
+    RequestTimeout,
+    PersistenceFailed,
+    OutputLimitExceeded,
 }
 
 impl ServiceErrorCode {
@@ -336,6 +348,18 @@ impl ServiceErrorCode {
             Self::CatalogUnavailable => "model catalog is unavailable; refresh it before selecting",
             Self::CatalogStale => "model catalog is stale; refresh it before selecting",
             Self::InternalError => "application service failed to handle the request",
+            Self::StaleInstance => "Daemon instance changed.",
+            Self::StaleConnection => "Connection is no longer valid.",
+            Self::StaleGrant => "Control is no longer valid.",
+            Self::SessionControlled => "Session already has a controller.",
+            Self::OperationIdentityMismatch => "Operation identity has different intent.",
+            Self::OperationAlreadyKnown => "Look up the existing operation.",
+            Self::OperationExpired => "Operation outcome expired.",
+            Self::OperationCapacity => "Operation registry is full.",
+            Self::AlreadyInitialized => "Connection is already initialized.",
+            Self::RequestTimeout => "Request was not admitted before timeout.",
+            Self::PersistenceFailed => "Terminal state could not be saved.",
+            Self::OutputLimitExceeded => "Assistant output exceeded the negotiated bound.",
         }
     }
 }

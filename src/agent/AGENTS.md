@@ -23,6 +23,7 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 - Stream acceptance and terminal partial-text rules are defined in the root manual companion. Apply them at `provider_stream.rs` and `session_persistence.rs`, not in renderers.
 - Keep steering delivery at continuation boundaries; do not acknowledge queued input before its required persistence succeeds.
 - Keep tool call/result identities and order through retries and continuation. Flush assistant completion before entering the tool phase.
+- Persistent service sinks require title-worker cleanup before returning, including cancellation. Keep that wait on the turn worker so its session writer lease cannot be released while a title task still writes.
 - Tool-output compression changes provider-facing results, not raw local output. Keep its command recognition conservative.
 
 ## Verification landmarks
