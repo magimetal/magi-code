@@ -23,6 +23,10 @@ pub(crate) fn hydrate_session_history(
     events: &[SessionEvent],
     injected_content_settings: &InjectedContentSettings,
 ) {
+    if let Some(event) = events.first() {
+        ui_state.session_files.session_id = Some(event.session_id.clone());
+        ui_state.session_files.cwd = event.cwd.clone();
+    }
     // Read accounting first so legacy tool-result projections cannot duplicate journals.
     let mut primary_usage_since_output = false;
     let mut recorded_primary_outputs = std::collections::HashSet::new();
@@ -34,6 +38,7 @@ pub(crate) fn hydrate_session_history(
                 Ok(ledger) => ui_state.session_usage = ledger,
                 Err(_) => ui_state.session_usage.incomplete = true,
             }
+            ui_state.refresh_session_cache_percent();
             primary_usage_since_output = event
                 .payload
                 .get("primary_usage_since_output")
@@ -73,6 +78,7 @@ pub(crate) fn hydrate_session_history(
                 }
                 Err(_) => ui_state.session_usage.incomplete = true,
             }
+            ui_state.refresh_session_cache_percent();
         }
     }
     let provider_context_content =

@@ -46,6 +46,7 @@ pub(crate) enum KeyCommand {
     CycleThinkingLevel,
     OpenSetModel,
     ToggleSummary,
+    SwitchSummarySection,
     ScrollSummaryUp,
     ScrollSummaryDown,
     PageSummaryUp,
@@ -88,6 +89,13 @@ pub(crate) struct KeyBinding {
 }
 
 const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
+    KeyBinding {
+        action: KeyCommand::SwitchSummarySection,
+        context: KeyContext::Summary,
+        key: KeyPattern::new(KeyCode::Char('f'), KeyModifiers::NONE),
+        label: "f",
+        description: "switch summary/files scrolling",
+    },
     KeyBinding {
         action: KeyCommand::ToggleSummary,
         context: KeyContext::Summary,

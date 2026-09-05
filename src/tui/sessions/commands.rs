@@ -337,7 +337,9 @@ pub(crate) const SESSION_SWITCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub(crate) struct SessionHydrationSnapshot {
     pub(crate) session_usage: crate::tui::session_usage::SessionUsageLedger,
+    pub(crate) last_known_session_cache_percent: Option<u64>,
     pub(crate) transcript: state::TranscriptEntries,
+    pub(crate) session_files: state::session_files::SessionFiles,
     pub(crate) thinking_transcript_identities:
         std::collections::HashMap<state::ThinkingTranscriptIdentity, usize>,
     pub(crate) nodes:
@@ -368,7 +370,9 @@ pub(crate) fn hydrate_session_history_snapshot(
     history::hydrate_session_history(&mut ui_state, events, injected_content_settings);
     SessionHydrationSnapshot {
         session_usage: ui_state.session_usage,
+        last_known_session_cache_percent: ui_state.last_known_session_cache_percent,
         transcript: ui_state.transcript,
+        session_files: ui_state.session_files,
         thinking_transcript_identities: ui_state.thinking_transcript_identities,
         nodes: ui_state.nodes,
         roots: ui_state.roots,
@@ -385,7 +389,9 @@ pub(crate) fn apply_session_hydration_snapshot(
 ) {
     ui_state.activity_motion = Default::default();
     ui_state.session_usage = snapshot.session_usage;
+    ui_state.last_known_session_cache_percent = snapshot.last_known_session_cache_percent;
     ui_state.transcript = snapshot.transcript;
+    ui_state.session_files = snapshot.session_files;
     ui_state.thinking_transcript_identities = snapshot.thinking_transcript_identities;
     ui_state.nodes = snapshot.nodes;
     ui_state.roots = snapshot.roots;

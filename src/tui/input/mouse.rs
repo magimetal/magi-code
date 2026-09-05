@@ -295,7 +295,9 @@ pub(crate) fn classify_mouse_event(
         ));
     }
     if let Some(area) = layout.summary {
-        let text = render::content_text_area_for_pane(render::TuiPane::Summary, area);
+        let sections = render::summary_sections(area);
+        let files = point_in_rect(mouse.column, mouse.row, sections[1]);
+        let text = render::content_text_area_for_pane(render::TuiPane::Summary, sections[0]);
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && mouse.row == text.y
             && mouse.column >= text.x
@@ -310,11 +312,17 @@ pub(crate) fn classify_mouse_event(
             )
         {
             return Some(input::DisplayCommand::ScrollSummary {
+                files,
                 down: mouse.kind == MouseEventKind::ScrollDown,
                 rows: scroll_rows,
-                width: text.width,
-                height: text.height.saturating_sub(2),
+                width: render::summary_section_body(area, files).width,
+                height: render::summary_section_body(area, files).height,
             });
+        }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && point_in_rect(mouse.column, mouse.row, area)
+        {
+            return Some(input::DisplayCommand::FocusSummarySection { files });
         }
     }
     if matches!(
