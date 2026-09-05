@@ -88,37 +88,50 @@ fn compact_model_metadata(state: &MissionControlState) -> Line<'static> {
 }
 
 fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
-    let session = session_usage_label(
-        state.session_usage_totals(),
-        state.session_usage_is_complete(),
-    );
+    let session = session_usage_fields(state.session_usage_totals(), state.session_cache_percent());
     let auto = &state.auto_compaction;
     let policy = state
         .context_usage
         .and_then(|usage| crate::agent::runner::auto_compaction_policy(auto, usage.max_tokens));
     let auto_label = auto_compaction_label(auto, state.context_usage.map(|usage| usage.max_tokens));
-    let context = state.context_usage.map_or_else(
-        || "—%/—".to_string(),
-        |usage| {
-            let label = context_usage_label(usage.current_tokens, usage.max_tokens);
-            if show_bar {
-                format!(
-                    "{} {label}",
-                    context_bar(
-                        usage.current_tokens,
-                        usage.max_tokens,
-                        policy.as_ref().map(|(tokens, _)| *tokens)
-                    )
-                )
-            } else {
-                label
-            }
-        },
+    let usage = state.context_usage;
+    let context = usage.map_or_else(
+        || format!("{:>4}/{:>5}", "—%", "—"),
+        |usage| context_usage_label(usage.current_tokens, usage.max_tokens),
     );
-    Line::styled(
-        format!(" {session} · {context} · {auto_label} "),
-        state.theme.muted(state.is_prompt_focused()),
-    )
+    let muted = state.theme.muted(state.is_prompt_focused());
+    let colors = [
+        state.theme.transcript_user_color(),
+        state.theme.text_accent(),
+        state
+            .theme
+            .activity_status_color(crate::output::ActivityStatus::Success),
+    ];
+    let mut spans = vec![Span::styled(" Session: ", muted)];
+    for (index, field) in session.into_iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled("│", muted));
+        }
+        spans.push(Span::styled(field, muted.fg(colors[index])));
+    }
+    spans.push(Span::styled(" · ", muted));
+    if show_bar {
+        let bar = context_bar(
+            usage.map_or(0, |usage| usage.current_tokens),
+            usage.map_or(0, |usage| usage.max_tokens),
+            policy.as_ref().map(|(tokens, _)| *tokens),
+        );
+        spans.push(Span::styled(bar, muted.fg(state.theme.text_accent())));
+        spans.push(Span::styled(" ", muted));
+    }
+    spans.push(Span::styled(context, muted.fg(state.theme.text_status())));
+    spans.push(Span::styled(" · ", muted));
+    spans.push(Span::styled(
+        auto_label,
+        muted.fg(state.theme.text_command()),
+    ));
+    spans.push(Span::styled(" ", muted));
+    Line::from(spans)
 }
 
 fn auto_compaction_label(
@@ -147,38 +160,47 @@ fn auto_compaction_label(
     format!("Auto at {threshold}")
 }
 
-fn session_usage_label(usage: NormalizedUsageSnapshot, complete: bool) -> String {
-    let cache = if complete && usage.cache_known && usage.effective_input > 0 {
-        format!(
-            "{}%",
-            (u128::from(usage.cache_read) * 100 / u128::from(usage.effective_input)).min(100)
-        )
-    } else {
-        "—".to_string()
-    };
-    let qualifier = if complete { "" } else { " (partial)" };
-    format!(
-        "Session{qualifier}: {}(in)|{}(out)|{cache}(cache)",
-        compact_tokens(usage.effective_input),
-        compact_tokens(usage.output)
-    )
+fn session_usage_fields(usage: NormalizedUsageSnapshot, cache_percent: Option<u64>) -> [String; 3] {
+    let cache = cache_percent.map_or_else(|| "—".to_string(), |percent| format!("{percent}%"));
+    [
+        format!("{:>5}(in)", compact_tokens(usage.effective_input)),
+        format!("{:>5}(out)", compact_tokens(usage.output)),
+        format!("{cache:>4}(cache)"),
+    ]
 }
 
 fn compact_tokens(tokens: u64) -> String {
-    if tokens < 1_000 {
-        tokens.to_string()
-    } else {
-        format!("{}k", (u128::from(tokens) + 500) / 1_000)
+    for (scale, suffix) in [
+        (1_000_u64, ""),
+        (1_000_000, "k"),
+        (1_000_000_000, "M"),
+        (1_000_000_000_000, "G"),
+        (1_000_000_000_000_000, "T"),
+        (1_000_000_000_000_000_000, "P"),
+    ] {
+        let divisor = scale / 1_000;
+        let rounded = (u128::from(tokens) + u128::from(divisor / 2)) / u128::from(divisor);
+        if rounded < 1_000 {
+            return format!("{rounded}{suffix}");
+        }
     }
+    format!(
+        "{}E",
+        (u128::from(tokens) + 500_000_000_000_000_000) / 1_000_000_000_000_000_000
+    )
 }
 
 fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {
     let percent = if max_tokens == 0 {
         "—".to_string()
     } else {
-        ((current_tokens as u128) * 100 / max_tokens as u128).to_string()
+        ((current_tokens as u128 * 100 / max_tokens as u128).min(999)).to_string()
     };
-    format!("{percent}%/{}", compact_tokens(max_tokens as u64))
+    format!(
+        "{:>4}/{:>5}",
+        format!("{percent}%"),
+        compact_tokens(max_tokens as u64)
+    )
 }
 
 fn context_bar(current_tokens: usize, max_tokens: usize, threshold: Option<usize>) -> String {
@@ -271,7 +293,7 @@ mod tests {
     fn wide_footer_places_usage_and_full_context_left_of_model_metadata() {
         let row = footer_row(160, &footer_state());
         assert!(
-            row.contains(" Session: 0(in)|0(out)|—(cache) · [######..|.] 62%/200k · Auto at 80% "),
+            row.contains(" Session:     0(in)│    0(out)│   —(cache) · [######..|.]  62%/ 200k · Auto at 80% "),
             "{row}"
         );
         assert!(
@@ -287,7 +309,7 @@ mod tests {
         let state = footer_state();
         let row = footer_row(80, &state);
         assert!(
-            row.contains("Session: 0(in)|0(out)|—(cache) · 62%/200k · Auto at 80%"),
+            row.contains("Session:     0(in)│    0(out)│   —(cache) ·  62%/ 200k"),
             "{row}"
         );
         assert!(row.ends_with(" [Alt-M] model ┘"), "{row}");
@@ -304,31 +326,61 @@ mod tests {
     }
 
     #[test]
-    fn cache_share_uses_effective_input_and_unknown_is_not_zero() {
-        let mut usage = NormalizedUsageSnapshot {
-            effective_input: 123_000,
-            output: 18_000,
-            cache_read: 93_480,
-            cache_known: true,
-        };
-        assert_eq!(
-            session_usage_label(usage, true),
-            "Session: 123k(in)|18k(out)|76%(cache)"
-        );
-        assert_eq!(
-            session_usage_label(usage, false),
-            "Session (partial): 123k(in)|18k(out)|—(cache)"
-        );
-        usage.cache_known = false;
-        assert_eq!(
-            session_usage_label(usage, true),
-            "Session: 123k(in)|18k(out)|—(cache)"
-        );
-        usage.cache_known = true;
-        usage.cache_read = 0;
-        assert!(session_usage_label(usage, true).ends_with("0%(cache)"));
-        usage.effective_input = 0;
-        assert!(session_usage_label(usage, true).ends_with("—(cache)"));
+    fn cache_display_distinguishes_unknown_from_zero_and_retains_last_known_value() {
+        let mut state = footer_state();
+        assert!(footer_row(160, &state).contains("   —(cache)"));
+        state.last_known_session_cache_percent = Some(76);
+        assert!(footer_row(160, &state).contains(" 76%(cache)"));
+        state.last_known_session_cache_percent = Some(0);
+        assert!(footer_row(160, &state).contains("  0%(cache)"));
+    }
+
+    #[test]
+    fn usage_fields_keep_their_width_across_updates() {
+        let mut state = footer_state();
+        let known_width = footer_text(&state, true).width();
+        state.context_usage = None;
+        assert_eq!(footer_text(&state, true).width(), known_width);
+        for tokens in [0, 999, 1_000, 999_499, 999_999, 1_000_000, u64::MAX] {
+            let usage = NormalizedUsageSnapshot {
+                effective_input: tokens,
+                output: tokens,
+                cache_read: tokens,
+                cache_known: true,
+            };
+            for cache in [None, Some(0), Some(76), Some(100)] {
+                let label = session_usage_fields(usage, cache).join("│");
+                assert_eq!(label.width(), 32, "{label}");
+                assert!(!label.contains("partial"));
+            }
+        }
+    }
+
+    #[test]
+    fn footer_uses_theme_colors_for_each_metric() {
+        let state = footer_state();
+        let mut terminal = Terminal::new(TestBackend::new(160, 6)).unwrap();
+        terminal
+            .draw(|frame| super::super::draw_prompt(frame, frame.area(), &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = footer_row(160, &state);
+        for (label, color) in [
+            ("0(in)", state.theme.transcript_user_color()),
+            ("0(out)", state.theme.text_accent()),
+            (
+                "—(cache)",
+                state
+                    .theme
+                    .activity_status_color(crate::output::ActivityStatus::Success),
+            ),
+            ("[######", state.theme.text_accent()),
+            ("62%", state.theme.text_status()),
+        ] {
+            let byte = row.find(label).unwrap();
+            let x = row[..byte].width() as u16;
+            assert_eq!(buffer[(x, 5)].fg, color, "{label}");
+        }
     }
 
     #[test]
@@ -337,11 +389,11 @@ mod tests {
         assert_eq!(context_bar(160_000, 200_000, Some(160_000)), "[########|.]");
         assert_eq!(context_bar(180_000, 200_000, Some(160_000)), "[########|.]");
         assert_eq!(context_bar(240_000, 200_000, Some(160_000)), "[########|#]");
-        assert_eq!(context_usage_label(240_000, 200_000), "120%/200k");
+        assert_eq!(context_usage_label(240_000, 200_000), "120%/ 200k");
         assert_eq!(context_bar(0, 200_000, Some(200_000)), "[.........|]");
         assert_eq!(context_bar(0, 200_000, Some(0)), "[|.........]");
         assert_eq!(context_bar(0, 0, Some(0)), "[..........]");
-        assert_eq!(context_usage_label(0, 0), "—%/0");
+        assert_eq!(context_usage_label(0, 0), "  —%/    0");
     }
 
     #[test]
@@ -350,18 +402,21 @@ mod tests {
         state.auto_compaction.threshold_tokens = Some(100_000);
         let text = footer_text(&state, true).to_string();
         assert!(
-            text.contains("[#####|....] 62%/200k · Auto at 100k tokens"),
+            text.contains("[#####|....]  62%/ 200k · Auto at 100k tokens"),
             "{text}"
         );
         state.auto_compaction.threshold_tokens = Some(180_000);
         let text = footer_text(&state, true).to_string();
         assert!(
-            text.contains("[######..|.] 62%/200k · Auto at 80%"),
+            text.contains("[######..|.]  62%/ 200k · Auto at 80%"),
             "{text}"
         );
         state.auto_compaction.enabled = false;
         let text = footer_text(&state, true).to_string();
-        assert!(text.contains("[######....] 62%/200k · Auto off"), "{text}");
+        assert!(
+            text.contains("[######....]  62%/ 200k · Auto off"),
+            "{text}"
+        );
         let auto = crate::config::AutoCompactionSettings {
             enabled: true,
             threshold_percent: Some(50),

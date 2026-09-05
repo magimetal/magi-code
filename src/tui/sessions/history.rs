@@ -38,6 +38,7 @@ pub(crate) fn hydrate_session_history(
                 Ok(ledger) => ui_state.session_usage = ledger,
                 Err(_) => ui_state.session_usage.incomplete = true,
             }
+            ui_state.refresh_session_cache_percent();
             primary_usage_since_output = event
                 .payload
                 .get("primary_usage_since_output")
@@ -77,6 +78,7 @@ pub(crate) fn hydrate_session_history(
                 }
                 Err(_) => ui_state.session_usage.incomplete = true,
             }
+            ui_state.refresh_session_cache_percent();
         }
     }
     let provider_context_content =

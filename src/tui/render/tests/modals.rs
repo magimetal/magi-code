@@ -471,7 +471,7 @@ fn render_prompt_prompts_login_when_provider_is_not_ready() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let metadata = find_text(buffer, "Use /login to add a provider").unwrap();
+    let metadata = find_text(buffer, "/login").unwrap();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
     assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);

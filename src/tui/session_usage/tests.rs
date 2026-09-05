@@ -424,3 +424,102 @@ fn compaction_request_start_without_events_leaves_an_unresolved_request() {
     assert!(!state.session_usage_is_complete());
     assert_eq!(state.session_usage_totals().effective_input, 0);
 }
+
+fn apply_usage_snapshot(state: &mut MissionControlState, record: SessionUsageRecord) {
+    state.apply_activity_event(crate::output::ActivityEvent::UsageSnapshot {
+        id: crate::output::ActivityId::new(record.id),
+        usage: crate::output::NormalizedUsageAggregate {
+            whole_run: record.usage,
+            ..Default::default()
+        },
+        request_sequence: record.request_sequence,
+        final_usage: record.final_usage,
+    });
+}
+
+#[test]
+fn session_cache_percent_keeps_last_complete_value_until_new_usage_is_known() {
+    let mut state = MissionControlState::default();
+    let first_id = "session-usage/run/primary/1";
+    let second_id = "session-usage/run/primary/2";
+    assert_eq!(state.session_cache_percent(), None);
+    apply_usage_snapshot(&mut state, record(first_id, 1, 100, false));
+    assert_eq!(state.session_cache_percent(), None);
+    apply_usage_snapshot(&mut state, record(first_id, 1, 100, true));
+    assert_eq!(state.session_cache_percent(), Some(25));
+
+    let mut second = record(second_id, 2, 100, false);
+    second.usage.cache_read = 75;
+    apply_usage_snapshot(&mut state, second.clone());
+    assert!(!state.session_usage_is_complete());
+    assert!(!state.session_usage_totals().cache_known);
+    assert_eq!(state.session_cache_percent(), Some(25));
+    second.final_usage = true;
+    apply_usage_snapshot(&mut state, second);
+    assert_eq!(state.session_cache_percent(), Some(50));
+
+    state.session_usage.fold_completed_run();
+    let mut unknown = record("session-usage/next/primary/1", 1, 100, true);
+    unknown.usage.cache_known = false;
+    apply_usage_snapshot(&mut state, unknown);
+    assert_eq!(state.session_cache_percent(), Some(50));
+    state.reset_for_new_session();
+    assert_eq!(state.session_cache_percent(), None);
+    let mut uncached = record(first_id, 1, 100, true);
+    uncached.usage.cache_read = 0;
+    apply_usage_snapshot(&mut state, uncached);
+    assert_eq!(state.session_cache_percent(), Some(0));
+}
+
+#[test]
+fn session_cache_percent_hydration_recovers_last_known_value_and_isolates_sessions() {
+    let known = record("session-usage/run/primary/1", 1, 100, true);
+    let pending = record("session-usage/run/primary/2", 2, 100, false);
+    let mut state = MissionControlState::default();
+    let mut old = record("session-usage/old/primary/1", 1, 100, true);
+    old.usage.cache_read = 90;
+    apply_usage_snapshot(&mut state, old);
+    assert_eq!(state.session_cache_percent(), Some(90));
+    let events = [
+        event("session_usage", serde_json::to_value(known).unwrap()),
+        event("session_usage", serde_json::to_value(&pending).unwrap()),
+    ];
+    let snapshot = crate::tui::sessions::commands::hydrate_session_history_snapshot(
+        &events,
+        &Default::default(),
+    );
+    crate::tui::sessions::commands::apply_session_hydration_snapshot(&mut state, snapshot);
+    assert!(!state.session_usage_is_complete());
+    assert_eq!(state.session_cache_percent(), Some(25));
+
+    for events in [
+        vec![event(
+            "session_usage",
+            serde_json::to_value(&pending).unwrap(),
+        )],
+        vec![],
+    ] {
+        let snapshot = crate::tui::sessions::commands::hydrate_session_history_snapshot(
+            &events,
+            &Default::default(),
+        );
+        crate::tui::sessions::commands::apply_session_hydration_snapshot(&mut state, snapshot);
+        assert_eq!(state.session_cache_percent(), None);
+    }
+}
+
+#[test]
+fn session_cache_percent_handles_zero_input_and_large_counters() {
+    let mut state = MissionControlState::default();
+    let id = "session-usage/run/primary/1";
+    apply_usage_snapshot(&mut state, record(id, 1, 0, true));
+    assert_eq!(state.session_cache_percent(), None);
+    let mut large = record(id, 2, u64::MAX, true);
+    large.usage.cache_read = u64::MAX;
+    apply_usage_snapshot(&mut state, large);
+    assert_eq!(state.session_cache_percent(), Some(100));
+    let mut excessive = record(id, 3, 1, true);
+    excessive.usage.cache_read = 2;
+    apply_usage_snapshot(&mut state, excessive);
+    assert_eq!(state.session_cache_percent(), Some(100));
+}
