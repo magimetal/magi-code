@@ -7,7 +7,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
-use tui_scrollview::{ScrollView, ScrollbarVisibility};
+use tui_scrollview::ScrollView;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SessionModalAreas {
     pub(crate) help: Rect,
@@ -174,9 +174,7 @@ fn draw_session_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     let content_height =
         super::super::usize_to_u16_saturating(picker.rows.len().max(usize::from(area.height)));
     let content_width = super::super::scroll_view_content_width(area);
-    let mut view = ScrollView::new(Size::new(content_width, content_height))
-        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    let mut view = ScrollView::new(Size::new(content_width, content_height));
     let items = picker
         .rows
         .iter()
@@ -202,5 +200,12 @@ fn draw_session_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         &mut list_state,
     );
     let mut local_scroll_state = *state.scroll_views.session_list.borrow();
-    frame.render_stateful_widget(view, area, &mut local_scroll_state);
+    super::super::render_prepared_scroll_view_with_theme(
+        frame,
+        area,
+        view,
+        &mut local_scroll_state,
+        None,
+        theme,
+    );
 }

@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Clear, List, ListItem, ListState},
 };
 use std::cell::RefCell;
-use tui_scrollview::{ScrollView, ScrollbarVisibility};
+use tui_scrollview::ScrollView;
 
 use super::super::state::{MissionControlState, ModalKind};
 
@@ -222,9 +222,7 @@ pub(super) fn render_picker_list(
     if content_width == 0 {
         return;
     }
-    let mut view = ScrollView::new(Size::new(content_width, content_height))
-        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
-        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    let mut view = ScrollView::new(Size::new(content_width, content_height));
     let mut list_state = ListState::default().with_selected(Some(selected));
     view.render_stateful_widget(
         List::new(items)
@@ -235,5 +233,12 @@ pub(super) fn render_picker_list(
         &mut list_state,
     );
     let mut local_scroll_state = *scroll_state.borrow();
-    frame.render_stateful_widget(view, area, &mut local_scroll_state);
+    super::render_prepared_scroll_view_with_theme(
+        frame,
+        area,
+        view,
+        &mut local_scroll_state,
+        None,
+        theme,
+    );
 }

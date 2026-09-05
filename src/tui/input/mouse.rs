@@ -44,6 +44,7 @@ pub(crate) enum MouseScrollTarget {
     SessionPreview,
     SystemPrompt,
     RewindModal,
+    Usage,
     SubagentViewer,
     Transcript,
     ActivityTree,
@@ -105,7 +106,7 @@ pub(crate) fn mouse_scroll_batch(
 
     if top_modal == Some(state::ModalKind::SystemPrompt) {
         return render::system_prompt_text_area(terminal_area)
-            .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+            .filter(|area| area.contains((mouse.column, mouse.row).into()))
             .map(|_| MouseScrollBatch {
                 target: MouseScrollTarget::SystemPrompt,
                 kind: mouse.kind,
@@ -114,9 +115,18 @@ pub(crate) fn mouse_scroll_batch(
 
     if top_modal == Some(state::ModalKind::Rewind) {
         return render::rewind_modal_text_area(terminal_area)
-            .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+            .filter(|area| area.contains((mouse.column, mouse.row).into()))
             .map(|_| MouseScrollBatch {
                 target: MouseScrollTarget::RewindModal,
+                kind: mouse.kind,
+            });
+    }
+
+    if top_modal == Some(state::ModalKind::Usage) {
+        return render::usage_modal_text_area(terminal_area)
+            .filter(|area| area.contains((mouse.column, mouse.row).into()))
+            .map(|_| MouseScrollBatch {
+                target: MouseScrollTarget::Usage,
                 kind: mouse.kind,
             });
     }
@@ -251,7 +261,7 @@ pub(crate) fn classify_mouse_event(
         )
     {
         return render::system_prompt_text_area(terminal_area)
-            .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+            .filter(|area| area.contains((mouse.column, mouse.row).into()))
             .map(|area| {
                 input::DisplayCommand::Scroll(input::ScrollCommand {
                     target: input::ScrollTarget::SystemPrompt,
@@ -270,10 +280,29 @@ pub(crate) fn classify_mouse_event(
         )
     {
         return render::rewind_modal_text_area(terminal_area)
-            .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+            .filter(|area| area.contains((mouse.column, mouse.row).into()))
             .map(|area| {
                 input::DisplayCommand::Scroll(input::ScrollCommand {
                     target: input::ScrollTarget::Rewind,
+                    down: mouse.kind == MouseEventKind::ScrollDown,
+                    rows: scroll_rows,
+                    visible_rows: area.height.max(1),
+                    wrap_width: render::scroll_view_content_width(area).max(1),
+                })
+            });
+    }
+
+    if top_modal == Some(state::ModalKind::Usage)
+        && matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        )
+    {
+        return render::usage_modal_text_area(terminal_area)
+            .filter(|area| area.contains((mouse.column, mouse.row).into()))
+            .map(|area| {
+                input::DisplayCommand::Scroll(input::ScrollCommand {
+                    target: input::ScrollTarget::Usage,
                     down: mouse.kind == MouseEventKind::ScrollDown,
                     rows: scroll_rows,
                     visible_rows: area.height.max(1),
@@ -333,6 +362,12 @@ pub(crate) fn classify_mouse_event(
     }
 
     let pane = layout.pane_at(mouse.column, mouse.row).filter(|pane| {
+        if matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
+            return true;
+        }
         layout.pane_area(*pane).is_none_or(|area| {
             let text_area = render::content_text_area_for_pane(*pane, area);
             let width = match pane {

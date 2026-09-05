@@ -221,6 +221,10 @@ fn summary_shows_latest_entry_and_scrollbar_after_new_entries() {
     let scrollbar_x = text_area.right() - 1;
     assert_eq!(
         terminal.backend().buffer()[(scrollbar_x, text_area.bottom() - 1)].symbol(),
+        "↓"
+    );
+    assert_eq!(
+        terminal.backend().buffer()[(scrollbar_x, text_area.bottom() - 2)].symbol(),
         "┃"
     );
 
@@ -233,6 +237,10 @@ fn summary_shows_latest_entry_and_scrollbar_after_new_entries() {
     assert!(!rendered.contains("Checkpoint 20"), "{rendered}");
     assert_eq!(
         terminal.backend().buffer()[(scrollbar_x, text_area.y + 2)].symbol(),
+        "↑"
+    );
+    assert_eq!(
+        terminal.backend().buffer()[(scrollbar_x, text_area.y + 3)].symbol(),
         "┃"
     );
 }

@@ -241,7 +241,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         Paragraph::new(summary_lines)
             .style(theme.pane())
             .wrap(Wrap { trim: false }),
-        chunks[0],
+        Rect::new(chunks[0].x, chunks[0].y, wrap_width, chunks[0].height),
     );
     if body_height == 0 {
         return;
@@ -266,12 +266,14 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         Paragraph::new(body_lines)
             .style(theme.pane())
             .wrap(Wrap { trim: false }),
-        chunks[1],
+        Rect::new(chunks[1].x, chunks[1].y, wrap_width, chunks[1].height),
     );
     super::render_scrollbar_with_theme(
         frame,
         chunks[1],
-        content_height,
+        content_height
+            .saturating_sub(usize::from(body_height))
+            .saturating_add(1),
         body_offset,
         usize::from(body_height),
         theme,
@@ -759,6 +761,94 @@ mod tests {
         assert!(
             (text_area.y + summary_height..text_area.y + text_area.height)
                 .any(|y| scrollbar_symbols.contains(&buffer[(gutter_x, y)].symbol()))
+        );
+    }
+
+    #[test]
+    fn activity_detail_scrollbar_reaches_bottom_with_final_content_row() {
+        let mut state = state_with_activity(1);
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id: ActivityId::new("tool-0"),
+            preview: (0..40)
+                .map(|index| format!("body row {index}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+        let area = Rect::new(0, 0, 80, 20);
+        let text_area = pane_text_area(themed_block("", false).inner(area));
+        let wrap_width = super::super::scroll_view_content_width(text_area);
+        let body_height = state.detail_body_viewport_rows(text_area.height, wrap_width);
+        let max_offset = state
+            .detail_body_visual_rows(wrap_width)
+            .saturating_sub(usize::from(body_height));
+        assert!(max_offset > 0);
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+
+        for offset in [0, max_offset, max_offset + 100] {
+            state.set_scroll_offset(&state.scroll_views.detail, offset);
+            terminal
+                .draw(|frame| draw_detail(frame, area, &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let gutter_x = text_area.right() - 1;
+            let track_top = text_area.bottom() - body_height + 1;
+            let track_bottom = text_area.bottom() - 2;
+            let thumb_rows = (track_top..=track_bottom)
+                .filter(|&y| buffer[(gutter_x, y)].fg == state.theme.border_active())
+                .collect::<Vec<_>>();
+            assert!(!thumb_rows.is_empty());
+            if offset == 0 {
+                assert_eq!(thumb_rows.first(), Some(&track_top));
+                assert!(find_text(buffer, "body row 39").is_none());
+            } else {
+                assert_eq!(thumb_rows.last(), Some(&track_bottom));
+                assert_eq!(
+                    find_text(buffer, "body row 39"),
+                    Some((text_area.x, text_area.bottom() - 1))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn activity_detail_summary_wraps_before_scrollbar_gutter() {
+        let area = Rect::new(0, 0, 40, 20);
+        let text_area = pane_text_area(themed_block("", false).inner(area));
+        let wrap_width = super::super::scroll_view_content_width(text_area);
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("wrapped-summary");
+        let label = format!("{}Z", "x".repeat(usize::from(wrap_width) - "label: ".len()));
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new(label.clone()),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id,
+            preview: "body begins here".to_string(),
+        });
+        let summary_height =
+            text_area.height - state.detail_body_viewport_rows(text_area.height, wrap_width);
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal
+            .draw(|frame| draw_detail(frame, area, &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let (_, label_y) = find_text(buffer, "label: ").expect("summary label");
+        assert_eq!(find_text(buffer, &label), Some((text_area.x, label_y + 1)));
+        assert!(
+            (text_area.y..text_area.y + summary_height)
+                .all(|y| buffer[(text_area.right() - 1, y)].symbol() == " ")
+        );
+        assert_eq!(
+            find_text(buffer, "Sanitized output preview"),
+            Some((text_area.x, text_area.y + summary_height))
+        );
+        assert_eq!(
+            find_text(buffer, "body begins here"),
+            Some((text_area.x, text_area.y + summary_height + 1))
         );
     }
 

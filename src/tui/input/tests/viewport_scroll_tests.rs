@@ -3,6 +3,45 @@ use super::support::*;
 use std::time::Instant;
 
 #[test]
+fn detail_page_keys_scroll_by_viewport_and_leave_selection_unchanged() {
+    for visible_rows in [1, 3, 7] {
+        let mut state = state_with_activity();
+        state.focus_activity_detail();
+        state.selected = 1;
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: ActivityId::new("failed"),
+            preview: (0..50).map(|row| format!("line {row}\n")).collect(),
+        });
+        let viewports = KeyViewports {
+            detail: Some(DetailViewport {
+                visible_rows,
+                wrap_width: 80,
+            }),
+            ..KeyViewports::default()
+        };
+        let page_rows = usize::from(visible_rows.max(1));
+        for (code, expected) in [
+            (KeyCode::PageDown, page_rows),
+            (KeyCode::Down, page_rows + 1),
+            (KeyCode::PageUp, 1),
+            (KeyCode::PageUp, 0),
+        ] {
+            handle_key_with_all_viewports(key(code), &mut state, viewports, &[]);
+            assert_eq!(state.detail_offset(), expected);
+            assert_eq!(state.selected, 1);
+            assert_eq!(state.transcript_scroll_offset(), 0);
+        }
+        for _ in 0..60 {
+            handle_key_with_all_viewports(key(KeyCode::PageDown), &mut state, viewports, &[]);
+        }
+        assert_eq!(
+            state.detail_offset(),
+            state.detail_overflow(visible_rows.max(1), 80)
+        );
+    }
+}
+
+#[test]
 fn detail_keyboard_scroll_clamps_to_body_viewport_rows_after_sticky_summary() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = MissionControlState::default();
