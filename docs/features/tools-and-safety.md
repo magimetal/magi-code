@@ -21,6 +21,21 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `web_search` | Search current public web information through EXA REST `/search`. Requires `queries` with 1–5 trimmed, nonblank strings; each query item is at most 512 characters. Use one item for a single search or multiple items to batch, processed sequentially in input order. Also accepts `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare ASCII domains (domain.com includes; -domain.com excludes). A domain portion is at most 253 characters; an optional leading `-` makes an exclusion item up to 254 characters. Inline source content is capped at 2,000 UTF-8 bytes/source and 8,000 UTF-8 bytes/query; output is capped at 48 KiB. Requires `EXA_API_KEY`. |
 | `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and approximate `maxTokens` 1,000–10,000 (default 5,000); each unit is roughly 4 UTF-8 bytes and output may truncate. Query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
 
+## AST search and outlines
+
+`ast_grep` defaults to `operation: "search"`, which requires `pattern` and accepts optional `rewrite` for a read-only diff preview. Use `operation: "outline"` to inspect symbols before reading source:
+
+```json
+{"operation":"outline","path":"src","language":"rust","limit":30}
+```
+
+- Outline rejects `pattern` and `rewrite`. Its outline-only fields are `items` (`structure` by default, or `exports`, `imports`, `all`), `view` (`digest` by default, or `names`, `signatures`, `expanded`), `name` (Rust regex over top-level name/signature/first source line), `symbol_type` (comma-separated lower camel case types), and `pub_members` (default false). Filters do not select members directly. Name/type filters are capped at 512 bytes.
+- Explicit `structure`/`digest` defaults retain internal symbols for both directory and file requests. Outline requires an installed ast-grep supporting [outline JSON streaming](https://ast-grep.github.io/reference/cli/outline); unsupported versions return upgrade instructions.
+- Each output line is a complete JSON object with `path`, `language`, and `item`. Items contain names, types, signatures, export/import flags, ranges, and any direct members selected by the view. Line and column positions are 1-based; range ends remain exclusive. Byte offsets are omitted.
+- `limit` counts top-level entries, not member or source lines (default 100, maximum 500). A parent and its selected members are kept together or omitted together. The runner shares the 30-second timeout, cancellation, visible-file traversal, path settings, 64 KiB stdout and 16 KiB stderr budgets with search. Returned entry text is also capped at 64 KiB.
+- Check `symbols_returned`, `partial`, and `truncated` metadata. Incomplete file JSON at an interrupted output boundary is discarded; complete earlier file objects can still supply entries. Invalid JSON or unapproved output paths fail without exposing raw subprocess JSON. Empty outlines succeed.
+- Outline uses a private empty config, removed after the call. Project/ancestor `sgconfig.yml`, custom language libraries, and custom outline rules are deliberately disabled so they cannot bypass approved file paths. Only explicit walker-approved files are passed after `--`; subprocess paths must match that batch.
+
 
 ## URL routing
 

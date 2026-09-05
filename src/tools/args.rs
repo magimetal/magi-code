@@ -645,21 +645,82 @@ impl GrepArgs {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum AstGrepOperation {
+    #[default]
+    Search,
+    Outline,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AstGrepArgs {
-    pub(crate) pattern: String,
+    #[serde(default)]
+    pub(crate) operation: AstGrepOperation,
+    pub(crate) pattern: Option<String>,
     pub(crate) language: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) rewrite: Option<String>,
     pub(crate) limit: Option<usize>,
+    pub(crate) items: Option<String>,
+    pub(crate) view: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) symbol_type: Option<String>,
+    pub(crate) pub_members: Option<bool>,
 }
 
 impl AstGrepArgs {
     pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        self.pattern = self.pattern.trim().to_string();
-        if self.pattern.is_empty() {
-            anyhow::bail!("pattern must not be empty");
+        match self.operation {
+            AstGrepOperation::Search => {
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("pattern is required for search"))?;
+                *pattern = pattern.trim().to_string();
+                if pattern.is_empty() {
+                    anyhow::bail!("pattern must not be empty");
+                }
+                if self.items.is_some()
+                    || self.view.is_some()
+                    || self.name.is_some()
+                    || self.symbol_type.is_some()
+                    || self.pub_members.is_some()
+                {
+                    anyhow::bail!(
+                        "items, view, name, symbol_type and pub_members require operation outline"
+                    );
+                }
+            }
+            AstGrepOperation::Outline => {
+                if self.pattern.is_some() || self.rewrite.is_some() {
+                    anyhow::bail!("pattern and rewrite are not supported for outline");
+                }
+                if !matches!(
+                    self.items.as_deref(),
+                    None | Some("structure" | "exports" | "imports" | "all")
+                ) {
+                    anyhow::bail!("items must be structure, exports, imports or all");
+                }
+                if !matches!(
+                    self.view.as_deref(),
+                    None | Some("names" | "signatures" | "digest" | "expanded")
+                ) {
+                    anyhow::bail!("view must be names, signatures, digest or expanded");
+                }
+                for (label, value) in [("name", &self.name), ("symbol_type", &self.symbol_type)] {
+                    if let Some(value) = value
+                        && (value.trim().is_empty() || value.len() > 512)
+                    {
+                        anyhow::bail!("{label} must contain 1–512 bytes");
+                    }
+                }
+                if let Some(name) = &self.name {
+                    regex::Regex::new(name)
+                        .map_err(|error| anyhow::anyhow!("invalid name regex: {error}"))?;
+                }
+            }
         }
         if let Some(limit) = self.limit {
             if limit == 0 {

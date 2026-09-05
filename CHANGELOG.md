@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Removed automatic disk context snapshots and the unused cache-directory builder; existing files and in-memory replay/token caches remain untouched.
 ### Added
 
+- Added `ast_grep` outline support for bounded symbol, signature, and member discovery, with filters, source ranges, and incomplete-result reporting.
 - Added validated custom-provider inference headers with stable opaque conversation IDs, including OpenCode Go's `x-opencode-session` requirement.
 - Added a live `View Subagent` modal with batch tabs and shared transcript-card visuals.
 - Added the versioned, bounded app-service JSONL foundation over `magi-code --app service` for native frontends, with initialization, status, capability discovery, and protocol-only stdout (issue [#469](https://github.com/magimetal/magi-code/issues/469)).
