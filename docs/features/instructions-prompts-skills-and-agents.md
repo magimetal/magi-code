@@ -4,22 +4,19 @@
 
 ## Purpose
 
-Customize instruction discovery, runtime prompt fragments, primary-agent profiles, and skill discovery/autocomplete.
+Use `AGENTS.md` for shared rules, prompt fragments for assistant guidance, primary-agent profiles for a persona, and skills for instructions loaded on demand. Paths below use the default `~/.magi-code`; setting `MC_HOME` relocates that user directory.
 
 ## Details
 
-Instruction files are discovered from:
+### Add project instructions
 
-- `~/.magi-code/AGENTS.md`
-- `AGENTS.md` in the active working directory
-- absolute UTF-8 `.md` files listed in `settings.json` at `knowledge.instructions.additional_markdown_paths`
-- opt-in runtime subdirectory `AGENTS.md` discovery when `knowledge.instructions.subdir_discovery: true`
+Startup reads, in order:
 
-Configured additional markdown files append after both startup `AGENTS.md` files, preserve settings array order, and are inherited by subagents. Entries must be absolute paths to readable `.md` files; relative paths, directories, non-markdown files, missing files, unreadable files, and invalid UTF-8 fail locally before provider requests. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
+1. `~/.magi-code/AGENTS.md`.
+2. `AGENTS.md` in the active working directory.
+3. Absolute UTF-8 `.md` files in `knowledge.instructions.additional_markdown_paths`, in array order. Subagents inherit them.
 
-Provider-visible local markdown reads are bounded at 256 KiB per startup instruction or prompt template, 64 KiB per profile, 1 MiB per skill, and 256 KiB per runtime subdirectory instruction. Startup user, repository, and configured instruction files also share a 1 MiB aggregate byte budget. Reads reject oversize and invalid UTF-8 content without loading unbounded file bodies. Profile and skill files reject direct symlinks; instruction and template files preserve their existing caller-selected symlink behavior.
-
-When `knowledge.instructions.subdir_discovery` is true, path-aware built-in tools (`read`, `view_image`, `hash_edit`, `write`, `list_files`, plus explicit-path `grep`, `find`, and `ast_grep`) load newly discovered subdirectory `AGENTS.md` files after tool touches. Discovery walks upward from touched path nearest-first, stays inside active project root, stops before root `AGENTS.md`, is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Excludes `bash`, browser, web/code search, MCP, skills, and subagents.
+Additional paths must name readable Markdown files. Relative paths, directories, other extensions, missing/unreadable files, and invalid UTF-8 fail locally before provider requests. Never put API keys, OAuth tokens, bearer headers, account IDs, or private auth output in instructions.
 
 Startup instruction precedence:
 
@@ -27,26 +24,43 @@ Startup instruction precedence:
 product/system defaults < ~/.magi-code/AGENTS.md < active-working-directory AGENTS.md < knowledge.instructions.additional_markdown_paths[] < current user prompt
 ```
 
-Runtime assistant prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled assistant defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.magi-code/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.
+Enable `knowledge.instructions.subdir_discovery: true` to load subdirectory `AGENTS.md` files after path-aware tool touches. It applies to `read`, `view_image`, `hash_edit`, `write`, `list_files`, and explicit-path `grep`, `find`, and `ast_grep`, not bash, browser, web/code search, MCP, skills, or subagents. Discovery walks upward nearest-first within the project root, stops before root `AGENTS.md`, and injects each canonical file once per session as provider-visible transcript/activity context. It is symlink-safe and caps each file at 256 KiB.
 
-Supported template variables are exact and case-sensitive. Whitespace inside braces is invalid: use `{{has_ripgrep}}`, not `{{ has_ripgrep }}`. Unknown or malformed variables fail fast and name the fragment plus offending token.
+### Keep local prompt sources within limits
 
-| Variable | Valid fragments | Rendered meaning |
+| Source | Maximum UTF-8 size |
+| --- | ---: |
+| Each startup instruction or prompt template | 256 KiB |
+| All startup user, repository, and additional instructions combined | 1 MiB |
+| Each primary-agent or subagent profile | 64 KiB |
+| Each skill | 1 MiB |
+| Each runtime subdirectory instruction | 256 KiB |
+
+Reads reject oversize or invalid UTF-8 without loading unbounded bodies. Profile and skill files reject direct symlinks; instructions and templates retain their caller-selected symlink behavior.
+
+### Override prompt fragments
+
+Assistant templates are assembled before dynamic `AGENTS.md` content. Bundled defaults are `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`. Override them at `~/.magi-code/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.
+
+Variables are exact and case-sensitive: use `{{has_ripgrep}}`, not `{{ has_ripgrep }}`. Unknown or malformed variables fail immediately with the fragment and offending token.
+
+| Variable | Valid fragments | Value |
 | --- | --- | --- |
-| `{{has_ripgrep}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | `ripgrep is available` or `ripgrep is not available`, detected by a direct bounded local `rg --version` check. |
-| `{{operating_system}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Friendly runtime OS name such as `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>` for other Rust target OS values. |
-| `{{terminal_environment}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Bounded terminal summary from allowlisted non-secret indicators only: `TERM_PROGRAM`, `TERM`, and `COLORTERM`; falls back to `terminal environment is unspecified`. |
-| `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated enabled skill list as `- skill-name`, or `- skill-name: description` when skill frontmatter has a non-empty `description` after trimming; renders `- none` when no skills are enabled. |
-| `{{LIST_SUBAGENTS}}` | `subagents.md` only | Generated subagent identity metadata without profile prompt bodies. |
-`{{TOOLS_LIST}}` is unsupported. A custom prompt fragment containing it fails fast as an unsupported variable.
+| `{{has_ripgrep}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | `ripgrep is available` or `ripgrep is not available`, from a bounded local `rg --version` check. |
+| `{{operating_system}}` | Same four fragments | `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>`. |
+| `{{terminal_environment}}` | Same four fragments | Bounded summary of `TERM_PROGRAM`, `TERM`, and `COLORTERM`, or `terminal environment is unspecified`. |
+| `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Enabled names as `- skill-name`, optionally followed by `: description` from trimmed non-empty frontmatter; `- none` if empty. |
+| `{{LIST_SUBAGENTS}}` | `subagents.md` only | Identity metadata, without profile prompt bodies. |
 
-Runtime facts are local and bounded. They do not call providers or the network, read credential files, or expose arbitrary environment variables.
+`{{TOOLS_LIST}}` is unsupported and fails immediately. Runtime facts use bounded local checks, without provider/network calls, credential-file reads, or arbitrary environment variables.
 
-Built-in tool descriptions live in bundled markdown files at `prompts/tools/<tool>.md`. These files are compiled into the binary, not loaded from `$MC_HOME` at runtime. Edits affect provider-visible tool schema descriptions only; the normal `<Tools>` prompt contains guidance and does not enumerate tool definitions.
+Tool schema descriptions come from compiled `prompts/tools/<tool>.md`, not runtime `$MC_HOME` files. The normal `<Tools>` prompt supplies guidance without enumerating definitions.
 
-`/compact` uses a dedicated bundled prompt at `prompts/compact.md` for summary instructions. Override it with `~/.magi-code/prompts/compact.md` or `$MC_HOME/prompts/compact.md`; keep session history out of the file because runtime code supplies replay items to the compaction request.
+For `/compact`, override `prompts/compact.md` at the same user prompt directory. Keep session history out of it; runtime supplies replay items separately.
 
-Primary-agent profiles live under `~/.magi-code/primary-agents/*.md` or `$MC_HOME/primary-agents/*.md`. The filename stem is the stable id and must use only ASCII letters, digits, `_`, or `-`. Each UTF-8 Markdown profile uses frontmatter with non-empty `name` and `description`, followed by a non-empty prompt body:
+### Choose a primary agent
+
+Put UTF-8 profiles in `~/.magi-code/primary-agents/*.md` or `$MC_HOME/primary-agents/*.md`. The filename stem is the stable ID, limited to ASCII letters, digits, `_`, and `-`. Frontmatter requires non-empty `name` and `description`, followed by a non-empty body:
 
 ```md
 ---
@@ -56,9 +70,9 @@ description: Deadpan tactical engineering assistant.
 You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.
 ```
 
-Mission Control restores a valid `agent.primary_agent` id from `~/.magi-code/settings.json` after profile discovery; otherwise it starts with `Agent: None` in the prompt border and records a sanitized diagnostic for invalid or unavailable saved ids. `Shift-Tab` cycles through `None` plus valid discovered profiles and persists each change immediately, storing only the selected id or `null` for no selection. The selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
+Mission Control restores a valid `agent.primary_agent` from settings. Otherwise it starts with `Agent: None` and records a sanitized diagnostic for an invalid or unavailable saved ID. `Shift-Tab` cycles through None and valid profiles, immediately persisting only the ID or `null`.
 
-The selected primary-agent body is appended in this exact form (with the profile name and trimmed body substituted):
+The selected body affects only the main assistant, not subagents. It is appended in this exact form, using the profile name and trimmed body:
 
 ```text
 <Your-Role Persona=TARS>
@@ -67,24 +81,21 @@ You are TARS. Prioritize concise execution, risk control, and evidence-backed ve
 </Your-Role>
 ```
 
-Skills are discovered from these roots and layouts:
+### Install and use skills
 
-- `~/.magi-code/skills/<skill-name>/SKILL.md`
-- `~/.magi-code/skills/<folder>/<skill-name>/SKILL.md`
-- absolute `knowledge.skills.additional_paths` entries from `~/.magi-code/settings.json`, each containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` groups
-- active-working-directory `.agents/skills/<skill-name>/SKILL.md`
-- active-working-directory `.agents/skills/<folder>/<skill-name>/SKILL.md`
-- `~/.agents/skills/<skill-name>/SKILL.md`
-- `~/.agents/skills/<folder>/<skill-name>/SKILL.md`
+Each skill is `<skill-name>/SKILL.md`, directly under a discovery root or inside one grouping folder (`<folder>/<skill-name>/SKILL.md`). Discovery stops there; it does not recurse further.
 
-Skill name is always the directory immediately containing `SKILL.md`; the optional grouping folder is only organizational. Discovery does not recurse beyond one grouping folder.
+Roots, from highest to lowest priority for duplicate names:
 
-The canonical skill identity—and the `$skill-name` autocomplete tag—comes from that directory name. A frontmatter `name` value does not override it. Frontmatter `description` remains provider-list metadata used for `{{SKILLS_LIST}}`; it does not affect autocomplete insertion.
+1. Active cwd `.agents/skills`.
+2. Absolute `knowledge.skills.additional_paths` entries in settings; later entries win. Relative entries are skipped with diagnostics.
+3. `~/.magi-code/skills`.
+4. Legacy `~/.agents/skills`.
 
-Active-working-directory skills override configured additional paths, `~/.magi-code` skills, and legacy `~/.agents` skills with the same name. Configured additional paths override `~/.magi-code` and legacy roots; later configured paths override earlier configured paths. Relative `knowledge.skills.additional_paths` entries are skipped with diagnostics. Discovery retains only each selected path and parsed frontmatter; it does not retain skill bodies. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. `$skill-name` is prompt guidance, not a separate loader. Detailed content is read from the current file on demand through `read` targets `skill://<name>` and `skill://<name>/<relative-reference>`. Primary skill reads use one bounded, no-follow file handle, while reference reads keep their existing containment, traversal, file-type, symlink, UTF-8, and size checks.
+The directory containing `SKILL.md` defines the skill name and `$skill-name` tag; frontmatter `name` cannot override it. Frontmatter `description` supplies provider-list metadata, not autocomplete insertion.
 
-For Mission Control skill autocomplete, a top-level `argument-hint` is a display-only helper beside `$skill-name`. Under the current flat frontmatter parser it must be a single-line scalar; matching single- or double-quote wrappers are supported. Multiline or block YAML values are unsupported and are not interpreted as argument hints. The value is sanitized, collapsed to one line, and width-bounded to 160 display columns before display. Missing or blank values keep the `skill` helper. The provider prompt, accepted insertion (`$skill-name`, with its existing trailing-space behavior), and skill loading semantics are unchanged.
+Discovery keeps the selected path and parsed frontmatter, not the body. Read current content on demand with `skill://<name>` or `skill://<name>/<relative-reference>`. Primary reads use one bounded, no-follow handle. Reference reads enforce containment, traversal, file-type, symlink, UTF-8, and size checks.
 
----
+In Mission Control, type `$` anywhere to autocomplete enabled skills. `/skills` changes future suggestions. The accepted `$skill-name` tag is ordinary prompt guidance: it does not load a skill automatically or add provider/session metadata.
 
-[Back to feature docs](README.md) · [Back to repository README](../../README.md)
+A top-level `argument-hint` can show a helper beside the suggestion. It must be a single-line scalar; matching single/double quote wrappers work, but multiline/block YAML does not. Display sanitizes it, collapses it to one line, and limits it to 160 columns. Missing or blank hints show `skill`. Hints do not change the provider prompt, inserted tag and trailing space, or loading behavior.
