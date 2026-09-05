@@ -101,10 +101,9 @@ fn submit_new_with_args_resets_ui_and_creates_no_worker() {
     assert!(app.state.current_session.is_some());
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert_eq!(
-        drain_tui_events(&receiver, &mut ui_state),
-        DrainResult::default()
-    );
+    let drained = drain_tui_events(&receiver, &mut ui_state);
+    assert!(!drained.changed);
+    assert!(!drained.run_finished);
 }
 
 #[test]

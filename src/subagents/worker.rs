@@ -20,7 +20,7 @@ use crate::{
     },
     providers::{Provider, ProviderSelection},
     sessions::{Session, SessionEventKind, SessionManager},
-    tools::{ToolResult, ToolRuntime},
+    tools::ToolRuntime,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -242,7 +242,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     let mut provider_retry_attempt = 0_u64;
     let mut auto_compaction_state = ChildAutoCompactionState::default();
     let mut prompt = prompt;
-    loop {
+    let mut result = loop {
         let run_result = run_child_turn_with_auto_compaction(ChildTurnRun {
             agent: &request_agent,
             original_task: &task,
@@ -268,7 +268,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                         Ok(structured_output) => {
                             child_sink.finish_assistant(ActivityStatus::Success);
                             finisher.finish(config, task_activity_id, ActivityStatus::Success);
-                            return completed_subagent_result(
+                            break completed_subagent_result(
                                 id,
                                 task,
                                 cwd,
@@ -300,13 +300,13 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                             );
                             result.total_tokens = child_sink.usage_by_request.totals.total();
                             finisher.finish(config, task_activity_id, ActivityStatus::Failed);
-                            return result;
+                            break result;
                         }
                     }
                 }
                 child_sink.finish_assistant(ActivityStatus::Success);
                 finisher.finish(config, task_activity_id, ActivityStatus::Success);
-                return completed_subagent_result(
+                break completed_subagent_result(
                     id,
                     task,
                     cwd,
@@ -368,10 +368,12 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     usage: child_sink.usage_metrics(),
                 });
                 result.total_tokens = child_sink.usage_by_request.totals.total();
-                return result;
+                break result;
             }
         }
-    }
+    };
+    result.changed_files = child_sink.changed_files.into_iter().collect();
+    result
 }
 
 #[derive(Default)]
@@ -1050,7 +1052,7 @@ fn completed_subagent_result(
         session_path: session.map(|session| session.path().to_path_buf()),
         total_tokens: output.total_tokens,
         usage,
-        changed_files: changed_files_from_tool_results(&output.tool_results),
+        changed_files: Vec::new(),
         output: output_text,
         structured_output,
         output_truncated,
@@ -1274,19 +1276,6 @@ pub(super) fn failed_subagent_session_snapshot(
         truncate_string_field(&mut snapshot, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
         Some(snapshot)
     }
-}
-
-pub(super) fn changed_files_from_tool_results(tool_results: &[ToolResult]) -> Vec<PathBuf> {
-    tool_results
-        .iter()
-        .filter(|result| {
-            result.success && matches!(result.tool_name.as_str(), "write" | "hash_edit")
-        })
-        .filter_map(|result| result.metadata.get("path").and_then(Value::as_str))
-        .map(PathBuf::from)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
 }
 
 pub(super) fn truncate_subagents_output(output: &mut SubagentsOutput) {

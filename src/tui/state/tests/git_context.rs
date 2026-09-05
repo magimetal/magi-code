@@ -62,6 +62,7 @@ fn context_usage_preserves_nonzero_count_after_tool_result_before_continuation_u
         metadata: Some(ActivityMetadata::new("read src/lib.rs")),
     });
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),

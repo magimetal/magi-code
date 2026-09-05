@@ -18,10 +18,9 @@ pub(super) use super::super::{
         SNAPSHOT_BYTE_LIMIT, SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
         SUBAGENT_RESULT_ERROR_CHAR_LIMIT, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT,
         SUBAGENT_TRUNCATION_MARKER, SubagentRunInput, can_retry_subagent_provider,
-        changed_files_from_tool_results, child_agent_for_task, failed_result,
-        failed_result_with_session_and_output, failed_subagent_session_snapshot, run_one_subagent,
-        subagent_compaction_instructions, subagent_prompt, truncate_string_field,
-        truncate_subagents_output,
+        child_agent_for_task, failed_result, failed_result_with_session_and_output,
+        failed_subagent_session_snapshot, run_one_subagent, subagent_compaction_instructions,
+        subagent_prompt, truncate_string_field, truncate_subagents_output,
     },
 };
 pub(super) use crate::{

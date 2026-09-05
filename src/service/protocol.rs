@@ -100,6 +100,7 @@ pub(crate) struct CapabilitiesResult {
     pub(crate) events: Vec<String>,
     pub(crate) transports: Vec<String>,
     pub(crate) limits: ProtocolLimits,
+    pub(crate) activity: super::activity::ActivityCapabilities,
 }
 
 #[derive(Debug, Serialize)]
@@ -204,6 +205,7 @@ impl ServiceEvent {
                 "turn_id": turn_id,
                 "session_id": session_id,
                 "status": "started",
+                "sequence": 0,
             }),
         )
     }
@@ -238,6 +240,10 @@ impl ServiceEvent {
                 "session_id": session_id,
                 "status": status,
                 "assistant_text": assistant_text,
+                "sequence": 0,
+                "activity_dropped": 0,
+                "activity_replay_available": false,
+                "replay_required": true,
             }),
         )
     }
@@ -595,13 +601,16 @@ pub(crate) fn terminal_text_fits(
     if text.len() > MAX_STRING_BYTES {
         return false;
     }
-    let event = ServiceEvent::turn_terminal(
+    let mut event = ServiceEvent::turn_terminal(
         request_id.to_string(),
         session_id.to_string(),
         turn_id.to_string(),
         TurnTerminalStatus::Completed,
         text.to_string(),
     );
+    // Reserve the largest live sequence/counter encoding before accepting text.
+    event.payload["sequence"] = json!(u64::MAX);
+    event.payload["activity_dropped"] = json!(u64::MAX);
     encode_message(&ServiceMessage::Event(event)).is_ok()
 }
 

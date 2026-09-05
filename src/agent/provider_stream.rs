@@ -523,13 +523,23 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         &mut reasoning_preview,
                         text,
                         Some((item_id, turn_id)),
+                        false,
                     )?;
                 }
                 ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary {
                     text,
                     item_id,
                     turn_id,
+                    provider_summary,
                 }) => {
+                    let item_id = item_id.or_else(|| {
+                        reasoning_completion_sequence =
+                            reasoning_completion_sequence.saturating_add(1);
+                        Some(format!(
+                            "legacy-{}-{reasoning_completion_sequence}",
+                            collector.request_sequence
+                        ))
+                    });
                     let turn_id = turn_id.or_else(|| Some(collector.request_sequence.to_string()));
                     handle_reasoning_summary_completion(
                         &mut collector,
@@ -538,6 +548,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         &mut reasoning_preview,
                         text,
                         Some((item_id, turn_id)),
+                        provider_summary,
                     )?;
                 }
                 ProviderEvent::ToolCall(call) => {
@@ -1067,6 +1078,7 @@ fn handle_reasoning_summary_completion(
     reasoning_preview: &mut String,
     text: String,
     identity: Option<(Option<String>, Option<String>)>,
+    provider_summary: bool,
 ) -> anyhow::Result<()> {
     if let Err(error) = collector.assistant_chunk_batch.flush() {
         collector
@@ -1084,6 +1096,9 @@ fn handle_reasoning_summary_completion(
         OutputEvent::ThinkingSummaryComplete { text: text.clone() }
     };
     if let Some(sink) = collector.output_sink.as_deref_mut() {
+        if provider_summary {
+            sink.provider_reasoning_summary(&text)?;
+        }
         sink.output_event(event)?;
     }
     let mut payload = json!({"text": text});

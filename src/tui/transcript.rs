@@ -173,10 +173,144 @@ impl TranscriptEntryKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TranscriptToolIdentity {
+    Summary(crate::output::ToolDisplaySummary),
+    Named {
+        name: String,
+        status: Option<crate::output::ActivityStatus>,
+    },
+}
+
+impl TranscriptToolIdentity {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Summary(summary) => &summary.tool_name,
+            Self::Named { name, .. } => name,
+        }
+    }
+
+    pub(crate) fn status(&self) -> Option<crate::output::ActivityStatus> {
+        use crate::output::{ActivityStatus, ToolStatus};
+        match self {
+            Self::Named { status, .. } => *status,
+            Self::Summary(summary) => Some(match summary.status {
+                ToolStatus::Running => ActivityStatus::Running,
+                ToolStatus::Writing => ActivityStatus::Writing,
+                ToolStatus::Success => ActivityStatus::Success,
+                ToolStatus::Failure => ActivityStatus::Failed,
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptSubagentSummary {
+    pub(crate) label: String,
+    pub(crate) task_id: String,
+    pub(crate) intent: String,
+    pub(crate) status: Option<crate::output::ActivityStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptToolData {
+    pub(crate) identity: TranscriptToolIdentity,
+    pub(crate) children: Vec<TranscriptSubagentSummary>,
+}
+
+// Decode historical display text only at ingestion. Live rows retain the tool summary.
+fn legacy_tool_data(body: &str) -> TranscriptToolData {
+    use crate::output::ActivityStatus;
+    let text = body.trim_start();
+    let status = match text.chars().next() {
+        Some('✓') => Some(ActivityStatus::Success),
+        Some('✗') => Some(ActivityStatus::Failed),
+        Some('●' | '⟳' | '○') => Some(ActivityStatus::Running),
+        Some('⊘') => Some(ActivityStatus::Canceled),
+        _ => None,
+    };
+    let name = text
+        .trim_start_matches(['✓', '✗', '●', '⟳', '○', '⊘'])
+        .trim_start()
+        .split(['•', '·'])
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let children = body
+        .lines()
+        .filter_map(|line| {
+            let rest = line
+                .trim()
+                .strip_prefix("├─ ")
+                .or_else(|| line.trim().strip_prefix("└─ "))?;
+            let (label, status) = crate::tui::rsplit_once_inline_separator(rest)
+                .map(|(label, status)| {
+                    (
+                        label,
+                        match status.trim() {
+                            "queued" => Some(ActivityStatus::Queued),
+                            "running" | "writing" => Some(ActivityStatus::Running),
+                            "completed" | "success" => Some(ActivityStatus::Success),
+                            "failed" | "failure" => Some(ActivityStatus::Failed),
+                            "canceled" | "cancelled" => Some(ActivityStatus::Canceled),
+                            _ => None,
+                        },
+                    )
+                })
+                .unwrap_or((rest, None));
+            Some(subagent_summary(label, status))
+        })
+        .collect();
+    TranscriptToolData {
+        identity: TranscriptToolIdentity::Named { name, status },
+        children,
+    }
+}
+
+pub(crate) fn subagent_summary(
+    label: &str,
+    status: Option<crate::output::ActivityStatus>,
+) -> TranscriptSubagentSummary {
+    let label = crate::tui::normalize_inline_separators(&sanitize_preview(label));
+    let trimmed = label.trim();
+    let (task_id, rest) = if let Some(after_g) = trimmed.strip_prefix('g') {
+        let digits = after_g.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 {
+            (
+                format!("g{}", &after_g[..digits]),
+                after_g[digits..].trim_start_matches(['•', '·', ' ', '\t']),
+            )
+        } else {
+            (String::new(), trimmed)
+        }
+    } else {
+        (String::new(), trimmed)
+    };
+    let intent = if task_id.is_empty() {
+        trimmed.to_string()
+    } else {
+        rest.split(['•', '·'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty() && !part.starts_with("depth"))
+            .collect::<Vec<_>>()
+            .join(" • ")
+    };
+    TranscriptSubagentSummary {
+        label,
+        task_id,
+        intent,
+        status,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TranscriptEntry {
     kind: TranscriptEntryKind,
     rendered: String,
     body: String,
+    tool: Option<TranscriptToolData>,
 }
 
 impl TranscriptEntry {
@@ -185,6 +319,7 @@ impl TranscriptEntry {
             kind,
             rendered,
             body,
+            tool: None,
         }
     }
 
@@ -198,6 +333,10 @@ impl TranscriptEntry {
 
     pub(crate) fn body(&self) -> &str {
         &self.body
+    }
+
+    pub(crate) fn tool_data(&self) -> Option<&TranscriptToolData> {
+        self.tool.as_ref()
     }
 
     pub(crate) fn user_prompt(text: &str) -> Self {
@@ -228,8 +367,10 @@ impl TranscriptEntry {
         Self::prefixed(TranscriptEntryKind::Thinking, "thinking: ", text)
     }
 
-    pub(crate) fn tool(body: String) -> Self {
-        Self::prefixed(TranscriptEntryKind::Tool, "tool: ", &body)
+    pub(crate) fn tool(body: String, data: TranscriptToolData) -> Self {
+        let mut entry = Self::prefixed(TranscriptEntryKind::Tool, "tool: ", &body);
+        entry.tool = Some(data);
+        entry
     }
 
     pub(crate) fn error(message: &str) -> Self {
@@ -331,7 +472,8 @@ impl TranscriptEntry {
             return Self::from_parts(TranscriptEntryKind::Thinking, rendered, body);
         }
         if let Some(body) = rendered.strip_prefix("tool: ").map(str::to_owned) {
-            return Self::from_parts(TranscriptEntryKind::Tool, rendered, body);
+            let data = legacy_tool_data(&body);
+            return Self::tool(body, data);
         }
         if let Some(body) = rendered.strip_prefix("error: ").map(str::to_owned) {
             return Self::from_parts(TranscriptEntryKind::Error, rendered, body);
@@ -416,12 +558,123 @@ impl std::ops::Deref for TranscriptEntry {
     }
 }
 
+/// Stable identity within a transcript, distinct from a visible row offset.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(crate) struct TranscriptRowId(usize);
+
+impl TranscriptRowId {
+    pub(crate) fn index(self) -> usize {
+        self.0
+    }
+}
+
+impl std::borrow::Borrow<usize> for TranscriptRowId {
+    fn borrow(&self) -> &usize {
+        &self.0
+    }
+}
+
+/// Owns bounded rows and their metadata. Moving this store restores a transcript
+/// without separating its rows from their identities, timestamps, or links.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TranscriptEntries {
     entries: VecDeque<TranscriptEntry>,
+    index_base: TranscriptRowId,
+    timestamps: HashMap<TranscriptRowId, chrono::DateTime<chrono::Local>>,
+    activity_links: HashMap<TranscriptRowId, crate::tui::transcript_cards::TranscriptActivityLink>,
+    revisions: std::cell::RefCell<HashMap<TranscriptRowId, u64>>,
+    revision: std::cell::Cell<u64>,
 }
 
 impl TranscriptEntries {
+    pub(crate) fn index_base(&self) -> usize {
+        self.index_base.0
+    }
+
+    pub(crate) fn absolute_index(&self, local_index: usize) -> Option<usize> {
+        (local_index < self.len()).then(|| self.index_base.0 + local_index)
+    }
+
+    pub(crate) fn local_index(&self, absolute_index: usize) -> Option<usize> {
+        absolute_index
+            .checked_sub(self.index_base.0)
+            .filter(|index| *index < self.len())
+    }
+
+    pub(crate) fn timestamp(&self, local_index: usize) -> Option<chrono::DateTime<chrono::Local>> {
+        self.absolute_index(local_index)
+            .and_then(|id| self.timestamps.get(&id))
+            .copied()
+    }
+
+    pub(crate) fn set_timestamp(
+        &mut self,
+        absolute_index: usize,
+        timestamp: chrono::DateTime<chrono::Local>,
+    ) {
+        if self.local_index(absolute_index).is_some() {
+            self.timestamps
+                .insert(TranscriptRowId(absolute_index), timestamp);
+            self.mark_changed(absolute_index);
+        }
+    }
+
+    pub(crate) fn activity_links(
+        &self,
+    ) -> &HashMap<TranscriptRowId, crate::tui::transcript_cards::TranscriptActivityLink> {
+        &self.activity_links
+    }
+
+    pub(crate) fn link_activity(
+        &mut self,
+        absolute_index: usize,
+        link: crate::tui::transcript_cards::TranscriptActivityLink,
+    ) {
+        if self.local_index(absolute_index).is_some() {
+            self.activity_links
+                .insert(TranscriptRowId(absolute_index), link);
+            self.mark_changed(absolute_index);
+        }
+    }
+
+    pub(crate) fn mark_changed(&self, absolute_index: usize) {
+        if self.local_index(absolute_index).is_some() {
+            let revision = self.revision.get().wrapping_add(1);
+            self.revision.set(revision);
+            self.revisions
+                .borrow_mut()
+                .insert(TranscriptRowId(absolute_index), revision);
+        }
+    }
+
+    pub(crate) fn entry_revision(&self, local_index: usize) -> u64 {
+        self.absolute_index(local_index)
+            .and_then(|id| self.revisions.borrow().get(&TranscriptRowId(id)).copied())
+            .unwrap_or(0)
+    }
+
+    fn retain_metadata(&mut self) {
+        let start = self.index_base.0;
+        let end = start.saturating_add(self.len());
+        self.timestamps.retain(|id, _| (start..end).contains(&id.0));
+        self.activity_links
+            .retain(|id, _| (start..end).contains(&id.0));
+        self.revisions
+            .get_mut()
+            .retain(|id, _| (start..end).contains(&id.0));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn timestamps(&self) -> &HashMap<TranscriptRowId, chrono::DateTime<chrono::Local>> {
+        &self.timestamps
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_index_base_for_test(&mut self, base: usize) {
+        self.index_base = TranscriptRowId(base);
+        self.retain_metadata();
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -431,7 +684,7 @@ impl TranscriptEntries {
     }
 
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
+        *self = Self::default();
     }
 
     pub(crate) fn push_back<T>(&mut self, entry: T)
@@ -464,6 +717,9 @@ impl TranscriptEntries {
     }
 
     pub(crate) fn get_mut(&mut self, index: usize) -> Option<&mut TranscriptEntry> {
+        if let Some(id) = self.absolute_index(index) {
+            self.mark_changed(id);
+        }
         self.entries.get_mut(index)
     }
 
@@ -486,7 +742,9 @@ impl TranscriptEntries {
     }
 
     pub(crate) fn pop_back(&mut self) -> Option<TranscriptEntry> {
-        self.entries.pop_back()
+        let entry = self.entries.pop_back();
+        self.retain_metadata();
+        entry
     }
 
     pub(crate) fn iter_entries(
@@ -511,8 +769,7 @@ impl TranscriptEntries {
     where
         T: Into<TranscriptEntry>,
     {
-        self.entries
-            .get_mut(index)
+        self.get_mut(index)
             .map(|current| std::mem::replace(current, entry.into()))
     }
 
@@ -520,6 +777,10 @@ impl TranscriptEntries {
         let drained = self.entries.len().saturating_sub(MAX_TRANSCRIPT_LINES);
         for _ in 0..drained {
             self.entries.pop_front();
+        }
+        self.index_base.0 = self.index_base.0.saturating_add(drained);
+        if drained > 0 {
+            self.retain_metadata();
         }
         drained
     }
@@ -1454,6 +1715,49 @@ mod typed_entry_tests {
     use super::*;
 
     #[test]
+    fn row_metadata_follows_replacement_front_pruning_and_tail_removal() {
+        let mut store = TranscriptEntries::default();
+        store.push_back(TranscriptEntry::assistant("draft"));
+        let timestamp = chrono::Local::now();
+        store.set_timestamp(0, timestamp);
+        store.link_activity(
+            0,
+            crate::tui::transcript_cards::TranscriptActivityLink {
+                activity_id: crate::output::ActivityId::new("first"),
+                tool_name: "read".to_string(),
+            },
+        );
+        let revision = store.entry_revision(0);
+        store.replace(0, TranscriptEntry::assistant("final"));
+        assert_eq!(store.timestamp(0), Some(timestamp));
+        assert_eq!(store.activity_links().len(), 1);
+        assert!(store.entry_revision(0) > revision);
+
+        for _ in 0..MAX_TRANSCRIPT_LINES {
+            store.push_back(TranscriptEntry::assistant("next"));
+        }
+        assert_eq!(store.len(), MAX_TRANSCRIPT_LINES);
+        assert_eq!(store.index_base(), 1);
+        assert!(store.timestamps.is_empty());
+        assert!(store.activity_links.is_empty());
+        assert!(store.revisions.borrow().is_empty());
+
+        let last = store.absolute_index(store.len() - 1).unwrap();
+        store.set_timestamp(last, timestamp);
+        store.link_activity(
+            last,
+            crate::tui::transcript_cards::TranscriptActivityLink {
+                activity_id: crate::output::ActivityId::new("tail"),
+                tool_name: "read".to_string(),
+            },
+        );
+        store.pop_back();
+        assert!(store.timestamps.is_empty());
+        assert!(store.activity_links.is_empty());
+        assert!(store.revisions.borrow().is_empty());
+    }
+
+    #[test]
     fn legacy_conversion_preserves_automatic_prompt_provenance() {
         let automatic = TranscriptEntry::from_legacy("you [automatic]: continue".to_string());
         assert_eq!(
@@ -1491,10 +1795,25 @@ mod typed_entry_tests {
 
     #[test]
     fn semantic_constructors_keep_bodies_without_prefix_reparsing() {
-        let tool = TranscriptEntry::tool("tool: nested body".to_string());
+        let tool = TranscriptEntry::tool(
+            "tool: nested body".to_string(),
+            TranscriptToolData {
+                identity: TranscriptToolIdentity::Named {
+                    name: "read".to_string(),
+                    status: Some(crate::output::ActivityStatus::Success),
+                },
+                children: Vec::new(),
+            },
+        );
         assert_eq!(tool.rendered(), "tool: tool: nested body");
         assert_eq!(tool.body(), "tool: nested body");
         assert_eq!(tool.kind(), &TranscriptEntryKind::Tool);
+        let data = tool.tool_data().unwrap();
+        assert_eq!(data.identity.name(), "read");
+        assert_eq!(
+            data.identity.status(),
+            Some(crate::output::ActivityStatus::Success)
+        );
 
         let diagnostic = TranscriptEntry::diagnostic("info: nested level", "diagnostic body");
         assert_eq!(diagnostic.rendered(), "info: nested level: diagnostic body");

@@ -36,30 +36,39 @@ pub struct ToolSettings {
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct ToolSettingsWire {
     #[serde(default, skip_serializing_if = "ReadToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
     read: ReadToolSettings,
     #[serde(default, skip_serializing_if = "ViewImageToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
     view_image: ViewImageToolSettings,
     #[serde(default, skip_serializing_if = "HashEditToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
     hash_edit: HashEditToolSettings,
     #[serde(default, skip_serializing_if = "WriteToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
     write: WriteToolSettings,
     #[serde(
         default,
         alias = "ffgrep",
         skip_serializing_if = "GrepToolSettings::is_default"
     )]
+    #[schemars(!skip_serializing_if)]
     grep: GrepToolSettings,
     #[serde(
         default,
         alias = "fffind",
         skip_serializing_if = "FindToolSettings::is_default"
     )]
+    #[schemars(!skip_serializing_if)]
     find: FindToolSettings,
     #[serde(default, skip_serializing_if = "ListFilesToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
     list_files: ListFilesToolSettings,
     #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
     ast_grep: AstGrepToolSettings,
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
     bash: BashToolSettings,
     #[serde(
         default,
@@ -71,8 +80,10 @@ struct ToolSettingsWire {
         default,
         skip_serializing_if = "ToolOutputCompressionSettings::is_default"
     )]
+    #[schemars(!skip_serializing_if)]
     output_compression: ToolOutputCompressionSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(!skip_serializing_if)]
     disabled: Vec<String>,
 }
 

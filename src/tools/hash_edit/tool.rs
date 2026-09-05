@@ -4,6 +4,7 @@ use crate::tools::{
         FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_WRITE_MAX_BYTES, HashEditArgs,
     },
     contract::{metadata_key as meta, tool_name},
+    dispatch::FilesystemOutcome,
     fs::ExistingPathPolicy,
 };
 use crate::{
@@ -61,6 +62,7 @@ struct PreparedSection {
 struct PartialCommitError {
     message: String,
     metadata: serde_json::Value,
+    paths: Vec<PathBuf>,
 }
 
 impl std::fmt::Display for PartialCommitError {
@@ -139,25 +141,15 @@ fn error_kind_for(error: &anyhow::Error) -> &'static str {
     }
 }
 
-fn current_mutation_paths(error: &anyhow::Error, item: &PreparedSection) -> Vec<String> {
+fn current_mutation_paths(error: &anyhow::Error, item: &PreparedSection) -> Vec<PathBuf> {
     if let Some(mutation) = error.downcast_ref::<FilesystemMutationError>() {
-        return mutation
-            .changed_paths
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
+        return mutation.changed_paths.clone();
     }
     if error
         .downcast_ref::<crate::persistence::AtomicWriteCommittedButUndurable>()
         .is_some()
     {
-        return vec![
-            item.dest
-                .as_ref()
-                .unwrap_or(&item.source)
-                .to_string_lossy()
-                .into_owned(),
-        ];
+        return vec![item.dest.as_ref().unwrap_or(&item.source).clone()];
     }
     Vec::new()
 }
@@ -243,8 +235,9 @@ fn commit_error(
             "added": prepared[..index].iter().map(|item| item.added).sum::<usize>() + usize::from(current_mutated) * prepared[index].added,
             "removed": prepared[..index].iter().map(|item| item.removed).sum::<usize>() + usize::from(current_mutated) * prepared[index].removed,
             "stale_recovery": prepared.iter().take(index).any(is_stale_recovery) || (current_mutated && is_stale_recovery(&prepared[index])),
-            "files": files, "touched_paths": touched_paths,
+            "files": files, "touched_paths": touched_paths.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
         }),
+        paths: touched_paths,
     }
 }
 
@@ -261,11 +254,11 @@ fn filesystem_mutation_error(
 }
 
 impl ToolRuntime {
-    pub(crate) fn hash_edit(
+    pub(in crate::tools) fn hash_edit_outcome(
         &self,
         args: HashEditArgs,
         cancellation: &crate::cancellation::AgentCancellation,
-    ) -> ToolResult {
+    ) -> FilesystemOutcome {
         match self.hash_edit_inner(args, cancellation) {
             Ok(result) => result,
             Err(error) => {
@@ -285,12 +278,19 @@ impl ToolRuntime {
                 } else {
                     serde_json::Value::Object(serde_json::Map::new())
                 };
-                ToolResult {
-                    tool_name: tool_name::HASH_EDIT.to_string(),
-                    success: false,
-                    content: bounded_hash_edit_output(&error.to_string()),
-                    metadata,
-                    display: ToolResultDisplay::default(),
+                let paths = error
+                    .downcast_ref::<PartialCommitError>()
+                    .map(|failure| failure.paths.clone())
+                    .unwrap_or_default();
+                FilesystemOutcome {
+                    result: ToolResult {
+                        tool_name: tool_name::HASH_EDIT.to_string(),
+                        success: false,
+                        content: bounded_hash_edit_output(&error.to_string()),
+                        metadata,
+                        display: ToolResultDisplay::default(),
+                    },
+                    paths,
                 }
             }
         }
@@ -300,7 +300,7 @@ impl ToolRuntime {
         &self,
         args: HashEditArgs,
         cancellation: &crate::cancellation::AgentCancellation,
-    ) -> anyhow::Result<ToolResult> {
+    ) -> anyhow::Result<FilesystemOutcome> {
         cancellation.check()?;
         if args.input.len() > FILE_EDIT_TEXT_MAX_BYTES {
             anyhow::bail!(
@@ -341,6 +341,7 @@ impl ToolRuntime {
                     return Err(anyhow::Error::new(PartialCommitError {
                         message: error.to_string(),
                         metadata: stale_metadata(stale, section_count),
+                        paths: Vec::new(),
                     }));
                 }
                 return Err(error);
@@ -572,7 +573,7 @@ impl ToolRuntime {
         prepared: &[PreparedSection],
         input_bytes: usize,
         cancellation: &crate::cancellation::AgentCancellation,
-    ) -> anyhow::Result<ToolResult> {
+    ) -> anyhow::Result<FilesystemOutcome> {
         let mut results = Vec::new();
         let mut diff = String::new();
         let mut diff_truncated = false;
@@ -607,22 +608,28 @@ impl ToolRuntime {
             .last()
             .map(|result| result.path.clone())
             .unwrap_or_default();
-        Ok(ToolResult {
-            tool_name: tool_name::HASH_EDIT.to_string(),
-            success: true,
-            content,
-            metadata: json!({
-                (meta::PATH): primary_path,
-                "paths": results.iter().map(|result| result.path.clone()).collect::<Vec<_>>(),
-                "sections": prepared.len(), "input_bytes": input_bytes, "outcome": "success",
-                "committed": results.len(), "stale_recovery": prepared.iter().any(is_stale_recovery),
-                "added": prepared.iter().map(|item| item.added).sum::<usize>(),
-                "removed": prepared.iter().map(|item| item.removed).sum::<usize>(), "diff_truncated": diff_truncated,
-                "files": prepared.iter().map(|item| file_metadata(item, "committed", None)).collect::<Vec<_>>(),
-            }),
-            display: ToolResultDisplay {
-                edit_diff: Some(bounded_hash_edit_output(&diff)),
+        Ok(FilesystemOutcome {
+            result: ToolResult {
+                tool_name: tool_name::HASH_EDIT.to_string(),
+                success: true,
+                content,
+                metadata: json!({
+                    (meta::PATH): primary_path,
+                    "paths": results.iter().map(|result| result.path.clone()).collect::<Vec<_>>(),
+                    "sections": prepared.len(), "input_bytes": input_bytes, "outcome": "success",
+                    "committed": results.len(), "stale_recovery": prepared.iter().any(is_stale_recovery),
+                    "added": prepared.iter().map(|item| item.added).sum::<usize>(),
+                    "removed": prepared.iter().map(|item| item.removed).sum::<usize>(), "diff_truncated": diff_truncated,
+                    "files": prepared.iter().map(|item| file_metadata(item, "committed", None)).collect::<Vec<_>>(),
+                }),
+                display: ToolResultDisplay {
+                    edit_diff: Some(bounded_hash_edit_output(&diff)),
+                },
             },
+            paths: results
+                .into_iter()
+                .flat_map(|result| result.touched_paths)
+                .collect(),
         })
     }
 
@@ -667,7 +674,7 @@ impl ToolRuntime {
                     ),
                     op: "delete".to_string(),
                     changed: true,
-                    touched_paths: vec![item.source.to_string_lossy().into_owned()],
+                    touched_paths: vec![item.source.clone()],
                 })
             }
             Some(FileOp::Move { .. }) => {
@@ -719,10 +726,7 @@ impl ToolRuntime {
                     header: format_hashline_header(&dest.to_string_lossy(), &tag),
                     op: "move".to_string(),
                     changed: true,
-                    touched_paths: vec![
-                        item.source.to_string_lossy().into_owned(),
-                        dest.to_string_lossy().into_owned(),
-                    ],
+                    touched_paths: vec![item.source.clone(), dest.clone()],
                 })
             }
             None => {
@@ -755,7 +759,7 @@ impl ToolRuntime {
                     }
                     .to_string(),
                     changed: item.after != item.normalized,
-                    touched_paths: vec![item.source.to_string_lossy().into_owned()],
+                    touched_paths: vec![item.source.clone()],
                 })
             }
         }
@@ -768,7 +772,7 @@ struct SectionCommitResult {
     header: String,
     op: String,
     changed: bool,
-    touched_paths: Vec<String>,
+    touched_paths: Vec<PathBuf>,
 }
 
 fn collect_lock_paths(resolved: &[ResolvedSection]) -> anyhow::Result<Vec<PathBuf>> {
@@ -1325,6 +1329,10 @@ mod tests {
             .unwrap_err();
         let partial = error.downcast_ref::<PartialCommitError>().unwrap();
         let metadata = &partial.metadata;
+        assert_eq!(
+            partial.paths,
+            vec![dir.path().join("a.txt").canonicalize().unwrap()]
+        );
         assert_eq!(metadata["outcome"], "partial");
         assert_eq!(metadata["error_kind"], "write");
         assert_eq!(metadata["sections"], 2);
@@ -1366,7 +1374,7 @@ mod tests {
             header: "[a.txt#ABCD]".to_string(),
             op: "update".to_string(),
             changed: true,
-            touched_paths: vec!["a.txt".to_string()],
+            touched_paths: vec![PathBuf::from("a.txt")],
         }];
         let cancellation = anyhow::Error::new(crate::cancellation::AgentRunCanceled);
 
@@ -1395,6 +1403,7 @@ mod tests {
             .commit_hash_edit_sections(&prepared, input.len(), &AgentCancellation::default())
             .unwrap_err();
         let failure = error.downcast_ref::<PartialCommitError>().unwrap();
+        assert!(failure.paths.is_empty());
 
         assert_eq!(failure.metadata["outcome"], "failure");
         assert_eq!(failure.metadata["committed"], 0);
@@ -1429,6 +1438,10 @@ mod tests {
             .commit_hash_edit_sections(&prepared, input.len(), &AgentCancellation::default())
             .unwrap_err();
         let partial = error.downcast_ref::<PartialCommitError>().unwrap();
+        assert_eq!(
+            partial.paths,
+            vec![dir.path().join("a.txt").canonicalize().unwrap()]
+        );
 
         assert_eq!(partial.metadata["outcome"], "partial");
         assert_eq!(partial.metadata["committed"], 1);
@@ -1471,29 +1484,43 @@ mod tests {
     }
 
     #[test]
-    fn hash_edit_undurable_update_counts_as_committed() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
-        let runtime = ToolRuntime::new(dir.path()).unwrap();
-        let tag = read_tag(&runtime, "a.txt", "one\n");
-        let input = format!("[a.txt#{tag}]\nSWAP 1.=1:\n+ONE");
-        let sections = parse_input(&input, SplitOptions::default()).unwrap();
-        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
-        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
-        let error = crate::persistence::AtomicWriteCommittedButUndurable::test_error(
-            prepared[0].source.clone(),
-        );
+    fn hash_edit_undurable_mutations_keep_paths_and_commit_status() {
+        for (operation, target, committed, status) in [
+            ("", "a.txt", 1, "committed_but_undurable"),
+            (
+                "\nMV b.txt",
+                "b.txt",
+                0,
+                "destination_written_source_retained",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+            let runtime = ToolRuntime::new(dir.path()).unwrap();
+            let tag = read_tag(&runtime, "a.txt", "one\n");
+            let input = format!("[a.txt#{tag}]\nSWAP 1.=1:\n+ONE{operation}");
+            let sections = parse_input(&input, SplitOptions::default()).unwrap();
+            let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+            let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+            let target = dir.path().canonicalize().unwrap().join(target);
+            fs::write(&target, "ONE\n").unwrap();
+            let error =
+                crate::persistence::AtomicWriteCommittedButUndurable::test_error(target.clone());
+            let partial = commit_error(&prepared, &[], 0, error);
 
-        let partial = commit_error(&prepared, &[], 0, error);
-
-        assert_eq!(partial.metadata["outcome"], "partial");
-        assert_eq!(partial.metadata["error_kind"], "undurable");
-        assert_eq!(partial.metadata["committed"], 1);
-        assert_eq!(partial.metadata["changed"], 1);
-        assert_eq!(
-            partial.metadata["files"][0]["status"],
-            "committed_but_undurable"
-        );
+            assert_eq!(partial.paths, vec![target]);
+            assert_eq!(partial.metadata["outcome"], "partial");
+            assert_eq!(partial.metadata["error_kind"], "undurable");
+            assert_eq!(partial.metadata["committed"], committed);
+            assert_eq!(partial.metadata["changed"], 1);
+            assert_eq!(partial.metadata["files"][0]["status"], status);
+            if !operation.is_empty() {
+                assert_eq!(
+                    fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+                    "one\n"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1502,12 +1529,14 @@ mod tests {
         let runtime = ToolRuntime::new(dir.path()).unwrap();
         let cancellation = AgentCancellation::new(Arc::new(AtomicBool::new(true)));
 
-        let result = runtime.hash_edit(
+        let outcome = runtime.hash_edit_outcome(
             HashEditArgs {
                 input: "invalid but canceled first".to_string(),
             },
             &cancellation,
         );
+        assert!(outcome.paths.is_empty());
+        let result = outcome.result;
 
         assert!(!result.success);
         assert_eq!(result.metadata["outcome"], "canceled");

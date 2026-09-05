@@ -9,6 +9,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Reduced Mission Control transcript copying and repeated subagent activity scans while preserving scrolling and copy behavior.
+- Shared settings format definitions across reading, writing, and schema generation; consolidated transcript row metadata and removed unused event-batch comparisons.
+- Kept tool-card details and filesystem changes structured through internal processing instead of reconstructing them from display text or JSON.
 - Simplified internal request configuration, credential storage, active-session tracking, settings parsing, and session recording without changing runtime behavior.
 - Made Mission Control the default conversation interface; use `--prompt` for an initial prompt and `--app service` for native frontend integration. Removed the legacy interactive shell, one-shot print mode, positional prompts, and `--tui`, `--print`, and `--color` flags while retaining maintenance commands.
 - Removed legacy text transcript renderers and the `rustyline` dependency while preserving shared runtime and tool-summary helpers.
@@ -27,11 +29,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added application-service authentication status, transient Codex OAuth login/callback/cancellation events, and confirmed provider logout, with protected shared storage and stale-login protection (issue [#466](https://github.com/magimetal/magi-code/issues/466)).
 - Added application-service session list/create/open/replay/close operations, bounded durable replay with resumable cursors and gap/resync flags, exclusive attachments, and cancellation-aware close without deleting history (issue [#465](https://github.com/magimetal/magi-code/issues/465)).
 - Added application-service provider/model catalogs, explicit catalog refresh, and scoped selection, reasoning, and fast-mode settings with bounded responses that omit credentials and reload settings for new turns (issue [#467](https://github.com/magimetal/magi-code/issues/467)).
+- Added bounded application-service activity for tools (including MCP), subagents, verified provider reasoning summaries, context/usage, and compaction, with shared turn sequencing, terminal drop counts, and explicit unsupported capabilities (issue [#468](https://github.com/magimetal/magi-code/issues/468)).
 
 ### Fixed
 
 - Moved Mission Control settings saves, session listing and pruning, and system-prompt preparation off the UI thread, with retained worker results and prompt completion wake-ups.
 - Prevented session switching from sending critical events back into its own queue, recovered footer refreshes after missed wake-ups, and bounded scroll batches so drawing can resume.
+- Made disabled-item settings changes atomic, including empty project overrides, to prevent concurrent updates from overwriting each other.
+- Preserved provider-specific stream parsing across retries, including Gemma inline tool calls.
+- Preserved subagent changed-file reporting for partial writes, moves, deletions, and failed runs.
+- Updated outdated provider schema and subagent preview tests to cover `ast_grep` outline mode and explicitly configured five-row previews.
 - Preserved tool dispatch errors during output compression and kept original output unless the complete summary saves tokens under both embedded tokenizers.
 - Kept missing provider usage distinct from reported zero and recognized Chat Completions reasoning-token details.
 - Included reported retry and automatic-compaction usage in main-agent and subagent token totals.

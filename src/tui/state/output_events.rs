@@ -206,12 +206,14 @@ impl MissionControlState {
                 call,
                 result,
                 summary,
+                ..
             } => {
                 self.finish_hard_stream_boundary();
                 self.finish_tool_transcript(
                     ActivityId::new(call.id.clone()),
                     call.name.clone(),
                     transcript_tool_row(call, summary),
+                    summary.as_ref().clone(),
                 );
                 if !call.id.trim().is_empty() {
                     self.apply_activity_event(crate::output::ActivityEvent::ToolResultDetail {
@@ -438,7 +440,7 @@ impl MissionControlState {
         if let Some(local_index) = local_index
             && let Some(absolute_index) = self.transcript_absolute_index(local_index)
         {
-            self.transcript_timestamps.insert(absolute_index, timestamp);
+            self.transcript.set_timestamp(absolute_index, timestamp);
         }
         local_index
     }
@@ -484,6 +486,7 @@ impl MissionControlState {
             .then(|| ActiveSubagentTranscript::from_tool_call(&id, &call.arguments));
         let active = ActiveToolTranscript {
             index: self.transcript.len(),
+            tool_name: call.name.clone(),
             label,
             activity,
             subagents,
@@ -492,10 +495,10 @@ impl MissionControlState {
         let index = index.unwrap_or(self.transcript.len().saturating_sub(1));
         let absolute_index = self
             .transcript_absolute_index(index)
-            .unwrap_or(self.transcript_index_base);
+            .unwrap_or(self.transcript.index_base());
         let mut active = active;
         active.index = absolute_index;
-        self.transcript_activity_links.insert(
+        self.transcript.link_activity(
             absolute_index,
             TranscriptActivityLink {
                 activity_id: id.clone(),
@@ -521,10 +524,27 @@ impl MissionControlState {
         }
     }
 
-    fn finish_tool_transcript(&mut self, id: ActivityId, tool_name: String, final_row: String) {
-        let entry = transcript::TranscriptEntry::tool(normalize_inline_separators(
-            &transcript::sanitize_preview(&final_row),
-        ));
+    fn finish_tool_transcript(
+        &mut self,
+        id: ActivityId,
+        tool_name: String,
+        final_row: String,
+        summary: crate::output::ToolDisplaySummary,
+    ) {
+        let entry = transcript::TranscriptEntry::tool(
+            normalize_inline_separators(&transcript::sanitize_preview(&final_row)),
+            transcript::TranscriptToolData {
+                identity: transcript::TranscriptToolIdentity::Summary(summary),
+                children: self
+                    .active_tool_transcripts
+                    .get(&id)
+                    .and_then(|active| self.transcript_local_index(active.index))
+                    .and_then(|index| self.transcript.get(index))
+                    .and_then(transcript::TranscriptEntry::tool_data)
+                    .map(|data| data.children.clone())
+                    .unwrap_or_default(),
+            },
+        );
         if let Some(active) = self.active_tool_transcripts.remove(&id)
             && let Some(index) = self.transcript_local_index(active.index)
             && let Some(transcript_entry) = self.transcript.get_mut(index)
@@ -539,8 +559,8 @@ impl MissionControlState {
                 normalized_index.unwrap_or(self.transcript.len().saturating_sub(1));
             let absolute_index = self
                 .transcript_absolute_index(normalized_index)
-                .unwrap_or(self.transcript_index_base);
-            self.transcript_activity_links.insert(
+                .unwrap_or(self.transcript.index_base());
+            self.transcript.link_activity(
                 absolute_index,
                 TranscriptActivityLink {
                     activity_id: id,
@@ -552,16 +572,13 @@ impl MissionControlState {
     }
 
     pub(super) fn retain_valid_active_tool_transcripts(&mut self) {
-        let active_start = self.transcript_index_base;
+        let active_start = self.transcript.index_base();
         let active_end = active_start.saturating_add(self.transcript.len());
         self.active_tool_transcripts
             .retain(|_, active| (active_start..active_end).contains(&active.index));
-        self.transcript_activity_links
-            .retain(|index, _| (active_start..active_end).contains(index));
-        self.transcript_timestamps
-            .retain(|index, _| (active_start..active_end).contains(index));
         let valid_subagent_card_batches = self
-            .transcript_activity_links
+            .transcript
+            .activity_links()
             .values()
             .filter(|link| link.tool_name == "subagents")
             .map(|link| link.activity_id.clone())
@@ -574,8 +591,7 @@ impl MissionControlState {
         if drained == 0 {
             return;
         }
-        let old_base = self.transcript_index_base;
-        self.transcript_index_base = old_base.saturating_add(drained);
+        let old_base = self.transcript.index_base().saturating_sub(drained);
         self.retain_valid_active_tool_transcripts();
         self.active_assistant_transcript_index = self
             .active_assistant_transcript_index
@@ -701,7 +717,7 @@ impl MissionControlState {
             && let Some(local_index) = index
             && let Some(absolute_index) = self.transcript_absolute_index(local_index)
         {
-            self.transcript_timestamps.insert(absolute_index, timestamp);
+            self.transcript.set_timestamp(absolute_index, timestamp);
         }
         self.active_assistant_transcript_index = None;
         self.pending_assistant_completion_index = index;
@@ -786,9 +802,6 @@ impl MissionControlState {
         {
             let active_absolute_index = self.transcript_absolute_index(active_index);
             self.transcript.pop_back();
-            if let Some(active_absolute_index) = active_absolute_index {
-                self.transcript_timestamps.remove(&active_absolute_index);
-            }
             self.active_thinking_transcript_index = None;
             self.retain_valid_active_tool_transcripts();
             if let Some(active_absolute_index) = active_absolute_index {
@@ -871,6 +884,10 @@ impl MissionControlState {
                 id.clone(),
                 ActivityNode {
                     id: id.clone(),
+                    transcript_tool_name: None,
+                    transcript_subagent: None,
+                    transcript_reasoning: None,
+                    transcript_bash_command: None,
                     parent_id: None,
                     parent_provenance: crate::tui::activity::ActivityParentProvenance::Unavailable,
                     kind: ActivityKind::Diagnostic,

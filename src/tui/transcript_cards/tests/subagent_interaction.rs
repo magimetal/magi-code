@@ -439,7 +439,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
     let zero_batch = ActivityId::new("fixed-zero");
     zero.transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    zero.transcript_activity_links.insert(
+    zero.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: zero_batch.clone(),

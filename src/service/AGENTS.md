@@ -2,7 +2,7 @@
 
 ## Overview
 
-Local frontend protocol, durable session attachments/replay, streamed turns, authentication, and catalog/configuration access. The contract is `docs/features/application-service.md` (repository-relative).
+Local frontend protocol, durable session attachments/replay, streamed turns and activity, authentication, and catalog/configuration access. The contract is `docs/features/application-service.md` (repository-relative).
 
 ## Where to look
 
@@ -13,7 +13,8 @@ Local frontend protocol, durable session attachments/replay, streamed turns, aut
 | Request routing, worker queue, turn lifecycle | `coordinator.rs` |
 | JSONL framing, output batches, shutdown draining | `stdio.rs` |
 | Shared runtime resources, startup loading, per-turn settings reload | `runtime.rs` |
-| Session admission, agent workers, assistant sink, terminal persistence | `turns.rs` |
+| Session admission, agent workers, ordered sinks, terminal persistence | `turns.rs` |
+| Allowlisted activity DTOs, hashed identities, summary bounds, capability flags | `activity.rs` |
 | Session operations, explicit/implicit attachments, close state | `sessions.rs` |
 | Auth status, login worker, confirmed logout | `auth.rs` |
 | Catalog projections, refresh, scoped settings validation | `configuration.rs` |
@@ -23,8 +24,11 @@ Local frontend protocol, durable session attachments/replay, streamed turns, aut
 - Keep framing and output in adapters; `ServiceCoordinator` owns routing, active turns, and the worker queue. New adapters should reuse it rather than copy turn orchestration.
 - Keep each `ServiceOutbound` alive through encoding, writing, and flushing. For worker terminal output, call `finish_worker_output` only after the write attempt; the turn's request ID and session reservation must survive that attempt.
 - Encode the entire batch before writing any message. Encoding failure must not emit a replacement response or lose event correlation; this is not a guarantee against partial physical writes on I/O failure.
-- Preserve per-turn order: acceptance response, `turn.started`, ordered assistant deltas, exactly one `turn.terminal`. A cancellation response is separate, not terminal completion.
+- Preserve per-turn order: acceptance response, `turn.started` at sequence 0, interleaved assistant/activity events, exactly one `turn.terminal`. Main and child activity share the sequence lock; stamp before enqueue, count activity drops, and close admission before stamping terminal. A cancellation response is separate, not terminal completion.
 - Validate accumulated assistant text against the encoded terminal envelope before accepting another delta; do not silently truncate. Terminal `assistant_text` is the authoritative final value.
+- Activity sends are nonblocking and lossy; gaps and terminal `activity_dropped` expose enqueue failures. Keep assistant acceptance reliable and reserve maximum sequence/counter encoding in terminal text checks. Activity is transient, not durable replay; terminal text and replay settle conversation state, not lost progress.
+- Keep activity projection in `activity.rs`, never serialize display records. Hash untrusted identities; omit arguments/results, arbitrary labels, child previews, and raw metadata. Preserve nullable status fields and parent correlation without leaking runtime names.
+- Reasoning summaries require the dedicated `provider_reasoning_summary` callback and verified provider-summary provenance. Generic thinking events are not safe summary evidence. Preserve sanitization, UTF-8 bounds, and explicit redacted/truncated flags; do not promise perfect arbitrary-secret removal.
 - `sessions.rs` owns exclusive frontend writer leases. Explicit create/open attachments survive terminal turns; implicit turn attachments and closing attachments release only after terminal output handling and worker cleanup. Shutdown drains workers before clearing attachments.
 - Active close requests cancellation and returns `closing`; reject new work until cleanup. Idle close is idempotent for any valid ID and never deletes history or releases another process's lease.
 - Delegate list/replay projections to `../sessions/frontend.rs`; never parse JSONL here. Replay is read-only and does not require an attachment. Preserve page, scan, and attachment limits in capability output.
@@ -44,5 +48,5 @@ Local frontend protocol, durable session attachments/replay, streamed turns, aut
 ## Boundaries and verification
 
 - Stdout is protocol JSONL only. EOF cancels active turns and login and drains workers; after output failure, continue cleanup without further output attempts.
-- Keep the started turn on the normal agent path. Tool, reasoning, MCP, and diagnostic events are not frontend assistant events.
-- Extend existing inline tests for lifecycle, lease conflicts, close/cancellation races, disconnect cleanup, cursor/gap behavior, framing recovery, guard lifetime, and encoded payload limits when changing these contracts.
+- Keep started turns on the normal agent path. Project only allowlisted activity, separate from assistant text. Advertise MCP tool/subagent support, but no approvals, steering, MCP server lifecycle, raw tool output, or activity replay.
+- Extend existing inline tests for lifecycle, activity ordering/overflow/provenance, privacy bounds, lease conflicts, close/cancellation races, disconnect cleanup, cursor/gap behavior, framing recovery, guard lifetime, and encoded payload limits when changing these contracts.

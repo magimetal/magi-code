@@ -1187,7 +1187,7 @@ fn append_mouse_subagent_card(state: &mut state::MissionControlState, batch: &st
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         index,
         crate::tui::transcript_cards::TranscriptActivityLink {
             activity_id: batch_id.clone(),
@@ -1815,7 +1815,7 @@ fn subagent_viewer_mouse_opens_for_a_tool_with_direct_sibling_tasks() {
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         crate::tui::transcript_cards::TranscriptActivityLink {
             activity_id: tool.clone(),

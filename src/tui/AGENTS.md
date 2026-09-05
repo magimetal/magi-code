@@ -19,7 +19,7 @@ Mission Control is the default conversation interface. It connects blocking work
 | Session picker reads and history hydration | `sessions/` |
 | Card formatting, wrapping, copy coordinates | `transcript_cards/` |
 | Selection-aware visible transcript | `transcript_projection.rs` |
-| Text sanitizing and transcript caches | `transcript.rs` |
+| Bounded transcript store, typed entries, sanitizing, and caches | `transcript.rs` |
 | Editable text and completion models | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
 | Initial primary-agent screen | `screens/primary_agent_startup.rs` |
 
@@ -37,5 +37,6 @@ Mission Control is the default conversation interface. It connects blocking work
 - Keep selection-aware window orchestration in `transcript_projection.rs`; card modules supply reusable projection and line primitives.
 - Sanitize and redact display and copy text through existing helpers, including streamed fragments and modal details.
 - Session previews are navigation data; hydration is a display projection, not provider replay or command execution.
+- `TranscriptEntries` owns row ids, timestamps, activity links, and revisions. Move the whole store during hydration; decode historical tool text at ingestion, not in card rendering.
 - Use existing local tests and root verification commands. Do not add guides under test directories.
 - Terminal restoration and cleanup must cover errors and panics. Backend layout tests do not establish physical-terminal behavior.

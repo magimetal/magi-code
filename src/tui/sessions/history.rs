@@ -256,6 +256,7 @@ pub(crate) fn hydrate_session_history(
                         display_call.id = activity_id.as_str().to_string();
                         ui_state.apply_output_event_at(
                             &OutputEvent::ToolResult {
+                                changed_paths: Vec::new(),
                                 summary: Box::new(crate::output::tool_display_summary(
                                     &call, &result,
                                 )),
@@ -2805,7 +2806,8 @@ mod tests {
             );
 
             let link = ui_state
-                .transcript_activity_links
+                .transcript
+                .activity_links()
                 .values()
                 .next()
                 .expect("result transcript link");

@@ -117,7 +117,7 @@ mod tests {
         state
             .transcript
             .push_back("tool: ✓ read • done".to_string());
-        state.transcript_activity_links.insert(
+        state.transcript.link_activity(
             0,
             crate::tui::state::TranscriptActivityLink {
                 activity_id: id.clone(),

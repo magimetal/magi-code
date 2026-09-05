@@ -210,7 +210,7 @@ fn reset_for_new_session_clears_previous_session_display_state() {
         autocomplete_dismissed_token: Some("/n".to_string()),
         ..Default::default()
     };
-    state.transcript_index_base = 42;
+    state.transcript.set_index_base_for_test(42);
     state.pending_assistant_completion_index = Some(0);
     state.thinking_transcript_identities.insert(
         ThinkingTranscriptIdentity {
@@ -247,7 +247,7 @@ fn reset_for_new_session_clears_previous_session_display_state() {
     assert!(state.expanded.is_empty());
     assert!(state.transcript.is_empty());
     assert_eq!(state.context_usage, None);
-    assert_eq!(state.transcript_index_base, 0);
+    assert_eq!(state.transcript.index_base(), 0);
     assert!(state.thinking_transcript_identities.is_empty());
     assert_eq!(state.pending_assistant_completion_index, None);
     assert_eq!(state.selected_activity_text(), "No activity selected.");
