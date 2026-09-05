@@ -26,6 +26,31 @@ fn generic_tool_card_keeps_existing_preview_behavior() {
 }
 
 #[test]
+fn typed_tool_summary_controls_card_even_when_body_looks_like_another_tool() {
+    use crate::tui::transcript::{TranscriptEntry, TranscriptToolData, TranscriptToolIdentity};
+    let mut state = MissionControlState::default();
+    state.transcript.push_back(TranscriptEntry::tool(
+        "✗ subagents • misleading display text".to_string(),
+        TranscriptToolData {
+            identity: TranscriptToolIdentity::Summary(crate::output::ToolDisplaySummary {
+                tool_name: "dynamic_tool".to_string(),
+                status: crate::output::ToolStatus::Success,
+                unicode_mark: "✓",
+                ascii_mark: "+",
+                label: "inspect".to_string(),
+                metadata: Vec::new(),
+            }),
+            children: Vec::new(),
+        },
+    ));
+    let cards = project_cards(&state);
+    assert_eq!(cards[0].role, TranscriptCardRole::Tool);
+    assert_eq!(cards[0].title, "dynamic_tool");
+    assert_eq!(cards[0].status, TranscriptCardStatus::Success);
+    assert!(cards[0].body.contains("misleading display text"));
+}
+
+#[test]
 fn bash_tool_card_header_and_body_use_dedicated_projection() {
     let state = bash_card_state(
         "call_bash_header",
@@ -95,14 +120,14 @@ fn tool_and_subagent_cards_have_no_activity_affordance() {
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         0,
         TranscriptActivityLink {
             activity_id: ActivityId::new("call_read"),
             tool_name: "read".to_string(),
         },
     );
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         1,
         TranscriptActivityLink {
             activity_id: ActivityId::new("call_parallel"),

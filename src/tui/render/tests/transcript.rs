@@ -149,6 +149,7 @@ fn render_transcript_markdown_code_and_boundaries() {
         text: "# Plan\n\n- use `render`\n\n```rust\nfn main() {}\n```".to_string(),
     });
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(crate::providers::ToolCall {
             id: "tool-1".to_string(),
             name: "bash".to_string(),

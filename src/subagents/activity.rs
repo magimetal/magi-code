@@ -483,12 +483,9 @@ impl AgentOutputSink for SubagentActivitySink {
                 call,
                 result,
                 summary,
+                changed_paths,
             } => {
-                self.changed_files.extend(
-                    crate::tools::dispatch::filesystem_changed_paths(&result)
-                        .into_iter()
-                        .map(PathBuf::from),
-                );
+                self.changed_files.extend(changed_paths);
                 let status = match summary.status {
                     ToolStatus::Running => ActivityStatus::Running,
                     ToolStatus::Writing => ActivityStatus::Writing,

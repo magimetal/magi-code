@@ -590,11 +590,21 @@ impl ToolRuntime {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn write_file(
         &self,
         args: WriteArgs,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
+        self.write_file_outcome(args, cancellation)
+            .map(|outcome| outcome.result)
+    }
+
+    pub(super) fn write_file_outcome(
+        &self,
+        args: WriteArgs,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<super::dispatch::FilesystemOutcome> {
         self.write_file_with(args, cancellation, atomic_write)
     }
 
@@ -603,7 +613,7 @@ impl ToolRuntime {
         args: WriteArgs,
         cancellation: &AgentCancellation,
         write: impl FnOnce(&Path, &[u8]) -> anyhow::Result<()>,
-    ) -> anyhow::Result<ToolResult> {
+    ) -> anyhow::Result<super::dispatch::FilesystemOutcome> {
         cancellation.check()?;
         if args.content.len() > FILE_WRITE_MAX_BYTES {
             anyhow::bail!(
@@ -640,16 +650,19 @@ impl ToolRuntime {
                     pre_snapshot.as_deref(),
                     Some(args.content.as_bytes()),
                 );
-                return Ok(ToolResult {
-                    tool_name: tool_name::WRITE.to_string(),
-                    success: false,
-                    content: error.to_string(),
-                    metadata: json!({
-                        (meta::PATH): path,
-                        (meta::BYTES): args.content.len(),
-                        "outcome": "committed_but_undurable",
-                    }),
-                    display: ToolResultDisplay::default(),
+                return Ok(super::dispatch::FilesystemOutcome {
+                    result: ToolResult {
+                        tool_name: tool_name::WRITE.to_string(),
+                        success: false,
+                        content: error.to_string(),
+                        metadata: json!({
+                            (meta::PATH): path,
+                            (meta::BYTES): args.content.len(),
+                            "outcome": "committed_but_undurable",
+                        }),
+                        display: ToolResultDisplay::default(),
+                    },
+                    paths: vec![path],
                 });
             }
             Err(error) => return Err(error),
@@ -660,12 +673,15 @@ impl ToolRuntime {
             pre_snapshot.as_deref(),
             Some(args.content.as_bytes()),
         );
-        Ok(ToolResult {
-            tool_name: tool_name::WRITE.to_string(),
-            success: true,
-            content: format!("wrote {} bytes", args.content.len()),
-            metadata: json!({(meta::PATH): path, (meta::BYTES): args.content.len()}),
-            display: ToolResultDisplay::default(),
+        Ok(super::dispatch::FilesystemOutcome {
+            result: ToolResult {
+                tool_name: tool_name::WRITE.to_string(),
+                success: true,
+                content: format!("wrote {} bytes", args.content.len()),
+                metadata: json!({(meta::PATH): path, (meta::BYTES): args.content.len()}),
+                display: ToolResultDisplay::default(),
+            },
+            paths: vec![path],
         })
     }
 
@@ -1127,12 +1143,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
-        assert!(!result.success);
-        assert_eq!(result.metadata["outcome"], "committed_but_undurable");
-        assert_eq!(
-            crate::tools::dispatch::filesystem_changed_paths(&result),
-            vec![path.canonicalize().unwrap().to_string_lossy().into_owned()]
-        );
+        assert!(!result.result.success);
+        assert_eq!(result.result.metadata["outcome"], "committed_but_undurable");
+        assert_eq!(result.paths, vec![path.canonicalize().unwrap()]);
     }
 
     #[test]

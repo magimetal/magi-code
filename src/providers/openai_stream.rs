@@ -75,17 +75,17 @@ pub(super) fn stream_with_transport<T: HttpTransport>(
         http_request,
         cancellation,
         semantic_progress_timeout,
-        crate::providers::stream::StreamParser::default(),
+        crate::providers::stream::StreamParser::default,
         on_event,
     )
 }
 
-pub(super) fn stream_with_transport_parser<T: HttpTransport, P: ProviderStreamParser + Default>(
+pub(super) fn stream_with_transport_parser<T: HttpTransport, P: ProviderStreamParser>(
     transport: &T,
     http_request: HttpRequest,
     cancellation: &AgentCancellation,
     semantic_progress_timeout: Duration,
-    parser: P,
+    parser_factory: impl FnMut() -> P,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     stream_with_transport_attempt_result_with_parser::<T, P>(
@@ -93,7 +93,7 @@ pub(super) fn stream_with_transport_parser<T: HttpTransport, P: ProviderStreamPa
         http_request,
         cancellation,
         semantic_progress_timeout,
-        parser,
+        parser_factory,
         on_event,
     )
     .map_err(|attempt_error| attempt_error.error)
@@ -133,22 +133,19 @@ pub(super) fn stream_with_transport_attempt_result_with_attempt_offset<T: HttpTr
         http_request,
         cancellation,
         semantic_progress_timeout,
-        crate::providers::stream::StreamParser::default(),
+        crate::providers::stream::StreamParser::default,
         attempt_offset,
         on_event,
         &mut sleep_cancellable,
     )
 }
 
-fn stream_with_transport_attempt_result_with_parser<
-    T: HttpTransport,
-    P: ProviderStreamParser + Default,
->(
+fn stream_with_transport_attempt_result_with_parser<T: HttpTransport, P: ProviderStreamParser>(
     transport: &T,
     http_request: HttpRequest,
     cancellation: &AgentCancellation,
     semantic_progress_timeout: Duration,
-    parser: P,
+    parser_factory: impl FnMut() -> P,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> Result<(), StreamAttemptError> {
     let mut sleep = sleep_cancellable;
@@ -157,7 +154,7 @@ fn stream_with_transport_attempt_result_with_parser<
         http_request,
         cancellation,
         semantic_progress_timeout,
-        parser,
+        parser_factory,
         0,
         on_event,
         &mut sleep,
@@ -167,20 +164,19 @@ fn stream_with_transport_attempt_result_with_parser<
 #[allow(clippy::too_many_arguments)]
 fn stream_with_transport_attempt_result_with_parser_and_sleep<
     T: HttpTransport,
-    P: ProviderStreamParser + Default,
+    P: ProviderStreamParser,
     S: FnMut(Duration, &AgentCancellation) -> anyhow::Result<()>,
 >(
     transport: &T,
     http_request: HttpRequest,
     cancellation: &AgentCancellation,
     semantic_progress_timeout: Duration,
-    parser: P,
+    mut parser_factory: impl FnMut() -> P,
     attempt_offset: usize,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     sleep: &mut S,
 ) -> Result<(), StreamAttemptError> {
     let mut last_retryable_error = None;
-    let mut first_attempt_parser = Some(parser);
     for local_attempt in 1..=RATE_LIMIT_MAX_ATTEMPTS {
         let attempt = attempt_offset + local_attempt;
         if let Err(error) = cancellation.check() {
@@ -191,7 +187,7 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
                 attempts_used: local_attempt,
             });
         }
-        let mut parser = first_attempt_parser.take().unwrap_or_default();
+        let mut parser = parser_factory();
         match stream_attempt(
             transport,
             http_request.clone(),
@@ -772,6 +768,7 @@ mod tests {
         TierThenRateLimit(&'static str),
         Done,
         TierAndDone(&'static str),
+        Chunk(&'static str),
     }
 
     struct ScriptedTransport {
@@ -818,6 +815,7 @@ mod tests {
                     Err(rate_limit_error())
                 }
                 ScriptStep::Done => on_chunk("data: [DONE]\n\n"),
+                ScriptStep::Chunk(chunk) => on_chunk(chunk),
                 ScriptStep::TierAndDone(tier) => {
                     let chunk =
                         format!("data: {{\"service_tier\":\"{tier}\"}}\n\ndata: [DONE]\n\n");
@@ -1066,7 +1064,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            TraceErrorParser,
+            || TraceErrorParser,
             &mut |_| Ok(()),
         )
         .unwrap_err();
@@ -1142,7 +1140,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            crate::providers::stream::StreamParser::default(),
+            crate::providers::stream::StreamParser::default,
             0,
             &mut |event| {
                 events.push(event);
@@ -1168,6 +1166,66 @@ mod tests {
     }
 
     #[test]
+    fn retry_preserves_configured_gemma_inline_tool_parser() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::TierThenRateLimit("priority"),
+            ScriptStep::Chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:find{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            )),
+        ]);
+        let attempts = transport.attempts_handle();
+        let mut events = Vec::new();
+        let mut sleeps = Vec::new();
+
+        stream_with_transport_attempt_result_with_parser_and_sleep(
+            &transport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            || {
+                crate::providers::stream::StreamParser::for_provider_model(
+                    "foundry-vllm",
+                    "nvidia/diffusiongemma-26B-A4B-it-NVFP4",
+                )
+            },
+            0,
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+            &mut |duration, _| {
+                sleeps.push(duration);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(*attempts.lock().unwrap(), 2);
+        assert_eq!(sleeps, vec![Duration::from_secs(2)]);
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1, "{events:?}");
+        assert_eq!(calls[0].id, "gemma_inline_1");
+        assert_eq!(calls[0].name, "find");
+        assert_eq!(
+            calls[0].arguments,
+            serde_json::json!({"query": "smoke_test"})
+        );
+        assert!(matches!(events.last(), Some(ProviderEvent::Done)));
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::TextDelta(_) | ProviderEvent::ServiceTier(_)
+        )));
+    }
+
+    #[test]
     fn retry_discards_service_tier_from_failed_attempt() {
         let transport = ScriptedTransport::new(vec![
             ScriptStep::TierThenRateLimit("priority"),
@@ -1184,7 +1242,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            crate::providers::stream::StreamParser::default(),
+            crate::providers::stream::StreamParser::default,
             0,
             &mut |event| {
                 events.push(event);
@@ -1222,7 +1280,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            crate::providers::stream::StreamParser::default(),
+            crate::providers::stream::StreamParser::default,
             0,
             &mut |event| {
                 events.push(event);
@@ -1261,7 +1319,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            crate::providers::stream::StreamParser::default(),
+            crate::providers::stream::StreamParser::default,
             0,
             &mut |_| Ok(()),
             &mut |duration, _| {
@@ -1286,7 +1344,7 @@ mod tests {
     }
 
     #[test]
-    fn supplied_parser_is_used_for_first_attempt() {
+    fn parser_factory_is_used_for_first_attempt() {
         let parser = RecordingParser::default();
         let used = Arc::clone(&parser.used);
         let mut events = Vec::new();
@@ -1296,7 +1354,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            parser,
+            || parser.clone(),
             &mut |event| {
                 events.push(event);
                 Ok(())
@@ -1319,7 +1377,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             Duration::from_millis(30),
-            ExpiringProgressParser::default(),
+            ExpiringProgressParser::default,
             &mut |event| {
                 events.push(event);
                 Ok(())
@@ -1360,7 +1418,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            ProgressParser,
+            || ProgressParser,
             &mut |event| {
                 events.push(event);
                 Ok(())
@@ -1389,7 +1447,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            ProgressParser,
+            || ProgressParser,
             &mut |event| match event {
                 ProviderEvent::TextDelta(_) => Err(TtsrInterrupted::test_instance().into()),
                 _ => Ok(()),
@@ -1411,7 +1469,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            UnsafeProgressParser,
+            || UnsafeProgressParser,
             &mut |_| Ok(()),
         )
         .unwrap_err();
@@ -1435,7 +1493,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            ProgressParser,
+            || ProgressParser,
             &mut |_| Ok(()),
         )
         .unwrap_err();
@@ -1461,7 +1519,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-            ProgressParser,
+            || ProgressParser,
             &mut |_| Ok(()),
         )
         .unwrap_err();

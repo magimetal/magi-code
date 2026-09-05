@@ -612,6 +612,7 @@ fn dropped_pre_tool_delta_complete_preserves_readable_ordering() {
         text: "I'll read.".to_string(),
     });
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(crate::providers::ToolCall {
             id: "call_read".to_string(),
             name: "read".to_string(),
@@ -673,6 +674,7 @@ fn interleaved_assistant_tool_assistant_ordering_is_readable() {
         metadata: None,
     });
     state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(crate::providers::ToolCall {
             id: "call_read".to_string(),
             name: "read".to_string(),

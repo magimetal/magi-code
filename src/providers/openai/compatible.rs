@@ -202,7 +202,7 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
             self.build_http_request(&request),
             cancellation,
             semantic_progress_timeout,
-            StreamParser::for_provider_model(&self.provider_id, &self.model),
+            || StreamParser::for_provider_model(&self.provider_id, &self.model),
             on_event,
         )
     }

@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Shared settings format definitions across reading, writing, and schema generation; consolidated transcript row metadata and removed unused event-batch comparisons.
+- Kept tool-card details and filesystem changes structured through internal processing instead of reconstructing them from display text or JSON.
 - Simplified internal request configuration, credential storage, active-session tracking, settings parsing, and session recording without changing runtime behavior.
 - Made Mission Control the default conversation interface; use `--prompt` for an initial prompt and `--app service` for native frontend integration. Removed the legacy interactive shell, one-shot print mode, positional prompts, and `--tui`, `--print`, and `--color` flags while retaining maintenance commands.
 - Removed legacy text transcript renderers and the `rustyline` dependency while preserving shared runtime and tool-summary helpers.
@@ -30,6 +32,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Made disabled-item settings changes atomic, including empty project overrides, to prevent concurrent updates from overwriting each other.
+- Preserved provider-specific stream parsing across retries, including Gemma inline tool calls.
+- Preserved subagent changed-file reporting for partial writes, moves, deletions, and failed runs.
 - Updated outdated provider schema and subagent preview tests to cover `ast_grep` outline mode and explicitly configured five-row previews.
 - Preserved tool dispatch errors during output compression and kept original output unless the complete summary saves tokens under both embedded tokenizers.
 - Kept missing provider usage distinct from reported zero and recognized Chat Completions reasoning-token details.

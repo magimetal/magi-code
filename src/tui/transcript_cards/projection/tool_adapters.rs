@@ -15,7 +15,7 @@ fn write_card(
     let mut status = node
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     if status == TranscriptCardStatus::Failed && tool_was_canceled(detail) {
         status = TranscriptCardStatus::Canceled;
     }
@@ -101,7 +101,7 @@ fn view_image_card(
                 .and_then(|link| state.nodes.get(&link.activity_id))
                 .map(|node| transcript_status_from_activity(node.status))
         })
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     let source_path = metadata
         .and_then(|value| value.get(metadata_key::PATH))
         .and_then(serde_json::Value::as_str)
@@ -231,7 +231,6 @@ fn hash_edit_card(
     state: &MissionControlState,
     id: TranscriptCardId,
     link: Option<TranscriptActivityLink>,
-    body: &str,
 ) -> TranscriptCard {
     let node = link
         .as_ref()
@@ -243,7 +242,7 @@ fn hash_edit_card(
     let mut status = node
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     if error_kind == Some("canceled") && outcome != Some("partial") {
         status = TranscriptCardStatus::Canceled;
     }
@@ -526,7 +525,6 @@ fn read_card(
     state: &MissionControlState,
     id: TranscriptCardId,
     link: Option<TranscriptActivityLink>,
-    body: &str,
 ) -> TranscriptCard {
     let node = link
         .as_ref()
@@ -535,7 +533,7 @@ fn read_card(
     let status = node
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     let targets = detail
         .and_then(|detail| read_targets(&detail.params))
         .unwrap_or_default();
@@ -734,7 +732,6 @@ fn bash_card(
     state: &MissionControlState,
     id: TranscriptCardId,
     link: Option<TranscriptActivityLink>,
-    body: &str,
 ) -> TranscriptCard {
     let node = link
         .as_ref()
@@ -743,7 +740,7 @@ fn bash_card(
     let mut status = node
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     if status == TranscriptCardStatus::Failed && tool_was_canceled(detail) {
         status = TranscriptCardStatus::Canceled;
     }
@@ -754,10 +751,8 @@ fn bash_card(
     let exit_code = detail
         .and_then(|detail| detail.metadata.get("exit_code"))
         .and_then(serde_json::Value::as_i64);
-    let command = detail
-        .and_then(bash_command)
-        .or_else(|| node.and_then(|node| bash_command_from_preview(&node.preview)))
-        .or_else(|| node.and_then(|node| bash_command_from_activity_label(&node.metadata.label)))
+    let command = node
+        .and_then(|node| node.transcript_bash_command.clone())
         .unwrap_or_default();
     let title = bash_title(status, timed_out, exit_code);
     let mut body_lines = Vec::new();
@@ -816,38 +811,6 @@ fn bash_title(status: TranscriptCardStatus, timed_out: bool, exit_code: Option<i
     } else {
         "Bash".to_string()
     }
-}
-
-fn bash_command(detail: &crate::output::ToolActivityDetail) -> Option<String> {
-    ["command", "cmd"].iter().find_map(|key| {
-        detail
-            .params
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-            .map(str::to_string)
-    })
-}
-
-fn bash_command_from_preview(preview: &str) -> Option<String> {
-    preview.lines().find_map(|line| {
-        line.strip_prefix("COMMAND:")
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-            .map(transcript::sanitize_preview)
-    })
-}
-
-fn bash_command_from_activity_label(label: &str) -> Option<String> {
-    let label = label.trim();
-    ["bash", "shell"].iter().find_map(|prefix| {
-        label
-            .strip_prefix(prefix)
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-            .map(transcript::sanitize_preview)
-    })
 }
 
 fn bash_output_line_count(detail: Option<&crate::output::ToolActivityDetail>) -> usize {
@@ -919,7 +882,6 @@ fn grep_card(
     state: &MissionControlState,
     id: TranscriptCardId,
     link: Option<TranscriptActivityLink>,
-    body: &str,
 ) -> TranscriptCard {
     let node = link
         .as_ref()
@@ -928,7 +890,7 @@ fn grep_card(
     let status = node
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     let timed_out = grep_bool(detail, "timed_out");
     let truncated = grep_bool(detail, "truncated");
     let matches = grep_usize(detail, "matches_returned");
@@ -1168,7 +1130,7 @@ fn ast_grep_card(
     let mut status = node
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     let timed_out = grep_bool(detail, metadata_key::TIMED_OUT);
     if status == TranscriptCardStatus::Failed
         && detail.is_some_and(|detail| detail.output.trim() == "prompt canceled")
@@ -1317,7 +1279,7 @@ fn list_files_card(
     let mut status = node
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     if status == TranscriptCardStatus::Failed && tool_was_canceled(detail) {
         status = TranscriptCardStatus::Canceled;
     }
@@ -1434,7 +1396,6 @@ fn find_card(
     state: &MissionControlState,
     id: TranscriptCardId,
     link: Option<TranscriptActivityLink>,
-    body: &str,
 ) -> TranscriptCard {
     const DEFAULT_LIMIT: usize = 50;
     let node = link
@@ -1444,7 +1405,7 @@ fn find_card(
     let status = node
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| status_from_tool_body(body));
+        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
     let query = find_metadata_str(detail, "query")
         .or_else(|| find_param(detail, "query"))
         .unwrap_or("");
@@ -1614,19 +1575,19 @@ pub(super) fn project_tool_card(
     match tool_capability {
         Some(ToolCapability::ViewImage) => view_image_card(state, id, link, body),
         Some(ToolCapability::Write) => write_card(state, id, link, body),
-        Some(ToolCapability::HashEdit) => hash_edit_card(state, id, link, body),
-        Some(ToolCapability::Read) => read_card(state, id, link, body),
+        Some(ToolCapability::HashEdit) => hash_edit_card(state, id, link),
+        Some(ToolCapability::Read) => read_card(state, id, link),
         Some(ToolCapability::Bash) => {
             if is_bash_mode_response_card(state, id.entry_index, tool_capability) {
                 generic_tool_card(state, id, link, body)
             } else {
-                bash_card(state, id, link, body)
+                bash_card(state, id, link)
             }
         }
         Some(ToolCapability::AstGrep) => ast_grep_card(state, id, link, body),
-        Some(ToolCapability::Grep) => grep_card(state, id, link, body),
+        Some(ToolCapability::Grep) => grep_card(state, id, link),
         Some(ToolCapability::ListFiles) => list_files_card(state, id, link, body),
-        Some(ToolCapability::Find) => find_card(state, id, link, body),
+        Some(ToolCapability::Find) => find_card(state, id, link),
         Some(ToolCapability::Subagents | ToolCapability::Web) | None => {
             generic_tool_card(state, id, link, body)
         }
@@ -1646,7 +1607,9 @@ fn generic_tool_card(
         .as_ref()
         .and_then(|link| ToolCapability::from_dispatch_name(&link.tool_name));
     let role = if tool_capability == Some(ToolCapability::Subagents)
-        || (link.is_none() && body.contains(ToolCapability::Subagents.canonical_name()))
+        || (link.is_none()
+            && transcript_tool_name(state, id.entry_index)
+                == Some(ToolCapability::Subagents.canonical_name()))
     {
         TranscriptCardRole::SubagentBatch
     } else {
@@ -1658,21 +1621,18 @@ fn generic_tool_card(
     } else {
         tool_title(
             link.as_ref().map(|link| link.tool_name.as_str()),
-            activity.map(|(_, node)| node.metadata.label.as_str()),
+            transcript_tool_name(state, id.entry_index),
             role,
-            body,
         )
     };
-    let mut status = status_from_tool_body(body);
+    let mut status = transcript_tool_status(state, id.entry_index);
     let metadata = Vec::new();
     let mut preview = String::new();
     let children = if role == TranscriptCardRole::SubagentBatch {
-        let normalized =
-            normalize_inline_separators(&transcript::sanitize_preview(body.trim_end_matches('\n')));
         subagent_aggregation::subagent_children(
             state,
             link.as_ref().map(|link| &link.activity_id),
-            &normalized,
+            id.entry_index,
         )
     } else {
         Vec::new()

@@ -7,7 +7,7 @@ use crate::{
     rendering::{DisplayLine, RenderInputKind, render},
     tools::ToolCapability,
     tui::{
-        INLINE_SEPARATOR_CHAR, normalize_inline_separators, rsplit_once_inline_separator,
+        normalize_inline_separators,
         state::MissionControlState,
         transcript::{self, TranscriptEntry, TranscriptEntryKind},
     },
@@ -208,7 +208,7 @@ fn project_activity_tool_card(
             .as_ref()
             .and_then(|detail| nonempty_trimmed(detail.tool_name.as_ref()))
             .map(str::to_string)
-            .or_else(|| tool_name_from_activity_label(&node.metadata.label).map(str::to_string))
+            .or_else(|| node.transcript_tool_name.clone())
             .unwrap_or_else(|| "Tool".to_string())
     };
     tool_adapters::project_tool_card(
@@ -288,7 +288,7 @@ fn project_entry(
 
     let link = state
         .transcript_absolute_index(entry_index)
-        .and_then(|index| state.transcript_activity_links.get(&index))
+        .and_then(|index| state.transcript.activity_links().get(&index))
         .cloned();
     let id = TranscriptCardId { entry_index };
     let active_assistant = state.active_assistant_transcript_index() == Some(entry_index);
@@ -472,14 +472,12 @@ fn first_non_empty_line(preview: &str) -> Option<String> {
 
 fn tool_title(
     linked_tool_name: Option<&str>,
-    activity_label: Option<&str>,
+    transcript_tool_name: Option<&str>,
     role: TranscriptCardRole,
-    body: &str,
 ) -> String {
     linked_tool_name
         .and_then(nonempty_trimmed)
-        .or_else(|| tool_name_from_status_body(body))
-        .or_else(|| activity_label.and_then(tool_name_from_activity_label))
+        .or_else(|| transcript_tool_name.and_then(nonempty_trimmed))
         .map(str::to_string)
         .unwrap_or_else(|| {
             if role == TranscriptCardRole::SubagentBatch {
@@ -493,23 +491,6 @@ fn tool_title(
 fn nonempty_trimmed(text: &str) -> Option<&str> {
     let trimmed = text.trim();
     (!trimmed.is_empty()).then_some(trimmed)
-}
-
-fn tool_name_from_status_body(body: &str) -> Option<&str> {
-    let mut text = body.trim_start();
-    let marks = ['✓', '✗', '●', '⟳', '○', '⊘'];
-    if let Some(mark) = text.chars().next().filter(|mark| marks.contains(mark)) {
-        text = text[mark.len_utf8()..].trim_start();
-    }
-    tool_name_from_activity_label(text)
-}
-
-fn tool_name_from_activity_label(label: &str) -> Option<&str> {
-    let first_segment = label.split([INLINE_SEPARATOR_CHAR, '·']).next()?.trim();
-    first_segment
-        .split_whitespace()
-        .next()
-        .and_then(nonempty_trimmed)
 }
 
 fn legacy_diagnostic_card(id: TranscriptCardId, entry: &str) -> TranscriptCard {
@@ -532,24 +513,22 @@ pub(super) fn transcript_status_from_activity(status: ActivityStatus) -> Transcr
     }
 }
 
-fn status_from_tool_body(body: &str) -> TranscriptCardStatus {
-    match body.trim_start().chars().next() {
-        Some('✓') => TranscriptCardStatus::Success,
-        Some('✗') => TranscriptCardStatus::Failed,
-        Some('●' | '⟳' | '○') => TranscriptCardStatus::Running,
-        Some('⊘') => TranscriptCardStatus::Canceled,
-        _ => TranscriptCardStatus::None,
-    }
+fn transcript_tool_name(state: &MissionControlState, entry_index: usize) -> Option<&str> {
+    state
+        .transcript
+        .get(entry_index)?
+        .tool_data()
+        .map(|data| data.identity.name())
 }
 
-fn status_from_text(text: &str) -> TranscriptCardStatus {
-    match text.trim() {
-        "queued" | "running" | "writing" => TranscriptCardStatus::Running,
-        "completed" | "success" => TranscriptCardStatus::Success,
-        "failed" | "failure" => TranscriptCardStatus::Failed,
-        "canceled" | "cancelled" => TranscriptCardStatus::Canceled,
-        _ => TranscriptCardStatus::None,
-    }
+fn transcript_tool_status(state: &MissionControlState, entry_index: usize) -> TranscriptCardStatus {
+    state
+        .transcript
+        .get(entry_index)
+        .and_then(TranscriptEntry::tool_data)
+        .and_then(|data| data.identity.status())
+        .map(transcript_status_from_activity)
+        .unwrap_or(TranscriptCardStatus::None)
 }
 
 pub(super) fn bounded_lines(text: &str, max_lines: usize) -> String {

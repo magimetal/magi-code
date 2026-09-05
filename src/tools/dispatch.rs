@@ -36,10 +36,19 @@ pub(crate) struct TouchedPath {
     pub(crate) self_authored_agents_md: bool,
 }
 
+/// Local filesystem evidence; never reconstructed from provider-visible metadata.
+#[derive(Debug)]
+pub(super) struct FilesystemOutcome {
+    pub(super) result: ToolResult,
+    pub(super) paths: Vec<PathBuf>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ToolDispatchOutcome {
     pub(crate) result: ToolResult,
     pub(crate) touched_paths: Vec<TouchedPath>,
+    /// Mutation evidence, including deleted paths and move sources.
+    pub(crate) changed_paths: Vec<PathBuf>,
 }
 
 impl ToolDispatchOutcome {
@@ -47,6 +56,7 @@ impl ToolDispatchOutcome {
         Self {
             result,
             touched_paths: Vec::new(),
+            changed_paths: Vec::new(),
         }
     }
 }
@@ -75,16 +85,8 @@ impl ToolRuntime {
         arguments: Value,
         context: ToolDispatchContext,
     ) -> ToolDispatchOutcome {
-        let explicit_path = explicit_path_for_dispatch(name, &arguments);
         match self.dispatch_inner(name, arguments, context) {
-            Ok(result) => {
-                let touched_paths =
-                    self.touched_paths_for_dispatch(name, explicit_path.as_deref(), &result);
-                ToolDispatchOutcome {
-                    result,
-                    touched_paths,
-                }
-            }
+            Ok(outcome) => outcome,
             Err(error) => ToolDispatchOutcome::result_only(ToolResult {
                 tool_name: name.to_string(),
                 success: false,
@@ -100,20 +102,23 @@ impl ToolRuntime {
         name: &str,
         arguments: Value,
         context: ToolDispatchContext,
-    ) -> anyhow::Result<ToolResult> {
+    ) -> anyhow::Result<ToolDispatchOutcome> {
         context.cancellation.check()?;
+        let explicit_path = explicit_path_for_dispatch(name, &arguments);
         if name.starts_with(MCP_TOOL_PREFIX) {
             if self.is_tool_disabled(name) {
                 anyhow::bail!("tool disabled for this session: {name}");
             }
-            return self.dispatch_mcp(name, arguments, &context);
+            return self
+                .dispatch_mcp(name, arguments, &context)
+                .map(ToolDispatchOutcome::result_only);
         }
         let tool = ToolCapability::from_dispatch_name(name)
             .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
         if self.is_tool_disabled(tool.canonical_name()) {
             anyhow::bail!("tool disabled for this session: {name}");
         }
-        match tool {
+        let result = match tool {
             ToolCapability::Read => self.read(
                 serde_json::from_value::<ReadArgs>(arguments)?.validate()?,
                 &context.cancellation,
@@ -125,12 +130,19 @@ impl ToolRuntime {
             ToolCapability::Bash => {
                 self.bash(serde_json::from_value(arguments)?, &context.cancellation)
             }
-            ToolCapability::HashEdit => Ok(self.hash_edit(
-                serde_json::from_value::<HashEditArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            )),
+            ToolCapability::HashEdit => {
+                let outcome = self.hash_edit_outcome(
+                    serde_json::from_value::<HashEditArgs>(arguments)?.validate()?,
+                    &context.cancellation,
+                );
+                return Ok(self.filesystem_dispatch_outcome(outcome, TouchedPathKind::HashEdit));
+            }
             ToolCapability::Write => {
-                self.write_file(serde_json::from_value(arguments)?, &context.cancellation)
+                let outcome = self.write_file_outcome(
+                    serde_json::from_value(arguments)?,
+                    &context.cancellation,
+                )?;
+                return Ok(self.filesystem_dispatch_outcome(outcome, TouchedPathKind::Write));
             }
             ToolCapability::Grep => self.grep(
                 serde_json::from_value::<GrepArgs>(arguments)?.validate()?,
@@ -159,7 +171,14 @@ impl ToolRuntime {
                 serde_json::from_value::<AstGrepArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-        }
+        }?;
+        let touched_paths =
+            self.touched_paths_for_dispatch(name, explicit_path.as_deref(), &result);
+        Ok(ToolDispatchOutcome {
+            result,
+            touched_paths,
+            changed_paths: Vec::new(),
+        })
     }
 
     fn touched_paths_for_dispatch(
@@ -180,13 +199,6 @@ impl ToolRuntime {
                 .and_then(|path| {
                     self.touched_existing_path(path, TouchedPathKind::ViewImage, false)
                 })
-                .into_iter()
-                .collect(),
-            ToolCapability::HashEdit => self.touched_hash_edit_paths(result),
-            ToolCapability::Write => filesystem_changed_paths(result)
-                .first()
-                .map(String::as_str)
-                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Write, true))
                 .into_iter()
                 .collect(),
             ToolCapability::Grep if result.success => explicit_path
@@ -211,26 +223,21 @@ impl ToolRuntime {
         }
     }
 
-    fn touched_hash_edit_paths(&self, result: &ToolResult) -> Vec<TouchedPath> {
-        let changed_paths = hash_edit_changed_paths(result);
-        if !changed_paths.is_empty() {
-            return changed_paths
-                .iter()
-                .filter_map(|path| {
-                    self.touched_existing_path(path, TouchedPathKind::HashEdit, true)
-                })
-                .collect();
+    fn filesystem_dispatch_outcome(
+        &self,
+        outcome: FilesystemOutcome,
+        kind: TouchedPathKind,
+    ) -> ToolDispatchOutcome {
+        let touched_paths = outcome
+            .paths
+            .iter()
+            .filter_map(|path| self.touched_existing_path(path, kind, true))
+            .collect();
+        ToolDispatchOutcome {
+            result: outcome.result,
+            touched_paths,
+            changed_paths: outcome.paths,
         }
-        if result.success {
-            return result
-                .metadata
-                .get("path")
-                .and_then(Value::as_str)
-                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::HashEdit, true))
-                .into_iter()
-                .collect();
-        }
-        Vec::new()
     }
 
     fn touched_read_paths(&self, result: &ToolResult) -> Vec<TouchedPath> {
@@ -256,11 +263,11 @@ impl ToolRuntime {
 
     fn touched_existing_path(
         &self,
-        path: &str,
+        path: impl AsRef<std::path::Path>,
         kind: TouchedPathKind,
         self_authored_on_agents: bool,
     ) -> Option<TouchedPath> {
-        let path_buf = PathBuf::from(path);
+        let path_buf = path.as_ref().to_path_buf();
         let resolved = if path_buf.is_absolute() {
             path_buf
         } else {
@@ -312,68 +319,6 @@ impl ToolRuntime {
                 display: ToolResultDisplay::default(),
             },
         })
-    }
-}
-
-pub(crate) fn hash_edit_changed_paths(result: &ToolResult) -> Vec<String> {
-    result
-        .metadata
-        .get("files")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|file| {
-            matches!(
-                file.get("status").and_then(Value::as_str),
-                Some(
-                    "committed"
-                        | "committed_but_undurable"
-                        | "committed_with_error"
-                        | "destination_written_source_retained"
-                        | "partially_applied"
-                )
-            )
-        })
-        .filter_map(|file| {
-            if file.get("operation").and_then(Value::as_str) == Some("move") {
-                file.get("destination").and_then(Value::as_str)
-            } else {
-                file.get("path").and_then(Value::as_str)
-            }
-        })
-        .map(str::to_string)
-        .collect()
-}
-
-pub(crate) fn filesystem_changed_paths(result: &ToolResult) -> Vec<String> {
-    match result.tool_name.as_str() {
-        "write"
-            if result.success
-                || result.metadata.get("outcome").and_then(Value::as_str)
-                    == Some("committed_but_undurable") =>
-        {
-            result
-                .metadata
-                .get("path")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .into_iter()
-                .collect()
-        }
-        "hash_edit" => {
-            let changed_paths = hash_edit_changed_paths(result);
-            if !changed_paths.is_empty() {
-                return changed_paths;
-            }
-            result
-                .success
-                .then(|| result.metadata.get("path").and_then(Value::as_str))
-                .flatten()
-                .map(str::to_string)
-                .into_iter()
-                .collect()
-        }
-        _ => Vec::new(),
     }
 }
 
@@ -560,75 +505,73 @@ mod tests {
             [1],
         );
 
-        let result = runtime.dispatch(
+        let outcome = runtime.dispatch_with_context_outcome(
             "hash_edit",
             json!({"input": format!("[a.txt#{tag}]\nSWAP 1.=1:\n+new")}),
+            ToolDispatchContext::new(None, None),
         );
 
-        assert!(result.success, "{}", result.content);
-        assert_eq!(result.tool_name, "hash_edit");
+        assert!(outcome.result.success, "{}", outcome.result.content);
+        assert_eq!(outcome.result.tool_name, "hash_edit");
+        assert_eq!(outcome.touched_paths.len(), 1);
+        assert_eq!(
+            outcome.touched_paths[0].canonical,
+            file.canonicalize().unwrap()
+        );
+        assert_eq!(outcome.touched_paths[0].kind, TouchedPathKind::HashEdit);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "new\n");
     }
 
     #[test]
-    fn hash_edit_touched_paths_include_multi_file_and_partial_commits() {
+    fn filesystem_dispatch_uses_local_paths_not_result_metadata() {
         let temp = tempfile::TempDir::new().unwrap();
-        std::fs::write(temp.path().join("a.txt"), "a\n").unwrap();
-        std::fs::write(temp.path().join("b.txt"), "b\n").unwrap();
-        std::fs::write(temp.path().join("moved.txt"), "moved\n").unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let result = ToolResult {
-            tool_name: "hash_edit".to_string(),
-            success: false,
-            content: "partial".to_string(),
-            metadata: json!({
-                "outcome":"partial",
-                "files":[
-                    {"path":"a.txt","destination":null,"operation":"update","status":"committed"},
-                    {"path":"source.txt","destination":"moved.txt","operation":"move","status":"committed"},
-                    {"path":"b.txt","destination":null,"operation":"update","status":"failed"}
-                ]
-            }),
-            display: ToolResultDisplay::default(),
-        };
-
-        let touched = runtime.touched_paths_for_dispatch("hash_edit", None, &result);
-
-        assert_eq!(touched.len(), 2);
-        assert_eq!(
-            touched[0].canonical,
-            temp.path().join("a.txt").canonicalize().unwrap()
+        for name in ["a.txt", "source.txt", "deleted.txt"] {
+            std::fs::write(temp.path().join(name), "old\n").unwrap();
+            assert!(runtime.dispatch("read", json!({"paths": [name]})).success);
+        }
+        let root = temp.path().canonicalize().unwrap();
+        let tag =
+            runtime
+                .hashline_snapshots
+                .lock()
+                .unwrap()
+                .record(root.join("a.txt"), "old\n", [1]);
+        let mut outcome = runtime.hash_edit_outcome(
+            HashEditArgs { input: format!("[a.txt#{tag}]\nSWAP 1.=1:\n+new\n[source.txt#{tag}]\nMV moved.txt\n[deleted.txt#{tag}]\nREM") },
+            &crate::cancellation::AgentCancellation::default(),
         );
+        assert!(outcome.result.success, "{}", outcome.result.content);
         assert_eq!(
-            touched[1].canonical,
-            temp.path().join("moved.txt").canonicalize().unwrap()
+            outcome.paths,
+            vec![
+                root.join("a.txt"),
+                root.join("source.txt"),
+                root.join("moved.txt"),
+                root.join("deleted.txt")
+            ]
         );
-        assert!(
-            touched
+        assert!(!root.join("source.txt").exists());
+        assert!(!root.join("deleted.txt").exists());
+        outcome.result.metadata = json!({"path": "wrong.txt", "files": []});
+        let dispatched = runtime.filesystem_dispatch_outcome(outcome, TouchedPathKind::HashEdit);
+        assert_eq!(
+            dispatched
+                .touched_paths
                 .iter()
-                .all(|path| path.kind == TouchedPathKind::HashEdit && path.success)
+                .map(|path| &path.canonical)
+                .collect::<Vec<_>>(),
+            vec![&root.join("a.txt"), &root.join("moved.txt")]
         );
-    }
-
-    #[test]
-    fn successful_hash_edit_result_tracks_hash_edit_touched_path_kind() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let file = temp.path().join("a.txt");
-        std::fs::write(&file, "old\n").unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let result = ToolResult {
-            tool_name: "hash_edit".to_string(),
-            success: true,
-            content: "applied".to_string(),
-            metadata: json!({"path":"a.txt"}),
-            display: ToolResultDisplay::default(),
-        };
-
-        let touched = runtime.touched_paths_for_dispatch("hash_edit", None, &result);
-
-        assert_eq!(touched.len(), 1);
-        assert_eq!(touched[0].canonical, file.canonicalize().unwrap());
-        assert_eq!(touched[0].kind, TouchedPathKind::HashEdit);
+        assert_eq!(
+            dispatched.changed_paths,
+            vec![
+                root.join("a.txt"),
+                root.join("source.txt"),
+                root.join("moved.txt"),
+                root.join("deleted.txt")
+            ]
+        );
     }
 
     #[test]

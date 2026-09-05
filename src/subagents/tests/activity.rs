@@ -561,6 +561,7 @@ fn round_four_reconciles_nested_tool_result_after_cancellation() {
     .unwrap();
     handle.cancel();
     sink.output_event(OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(ToolResult {
             tool_name: "bash".to_string(),
@@ -791,6 +792,7 @@ fn subagent_activity_sink_tool_result_final_preview() {
     let summary = crate::output::tool_display_summary(&call, &result);
 
     sink.output_event(OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -850,6 +852,7 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
     let summary = crate::output::tool_display_summary(&call, &result);
 
     sink.output_event(OutputEvent::ToolResult {
+        changed_paths: vec![PathBuf::from("src/lib.rs")],
         call: Box::new(call),
         result: Box::new(result),
         summary: Box::new(summary),
@@ -871,6 +874,8 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
 
 #[test]
 fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
+    let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
+    cancel_handle.cancel();
     let mut sink = SubagentActivitySink {
         parent_id: ActivityId::new("task-partial-edit"),
         activity_sender: None,
@@ -879,7 +884,7 @@ fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
         reasoning_summary_group_count: 0,
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
-        cancellation: AgentCancellation::default(),
+        cancellation,
         changed_files: BTreeSet::new(),
         compaction_sequence: 0,
         usage_by_request: UsageAccumulator::default(),
@@ -887,6 +892,13 @@ fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
     };
 
     sink.output_event(OutputEvent::ToolResult {
+        changed_paths: vec![
+            PathBuf::from("changed.txt"),
+            PathBuf::from("deleted.txt"),
+            PathBuf::from("source.txt"),
+            PathBuf::from("moved.txt"),
+            PathBuf::from("changed.txt"),
+        ],
         call: Box::new(ToolCall {
             id: "partial-edit".to_string(),
             name: "hash_edit".to_string(),
@@ -899,7 +911,7 @@ fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
             metadata: json!({
                 "outcome": "partial",
                 "files": [
-                    {"path":"changed.txt","operation":"update","status":"committed"},
+                    {"path":"forged.txt","operation":"update","status":"committed"},
                     {"path":"untouched.txt","operation":"update","status":"failed"}
                 ]
             }),
@@ -919,7 +931,12 @@ fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
     assert!(sink.has_filesystem_changes());
     assert_eq!(
         sink.changed_files,
-        BTreeSet::from([PathBuf::from("changed.txt")])
+        BTreeSet::from([
+            PathBuf::from("changed.txt"),
+            PathBuf::from("deleted.txt"),
+            PathBuf::from("source.txt"),
+            PathBuf::from("moved.txt"),
+        ])
     );
 }
 

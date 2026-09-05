@@ -24,7 +24,7 @@ fn bash_mode_tool_card_uses_full_activity_preview_inline() {
     state
         .transcript
         .push_back("tool: ✓ bash • exit 0".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         1,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -74,7 +74,7 @@ fn bash_mode_response_cache_rebuilds_after_command_rollover() {
     state
         .transcript
         .push_back("tool: ✓ bash • exit 0".to_string());
-    state.transcript_activity_links.insert(
+    state.transcript.link_activity(
         1,
         TranscriptActivityLink {
             activity_id: id.clone(),
@@ -110,7 +110,7 @@ fn bash_mode_response_cache_rebuilds_after_command_rollover() {
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "after rollover".into(),
     });
-    assert_eq!(state.transcript_index_base, 1);
+    assert_eq!(state.transcript.index_base(), 1);
     assert_eq!(
         state.transcript.front().map(String::as_str),
         Some("tool: ✓ bash • exit 0")
@@ -270,4 +270,40 @@ fn bash_card_handles_metadata_free_failure_truncation_and_cleanup_warning() {
         project_cards(&cleanup)[0].body,
         "sleep 1\nprocess cleanup incomplete"
     );
+}
+
+#[test]
+fn bash_card_decodes_fallback_commands_at_ingestion_and_prefers_structured_params() {
+    let id = ActivityId::new("typed-bash");
+    let mut state = linked_tool_state(
+        id.as_str(),
+        "bash",
+        "bash printf label",
+        ActivityStatus::Running,
+        Vec::new(),
+        "",
+    );
+    assert_eq!(project_cards(&state)[0].body, "printf label");
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: id.clone(),
+        preview: "COMMAND: printf preview\n".into(),
+    });
+    let node = state.nodes.get_mut(&id).unwrap();
+    node.preview = "COMMAND: should not be decoded during rendering".into();
+    node.metadata.label = "bash also not the command".into();
+    state.invalidate_transcript_cache();
+    assert_eq!(project_cards(&state)[0].body, "printf preview");
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "bash".into(),
+            label: "bash".into(),
+            params: serde_json::json!({"command": " ", "cmd": "printf structured"}),
+            metadata: serde_json::json!({"exit_code": 0, "stdout": "done\n"}),
+            status: ActivityStatus::Success,
+            output: "done\n".into(),
+            applied_diff: None,
+        },
+    });
+    assert_eq!(project_cards(&state)[0].body, "printf structured\n1 line");
 }

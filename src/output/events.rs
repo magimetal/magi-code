@@ -221,6 +221,8 @@ pub(crate) enum OutputEvent {
         call: Box<ToolCall>,
         result: Box<ToolResult>,
         summary: Box<ToolDisplaySummary>,
+        /// Local mutation evidence; not session/provider data or display text.
+        changed_paths: Vec<PathBuf>,
     },
 }
 
