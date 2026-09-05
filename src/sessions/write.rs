@@ -345,11 +345,15 @@ fn rotate_session_history_with_injected_failure(
         .transpose()?
         .unwrap_or(0);
     let suffix_start = cutoff_byte_offset.min(old_len);
+    let usage_checkpoint = match open_secure_session_path(&session.path)? {
+        Some(source) => super::usage::checkpoint_usage(source, suffix_start)?,
+        None => super::usage::checkpoint_usage(std::io::empty(), 0)?,
+    };
     let checkpoint = SessionEvent::new_kind(
         SessionEventKind::Compaction,
         session.id.to_string(),
         cwd.to_path_buf(),
-        serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({}))}),
+        serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({})), "session_usage": usage_checkpoint["session_usage"], "primary_usage_since_output": usage_checkpoint["primary_usage_since_output"]}),
     );
     let history_parent = parent.join(".history");
     ensure_directory_or_create(&history_parent)?;
@@ -464,6 +468,30 @@ pub(crate) struct SessionSnapshot {
     identity: Option<(u64, u64)>,
     #[cfg(test)]
     bytes_read: u64,
+}
+
+impl Session {
+    pub(crate) fn prepare_compaction_snapshot(&self) -> anyhow::Result<Option<SessionSnapshot>> {
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+        super::store::prepare_session_root(parent)?;
+        self.ensure_active_lease()?;
+        let append_lock = session_append_lock(&self.path)?;
+        let _append_guard = append_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
+        let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
+        // Usage observations can append during the provider request. Establish the
+        // primary's identity first, including for sessions with no events yet.
+        let (file, created) = super::store::open_primary(parent, &self.id)?;
+        if created {
+            file.sync_all()?;
+            sync_session_parent_dir(parent)?;
+        }
+        capture_session_snapshot(&self.path)
+    }
 }
 
 pub(crate) fn capture_session_snapshot(path: &Path) -> anyhow::Result<Option<SessionSnapshot>> {
@@ -1086,6 +1114,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn compaction_snapshot_of_empty_session_preserves_later_appends() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        assert!(!session.path().exists());
+        let snapshot = session.prepare_compaction_snapshot().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"after snapshot"}),
+            ))
+            .unwrap();
+        record_session_compaction_at_byte_offset_with_snapshot(
+            &session,
+            temp.path(),
+            "summary",
+            "provider",
+            "model",
+            0,
+            snapshot,
+        )
+        .unwrap();
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].event_type, "compaction");
+        assert_eq!(events[1].payload["text"], "after snapshot");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn compaction_snapshot_of_empty_session_rejects_replacement() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let snapshot = session.prepare_compaction_snapshot().unwrap();
+        fs::rename(session.path(), temp.path().join("original.jsonl")).unwrap();
+        let replacement = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"replacement generation"}),
+        );
+        session.append(&replacement).unwrap();
+        let original = fs::read(session.path()).unwrap();
+        let error = record_session_compaction_at_byte_offset_with_snapshot(
+            &session,
+            temp.path(),
+            "summary",
+            "provider",
+            "model",
+            0,
+            snapshot,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("generation mismatch"));
+        assert_eq!(fs::read(session.path()).unwrap(), original);
     }
 
     #[test]

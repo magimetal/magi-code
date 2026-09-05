@@ -402,12 +402,31 @@ impl MissionControlApp {
             ui_state.status = "previous prompt worker still shutting down".to_string();
             return false;
         }
+        ui_state.session_usage.fold_completed_run();
         let sender = self.events.clone();
         let activity_namespace = next_activity_namespace();
+        let outcome = Arc::new(WorkerOutcomeState::default());
+        let usage_recorder = Arc::new(crate::tui::session_usage::SessionUsageRecorder::new(
+            self.state.current_session.clone(),
+            self.state.cwd.clone(),
+            Arc::clone(&outcome.usage),
+        ));
         let activity_sender: ActivitySender = Arc::new({
             let sender = sender.clone();
             let activity_namespace = activity_namespace.clone();
+            let usage_recorder = Arc::clone(&usage_recorder);
             move |event| {
+                match usage_recorder.record_activity(&event).and_then(|event| {
+                    if let Some(event) = event {
+                        send_tui_event(&sender, TuiEvent::Activity(event))?;
+                    }
+                    Ok(())
+                }) {
+                    Ok(()) => {}
+                    Err(error) => {
+                        let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+                    }
+                }
                 let event = events::namespace_activity_event(event, &activity_namespace);
                 if let Err(error) = send_tui_event(&sender, TuiEvent::Activity(event)) {
                     let _ = sender.try_send(TuiEvent::Error(error.to_string()));
@@ -440,6 +459,7 @@ impl MissionControlApp {
         self.clear_pending_startup_prompt();
         ui_state.startup_prompt_queued = false;
         ui_state.start_running_prompt(prompt.clone());
+        ui_state.activity_motion.run_namespace = Some(activity_namespace.clone());
         ui_state.commit_prompt_submission();
         ui_state.status = if is_bash_mode {
             "bash-mode: running command…".to_string()
@@ -448,7 +468,6 @@ impl MissionControlApp {
         };
         self.active_run = true;
         let cancel = Arc::new(AtomicBool::new(false));
-        let outcome = Arc::new(WorkerOutcomeState::default());
         ui_state.active_worker_id = Some(outcome.worker_id());
         ui_state.last_run_finished_worker_id = None;
         let worker_cancel = Arc::clone(&cancel);
@@ -530,6 +549,7 @@ impl MissionControlApp {
 
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
+            sink.usage_recorder = Some(usage_recorder);
             let title_sender = sender.clone();
             let title_notifier: crate::session_titles::SessionTitleNotifier =
                 Arc::new(move |update| {

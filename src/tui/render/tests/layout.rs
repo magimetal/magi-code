@@ -1,6 +1,35 @@
 use super::*;
 
 use ratatui::Terminal;
+
+#[test]
+fn summary_tab_spinner_sits_above_label_and_tracks_summary_work() {
+    let mut state = MissionControlState::default();
+    let mut terminal = Terminal::new(TestBackend::new(5, 24)).unwrap();
+    for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
+        state.right_column_tab = tab;
+        for running in [false, true] {
+            state.summary.running = running;
+            state.activity_motion.phase = 3;
+            terminal
+                .draw(|frame| draw_right_column_rail(frame, frame.area(), &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let summary_y = (1..24).find(|&y| buffer[(2, y)].symbol() == "S").unwrap();
+            let spinner = &buffer[(2, summary_y - 1)];
+            assert_eq!(spinner.symbol(), if running { "⠸" } else { "⠋" });
+            assert_eq!(
+                spinner.fg,
+                if running {
+                    state.theme.text_accent()
+                } else {
+                    state.theme.text_muted()
+                }
+            );
+            assert_eq!(buffer[(2, summary_y + 1)].symbol(), "u");
+        }
+    }
+}
 #[test]
 fn modal_helpers_preserve_existing_centered_geometry() {
     let area = Rect::new(0, 0, 100, 30);
@@ -90,7 +119,8 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(rendered.contains("Activity Tree"));
     assert!(!rendered.contains("hide right column"));
     assert!(rendered.contains("Selected Activity Detail"));
-    assert!(rendered.contains("Prompt"));
+    assert!(rendered.contains("Session:     0(in)"));
+    assert!(!rendered.contains("Prompt [Alt-P]"));
 
     state.show_help = true;
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -190,6 +220,57 @@ fn summary_renders_controls_status_errors_and_log_without_activity_panes() {
     assert!(
         whole_screen.contains("[Alt-A] Show/Hide Panel"),
         "{whole_screen}"
+    );
+}
+
+#[test]
+fn summary_shows_latest_entry_and_scrollbar_after_new_entries() {
+    let mut state = MissionControlState::default();
+    let area = Rect::new(0, 0, 40, 30);
+    state.summary.apply(crate::summarizer::SummarySnapshot {
+        session_id: "summary-render".into(),
+        enabled: true,
+        running: false,
+        entries: (1..=20)
+            .map(|index| format!("Checkpoint {index}"))
+            .collect(),
+        error: None,
+    });
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal
+        .draw(|frame| draw_summary(frame, area, &state))
+        .unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(rendered.contains("Entry 20 · Latest"), "{rendered}");
+    assert!(rendered.contains("Checkpoint 20"), "{rendered}");
+    assert!(!rendered.contains("── Entry 1 ──"), "{rendered}");
+    let text_area = pane_text_area(
+        themed_block_with_theme(state.theme, "Summary", false).inner(summary_sections(area)[0]),
+    );
+    let scrollbar_x = text_area.right() - 1;
+    assert_eq!(
+        terminal.backend().buffer()[(scrollbar_x, text_area.bottom() - 1)].symbol(),
+        "↓"
+    );
+    assert_eq!(
+        terminal.backend().buffer()[(scrollbar_x, text_area.bottom() - 2)].symbol(),
+        "┃"
+    );
+
+    state.summary.scroll = 0;
+    terminal
+        .draw(|frame| draw_summary(frame, area, &state))
+        .unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(rendered.contains("── Entry 1 ──"), "{rendered}");
+    assert!(!rendered.contains("Checkpoint 20"), "{rendered}");
+    assert_eq!(
+        terminal.backend().buffer()[(scrollbar_x, text_area.y + 2)].symbol(),
+        "↑"
+    );
+    assert_eq!(
+        terminal.backend().buffer()[(scrollbar_x, text_area.y + 3)].symbol(),
+        "┃"
     );
 }
 
@@ -731,4 +812,30 @@ fn layout_routes_mouse_coordinates_to_hovered_pane() {
     state.show_help = true;
     let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
     assert_eq!(layout.pane_at(50, 15), Some(TuiPane::Help));
+}
+
+#[test]
+fn summary_files_split_and_small_viewports_render_safely() {
+    let mut state = MissionControlState::default();
+    state
+        .session_files
+        .record("read", true, &serde_json::json!({"path":"src/lib.rs"}), &[]);
+    let area = Rect::new(0, 0, 60, 30);
+    let sections = summary_sections(area);
+    assert_eq!(sections[0].height, 12);
+    assert_eq!(sections[1].height, 18);
+    let mut terminal = Terminal::new(TestBackend::new(60, 30)).unwrap();
+    terminal
+        .draw(|frame| draw_summary(frame, area, &state))
+        .unwrap();
+    let text = rendered_text_in_area(terminal.backend().buffer(), sections[1]);
+    assert!(text.contains("Session files"), "{text}");
+    assert!(text.contains("lib.rs R"), "{text}");
+    for width in 0..5 {
+        for height in 0..8 {
+            terminal
+                .draw(|frame| draw_summary(frame, Rect::new(0, 0, width, height), &state))
+                .unwrap();
+        }
+    }
 }

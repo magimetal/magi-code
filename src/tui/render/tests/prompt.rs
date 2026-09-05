@@ -49,7 +49,7 @@ fn render_prompt_shows_compact_provider_model_and_reasoning_on_bottom_right_bord
         crate::thinking::ThinkingLevel::High,
         state.thinking_levels.clone(),
     );
-    let backend = TestBackend::new(100, 20);
+    let backend = TestBackend::new(160, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
@@ -58,7 +58,7 @@ fn render_prompt_shows_compact_provider_model_and_reasoning_on_bottom_right_bord
         "[Alt-M] openai-codex/gpt-5.5 [Alt-T] (High) • Fast: Off",
     )
     .unwrap();
-    let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+    let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
 
     assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
     assert!(find_text(buffer, "[Alt-T]").is_some());
@@ -135,12 +135,12 @@ fn render_prompt_context_metadata_precedes_provider_and_stays_out_of_transcript(
 
     let buffer = terminal.backend().buffer();
     let layout = layout_for(area, &state);
-    let context = find_text_in_area(buffer, layout.prompt, "Ctx   5%/272k").expect("context");
+    let context = find_text_in_area(buffer, layout.prompt, "5%/ 272k").expect("context");
     let provider = find_text_in_area(buffer, layout.prompt, "[Alt-M]").expect("provider hint");
     assert_eq!(context.1, layout.prompt.y + layout.prompt.height - 1);
     assert_eq!(provider.1, context.1);
     assert!(context.0 < provider.0);
-    assert!(!rendered_text_in_area(buffer, layout.transcript).contains("Ctx   5%/272k"));
+    assert!(!rendered_text_in_area(buffer, layout.transcript).contains("5%/ 272k"));
 }
 
 #[test]

@@ -228,6 +228,9 @@ impl MissionControlState {
     }
 
     pub(crate) fn reset_for_new_session(&mut self) {
+        self.session_files = Default::default();
+        self.session_usage = Default::default();
+        self.last_known_session_cache_percent = None;
         self.pending_compaction_transcript_index = None;
         self.nodes.clear();
         self.roots.clear();
@@ -243,6 +246,7 @@ impl MissionControlState {
         self.subagent_card_selection.clear();
         self.activity_update_sequence = 0;
         self.running_prompt = None;
+        self.activity_motion = Default::default();
         self.active_worker_id = None;
         self.last_run_finished_worker_id = None;
         self.assistant_streaming = false;

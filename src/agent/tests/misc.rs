@@ -740,6 +740,59 @@ fn streaming_output_only_usage_waits_for_known_input_before_publication() {
 }
 
 #[test]
+fn streamed_requests_without_complete_usage_never_publish_a_final_snapshot() {
+    for presence in [None, Some(false), Some(true)] {
+        let mut events = Vec::new();
+        if let Some(output_known) = presence {
+            events.push(ProviderEvent::UsageObserved(
+                crate::providers::UsageObservation {
+                    usage: Usage {
+                        input: 12,
+                        output: 7,
+                        ..Default::default()
+                    },
+                    presence: crate::providers::UsagePresence {
+                        input: true,
+                        output: output_known,
+                        ..Default::default()
+                    },
+                },
+            ));
+        }
+        events.push(done());
+        let provider = ScriptedProvider::new(vec![events]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "count",
+                None,
+                None,
+                Path::new("."),
+                Some(&mut sink),
+            )
+            .unwrap();
+        assert!(
+            sink.outputs
+                .iter()
+                .any(|event| matches!(event, OutputEvent::ContextUsage { .. }))
+        );
+        assert_eq!(
+            sink.outputs.iter().any(|event| matches!(
+                event,
+                OutputEvent::UsageSnapshot {
+                    final_usage: true,
+                    ..
+                }
+            )),
+            presence == Some(true),
+            "presence {presence:?}"
+        );
+    }
+}
+
+#[test]
 fn streaming_finalizes_split_anthropic_usage_with_cache_tokens() {
     let provider = ScriptedProvider::new(vec![vec![
         ProviderEvent::UsageObserved(crate::providers::UsageObservation {

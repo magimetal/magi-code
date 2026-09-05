@@ -138,6 +138,7 @@ pub(super) struct WorkerOutcomeState {
     worker_id: u64,
     final_event: Mutex<Option<WorkerFinalEvent>>,
     completion_delivery: AtomicU8,
+    pub(crate) usage: Arc<Mutex<super::session_usage::SessionUsageLedger>>,
 }
 const COMPLETION_DELIVERY_PENDING: u8 = 0;
 const COMPLETION_DELIVERY_SENT: u8 = 1;
@@ -151,6 +152,7 @@ impl Default for WorkerOutcomeState {
             worker_id: NEXT_WORKER_ID.fetch_add(1, Ordering::Relaxed),
             final_event: Mutex::new(None),
             completion_delivery: AtomicU8::new(COMPLETION_DELIVERY_PENDING),
+            usage: Default::default(),
         }
     }
 }
@@ -272,11 +274,13 @@ pub(super) fn apply_worker_final_event(
 ) -> WorkerFinalEventEffect {
     match event {
         WorkerFinalEvent::Done => {
+            state.highlight_live_completion(std::time::Instant::now());
             state.finish_assistant_streaming();
             state.status = "run complete".to_string();
             WorkerFinalEventEffect::None
         }
         WorkerFinalEvent::RunCanceled { prompt } => {
+            state.activity_motion = Default::default();
             state.finish_assistant_streaming();
             let preview = crate::tui::transcript::sanitize_preview(&prompt);
             state.mark_running_prompt_canceled();
@@ -285,6 +289,7 @@ pub(super) fn apply_worker_final_event(
             WorkerFinalEventEffect::None
         }
         WorkerFinalEvent::Error(error) => {
+            state.activity_motion = Default::default();
             state.finish_assistant_streaming();
             if error.starts_with("provider not configured for '")
                 || error.starts_with("openai-codex credential refresh failed:")

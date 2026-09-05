@@ -68,34 +68,9 @@ pub(in crate::tui) fn visible_transcript_lines(
     width: u16,
     visible_rows: u16,
 ) -> crate::tui::transcript_cards::VisibleTranscriptLines {
-    let Some(active_selection) = state
-        .selection
-        .as_ref()
-        .filter(|selection| selection.pane == TuiPane::Transcript)
-    else {
-        return if state.transcript_scroll_offset() == 0 {
-            crate::tui::transcript_cards::visible_tail_lines(state, width, visible_rows)
-        } else {
-            crate::tui::transcript_cards::visible_scrollback_lines(
-                state,
-                width,
-                visible_rows,
-                state.transcript_scroll_offset(),
-            )
-        };
-    };
-    if active_selection.byte_range().is_none() {
-        return if state.transcript_scroll_offset() == 0 {
-            crate::tui::transcript_cards::visible_tail_lines(state, width, visible_rows)
-        } else {
-            crate::tui::transcript_cards::visible_scrollback_lines(
-                state,
-                width,
-                visible_rows,
-                state.transcript_scroll_offset(),
-            )
-        };
-    }
+    let active_selection = state.selection.as_ref().filter(|selection| {
+        selection.pane == TuiPane::Transcript && selection.byte_range().is_some()
+    });
 
     let visible = crate::tui::transcript_cards::visible_scrollback_visual_lines(
         state,
@@ -108,16 +83,22 @@ pub(in crate::tui) fn visible_transcript_lines(
         .lines
         .into_iter()
         .map(|visual_line| {
-            let rows = crate::tui::transcript_cards::visual_line_rows(&visual_line, width);
-            let selected = visual_line_with_active_selection(
-                &visual_line,
-                active_selection,
-                line_start_row,
-                rows,
-                width,
-                state.theme,
-            );
-            line_start_row = line_start_row.saturating_add(rows as isize);
+            let mut selected = if let Some(selection) = active_selection {
+                let rows = crate::tui::transcript_cards::visual_line_rows(&visual_line, width);
+                let line = visual_line_with_active_selection(
+                    &visual_line,
+                    selection,
+                    line_start_row,
+                    rows,
+                    width,
+                    state.theme,
+                );
+                line_start_row = line_start_row.saturating_add(rows as isize);
+                line
+            } else {
+                visual_line.line
+            };
+            decorate_status_indicators(state, &visual_line.status_indicators, &mut selected);
             selected
         })
         .collect();
@@ -373,4 +354,53 @@ fn grapheme_boundary_at_or_before(text: &str, byte_index: usize) -> usize {
         .take_while(|index| *index <= byte_index)
         .last()
         .unwrap_or(0)
+}
+
+/// Decorate only the visible projection; cached text and copy coordinates stay static.
+pub(crate) fn decorate_status_indicators(
+    state: &MissionControlState,
+    indicators: &[(u16, Option<crate::output::ActivityId>)],
+    line: &mut Line<'static>,
+) {
+    if indicators.is_empty() || state.reduced_motion || state.top_modal().is_some() {
+        return;
+    }
+    let mut column = 0usize;
+    let mut spans = Vec::new();
+    for span in &line.spans {
+        let mut content = String::new();
+        for grapheme in span.content.graphemes(true) {
+            let indicator = indicators
+                .iter()
+                .find(|(target, _)| usize::from(*target) == column);
+            let highlight = grapheme == "✓"
+                && indicator
+                    .and_then(|(_, id)| id.as_ref())
+                    .is_some_and(|id| state.card_completion_highlight_visible(id));
+            if highlight {
+                if !content.is_empty() {
+                    spans.push(Span::styled(std::mem::take(&mut content), span.style));
+                }
+                spans.push(Span::styled(
+                    grapheme.to_string(),
+                    span.style.add_modifier(
+                        ratatui::style::Modifier::BOLD | ratatui::style::Modifier::UNDERLINED,
+                    ),
+                ));
+            } else if grapheme == "●"
+                && indicator
+                    .and_then(|(_, id)| id.as_ref())
+                    .is_some_and(|id| state.card_spinner_visible(id))
+            {
+                content.push_str(state.activity_spinner());
+            } else {
+                content.push_str(grapheme);
+            }
+            column += unicode_width::UnicodeWidthStr::width(grapheme);
+        }
+        if !content.is_empty() {
+            spans.push(Span::styled(content, span.style));
+        }
+    }
+    line.spans = spans;
 }

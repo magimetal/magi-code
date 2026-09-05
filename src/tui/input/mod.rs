@@ -292,7 +292,11 @@ pub(crate) enum DisplayCommand {
     Activity(ActivityCommand),
     Scroll(ScrollCommand),
     ToggleSummary,
+    FocusSummarySection {
+        files: bool,
+    },
     ScrollSummary {
+        files: bool,
         down: bool,
         rows: u16,
         width: u16,
@@ -968,11 +972,17 @@ fn classify_keybinding_action(
     };
     let has_activity = state.visible_node_count() != 0;
     match action {
+        KeyCommand::SwitchSummarySection => {
+            InputCommand::display(DisplayCommand::FocusSummarySection {
+                files: !state.session_files.focused,
+            })
+        }
         KeyCommand::ToggleSummary => InputCommand::display(DisplayCommand::ToggleSummary),
         KeyCommand::ScrollSummaryUp
         | KeyCommand::ScrollSummaryDown
         | KeyCommand::PageSummaryUp
         | KeyCommand::PageSummaryDown => InputCommand::display(DisplayCommand::ScrollSummary {
+            files: state.session_files.focused,
             down: matches!(
                 action,
                 KeyCommand::ScrollSummaryDown | KeyCommand::PageSummaryDown
@@ -1132,21 +1142,24 @@ fn classify_keybinding_action(
             }),
             true,
         )),
-        KeyCommand::ScrollDetailUp => InputCommand::display(display(
+        KeyCommand::ScrollDetailUp
+        | KeyCommand::ScrollDetailDown
+        | KeyCommand::PageDetailUp
+        | KeyCommand::PageDetailDown => InputCommand::display(display(
             DisplayCommand::Scroll(ScrollCommand {
                 target: ScrollTarget::Detail,
-                down: false,
-                rows: 1,
-                visible_rows: detail_viewport.visible_rows,
-                wrap_width: detail_viewport.wrap_width,
-            }),
-            true,
-        )),
-        KeyCommand::ScrollDetailDown => InputCommand::display(display(
-            DisplayCommand::Scroll(ScrollCommand {
-                target: ScrollTarget::Detail,
-                down: true,
-                rows: 1,
+                down: matches!(
+                    action,
+                    KeyCommand::ScrollDetailDown | KeyCommand::PageDetailDown
+                ),
+                rows: if matches!(
+                    action,
+                    KeyCommand::PageDetailUp | KeyCommand::PageDetailDown
+                ) {
+                    detail_viewport.visible_rows
+                } else {
+                    1
+                },
                 visible_rows: detail_viewport.visible_rows,
                 wrap_width: detail_viewport.wrap_width,
             }),

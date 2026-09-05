@@ -24,6 +24,8 @@ pub(crate) enum KeyCommand {
     SelectRunning,
     ScrollDetailUp,
     ScrollDetailDown,
+    PageDetailUp,
+    PageDetailDown,
     ScrollTranscriptUp,
     ScrollTranscriptDown,
     FocusTranscriptLayout,
@@ -46,6 +48,7 @@ pub(crate) enum KeyCommand {
     CycleThinkingLevel,
     OpenSetModel,
     ToggleSummary,
+    SwitchSummarySection,
     ScrollSummaryUp,
     ScrollSummaryDown,
     PageSummaryUp,
@@ -88,6 +91,13 @@ pub(crate) struct KeyBinding {
 }
 
 const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
+    KeyBinding {
+        action: KeyCommand::SwitchSummarySection,
+        context: KeyContext::Summary,
+        key: KeyPattern::new(KeyCode::Char('f'), KeyModifiers::NONE),
+        label: "f",
+        description: "switch summary/files scrolling",
+    },
     KeyBinding {
         action: KeyCommand::ToggleSummary,
         context: KeyContext::Summary,
@@ -487,18 +497,18 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "scroll selected activity detail down",
     },
     KeyBinding {
-        action: KeyCommand::ScrollDetailUp,
+        action: KeyCommand::PageDetailUp,
         context: KeyContext::ActivityDetail,
         key: KeyPattern::new(KeyCode::PageUp, KeyModifiers::NONE),
         label: "PageUp",
-        description: "scroll selected activity detail up",
+        description: "scroll selected activity detail up one page",
     },
     KeyBinding {
-        action: KeyCommand::ScrollDetailDown,
+        action: KeyCommand::PageDetailDown,
         context: KeyContext::ActivityDetail,
         key: KeyPattern::new(KeyCode::PageDown, KeyModifiers::NONE),
         label: "PageDown",
-        description: "scroll selected activity detail down",
+        description: "scroll selected activity detail down one page",
     },
     KeyBinding {
         action: KeyCommand::ScrollDetailUp,

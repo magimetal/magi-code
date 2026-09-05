@@ -29,6 +29,206 @@ fn mouse(
 }
 
 #[test]
+fn system_prompt_and_rewind_wheel_include_gutter_but_not_modal_edges() {
+    use crossterm::event::MouseEventKind::{Down, Drag, ScrollDown, ScrollUp};
+
+    let terminal_area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    for modal in [state::ModalKind::SystemPrompt, state::ModalKind::Rewind] {
+        let mut state = state::MissionControlState::default();
+        let (text, batch_target, scroll_target) = match modal {
+            state::ModalKind::SystemPrompt => {
+                state.open_system_prompt_modal("system prompt".to_string());
+                (
+                    render::system_prompt_text_area(terminal_area).unwrap(),
+                    MouseScrollTarget::SystemPrompt,
+                    input::ScrollTarget::SystemPrompt,
+                )
+            }
+            state::ModalKind::Rewind => {
+                state.open_rewind_modal("rewind".to_string(), None, false);
+                (
+                    render::rewind_modal_text_area(terminal_area).unwrap(),
+                    MouseScrollTarget::RewindModal,
+                    input::ScrollTarget::Rewind,
+                )
+            }
+            _ => unreachable!(),
+        };
+        for kind in [ScrollDown, ScrollUp] {
+            for column in [text.x, text.right() - 1] {
+                let event = mouse(kind, column, text.y);
+                assert_eq!(
+                    mouse_scroll_batch(event, terminal_area, &state),
+                    Some(MouseScrollBatch {
+                        target: batch_target,
+                        kind,
+                    }),
+                    "{modal:?} at column {column}"
+                );
+                assert_eq!(
+                    classify_mouse_event(event, terminal_area, &state, 3),
+                    Some(input::DisplayCommand::Scroll(input::ScrollCommand {
+                        target: scroll_target,
+                        down: kind == ScrollDown,
+                        rows: 3,
+                        visible_rows: text.height,
+                        wrap_width: render::scroll_view_content_width(text),
+                    }))
+                );
+            }
+            for (column, row) in [
+                (text.x - 1, text.y),
+                (text.right(), text.y),
+                (text.right() - 1, text.y - 1),
+                (text.right() - 1, text.bottom()),
+            ] {
+                let event = mouse(kind, column, row);
+                assert_eq!(mouse_scroll_batch(event, terminal_area, &state), None);
+                assert_eq!(classify_mouse_event(event, terminal_area, &state, 3), None);
+            }
+        }
+        for kind in [
+            Down(crossterm::event::MouseButton::Left),
+            Drag(crossterm::event::MouseButton::Left),
+        ] {
+            let event = mouse(kind, text.right() - 1, text.y);
+            assert_eq!(mouse_scroll_batch(event, terminal_area, &state), None);
+            assert_eq!(
+                classify_mouse_event(event, terminal_area, &state, 3),
+                Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+            );
+        }
+    }
+}
+
+#[test]
+fn usage_wheel_scrolls_content_and_gutter_without_reaching_underlying_panes() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState::default();
+    state.open_usage_modal_loading();
+    state.set_usage_modal_result(crate::tui::usage::UsageLoadResult::Loaded(
+        crate::tui::usage::UsageReport {
+            generated_at: None,
+            help: Vec::new(),
+            warning: None,
+            providers: (0..40)
+                .map(|row| crate::tui::usage::UsageProviderRow {
+                    provider: format!("provider-{row}"),
+                    label: format!("Provider {row}"),
+                    source: "source".to_string(),
+                    plan: None,
+                    status: "fresh".to_string(),
+                    windows: Vec::new(),
+                })
+                .collect(),
+        },
+    ));
+    let text = render::usage_modal_text_area(area).unwrap();
+    assert_eq!(state.top_modal(), Some(state::ModalKind::Usage));
+    assert!(state.usage_scroll_overflow(text.height, render::scroll_view_content_width(text)) > 3);
+    for column in [text.x, text.right() - 1] {
+        assert!(matches!(
+            classify_mouse_event(
+                mouse(crossterm::event::MouseEventKind::ScrollDown, column, text.y),
+                area,
+                &state,
+                3
+            ),
+            Some(input::DisplayCommand::Scroll(input::ScrollCommand {
+                target: input::ScrollTarget::Usage,
+                ..
+            }))
+        ));
+        assert!(handle_mouse_event_with_scroll_rows(
+            mouse(crossterm::event::MouseEventKind::ScrollDown, column, text.y),
+            area,
+            &mut state,
+            3,
+        ));
+        assert_eq!(state.scroll_offset(&state.scroll_views.usage_modal), 3);
+        assert!(handle_mouse_event_with_scroll_rows(
+            mouse(crossterm::event::MouseEventKind::ScrollUp, column, text.y),
+            area,
+            &mut state,
+            3,
+        ));
+        assert_eq!(state.scroll_offset(&state.scroll_views.usage_modal), 0);
+    }
+    assert!(!handle_mouse_event(
+        mouse(crossterm::event::MouseEventKind::ScrollDown, 1, 1),
+        area,
+        &mut state,
+    ));
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
+    assert_eq!(state.scroll_offset(&state.scroll_views.usage_modal), 0);
+}
+
+#[test]
+fn main_pane_wheel_gutters_match_content_but_do_not_start_selection() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let state = state::MissionControlState::default();
+    let layout = render::layout_for(area, &state);
+    for pane in [
+        render::TuiPane::Transcript,
+        render::TuiPane::ActivityTree,
+        render::TuiPane::Detail,
+    ] {
+        let text = render::content_text_area_for_pane(pane, layout.pane_area(pane).unwrap());
+        for kind in [
+            crossterm::event::MouseEventKind::ScrollUp,
+            crossterm::event::MouseEventKind::ScrollDown,
+        ] {
+            let content = mouse_scroll_batch(mouse(kind, text.x, text.y), area, &state).unwrap();
+            let gutter =
+                mouse_scroll_batch(mouse(kind, text.right() - 1, text.y), area, &state).unwrap();
+            assert!(content.coalesces_with(gutter), "{pane:?}");
+            let content_command =
+                classify_mouse_event(mouse(kind, text.x, text.y), area, &state, 3).unwrap();
+            let gutter_command =
+                classify_mouse_event(mouse(kind, text.right() - 1, text.y), area, &state, 3)
+                    .unwrap();
+            assert_eq!(content_command, gutter_command);
+            assert!(matches!(gutter_command, input::DisplayCommand::Scroll(_)));
+        }
+        assert!(matches!(
+            classify_mouse_event(
+                mouse(
+                    crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    text.right() - 1,
+                    text.y
+                ),
+                area,
+                &state,
+                3,
+            ),
+            Some(input::DisplayCommand::Mouse(
+                input::MouseCommand::ClearSelection
+            ))
+        ));
+    }
+    let prompt = render::content_text_area_for_pane(
+        render::TuiPane::Prompt,
+        layout.pane_area(render::TuiPane::Prompt).unwrap(),
+    );
+    for column in [prompt.x, prompt.right() - 1] {
+        assert!(
+            mouse_scroll_batch(
+                mouse(
+                    crossterm::event::MouseEventKind::ScrollDown,
+                    column,
+                    prompt.y
+                ),
+                area,
+                &state
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
 fn mouse_scroll_batch_classifies_same_target_batches_and_excludes_clicks() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let state = state::MissionControlState::default();
@@ -1571,7 +1771,6 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
         .pane_area(render::TuiPane::Summary)
         .expect("summary pane");
     for kind in [
-        crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
         crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
         crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
     ] {
@@ -1902,4 +2101,46 @@ fn subagent_viewer_mouse_opens_for_a_tool_with_direct_sibling_tasks() {
     );
     assert_eq!(state.subagent_viewer_tabs(), vec![clicked, sibling]);
     assert_eq!((state.selected_activity_id(), state.focus_pane), before);
+}
+
+#[test]
+fn summary_files_mouse_scroll_targets_hovered_section() {
+    let mut state = state::MissionControlState::default();
+    state.focus_summary();
+    state.summary.entries = vec!["summary\n".repeat(100)];
+    for index in 0..100 {
+        state.session_files.record(
+            "write",
+            true,
+            &serde_json::json!({"path":format!("{index:03}.rs")}),
+            &[],
+        );
+    }
+    let area = ratatui::layout::Rect::new(0, 0, 120, 50);
+    let summary = render::layout_for(area, &state).summary.unwrap();
+    let files = render::summary_section_body(summary, true);
+    let log = render::summary_section_body(summary, false);
+    let down = crossterm::event::MouseEventKind::ScrollDown;
+    assert!(handle_mouse_event(
+        mouse(down, files.x, files.y),
+        area,
+        &mut state
+    ));
+    assert!(state.session_files.scroll > 0);
+    assert_eq!(state.summary.scroll, 0);
+    let before = state.session_files.scroll;
+    assert!(handle_mouse_event(
+        mouse(down, log.x, log.y),
+        area,
+        &mut state
+    ));
+    assert!(state.summary.scroll > 0);
+    assert_eq!(state.session_files.scroll, before);
+    let click = crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left);
+    assert!(handle_mouse_event(
+        mouse(click, files.x, files.y),
+        area,
+        &mut state
+    ));
+    assert!(state.session_files.focused);
 }

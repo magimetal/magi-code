@@ -9,15 +9,23 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added the transport-independent persistent service core: turns survive frontend disconnect, control claims are fenced, reconnect snapshots and operation lookup are bounded, and session leases remain held through persistence and cleanup (issue #502). Stdio retains cancel-and-drain behavior; socket integration remains separate.
+- Added a spinner above the Summary tab label that animates while the summary agent runs and stays muted and still when idle, with reduced-motion support.
+- Added a moving prompt scanner, active-card dot spinners, and brief success highlights in Mission Control, with reduced-motion support and no changes to saved history or copied text.
+- Added a Session files folder tree below the Summary log in a 40/60 split, with read/write/edit labels, independent scrolling, and bounded display of recorded file-tool activity.
 - Added reusable synthetic application-service consumer fixtures and negotiation/lifecycle checks for frontend integration (issue [#497](https://github.com/magimetal/magi-code/issues/497)).
 - Added Mission Control session summaries with Start/Stop controls, `/summarize-start` and `/summarize-stop`, live primary/subagent observation, and saved per-session logs. Configure the summarizer provider, model, reasoning, prompt, and automatic start in `agent.summarizer`.
 
 ### Changed
 
+- Unified Mission Control scrollbar symbols, arrows, and theme colors across main panes, Summary, Session files, and modals.
+- Styled prompt-border usage with theme colors and fixed-width fields, removed the partial indicator, and retained each session's last known cache percentage while new usage is incomplete.
 - Embedded ast-grep search, read-only rewrite previews, and outlines in magi-code; no separate ast-grep installation is required. Parsing and extraction use bounded inputs and cooperative cancellation.
+- Made Summary entries easier to distinguish with bold numbered headings, a latest-entry marker, a scrollbar, and automatic scrolling on new entries.
+- Tightened the built-in summary prompt to request fewer meaningful outcomes and explicit subagent labels; skipped exact duplicates from recent entries.
 
 ### Fixed
 
+- Corrected Activity Detail scrollbar positioning and page-key scrolling; enabled Usage mouse-wheel scrolling and consistent wheel handling over scrollbar columns.
 - Preserved trailing comments in AST rewrite previews and parent/member boundaries when filtering outlines; checked AST traversal deadlines on directory-only worksets.
 
 ### Documentation

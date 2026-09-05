@@ -71,20 +71,35 @@ pub(super) fn apply_display_command(
             );
             DisplayApplyResult::changed(true)
         }
+        input::DisplayCommand::FocusSummarySection { files } => {
+            ui_state.focus_summary();
+            ui_state.session_files.focused = files;
+            DisplayApplyResult::changed(true)
+        }
         input::DisplayCommand::ScrollSummary {
+            files,
             down,
             rows,
             width,
             height,
         } => {
-            let before = ui_state.summary.scroll;
-            let max = ui_state.summary.max_scroll(width, height);
-            ui_state.summary.scroll = if down {
+            let max = if files {
+                ui_state.session_files.max_scroll(height)
+            } else {
+                ui_state.summary.max_scroll(width.saturating_sub(1), height)
+            };
+            let scroll = if files {
+                &mut ui_state.session_files.scroll
+            } else {
+                &mut ui_state.summary.scroll
+            };
+            let before = *scroll;
+            *scroll = if down {
                 before.min(max).saturating_add(rows).min(max)
             } else {
                 before.min(max).saturating_sub(rows)
             };
-            DisplayApplyResult::changed(before != ui_state.summary.scroll)
+            DisplayApplyResult::changed(before != *scroll)
         }
         input::DisplayCommand::Focus(command) => apply_focus_command(command, ui_state),
         input::DisplayCommand::Prompt(command) => {

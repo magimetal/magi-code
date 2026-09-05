@@ -1,3 +1,4 @@
+mod activity_motion;
 #[cfg(test)]
 pub(crate) use super::prompt_editor::MAX_PROMPT_BYTES;
 pub(crate) use super::prompt_editor::{
@@ -83,6 +84,7 @@ pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 #[cfg(test)]
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 1;
 
+pub(crate) mod session_files;
 mod summary;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -275,6 +277,7 @@ pub(crate) struct MissionControlState {
     pub(crate) activity_column_hidden: bool,
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) summary: summary::SummaryDisplay,
+    pub(crate) session_files: session_files::SessionFiles,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
@@ -318,6 +321,11 @@ pub(crate) struct MissionControlState {
     pub(crate) active_thinking_control_sanitizer: transcript::StreamingControlSanitizer,
     pub(crate) active_thinking_transcript_index: Option<usize>,
     pub(crate) context_usage: Option<ContextUsageState>,
+    pub(crate) session_usage: super::session_usage::SessionUsageLedger,
+    // Display-only fallback while session usage is incomplete or cache data is unknown.
+    pub(crate) last_known_session_cache_percent: Option<u64>,
+    // Display-only configured policy; usage totals are tracked independently.
+    pub(crate) auto_compaction: crate::config::AutoCompactionSettings,
     pub(crate) selected: usize,
     pub(crate) prompt_editor: PromptEditor,
     // focus and layout state
@@ -334,6 +342,7 @@ pub(crate) struct MissionControlState {
     pub(crate) fast_mode_effective: bool,
     pub(crate) color_enabled: bool,
     pub(crate) fast_mode_rainbow_phase: usize,
+    pub(crate) activity_motion: activity_motion::ActivityMotion,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) activity_follow_tail: bool,
 

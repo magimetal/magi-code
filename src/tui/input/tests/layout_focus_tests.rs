@@ -322,3 +322,31 @@ fn summary_controls_scroll_without_changing_activity_selection() {
         before
     );
 }
+
+#[test]
+fn summary_files_keyboard_scroll_is_independent() {
+    let mut state = state_with_activity();
+    state.focus_summary();
+    state.summary.entries = vec!["summary\n".repeat(100)];
+    for index in 0..100 {
+        state.session_files.record(
+            "read",
+            true,
+            &serde_json::json!({"path":format!("src/{index:03}.rs")}),
+            &[],
+        );
+    }
+    handle_key(key(KeyCode::Down), &mut state);
+    assert_eq!(state.summary.scroll, 1);
+    handle_key(key(KeyCode::Char('f')), &mut state);
+    assert!(state.session_files.focused);
+    handle_key(key(KeyCode::Down), &mut state);
+    assert_eq!(state.session_files.scroll, 1);
+    assert_eq!(state.summary.scroll, 1);
+    handle_key(key(KeyCode::PageDown), &mut state);
+    assert!(state.session_files.scroll > 1);
+    handle_key(key(KeyCode::Char('f')), &mut state);
+    handle_key(key(KeyCode::Up), &mut state);
+    assert_eq!(state.summary.scroll, 0);
+    assert!(state.session_files.scroll > 1);
+}

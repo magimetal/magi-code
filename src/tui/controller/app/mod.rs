@@ -1105,6 +1105,7 @@ impl MissionControlApp {
                 0,
             ),
             fast_mode_enabled: self.settings.fast.enabled,
+            auto_compaction: self.settings.compaction.auto.clone(),
             fast_mode_capable: false,
             fast_mode_effective: false,
             thinking_level: self.config.thinking_level,
@@ -1245,10 +1246,11 @@ impl MissionControlApp {
             let now = Instant::now();
             let rainbow_advanced =
                 tick_fast_mode_rainbow(&mut state, &mut last_fast_mode_rainbow, now);
-            if rainbow_advanced {
+            let activity_advanced = state.tick_activity_motion(now);
+            if rainbow_advanced || activity_advanced {
                 redraw_intent.request_immediate();
             }
-            if post_drain.skip_loop && !rainbow_advanced {
+            if post_drain.skip_loop && !rainbow_advanced && !activity_advanced {
                 continue;
             }
             if now.duration_since(last_footer_git_branch_refresh)
