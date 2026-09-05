@@ -72,7 +72,8 @@ pub(crate) use persistence::load_config_with_settings;
 #[allow(unused_imports)]
 pub(crate) use persistence::{
     load_startup_config_with_settings, read_settings, read_settings_document,
-    read_settings_for_scope, update_settings_for_scope_preserving_unknown_top_level_fields,
+    read_settings_for_scope, update_settings_checked,
+    update_settings_for_scope_preserving_unknown_top_level_fields,
     update_settings_preserving_unknown_top_level_fields,
 };
 #[allow(unused_imports)]

@@ -19,6 +19,9 @@ pub(crate) struct ServiceCoordinator {
     turns: ServiceTurnManager,
     turn_receiver: Receiver<TurnWorkerMessage>,
     auth: super::auth::ServiceAuthManager,
+    runtime: Arc<ServiceRuntime>,
+    configuration_worker: Option<std::thread::JoinHandle<()>>,
+    worker_sender: crossbeam_channel::Sender<TurnWorkerMessage>,
 }
 
 pub(crate) struct ServiceWorkerOutput {
@@ -39,6 +42,9 @@ impl ServiceCoordinator {
                 transport_capabilities,
             ),
             auth: super::auth::ServiceAuthManager::new(Arc::clone(&runtime)),
+            runtime: Arc::clone(&runtime),
+            configuration_worker: None,
+            worker_sender: turn_sender.clone(),
             turns: ServiceTurnManager::new(runtime, turn_sender),
             turn_receiver,
         }
@@ -46,6 +52,8 @@ impl ServiceCoordinator {
 
     pub(crate) fn dispatch_request(&mut self, request: ServiceRequest) -> ServiceOutbound {
         match request.method.as_str() {
+            "catalog.providers" | "catalog.models" | "catalog.refresh" | "config.get"
+            | "config.set" => self.dispatch_turn_request(request),
             "session.list" | "session.create" | "session.open" | "session.replay"
             | "session.close" => self.dispatch_turn_request(request),
             super::protocol::TURN_START_METHOD | super::protocol::TURN_CANCEL_METHOD => {
@@ -88,6 +96,62 @@ impl ServiceCoordinator {
         }
 
         match request.method.as_str() {
+            "catalog.providers" | "catalog.models" | "catalog.refresh" | "config.get"
+            | "config.set" => {
+                if !self.dispatcher.is_initialized()
+                    || request.session_id.is_some()
+                    || self.configuration_worker.is_some()
+                {
+                    let code = if !self.dispatcher.is_initialized() {
+                        ServiceErrorCode::NotInitialized
+                    } else if request.session_id.is_some() {
+                        ServiceErrorCode::InvalidPayload
+                    } else {
+                        ServiceErrorCode::ConfigurationBusy
+                    };
+                    return ServiceOutbound::guarded(
+                        vec![ServiceMessage::response(ServiceResponse::error(
+                            identity, code,
+                        ))],
+                        guard,
+                    );
+                }
+                let paths = self.runtime.config.paths.clone();
+                let sender = self.worker_sender.clone();
+                // Keep the guard outside the spawn closure so a spawn failure still owns it.
+                let work = Arc::new(std::sync::Mutex::new(Some((request, guard))));
+                let worker_work = Arc::clone(&work);
+                match std::thread::Builder::new()
+                    .name("magi-service-config".into())
+                    .spawn(move || {
+                        let (request, guard) = worker_work
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                            .expect("configuration worker owns request");
+                        let outbound = super::configuration::dispatch(&paths, request, guard, true);
+                        let _ = sender.send(TurnWorkerMessage::Configuration(outbound));
+                    }) {
+                    Ok(worker) => {
+                        self.configuration_worker = Some(worker);
+                        ServiceOutbound::unguarded(vec![])
+                    }
+                    Err(_) => {
+                        let (_, guard) = work
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                            .expect("failed spawn retains request");
+                        ServiceOutbound::guarded(
+                            vec![ServiceMessage::response(ServiceResponse::error(
+                                identity,
+                                ServiceErrorCode::InternalError,
+                            ))],
+                            guard,
+                        )
+                    }
+                }
+            }
             "session.list" | "session.create" | "session.open" | "session.replay"
             | "session.close" => {
                 self.turns
@@ -126,6 +190,15 @@ impl ServiceCoordinator {
         &mut self,
         message: TurnWorkerMessage,
     ) -> Option<ServiceWorkerOutput> {
+        if let TurnWorkerMessage::Configuration(outbound) = message {
+            if let Some(worker) = self.configuration_worker.take() {
+                let _ = worker.join();
+            }
+            return Some(ServiceWorkerOutput {
+                outbound,
+                terminal_turn_id: None,
+            });
+        }
         let (turn_id, event, is_terminal) = self.turns.handle_worker_message(message)?;
         Some(ServiceWorkerOutput {
             outbound: ServiceOutbound::unguarded(vec![ServiceMessage::Event(event)]),
@@ -149,7 +222,8 @@ impl ServiceCoordinator {
     /// terminal output.
     pub(crate) fn shutdown_next(&mut self) -> Result<Option<ServiceWorkerOutput>, RecvError> {
         self.cancel_all();
-        while !self.turns.is_empty() || self.auth.is_active() {
+        while !self.turns.is_empty() || self.auth.is_active() || self.configuration_worker.is_some()
+        {
             crossbeam_channel::select! {
                 recv(self.turn_receiver) -> message => {
                     if let Some(output) = self.worker_output(message?) { return Ok(Some(output)); }

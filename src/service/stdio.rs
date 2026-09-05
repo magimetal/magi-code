@@ -336,6 +336,12 @@ mod tests {
 
     fn codex_runtime(temp: &TempDir) -> Arc<ServiceRuntime> {
         let paths = McPaths::from_root(temp.path().join("mc"));
+        paths.ensure_runtime_dirs().unwrap();
+        let mut settings = Settings::default();
+        settings.selected_model.provider =
+            Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+        settings.selected_model.model = Some("test-model".to_string());
+        crate::config::write_settings(&paths, &settings).unwrap();
         Arc::new(ServiceRuntime {
             config: EffectiveConfig {
                 provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
@@ -454,6 +460,127 @@ mod tests {
             self.checked_flush = true;
             Ok(())
         }
+    }
+
+    #[test]
+    fn configuration_worker_is_bounded_and_retains_request_id_through_output() {
+        let temp = TempDir::new().unwrap();
+        let mut coordinator = coordinator(&temp);
+        drop(coordinator.dispatch_request(protocol::ServiceRequest::new(
+            "init",
+            "initialize",
+            json!({"supported_protocol_versions":[1]}),
+        )));
+        let pending = coordinator.dispatch_request(protocol::ServiceRequest::new(
+            "read",
+            "catalog.providers",
+            json!({}),
+        ));
+        assert!(pending.messages().is_empty());
+        let busy = dispatch_value(
+            &mut coordinator,
+            "other",
+            "catalog.providers",
+            json!({}),
+            None,
+        );
+        assert_eq!(busy["error"]["code"], "configuration_busy");
+        let message = coordinator
+            .worker_receiver()
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let output = coordinator.worker_output(message).unwrap();
+        let duplicate = dispatch_value(
+            &mut coordinator,
+            "read",
+            "catalog.providers",
+            json!({}),
+            None,
+        );
+        assert_eq!(duplicate["error"]["code"], "duplicate_request_id");
+        drop(output);
+        let pending = coordinator.dispatch_request(protocol::ServiceRequest::new(
+            "read",
+            "catalog.providers",
+            json!({}),
+        ));
+        assert!(pending.messages().is_empty());
+        assert!(coordinator.shutdown_next().unwrap().is_some());
+        assert!(coordinator.shutdown_next().unwrap().is_none());
+    }
+
+    #[test]
+    fn configuration_stdio_acknowledges_durable_write_and_reads_it_after_restart() {
+        let env = crate::test_support::env::env_lock();
+        let _provider = env.save("MC_PROVIDER");
+        let _model = env.save("MC_MODEL");
+        env.remove_var("MC_PROVIDER");
+        env.remove_var("MC_MODEL");
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let paths = &runtime.config.paths;
+        paths.ensure_runtime_dirs().unwrap();
+        std::fs::write(
+            &paths.settings_file,
+            r#"{"schema_version":2,"extension":{"api_key":"must-stay-local"}}"#,
+        )
+        .unwrap();
+        crate::model_catalog::write_catalog_cache(
+            paths,
+            "anthropic",
+            &[crate::model_catalog::ModelCatalogEntry::new(
+                "anthropic",
+                "claude-test",
+            )],
+        )
+        .unwrap();
+        for (method, payload) in [
+            (
+                "config.set",
+                json!({"scope":"global", "selection":{"provider_id":"anthropic", "model_id":"claude-test"},"fast":true}),
+            ),
+            ("config.get", json!({})),
+        ] {
+            let input = format!(
+                "{}\n{}\n",
+                request(
+                    "init",
+                    "initialize",
+                    json!({"supported_protocol_versions":[1]})
+                ),
+                request("configuration", method, payload)
+            );
+            let coordinator = ServiceCoordinator::new(
+                Arc::clone(&runtime),
+                ServiceTransportCapabilities::new(vec!["stdio".into()]),
+            );
+            let output =
+                run_stdio_with_io(Cursor::new(input.into_bytes()), Vec::new(), coordinator)
+                    .unwrap();
+            let text = String::from_utf8(output).unwrap();
+            assert!(!text.contains("must-stay-local"));
+            assert!(!text.contains("api_key"));
+            let records: Vec<Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(records.len(), 2);
+            assert_eq!(records[1]["request_id"], "configuration");
+            assert!(records[1]["error"].is_null());
+            let effective = if method == "config.set" {
+                assert_eq!(records[1]["payload"]["persisted"], true);
+                &records[1]["payload"]["effective"]
+            } else {
+                &records[1]["payload"]
+            };
+            assert_eq!(effective["selection"]["model_id"], "claude-test");
+            assert_eq!(effective["fast"], true);
+        }
+        assert!(
+            std::fs::read_to_string(&paths.settings_file)
+                .unwrap()
+                .contains("must-stay-local")
+        );
     }
 
     #[test]
@@ -594,6 +721,11 @@ mod tests {
 
     #[test]
     fn service_status_reads_current_auth_for_one_long_lived_runtime() {
+        let env = crate::test_support::env::env_lock();
+        let _provider = env.save("MC_PROVIDER");
+        let _model = env.save("MC_MODEL");
+        env.remove_var("MC_PROVIDER");
+        env.remove_var("MC_MODEL");
         let temp = TempDir::new().unwrap();
         let runtime = codex_runtime(&temp);
         let paths = runtime.config.paths.clone();
@@ -677,6 +809,11 @@ mod tests {
 
     #[test]
     fn service_status_sanitizes_shared_auth_read_failures_and_keeps_correlation() {
+        let env = crate::test_support::env::env_lock();
+        let _provider = env.save("MC_PROVIDER");
+        let _model = env.save("MC_MODEL");
+        env.remove_var("MC_PROVIDER");
+        env.remove_var("MC_MODEL");
         let temp = TempDir::new().unwrap();
         let runtime = codex_runtime(&temp);
         let paths = runtime.config.paths.clone();

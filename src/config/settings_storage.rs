@@ -253,6 +253,22 @@ pub(super) fn update_settings_json(
     scope: SettingsScope,
     mutate: impl FnOnce(&mut serde_json::Value) -> anyhow::Result<()>,
 ) -> anyhow::Result<bool> {
+    // Serialize scoped updates with global updates so effective-state validation cannot race
+    // another cooperating writer changing the other layer.
+    if scope == SettingsScope::Project && paths.settings_file != paths.project_settings_file {
+        let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
+        return with_settings_file_lock(&paths.settings_file, deadline, || {
+            update_settings_json_locked(paths, scope, mutate)
+        });
+    }
+    update_settings_json_locked(paths, scope, mutate)
+}
+
+fn update_settings_json_locked(
+    paths: &McPaths,
+    scope: SettingsScope,
+    mutate: impl FnOnce(&mut serde_json::Value) -> anyhow::Result<()>,
+) -> anyhow::Result<bool> {
     prepare_settings_scope_dir(paths, scope)?;
     let target = settings_path_for_scope(paths, scope);
     let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;

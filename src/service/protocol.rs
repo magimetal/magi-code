@@ -75,6 +75,7 @@ pub(crate) enum ResponsePayload {
     TurnCancel(TurnCancelResult),
     Auth(serde_json::Value),
     Session(serde_json::Value),
+    Configuration(serde_json::Value),
 }
 
 #[derive(Debug, Serialize)]
@@ -139,6 +140,7 @@ pub(crate) struct ProtocolLimits {
     pub(crate) max_session_replay_page_bytes: usize,
     pub(crate) max_session_replay_window_bytes: usize,
     pub(crate) max_session_list_scan_entries: usize,
+    pub(crate) max_catalog_page_items: usize,
 }
 
 impl ProtocolLimits {
@@ -159,6 +161,7 @@ impl ProtocolLimits {
             max_session_replay_page_bytes: crate::sessions::FRONTEND_REPLAY_PAGE_BYTES,
             max_session_replay_window_bytes: crate::sessions::FRONTEND_REPLAY_WINDOW_BYTES,
             max_session_list_scan_entries: crate::sessions::FRONTEND_LIST_SCAN_ENTRIES,
+            max_catalog_page_items: super::configuration::MAX_CATALOG_PAGE_ITEMS,
         }
     }
 }
@@ -276,6 +279,15 @@ pub(crate) enum ServiceErrorCode {
     UnknownLogin,
     ProviderUnavailable,
     ConfirmationRequired,
+    ConfigurationUnavailable,
+    ConfigurationBusy,
+    CatalogRefreshFailed,
+    SettingsWriteFailed,
+    InvalidScope,
+    InvalidSelection,
+    UnsupportedReasoning,
+    CatalogUnavailable,
+    CatalogStale,
     InternalError,
 }
 
@@ -302,6 +314,21 @@ impl ServiceErrorCode {
             Self::UnknownLogin => "login is unknown or already terminal",
             Self::ProviderUnavailable => "provider does not support this operation",
             Self::ConfirmationRequired => "logout requires explicit confirmation",
+            Self::ConfigurationUnavailable => "configuration could not be read; check settings",
+            Self::ConfigurationBusy => {
+                "a configuration operation is running; retry after its response"
+            }
+            Self::CatalogRefreshFailed => {
+                "catalog refresh failed; check provider readiness and retry"
+            }
+            Self::SettingsWriteFailed => {
+                "settings could not be persisted; check settings and retry"
+            }
+            Self::InvalidScope => "scope is invalid or the setting requires global scope",
+            Self::InvalidSelection => "provider or model is unknown, disabled, or invalid",
+            Self::UnsupportedReasoning => "reasoning choice is unsupported for this model",
+            Self::CatalogUnavailable => "model catalog is unavailable; refresh it before selecting",
+            Self::CatalogStale => "model catalog is stale; refresh it before selecting",
             Self::InternalError => "application service failed to handle the request",
         }
     }

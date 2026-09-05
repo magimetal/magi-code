@@ -54,6 +54,7 @@ pub(crate) use settings::load_config_with_settings;
 #[cfg(test)]
 pub(crate) use settings::selected_primary_agent;
 pub(crate) use settings::set_selected_model;
+pub(crate) use settings::update_settings_checked;
 pub use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashToolSettings,
     CompactionSettings, FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings,
@@ -147,6 +148,16 @@ impl EffectiveConfig {
         let (config, _, _, _) = load_config_with_settings(paths, cli)?;
         Ok(config)
     }
+    pub(crate) fn selected_provider_model(settings: &Settings) -> (Option<String>, Option<String>) {
+        (
+            env::var("MC_PROVIDER")
+                .ok()
+                .or_else(|| settings.selected_model.provider.clone()),
+            env::var("MC_MODEL")
+                .ok()
+                .or_else(|| settings.selected_model.model.clone()),
+        )
+    }
 
     pub(crate) fn from_loaded_settings(
         paths: McPaths,
@@ -154,14 +165,9 @@ impl EffectiveConfig {
         settings: Settings,
     ) -> anyhow::Result<Self> {
         let (color_enabled, _) = resolve_output_style(&settings, cli.color);
-        let provider = cli
-            .provider
-            .or_else(|| env::var("MC_PROVIDER").ok())
-            .or(settings.selected_model.provider);
-        let model = cli
-            .model
-            .or_else(|| env::var("MC_MODEL").ok())
-            .or(settings.selected_model.model);
+        let (provider, model) = Self::selected_provider_model(&settings);
+        let provider = cli.provider.or(provider);
+        let model = cli.model.or(model);
         let provider_id = provider
             .as_deref()
             .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER);

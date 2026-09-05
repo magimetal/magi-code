@@ -2,7 +2,7 @@
 
 ## Overview
 
-Local frontend protocol, durable session attachments/replay, streamed turns, and authentication. The contract is `docs/features/application-service.md` (repository-relative).
+Local frontend protocol, durable session attachments/replay, streamed turns, authentication, and catalog/configuration access. The contract is `docs/features/application-service.md` (repository-relative).
 
 ## Where to look
 
@@ -15,6 +15,7 @@ Local frontend protocol, durable session attachments/replay, streamed turns, and
 | Session admission, agent workers, assistant sink, terminal persistence | `turns.rs` |
 | Session operations, explicit/implicit attachments, close state | `sessions.rs` |
 | Auth status, login worker, confirmed logout | `auth.rs` |
+| Catalog projections, refresh, scoped settings validation | `configuration.rs` |
 
 ## Local conventions
 
@@ -28,12 +29,16 @@ Local frontend protocol, durable session attachments/replay, streamed turns, and
 - Delegate list/replay projections to `../sessions/frontend.rs`; never parse JSONL here. Replay is read-only and does not require an attachment. Preserve page, scan, and attachment limits in capability output.
 - Durable replay cursors are not live event IDs. Keep stale-prefix resync, gap reporting, and full encoded replay payload bounds intact.
 - For parseable malformed records, check safe request IDs for duplicates before returning decoder errors. Do not release the original reservation when rejecting a duplicate.
-- Evaluate provider auth readiness on each valid initialized `status` request. Readiness checks must not refresh credentials, write auth, or use the network; read failures use the fixed sanitized error.
-- Auth supports one login worker, a bounded progress queue, and one transient manual callback. Drain auth and turn workers during EOF and output-failure shutdown.
+- Reload effective selection and evaluate provider auth readiness on each valid initialized `status` request. Readiness checks must not refresh credentials, write auth, or use the network; read failures use the fixed sanitized error.
+- Auth supports one login worker, a bounded progress queue, and one transient manual callback. Drain auth, turn, and configuration workers during EOF and output-failure shutdown.
 - Auth status reads current shared credentials without refreshing. Provider configuration remains the startup snapshot.
 - OAuth belongs in `login.rs`; protected auth commits and generation checks belong in `config`. The service only coordinates these boundaries.
 - Authorization URLs are transient progress events. Never echo callback input or forward underlying auth/provider errors; use fixed protocol errors and lifecycle labels.
 - Logout removes local credentials only. It does not unset environment variables or revoke credentials already handed to running turns.
+- Serialize all five catalog/config routes through the coordinator's single configuration worker; retain its request guard through response output. Refresh must not block turn output or cancellation.
+- Keep catalog reads cache-only and metadata allowlisted/bounded. Only explicit `catalog.refresh` invokes discovery; report the resulting cache state without promising freshness or exposing provider errors.
+- Delegate scoped writes to `config::update_settings_checked`; validate selection/reasoning against fresh catalogs before atomic persistence. Preserve unknown fields, project pins, and global-only fast mode; never expose arbitrary settings writes.
+- New turn workers reload selection, reasoning, and fast settings; running turns retain their snapshot. Do not rebuild startup instructions/skills or silently treat auth's startup provider definitions as live configuration.
 
 ## Boundaries and verification
 
