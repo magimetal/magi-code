@@ -1,33 +1,23 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/shell KNOWLEDGE BASE
+# Shell guide
 
-## OVERVIEW
-Shell execution boundary for configured commands, compact/auth helpers, bounded process I/O, cancellation, timeout handling, and process-tree cleanup.
+## Scope
 
-## STRUCTURE
-```text
-src/shell/
-├── mod.rs       # shell facade and shared result types
-├── runtime.rs   # cwd preflight, spawn, bounded pipes, cancellation
-├── auth.rs      # auth/browser helper command path
-└── compact.rs   # compaction helper command path
-```
+Owns the text REPL, its session/config state, and shared platform-shell spawning.
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| General command | `runtime.rs` | Scope checks, process groups, output caps, timeout. |
-| Auth helper | `auth.rs` | Controlled external auth/browser handoff. |
-| Compaction helper | `compact.rs` | Bounded command path used by compaction flow. |
-| Callers | `tools/bash.rs`, `hooks/runtime.rs` | Tool and hook preflight must converge here. |
+## Where to look
 
-## CONVENTIONS
-- Preflight cwd/root containment before spawning. Use the configured command environment and preserve cancellation checks during reads, waits, and cleanup.
-- Bound stdout/stderr, enforce timeout, kill the process tree on cancellation/timeout/truncation, and surface cleanup warnings without raw secret data.
-- Keep shell execution blocking and thread-friendly; do not introduce an async subprocess path or unbounded reader.
-- Auth/compaction helpers remain explicit caller-controlled actions, not arbitrary command execution or provider-visible content.
+| Task | Path |
+| --- | --- |
+| REPL, line readers, built-ins, active session | `mod.rs` |
+| Interactive login/logout and auth refresh | `auth.rs` |
+| Interactive compaction command | `compact.rs` |
+| Platform process spawning | `runtime.rs` |
 
-## ANTI-PATTERNS
-- Do not bypass shell preflight, canonical containment, process-tree cleanup, output caps, or cancellation.
-- Do not log command text, environment credentials, bearer headers, auth codes, or unredacted stdout/stderr.
-- Do not widen allowed cwd/root scope to make a command succeed.
+## Local rules
+
+- `ShellState` holds active runtime state. Keep slash-command parsing shared with `../commands/mod.rs` rather than creating a second grammar.
+- The REPL routes built-ins separately from normal prompts. TUI-only commands should report that limitation instead of silently becoming prompts.
+- `spawn_platform_shell` sets piped output and, on Unix, a separate process group. It is a spawn helper, not the complete bounded command executor.
+- Keep `ShellEnvPolicy::Ambient` and `Sanitized` distinct: Unix sanitized commands skip startup profiles and use the subprocess environment profile.
+- Callers own cwd preflight, pipe limits, timeouts, cancellation, and process cleanup. Do not assume spawning alone enforces those guarantees.
+- Login/logout refreshes shell auth/config state; compaction uses the existing runtime/session path. Neither helper is a generic external auth or compaction command runner.

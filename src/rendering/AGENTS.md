@@ -1,32 +1,23 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/rendering KNOWLEDGE BASE
+# Shared rendering guide
 
-## OVERVIEW
-Shared terminal/text projection helpers for markdown, code, diff, line wrapping, and display roles. This layer formats normalized local data; it does not own TUI state or provider protocol.
+## Scope
 
-## STRUCTURE
-```text
-src/rendering/
-├── mod.rs       # rendering facade and shared display types
-├── markup.rs    # markdown/text role projection
-├── highlight.rs # code language/style helpers
-└── diff.rs      # generic diff display projection
-```
+Converts text into semantic display lines; terminal layout and state belong to callers.
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| Display roles | `mod.rs`, `markup.rs` | Shared spans/lines and markdown handling. |
-| Code | `highlight.rs` | Language-aware display styling. |
-| Diff | `diff.rs` | Generic diff lines; activity owns contextual placement. |
+## Where to look
 
-## CONVENTIONS
-- Keep rendering deterministic, bounded, and independent of terminal backend state. Preserve semantic roles for markdown, code, and diff.
-- Sanitize/redact text before terminal/TUI display; keep raw provider/tool/session data out of shared display structures where possible.
-- Reuse these helpers from CLI/TUI renderers instead of duplicating wrapping, role mapping, or diff styling.
-- Zero/tiny available widths must produce safe output rather than panic; use saturating width/line arithmetic.
+| Task | Path |
+| --- | --- |
+| Input kinds, display spans/roles, dispatch | `mod.rs` |
+| Markdown structure | `markup.rs` |
+| Syntax-aware code roles | `highlight.rs` |
+| Diff line classification | `diff.rs` |
 
-## ANTI-PATTERNS
-- Do not call providers, tools, session/config writers, workers, or reducers from rendering helpers.
-- Do not render control sequences, credentials, bearer data, auth codes, or unredacted sensitive URLs.
-- Do not make generic diff formatting imply a durable patch or mutate workspace files.
+## Local rules
+
+- Return `DisplayLine`/`DisplaySpan` with `DisplayRole`, not terminal colors or backend widgets. CLI and TUI callers map roles to their own presentation.
+- Markdown uses pulldown-cmark events. Code blocks delegate to shared rendering/highlighting rather than embedding another highlighter.
+- Syntax assets are lazily shared through `OnceLock`. Unknown languages and oversized code use fallback roles.
+- Preserve the highlighter limits: 400 lines and 64 KiB. These limit highlighting work, not total rendered output.
+- Diff rendering classifies text only; it neither validates nor applies a patch. File headers must be classified before ordinary added/removed lines.
+- These helpers do not enforce general output byte limits, redaction, or width wrapping. Callers must sanitize and bound display input and handle terminal layout.

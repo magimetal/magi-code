@@ -1,30 +1,32 @@
-# src/config agent guide
+# Configuration guide
 
-## Overview
+## Scope
 
-Configuration owns `MC_HOME` resolution, global/project settings, protected auth, provider readiness, hooks, and custom-provider validation.
+Owns effective settings, storage paths, provider readiness, and protected credentials.
 
 ## Where to look
 
-| Need | Path | Signal |
-| --- | --- | --- |
-| Module boundary | `mod.rs` | `EffectiveConfig` and config-facing exports. |
-| Paths and storage | `paths.rs`, `settings_storage.rs` | Resolve `MC_HOME`; lock, merge, and atomically write settings. |
-| Settings facade | `settings.rs` | Re-exports the schema and mutations implemented under `settings/`. |
-| Settings schema | `settings/core.rs`, `agent.rs`, `providers.rs`, `services.rs`, `tools.rs` | Public models and defaults for agent, provider, service, and tool settings. |
-| Settings behavior | `settings/persistence.rs`, `mutations.rs`, `validation.rs`, `wire.rs` | Scoped writes, unknown-field preservation, validation, compatibility wire format, and schema. |
-| Credentials | `auth.rs` | Provider-keyed credentials, protected writes, and readiness. |
-| Hooks/providers | `hooks.rs`, `custom_provider_config.rs` | Hook settings and custom-provider validation. |
+| Task | Path |
+| --- | --- |
+| Effective configuration and selection | `mod.rs` |
+| Home/project paths and storage | `paths.rs`, `settings_storage.rs` |
+| Settings exports | `settings.rs` |
+| Models and defaults | `settings/core.rs`, `settings/agent.rs`, `settings/providers.rs`, `settings/services.rs`, `settings/tools.rs` |
+| Mutations and scoped writes | `settings/mutations.rs`, `settings/persistence.rs`, `settings/json.rs` |
+| Validation and wire representation | `settings/validation.rs`, `settings/wire.rs` |
+| Credential classification/storage | `auth.rs` |
+| Codex refresh and token persistence | `codex_auth.rs` |
+| Hooks and custom endpoints | `hooks.rs`, `custom_provider_config.rs` |
 
-## Local conventions
+## Local rules
 
-- `settings.rs` is the stable facade; keep implementation modules crate-private and preserve the public settings types and intentional re-exports.
-- `settings.json` is non-secret. Keep credentials out of settings models, schemas, examples, errors, debug output, and fixtures.
-- Resolve paths before reads. Global and project settings merge at the settings-storage boundary; `openai_codex.fast_mode` is global-only.
-- Preserve unknown top-level fields during mutations. Settings and auth writes use mutexes, cross-process locks, atomic replacement, permissions, and symlink rejection.
-- Provider readiness remains explicit: Codex OAuth, Anthropic API key, configured custom env var, or custom no-auth mode.
+- Keep `settings.rs` as the facade and implementation modules private; expose settings types through the existing intentional re-exports.
+- `settings.json` is non-secret. Credential readiness checks and token refresh are different operations; do not make inspection unexpectedly refresh credentials.
+- Preserve unknown fields through the settings mutation helpers instead of serializing a fresh typed settings object over the file.
+- Fast settings (`fast`) and appearance are global-only. Project mutations must not reintroduce those overrides; consult `settings/persistence.rs` and merge tests.
+- Preserve mutex, cross-process lock, permissions, atomic-replacement, and symlink checks at the storage boundary.
+- Keep Codex refresh coordination in `codex_auth.rs`; provider readiness must distinguish built-in credentials, custom environment references, and explicit no-auth configuration.
 
-## Boundaries
+## Verification landmarks
 
-- Do not route one provider's credentials into another transport or accept legacy/secret-looking values as built-in auth.
-- Do not bypass validation, locking, atomic writes, or the global/project scope rules from a caller.
+`settings/tests/` separates merge, persistence, wire, model, agent, and service contracts. Auth and path tests also live in their implementation files.

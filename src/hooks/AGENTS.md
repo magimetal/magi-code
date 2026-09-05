@@ -1,30 +1,26 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/hooks KNOWLEDGE BASE
+# Hook runtime guide
 
-## OVERVIEW
-Hook runtime for configured shell commands at tool, assistant, and reasoning lifecycle phases. Owns bounded execution, JSON payloads, context injection, records, diagnostics, and optional TUI activity.
+## Scope
 
-## WHERE TO LOOK
-| Need | File | Notes |
-|------|------|-------|
-| Boundary | `mod.rs` | Runtime, phases, outcomes, actions, records. |
-| Execution | `runtime.rs` | Spawn, bounded pipes, timeout/cancel, policy, injection. |
-| Payload | `payload.rs` | Versioned envelope, affected paths, redaction, payload refs. |
-| Records | `records.rs` | Lifecycle/context-injection records and diagnostics. |
-| Activity/tests | `activity.rs`, `tests.rs` | TUI bridge and safety/phase coverage. |
+Runs configured lifecycle hooks and separates provider context from local diagnostics.
 
-## CONVENTIONS
-- Phases are `before_tool`, `after_tool`, `after_assistant`, and `after_reasoning`. Tool filters apply only to tool phases; context injection is after-phase only.
-- Failure policies are `ignore`, `warn`, `block`, and `fail`; `block` is before-tool only. Post-target diagnostics set `target_ran=true`.
-- Parse hook stdout as `{"context_items":[{"role":"user","content":"..."}]}`; accept only `user` items and enforce byte caps.
-- Run commands through shell preflight and bounded pipe readers. Canonicalize cwd, check cancellation before/during execution, and preserve process cleanup warnings.
-- Full payloads remain bounded; redacted mode masks credential keys. Oversized payloads spill to a 0600 payload-ref under the canonical session root or are omitted when still over limits.
-- Affected paths are capped at 16 entries/1024 chars, obey tool path policy, and reject write symlinks. Lifecycle/context records are redacted before JSONL persistence.
-- Emit activity only when configured; hook failures and cleanup issues remain diagnostics, not secret-bearing raw output.
+## Where to look
 
-## ANTI-PATTERNS
-- Do not bypass `preflight_bash_cwd_scope`, path containment, payload caps, role validation, or redaction.
-- Do not inject raw stdout into provider context, allow post-phase `block`, or write payload refs outside the session root.
-- Do not ignore cancellation or leak command text, credential-like keys, tool output, or hook stderr in records/errors.
-- Keep lifecycle record fields bounded and redacted before persistence or activity emission.
-- Preserve the distinction between provider context injection and local hook diagnostics.
+| Task | Path |
+| --- | --- |
+| Runtime facade | `mod.rs` |
+| Execution, policy, cancellation, injection | `runtime.rs` |
+| Payloads, affected paths, stdout parsing | `payload.rs` |
+| Phases and durable record shapes | `records.rs` |
+| Optional activity bridge | `activity.rs` |
+| Safety and phase coverage | `tests.rs` |
+
+## Local rules
+
+- Phases are `before_tool`, `after_tool`, `after_assistant`, and `after_reasoning`. Tool filtering is for tool phases; context injection is for after phases.
+- Failure policies distinguish ignore, warn, block, and fail. Block applies only before a tool; preserve `target_ran` when reporting post-target failures.
+- Parse injected stdout as `context_items` containing user-role content. Reject other roles and enforce byte limits; never inject arbitrary stdout.
+- Execute through tool cwd preflight and shared platform-shell spawning, with bounded pipes and cleanup in the hook runtime.
+- Keep payload-ref files under the canonical session root with protected permissions; oversized payloads may be omitted rather than escaping the limits.
+- Affected paths have separate count/length limits and tool path checks. Preserve write-symlink rejection.
+- Lifecycle/context-injection records are redacted before persistence. Optional activity and hook diagnostics are not provider conversation items.
