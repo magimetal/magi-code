@@ -21,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Specified the proposed persistent-service v2 ownership, reconnect, bounded outcome lookup and wire contract, with synthetic consumer vectors (issue #501). Runtime and stdio behavior are unchanged.
 - Defined application-service protocol evolution, bounded optional output decoding, client preflight, and the Companion integration handoff without changing runtime behavior.
 - Documented embedded AST language support, work limits, and cancellation behavior.
 - Documented summarizer settings, controls, storage, provider costs, and Mission Control-only support.
