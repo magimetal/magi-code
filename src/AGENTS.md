@@ -22,7 +22,7 @@
 ## Local conventions
 
 - The intentional public surface is documented in `lib.rs`: process entrypoints, config/context/session modules, and shared message, usage, and thinking types. Keep changes to those exports explicit.
-- `PersistentService` is an intentional transport-independent public adapter boundary. It owns the persistent coordinator thread; it does not expose the agent runtime or add a CLI/socket mode.
+- `PersistentService` is an intentional transport-independent public adapter boundary. It owns the persistent coordinator thread; `service/unix.rs` adds the private Unix daemon adapter and `daemon` CLI commands.
 - CLI code chooses Mission Control (default), application service, or maintenance subcommands and validates flags; provider, tool, auth, session, and TUI policy stays with its owner. There is no text REPL or print conversation path.
 - Keep extracted implementations behind their owning facade, including `agent/runner/`, `config/settings/`, and tool-output measurement children.
 - Keep shared runtime helpers neutral. Avoid dependencies from cancellation/path utilities back into an individual subsystem.

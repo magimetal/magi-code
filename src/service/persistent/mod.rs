@@ -63,6 +63,7 @@ struct Coordinator {
     instance: String,
     workspace: String,
     state_root: String,
+    unix_transport: bool,
     generation: u64,
     connections: HashMap<String, Connection>,
     actors: BTreeMap<String, Actor>,
@@ -92,6 +93,7 @@ impl Coordinator {
             instance: uuid::Uuid::new_v4().to_string(),
             workspace,
             state_root,
+            unix_transport: false,
             generation: 0,
             connections: HashMap::new(),
             actors: BTreeMap::new(),
@@ -103,6 +105,20 @@ impl Coordinator {
             cleaning: HashMap::new(),
             login: None,
         })
+    }
+
+    fn is_idle(&self) -> bool {
+        // Accepted execution remains represented by an actor, cleaning entry, pending
+        // request or login until its worker has been joined by tick.
+        self.connections.is_empty()
+            && self.actors.is_empty()
+            && self.cleaning.is_empty()
+            && self.operations.admitted() == 0
+            && self.pending.is_empty()
+            && self.turn_preparation.is_none()
+            && self.auth_work.is_none()
+            && self.login.is_none()
+            && !self.execution.configuration_busy()
     }
 
     fn connect(&mut self, now: Instant) -> Result<String, Code> {
@@ -352,7 +368,7 @@ impl Coordinator {
         Ok(
             json!({"protocol_version":2,"server_name":"magi-code","server_version":env!("CARGO_PKG_VERSION"),
             "instance_id":self.instance,"connection_id":connection,"workspace_id":self.workspace,"state_root_id":self.state_root,
-            "limits":limits(),"capabilities":capabilities()}),
+            "limits":limits(),"capabilities":capabilities(self.unix_transport)}),
         )
     }
 
@@ -363,7 +379,7 @@ impl Coordinator {
         now: Instant,
     ) -> Option<Result<Value, Code>> {
         let synchronous = match request.method.as_str() {
-            "capabilities" => empty(request).map(|()| capabilities()),
+            "capabilities" => empty(request).map(|()| capabilities(self.unix_transport)),
             "status" | "auth.status" | "auth.logout" => {
                 return self.start_auth_work(connection, request, now);
             }
@@ -1020,9 +1036,9 @@ fn limits() -> Value {
     limits
 }
 
-fn capabilities() -> Value {
-    // This entrypoint is an in-process implementation boundary, not a shipped Unix transport.
-    json!({"protocol_versions":[2],"transports":[],"operations":wire::OPERATIONS,"limits":limits(),
+fn capabilities(unix_transport: bool) -> Value {
+    let transports: &[&str] = if unix_transport { &["unix"] } else { &[] };
+    json!({"protocol_versions":[2],"transports":transports,"operations":wire::OPERATIONS,"limits":limits(),
         "events":["turn.started","turn.assistant_delta","turn.activity","turn.terminal","auth.login.progress","auth.login.terminal"],
         "activity":super::activity::ActivityCapabilities::current()})
 }

@@ -2,6 +2,7 @@ use super::{Coordinator, ServiceRuntime};
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Sender, bounded};
 use std::{
+    path::PathBuf,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -17,6 +18,7 @@ pub struct PersistentService {
 }
 
 enum Action {
+    StopIfIdle,
     Connect,
     Submit { connection: String, record: Vec<u8> },
     Disconnect(String),
@@ -36,6 +38,29 @@ impl PersistentService {
         Self::start_with_loader(ServiceRuntime::load_persistent)
     }
 
+    /// Start the Unix adapter with explicit absolute workspace and state paths.
+    pub(crate) fn start_unix(workspace: PathBuf, state_root: PathBuf) -> Result<Self> {
+        let start = || {
+            let runtime = ServiceRuntime::load_unix(workspace, state_root)?;
+            let mut coordinator = Coordinator::new(Arc::new(runtime))?;
+            coordinator.unix_transport = true;
+            Self::spawn(coordinator)
+        };
+        start().map_err(|_: anyhow::Error| anyhow!("application service startup failed"))
+    }
+
+    /// Stop only if all earlier admissions and worker cleanup have completed.
+    /// Commands behind a successful stop are rejected, never accepted then cancelled.
+    pub(crate) fn stop_if_idle(&self) -> Result<bool> {
+        self.call(Action::StopIfIdle).map(|reply| reply.is_some())
+    }
+
+    pub(crate) fn is_finished(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_none_or(|worker| worker.is_finished())
+    }
+
     fn start_with_loader(load: impl FnOnce() -> Result<ServiceRuntime>) -> Result<Self> {
         let start = || Self::spawn(Coordinator::new(Arc::new(load()?))?);
         start().map_err(|_| anyhow!("application service startup failed"))
@@ -51,32 +76,35 @@ impl PersistentService {
                 loop {
                     let now = Instant::now();
                     coordinator.tick(now);
-                    let idle = coordinator.connections.is_empty()
-                        && coordinator.actors.is_empty()
-                        && coordinator.operations.admitted() == 0
-                        && coordinator.pending.is_empty()
-                        && coordinator.turn_preparation.is_none()
-                        && coordinator.auth_work.is_none()
-                        && coordinator.login.is_none();
+                    let idle = coordinator.is_idle();
                     if !idle {
                         idle_since = now;
                     }
-                    if idle
-                        && now.duration_since(started) >= Duration::from_secs(10)
-                        && now.duration_since(idle_since) >= Duration::from_secs(60)
-                    {
-                        break;
-                    }
                     match receiver.recv_timeout(Duration::from_millis(5)) {
                         Ok(command) => {
+                            let stopping = matches!(command.action, Action::StopIfIdle);
                             let result = if Instant::now() >= command.deadline {
                                 Err(anyhow!(super::Code::RequestTimeout.message()))
                             } else {
                                 execute(&mut coordinator, command.action, command.deadline)
                             };
+                            let stopped = stopping && matches!(&result, Ok(Some(_)));
                             let _ = command.response.try_send(result);
+                            if stopped {
+                                // No accepted work exists; do not enter owner-drop cancellation.
+                                return;
+                            }
                         }
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                            // Check expiry only after giving queued admissions priority. A send
+                            // racing this exit gets a closed response channel, not acceptance.
+                            if idle
+                                && now.duration_since(started) >= Duration::from_secs(10)
+                                && now.duration_since(idle_since) >= Duration::from_secs(60)
+                            {
+                                return;
+                            }
+                        }
                         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
                     }
                 }
@@ -176,6 +204,7 @@ fn execute(
 ) -> Result<Option<String>> {
     let protocol_error = |code: super::Code| anyhow!(code.message());
     match action {
+        Action::StopIfIdle => Ok(coordinator.is_idle().then(|| "stopped".to_owned())),
         Action::Connect => coordinator
             .connect(Instant::now())
             .map(Some)
@@ -231,6 +260,101 @@ impl Drop for PersistentService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wait_for_completion(service: &PersistentService) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !service.is_finished() {
+            assert!(Instant::now() < deadline, "coordinator did not exit");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn unix_service_refuses_busy_stop_then_exits_without_accepting_more_connections() {
+        let temp = tempfile::tempdir().unwrap();
+        let service =
+            PersistentService::start_unix(temp.path().to_owned(), temp.path().join("state"))
+                .unwrap();
+        let connection = service.connect().unwrap();
+        assert!(!service.stop_if_idle().unwrap());
+        assert!(!service.is_finished());
+        service.submit(&connection, br#"{"protocol_version":2,"kind":"request","request_id":"init","instance_id":null,"connection_id":null,"session_id":null,"operation_id":null,"control":null,"method":"initialize","payload":{"supported_protocol_versions":[2]}}"#).unwrap();
+        let record: serde_json::Value =
+            serde_json::from_str(&service.next_record(&connection).unwrap().unwrap()).unwrap();
+        assert!(record["error"].is_null(), "{record}");
+        assert_eq!(
+            record["payload"]["capabilities"]["transports"],
+            serde_json::json!(["unix"])
+        );
+        service.disconnect(&connection).unwrap();
+        assert!(service.stop_if_idle().unwrap());
+        wait_for_completion(&service);
+        assert!(service.connect().is_err());
+    }
+
+    #[test]
+    fn preparation_blocks_stop_until_worker_completion() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = Arc::new(
+            ServiceRuntime::load_unix(temp.path().to_owned(), temp.path().join("state")).unwrap(),
+        );
+        let mut coordinator = Coordinator::new(Arc::clone(&runtime)).unwrap();
+        let (release, released) = bounded(1);
+        coordinator.turn_preparation = Some(super::super::PendingTurnPreparation {
+            connection: "disconnected".into(),
+            request: serde_json::from_value(serde_json::json!({
+                "protocol_version":2,"kind":"request","request_id":"prepare",
+                "method":"turn.start","payload":{}
+            }))
+            .unwrap(),
+            deadline: Instant::now() + Duration::from_secs(30),
+            worker: thread::spawn(move || {
+                released.recv().unwrap();
+                Ok(runtime)
+            }),
+        });
+        let service = PersistentService::spawn(coordinator).unwrap();
+        assert!(!service.stop_if_idle().unwrap());
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !service.stop_if_idle().unwrap() {
+            assert!(Instant::now() < deadline, "preparation did not settle");
+            thread::sleep(Duration::from_millis(1));
+        }
+        wait_for_completion(&service);
+    }
+
+    #[test]
+    fn queued_stop_rejects_later_admissions() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime =
+            ServiceRuntime::load_unix(temp.path().to_owned(), temp.path().join("state")).unwrap();
+        let coordinator = Coordinator::new(Arc::new(runtime)).unwrap();
+        assert_eq!(
+            super::super::capabilities(coordinator.unix_transport)["transports"],
+            serde_json::json!([])
+        );
+        let service = PersistentService::spawn(coordinator).unwrap();
+        let (response, stopped) = bounded(1);
+        service
+            .commands
+            .try_send(Command {
+                action: Action::StopIfIdle,
+                deadline: Instant::now() + Duration::from_secs(30),
+                response,
+            })
+            .unwrap();
+        // This admission is behind the stop even if the worker has not processed it yet.
+        assert!(service.connect().is_err());
+        assert!(
+            stopped
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap()
+                .is_some()
+        );
+        wait_for_completion(&service);
+    }
 
     #[test]
     fn startup_errors_do_not_expose_settings_or_auth_secrets() {

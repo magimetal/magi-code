@@ -1,0 +1,257 @@
+//! Real processes and sockets; synthetic execution is confined to this test binary.
+use super::*;
+use serde_json::{Value, json};
+use std::process::{Child, Command, Stdio};
+
+const CHILD_TEST: &str = "service::unix::survival_tests::synthetic_process_child";
+const ROOT_ENV: &str = "MAGI_SYNTHETIC_SOCKET_TEST_ROOT";
+const ROLE_ENV: &str = "MAGI_SYNTHETIC_SOCKET_TEST_ROLE";
+
+struct TestProcess(Child);
+impl Drop for TestProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn spawn_child(root: &Path, role: &str) -> TestProcess {
+    TestProcess(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CHILD_TEST, "--nocapture"])
+            .env(ROOT_ENV, root)
+            .env(ROLE_ENV, role)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+fn wait_until(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !ready() {
+        assert!(
+            Instant::now() < deadline,
+            "synthetic process did not settle"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+struct Frontend {
+    socket: UnixStream,
+    instance: Value,
+    connection: Value,
+}
+impl Frontend {
+    fn connect(identity: &Identity) -> Self {
+        let mut socket = UnixStream::connect(&identity.socket).unwrap();
+        send_json(
+            &mut socket,
+            &Hello {
+                version: VERSION.into(),
+                workspace: identity.workspace.clone(),
+                state_root: identity.state_root.clone(),
+                action: "connect".into(),
+            },
+        )
+        .unwrap();
+        let hello: Reply =
+            serde_json::from_slice(&read_line(&mut socket, HANDSHAKE_LIMIT).unwrap()).unwrap();
+        assert_eq!(hello.status, "ready");
+        let mut frontend = Self {
+            socket,
+            instance: Value::Null,
+            connection: Value::Null,
+        };
+        let init = frontend.call(
+            "initialize",
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            json!({"supported_protocol_versions":[2],"requested_capabilities":[]}),
+        );
+        frontend.instance = init["instance_id"].clone();
+        frontend.connection = init["connection_id"].clone();
+        frontend
+    }
+
+    fn call(
+        &mut self,
+        method: &str,
+        session: Value,
+        control: Value,
+        operation: Value,
+        payload: Value,
+    ) -> Value {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        send_json(
+            &mut self.socket,
+            &json!({
+                "protocol_version":2,"kind":"request","request_id":request_id,
+                "instance_id":self.instance,"connection_id":self.connection,
+                "session_id":session,"control":control,"operation_id":operation,
+                "method":method,"payload":payload,
+            }),
+        )
+        .unwrap();
+        loop {
+            let reply: Value = serde_json::from_slice(
+                &read_line(&mut self.socket, crate::service::protocol::MAX_RECORD_BYTES).unwrap(),
+            )
+            .unwrap();
+            if reply["kind"] == "response" && reply["request_id"] == request_id {
+                assert!(reply["error"].is_null(), "{reply}");
+                return reply["payload"].clone();
+            }
+        }
+    }
+}
+
+#[test]
+fn synthetic_process_child() {
+    let Some(root) = std::env::var_os(ROOT_ENV) else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let identity = Identity::resolve(&root, &root.join("state")).unwrap();
+    match std::env::var(ROLE_ENV).unwrap().as_str() {
+        "daemon" => {
+            let runtime = tempfile::TempDir::new().unwrap();
+            let (release, wait) = crossbeam_channel::bounded(1);
+            let service = Arc::new(PersistentService::synthetic_socket_fixture(&runtime, wait));
+            let _lock = lock_identity(&identity).unwrap();
+            let listener = UnixListener::bind(&identity.socket).unwrap();
+            fs::set_permissions(&identity.socket, fs::Permissions::from_mode(0o600)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            fs::write(root.join("ready"), "").unwrap();
+            let mut clients = Vec::new();
+            let mut released = false;
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !service.is_finished() {
+                assert!(Instant::now() < deadline, "daemon fixture timed out");
+                if !released && root.join("release").exists() {
+                    release.send(()).unwrap();
+                    released = true;
+                }
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let first_frontend = clients.is_empty();
+                        let service = Arc::clone(&service);
+                        let identity = identity.clone();
+                        let root = root.clone();
+                        clients.push(thread::spawn(move || {
+                            let _ = serve(stream, &identity, &service, &AtomicBool::new(false));
+                            // The first socket is the submitting frontend. serve has now
+                            // synchronously disconnected it from the real coordinator.
+                            if first_frontend {
+                                fs::write(root.join("disconnected"), "").unwrap();
+                            }
+                        }));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(error) => panic!("listener failed: {error}"),
+                }
+            }
+            for client in clients {
+                client.join().unwrap();
+            }
+            drop(service);
+            fs::remove_file(&identity.socket).unwrap();
+        }
+        "frontend" => {
+            let mut frontend = Frontend::connect(&identity);
+            let session = frontend.call(
+                "session.create",
+                Value::Null,
+                Value::Null,
+                json!("create"),
+                json!({}),
+            )["session_id"]
+                .clone();
+            let claim = frontend.call(
+                "session.claim",
+                session.clone(),
+                Value::Null,
+                json!("claim"),
+                json!({}),
+            );
+            let accepted = frontend.call(
+                "turn.start",
+                session.clone(),
+                json!({"grant_id":claim["grant_id"],"generation":claim["generation"]}),
+                json!("surviving-turn"),
+                json!({"prompt":"Read the synthetic fixture"}),
+            );
+            assert_eq!(accepted["status"], "accepted");
+            fs::write(
+                root.join("accepted.tmp"),
+                serde_json::to_vec(&json!({"session":session,"instance":frontend.instance}))
+                    .unwrap(),
+            )
+            .unwrap();
+            fs::rename(root.join("accepted.tmp"), root.join("accepted")).unwrap();
+            // Keep the socket alive until the parent kills this process, not graceful EOF.
+            loop {
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
+        role => panic!("unknown test role: {role}"),
+    }
+}
+
+#[test]
+fn accepted_synthetic_turn_survives_frontend_process_death_and_rejects_busy_stop() {
+    let root = tempfile::TempDir::new().unwrap();
+    let identity = Identity::resolve(root.path(), &root.path().join("state")).unwrap();
+    let mut daemon = spawn_child(root.path(), "daemon");
+    wait_until(|| root.path().join("ready").exists());
+    let mut frontend = spawn_child(root.path(), "frontend");
+    wait_until(|| root.path().join("accepted").exists());
+    let accepted: Value =
+        serde_json::from_slice(&fs::read(root.path().join("accepted")).unwrap()).unwrap();
+    frontend.0.kill().unwrap();
+    assert!(!frontend.0.wait().unwrap().success());
+    wait_until(|| root.path().join("disconnected").exists());
+    // No frontend remains, and the worker is blocked before producing output.
+    assert_eq!(request(&identity, "stop").unwrap().status, "busy");
+    assert!(daemon.0.try_wait().unwrap().is_none());
+    fs::write(root.path().join("release"), "").unwrap();
+
+    let mut reconnected = Frontend::connect(&identity);
+    assert_eq!(reconnected.instance, accepted["instance"]);
+    let mut outcome = Value::Null;
+    wait_until(|| {
+        outcome = reconnected.call(
+            "operation.lookup",
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            json!({"target_instance_id":accepted["instance"],"operation_id":"surviving-turn"}),
+        );
+        outcome["state"] == "terminal"
+    });
+    assert_eq!(outcome["result"]["persistence"], "committed");
+    let claimed = reconnected.call(
+        "session.claim",
+        accepted["session"].clone(),
+        Value::Null,
+        json!("reclaim"),
+        json!({}),
+    );
+    assert_eq!(claimed["snapshot"]["phase"], "idle");
+    assert_eq!(claimed["snapshot"]["terminal"]["status"], "completed");
+    assert_eq!(
+        claimed["snapshot"]["terminal"]["assistant_text"],
+        "before tool\n\nafter tool"
+    );
+    assert!(daemon.0.try_wait().unwrap().is_none());
+    drop(reconnected);
+    wait_until(|| request(&identity, "stop").unwrap().status == "stopped");
+    wait_until(|| daemon.0.try_wait().unwrap().is_some());
+    assert!(daemon.0.wait().unwrap().success());
+    assert!(!identity.socket.exists());
+}

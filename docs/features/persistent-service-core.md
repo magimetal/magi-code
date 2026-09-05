@@ -2,7 +2,7 @@
 
 The library exports `PersistentService`, an in-process adapter boundary for [RFC-0002](../rfc/0002-persistent-service-protocol.md). It loads the normal runtime and runs one coordinator thread. Turns use the existing service turn manager and agent runner—not another execution loop.
 
-This is **not** a Unix socket, launch command, singleton installer, or reconnecting UI. Initialization reports no available transports. `magi-code --app service` still uses version 1 and cancels/drains on EOF. Socket framing, permissions, discovery, write deadlines, and transport preflight remain #503 work.
+`PersistentService::start()` is transport-independent and reports no available transports. The separate [Unix daemon adapter](unix-daemon.md) provides socket framing, authenticated endpoints, lifetime locking, launch commands, and write deadlines. `magi-code --app service` still uses version 1 and cancels/drains on EOF.
 
 ## Adapter lifecycle
 
@@ -33,4 +33,4 @@ Credential status, readiness checks, and logout share one bounded worker slot; o
 
 `cargo test --quiet --lib service::` exercises synthetic tool execution across disconnect, zero-client cleanup, late claim, explicit Stop after reclaim, independent sessions, lost acceptance, outcome retention/capacity, queue overflow, persistence failure, scoped login cancellation, settings completion, and unchanged stdio behavior. Tests use temporary stores and synthetic workers/providers.
 
-The transport-independent entrypoint is exercised by tests, but these checks do not establish socket permissions, singleton launch races, physical-terminal behavior, OS survival, signed-helper packaging, or consumer preflight compatibility. Those remain integration/release work; do not advertise a Unix transport from this core alone.
+Core tests alone do not establish socket permissions, singleton launch races, physical-terminal behavior, OS survival, signed-helper packaging, or consumer preflight compatibility. See the [Unix adapter verification limits](unix-daemon.md#verification-limits) for process tests and remaining platform gates.
