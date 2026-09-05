@@ -3,36 +3,54 @@ use crate::sessions::Session;
 
 #[test]
 fn subagent_schema_valid_output_sets_structured_output() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let provider = Arc::new(SchemaRetryProvider::new(false));
-    let mut cfg = config(provider.clone(), temp.path());
-    cfg.profiles.insert(
-        "tars-code-writing-execution".to_string(),
-        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
-    );
+    for (usage, expected_total) in [
+        (None, None),
+        (Some(Usage::default()), Some(0)),
+        (
+            Some(Usage {
+                input: 40,
+                output: 2,
+                total: 123,
+                ..Usage::default()
+            }),
+            Some(246),
+        ),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut provider = SchemaRetryProvider::new(false);
+        provider.usage = usage;
+        let provider = Arc::new(provider);
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.profiles.insert(
+            "tars-code-writing-execution".to_string(),
+            profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+        );
 
-    let output = run_subagents(
-        SubagentsArgs {
-            concurrency: Some(1),
-            tasks: vec![SubagentTask {
-                intent: "implement".into(),
-                agent: None,
-                identity: Some("tars-code-writing-execution".into()),
-                context: None,
-                cwd: None,
-            }],
-        },
-        cfg,
-    )
-    .unwrap();
+        let output = run_subagents(
+            SubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "implement".into(),
+                    agent: None,
+                    identity: Some("tars-code-writing-execution".into()),
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
 
-    let result = &output.results[0];
-    assert_eq!(result.status, SubagentStatus::Completed);
-    assert_eq!(
-        result.structured_output.as_ref().unwrap()["phase"],
-        "IMPLEMENT"
-    );
-    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+        let result = &output.results[0];
+        assert_eq!(result.status, SubagentStatus::Completed);
+        assert_eq!(
+            result.structured_output.as_ref().unwrap()["phase"],
+            "IMPLEMENT"
+        );
+        assert_eq!(provider.requests.lock().unwrap().len(), 2);
+        assert_eq!(result.total_tokens, expected_total);
+        assert_eq!(output.summary.total_tokens, expected_total);
+    }
 }
 
 #[test]
@@ -460,6 +478,16 @@ fn assert_child_auto_compaction_run(
         result.error
     );
     assert!(result.output.contains("child continued after compaction"));
+    let compaction_total = (expected_compactions as u64).saturating_mul(29);
+    assert_eq!(result.total_tokens, Some(compaction_total));
+    assert_eq!(output.summary.total_tokens, Some(compaction_total));
+    let usage = result.usage.expect("compaction usage retained");
+    assert_eq!(
+        usage.whole_run.effective_input,
+        expected_compactions as u64 * 17
+    );
+    assert_eq!(usage.whole_run.output, expected_compactions as u64 * 3);
+    assert_eq!(usage.whole_run.cache_read, expected_compactions as u64 * 5);
     assert_eq!(
         provider.requests.lock().unwrap().len(),
         expected_provider_requests

@@ -52,6 +52,13 @@ pub(crate) fn compaction_success_message(result: &CompactionResult) -> String {
 }
 
 pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<CompactionResult>> {
+    compact_session_observed(job, &mut |_, _| Ok(()))
+}
+
+pub(crate) fn compact_session_observed(
+    job: CompactSessionJob,
+    observe: &mut dyn FnMut(&str, &ProviderEvent) -> anyhow::Result<()>,
+) -> anyhow::Result<Option<CompactionResult>> {
     let (active_provider, active_model) = active_compaction_defaults(&job.active_config);
     let compaction_config = job
         .settings
@@ -88,6 +95,7 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
             additional_instructions: job.additional_instructions.as_deref(),
         },
         Some(job.settings.provider_stream.semantic_progress_timeout()),
+        observe,
     )
 }
 
@@ -167,12 +175,13 @@ pub(crate) struct CompactionProviderRun<'a> {
 pub(crate) fn compact_session_with_provider(
     run: CompactionProviderRun<'_>,
 ) -> anyhow::Result<Option<CompactionResult>> {
-    compact_session_with_provider_and_timeout(run, None)
+    compact_session_with_provider_and_timeout(run, None, &mut |_, _| Ok(()))
 }
 
 fn compact_session_with_provider_and_timeout(
     run: CompactionProviderRun<'_>,
     semantic_progress_timeout: Option<std::time::Duration>,
+    observe: &mut dyn FnMut(&str, &ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<Option<CompactionResult>> {
     let session_snapshot = capture_session_snapshot(run.session.path())?;
     let snapshot = run.session.read_events_tolerant_bounded(
@@ -202,6 +211,7 @@ fn compact_session_with_provider_and_timeout(
     run.provider
         .stream_cancellable(request, run.cancellation, &mut |event| {
             run.cancellation.check()?;
+            observe(run.provider_id, &event)?;
             match event {
                 ProviderEvent::TextDelta(delta) => raw_summary.push_str(&delta),
                 ProviderEvent::ServiceTier(tier) => returned_service_tier = Some(tier.clone()),
@@ -947,6 +957,7 @@ mod tests {
                 custom_instructions: None,
             },
             Some(timeout),
+            &mut |_, _| Ok(()),
         )
         .unwrap()
         .unwrap();

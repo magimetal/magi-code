@@ -220,7 +220,7 @@ pub(super) fn start_child_compaction_server_for_requests_with_expected_scope(
         let payload = format!(
             "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
             json!({"choices":[{"delta":{"content":summary}}]}),
-            json!({"choices":[{"finish_reason":"stop"}]}),
+            json!({"choices":[{"finish_reason":"stop"}], "usage":{"prompt_tokens":17,"completion_tokens":3,"total_tokens":29,"prompt_tokens_details":{"cached_tokens":5}}}),
         );
         for _ in 0..expected_requests {
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -397,6 +397,7 @@ pub(super) struct SchemaRetryProvider {
     pub(super) requests: Mutex<Vec<ProviderRequest>>,
     pub(super) always_invalid: bool,
     pub(super) invalid_output: String,
+    pub(super) usage: Option<Usage>,
 }
 
 impl SchemaRetryProvider {
@@ -409,6 +410,7 @@ impl SchemaRetryProvider {
             requests: Mutex::new(Vec::new()),
             always_invalid,
             invalid_output: invalid_output.to_string(),
+            usage: None,
         }
     }
 }
@@ -439,6 +441,9 @@ impl Provider for SchemaRetryProvider {
                 })
                 .to_string(),
             ))?;
+        }
+        if let Some(usage) = &self.usage {
+            on_event(ProviderEvent::Usage(usage.clone()))?;
         }
         on_event(ProviderEvent::Done)?;
         Ok(())

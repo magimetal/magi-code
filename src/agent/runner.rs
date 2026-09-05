@@ -65,7 +65,10 @@ fn emit_compaction_fast_observation(
         model: result.model.clone(),
         requested_service_tier: requested_service_tier.to_string(),
         outcome: result.fast_outcome.clone(),
-        request_sequence: super::next_request_sequence(request_sequence),
+        // Compaction already reserved this request's sequence before streaming.
+        request_sequence: request_sequence
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .saturating_sub(1),
         run_order: None,
     })
 }
@@ -846,6 +849,93 @@ mod primary_agent_tests {
     }
 
     #[test]
+    fn prepared_agent_leaves_existing_disk_context_cache_untouched() {
+        struct ReplyProvider;
+        impl crate::providers::Provider for ReplyProvider {
+            fn stream_cancellable(
+                &self,
+                _request: crate::providers::ProviderRequest,
+                _cancellation: &crate::cancellation::AgentCancellation,
+                on_event: &mut dyn FnMut(crate::providers::ProviderEvent) -> anyhow::Result<()>,
+            ) -> anyhow::Result<()> {
+                on_event(crate::providers::ProviderEvent::TextDelta("reply".into()))?;
+                on_event(crate::providers::ProviderEvent::Done)
+            }
+        }
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "test-access".into(),
+                refresh: None,
+                expires: Some(4102444800),
+                account_id: Some("test-account".into()),
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+        std::fs::create_dir_all(&paths.cache).unwrap();
+        let legacy_snapshot = paths.cache.join(format!("{}.json", "a".repeat(64)));
+        let original = b"legacy diagnostic snapshot: leave unchanged";
+        std::fs::write(&legacy_snapshot, original).unwrap();
+        let config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
+        let session = crate::sessions::SessionManager::new(paths.sessions.clone())
+            .create()
+            .unwrap();
+        let mut options = ProviderRunOptions {
+            settings: Some(Settings::default()),
+            prompt: "first",
+            session: Some(&session),
+            cwd: temp.path(),
+            output_sink: None,
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            herdr_reporter: None,
+            invocation_mode: InvocationMode::Print,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        };
+        let prepared = preparation::prepare(
+            &config,
+            &[],
+            &SkillDiscovery::default(),
+            &mut options,
+            crate::cancellation::AgentCancellation::default(),
+        )
+        .unwrap();
+        for prompt in ["first", "second with more history"] {
+            prepared
+                .parent_agent_for_provider
+                .run_print_with_tools(&ReplyProvider, prompt, None, Some(&session), temp.path())
+                .unwrap();
+        }
+        let events = session.read_events().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type == "user_input")
+                .count(),
+            2
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.event_type == "context_cache")
+        );
+        assert_eq!(std::fs::read(&legacy_snapshot).unwrap(), original);
+        let cache_files = std::fs::read_dir(&paths.cache)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(cache_files, vec![legacy_snapshot]);
+    }
+
+    #[test]
     fn primary_agent_none_preserves_main_prompt() {
         let agent = base_agent();
         let before = agent.system_prompt().to_string();
@@ -1147,7 +1237,7 @@ mod primary_agent_tests {
                             .to_string()
                         } else {
                             format!(
-                                "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+                                "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":17,\"completion_tokens\":3,\"total_tokens\":29}}}}\n\ndata: [DONE]\n\n"
                             )
                         };
                         let response = format!(
@@ -1546,6 +1636,21 @@ mod primary_agent_tests {
         );
         assert!(output.text.contains("continued done"));
         assert_eq!(output.tool_results.len(), 1);
+        // Both summary requests plus the final response report 29 tokens each.
+        assert_eq!(output.total_tokens, Some(87));
+        assert_eq!(
+            sink.events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    OutputEvent::UsageSnapshot {
+                        final_usage: true,
+                        ..
+                    }
+                ))
+                .count(),
+            3
+        );
         assert!(String::from_utf8_lossy(&requests[2]).contains("IN_TURN_CONTEXT_OVERFLOW_MARKER"));
         assert_no_failed_turn_status(&session);
     }

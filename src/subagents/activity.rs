@@ -61,6 +61,7 @@ pub(super) struct ActiveCompactionActivity {
 
 #[derive(Debug, Default)]
 pub(super) struct UsageAccumulator {
+    pub(super) totals: crate::agent::provider_stream::RequestTokenTotals,
     cumulative: crate::output::NormalizedUsageSnapshot,
     active_sequence: Option<u64>,
     active: Option<crate::output::NormalizedUsageSnapshot>,
@@ -386,6 +387,10 @@ impl SubagentActivitySink {
 }
 
 impl AgentOutputSink for SubagentActivitySink {
+    fn request_token_total(&mut self, sequence: u64, total: u64) -> anyhow::Result<()> {
+        self.usage_by_request.totals.observe(sequence, total);
+        Ok(())
+    }
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
         if self.cancellation.is_canceled() {
             return Ok(());

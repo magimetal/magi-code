@@ -636,48 +636,72 @@ pub(crate) struct ParsedUsage {
 fn parse_usage(value: &Value) -> Option<ParsedUsage> {
     let usage = value
         .pointer("/usage")
-        .or_else(|| value.pointer("/response/usage"))?;
-    let input_value = usage
+        .filter(|usage| usage.is_object())
+        .or_else(|| value.pointer("/response/usage"))?
+        .as_object()?;
+    let input_tokens = usage
         .get("input_tokens")
-        .or_else(|| usage.get("prompt_tokens"));
-    let input_tokens = input_value.and_then(Value::as_u64);
-    let input = input_tokens.unwrap_or_default();
-    let output_value = usage
+        .and_then(Value::as_u64)
+        .or_else(|| usage.get("prompt_tokens").and_then(Value::as_u64));
+    let output_tokens = usage
         .get("output_tokens")
-        .or_else(|| usage.get("completion_tokens"));
-    let output = output_value.and_then(Value::as_u64).unwrap_or_default();
-    let cache_read_value = usage
+        .and_then(Value::as_u64)
+        .or_else(|| usage.get("completion_tokens").and_then(Value::as_u64));
+    let cache_read_tokens = usage
         .get("input_tokens_details")
         .and_then(|d| d.get("cached_tokens"))
+        .and_then(Value::as_u64)
         .or_else(|| {
             usage
                 .get("prompt_tokens_details")
                 .and_then(|d| d.get("cached_tokens"))
+                .and_then(Value::as_u64)
         });
-    let cache_read = cache_read_value.and_then(Value::as_u64).unwrap_or_default();
-    let cache_write_value = usage
+    let cache_write_tokens = usage
         .get("cache_write_tokens")
+        .and_then(Value::as_u64)
         .or_else(|| {
             usage
                 .get("input_tokens_details")
                 .and_then(|d| d.get("cache_write_tokens"))
+                .and_then(Value::as_u64)
         })
         .or_else(|| {
             usage
                 .get("prompt_tokens_details")
                 .and_then(|d| d.get("cache_write_tokens"))
+                .and_then(Value::as_u64)
         });
-    let cache_write = cache_write_value
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let total_value = usage.get("total_tokens");
-    let total = total_value
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| input.saturating_add(output));
-    let reasoning_value = usage
+    let total_tokens = usage.get("total_tokens").and_then(Value::as_u64);
+    let reasoning_tokens = usage
         .get("output_tokens_details")
-        .and_then(|d| d.get("reasoning_tokens"));
-    let reasoning_tokens = reasoning_value.and_then(Value::as_u64);
+        .and_then(|d| d.get("reasoning_tokens"))
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            usage
+                .get("completion_tokens_details")
+                .and_then(|d| d.get("reasoning_tokens"))
+                .and_then(Value::as_u64)
+        });
+    // Only parsed counters establish usage; missing or malformed values are unknown.
+    if [
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        total_tokens,
+        reasoning_tokens,
+    ]
+    .iter()
+    .all(Option::is_none)
+    {
+        return None;
+    }
+    let input = input_tokens.unwrap_or_default();
+    let output = output_tokens.unwrap_or_default();
+    let cache_read = cache_read_tokens.unwrap_or_default();
+    let cache_write = cache_write_tokens.unwrap_or_default();
+    let total = total_tokens.unwrap_or_else(|| input.saturating_add(output));
     Some(ParsedUsage {
         usage: Usage {
             input,
@@ -690,12 +714,12 @@ fn parse_usage(value: &Value) -> Option<ParsedUsage> {
         input_tokens,
         reasoning_tokens,
         presence: UsagePresence {
-            input: input_value.is_some(),
-            output: output_value.is_some(),
-            cache_read: cache_read_value.is_some(),
-            cache_write: cache_write_value.is_some(),
-            total: total_value.is_some(),
-            reasoning: reasoning_value.is_some(),
+            input: input_tokens.is_some(),
+            output: output_tokens.is_some(),
+            cache_read: cache_read_tokens.is_some(),
+            cache_write: cache_write_tokens.is_some(),
+            total: total_tokens.is_some(),
+            reasoning: reasoning_tokens.is_some(),
         },
     })
 }
@@ -999,6 +1023,89 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(root_wins.usage.cache_write, 7);
+    }
+
+    #[test]
+    fn parse_usage_ignores_unknown_counters_but_preserves_zero() {
+        let mut parser = StreamParser::default();
+        for usage in [json!(null), json!([]), json!("usage"), json!(42), json!({})] {
+            let frame = json!({"usage": usage});
+            assert_eq!(parse_usage(&frame), None, "{frame}");
+            assert!(
+                parser
+                    .push_chunk(&format!("data: {frame}\n\n"))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert_eq!(parse_usage(&json!({})), None);
+        for counter in [
+            json!(null),
+            json!("0"),
+            json!(-1),
+            json!(1.5),
+            json!(true),
+            json!([]),
+            json!({}),
+        ] {
+            let mut frame = json!({"usage": {
+                "input_tokens": counter,
+                "output_tokens": counter,
+                "total_tokens": counter,
+                "input_tokens_details": {"cached_tokens": counter},
+                "cache_write_tokens": counter,
+                "output_tokens_details": {"reasoning_tokens": counter}
+            }});
+            assert_eq!(parse_usage(&frame), None, "{frame}");
+            frame["usage"]["output_tokens"] = json!(0);
+            let parsed = parse_usage(&frame).unwrap();
+            assert_eq!(parsed.input_tokens, None);
+            assert_eq!(parsed.usage.output, 0);
+            assert_eq!(
+                parsed.presence,
+                UsagePresence {
+                    output: true,
+                    ..Default::default()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn parse_usage_chat_reasoning_falls_back_to_valid_numeric_counters() {
+        for primary in [json!(null), json!("invalid"), json!(0), json!(3)] {
+            let parsed = parse_usage(&json!({"usage": {
+                "input_tokens": null, "prompt_tokens": 0,
+                "output_tokens": null, "completion_tokens": 8,
+                "output_tokens_details": {"reasoning_tokens": primary},
+                "completion_tokens_details": {"reasoning_tokens": 5}
+            }}))
+            .unwrap();
+            assert_eq!(parsed.input_tokens, Some(0));
+            assert_eq!(parsed.usage.output, 8);
+            assert_eq!(parsed.reasoning_tokens, primary.as_u64().or(Some(5)));
+            assert!(parsed.presence.input && parsed.presence.output && parsed.presence.reasoning);
+        }
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(
+                "data: {\"usage\":{\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\n",
+            )
+            .unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [ProviderEvent::UsageObserved(UsageObservation {
+                usage: Usage {
+                    reasoning_tokens: Some(0),
+                    ..
+                },
+                presence: UsagePresence {
+                    reasoning: true,
+                    input: false,
+                    ..
+                }
+            })]
+        ));
     }
 
     #[test]

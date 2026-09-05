@@ -78,7 +78,7 @@ If full assembled request exceeds `agent.context.max_tokens - agent.context.rese
 
 `agent.context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
 
-Reusable context diagnostics may be cached under `~/.magi-code/cache`. Cache keys are SHA-256 hex digests over provider, model, stable system prompt, ordered structured conversation input, and file fingerprints when present. These are local diagnostics only; provider-side cache hits are opportunistic and not promised.
+Normal runs do not read or write diagnostic conversation snapshots under `~/.magi-code/cache`. Token counting and replay reuse stay in memory; old snapshot files are left untouched. This is separate from provider-side prompt caching, whose hits remain opportunistic.
 
 OpenAI Codex and custom-provider model catalogs are cached under `~/.magi-code/cache/model-catalog/<provider>.json`. Catalog cache entries contain sanitized model identifiers and display metadata only, never API keys, OAuth tokens, bearer headers, account ids, or raw provider responses. Context budgets use only explicit context/input metadata; output-token limits remain separate output metadata and are never used as context-window fallback.
 

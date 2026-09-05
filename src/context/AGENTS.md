@@ -2,7 +2,7 @@
 # src/context KNOWLEDGE BASE
 
 ## OVERVIEW
-Context assembly and accounting: replay selection, token budgets, cache records, and provider-visible context limits. Derived context never becomes durable session truth.
+Context assembly and accounting: replay selection, token budgets, in-memory reuse, and provider-visible context limits. Derived context never becomes durable session truth.
 
 ## STRUCTURE
 ```text
@@ -10,7 +10,8 @@ src/context/
 ├── mod.rs       # context types and assembly facade
 ├── replay.rs    # replay/context item selection and filtering
 ├── tokens.rs    # token estimates and budget accounting
-├── cache.rs     # derived cache keys/entries and invalidation
+├── replay_cache.rs # bounded in-memory replay reuse
+├── cache.rs     # test-only conversation material for replay checks
 └── tests/       # context coverage; no child guide
 ```
 
@@ -20,11 +21,11 @@ src/context/
 | Context boundary | `mod.rs` | Typed context input/output and limits. |
 | Replay | `replay.rs` | Session events → valid provider context. |
 | Budgets | `tokens.rs` | Token estimates, truncation, and usage accounting. |
-| Cache | `cache.rs` | Derived reuse; source remains session/prompt data. |
+| Cache | `replay_cache.rs` | In-memory reuse; source remains session/prompt data. |
 
 ## CONVENTIONS
 - Filter malformed, local-only, display-only, and disallowed events before provider context; preserve replay ordering and bounded diagnostics.
-- Use original durable session data as the replay source. Cache keys/entries are derived and must invalidate when source or settings change.
+- Use original durable session data as the replay source. In-memory reuse must invalidate when source or settings change. Normal runs do not read or write disk conversation snapshots; existing snapshots stay untouched.
 - Keep token/context budgets explicit, deterministic, and bounded; truncation must not turn partial diagnostics into provider messages.
 - Separate provider-visible conversation items from TUI state, hook records, raw tool output, and renderer metadata.
 - Add focused tests for ordering, byte/token caps, cache invalidation, and cancellation/failure replay behavior.

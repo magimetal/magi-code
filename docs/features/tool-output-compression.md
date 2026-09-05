@@ -37,6 +37,18 @@ No slash command, shell proxy, RTK dependency, or per-rule setting controls prod
 
 Compression changes what the next provider request sees. It does not mutate tool execution result, success flag, local transcript, or session artifact already storing/displaying raw output.
 
+Compression is selected only when the complete candidate (including its header) has
+strictly fewer locally counted text tokens than the original `ToolResult.content`
+under both embedded tokenizers, `o200k_base` and `cl100k_base`. Ties and larger
+candidates pass through unchanged. The active model is not available at this
+boundary; these are conservative local comparisons, not provider billing guarantees.
+Byte counts in the header describe captured streams, not token savings.
+
+Both captured streams must be available as strings in metadata or in complete
+`stdout:\n...\nstderr:\n...` content framing. Missing or incomplete framing passes
+through unchanged rather than inventing empty streams. Failed results with both
+streams empty also pass through, preserving content-only dispatch diagnostics.
+
 The failed empty `grep`/`ffgrep` diagnostic normalization above is an older provider-diagnostic exception: when a search fails with empty `ToolResult.content`, its captured non-empty stderr (or stdout) can be returned so the provider sees the error. This path is separate from curated compression and remains unchanged.
 
 ## Offline measurement prototype
@@ -158,7 +170,7 @@ read-only, scanned within line/file/result bounds, and discarded after counting.
 | Rule id | Recognized commands | Summary content |
 | --- | --- | --- |
 | `bash.git_status` | `git status` or `git --no-pager status` with `--short`, `--porcelain`, `--porcelain=v1`, or `-sb`; `--branch` may accompany one of these forms | Changed-file count, untracked count, branch/ahead-behind line when present, first capped status lines. Bare long-form status and `--branch` alone pass through. |
-| `bash.git_diff` | `git diff ...`, `git --no-pager diff ...`, or exactly one of `git -C <path> diff ...`, `git -C <path> --no-pager diff ...`, and `git --no-pager -C <path> diff ...`, with one unquoted cwd token using only ASCII letters, digits, `/`, `.`, `_`, or `-` and not starting with `-`, plus supported patch-shaped output | Files touched from `diff --git`, hunk count, insertion/deletion counts, first capped file list, capped stat lines when present. An empty normal diff is safe to summarize as zero files only when its command form is supported. |
+| `bash.git_diff` | `git diff ...`, `git --no-pager diff ...`, or exactly one of `git -C <path> diff ...`, `git -C <path> --no-pager diff ...`, and `git --no-pager -C <path> diff ...`, with one unquoted cwd token using only ASCII letters, digits, `/`, `.`, `_`, or `-` and not starting with `-`, plus supported patch-shaped output | Files touched from `diff --git`, hunk count, insertion/deletion counts, first capped file list, capped stat lines when present. Empty diffs pass through because the summary header costs more tokens. |
 | `bash.git_log` | `git log ... --oneline ...` or `git --no-pager log ... --oneline ...` without patch/stat/graph, decoration/parent/child, or output-format overrides | Non-empty commit line count and first 15 oneline subjects. Every non-empty output line must have an oneline commit-hash shape; otherwise the raw result passes through. |
 | `bash.cargo_check` | Human-readable `cargo check ...` or strict `cargo +<toolchain> check ...` without machine-readable or informational/output-shaping flags | Exit code, warning/error counts, compiler error codes, final cargo status, first capped diagnostics. The toolchain token is one `+` plus only ASCII letters, digits, `.`, `_`, or `-`. |
 | `bash.cargo_test` | Human-readable `cargo test ...` or strict `cargo +<toolchain> test ...` without machine-readable output flags, libtest `--list`/`--format` output-shaping flags (split or equal forms, including after `--`), or `--nocapture`/`--show-output`/`--no-capture` | Exit code, warning/error counts, compiler error codes, `test result:` lines, failing test names, first capped failure/panic context. |
@@ -226,28 +238,9 @@ Raw stdout:
 ?? notes.md
 ```
 
-Provider-visible summary:
-
-```text
-[tool_output_compression]
-tool: bash
-rule: bash.git_status
-command: git status --short --branch
-success: true
-exit_code: 0
-raw_stdout_bytes: 61
-raw_stderr_bytes: 0
-stdout_truncated: false
-stderr_truncated: false
-compression: curated
-
-changed_files: 2
-untracked_files: 1
-branch: ## main...origin/main [ahead 1]
-status_lines:
--  M src/lib.rs
-- ?? notes.md
-```
+This short result passes through unchanged: adding the compression header would
+cost more tokens. Larger status results can produce a summary containing file and
+untracked counts, the branch line, and the first capped status lines.
 
 ### `git diff -- src/lib.rs`
 
@@ -285,14 +278,14 @@ To add rule:
 2. Reject compound shell operators unless rule explicitly handles them safely.
 3. Summarize only existing `ToolResult.metadata` / `ToolResult.content`; never re-run command.
 4. Keep output deterministic: stable field order, fixed caps, no timestamps unless already in raw output and useful.
-5. Add unit tests for disabled passthrough, non-match passthrough, matched summary, and compound-command passthrough.
+5. Add unit tests for disabled passthrough, non-match passthrough, matched summary, missing-stream diagnostics, short-result passthrough, and compound-command passthrough. Keep the full-header token savings gate for every rule.
 6. Update this doc and [Tools and safety model](tools-and-safety.md) if provider-visible behavior changes.
 
 ## Limitations
 
 - No arbitrary shell-output compression.
 - No curated compression for `read`, `grep`, `hash_edit`, `write`, `subagents`, `web_search`, or `code_search`. Failed empty `grep`/`ffgrep` results still have the separate diagnostic normalization described above.
-- No token-ratio guarantee; summaries reduce common noisy outputs but preserve correctness by passing through when unrecognized or structurally incompatible.
+- No provider billing-token guarantee. Selection requires strict text-token savings under both embedded tokenizers, not the active provider's full request accounting. Other model tokenizers may differ.
 - No shell parsing beyond conservative token/operator checks. Exact fd redirects `2>&1` / `1>&2` are the only supported compound shell forms; commands containing quotes, escapes, parameter/command/brace/tilde expansions, glob syntax, or other uncertain shell syntax pass through unchanged, and every literal pipeline passes through unchanged.
 - Git rules are intentionally narrow: status requires an explicit short/porcelain form; diff requires supported patch-shaped output and passes through output-formatting/indicator and global options before the first exact `--`, while tokens after `--` are treated as pathspecs; cwd-qualified diff accepts only the three strict `-C <path>` prefix orders with one conservative path token; log requires plain oneline output with no patch/stat/graph, decoration, parent/child, or format override. Qualified status/log forms are not recognized.
 - Cargo machine-readable message formats, `-h`/`--help`, `--timings` and equal forms, `--future-incompat-report`, `--color=always` and split `--color always`, libtest `--list`, every libtest `--format` form (split/equal, including after `--`), and test output controls (`--nocapture`, `--show-output`, `--no-capture`, including after `--`) pass through unchanged. Strict toolchain qualification is limited to `cargo +<toolchain> check/test` with the documented ASCII token grammar.

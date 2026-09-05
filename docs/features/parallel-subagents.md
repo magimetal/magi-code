@@ -69,6 +69,13 @@ Schema-validated output:
 - Retry count is controlled by `agent.subagents.schema_validation_max_retries`; default `2`, valid range `0` to `5`.
 - Custodian delegation phases have built-in schemas for Plan, Research, Implement, Review, and Document outputs.
 
+Token totals:
+
+- Main and child totals include compaction summary requests and reported usage from retries, including schema retries. Each request uses its reported total, or normalized input plus output when both are known and no total was reported. Repeated snapshots replace earlier values for that request.
+- No reported total remains unknown (`null`); explicitly reported zero remains `0`. Missing usage is not estimated, so reported totals can be incomplete.
+- Failed children retain any known request totals. The batch total is available only when every child result has a known total.
+- Child totals exclude independently accounted nested children. Compaction usage uses the compaction provider's normalization and does not replace the active conversation's context-size estimate.
+
 Transient provider failures:
 
 - A child whose provider attempt ends with a retryable transport or stream error, or HTTP `408`, `425`, `429`, `500`, `502`, `503`, or `504`, is retried once in the same child run after a 2s backoff. Persisted runs retain the child session; `--no-session` repeats the original child prompt.
