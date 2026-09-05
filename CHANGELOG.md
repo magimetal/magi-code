@@ -29,6 +29,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Updated outdated provider schema and subagent preview tests to cover `ast_grep` outline mode and explicitly configured five-row previews.
 - Preserved tool dispatch errors during output compression and kept original output unless the complete summary saves tokens under both embedded tokenizers.
 - Kept missing provider usage distinct from reported zero and recognized Chat Completions reasoning-token details.
 - Included reported retry and automatic-compaction usage in main-agent and subagent token totals.

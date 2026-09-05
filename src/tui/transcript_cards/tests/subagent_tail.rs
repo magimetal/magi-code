@@ -53,7 +53,10 @@ fn subagent_card_rows_deduplicate_tool_names_and_format_reasoning_counts() {
 
 #[test]
 fn subagent_card_live_tail_uses_five_latest_lines_from_one_streaming_agent() {
-    let mut state = MissionControlState::default();
+    let mut state = MissionControlState {
+        subagent_card_rows: 5,
+        ..Default::default()
+    };
     append_subagent_card_batch(&mut state, "stream-tail", &[ActivityStatus::Running]);
     let task = ActivityId::new("stream-tail/g1");
     let assistant = ActivityId::new("stream-tail/g1/assistant");
