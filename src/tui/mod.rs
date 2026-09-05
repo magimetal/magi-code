@@ -8,6 +8,7 @@ mod prompt_editor;
 pub(crate) mod render;
 mod screens;
 mod selection;
+mod session_usage;
 mod sessions;
 mod single_line_field;
 pub(crate) mod state;

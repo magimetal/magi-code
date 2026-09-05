@@ -1105,6 +1105,7 @@ impl MissionControlApp {
                 0,
             ),
             fast_mode_enabled: self.settings.fast.enabled,
+            auto_compaction: self.settings.compaction.auto.clone(),
             fast_mode_capable: false,
             fast_mode_effective: false,
             thinking_level: self.config.thinking_level,

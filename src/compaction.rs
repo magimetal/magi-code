@@ -14,8 +14,8 @@ use crate::{
         ProviderSelection,
     },
     sessions::{
-        Session, SessionEvent, capture_session_snapshot,
-        record_session_compaction_at_byte_offset_with_snapshot, sanitize_compaction_summary,
+        Session, SessionEvent, record_session_compaction_at_byte_offset_with_snapshot,
+        sanitize_compaction_summary,
     },
 };
 use std::path::{Path, PathBuf};
@@ -55,9 +55,14 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
     compact_session_observed(job, &mut |_, _| Ok(()))
 }
 
+pub(crate) enum CompactionObservation<'a> {
+    RequestStarted,
+    ProviderEvent(&'a ProviderEvent),
+}
+
 pub(crate) fn compact_session_observed(
     job: CompactSessionJob,
-    observe: &mut dyn FnMut(&str, &ProviderEvent) -> anyhow::Result<()>,
+    observe: &mut dyn FnMut(&str, CompactionObservation<'_>) -> anyhow::Result<()>,
 ) -> anyhow::Result<Option<CompactionResult>> {
     let (active_provider, active_model) = active_compaction_defaults(&job.active_config);
     let compaction_config = job
@@ -181,9 +186,9 @@ pub(crate) fn compact_session_with_provider(
 fn compact_session_with_provider_and_timeout(
     run: CompactionProviderRun<'_>,
     semantic_progress_timeout: Option<std::time::Duration>,
-    observe: &mut dyn FnMut(&str, &ProviderEvent) -> anyhow::Result<()>,
+    observe: &mut dyn FnMut(&str, CompactionObservation<'_>) -> anyhow::Result<()>,
 ) -> anyhow::Result<Option<CompactionResult>> {
-    let session_snapshot = capture_session_snapshot(run.session.path())?;
+    let session_snapshot = run.session.prepare_compaction_snapshot()?;
     let snapshot = run.session.read_events_tolerant_bounded(
         ConversationReplayLimits::default().max_lines,
         ConversationReplayLimits::default().max_bytes,
@@ -208,10 +213,14 @@ fn compact_session_with_provider_and_timeout(
     let requested_service_tier = run.provider.requested_service_tier().map(str::to_string);
     let mut returned_service_tier = None;
 
+    observe(run.provider_id, CompactionObservation::RequestStarted)?;
     run.provider
         .stream_cancellable(request, run.cancellation, &mut |event| {
             run.cancellation.check()?;
-            observe(run.provider_id, &event)?;
+            observe(
+                run.provider_id,
+                CompactionObservation::ProviderEvent(&event),
+            )?;
             match event {
                 ProviderEvent::TextDelta(delta) => raw_summary.push_str(&delta),
                 ProviderEvent::ServiceTier(tier) => returned_service_tier = Some(tier.clone()),
@@ -1052,6 +1061,91 @@ mod tests {
         assert_eq!(events.last().unwrap().payload["provider"], "local");
         assert_eq!(events.last().unwrap().payload["model"], "compact-model");
         assert_eq!(events.last().unwrap().payload["cutoff_event_count"], 0);
+    }
+
+    #[test]
+    fn compaction_zero_event_failure_records_pending_usage_after_preflight() {
+        use crate::{agent::AgentOutputSink, output::OutputEvent};
+
+        #[derive(Default)]
+        struct UsageSink(Vec<OutputEvent>);
+        impl AgentOutputSink for UsageSink {
+            fn assistant_delta(&mut self, _: &str) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn tool_block(&mut self, _: &str) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+                self.0.push(event);
+                Ok(())
+            }
+        }
+
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        append_event(&session, temp.path(), "user_input", json!({"text":"work"}));
+        for preflight_rejected in [false, true] {
+            let provider = CapturingProvider {
+                request: Mutex::new(None),
+                deltas: vec![],
+                error: Some("provider failed before first event"),
+            };
+            let mut budget = ContextBudget::default();
+            if preflight_rejected {
+                budget.max_tokens = 1;
+            }
+            let mut sink = UsageSink::default();
+            let mut usage = crate::agent::provider_stream::CompactionUsage::default();
+            let error = compact_session_with_provider_and_timeout(
+                CompactionProviderRun {
+                    paths: &paths,
+                    session: &session,
+                    cwd: temp.path(),
+                    provider_id: "local",
+                    model: "compact-model",
+                    provider: &provider,
+                    context_budget: &budget,
+                    text_verbosity: None,
+                    cancellation: &AgentCancellation::default(),
+                    custom_instructions: None,
+                    additional_instructions: None,
+                },
+                None,
+                &mut |provider_id, observation| {
+                    assert!(matches!(observation, CompactionObservation::RequestStarted));
+                    assert!(provider.request.lock().unwrap().is_none());
+                    usage.observe(provider_id, observation, 7, &mut Some(&mut sink))
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                provider.request.lock().unwrap().is_none(),
+                preflight_rejected
+            );
+            assert_eq!(usage.total, None);
+            if preflight_rejected {
+                assert!(sink.0.is_empty());
+            } else {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("provider failed before first event")
+                );
+                assert!(matches!(
+                    sink.0.as_slice(),
+                    [OutputEvent::UsageSnapshot {
+                        request_sequence: 7,
+                        final_usage: false,
+                        ..
+                    }]
+                ));
+            }
+            assert_eq!(session.read_events().unwrap().len(), 1);
+        }
     }
 
     #[test]

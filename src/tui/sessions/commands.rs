@@ -336,6 +336,7 @@ pub(crate) const SESSION_SWITCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionHydrationSnapshot {
+    pub(crate) session_usage: crate::tui::session_usage::SessionUsageLedger,
     pub(crate) transcript: state::TranscriptEntries,
     pub(crate) thinking_transcript_identities:
         std::collections::HashMap<state::ThinkingTranscriptIdentity, usize>,
@@ -366,6 +367,7 @@ pub(crate) fn hydrate_session_history_snapshot(
     let mut ui_state = state::MissionControlState::default();
     history::hydrate_session_history(&mut ui_state, events, injected_content_settings);
     SessionHydrationSnapshot {
+        session_usage: ui_state.session_usage,
         transcript: ui_state.transcript,
         thinking_transcript_identities: ui_state.thinking_transcript_identities,
         nodes: ui_state.nodes,
@@ -381,6 +383,7 @@ pub(crate) fn apply_session_hydration_snapshot(
     ui_state: &mut state::MissionControlState,
     snapshot: SessionHydrationSnapshot,
 ) {
+    ui_state.session_usage = snapshot.session_usage;
     ui_state.transcript = snapshot.transcript;
     ui_state.thinking_transcript_identities = snapshot.thinking_transcript_identities;
     ui_state.nodes = snapshot.nodes;

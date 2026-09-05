@@ -12,6 +12,7 @@ Owns durable JSONL events, reads, metadata, retention, scope, export, and bounde
 | Session creation/open/list | `manager.rs` |
 | Id validation and bounded reads | `read.rs` |
 | Append outcomes and record helpers | `write.rs` |
+| Usage totals and rotation checkpoints | `usage.rs` |
 | Sidecar validation and compaction lookup | `metadata.rs` |
 | Retention and worktree scope | `prune.rs`, `scope.rs` |
 | Secure storage preparation | `store.rs` |
@@ -33,3 +34,4 @@ Owns durable JSONL events, reads, metadata, retention, scope, export, and bounde
 - Keep linked-worktree scope normalization in `scope.rs` and retention deletion in `prune.rs`.
 - Title events and metadata are recorded here; provider/background title work belongs to `../session_titles.rs`. Best-effort title/cache failures must not replace required append outcomes.
 - Export has its own cancellation and destination checks; do not bypass them with a direct archive write.
+- Usage checkpoints cover only the removed JSONL prefix; retain active-run records so suffix snapshots can replace partial usage without double counting. Missing or unfinished request usage remains incomplete.
