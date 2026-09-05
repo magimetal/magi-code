@@ -320,6 +320,9 @@ pub(crate) struct MissionControlState {
     pub(crate) active_thinking_control_sanitizer: transcript::StreamingControlSanitizer,
     pub(crate) active_thinking_transcript_index: Option<usize>,
     pub(crate) context_usage: Option<ContextUsageState>,
+    pub(crate) session_usage: super::session_usage::SessionUsageLedger,
+    // Display-only configured policy; usage totals are tracked independently.
+    pub(crate) auto_compaction: crate::config::AutoCompactionSettings,
     pub(crate) selected: usize,
     pub(crate) prompt_editor: PromptEditor,
     // focus and layout state

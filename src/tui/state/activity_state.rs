@@ -327,6 +327,27 @@ impl MissionControlState {
                 &[],
             );
         }
+
+        if let ActivityEvent::UsageSnapshot {
+            id,
+            usage,
+            request_sequence,
+            final_usage,
+        } = &event
+            && id
+                .0
+                .starts_with(super::super::session_usage::USAGE_ACTIVITY_PREFIX)
+        {
+            self.session_usage
+                .observe(super::super::session_usage::SessionUsageRecord {
+                    id: id.0.clone(),
+                    usage: usage.whole_run,
+                    request_sequence: *request_sequence,
+                    final_usage: *final_usage,
+                });
+            return;
+        }
+
         let previous_visible_len = self.visible_node_count();
         let previous_selected = self.selected_activity_id();
         let was_following_activity_tail = previous_visible_len == 0 || self.activity_follow_tail;

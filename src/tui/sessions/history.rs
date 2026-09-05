@@ -27,6 +27,58 @@ pub(crate) fn hydrate_session_history(
         ui_state.session_files.session_id = Some(event.session_id.clone());
         ui_state.session_files.cwd = event.cwd.clone();
     }
+    // Read accounting first so legacy tool-result projections cannot duplicate journals.
+    let mut primary_usage_since_output = false;
+    let mut recorded_primary_outputs = std::collections::HashSet::new();
+    for (index, event) in events.iter().enumerate() {
+        if event.kind() == Some(SessionEventKind::Compaction)
+            && let Some(value) = event.payload.get("session_usage")
+        {
+            match crate::sessions::usage::SessionUsageLedger::from_checkpoint(value.clone()) {
+                Ok(ledger) => ui_state.session_usage = ledger,
+                Err(_) => ui_state.session_usage.incomplete = true,
+            }
+            primary_usage_since_output = event
+                .payload
+                .get("primary_usage_since_output")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+        }
+        if event.kind() == Some(SessionEventKind::Compaction)
+            && event.payload.get("aggregate").is_some()
+            && event.payload.get("session_usage").is_none()
+        {
+            ui_state.session_usage.incomplete = true;
+        }
+        if event.kind() == Some(SessionEventKind::AssistantOutput) {
+            if primary_usage_since_output {
+                recorded_primary_outputs.insert(index);
+            }
+            primary_usage_since_output = false;
+        }
+        if event.turn_status_payload().is_some_and(|status| {
+            matches!(status.status, TurnStatus::Cancelled | TurnStatus::Failed)
+        }) {
+            // Terminal partial responses in old logs have no recoverable usage.
+            if !primary_usage_since_output {
+                ui_state.session_usage.incomplete = true;
+            }
+            primary_usage_since_output = false;
+        }
+        if event.kind() == Some(SessionEventKind::SessionUsage) {
+            match serde_json::from_value::<crate::tui::session_usage::SessionUsageRecord>(
+                event.payload.clone(),
+            ) {
+                Ok(record) => {
+                    if record.id.contains("/primary/") {
+                        primary_usage_since_output = true;
+                    }
+                    ui_state.session_usage.observe(record);
+                }
+                Err(_) => ui_state.session_usage.incomplete = true,
+            }
+        }
+    }
     let provider_context_content =
         provider_context_content_pairs(events, injected_content_settings);
     let mut tool_calls = std::collections::HashMap::<String, ToolCall>::new();
@@ -44,6 +96,7 @@ pub(crate) fn hydrate_session_history(
 
     for (event_index, event) in events.iter().enumerate() {
         match event.kind() {
+            Some(SessionEventKind::SessionUsage) => {}
             Some(SessionEventKind::Compaction) => {
                 flush_pending_assistant_history(
                     ui_state,
@@ -110,6 +163,30 @@ pub(crate) fn hydrate_session_history(
                 }
             }
             Some(SessionEventKind::AssistantOutput) => {
+                if !recorded_primary_outputs.contains(&event_index) {
+                    // Old logs cannot establish effective input or complete run usage.
+                    // Retain reported lower bounds, with cache coverage explicitly unknown.
+                    let raw = event.payload.get("usage");
+                    let tokens = |key| {
+                        raw.and_then(|value| value.get(key))
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or_default()
+                    };
+                    ui_state.session_usage.incomplete = true;
+                    ui_state
+                        .session_usage
+                        .observe(crate::tui::session_usage::SessionUsageRecord {
+                            id: format!("legacy/primary/{event_index}"),
+                            usage: crate::output::NormalizedUsageSnapshot {
+                                effective_input: tokens("input"),
+                                output: tokens("output"),
+                                cache_read: tokens("cache_read"),
+                                cache_known: false,
+                            },
+                            request_sequence: 0,
+                            final_usage: true,
+                        });
+                }
                 let output_text = event
                     .payload
                     .get("text")
@@ -390,6 +467,7 @@ pub(crate) fn hydrate_session_history(
         &mut pending_assistant_timestamp,
     );
     ui_state.finish_assistant_streaming();
+    ui_state.session_usage.fold_completed_run();
 }
 
 fn hydrate_diagnostic_event(ui_state: &mut state::MissionControlState, event: &SessionEvent) {
@@ -940,12 +1018,24 @@ fn finish_hydrated_subagent_task(
         if let Some(usage) = result.usage {
             let request_sequence = usage.latest_request_sequence.unwrap_or_default();
             let final_usage = usage.latest_final;
+            if !ui_state.session_usage.has_recorded_activity(id.as_str()) {
+                ui_state
+                    .session_usage
+                    .observe(crate::tui::session_usage::SessionUsageRecord {
+                        id: format!("legacy/activity/{}", id.as_str()),
+                        usage: usage.whole_run,
+                        request_sequence,
+                        final_usage,
+                    });
+            }
             ui_state.apply_activity_event(ActivityEvent::UsageSnapshot {
                 id: id.clone(),
                 usage,
                 request_sequence,
                 final_usage,
             });
+        } else if !ui_state.session_usage.has_recorded_activity(id.as_str()) {
+            ui_state.session_usage.incomplete = true;
         }
         ui_state.apply_activity_event(ActivityEvent::FinalPreview {
             id: id.clone(),
@@ -2610,6 +2700,28 @@ mod tests {
             (2, 1, 1, 0)
         );
         assert!(!card.children[0].label.contains("private child context"));
+        let expected_totals = crate::output::NormalizedUsageSnapshot {
+            cache_known: false,
+            ..expected_usage.whole_run
+        };
+        assert_eq!(ui_state.session_usage_totals(), expected_totals);
+        let mut journaled_events = events.clone();
+        journaled_events.push(event(
+            "session_usage",
+            serde_json::json!({
+                "id": "session-usage/run/activity/call_subagents/g1",
+                "usage": expected_usage.whole_run,
+                "request_sequence": 7,
+                "final_usage": false,
+            }),
+        ));
+        let mut restored = state::MissionControlState::default();
+        hydrate_session_history(
+            &mut restored,
+            &journaled_events,
+            &InjectedContentSettings::default(),
+        );
+        assert_eq!(restored.session_usage_totals(), expected_totals);
     }
 
     #[test]

@@ -78,6 +78,7 @@ impl MissionControlApp {
             })
             .to_string();
         let activity_id = compaction_activity_id(&activity_session_id);
+        ui_state.session_usage.fold_completed_run();
         self.active_run = true;
         let cwd = self.state.cwd.clone();
         let sender = self.events.clone();
@@ -204,17 +205,33 @@ impl MissionControlApp {
                 return;
             }
 
-            let result = crate::compaction::compact_session(crate::compaction::CompactSessionJob {
-                active_config,
-                settings,
-                session: session.clone(),
-                cwd: cwd.clone(),
-                cancellation: crate::cancellation::AgentCancellation::new(Arc::clone(
-                    &worker_cancel,
-                )),
-                custom_instructions,
-                additional_instructions: None,
-            })
+            let mut usage_sink =
+                events::TuiOutputSink::new(sender.clone(), Arc::new(|_| {}), String::new());
+            usage_sink.usage_source = "compaction";
+            usage_sink.usage_recorder = Some(Arc::new(
+                crate::tui::session_usage::SessionUsageRecorder::new(
+                    Some(session.clone()),
+                    cwd.clone(),
+                    Arc::clone(&worker_outcome.usage),
+                ),
+            ));
+            let mut usage = crate::agent::provider_stream::CompactionUsage::default();
+            let result = crate::compaction::compact_session_observed(
+                crate::compaction::CompactSessionJob {
+                    active_config,
+                    settings,
+                    session: session.clone(),
+                    cwd: cwd.clone(),
+                    cancellation: crate::cancellation::AgentCancellation::new(Arc::clone(
+                        &worker_cancel,
+                    )),
+                    custom_instructions,
+                    additional_instructions: None,
+                },
+                &mut |provider, event| {
+                    usage.observe(provider, event, 1, &mut Some(&mut usage_sink))
+                },
+            )
             .map_err(|error| error.to_string());
             let (status, metadata, preview) = match &result {
                 Ok(Some(value)) => (

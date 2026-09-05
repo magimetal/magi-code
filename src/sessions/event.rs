@@ -29,6 +29,7 @@ pub(crate) enum SessionEventKind {
     Rewind,
     SubdirInstructionLoad,
     TtsrInjection,
+    SessionUsage,
 }
 
 impl SessionEventKind {
@@ -57,6 +58,7 @@ impl SessionEventKind {
             Self::Rewind => "rewind",
             Self::SubdirInstructionLoad => "subdir_instruction_load",
             Self::TtsrInjection => "ttsr_injection",
+            Self::SessionUsage => "session_usage",
         }
     }
 
@@ -85,6 +87,7 @@ impl SessionEventKind {
             "rewind" => Some(Self::Rewind),
             "subdir_instruction_load" => Some(Self::SubdirInstructionLoad),
             "ttsr_injection" => Some(Self::TtsrInjection),
+            "session_usage" => Some(Self::SessionUsage),
             _ => None,
         }
     }
@@ -106,6 +109,7 @@ impl SessionEventKind {
                 | Self::Rewind
                 | Self::SubdirInstructionLoad
                 | Self::TtsrInjection
+                | Self::SessionUsage
         )
     }
 }

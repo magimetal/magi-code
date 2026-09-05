@@ -17,6 +17,7 @@ Mission Control is the default conversation interface. It connects blocking work
 | Event reducers and display models | `state/` |
 | Pane and modal drawing | `render/`, `layout.rs` |
 | Session picker reads and history hydration | `sessions/` |
+| Worker usage recording and session totals | `session_usage.rs`, `../sessions/usage.rs` |
 | Card formatting, wrapping, copy coordinates | `transcript_cards/` |
 | Selection-aware visible transcript | `transcript_projection.rs` |
 | Bounded transcript store, typed entries, sanitizing, and caches | `transcript.rs` |
@@ -30,6 +31,7 @@ Mission Control is the default conversation interface. It connects blocking work
 - Assistant/thinking deltas and activity deltas are best effort. Lifecycle, final-preview, and completion events remain critical so final state can reconcile dropped previews.
 - Best-effort delivery reserves 64 queue slots when capacity permits; preserve this protection against preview floods.
 - Keep delivery synchronous. Preserve worker outcome reconciliation when final-event delivery fails; do not make preview traffic block execution.
+- Record usage request starts and snapshots before event delivery. Reconcile worker usage before folding completed-run records; totals outlive the transcript and activity tree.
 
 ## Local boundaries
 

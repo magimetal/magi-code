@@ -17,16 +17,19 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+#[path = "prompt_footer.rs"]
+mod footer;
+use footer::draw_prompt_footer;
+
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
     let is_bash_mode = state.prompt_starts_with_bang();
     let block = prompt_block(theme, state.is_prompt_focused(), is_bash_mode)
         .title(prompt_status_title(state, is_bash_mode, theme))
-        .title(prompt_agent_title(state, theme).alignment(Alignment::Right))
-        .title_bottom(prompt_label_title(state, is_bash_mode, theme))
-        .title_bottom(prompt_metadata_title_with_theme(state, theme).alignment(Alignment::Right));
+        .title(prompt_agent_title(state, theme).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    draw_prompt_footer(frame, area, state);
     state.prompt_editor.render_with_focus(
         frame,
         pane_text_area(inner),
@@ -43,29 +46,6 @@ fn prompt_block(theme: MissionControlTheme, active: bool, is_bash_mode: bool) ->
             theme.border(active)
         })
         .style(theme.app())
-}
-
-fn prompt_label_title(
-    state: &MissionControlState,
-    is_bash_mode: bool,
-    theme: MissionControlTheme,
-) -> Line<'static> {
-    let title_style = if is_bash_mode {
-        theme.bash_title(state.is_prompt_focused())
-    } else {
-        theme.title(state.is_prompt_focused())
-    };
-    let prompt_label = if is_bash_mode {
-        "Bash Mode "
-    } else {
-        "Prompt "
-    };
-    Line::from(vec![
-        Span::styled(" ", title_style),
-        Span::styled(prompt_label, title_style),
-        hotkey_span_with_theme(theme, "[Alt-P]"),
-        Span::styled(" ", title_style),
-    ])
 }
 
 fn prompt_agent_title(state: &MissionControlState, theme: MissionControlTheme) -> Line<'static> {
@@ -90,6 +70,9 @@ fn prompt_status_title(
         && !state.running_prompt_cancelable()
         && state.pending_steering_count == 0
     {
+        if is_bash_mode {
+            return Line::styled(" Bash Mode ", theme.bash_title(state.is_prompt_focused()));
+        }
         return Line::default();
     }
 
@@ -100,6 +83,10 @@ fn prompt_status_title(
     };
     let mut spans = Vec::new();
     spans.push(Span::styled(" ", title_style));
+    if is_bash_mode {
+        spans.push(Span::styled("Bash Mode", title_style));
+        spans.push(Span::styled(PADDED_INLINE_SEPARATOR, title_style));
+    }
     if state.pending_steering_count > 0 {
         spans.push(Span::styled(
             format!("{} steering queued", state.pending_steering_count),
@@ -131,9 +118,6 @@ fn prompt_metadata_title_with_theme(
     theme: MissionControlTheme,
 ) -> Line<'static> {
     let muted = theme.muted(state.is_prompt_focused());
-    let context = state
-        .context_usage
-        .map(|usage| context_usage_label(usage.current_tokens, usage.max_tokens));
     let provider = state.provider.trim();
     let model = state.model.trim();
     let model_metadata = (!provider.is_empty() || !model.is_empty()).then(|| {
@@ -145,25 +129,14 @@ fn prompt_metadata_title_with_theme(
     });
     let show_login = !state.provider_ready;
 
-    if context.is_none() && !show_login && model_metadata.is_none() {
+    if !show_login && model_metadata.is_none() {
         return Line::default();
     }
 
     let mut spans = vec![Span::styled(" ", muted)];
-    let mut has_content = false;
-    if let Some(context) = context {
-        spans.push(Span::styled(context, muted));
-        has_content = true;
-    }
     if show_login {
-        if has_content {
-            spans.push(Span::styled(PADDED_INLINE_SEPARATOR, muted));
-        }
         spans.push(Span::styled("Use /login to add a provider", muted));
     } else if let Some(model_metadata) = model_metadata {
-        if has_content {
-            spans.push(Span::styled(PADDED_INLINE_SEPARATOR, muted));
-        }
         if state.running_prompt.is_none() {
             spans.push(hotkey_span_with_theme(theme, "[Alt-M]"));
             spans.push(Span::styled(" ", muted));
@@ -212,14 +185,6 @@ fn prompt_metadata_title_with_theme(
     Line::from(spans)
 }
 
-fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {
-    let percent = current_tokens
-        .saturating_mul(100)
-        .checked_div(max_tokens)
-        .map_or("--".to_string(), |percent| percent.to_string());
-    format!("Ctx {:>3}%/{}", percent, compact_context_limit(max_tokens))
-}
-
 fn fast_mode_rainbow_spans(
     label: &str,
     phase: usize,
@@ -235,13 +200,6 @@ fn fast_mode_rainbow_spans(
             Span::styled(grapheme.to_string(), muted.fg(color))
         })
         .collect()
-}
-
-fn compact_context_limit(tokens: usize) -> String {
-    if tokens < 1_000 {
-        return tokens.to_string();
-    }
-    format!("{}k", tokens.saturating_add(500) / 1_000)
 }
 
 pub(super) fn draw_autocomplete(
@@ -467,7 +425,7 @@ mod tests {
             buffer[(0, 0)].fg,
             MissionControlTheme::default().text_accent()
         );
-        assert!(contains_text(&buffer, "Prompt"));
+        assert!(contains_text(&buffer, "Session:"));
         assert!(!contains_text(&buffer, "Bash Mode"));
     }
     #[test]
@@ -486,20 +444,17 @@ mod tests {
     }
 
     #[test]
-    fn prompt_metadata_keeps_context_and_login_assembly_without_dangling_separator() {
+    fn prompt_metadata_keeps_login_separate_from_context() {
         let mut state = MissionControlState {
             context_usage: Some(context_usage(16_274, 272_000)),
             provider_ready: true,
             ..Default::default()
         };
 
-        assert_eq!(metadata_text(&state), " Ctx   5%/272k ");
+        assert_eq!(metadata_text(&state), "");
 
         state.provider_ready = false;
-        assert_eq!(
-            metadata_text(&state),
-            " Ctx   5%/272k • Use /login to add a provider "
-        );
+        assert_eq!(metadata_text(&state), " Use /login to add a provider ");
 
         state.context_usage = None;
         assert_eq!(metadata_text(&state), " Use /login to add a provider ");
@@ -517,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_metadata_uses_hotkey_styles_for_hotkeys_and_muted_for_context() {
+    fn prompt_metadata_uses_hotkey_styles_and_muted_separators() {
         let state = MissionControlState {
             provider: "zai".to_string(),
             model: "glm-5.2".to_string(),
@@ -536,27 +491,12 @@ mod tests {
                 .expect("hotkey span");
             assert_eq!(span.style, crate::tui::render::hotkey_style());
         }
-        let context = title
-            .spans
-            .iter()
-            .find(|span| span.content.as_ref() == "Ctx   3%/100k")
-            .expect("context span");
-        assert_eq!(context.style, muted);
         let separator = title
             .spans
             .iter()
             .find(|span| span.content.as_ref() == PADDED_INLINE_SEPARATOR)
             .expect("metadata separator");
         assert_eq!(separator.style, muted);
-    }
-
-    #[test]
-    fn context_usage_label_keeps_percent_width_and_rounds_limits() {
-        assert_eq!(context_usage_label(3_000, 100_000), "Ctx   3%/100k");
-        assert_eq!(context_usage_label(30_000, 100_000), "Ctx  30%/100k");
-        assert_eq!(context_usage_label(100_000, 100_000), "Ctx 100%/100k");
-        assert_eq!(context_usage_label(0, 0), "Ctx  --%/0");
-        assert_eq!(context_usage_label(5_000, 272_600), "Ctx   1%/273k");
     }
 
     #[test]
@@ -608,7 +548,7 @@ mod tests {
         );
         assert_eq!(
             metadata_text(&state),
-            " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 [Alt-T] (default) • Fast: WillRequest "
+            " [Alt-M] e\u{301}/👩‍💻 [Alt-T] (default) • Fast: WillRequest "
         );
         let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
         assert_eq!(
@@ -628,7 +568,7 @@ mod tests {
         state.context_usage = Some(context_usage(3_000, 100_000));
         let title = prompt_metadata_title(&state);
         let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
-        for content in ["Ctx   3%/100k", PADDED_INLINE_SEPARATOR, " (default)"] {
+        for content in [PADDED_INLINE_SEPARATOR, " (default)"] {
             assert_eq!(
                 title
                     .spans

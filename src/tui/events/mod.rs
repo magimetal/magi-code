@@ -23,6 +23,8 @@ pub(crate) struct TuiOutputSink {
     reasoning_summary_sequence: usize,
     assistant_started: bool,
     pending_assistant_activity: String,
+    pub(crate) usage_recorder: Option<std::sync::Arc<super::session_usage::SessionUsageRecorder>>,
+    pub(crate) usage_source: &'static str,
 }
 
 impl TuiOutputSink {
@@ -40,6 +42,8 @@ impl TuiOutputSink {
             reasoning_summary_sequence: 0,
             assistant_started: false,
             pending_assistant_activity: String::new(),
+            usage_recorder: None,
+            usage_source: "primary",
         }
     }
     fn emit_primary_reasoning_summary_lines(
@@ -297,6 +301,32 @@ impl AgentOutputSink for TuiOutputSink {
         })
     }
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        if let OutputEvent::ContextUsage {
+            request_sequence, ..
+        } = &event
+            && let Some(recorder) = &self.usage_recorder
+            && let Some(usage_event) = recorder.request_started(
+                &format!("{}/{request_sequence}", self.usage_source),
+                *request_sequence,
+            )?
+        {
+            send_tui_event(&self.sender, TuiEvent::Activity(usage_event))?;
+        }
+        if let OutputEvent::UsageSnapshot {
+            usage,
+            request_sequence,
+            final_usage,
+        } = &event
+            && let Some(recorder) = &self.usage_recorder
+        {
+            let usage_event = recorder.record(
+                &format!("{}/{request_sequence}", self.usage_source),
+                *usage,
+                *request_sequence,
+                *final_usage,
+            )?;
+            send_tui_event(&self.sender, TuiEvent::Activity(usage_event))?;
+        }
         match &event {
             OutputEvent::ThinkingSummaryComplete { text } => {
                 self.emit_primary_reasoning_summary_lines(text, None, None)?
@@ -318,6 +348,11 @@ impl AgentOutputSink for TuiOutputSink {
         send_tui_event(&self.sender, TuiEvent::Output(event))
     }
     fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+        if let Some(recorder) = &self.usage_recorder
+            && let Some(usage_event) = recorder.record_activity(&event)?
+        {
+            send_tui_event(&self.sender, TuiEvent::Activity(usage_event))?;
+        }
         let event = namespace_activity_event(event, &self.activity_namespace);
         send_tui_event(&self.sender, TuiEvent::Activity(event))
     }

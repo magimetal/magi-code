@@ -299,10 +299,21 @@ impl CompactionUsage {
     pub(crate) fn observe(
         &mut self,
         provider: &str,
-        event: &ProviderEvent,
+        observation: crate::compaction::CompactionObservation<'_>,
         sequence: u64,
         sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
+        let crate::compaction::CompactionObservation::ProviderEvent(event) = observation else {
+            // Record the request before streaming, even if no provider events arrive.
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.output_event(OutputEvent::UsageSnapshot {
+                    usage: Default::default(),
+                    request_sequence: sequence,
+                    final_usage: false,
+                })?;
+            }
+            return Ok(());
+        };
         if let Some(observation) = usage_observation(event) {
             merge_usage(&mut self.latest, observation.usage, observation.presence);
         } else if !matches!(event, ProviderEvent::Done) {
@@ -320,7 +331,7 @@ impl CompactionUsage {
                 sink.output_event(OutputEvent::UsageSnapshot {
                     usage: normalized_usage(provider, usage, coverage_known(provider, *presence)),
                     request_sequence: sequence,
-                    final_usage: matches!(event, ProviderEvent::Done),
+                    final_usage: matches!(event, ProviderEvent::Done) && presence.output,
                 })?;
             }
         }
@@ -636,7 +647,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                                         coverage_known(collector.provider_id, presence),
                                     ),
                                     request_sequence: collector.request_sequence,
-                                    final_usage: true,
+                                    final_usage: presence.output,
                                 })?;
                             }
                         }
@@ -1142,7 +1153,12 @@ mod tests {
         let mut accounting = CompactionUsage::default();
         let mut sink = None;
         accounting
-            .observe(ANTHROPIC_PROVIDER, &ProviderEvent::Done, 0, &mut sink)
+            .observe(
+                ANTHROPIC_PROVIDER,
+                crate::compaction::CompactionObservation::ProviderEvent(&ProviderEvent::Done),
+                0,
+                &mut sink,
+            )
             .unwrap();
         assert_eq!(accounting.total, None);
         for (usage, presence, expected) in [
@@ -1184,7 +1200,9 @@ mod tests {
             accounting
                 .observe(
                     ANTHROPIC_PROVIDER,
-                    &ProviderEvent::UsageObserved(UsageObservation { usage, presence }),
+                    crate::compaction::CompactionObservation::ProviderEvent(
+                        &ProviderEvent::UsageObserved(UsageObservation { usage, presence }),
+                    ),
                     0,
                     &mut sink,
                 )
