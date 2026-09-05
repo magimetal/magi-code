@@ -573,6 +573,113 @@ mod tests {
     }
 
     #[test]
+    fn failed_initialization_preserves_state_and_strict_payload_validation() {
+        let cases = [
+            (
+                json!({"supported_protocol_versions": [99]}),
+                "unsupported_version",
+            ),
+            (
+                json!({"supported_protocol_versions": [1], "requested_capabilities": ["turn.activity"]}),
+                "unsupported_capability",
+            ),
+            (
+                json!({"supported_protocol_versions": [1], "requested_capabilities": ["approvals"]}),
+                "unsupported_capability",
+            ),
+            (
+                json!({"supported_protocol_versions": [1], "future": true}),
+                "invalid_payload",
+            ),
+            (
+                json!({"supported_protocol_versions": ["1"]}),
+                "invalid_payload",
+            ),
+            (
+                json!({"supported_protocol_versions": [1], "requested_capabilities": null}),
+                "invalid_payload",
+            ),
+            (json!({"supported_protocol_versions": []}), "limit_exceeded"),
+            (
+                json!({"supported_protocol_versions": vec![1; MAX_NEGOTIATION_ITEMS + 1]}),
+                "limit_exceeded",
+            ),
+        ];
+        for initialized in [false, true] {
+            let mut dispatcher = dispatcher(false);
+            if initialized {
+                dispatcher.dispatch(request(
+                    "init",
+                    INITIALIZE_METHOD,
+                    json!({"supported_protocol_versions": [1]}),
+                ));
+            }
+            for (payload, code) in &cases {
+                let rejected =
+                    dispatcher.dispatch(request("retry", INITIALIZE_METHOD, payload.clone()));
+                let value = response_value_ref(&rejected);
+                assert_eq!(value["error"]["code"], *code);
+                assert_eq!(value["request_id"], "retry");
+                assert!(value["payload"].is_null());
+                assert!(matches!(
+                    dispatcher.begin_request("retry"),
+                    Err(ServiceErrorCode::DuplicateRequestId)
+                ));
+                drop(rejected);
+                let status =
+                    response_value(dispatcher.dispatch(request("retry", STATUS_METHOD, json!({}))));
+                if initialized {
+                    assert_eq!(status["payload"]["service"], "ready");
+                } else {
+                    assert_eq!(status["error"]["code"], "not_initialized");
+                }
+            }
+            let recovered = response_value(dispatcher.dispatch(request(
+                "retry",
+                INITIALIZE_METHOD,
+                json!({"supported_protocol_versions": [1]}),
+            )));
+            assert!(recovered["error"].is_null());
+        }
+    }
+
+    #[test]
+    fn negotiation_list_bound_does_not_truncate_discovery_or_subscribe_to_events() {
+        let mut dispatcher = dispatcher(false);
+        let rejected = response_value(dispatcher.dispatch(request(
+            "too-many", INITIALIZE_METHOD,
+            json!({"supported_protocol_versions": [1], "requested_capabilities": &OPERATIONS[..MAX_NEGOTIATION_ITEMS + 1]}),
+        )));
+        assert_eq!(rejected["error"]["code"], "limit_exceeded");
+        assert!(!dispatcher.is_initialized());
+
+        // Every advertised operation is a valid requirement, but not all fit in one request.
+        for operations in OPERATIONS.chunks(MAX_NEGOTIATION_ITEMS) {
+            let accepted = dispatcher.dispatch(request(
+                "init",
+                INITIALIZE_METHOD,
+                json!({"supported_protocol_versions": [1], "requested_capabilities": operations}),
+            ));
+            for message in accepted.messages() {
+                super::super::protocol::encode_message(message).unwrap();
+            }
+            let value = response_value(accepted);
+            assert!(value["error"].is_null());
+            let capabilities = &value["payload"]["capabilities"];
+            assert_eq!(capabilities["operations"], json!(OPERATIONS));
+            assert_eq!(capabilities["events"], json!(EVENTS));
+            assert!(capabilities["operations"].as_array().unwrap().len() > MAX_NEGOTIATION_ITEMS);
+            assert_eq!(capabilities["limits"], value["payload"]["limits"]);
+            let discovered = response_value(dispatcher.dispatch(request(
+                "discover",
+                CAPABILITIES_METHOD,
+                json!({}),
+            )));
+            assert_eq!(&discovered["payload"], capabilities);
+        }
+    }
+
+    #[test]
     fn initialize_rejects_unknown_capability_without_leaking_request_data() {
         let mut dispatcher = dispatcher(false);
         let value = response_value(dispatcher.dispatch(request(

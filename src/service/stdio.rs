@@ -410,6 +410,65 @@ mod tests {
         .to_string()
     }
 
+    #[test]
+    fn failed_negotiation_blocks_mutation_routes_before_workers_or_storage() {
+        for (payload, code) in [
+            (
+                json!({"supported_protocol_versions": [99]}),
+                "unsupported_version",
+            ),
+            (
+                json!({"supported_protocol_versions": [1], "requested_capabilities": ["turn.activity"]}),
+                "unsupported_capability",
+            ),
+        ] {
+            let temp = TempDir::new().unwrap();
+            let mut coordinator = coordinator(&temp);
+            let rejected = dispatch_value(&mut coordinator, "init", "initialize", payload, None);
+            assert_eq!(rejected["error"]["code"], code);
+            for (method, payload, session_id) in [
+                ("session.create", json!({}), None),
+                ("session.open", json!({}), Some("session-test")),
+                ("session.close", json!({}), Some("session-test")),
+                ("turn.start", json!({"prompt": "synthetic prompt"}), None),
+                (
+                    "turn.cancel",
+                    json!({"turn_id": "turn-test"}),
+                    Some("session-test"),
+                ),
+                (
+                    "auth.login.start",
+                    json!({"provider_id": "openai-codex"}),
+                    None,
+                ),
+                (
+                    "auth.login.callback",
+                    json!({"login_id": "login-test", "input": "synthetic callback"}),
+                    None,
+                ),
+                ("auth.login.cancel", json!({"login_id": "login-test"}), None),
+                (
+                    "auth.logout",
+                    json!({"provider_id": "openai-codex", "confirmed": true}),
+                    None,
+                ),
+                ("catalog.refresh", json!({}), None),
+                ("config.set", json!({"scope": "global", "fast": true}), None),
+            ] {
+                let rejected =
+                    dispatch_value(&mut coordinator, "mutation", method, payload, session_id);
+                assert_eq!(rejected["error"]["code"], "not_initialized", "{method}");
+                assert_eq!(rejected["request_id"], "mutation");
+                assert_eq!(rejected["method"], method);
+                assert!(rejected["payload"].is_null());
+            }
+            assert!(coordinator.worker_receiver().is_empty());
+            assert!(coordinator.auth_receiver().is_empty());
+            assert!(!temp.path().join("mc").exists());
+            assert!(coordinator.shutdown_next().unwrap().is_none());
+        }
+    }
+
     fn error_message(id: &str, code: protocol::ServiceErrorCode) -> protocol::ServiceMessage {
         protocol::ServiceMessage::response(protocol::ServiceResponse::error(
             protocol::RequestIdentity {
@@ -1079,6 +1138,18 @@ mod tests {
                 dispatch_value(&mut coordinator, id, "auth.status", json!({}), None)["error"]["code"],
                 "duplicate_request_id"
             );
+            for method in ["auth.login.callback", "auth.login.cancel"] {
+                let payload = if method == "auth.login.callback" {
+                    json!({"login_id": "other-login", "input": "synthetic callback"})
+                } else {
+                    json!({"login_id": "other-login"})
+                };
+                assert_eq!(
+                    dispatch_value(&mut coordinator, "wrong-login", method, payload, None)["error"]
+                        ["code"],
+                    "unknown_login"
+                );
+            }
             let mut states = Vec::new();
             for _ in 0..2 {
                 let message = coordinator
@@ -1126,6 +1197,9 @@ mod tests {
                 let output = coordinator.auth_output(message).unwrap();
                 let value = serde_json::to_value(&output.messages()[0]).unwrap();
                 assert_eq!(value["request_id"], id);
+                assert_eq!(value["payload"]["login_id"], login_id);
+                assert_eq!(value["payload"]["provider_id"], "openai-codex");
+                assert!(value["session_id"].is_null());
                 assert!(!value.to_string().contains("secret-code"));
                 states.push(value["payload"]["state"].as_str().unwrap().to_string());
                 if value["event"] == "auth.login.terminal" {
@@ -1152,6 +1226,16 @@ mod tests {
                     ]
                 );
             }
+            assert_eq!(
+                dispatch_value(
+                    &mut coordinator,
+                    "stale-login",
+                    "auth.login.cancel",
+                    json!({"login_id": login_id}),
+                    None
+                )["error"]["code"],
+                "unknown_login"
+            );
             assert!(
                 dispatch_value(&mut coordinator, id, "auth.status", json!({}), None)["error"]
                     .is_null()

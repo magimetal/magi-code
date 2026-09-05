@@ -107,9 +107,68 @@ The client must initialize before requesting status, capabilities, sessions, tur
 }
 ```
 
-`supported_protocol_versions` must be non-empty and contain `1`. `requested_capabilities` is optional. Both lists contain at most 8 items. Supported capability names are the operations listed above; requesting another name returns `unsupported_capability`. An empty list discovers all operations without requesting each individually.
+`supported_protocol_versions` is a required array of unsigned 16-bit integers; it must be non-empty and contain `1`. `requested_capabilities` is an optional array of operation-name strings: omission means `[]`, but `null` is invalid. Both input lists contain at most 8 items. Supported names are the operations listed above, not event names or activity flags. An unknown requested name returns `unsupported_capability`. An empty list discovers all operations without requesting each individually. Requested operations are requirements checked at initialization, not an allowlist restricting later calls.
 
-A successful initialization response returns the complete advertised operation and event sets, the installed package version, and the fixed protocol limits. Initialization is repeatable. A failed initialization does not mark the service initialized.
+A successful response contains `protocol_version`, `server_name`, `server_version` (the installed package version), `limits`, and `capabilities`. Capabilities contain `protocol_versions`, `operations`, `events`, `transports`, `limits`, and the activity object below. The advertised sets are complete, not filtered by the request. Currently there are 20 operations and six events; the eight-entry input negotiation bound does **not** apply to advertised sets. Advertised arrays instead obey `max_array_items` (currently 64), name/string bounds, and overall payload/record bounds.
+
+Initialization is repeatable, with a fresh in-flight request ID. Success sets the process's initialized state; it does not reset sessions, workers, reservations, or configuration. Failure leaves that state unchanged: an initially uninitialized process stays uninitialized, but failure after success does **not** revoke the earlier success. A client must therefore stop affected requests itself after any failed renegotiation, rather than assume the server has disabled them.
+
+An unsupported envelope version or a version list without `1` returns `unsupported_version`; an empty or over-eight version list returns `limit_exceeded`. Malformed list types, `null`, and unknown initialization payload fields return `invalid_payload`. Unsupported requested operations return `unsupported_capability` (overlong names or lists return `limit_exceeded`). These failures do not start session/auth/config/turn work. Before the first successful initialization, those routes return `not_initialized` for otherwise valid requests. Request framing, validation, and duplicate-ID checks still apply first; initialization is not a bypass for them.
+
+### Client preflight: complete event set, no subscriptions
+
+Before issuing any session, auth, configuration, or turn mutation, the client must:
+
+1. Send `initialize` using a supported envelope version. Wait for a correlated successful response; do not pipeline mutations behind it.
+2. Validate the response, protocol selection, `stdio` transport, required operations, known capability fields, and limits against its own supported bounds. If more than eight operations are needed, discover with an empty request list and check the returned set locally; do not send an over-limit list.
+3. Verify it can safely consume the **entire advertised event set**: currently `turn.started`, `turn.assistant_delta`, `turn.activity`, `turn.terminal`, `auth.login.progress`, and `auth.login.terminal`. This includes identity, ordering, terminal, cleanup, and replay semantics, even if the UI does not display every event.
+4. On a missing required operation/flag, unknown event name, or unsafe bound/semantic mismatch, report a local incompatibility and send no mutations. This is **client preflight rejection**, not a server error response. Server initialization may already have succeeded; it cannot detect a client's decoder limitations.
+
+There is no event subscription or optional-event acceptance exchange. Requesting only `turn.start` does not suppress activity or auth events. No unknown or unadvertised event is safely ignorable under this contract: stop consuming the stream as trusted state, report a protocol mismatch, and stop further mutations. Likewise reject unknown message kinds. Do not fabricate completion, release an active start reservation as successful, or automatically resend accepted work. A closed/broken output stream can prevent terminal delivery; do not interpret disconnect as a successful terminal.
+
+Rendering recognized activity is optional, but consuming its correlation/sequence information is not. A client may omit its visual presentation only after validating the recognized payload and honoring compaction replay requests. Terminal text, status, drop counts, replay flags, auth cleanup, errors, and identities must never be discarded as optional metadata.
+
+## Evolution and consumer decoding
+
+These are consumer requirements and rules for future changes, not a new permissive request decoder. Requests remain strict: unknown envelope or operation-payload fields are rejected. Methods and their wire objects remain owned by their service domain; a generic extension parser must not replace method-specific validation.
+
+### Required, optional, absent, and null
+
+- **Required** means the field must be present with the documented JSON type and meaning. Do not default missing terminal status/text, IDs, sequences, booleans, counts, error semantics, or required capability/limit values. Counts are nonnegative integers within both the documented and locally representable range; strings are not numbers, and `0`/`1` are not booleans.
+- **Optional** means only a field explicitly documented as optional, conditionally emitted, or unavailable in a supported feature profile. Omission has only that field's documented meaning. For example, omitted request `session_id` and explicit `null` both mean no session identity; omitted `requested_capabilities` means an empty list, while `null` does not. An omitted activity `parent_activity_id` means no supplied parent; `null` is not a parent ID.
+- **Nullable** is separate from optional. Current output envelopes always include their shown fields, including nullable response identity, `payload`, and `error` slots. Activity `timed_out:null` means unknown, not `false`; nullable tool names and token counts must not become empty strings or zero. Missing a required nullable field is invalid. Do not treat absent and null as interchangeable globally.
+- Successful responses require a method-valid payload and `error:null`; errors require `payload:null` and a valid error object. Null identities are allowed only where the documented error/correlation rules permit them, not as a way to accept an unbound success or event. Validate envelope identities against pending requests and payload identities against the attached session/turn/login.
+- The initialization core fields and capability sets/limits above are required. The current server always emits `activity`. A client supporting a profile without advertised `turn.activity` may accept an absent activity object as unavailable, not as implicitly enabled; an activity-capable profile must have the object and validate its documented flags/bound. Advertising `turn.activity` without its capability object, or with `events:false`, is inconsistent. When activity is advertised, shared sequences and terminal activity/replay metadata are required, not optional additions to ignore. Supporting an earlier profile requires explicit rules and fixtures; this contract does not promise every historical v1 profile works.
+
+### Unknown output fields and values
+
+Consumers must allow unknown **members** of recognized response/event envelopes, payload objects, capability objects, and limit maps as optional extensions, while fully validating known members. Do not compare an object's key set or key count to a snapshot. Unknown fields cannot replace required fields, override identities, change the success/error distinction, or weaken a known value's validation.
+
+Validate the entire encoded record and payload, nesting, arrays, object field counts, strings, and keys before ignoring any unknown value. Apply independent local decoding/allocation bounds as well as supported advertised bounds. Unknown limit-map entries must still be positive, locally representable integers; unknown capability members may be bounded JSON values, but never imply support for an unknown feature. Known flags remain booleans and known limits retain their units and scope. An unknown advertised operation may be left unused; the event set has the stricter preflight rule above.
+
+Unknown enum values are **not** unknown optional fields. Reject unsupported values in status, kind, activity category/source/transport, readiness, scope, and other semantic enums unless that field explicitly defines a safe fallback. The defined tool transport value `unknown` is a literal accepted value, not permission to accept arbitrary transports. An unknown error code may be represented as a generic unsuccessful response after validating its error shape, bounds, and correlation; it must not become success or trigger an automatic retry. Never guess terminal status or auth cleanup from an unfamiliar value.
+
+Examples (all acceptance cases remain subject to bounds and correlation):
+
+| Received form | Consumer outcome |
+| --- | --- |
+| Valid response with extra envelope `"future_hint":true`, or valid payload with bounded optional metadata | Accept; ignore only the unknown member. The same extra request field is rejected by the server. |
+| Limits contain a new `"max_future_page_items":16` | Accept the extension; still validate all required known limits, not an exact 10/15/16-key count. |
+| New limit is `"16"`, zero, negative, or over the local integer range | Reject; an extension is not exempt from limit-value validation. |
+| Optional metadata absent, or present as bounded JSON `null` | Accept if no known field's rules are changed. This does not make known nonnullable fields nullable. |
+| `provider_auth_ready` absent, `null`, or `"false"` | Reject; a required boolean is missing or mistyped. |
+| Activity-capable terminal lacks `assistant_text` or `sequence`, has unknown status, or names another turn | Reject; authoritative settlement cannot be inferred. |
+| Valid shared sequence jumps from 2 to 4 | Accept the gap; reject duplicate/regressing sequences and events after terminal. |
+| Advertisement adds an unknown event | Reject locally before mutation, even if every requested operation exists. |
+| Unknown field contains an over-limit array/string or excessive nesting | Reject the whole record, not just the field. |
+
+### Protocol version versus package version
+
+`protocol_version` is the wire contract selection; `server_version` is a package release identifier, not a substitute for negotiation. A package change alone neither proves nor disproves client support. Fixture schema versions are separate again.
+
+Within a supported protocol profile, bounded optional output members, additional unused operations, and additional limit keys may be added without a version bump when existing required meanings remain intact. Known fields cannot be removed, renamed, made newly required, retyped, given different units/meaning, or have null/default semantics changed as an optional extension. New semantic enum values require a defined fallback or a negotiated profile that understands them. New event names require complete-set preflight; a client unable to handle them must refuse mutations even when the numeric version is unchanged. This permits a coordinated v1 addition, not universal acceptance by old clients.
+
+A change to required semantics needs a new protocol version unless an explicit, bounded capability negotiation isolates the changed behavior and defines absence, rejection, and mismatch handling **before** affected work. Merely advertising a flag or accepting an operation name is not such isolation: current initialization does not select event delivery or alternate wire formats. Any future opt-in design must be documented and tested before it is relied upon. Unsupported approvals, steering, MCP server lifecycle, raw tool output, and activity replay remain explicitly `false`; do not advertise them in anticipation of implementation.
 
 ## Operations
 
@@ -525,7 +584,7 @@ Envelope and operation payloads reject unknown fields. Unsupported kinds, invali
 
 ## Advertised limits
 
-These limits are fixed in protocol version `1` and are returned in `initialize.payload.limits` and `capabilities.limits`:
+These are the current implementation's limits, returned in `initialize.payload.limits`, `initialize.payload.capabilities.limits`, and `capabilities.payload.limits`. They are fixed for the running process, not a promise that every package using protocol `1` has the same limit keys or values:
 
 | Field | Value | Applies to |
 | --- | ---: | --- |
@@ -548,11 +607,38 @@ These limits are fixed in protocol version `1` and are returned in `initialize.p
 
 Request limits are checked before dispatch. Oversized input and assistant output are rejected rather than silently truncated; activity summaries use explicit truncation flags and activity queue overflow is reported through sequence gaps and the terminal counter. Session projections use explicit paging, text parts, and gap/resync flags. The service uses bounded input, turn-event, and provider-cleanup workers; cancellation cleanup has a bounded join grace period and a wall-clock limit for abandoned provider reads.
 
+Limit evolution does not disable bounds checking. Validate required keys, positive integer values, units, and consistency between initialization's two limit objects; accept bounded new limit keys without counting known keys. `activity.max_summary_bytes` is a separate feature bound, not a seventeenth general limit. The eight-entry negotiation limit applies only to the two initialization input lists, not operation/event discovery arrays.
+
+Keep local defensive limits before parsing initialization; never allocate based only on untrusted advertised numbers. For requests and configurable page sizes, use the smaller of the applicable server and local limits. For server output, a smaller local cap is safe only if the client can still consume all required output under the accepted profile: sending smaller prompts does not bound terminal text or every event. If a required server guarantee can exceed the client's supported record, payload, string, depth, collection, or feature bound, reject locally before mutation unless a documented request control actually constrains that output. Do not clamp an advertisement and pretend the server agreed. Output beyond an accepted bound is a protocol failure, not permission to truncate authoritative text or skip terminal/error records.
+
+New keys and changed values are acceptable only when these checks still succeed and existing required meanings are preserved. Removing a required limit or changing its type/unit/meaning follows the required-semantic version/negotiation rule above.
+
 ## Client boundary
 
 The client should depend only on this wire contract. It must not read `MC_HOME`, settings, auth files, session JSONL, provider payloads, or private runtime files to infer service state. Later service operations may provide other sanitized projections through this protocol.
 
 The dispatcher is transport-neutral: the composition/adapter boundary injects advertised transport names, and stdio framing is the current adapter. Persistent sockets, reconnect transport, destructive session operations, client tools, approvals, steering, MCP server lifecycle, and frontend UI integration remain unsupported.
+
+## Conformance and Companion handoff (#497)
+
+The reusable consumer scenarios live in [`tests/fixtures/application_service/`](../../tests/fixtures/application_service/); its [README](../../tests/fixtures/application_service/README.md) defines fixture schema version, scenario IDs, expected outcomes, and opaque-ID binding. [`tests/service_conformance.rs`](../../tests/service_conformance.rs) is the reference harness. Keep fixture-schema, wire-protocol, and package versions distinct. Independent consumers, including Swift, should use the JSONL and expected behavioral outcomes without importing Rust implementation types.
+
+Run the credential-free focused gate from the repository root:
+
+```sh
+cargo test --quiet --test service_conformance
+```
+
+Use the fixture README to distinguish tests driving the service from synthetic server streams testing client consumption. Only synthetic data, isolated temporary state, and injected/local fake dependencies belong in this gate; no user stores, credentials, or live provider/OAuth requests. Passing synthetic decoder scenarios alone is not evidence of runtime lifecycle behavior or signed-helper packaging.
+
+[Companion #9](https://github.com/magimetal/magi-companion/issues/9) owns the Swift adapter and helper integration. Its handoff is:
+
+- Replace exact output-key/count checks with the bounded extension rules above while retaining strict known types, required fields, enums, nullability, and correlation. Keep request generation strict.
+- Add complete event-set preflight and typed activity capabilities, all six activity kinds, shared sequences, terminal drop/replay metadata, and authoritative text reconciliation. Preserve bounded, turn-local display and stale process/session/request rejection; activity is never durable replay.
+- Run these consumer fixtures in the Companion test suite, including safe optional-field additions and rejection before mutation for unsupported events/bounds. Resolve any contract discrepancy here and in the shared fixtures, rather than silently relaxing the Swift decoder.
+- Update parsing and the verified pinned, bundled, signed helper together. Record the selected backend revision and fixture-schema version in that integration; a package-version comparison or pin-only update is insufficient. Run Companion's own tests/build/signature checks from #9.
+
+This backend handoff makes no Swift edits, advances no helper pin, and claims no Companion or signed-bundle verification. It does not promise that all historical frontends accept this server.
 
 ---
 

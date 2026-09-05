@@ -1,0 +1,69 @@
+{"fixture_schema":1,"id":"interleaved-cancel-reuse","trace":"interleaved","edits":[],"outcome":"accept","assistant_text":"Authoritative synthetic answer.","mutations_sent":3,"errors":1}
+{"fixture_schema":1,"id":"completion-wins-cancel","trace":"interleaved","edits":[{"path":"/11/payload/status","value":"completed"}],"outcome":"accept","assistant_text":"Authoritative synthetic answer."}
+{"fixture_schema":1,"id":"failed-partial-text","trace":"interleaved","edits":[{"path":"/11/payload/status","value":"failed"},{"path":"/11/payload/assistant_text","value":"Partial answer."}],"outcome":"accept","assistant_text":"Partial answer."}
+{"fixture_schema":1,"id":"optional-extensions","trace":"interleaved","edits":[{"path":"/1/future_envelope","value":{"note":null}},{"path":"/1/payload/future_output","value":true},{"path":"/1/payload/limits/future_limit","value":123},{"path":"/1/payload/capabilities/limits/future_limit","value":123},{"path":"/1/payload/capabilities/future_capability","value":false},{"path":"/7/payload/activity/parent_activity_id","value":"parent-A"},{"path":"/11/payload/future_terminal","value":[]}],"outcome":"accept"}
+{"fixture_schema":1,"id":"advertised-activity-requires-capability","trace":"interleaved","edits":[{"path":"/1/payload/capabilities/activity","remove":true}],"outcome":"type","mutations_sent":0}
+{"fixture_schema":1,"id":"optional-null-is-not-absent","trace":"interleaved","edits":[{"path":"/1/payload/capabilities/activity","value":null}],"outcome":"type","mutations_sent":0}
+{"fixture_schema":1,"id":"complete-event-preflight","trace":"interleaved","edits":[{"path":"/1/payload/capabilities/events/5","value":"future.required"}],"outcome":"unsupported_event","mutations_sent":0}
+{"fixture_schema":1,"id":"local-limit-preflight","trace":"interleaved","edits":[{"path":"/1/payload/limits/max_record_bytes","value":1048577},{"path":"/1/payload/capabilities/limits/max_record_bytes","value":1048577}],"outcome":"local_limit","mutations_sent":0}
+{"fixture_schema":1,"id":"required-limit-missing","trace":"interleaved","edits":[{"path":"/1/payload/limits/max_string_bytes","remove":true},{"path":"/1/payload/capabilities/limits/max_string_bytes","remove":true}],"outcome":"type","mutations_sent":0}
+{"fixture_schema":1,"id":"limit-wrong-type","trace":"interleaved","edits":[{"path":"/1/payload/limits/max_string_bytes","value":"16384"},{"path":"/1/payload/capabilities/limits/max_string_bytes","value":"16384"}],"outcome":"type","mutations_sent":0}
+{"fixture_schema":1,"id":"limit-zero","trace":"interleaved","edits":[{"path":"/1/payload/limits/max_string_bytes","value":0},{"path":"/1/payload/capabilities/limits/max_string_bytes","value":0}],"outcome":"limits","mutations_sent":0}
+{"fixture_schema":1,"id":"unknown-live-event","trace":"interleaved","edits":[{"path":"/7/event","value":"future.progress"}],"outcome":"unexpected_event"}
+{"fixture_schema":1,"id":"unadvertised-live-event","trace":"interleaved","edits":[{"path":"/1/payload/capabilities/events/2","remove":true}],"outcome":"unexpected_event"}
+{"fixture_schema":1,"id":"closed-terminal-status","trace":"interleaved","edits":[{"path":"/11/payload/status","value":"paused"}],"outcome":"enum"}
+{"fixture_schema":1,"id":"closed-activity-kind","trace":"interleaved","edits":[{"path":"/7/payload/activity/kind","value":"future_kind"}],"outcome":"enum"}
+{"fixture_schema":1,"id":"missing-authoritative-text","trace":"interleaved","edits":[{"path":"/11/payload/assistant_text","remove":true}],"outcome":"type"}
+{"fixture_schema":1,"id":"null-authoritative-text","trace":"interleaved","edits":[{"path":"/11/payload/assistant_text","value":null}],"outcome":"type"}
+{"fixture_schema":1,"id":"wrong-request","trace":"interleaved","edits":[{"path":"/5/request_id","value":"status"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"wrong-session","trace":"interleaved","edits":[{"path":"/5/session_id","value":"session-B"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"wrong-turn","trace":"interleaved","edits":[{"path":"/5/payload/turn_id","value":"turn-B"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"response-method-mismatch","trace":"interleaved","edits":[{"path":"/8/method","value":"turn.start"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"reserved-start-request","trace":"interleaved","edits":[{"path":"/6/request_id","value":"turn-request"}],"outcome":"reserved_request"}
+{"fixture_schema":1,"id":"started-must-be-zero","trace":"interleaved","edits":[{"path":"/4/payload/sequence","value":1}],"outcome":"sequence"}
+{"fixture_schema":1,"id":"shared-sequence-duplicate","trace":"interleaved","edits":[{"path":"/7/payload/sequence","value":1}],"outcome":"sequence"}
+{"fixture_schema":1,"id":"shared-sequence-regression","trace":"interleaved","edits":[{"path":"/7/payload/sequence","value":0}],"outcome":"sequence"}
+{"fixture_schema":1,"id":"sequence-negative","trace":"interleaved","edits":[{"path":"/5/payload/sequence","value":-1}],"outcome":"type"}
+{"fixture_schema":1,"id":"sequence-fractional","trace":"interleaved","edits":[{"path":"/5/payload/sequence","value":1.5}],"outcome":"type"}
+{"fixture_schema":1,"id":"drop-count-authoritative","trace":"interleaved","edits":[{"path":"/11/payload/activity_dropped","value":1}],"outcome":"drops"}
+{"fixture_schema":1,"id":"no-activity-replay","trace":"interleaved","edits":[{"path":"/11/payload/activity_replay_available","value":true}],"outcome":"type"}
+{"fixture_schema":1,"id":"duplicate-event-id","trace":"interleaved","edits":[{"path":"/7/event_id","value":"event-B"}],"outcome":"duplicate_event"}
+{"fixture_schema":1,"id":"late-delta","trace":"interleaved","edits":[{"path":"/12","value":{"protocol_version":1,"kind":"event","event_id":"late","request_id":"turn-request","session_id":"session-A","event":"turn.assistant_delta","payload":{"turn_id":"turn-A","sequence":6,"text":"late"}}}],"outcome":"late_event"}
+{"fixture_schema":1,"id":"duplicate-terminal","trace":"interleaved","edits":[{"path":"/12","value":{"protocol_version":1,"kind":"event","event_id":"late","request_id":"turn-request","session_id":"session-A","event":"turn.terminal","payload":{"turn_id":"turn-A","session_id":"session-A","status":"completed","assistant_text":"late","sequence":6,"activity_dropped":2,"activity_replay_available":false,"replay_required":true}}}],"outcome":"late_event"}
+{"fixture_schema":1,"id":"missing-terminal","trace":"interleaved","edits":[{"path":"/11","remove":true},{"path":"/11/request_id","value":"login-request"},{"path":"/12/request_id","value":"login-request"},{"path":"/13/request_id","value":"login-request"},{"path":"/14/request_id","value":"login-request"},{"path":"/15/request_id","value":"status-final"},{"path":"/16/request_id","value":"status-final"}],"outcome":"incomplete"}
+{"fixture_schema":1,"id":"wrong-login","trace":"interleaved","edits":[{"path":"/14/payload/login_id","value":"login-B"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"login-wrong-start-request","trace":"interleaved","edits":[{"path":"/14/request_id","value":"cancel"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"login-session-must-be-null","trace":"interleaved","edits":[{"path":"/14/session_id","value":"session-A"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"login-provider-mismatch","trace":"interleaved","edits":[{"path":"/15/payload/provider_id","value":"other"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"login-cleanup-required","trace":"interleaved","edits":[{"path":"/15/payload/cleanup_complete","value":false}],"outcome":"cleanup"}
+{"fixture_schema":1,"id":"login-terminal-enum","trace":"interleaved","edits":[{"path":"/15/payload/state","value":"waiting"}],"outcome":"enum"}
+{"fixture_schema":1,"id":"login-late-progress","trace":"interleaved","edits":[{"path":"/16","value":{"protocol_version":1,"kind":"event","event_id":"late-login","request_id":"turn-request","session_id":null,"event":"auth.login.progress","payload":{"login_id":"login-A","provider_id":"openai-codex","state":"waiting"}}}],"outcome":"late_event"}
+{"fixture_schema":1,"id":"unknown-error-is-still-error","trace":"interleaved","edits":[{"path":"/17/error/code","value":"future_error"}],"outcome":"accept","errors":1}
+{"fixture_schema":1,"id":"error-cannot-be-success","trace":"interleaved","edits":[{"path":"/17/payload","value":{}}],"outcome":"error_shape"}
+{"fixture_schema":1,"id":"missing-error-slot","trace":"interleaved","edits":[{"path":"/8/error","remove":true}],"outcome":"type"}
+{"fixture_schema":1,"id":"duplicate-error-preserves-reservation","trace":"interleaved","edits":[{"path":"/9","value":{"protocol_version":1,"kind":"response","request_id":"turn-request","session_id":"session-A","method":"turn.start","payload":null,"error":{"code":"duplicate_request_id","message":"Request ID is already active."}}},{"path":"/10","value":{"protocol_version":1,"kind":"response","request_id":null,"session_id":null,"method":null,"payload":null,"error":{"code":"invalid_json","message":"Invalid JSON."}}}],"outcome":"accept","errors":3,"mutations_sent":2}
+{"fixture_schema":1,"id":"attached-session-mismatch","trace":"interleaved","edits":[{"path":"/2/session_id","value":"session-B"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"attached-session-match","trace":"interleaved","edits":[{"path":"/2/session_id","value":"session-A"}],"outcome":"accept"}
+{"fixture_schema":1,"id":"optional-parent-null-invalid","trace":"interleaved","edits":[{"path":"/7/payload/activity/parent_activity_id","value":null}],"outcome":"type"}
+{"fixture_schema":1,"id":"login-reservation","trace":"interleaved","edits":[{"path":"/15","value":{"protocol_version":1,"kind":"request","request_id":"turn-request","method":"status","payload":{}}}],"outcome":"reserved_request"}
+{"fixture_schema":1,"id":"known-field-type-not-extension","trace":"interleaved","edits":[{"path":"/8/payload/provider_auth_ready","value":"false"}],"outcome":"type"}
+{"fixture_schema":1,"id":"server-version-rejection-blocks-mutation","trace":"interleaved","edits":[{"path":"/0/payload/supported_protocol_versions","value":[999]},{"path":"/1/payload","value":null},{"path":"/1/error","value":{"code":"unsupported_version","message":"Unsupported protocol version."}}],"outcome":"not_ready","mutations_sent":0,"errors":1}
+{"fixture_schema":1,"id":"server-capability-rejection-blocks-mutation","trace":"interleaved","edits":[{"path":"/0/payload/requested_capabilities","value":["unsupported"]},{"path":"/1/payload","value":null},{"path":"/1/error","value":{"code":"unsupported_capability","message":"Unsupported capability."}}],"outcome":"not_ready","mutations_sent":0,"errors":1}
+{"fixture_schema":1,"id":"missing-started","trace":"interleaved","edits":[{"path":"/4","remove":true}],"outcome":"sequence"}
+{"fixture_schema":1,"id":"independent-limit-extension","trace":"interleaved","edits":[{"path":"/1/payload/limits/future_limit","value":123}],"outcome":"accept"}
+{"fixture_schema":1,"id":"independent-capability-limit-extension","trace":"interleaved","edits":[{"path":"/1/payload/capabilities/limits/future_limit","value":123}],"outcome":"accept"}
+{"fixture_schema":1,"id":"unknown-limit-null","trace":"interleaved","edits":[{"path":"/1/payload/limits/future_limit","value":null}],"outcome":"type","mutations_sent":0}
+{"fixture_schema":1,"id":"unknown-limit-zero","trace":"interleaved","edits":[{"path":"/1/payload/limits/future_limit","value":0}],"outcome":"limits","mutations_sent":0}
+{"fixture_schema":1,"id":"unknown-limit-local-integer-range","trace":"interleaved","edits":[{"path":"/1/payload/limits/future_limit","value":9223372036854775808}],"outcome":"limits","mutations_sent":0}
+{"fixture_schema":1,"id":"advertised-activity-disabled","trace":"interleaved","edits":[{"path":"/1/payload/capabilities/activity/events","value":false}],"outcome":"type","mutations_sent":0}
+{"fixture_schema":1,"id":"missing-required-operation","trace":"interleaved","edits":[{"path":"/1/payload/capabilities/operations/4","remove":true}],"outcome":"unsupported_operation","mutations_sent":0}
+{"fixture_schema":1,"id":"unsupported-transport","trace":"interleaved","edits":[{"path":"/1/payload/capabilities/transports/0","value":"websocket"}],"outcome":"unsupported_transport","mutations_sent":0}
+{"fixture_schema":1,"id":"cancel-missing-turn","trace":"interleaved","edits":[{"path":"/10/payload/turn_id","remove":true}],"outcome":"type"}
+{"fixture_schema":1,"id":"cancel-null-turn","trace":"interleaved","edits":[{"path":"/10/payload/turn_id","value":null}],"outcome":"type"}
+{"fixture_schema":1,"id":"cancel-wrong-turn","trace":"interleaved","edits":[{"path":"/10/payload/turn_id","value":"turn-B"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"cancel-wrong-requested-turn","trace":"interleaved","edits":[{"path":"/9/payload/turn_id","value":"turn-B"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"cancel-unknown-turn","trace":"interleaved","edits":[{"path":"/9/payload/turn_id","value":"turn-B"},{"path":"/10/payload/turn_id","value":"turn-B"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"cancel-missing-session","trace":"interleaved","edits":[{"path":"/10/session_id","remove":true}],"outcome":"type"}
+{"fixture_schema":1,"id":"cancel-null-session","trace":"interleaved","edits":[{"path":"/10/session_id","value":null}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"cancel-wrong-session","trace":"interleaved","edits":[{"path":"/10/session_id","value":"session-B"}],"outcome":"correlation"}
+{"fixture_schema":1,"id":"cancel-wrong-request","trace":"interleaved","edits":[{"path":"/10/request_id","value":"turn-request"}],"outcome":"correlation"}
