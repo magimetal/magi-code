@@ -21,6 +21,7 @@ pub(crate) mod arg_key {
     pub(crate) const CONCURRENCY: &str = "concurrency";
     pub(crate) const QUERY: &str = "query";
     pub(crate) const MODE: &str = "mode";
+    pub(crate) const OPERATION: &str = "operation";
 }
 
 pub(crate) mod display_label {
