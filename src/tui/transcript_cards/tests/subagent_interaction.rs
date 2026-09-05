@@ -64,7 +64,10 @@ fn subagent_card_follow_uses_newest_updated_active_task_and_pin_stays_stable() {
 
 #[test]
 fn subagent_card_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
-    let mut state = MissionControlState::default();
+    let mut state = MissionControlState {
+        subagent_card_rows: 5,
+        ..Default::default()
+    };
     let batch = append_subagent_card_batch(&mut state, "tail-batch", &[ActivityStatus::Running]);
     let task = ActivityId::new("tail-batch/g1");
     state.apply_activity_event(ActivityEvent::Delta {
@@ -312,7 +315,10 @@ fn subagent_card_selection_keeps_roster_order_and_follow_live_has_active_style()
 
 #[test]
 fn subagent_card_tail_is_five_newest_activities_in_ascending_order() {
-    let mut state = MissionControlState::default();
+    let mut state = MissionControlState {
+        subagent_card_rows: 5,
+        ..Default::default()
+    };
     let batch = append_subagent_card_batch(&mut state, "ordered-tail", &[ActivityStatus::Running]);
     let task = ActivityId::new("ordered-tail/g1");
     for index in 1..=5 {
