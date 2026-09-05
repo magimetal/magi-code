@@ -397,8 +397,23 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             ));
             Line::from(Span::styled(row, style))
         };
-        for _ in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
-            lines.push(padded_row(None));
+        for padding in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
+            if tab == RightColumnTab::Summary
+                && padding + 1 == super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING
+            {
+                let spinner_color = if state.summary.running {
+                    theme.text_accent()
+                } else {
+                    theme.text_muted()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{marker} "), style),
+                    Span::styled(state.summary_spinner(), style.fg(spinner_color)),
+                    Span::styled(" ".repeat(usize::from(area.width.saturating_sub(3))), style),
+                ]));
+            } else {
+                lines.push(padded_row(None));
+            }
         }
         lines.extend(
             super::layout::right_column_tab_label(tab)

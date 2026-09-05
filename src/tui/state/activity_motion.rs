@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) const ACTIVITY_FRAME_INTERVAL: Duration = Duration::from_millis(83);
 const COMPLETION_HIGHLIGHT_DURATION: Duration = Duration::from_millis(650);
+const DOT_ORBIT: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
 
 /// Display-only timing. Never participates in transcript cache keys or replay.
 #[derive(Debug, Default)]
@@ -108,6 +109,18 @@ impl MissionControlState {
         !self.reduced_motion && self.top_modal().is_none() && self.running_prompt_cancelable()
     }
 
+    fn summary_motion_running(&self) -> bool {
+        self.summary.running && !self.reduced_motion && self.top_modal().is_none()
+    }
+
+    pub(crate) fn summary_spinner(&self) -> &'static str {
+        if self.summary_motion_running() {
+            self.activity_spinner()
+        } else {
+            DOT_ORBIT[0]
+        }
+    }
+
     pub(crate) fn completion_highlight_visible(&self) -> bool {
         !self.reduced_motion
             && self.top_modal().is_none()
@@ -121,7 +134,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn activity_motion_timeout(&self, now: Instant) -> Option<Duration> {
-        let frame = self.activity_motion_running().then(|| {
+        let frame = (self.activity_motion_running() || self.summary_motion_running()).then(|| {
             self.activity_motion
                 .last_frame
                 .map_or(now + ACTIVITY_FRAME_INTERVAL, |last| {
@@ -156,7 +169,7 @@ impl MissionControlState {
             self.activity_motion.completion_until = None;
             changed = true; // Paint the settled frame even when all work has stopped.
         }
-        if !self.activity_motion_running() {
+        if !self.activity_motion_running() && !self.summary_motion_running() {
             self.activity_motion.last_frame = None;
             return changed;
         }
@@ -175,7 +188,6 @@ impl MissionControlState {
     }
 
     pub(crate) fn activity_spinner(&self) -> &'static str {
-        const DOT_ORBIT: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
         DOT_ORBIT[self.activity_motion.phase % DOT_ORBIT.len()]
     }
 }
@@ -183,6 +195,42 @@ impl MissionControlState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_spinner_runs_independently_and_settles_when_idle_or_motion_is_disabled() {
+        let now = Instant::now();
+        let mut state = MissionControlState::default();
+        let idle = state.summary_spinner();
+        state.summary.running = true;
+        assert_eq!(
+            state.activity_motion_timeout(now),
+            Some(ACTIVITY_FRAME_INTERVAL)
+        );
+        state.tick_activity_motion(now);
+        assert!(state.tick_activity_motion(now + ACTIVITY_FRAME_INTERVAL));
+        assert_ne!(state.summary_spinner(), idle);
+        assert!(!state.activity_motion_running());
+
+        state.reduced_motion = true;
+        assert_eq!(state.summary_spinner(), idle);
+        assert_eq!(state.activity_motion_timeout(now), None);
+        state.reduced_motion = false;
+        state.open_skills_modal(Vec::new(), 1);
+        assert_eq!(state.activity_motion_timeout(now), None);
+        state.close_skills_modal();
+        assert!(state.activity_motion_timeout(now).is_some());
+
+        state.summary.running = false;
+        assert_eq!(state.summary_spinner(), idle);
+        assert_eq!(state.activity_motion_timeout(now), None);
+        state.start_running_prompt("work".into());
+        state.tick_activity_motion(now);
+        assert!(state.tick_activity_motion(now + ACTIVITY_FRAME_INTERVAL));
+        assert_eq!(state.summary_spinner(), idle);
+        state.summary.running = true;
+        state.clear_running_prompt();
+        assert!(state.activity_motion_timeout(now).is_some());
+    }
 
     #[test]
     fn activity_clock_only_runs_for_live_motion_and_does_not_catch_up() {
