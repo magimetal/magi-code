@@ -62,7 +62,7 @@ Movement is character-based, not guaranteed grapheme-safe. Logical text, cursor,
 
 ### Follow activity
 
-The right column is visible by default. Its far-right rail, when space allows, selects Activity or Summary. Activity contains the tree and Selected Activity Detail; Summary contains the summary log and Session files. `Alt-1` selects Activity and focuses it when visible. `Alt-2` selects Summary and returns focus to the prompt when visible. Clicking a rail label does the same. `Alt-A` hides/shows the entire column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
+The right column is visible by default. Its far-right rail, when space allows, selects Activity or Summary. Activity contains the tree and Selected Activity Detail; Summary contains the summary log and Session files. `Alt-1` selects Activity without moving focus, unless Summary is focused; then it restores the last Activity pane's focus because Summary is now hidden. `Alt-2` selects Summary and returns focus to the prompt when visible. Clicking a rail label does the same. `Alt-A` hides/shows the entire column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
 
 Normal `Tab` cycles Prompt, Transcript, and Activity Tree, or Prompt, Transcript, Summary, and Session files when Summary is selected, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
 
@@ -153,7 +153,7 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Alt-P` | Focus Prompt and close help. |
 | `Esc` | Focus Prompt, close help/modal, or cancel a modal action; provider Saving cannot be cancelled. |
 | `Tab` | Cycle Prompt/Transcript/Activity Tree or Prompt/Transcript/Summary/Session files, revealing the column if hidden; accept autocomplete; move modal focus. |
-| `Alt-1` / `Alt-2` | Select Activity/Summary; visible Activity receives focus, Summary returns focus to Prompt. |
+| `Alt-1` / `Alt-2` | Select Activity/Summary; Activity preserves focus unless leaving focused Summary, Summary returns focus to Prompt. |
 | `Shift-Tab` | Cycle primary agent; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
 | `Ctrl-T` | Focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Activity-focused/transcript-focused columns; `Alt-Right`/`Alt-Left` are terminal-dependent aliases. |

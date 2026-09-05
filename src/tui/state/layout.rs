@@ -113,10 +113,13 @@ impl MissionControlState {
         self.right_column_tab = tab;
         if self.activity_column_visible() {
             match tab {
-                RightColumnTab::Activity => match self.last_activity_focus {
-                    ActivityFocusPane::Tree => self.focus_activity_tree(),
-                    ActivityFocusPane::Detail => self.focus_activity_detail(),
-                },
+                RightColumnTab::Activity if self.is_summary_focused() => {
+                    match self.last_activity_focus {
+                        ActivityFocusPane::Tree => self.focus_activity_tree(),
+                        ActivityFocusPane::Detail => self.focus_activity_detail(),
+                    }
+                }
+                RightColumnTab::Activity => {}
                 RightColumnTab::Summary => self.focus_prompt(),
             }
         }

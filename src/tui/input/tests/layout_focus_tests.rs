@@ -147,7 +147,56 @@ fn alt_number_shortcuts_select_right_column_tabs() {
         state.right_column_tab,
         crate::tui::state::RightColumnTab::Activity
     );
-    assert!(state.is_activity_detail_focused());
+    assert!(state.is_prompt_focused());
+}
+
+#[test]
+fn alt_one_preserves_focus_and_prompt_editing() {
+    use crate::tui::state::{RightColumnTab, TuiFocusPane};
+
+    for focus in [
+        TuiFocusPane::Prompt,
+        TuiFocusPane::Transcript,
+        TuiFocusPane::ActivityTree,
+        TuiFocusPane::ActivityDetail,
+    ] {
+        let mut state = state_with_activity();
+        state.focus_pane = focus;
+        if matches!(focus, TuiFocusPane::Prompt | TuiFocusPane::Transcript) {
+            state.right_column_tab = RightColumnTab::Summary;
+        }
+        for _ in 0..2 {
+            handle_key(
+                modified_key(KeyCode::Char('1'), KeyModifiers::ALT),
+                &mut state,
+            );
+            assert_eq!(state.right_column_tab, RightColumnTab::Activity);
+            assert_eq!(state.focus_pane, focus);
+        }
+        if focus == TuiFocusPane::Prompt {
+            handle_key(key(KeyCode::Char('x')), &mut state);
+            assert_eq!(state.prompt_plain_text(), "x");
+        }
+    }
+}
+
+#[test]
+fn alt_one_moves_focus_out_of_hidden_summary() {
+    for detail in [false, true] {
+        let mut state = state_with_activity();
+        if detail {
+            state.focus_activity_detail();
+        } else {
+            state.focus_activity_tree();
+        }
+        let activity_focus = state.focus_pane;
+        state.focus_summary();
+        handle_key(
+            modified_key(KeyCode::Char('1'), KeyModifiers::ALT),
+            &mut state,
+        );
+        assert_eq!(state.focus_pane, activity_focus);
+    }
 }
 
 #[test]
