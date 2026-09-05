@@ -2196,7 +2196,6 @@ fn role_label_style(role: TranscriptCardRole, active: bool, theme: MissionContro
         | TranscriptCardRole::AstGrep
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
-        | TranscriptCardRole::RepoMap
         | TranscriptCardRole::SubagentBatch
         | TranscriptCardRole::UserPrompt
         | TranscriptCardRole::Assistant => theme.accent(active).add_modifier(Modifier::BOLD),
@@ -2215,7 +2214,6 @@ fn role_body_style(role: TranscriptCardRole, _active: bool, theme: MissionContro
         | TranscriptCardRole::AstGrep
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
-        | TranscriptCardRole::RepoMap
         | TranscriptCardRole::SubagentBatch => theme.transcript_tool_body(),
         TranscriptCardRole::Error => theme.transcript_error_body(),
         TranscriptCardRole::Session

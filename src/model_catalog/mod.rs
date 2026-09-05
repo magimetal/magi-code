@@ -512,6 +512,16 @@ pub fn load_anthropic_catalog(
     }
 }
 
+/// Read only the fingerprint-validated cache; never perform discovery or refresh credentials.
+pub(crate) fn cached_catalog_for_service(paths: &McPaths, provider: &str) -> Option<CatalogForUi> {
+    let cache = read_catalog_cache_for_configured_provider(paths, provider)?;
+    Some(CatalogForUi {
+        entries: cache.entries,
+        stale: cache.expires_at <= Utc::now(),
+        notice: None,
+    })
+}
+
 pub(crate) fn cached_model_thinking_metadata(
     paths: &McPaths,
     provider: &str,

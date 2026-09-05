@@ -6,12 +6,14 @@
 
 `magi-code --app service` starts a local application-service process for a native frontend. It reads the normal configuration and provider credentials, then accepts bounded JSONL requests over stdio.
 
-Version 1 supports service discovery, durable sessions, streamed agent turns, and authentication:
+Version 1 supports service discovery, durable sessions, streamed agent turns, authentication, and configuration:
 
 - `initialize`, `status`, and `capabilities` describe the service;
 - `session.list`, `session.create`, `session.open`, `session.replay`, and `session.close` manage sessions;
 - `turn.start` and `turn.cancel` run and cancel agent turns;
-- `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout` manage shared authentication.
+- `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout` manage shared authentication;
+- `catalog.providers`, `catalog.models`, and `catalog.refresh` expose provider/model choices;
+- `config.get` and `config.set` read and persist frontend-controlled settings.
 
 The service is not a persistent daemon or reconnect transport. Session, turn, login, and replay cursor IDs are opaque values returned by the service; durable replay cursors can be reused by a later service process.
 
@@ -28,7 +30,7 @@ magi-code --app service
 - **stdin:** newline-delimited JSON request records.
 - **stdout:** protocol JSONL only. Responses and turn events are flushed as they are ready. No banner, prompt, progress, tool log, or diagnostic text is written here.
 - **stderr:** startup and I/O diagnostics only. Provider and tool details are not exposed as service messages.
-- **EOF:** cancels active turns and login, drains their workers, emits terminal events when output is still available, and then ends the service.
+- **EOF:** cancels active turns and login, drains their workers and any configuration worker, emits pending responses and terminal events when output is still available, and then ends the service.
 
 A record may use `LF` or `CRLF`. Blank and malformed records produce a structured error and do not stop the loop. An over-limit record is discarded through its newline, produces `record_too_large`, and the next record is still processed. The adapter writes each outbound batch before processing the next input record; streamed turn events can be written between later request responses.
 
@@ -90,7 +92,7 @@ Events are not responses and do not consume a request's response slot. `event_id
 
 ## Initialization and negotiation
 
-The client must initialize before requesting status, capabilities, sessions, turns, or authentication. Send:
+The client must initialize before requesting status, capabilities, sessions, turns, authentication, catalogs, or configuration. Send:
 
 ```json
 {
@@ -124,7 +126,7 @@ Payload must be `{}` and initialization must have succeeded. The result is delib
 
 `provider_auth_ready` reports whether the configured shared provider can prepare authentication, including a refreshable local Codex credential where applicable. It does not identify the provider and never returns a token, API key, bearer header, account ID, authorization code, provider response, path, or session data. `service: "ready"` describes the running service; it does not mean provider authentication is ready.
 
-The value is evaluated from the current shared auth and process environment on every initialized, valid `status` request. Provider selection remains fixed from startup, but readiness is not cached: missing or invalid credentials report `false`. If the protected shared auth store cannot be read, the correlated status response uses `internal_error` with its fixed sanitized message. This check only reads and classifies auth; it never refreshes credentials, mutates auth, or makes a network request.
+The value is evaluated from reloaded settings, current shared auth, and the process environment on every initialized, valid `status` request. It follows the current effective provider selection rather than the startup selection. Missing or invalid credentials report `false`. If settings or protected shared auth cannot be read, the correlated status response uses `internal_error` with its fixed sanitized message. This check never refreshes credentials, mutates auth, or makes a network request.
 
 ### `capabilities`
 
@@ -147,7 +149,7 @@ Payload: `{}`. The response contains a `providers` array, including `openai-code
 - `readiness`: `ready`, `missing`, or `needs_login`; `ready` is the matching boolean. Refreshable Codex credentials count as ready; this does not guarantee a future refresh succeeds.
 - Codex uses the shared OAuth record. Anthropic prefers a nonempty `ANTHROPIC_API_KEY`, otherwise its shared API-key record. Custom providers use their configured environment variable or no-auth mode; no-auth providers are ready without credentials.
 
-Every request reads current auth and environment readiness without refreshing or making a network request. Malformed or unreadable storage returns a fixed `internal_error`, not file contents or a path. Provider configuration remains fixed until restart.
+Every request reads current auth and environment readiness without refreshing or making a network request. Malformed or unreadable storage returns a fixed `internal_error`, not file contents or a path. Unlike `status` and configuration routes, auth operations retain startup provider definitions until restart.
 
 #### Codex login
 
@@ -169,7 +171,91 @@ Payload: `{"provider_id":"anthropic","confirmed":true}`. Missing or false confir
 
 Logout removes only that provider's local record and preserves unrelated records. It does not unset environment variables, revoke remote credentials, or undo credentials already handed to an active turn. New Anthropic turns reread the store; an environment-backed provider can remain ready after local logout. Codex logout also requests cancellation of the service's active login.
 
-Protected auth writes retain permissions, atomic replacement, and cross-process locking. Logout advances the provider generation even if its record is absent. Login commits only against the generation observed at start, so concurrent logout, login, or refresh can cause `auth_changed` instead of overwriting newer state. Fresh login never inherits another account's refresh token. Refresh remains internal to provider execution with its existing generation checks; there is no service refresh operation.
+Protected auth writes retain permissions, atomic replacement, and cross-process locking. Logout advances the provider generation even if its record is absent. Login commits only against the generation observed at start, so concurrent logout, login, or refresh can cause `auth_changed` instead of overwriting newer state. Fresh login never inherits another account's refresh token. Credential refresh remains internal with its existing generation checks; there is no explicit credential-refresh route. `catalog.refresh` refreshes model discovery, not a client-visible credential record.
+
+### Catalogs and configuration (issue #467)
+
+These five routes require initialization, omit outer `session_id`, and reject unknown payload fields. They return one ordinary correlated response, with no progress or change events. One configuration worker handles all five routes; another catalog/config request while it is occupied returns `configuration_busy`. Turn output and cancellation remain available during catalog network work. Wait for the response before sending the next configuration request or starting a turn that depends on a settings write. Request IDs remain reserved through response writing; shutdown drains the worker rather than cancelling its write or refresh.
+
+#### Provider and model catalogs
+
+| Method | Request payload | Success payload |
+| --- | --- | --- |
+| `catalog.providers` | `{"offset":0,"limit":32}` | `{"entries":[{"provider_id":"anthropic","label":"anthropic"},{"provider_id":"openai-codex","label":"openai-codex"}],"next_offset":null,"refresh":"cache_only"}` |
+| `catalog.models` | `{"provider_id":"anthropic","offset":0,"limit":32}` | `{"entries":[<model metadata>],"next_offset":null,"state":"fresh_cache","refresh":"cache_only"}` |
+| `catalog.refresh` | `{"provider_id":"anthropic"}` | `{"provider_id":"anthropic","state":"fresh_cache"}` |
+
+Provider entries include the built-ins `anthropic` and `openai-codex`, plus currently configured custom providers, sorted by ID and deduplicated. Model entries preserve cached order and are deduplicated by model ID. `offset` defaults to `0` and must be at most `100000`; `limit` defaults to `32` and must be `1..32`. Follow non-null `next_offset` for another page; an offset beyond the end returns an empty page. Pages are not a retained snapshot: restart paging after refresh or external configuration changes.
+
+Each model entry contains only:
+
+```json
+{
+  "provider_id": "anthropic",
+  "model_id": "claude-example",
+  "label": "Example model",
+  "available": true,
+  "context_window": null,
+  "max_output_tokens": null,
+  "available_thinking_levels": ["default", "high"]
+}
+```
+
+The example is illustrative, not a promised model. Token limits are nullable numbers; `null` means unknown. Reasoning choices are model/provider-specific, at most six wire values: `default`, `low`, `medium`, `high`, `x_high`, `max`. Use the returned list rather than inventing choices. Fresh metadata informs that list; stale or missing metadata uses the shared provider/model fallback rules.
+
+Provider/model IDs are nonempty, at most 256 ASCII bytes, restricted to letters, digits, `-._/:`, and rejected or omitted if they look like secrets. These are selection IDs, not the 128-byte envelope correlation IDs. Labels are display-sanitized and limited to 128 bytes, falling back to a bounded ID. Unsafe model IDs are omitted; disabled models remain visible with `available:false`.
+
+`catalog.providers` and `catalog.models` are cache-only: no discovery request or credential refresh. Model states describe the validated cache:
+
+- `fresh_cache`: unexpired cache matching the provider configuration. Only non-disabled entries are `available:true`; this is selection eligibility, not authentication readiness or a guarantee of inference success.
+- `stale`: expired matching cache; entries may still be displayed, but all are unavailable for selection.
+- `unavailable`: no usable cache, including missing, unreadable, malformed, empty, or configuration-mismatched data. Entries are empty.
+
+`catalog.refresh` explicitly invokes existing provider discovery, which may use network access, shared credentials, and catalog cache writes. It does not change the selected model or settings. Existing fallback behavior can retain stale data: a successful response is not a guarantee of `fresh_cache`. Inspect the returned state, then reread `catalog.models`; a surfaced refresh failure returns `catalog_refresh_failed` without provider details. There is no force flag, progress event, or refresh-cancel route.
+
+#### Read effective settings
+
+`config.get` takes `{}` and returns this bounded projection, not the settings document:
+
+```json
+{
+  "selection": {"provider_id":"anthropic","model_id":"claude-example"},
+  "thinking_level": "high",
+  "configured_thinking_level": "high",
+  "available_thinking_levels": ["default","high"],
+  "fast": false,
+  "precedence": ["environment","project","global"],
+  "writable_scopes": ["global","project"],
+  "global_only": ["fast"]
+}
+```
+
+`selection` follows current settings and `MC_PROVIDER`/`MC_MODEL` overrides, with the normal provider/model defaults when unset. `configured_thinking_level` is the merged saved choice (or `default`); `thinking_level` is its resolved supported value. Reading configuration does not require a fresh catalog or confirm that the selected model can run. `precedence` describes the layers, not per-field provenance; fast mode is global-only.
+
+#### Persist a scoped change
+
+`config.set` requires `scope` and at least one of `selection`, `thinking_level`, or `fast`:
+
+```json
+{
+  "scope": "project",
+  "selection": {"provider_id":"anthropic","model_id":"claude-example"},
+  "thinking_level": "high"
+}
+```
+
+- `scope` is `global` or `project`. Selection and thinking level support both; `fast` is a boolean allowed only with `global`. A project request containing `fast`, even `false`, fails as a whole.
+- `selection` requires both IDs. It must name an enabled model in a fresh matching catalog. Missing/stale catalogs require refresh before selection or reasoning changes. A fast-only write does not require catalog validation.
+- A selection change without `thinking_level` resets the saved reasoning choice to `default`. A reasoning-only change validates the current effective selection, including environment overrides and normal defaults, using the same resolution as `config.get`.
+- Omitted fields are unchanged, except that selection resets reasoning as above. Explicit `null`, empty mutations, unknown fields, malformed types, and unknown reasoning values return `invalid_payload`; a recognized but unsupported reasoning value returns `unsupported_reasoning`. There is no reset/delete or arbitrary-settings route.
+
+Success is `{"persisted":true,"scope":"project","effective":<config.get projection>}`. The service validates the entire change and resulting projection before committing through the existing locked, atomic settings writer. It preserves unrelated and unknown settings fields. Explicit project selection/reasoning writes pin those fields even when they currently equal inherited values. Validation or persistence failure returns an error, never `persisted:true`.
+
+Global writes use the resolved shared settings scope; project writes use the service's launch project scope, not a session-specific path. They survive service restart and use the same settings as CLI/TUI. Higher-precedence project/environment values can mask a successful global write; inspect `effective` instead of assuming the requested value won. Writes do not change environment variables, credentials, provider definitions, tools, MCP, or session history.
+
+New turn workers reload selection, reasoning, and fast settings before provider execution. Already-running turns keep their captured settings; startup instructions, skills, and other runtime resources are not rebuilt. `status` also reloads effective selection, while auth operations retain startup provider definitions. There are no configuration push events: reread `config.get` after writes made elsewhere.
+
+Catalog/config responses omit settings/cache paths, raw settings documents, provider URLs, headers, environment variable names/values, credentials, account identifiers, pricing, raw reasoning metadata, and underlying provider responses/errors. Labels and IDs are filtered display metadata, not access to private configuration. Clients must use these routes rather than inspect local settings or catalog files.
 
 ### Sessions
 
@@ -263,6 +349,8 @@ The response is followed by one `turn.started` event. Its payload contains `turn
 
 After acceptance, the service runs the normal agent runtime: prompt preparation, configured provider selection, replay/context handling, configured built-in and MCP tools, skills, continuation behavior, cancellation checks, and durable session persistence. The service does not replace this path with a direct provider call. Tool, MCP, subagent, reasoning, and diagnostic activity remains an internal runtime concern in this slice; only assistant text deltas are exposed.
 
+Each worker reloads current selection, reasoning, and fast settings before provider execution. Wait for `config.set` success before starting a dependent turn; changes do not retarget an already-running turn. See [catalogs and configuration](#catalogs-and-configuration-issue-467) for persistence and startup-resource boundaries.
+
 ### `turn.assistant_delta`
 
 Each accepted assistant text delta is sent as an ordered event:
@@ -334,7 +422,7 @@ Errors use stable codes and short fixed messages. Request data is never included
 | `record_too_large` | The JSONL record exceeds the record limit. |
 | `invalid_request` | The envelope is missing, has an unknown field, or has an invalid field type/value. |
 | `payload_too_large` | The compact JSON payload exceeds its byte limit. |
-| `limit_exceeded` | A protocol limit, session page/continuation limit, attachment cap, or list scan budget was exceeded. |
+| `limit_exceeded` | A protocol limit, session/catalog page limit, attachment cap, or list scan budget was exceeded. |
 | `unsupported_version` | The request version or initialization version set is unsupported. |
 | `unsupported_capability` | Initialization requested an unsupported capability. |
 | `unsupported_operation` | The method is not implemented. |
@@ -350,6 +438,15 @@ Errors use stable codes and short fixed messages. Request data is never included
 | `unknown_login` | The login ID is unknown or already terminal. |
 | `provider_unavailable` | The provider does not support this auth operation. |
 | `confirmation_required` | Logout needs explicit confirmation. |
+| `configuration_unavailable` | Settings or their safe effective projection could not be read. |
+| `configuration_busy` | A catalog/config request is running; retry after its response. |
+| `catalog_refresh_failed` | Discovery or cache refresh failed; check provider readiness and retry. |
+| `settings_write_failed` | The scoped settings update could not be validated/persisted; inspect local settings and retry. |
+| `invalid_scope` | The scope is unknown or a setting requires global scope. |
+| `invalid_selection` | The provider/model is unknown, unsafe, or disabled. |
+| `unsupported_reasoning` | The recognized reasoning choice is unsupported for the target model. |
+| `catalog_unavailable` | Selection/reasoning validation requires a usable catalog; refresh first. |
+| `catalog_stale` | Selection/reasoning validation requires a fresh catalog; refresh first. |
 | `internal_error` | A bounded service failure prevented handling the request. |
 
 A rejected start request creates no worker and needs no terminal event. Once a turn or login start succeeds, its lifecycle ends through one terminal event. Errors on later callback or cancellation requests do not replace that active worker's terminal event.
@@ -377,6 +474,7 @@ These limits are fixed in protocol version `1` and are returned in `initialize.p
 | `max_session_replay_page_bytes` | `16384` | Complete encoded replay payload, including events, cursors, flags, and JSON framing. |
 | `max_session_replay_window_bytes` | `2097152` | Recent durable replay read window. |
 | `max_session_list_scan_entries` | `20000` | Directory entries examined per list request. |
+| `max_catalog_page_items` | `32` | Maximum/default provider or model catalog page item count. |
 
 Request limits are checked before dispatch. Oversized input and live output are rejected rather than silently truncated; session projections use explicit paging, text parts, and gap/resync flags. The service uses bounded input, turn-event, and provider-cleanup workers; cancellation cleanup has a bounded join grace period and a wall-clock limit for abandoned provider reads.
 

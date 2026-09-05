@@ -20,7 +20,6 @@ pub(crate) mod arg_key {
     pub(crate) const IDENTITY: &str = "identity";
     pub(crate) const CONCURRENCY: &str = "concurrency";
     pub(crate) const QUERY: &str = "query";
-    pub(crate) const MAX_TOKENS: &str = "maxTokens";
     pub(crate) const MODE: &str = "mode";
 }
 
@@ -57,10 +56,6 @@ pub(crate) mod display_label {
     pub(crate) const MODEL: &str = "MODEL";
     pub(crate) const MEDIA_TYPE: &str = "MEDIA_TYPE";
     pub(crate) const IMAGE_BYTES: &str = "IMAGE_BYTES";
-    pub(crate) const FILES_SCANNED: &str = "FILES_SCANNED";
-    pub(crate) const FILES_PARSED: &str = "FILES_PARSED";
-    pub(crate) const SYMBOLS: &str = "SYMBOLS";
-    pub(crate) const REFERENCES: &str = "REFERENCES";
 }
 
 pub(crate) mod metadata_key {
@@ -96,12 +91,9 @@ pub(crate) mod metadata_key {
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
     pub(crate) const TOTAL_MATCHED: &str = "total_matched";
     pub(crate) const INDEX_READY: &str = "index_ready";
-    pub(crate) const FILES_SCANNED: &str = "files_scanned";
-    pub(crate) const LIMIT_REASON: &str = "limit_reason";
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const KIND: &str = "kind";
     pub(crate) const REFERENCE: &str = "reference";
-    pub(crate) const REFERENCES: &str = "references";
     pub(crate) const SUMMARY: &str = "summary";
     pub(crate) const TOTAL: &str = "total";
     pub(crate) const COMPLETED: &str = "completed";
@@ -115,10 +107,6 @@ pub(crate) mod metadata_key {
     pub(crate) const QUERY: &str = "query";
     pub(crate) const RESULTS: &str = "results";
     pub(crate) const TIMEOUT: &str = "timeout";
-    pub(crate) const MAX_TOKENS: &str = "max_tokens";
-    pub(crate) const FILES_PARSED: &str = "files_parsed";
-    pub(crate) const SYMBOLS: &str = "symbols";
-    pub(crate) const LANGUAGES: &str = "languages";
 }
 
 pub(crate) mod summary_metadata_label {
@@ -131,7 +119,6 @@ pub(crate) mod summary_metadata_label {
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const OUTPUT_LINES: &str = "output_lines";
-    pub(crate) const QUERY: &str = "query";
     pub(crate) const FILES: &str = "files";
     pub(crate) const PATH: &str = "path";
     pub(crate) const TASKS: &str = "tasks";
@@ -149,7 +136,6 @@ pub(crate) mod tool_name {
     pub(crate) const GREP: &str = "grep";
     pub(crate) const FIND: &str = "find";
     pub(crate) const LIST_FILES: &str = "list_files";
-    pub(crate) const REPO_MAP: &str = "repo_map";
     pub(crate) const SUBAGENTS: &str = "subagents";
     pub(crate) const WEB: &str = "web";
     pub(crate) const AST_GREP: &str = "ast_grep";

@@ -207,7 +207,7 @@ See [Instructions, prompts, skills, and primary agents](instructions-prompts-ski
 
 ### File paths and shell commands
 
-`capabilities.tools.<tool>.absolute_paths` defaults true for `read`, `view_image`, `hash_edit`, `write`, `grep`, `find`, `list_files`, `repo_map`, `ast_grep`, `bash`, and `subagents`. Relative paths resolve from runtime cwd and cannot escape it; absolute paths can target outside cwd. Set a tool to false to keep absolute paths cwd-bounded. Scheme-based reads, browser-generated files, skills, and MCP arguments have separate guards.
+`capabilities.tools.<tool>.absolute_paths` defaults true for `read`, `view_image`, `hash_edit`, `write`, `grep`, `find`, `list_files`, `ast_grep`, `bash`, and `subagents`. Relative paths resolve from runtime cwd and cannot escape it; absolute paths can target outside cwd. Set a tool to false to keep absolute paths cwd-bounded. Scheme-based reads, browser-generated files, skills, and MCP arguments have separate guards.
 
 `ffgrep`/`fffind` remain dispatch aliases for `grep`/`find`. Legacy `tools.subagents` and `tools.parallel_subagents` settings alias `agent.subagents.execution`.
 

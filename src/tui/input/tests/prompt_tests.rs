@@ -2,6 +2,57 @@ use super::super::*;
 use super::support::*;
 
 #[test]
+fn alphanumeric_typing_focuses_prompt_and_keeps_first_character() {
+    for pane in [
+        TuiFocusPane::Transcript,
+        TuiFocusPane::ActivityTree,
+        TuiFocusPane::ActivityDetail,
+        TuiFocusPane::Summary,
+    ] {
+        for (event, expected) in [
+            (key(KeyCode::Char('a')), "ax!"),
+            (key(KeyCode::Char('7')), "7x!"),
+            (modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT), "Ax!"),
+            (key(KeyCode::Char('é')), "éx!"),
+            (
+                key_with_kind(KeyCode::Char('r'), KeyEventKind::Repeat),
+                "rx!",
+            ),
+        ] {
+            let mut state = MissionControlState {
+                focus_pane: pane,
+                prompt_editor: crate::tui::state::PromptEditor::new("!", 0),
+                ..Default::default()
+            };
+            handle_key(event, &mut state);
+            handle_key(key(KeyCode::Char('x')), &mut state);
+            assert!(state.is_prompt_focused());
+            assert_eq!(state.prompt_plain_text(), expected);
+        }
+    }
+}
+
+#[test]
+fn non_alphanumeric_keys_do_not_autofocus_prompt() {
+    for event in [
+        key(KeyCode::Char(' ')),
+        key(KeyCode::Char('/')),
+        modified_key(KeyCode::Char('1'), KeyModifiers::SHIFT),
+        modified_key(KeyCode::Char('x'), KeyModifiers::CONTROL),
+        modified_key(KeyCode::Char('x'), KeyModifiers::ALT),
+        key_with_kind(KeyCode::Char('a'), KeyEventKind::Release),
+    ] {
+        let mut state = MissionControlState {
+            focus_pane: TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        handle_key(event, &mut state);
+        assert_eq!(state.focus_pane, TuiFocusPane::Transcript);
+        assert_eq!(state.prompt_plain_text(), "");
+    }
+}
+
+#[test]
 fn typed_chars_enter_prompt_by_default_and_enter_submits() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,

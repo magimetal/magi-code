@@ -92,13 +92,12 @@ fn normalized_settings_read_canonical_legacy_and_conflicts() {
 #[test]
 fn tool_settings_accept_canonical_and_legacy_tool_keys() {
     let canonical: Settings = serde_json::from_str(
-        r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"list_files":{"absolute_paths":false},"repo_map":{"absolute_paths":false},"ast_grep":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
+        r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"list_files":{"absolute_paths":false},"ast_grep":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
     )
     .unwrap();
     assert!(!canonical.tools.grep.absolute_paths);
     assert!(!canonical.tools.find.absolute_paths);
     assert!(!canonical.tools.list_files.absolute_paths);
-    assert!(!canonical.tools.repo_map.absolute_paths);
     assert!(!canonical.tools.ast_grep.absolute_paths);
     assert!(!canonical.tools.subagents.absolute_paths);
     assert_eq!(canonical.tools.subagents.max_depth, 2);
@@ -183,23 +182,6 @@ fn normalized_settings_update_preserves_nested_unknowns_and_removes_legacy_keys(
             "legacy key survived: {legacy_key}"
         );
     }
-}
-
-#[test]
-fn settings_update_treats_repo_map_as_known_tool_key() {
-    let mut raw = json!({
-        "tools": {"repo_map": {"absolute_paths": true}},
-        "selected_primary_agent": "old"
-    });
-    let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
-    let before = settings.clone();
-    settings.selected_primary_agent = Some("new".to_string());
-
-    update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
-
-    assert!(raw.get("tools").is_none());
-    assert_eq!(raw["agent"]["primary_agent"], "new");
-    assert!(KNOWN_TOOL_KEYS.contains(&"repo_map"));
 }
 
 #[test]

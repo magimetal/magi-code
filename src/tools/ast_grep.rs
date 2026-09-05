@@ -211,8 +211,6 @@ impl ToolRuntime {
             self.workspace_walker.visit_files(
                 WorkspaceWalkOptions {
                     root: &resolved,
-                    include_files: true,
-                    include_dirs: false,
                     skip_dirs: &[".git"],
                     cancel_interval: 32,
                 },

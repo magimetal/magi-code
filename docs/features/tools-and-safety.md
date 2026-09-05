@@ -12,9 +12,8 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `write` | Create or fully replace a file; both `path` and `content` are required. Empty content is allowed, replacement is atomic, parent directories are created recursively, UTF-8 content is capped at 1 MiB, and final symlink targets are rejected. Relative paths resolve from cwd; absolute behavior follows `capabilities.tools.write.absolute_paths`. Use for new files or complete replacements. |
 | `grep` | Bounded, in-process content search with OR patterns, ranked/raw modes, pagination, and partial-scan metadata. No external `rg` is needed. |
 | `find` | Fuzzy path discovery with pagination and Git/Perforce ignore rules; directory listings are cached, not file contents. |
-| `list_files` | Return raw shallow direct child files/directories; does not read or honor ignore files. `find`, `grep`, and `repo_map` use shared git/P4-aware traversal where applicable. |
+| `list_files` | Return raw shallow direct child files/directories; does not read or honor ignore files. `find` and `grep` use shared git/P4-aware traversal where applicable. |
 | `ast_grep` | Run external ast-grep. Explicit single-file paths pass through directly. Directory paths are expanded to visible regular files by shared git/P4-aware workspace walking, then passed explicitly after `--`; ignored files, including P4IGNORE files, are never scanned or rewritten. Empty visible worksets return successful no-match. |
-| `repo_map` | Return a compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. `path` is optional (defaults to cwd); `query` is optional and provides a case-insensitive substring ranking boost for symbol names and relative paths, not a filter; `maxTokens` is optional, 512–20,000 (default 4,096), approximate, and may truncate at roughly four UTF-8 bytes per token. Schema `maxLength` is 512 characters; runtime also rejects values exceeding 512 UTF-8 bytes. Uses Git/P4-aware traversal, explicitly skips `.git`, `target`, `node_modules`, `.venv`, `dist`, and `build`, caps 1,000 files at 512 KiB each, 200 symbols per file, and 2,000 references per file, and mutates nothing. |
 | `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `capabilities.tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
 | `subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 | `web` | Public research and programming documentation through Exa. `search` accepts a query; `open` accepts a public URL or cached reference; `find` searches cached text without refetching. See below. |
@@ -55,7 +54,7 @@ Use one operation per call; omit unused fields or set them to null:
 
 ## Visible tool output
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes, with status, safe metadata, and bounded output. `write` and `hash_edit` show pending state without file contents or edit payloads. `web` shows query/result/truncation metadata and redacts credential-shaped text. `read` shows requested paths; `repo_map` shows structural counts. Subagents show aggregate summaries, not raw child output. Mission Control edit previews remain display-only.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes, with status, safe metadata, and bounded output. `write` and `hash_edit` show pending state without file contents or edit payloads. `web` shows query/result/truncation metadata and redacts credential-shaped text. `read` shows requested paths. Subagents show aggregate summaries, not raw child output. Mission Control edit previews remain display-only.
 
 ```text
 STATUS: success
@@ -104,7 +103,7 @@ Rules:
 - `limit` defaults to 50 and is capped at 200; `offset` supports pagination.
 - `path` is optional and must resolve to an existing directory under cwd. Output stays cwd-relative and slash-normalized.
 - `find` is read-only, uses the shared workspace walker, and does not replace `grep` content search.
-- Workspace walking honors standard hidden/`.ignore`/Git filters plus Perforce defaults and configuration. It prunes ignored directories before scanning and feeds `find`, `grep`, `repo_map`, and directory-mode `ast_grep`; `list_files` intentionally remains a raw shallow listing.
+- Workspace walking honors standard hidden/`.ignore`/Git filters plus Perforce defaults and configuration. It prunes ignored directories before scanning and feeds `find`, `grep`, and directory-mode `ast_grep`; `list_files` intentionally remains a raw shallow listing.
 - Perforce resolution follows `P4CONFIG` → `P4ENVIRO` → process environment → Windows user/system registry. `P4IGNORE` accepts ordered semicolon-separated relative or absolute rule files; unset values use `.p4ignore` followed by `p4ignore.txt`. Non-macOS POSIX systems default `P4ENVIRO` to `$HOME/.p4enviro`; Windows and macOS require it explicitly. `.p4root` is always excluded; `.p4config` and configured `P4CONFIG` filename are excluded when configuration discovery is active. P4 rule/config reads are bounded. macOS `p4 set` preferences are not read directly; expose those values through `P4CONFIG`, `P4ENVIRO`, or process environment.
 - `fs_cache` stores directory listings only, keyed by path plus directory mtime with TTL expiry. It does not cache file bytes or provider-visible tool output.
 

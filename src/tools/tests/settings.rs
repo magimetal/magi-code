@@ -12,7 +12,6 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(defaults.grep.absolute_paths);
     assert!(defaults.find.absolute_paths);
     assert!(defaults.list_files.absolute_paths);
-    assert!(defaults.repo_map.absolute_paths);
     assert!(defaults.ast_grep.absolute_paths);
     assert!(defaults.bash.absolute_paths);
     assert!(defaults.bash.shell_expansion);
@@ -28,7 +27,6 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "grep": {},
         "find": {},
         "list_files": {},
-        "repo_map": {},
         "ast_grep": {},
         "bash": {},
         "subagents": {},
@@ -45,7 +43,6 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "grep": {"absolute_paths": false},
         "find": {"absolute_paths": false},
         "list_files": {"absolute_paths": false},
-        "repo_map": {"absolute_paths": false},
         "ast_grep": {"absolute_paths": false},
         "bash": {"absolute_paths": false, "shell_expansion": false},
         "subagents": {"absolute_paths": false, "max_depth": 1},
@@ -69,7 +66,6 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!false_values.grep.absolute_paths);
     assert!(!false_values.find.absolute_paths);
     assert!(!false_values.list_files.absolute_paths);
-    assert!(!false_values.repo_map.absolute_paths);
     assert!(!false_values.ast_grep.absolute_paths);
     assert!(!false_values.bash.absolute_paths);
     assert!(!false_values.bash.shell_expansion);
@@ -101,7 +97,6 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!runtime.grep_absolute_paths);
     assert!(!runtime.find_absolute_paths);
     assert!(!runtime.list_files_absolute_paths);
-    assert!(!runtime.repo_map_absolute_paths);
     assert!(!runtime.ast_grep_absolute_paths);
     assert!(!runtime.bash_absolute_paths);
     assert!(!runtime.bash_shell_expansion);

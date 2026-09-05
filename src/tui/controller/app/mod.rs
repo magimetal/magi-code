@@ -178,12 +178,27 @@ impl DrainLoopBudgetState {
     }
 }
 
-fn accepted_prompt_key_burst_text(
-    state: &state::MissionControlState,
-    text: String,
-) -> Option<String> {
-    input::input_accepts_paste(state).then_some(text)
+fn replace_prompt_burst_insert(display: &mut input::DisplayCommand, text: &str) -> bool {
+    match display {
+        input::DisplayCommand::Batch(commands) => commands
+            .iter_mut()
+            .any(|command| replace_prompt_burst_insert(command, text)),
+        input::DisplayCommand::Prompt(input::PromptCommand::Edit {
+            operation: input::PromptEditCommand::InsertChar(_),
+            viewport,
+            refresh_autocomplete,
+        }) => {
+            *display = input::DisplayCommand::Prompt(input::PromptCommand::InsertText {
+                text: text.to_string(),
+                viewport: *viewport,
+                refresh_autocomplete: *refresh_autocomplete,
+            });
+            true
+        }
+        _ => false,
+    }
 }
+
 fn classify_prompt_key_burst_event(
     event: TerminalInputEvent,
     state: &state::MissionControlState,
@@ -192,7 +207,28 @@ fn classify_prompt_key_burst_event(
 ) -> Option<input::InputCommand> {
     match event {
         TerminalInputEvent::KeyBurst(text) => {
-            let text = accepted_prompt_key_burst_text(state, text)?;
+            if let Some(first) = text.chars().next().filter(|ch| ch.is_alphanumeric()) {
+                // Let ordinary typing decide focus and modal ownership, but insert the
+                // entire burst together so no characters or undo grouping are lost.
+                let command = input::classify_key_with_all_viewports(
+                    crossterm::event::KeyEvent::new(
+                        crossterm::event::KeyCode::Char(first),
+                        crossterm::event::KeyModifiers::NONE,
+                    ),
+                    state,
+                    viewports::key_viewports(terminal_area, state),
+                    autocomplete_candidates,
+                );
+                let (action, display) = command.into_parts();
+                if let Some(mut display) = display
+                    && replace_prompt_burst_insert(&mut display, &text)
+                {
+                    return Some(input::InputCommand::action_with_display(action, display));
+                }
+            }
+            if !input::input_accepts_paste(state) {
+                return None;
+            }
             Some(input::classify_paste_with_all_viewports(
                 &text,
                 state,
@@ -216,38 +252,19 @@ fn apply_prompt_key_burst_event(
     terminal_area: ratatui::layout::Rect,
     autocomplete_candidates: &[state::AutocompleteCandidate],
 ) -> bool {
-    match event {
-        TerminalInputEvent::KeyBurst(text) => {
-            let Some(text) = accepted_prompt_key_burst_text(state, text) else {
-                return false;
-            };
-            let viewports = viewports::paste_viewports(terminal_area, state);
-            let command = input::classify_paste_with_all_viewports(
-                &text,
-                state,
-                viewports,
-                autocomplete_candidates,
-            );
-            let (action, display) = command.into_parts();
-            if let Some(display) = display {
-                display_reducer::apply_display_command(display, state, autocomplete_candidates);
-            }
-            if let input::InputAction::InsertConnectProviderText(text) = action {
-                state.insert_modal_field_text(&text.into_inner());
-            }
-            true
-        }
-        TerminalInputEvent::KeyBurstTooLarge => {
-            let command = input::classify_oversized_paste(state);
-            let (_, display) = command.into_parts();
-            let Some(display) = display else {
-                return false;
-            };
-            display_reducer::apply_display_command(display, state, autocomplete_candidates);
-            true
-        }
-        TerminalInputEvent::Event(_) => false,
+    let Some(command) =
+        classify_prompt_key_burst_event(event, state, terminal_area, autocomplete_candidates)
+    else {
+        return false;
+    };
+    let (action, display) = command.into_parts();
+    if let Some(display) = display {
+        display_reducer::apply_display_command(display, state, autocomplete_candidates);
     }
+    if let input::InputAction::InsertConnectProviderText(text) = action {
+        state.insert_modal_field_text(&text.into_inner());
+    }
+    true
 }
 fn tui_perf_enabled(_state: &state::MissionControlState) -> bool {
     #[cfg(any(test, debug_assertions))]
@@ -1664,6 +1681,71 @@ pub(super) mod tests {
         assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Changed);
         assert!(state.prompt_plain_text().is_empty());
         assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Unchanged);
+    }
+
+    #[test]
+    fn prompt_key_burst_autofocus_preserves_full_text_and_undo_grouping() {
+        for focus_pane in [
+            state::TuiFocusPane::Transcript,
+            state::TuiFocusPane::ActivityTree,
+            state::TuiFocusPane::ActivityDetail,
+            state::TuiFocusPane::Summary,
+        ] {
+            for text in ["Hello, world!", "7 + 2", "界é\t\nrest"] {
+                let mut state = state::MissionControlState {
+                    focus_pane,
+                    show_help: true,
+                    ..Default::default()
+                };
+                assert!(apply_prompt_key_burst_event(
+                    TerminalInputEvent::KeyBurst(text.to_string()),
+                    &mut state,
+                    test_area(),
+                    &[],
+                ));
+                assert_eq!(state.focus_pane, state::TuiFocusPane::Prompt);
+                assert!(!state.show_help);
+                assert_eq!(state.prompt_plain_text(), text);
+                assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Changed);
+                assert!(state.prompt_plain_text().is_empty());
+                assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Unchanged);
+            }
+        }
+    }
+
+    #[test]
+    fn prompt_key_burst_autofocus_preserves_modal_and_paste_ownership() {
+        let mut state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        for text in ["!hello", " hello", ""] {
+            assert!(!apply_prompt_key_burst_event(
+                TerminalInputEvent::KeyBurst(text.to_string()),
+                &mut state,
+                test_area(),
+                &[],
+            ));
+        }
+        assert_eq!(
+            input::classify_paste_with_all_viewports(
+                "Hello",
+                &state,
+                viewports::paste_viewports(test_area(), &state),
+                &[],
+            ),
+            input::InputCommand::None,
+        );
+        state.open_rewind_modal("rewind".to_string(), None, false);
+        assert!(!apply_prompt_key_burst_event(
+            TerminalInputEvent::KeyBurst("Hello".to_string()),
+            &mut state,
+            test_area(),
+            &[],
+        ));
+        assert_eq!(state.focus_pane, state::TuiFocusPane::Transcript);
+        assert!(state.prompt_plain_text().is_empty());
+        assert!(state.rewind_modal_visible());
     }
 
     #[test]

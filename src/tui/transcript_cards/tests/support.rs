@@ -391,41 +391,6 @@ pub(super) fn list_files_card_state(
     state
 }
 
-pub(super) fn repo_map_card_state(
-    id: &str,
-    status: ActivityStatus,
-    params: serde_json::Value,
-    metadata: serde_json::Value,
-    output: &str,
-) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} repo_map",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript_activity_links.insert(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: "repo_map".into(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: "repo_map".into(),
-            label: "repo_map".into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
-}
-
 pub(super) fn append_subagent_card_batch(
     state: &mut MissionControlState,
     batch: &str,

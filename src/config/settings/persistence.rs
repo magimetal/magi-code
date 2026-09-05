@@ -190,6 +190,62 @@ pub(crate) fn update_settings_for_scope_preserving_unknown_top_level_fields(
     Ok(())
 }
 
+/// Validate a scoped change and its resulting effective state before the atomic write.
+/// The returned projection is computed under the settings lock and released only on success.
+pub(crate) fn update_settings_checked<T>(
+    paths: &McPaths,
+    scope: SettingsScope,
+    explicit_paths: &[&[&str]],
+    mutate: impl FnOnce(&mut Settings, &Settings) -> anyhow::Result<()>,
+    project: impl FnOnce(&Settings) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let mut result = None;
+    update_settings_json(paths, scope, |raw| {
+        let effective_raw = match scope {
+            SettingsScope::Global => merge_local_settings_json(paths, raw.clone())?,
+            SettingsScope::Project => merge_local_settings_values(
+                read_settings_json_or_empty(&paths.settings_file)?,
+                raw.clone(),
+            )?,
+        };
+        let (effective, _) = parse_settings_document_with_session_settings(effective_raw)?;
+        let before = if scope == SettingsScope::Global {
+            serde_json::from_value(raw.clone())?
+        } else {
+            effective.settings.clone()
+        };
+        let mut after = before.clone();
+        mutate(&mut after, &effective.settings)?;
+        validate_settings(&after)?;
+        update_raw_from_settings(raw, &before, &after, scope)?;
+        // Explicit setters must pin their requested fields even when the project currently
+        // inherits the same value. Otherwise a later global write would undo the selection.
+        let canonical = canonical_settings_value(&after)?;
+        for path in explicit_paths {
+            if scope == SettingsScope::Project
+                && (path.starts_with(&["agent", "fast"])
+                    || path.starts_with(&["interface", "appearance"]))
+            {
+                anyhow::bail!("explicit setting requires global scope");
+            }
+            let value = value_at_path(&canonical, path)
+                .ok_or_else(|| anyhow::anyhow!("explicit settings field has no value"))?;
+            set_path(raw, path, value.clone())?;
+        }
+        let updated = match scope {
+            SettingsScope::Global => merge_local_settings_json(paths, raw.clone())?,
+            SettingsScope::Project => merge_local_settings_values(
+                read_settings_json_or_empty(&paths.settings_file)?,
+                raw.clone(),
+            )?,
+        };
+        let (document, _) = parse_settings_document_with_session_settings(updated)?;
+        result = Some(project(&document.settings)?);
+        Ok(())
+    })?;
+    result.ok_or_else(|| anyhow::anyhow!("settings update produced no result"))
+}
+
 pub(super) fn update_raw_from_settings(
     raw: &mut serde_json::Value,
     before: &Settings,
@@ -315,21 +371,6 @@ fn is_dynamic_map(path: &[&str]) -> bool {
     )
 }
 
-#[cfg(test)]
-pub(super) const KNOWN_TOOL_KEYS: &[&str] = &[
-    "read",
-    "view_image",
-    "hash_edit",
-    "write",
-    "grep",
-    "find",
-    "list_files",
-    "repo_map",
-    "ast_grep",
-    "bash",
-    "output_compression",
-    "disabled",
-];
 #[cfg(test)]
 pub(super) const KNOWN_SUBAGENTS_KEYS: &[&str] =
     &["disabled", "schema_validation_max_retries", "execution"];

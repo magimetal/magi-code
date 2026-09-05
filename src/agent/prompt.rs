@@ -666,7 +666,7 @@ mod tests {
 
         let guidance = concat!(
             "Keep tool output focused and bounded:\n",
-            "- When the relevant location is unknown, use available discovery tools such as `repo_map`, `grep`, or `ast_grep` before reading source.\n",
+            "- When the relevant location is unknown, use available discovery tools such as `find`, `grep`, or `ast_grep` before reading source.\n",
             "- Prefer line selectors and small focused reads over complete files.\n",
             "- Do not batch several large files in one `read` call.\n",
             "- Review each batch before requesting more, and avoid rereading content already returned.\n",

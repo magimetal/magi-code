@@ -1,5 +1,4 @@
 use super::exa::OUTPUT_MAX_BYTES;
-use super::repo_map::OUTPUT_BYTES_PER_TOKEN;
 use super::{
     args::{
         AST_GREP_DEFAULT_LIMIT, AST_GREP_MAX_LIMIT, AST_GREP_STDERR_MAX_BYTES,
@@ -10,10 +9,7 @@ use super::{
         GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT,
         GREP_MAX_OFFSET, GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS,
         GREP_MAX_PATTERN_TOTAL_BYTES, GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES,
-        GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE, REPO_MAP_DEFAULT_MAX_TOKENS,
-        REPO_MAP_MAX_FILE_BYTES, REPO_MAP_MAX_FILES, REPO_MAP_MAX_MAX_TOKENS,
-        REPO_MAP_MAX_REFS_PER_FILE, REPO_MAP_MAX_SYMBOLS_PER_FILE, REPO_MAP_MIN_MAX_TOKENS,
-        VIEW_IMAGE_RESPONSE_MAX_BYTES,
+        GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE, VIEW_IMAGE_RESPONSE_MAX_BYTES,
     },
     contract::{
         BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
@@ -39,15 +35,14 @@ pub enum ToolCapability {
     Grep,
     Find,
     ListFiles,
-    RepoMap,
     Subagents,
     Web,
     AstGrep,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 12] = MVP_TOOL_CAPABILITIES;
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 11] = MVP_TOOL_CAPABILITIES;
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 11] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -56,7 +51,6 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
     ToolCapability::Grep,
     ToolCapability::Find,
     ToolCapability::ListFiles,
-    ToolCapability::RepoMap,
     ToolCapability::Subagents,
     ToolCapability::Web,
     ToolCapability::AstGrep,
@@ -73,7 +67,6 @@ impl ToolCapability {
             Self::Grep => tool_name::GREP,
             Self::Find => tool_name::FIND,
             Self::ListFiles => tool_name::LIST_FILES,
-            Self::RepoMap => tool_name::REPO_MAP,
             Self::Subagents => tool_name::SUBAGENTS,
             Self::Web => tool_name::WEB,
             Self::AstGrep => tool_name::AST_GREP,
@@ -223,21 +216,6 @@ impl ToolCapability {
                 },
                 "required": [arg_key::PATH],
                 "additionalProperties": false
-            }),
-            Self::RepoMap => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::PATH): {"type": "string", "minLength": 1, "description": "Optional existing file or directory to scan; defaults to the active cwd. Relative paths resolve from cwd; absolute paths follow tools.repo_map.absolute_paths. Recognized source files are Rust, Python, TypeScript, TSX, and Go."},
-                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512, "description": "Optional case-insensitive substring ranking boost for symbol names and relative paths; it is not a filter. Whitespace-only values are ignored. Schema maxLength is 512 characters; runtime also rejects values exceeding 512 UTF-8 bytes."},
-                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": REPO_MAP_MIN_MAX_TOKENS, "maximum": REPO_MAP_MAX_MAX_TOKENS, "description": "Optional approximate output budget; defaults to 4096. Range 512–20000. Output may be truncated; rendering uses roughly maxTokens × 4 UTF-8 bytes."}
-                },
-                "additionalProperties": false,
-                "x-defaultMaxTokens": REPO_MAP_DEFAULT_MAX_TOKENS,
-                "x-maxFiles": REPO_MAP_MAX_FILES,
-                "x-maxFileBytes": REPO_MAP_MAX_FILE_BYTES,
-                "x-maxSymbolsPerFile": REPO_MAP_MAX_SYMBOLS_PER_FILE,
-                "x-maxReferencesPerFile": REPO_MAP_MAX_REFS_PER_FILE,
-                "x-outputBytesPerToken": OUTPUT_BYTES_PER_TOKEN
             }),
             Self::Subagents => json!({
                 "type": "object",
@@ -400,7 +378,6 @@ mod tests {
             ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
             ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
             ToolCapability::ListFiles => include_str!("../../prompts/tools/list_files.md").trim(),
-            ToolCapability::RepoMap => include_str!("../../prompts/tools/repo_map.md").trim(),
             ToolCapability::Subagents => include_str!("../../prompts/tools/subagents.md").trim(),
             ToolCapability::Web => include_str!("../../prompts/tools/web.md").trim(),
             ToolCapability::AstGrep => include_str!("../../prompts/tools/ast_grep.md").trim(),
@@ -623,77 +600,6 @@ mod tests {
             format!(
                 "Optional worker count from 1 to {MAX_SUBAGENT_CONCURRENCY}; defaults to {DEFAULT_SUBAGENT_CONCURRENCY}. Effective workers are capped by task count."
             )
-        );
-    }
-
-    #[test]
-    fn repo_map_prompt_is_exactly_two_non_empty_lines() {
-        let prompt = include_str!("../../prompts/tools/repo_map.md");
-        assert_eq!(
-            prompt,
-            "**Tool Name**: `repo_map`\nMap repository structure, important files, symbols, and architecture entry points before deeper reads. Use `read`, `grep`, or `ast_grep` for exact contents, text matches, or structural matches.\n"
-        );
-        let non_empty_lines = prompt
-            .lines()
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>();
-        assert_eq!(non_empty_lines.len(), 2);
-        assert!(non_empty_lines.iter().all(|line| !line.trim().is_empty()));
-    }
-
-    #[test]
-    fn repo_map_schema_describes_optional_inputs_and_caps() {
-        let definition = ToolCapability::RepoMap.provider_definition_json();
-        let parameters = &definition["parameters"];
-        assert_eq!(parameters["type"], "object");
-        assert_eq!(parameters["additionalProperties"], false);
-        assert!(parameters.get("required").is_none());
-        assert!(parameters.get("x-defaultPath").is_none());
-        assert_eq!(
-            parameters["x-defaultMaxTokens"],
-            json!(REPO_MAP_DEFAULT_MAX_TOKENS)
-        );
-        assert_eq!(parameters["x-maxFiles"], json!(REPO_MAP_MAX_FILES));
-        assert_eq!(parameters["x-maxFileBytes"], json!(REPO_MAP_MAX_FILE_BYTES));
-        assert_eq!(
-            parameters["x-maxSymbolsPerFile"],
-            json!(REPO_MAP_MAX_SYMBOLS_PER_FILE)
-        );
-        assert_eq!(
-            parameters["x-maxReferencesPerFile"],
-            json!(REPO_MAP_MAX_REFS_PER_FILE)
-        );
-        assert_eq!(
-            parameters["x-outputBytesPerToken"],
-            json!(OUTPUT_BYTES_PER_TOKEN)
-        );
-
-        let properties = &parameters["properties"];
-        assert_eq!(properties["path"]["type"], "string");
-        assert_eq!(properties["path"]["minLength"], json!(1));
-        assert_eq!(
-            properties["path"]["description"],
-            "Optional existing file or directory to scan; defaults to the active cwd. Relative paths resolve from cwd; absolute paths follow tools.repo_map.absolute_paths. Recognized source files are Rust, Python, TypeScript, TSX, and Go."
-        );
-        assert_eq!(properties["query"]["type"], "string");
-        assert_eq!(properties["query"]["minLength"], json!(1));
-        assert_eq!(properties["query"]["maxLength"], json!(512));
-        assert_eq!(
-            properties["query"]["description"],
-            "Optional case-insensitive substring ranking boost for symbol names and relative paths; it is not a filter. Whitespace-only values are ignored. Schema maxLength is 512 characters; runtime also rejects values exceeding 512 UTF-8 bytes."
-        );
-        assert_eq!(properties["maxTokens"]["type"], "integer");
-        assert_eq!(
-            properties["maxTokens"]["minimum"],
-            json!(REPO_MAP_MIN_MAX_TOKENS)
-        );
-        assert_eq!(
-            properties["maxTokens"]["maximum"],
-            json!(REPO_MAP_MAX_MAX_TOKENS)
-        );
-        assert_eq!(
-            properties["maxTokens"]["description"],
-            "Optional approximate output budget; defaults to 4096. Range 512–20000. Output may be truncated; rendering uses roughly maxTokens × 4 UTF-8 bytes."
         );
     }
 

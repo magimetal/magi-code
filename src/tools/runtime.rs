@@ -34,7 +34,6 @@ pub struct ToolRuntime {
     pub(super) find_absolute_paths: bool,
     pub(super) list_files_absolute_paths: bool,
     pub(super) ast_grep_absolute_paths: bool,
-    pub(super) repo_map_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
     pub(super) subagents_absolute_paths: bool,
@@ -86,7 +85,6 @@ impl std::fmt::Debug for ToolRuntime {
             .field("grep_absolute_paths", &self.grep_absolute_paths)
             .field("find_absolute_paths", &self.find_absolute_paths)
             .field("list_files_absolute_paths", &self.list_files_absolute_paths)
-            .field("repo_map_absolute_paths", &self.repo_map_absolute_paths)
             .field("ast_grep_absolute_paths", &self.ast_grep_absolute_paths)
             .field("bash_absolute_paths", &self.bash_absolute_paths)
             .field("bash_shell_expansion", &self.bash_shell_expansion)
@@ -178,7 +176,6 @@ impl ToolRuntime {
             grep_absolute_paths: settings.grep.absolute_paths,
             find_absolute_paths: settings.find.absolute_paths,
             list_files_absolute_paths: settings.list_files.absolute_paths,
-            repo_map_absolute_paths: settings.repo_map.absolute_paths,
             ast_grep_absolute_paths: settings.ast_grep.absolute_paths,
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
@@ -372,7 +369,6 @@ impl ToolRuntime {
             grep_absolute_paths: self.grep_absolute_paths,
             find_absolute_paths: self.find_absolute_paths,
             list_files_absolute_paths: self.list_files_absolute_paths,
-            repo_map_absolute_paths: self.repo_map_absolute_paths,
             ast_grep_absolute_paths: self.ast_grep_absolute_paths,
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
