@@ -4,7 +4,7 @@
 
 ## Purpose
 
-`magi-code --app service` starts a local application-service process for a native frontend. It reads the normal configuration and provider credentials, then accepts bounded JSONL requests over stdio.
+`magi-code --app service` is the non-interactive conversation interface for frontend clients; terminal users launch Mission Control with `magi-code`. The service reads normal configuration and provider credentials, then accepts bounded JSONL requests over stdio. It is not a plain-text one-shot prompt command.
 
 Version 1 supports service discovery, durable sessions, streamed agent turns and activity, authentication, and configuration:
 
@@ -25,7 +25,7 @@ Launch the service as a child process:
 magi-code --app service
 ```
 
-`--app service` cannot be combined with normal prompt, print, TUI, provider, model, credential, color, theme, session, or subcommand arguments. Startup may create the normal runtime directories and generated settings schema. Sessions are created or attached only through session operations or a valid `turn.start` request.
+`--app service` cannot be combined with `--prompt`, provider, model, credential, theme, session-selection, or subcommand arguments. Startup may create the normal runtime directories and generated settings schema. Sessions are created or attached only through session operations or a valid `turn.start` request.
 
 - **stdin:** newline-delimited JSON request records.
 - **stdout:** protocol JSONL only. Responses and events are flushed as they are ready. Progress appears only in structured events, never as banners, prompts, tool logs, or diagnostic text.

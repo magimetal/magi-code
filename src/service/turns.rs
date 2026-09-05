@@ -9,23 +9,18 @@ use super::{
         ResponsePayload, ServiceErrorCode, ServiceEvent, ServiceMessage, ServiceRequest,
         ServiceResponse, TurnCancelResult, TurnStartResult, TurnTerminalStatus,
     },
+    runtime::ServiceRuntime,
 };
 use crate::{
     agent::{self, AgentOutputSink},
     cancellation::is_run_canceled,
-    config::{CliConfigOverrides, EffectiveConfig, McPaths, Settings},
-    instructions::{InstructionFile, discover_agents_with_additional_markdown},
-    mcp::manager::McpManager,
     output::OutputEvent,
-    sessions::{Session, SessionEventKind, SessionManager, TurnStatus, TurnStatusPayload},
-    skills::{SkillDiscovery, SkillRoots, discover_skills, filter_enabled_skills},
+    sessions::{Session, SessionEventKind, TurnStatus, TurnStatusPayload},
 };
 use anyhow::Result;
 use crossbeam_channel::Sender;
 use std::{
-    collections::{HashMap, HashSet},
-    env,
-    path::PathBuf,
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -37,72 +32,6 @@ use uuid::Uuid;
 pub(crate) const MAX_ACTIVE_TURNS: usize = 4;
 pub(crate) const INPUT_QUEUE_CAPACITY: usize = 32;
 pub(crate) const TURN_EVENT_QUEUE_CAPACITY: usize = 128;
-
-#[derive(Clone)]
-pub(crate) struct ServiceRuntime {
-    pub(crate) config: EffectiveConfig,
-    pub(crate) settings: Settings,
-    pub(crate) instructions: Vec<InstructionFile>,
-    pub(crate) skills: SkillDiscovery,
-    pub(crate) session_manager: SessionManager,
-    pub(crate) cwd: PathBuf,
-    pub(crate) mcp: Option<Arc<Mutex<McpManager>>>,
-}
-
-impl ServiceRuntime {
-    pub(crate) fn load() -> Result<Self> {
-        let cwd = env::current_dir()?;
-        let paths = McPaths::resolve()?;
-        paths.ensure_runtime_dirs()?;
-        let (config, settings, _, _) = crate::config::load_startup_config_with_settings(
-            paths.clone(),
-            CliConfigOverrides::default(),
-        )?;
-        let instructions = discover_agents_with_additional_markdown(
-            &paths.user_agents,
-            &cwd,
-            &settings.instructions.additional_markdown_paths,
-        )?;
-        let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
-        skill_roots.additional_paths = settings.skills.additional_paths.clone();
-        let discovered_skills = discover_skills(&skill_roots);
-        let disabled_skills = crate::config::disabled_skill_names_from_settings(&settings);
-        let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);
-        let mcp = (!settings.mcp_servers.is_empty()).then(|| {
-            Arc::new(Mutex::new(McpManager::from_settings_with_paths(
-                &settings.mcp_servers,
-                Some(&paths.root),
-            )))
-        });
-        Ok(Self {
-            config,
-            settings,
-            instructions,
-            skills,
-            session_manager: SessionManager::new(paths.sessions.clone()),
-            cwd,
-            mcp,
-        })
-    }
-
-    pub(crate) fn current_provider_auth_ready(&self) -> Result<bool> {
-        self.reloaded()?.config.current_store_provider_auth_ready()
-    }
-
-    fn reloaded(&self) -> Result<Self> {
-        let mut runtime = self.clone();
-        let settings = crate::config::read_settings(&self.config.paths)?;
-        runtime.config = EffectiveConfig::from_loaded_settings(
-            self.config.paths.clone(),
-            CliConfigOverrides::default(),
-            settings.clone(),
-        )?;
-        // Only these frontend-controlled settings change without rebuilding runtime resources.
-        runtime.settings.selected_model = settings.selected_model;
-        runtime.settings.fast = settings.fast;
-        Ok(runtime)
-    }
-}
 
 pub(crate) enum TurnWorkerMessage {
     Configuration(super::dispatcher::ServiceOutbound),
@@ -142,7 +71,6 @@ pub(crate) struct ServiceTurnManager {
     sender: Sender<TurnWorkerMessage>,
     worker: TurnWorker,
     active: HashMap<String, ActiveTurn>,
-    active_sessions: HashSet<String>,
     sessions: super::sessions::ServiceSessions,
 }
 
@@ -154,7 +82,6 @@ impl ServiceTurnManager {
             sender,
             worker: Arc::new(run_turn_worker),
             active: HashMap::new(),
-            active_sessions: HashSet::new(),
         }
     }
 
@@ -170,7 +97,6 @@ impl ServiceTurnManager {
             sender,
             worker,
             active: HashMap::new(),
-            active_sessions: HashSet::new(),
         }
     }
 
@@ -203,7 +129,7 @@ impl ServiceTurnManager {
                 Err(code) => return guarded_error(identity, guard, code),
             };
         let session_id = session.id().to_string();
-        if self.active_sessions.contains(&session_id) {
+        if self.session_is_active(&session_id) {
             return guarded_error(identity, guard, ServiceErrorCode::SessionBusy);
         }
 
@@ -231,7 +157,6 @@ impl ServiceTurnManager {
             }
         };
 
-        self.active_sessions.insert(session_id.clone());
         self.active.insert(
             turn_id.clone(),
             ActiveTurn {
@@ -318,7 +243,6 @@ impl ServiceTurnManager {
         let Some(mut active) = self.active.remove(turn_id) else {
             return;
         };
-        self.active_sessions.remove(&active.session_id);
         if let Some(join_handle) = active.join_handle.take() {
             let _ = join_handle.join();
         }
@@ -334,7 +258,6 @@ impl ServiceTurnManager {
 
     pub(crate) fn join_all(&mut self) {
         let active = std::mem::take(&mut self.active);
-        self.active_sessions.clear();
         for (_, mut active) in active {
             active.cancellation.store(true, Ordering::SeqCst);
             drop(active.request_id_guard.take());
@@ -347,6 +270,12 @@ impl ServiceTurnManager {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.active.is_empty()
+    }
+
+    fn session_is_active(&self, session_id: &str) -> bool {
+        self.active
+            .values()
+            .any(|turn| turn.session_id == session_id)
     }
 
     pub(crate) fn dispatch_session(
@@ -362,7 +291,7 @@ impl ServiceTurnManager {
         let active = request
             .session_id
             .as_ref()
-            .is_some_and(|id| self.active_sessions.contains(id));
+            .is_some_and(|id| self.session_is_active(id));
         let payload = match self.sessions.operation(&request, active) {
             Ok(payload) => payload,
             Err(code) => return guarded_error(identity, guard, code),
@@ -387,7 +316,7 @@ impl ServiceTurnManager {
         &mut self,
         requested_id: Option<&str>,
     ) -> std::result::Result<(Session, u64), ServiceErrorCode> {
-        if requested_id.is_some_and(|id| self.active_sessions.contains(id)) {
+        if requested_id.is_some_and(|id| self.session_is_active(id)) {
             return Err(ServiceErrorCode::SessionBusy);
         }
         let session = self.sessions.for_turn(requested_id)?;
@@ -725,7 +654,10 @@ mod tests {
     };
     use crossbeam_channel::{Receiver, bounded, unbounded};
     use serde_json::{Value, json};
-    use std::collections::BTreeMap;
+    use std::{
+        collections::{BTreeMap, HashSet},
+        sync::Mutex,
+    };
 
     fn service_dispatcher() -> ServiceDispatcher {
         ServiceDispatcher::new(
@@ -842,7 +774,6 @@ mod tests {
                 file_autocomplete_respects_gitignore: true,
                 custom_providers: BTreeMap::new(),
                 thinking_level: crate::thinking::ThinkingLevel::Default,
-                api_key: None,
                 auth: Some(ProviderCredential::NoAuth),
                 paths: paths.clone(),
             },
@@ -1163,6 +1094,12 @@ mod tests {
         assert_eq!(terminal_event.payload["status"], "completed");
         assert_eq!(terminal_event.payload["assistant_text"], "answer");
         assert!(is_terminal);
+        let session_id = terminal_event.session_id.as_deref().unwrap();
+        assert!(matches!(
+            manager.session_for_request(Some(session_id)),
+            Err(ServiceErrorCode::SessionBusy)
+        ));
+        let session_id = session_id.to_owned();
 
         let terminal_outbound =
             ServiceOutbound::unguarded(vec![ServiceMessage::Event(terminal_event)]);
@@ -1178,6 +1115,7 @@ mod tests {
         manager.finish_output(&turn_id);
         assert!(manager.is_empty());
         assert!(dispatcher.begin_request("request-1").is_ok());
+        assert!(manager.session_for_request(Some(&session_id)).is_ok());
     }
 
     #[test]
@@ -1577,7 +1515,7 @@ mod tests {
         let worker: TurnWorker = Arc::new(move |job| {
             release_receiver.recv().unwrap();
             assert!(job.cancellation.load(Ordering::SeqCst));
-            crate::sessions::try_record_session_event(
+            crate::sessions::record_session_event(
                 Some(&job.session),
                 &job.runtime.cwd,
                 SessionEventKind::UserInput,

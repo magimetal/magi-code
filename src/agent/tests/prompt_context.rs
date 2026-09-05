@@ -247,7 +247,7 @@ fn context_budget_checks_effective_injected_prompt() {
             &provider,
             AgentRunRequest {
                 tools: Some(&tools),
-                invocation_mode: crate::output::InvocationMode::Shell,
+                invocation_mode: crate::output::InvocationMode::MissionControl,
                 ..run_request("#git-status", temp.path())
             },
         )

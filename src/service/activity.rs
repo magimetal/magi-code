@@ -191,20 +191,7 @@ pub(crate) fn activity(event: ActivityEvent) -> Option<ActivityDto> {
 fn builtin_tool_name(name: &str) -> Option<&'static str> {
     use crate::tools::contract::tool_name::*;
     [
-        READ,
-        VIEW_IMAGE,
-        BASH,
-        HASH_EDIT,
-        WRITE,
-        GREP,
-        FIND,
-        LIST_FILES,
-        SUBAGENTS,
-        WEB_SEARCH,
-        CODE_SEARCH,
-        AST_GREP,
-        BROWSER,
-        WEB_EXTRACT,
+        READ, VIEW_IMAGE, BASH, HASH_EDIT, WRITE, GREP, FIND, LIST_FILES, SUBAGENTS, WEB, AST_GREP,
     ]
     .into_iter()
     .find(|known| *known == name)

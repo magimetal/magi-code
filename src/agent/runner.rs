@@ -115,7 +115,7 @@ fn auto_compaction_eligible(
         && has_session
         && matches!(
             invocation_mode,
-            InvocationMode::Print | InvocationMode::Shell | InvocationMode::MissionControl
+            InvocationMode::Print | InvocationMode::MissionControl
         )
 }
 
@@ -236,7 +236,6 @@ fn run_bash_mode_once_inner(
         settings.clone(),
         options.mcp.clone(),
         disabled_tools,
-        false,
     )?
     .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
@@ -404,7 +403,6 @@ mod primary_agent_tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: Some(ProviderCredential::OAuth {
                 access: "test-token".to_string(),
                 account_id: Some("acct".to_string()),
@@ -593,7 +591,6 @@ mod primary_agent_tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: Some("anthropic-key".to_string()),
             auth: Some(ProviderCredential::ApiKey {
                 key: "anthropic-key".to_string(),
             }),
@@ -1050,11 +1047,7 @@ mod primary_agent_tests {
 
     #[test]
     fn auto_compaction_eligibility_requires_opt_in_context_session_and_primary_mode() {
-        for mode in [
-            InvocationMode::Print,
-            InvocationMode::Shell,
-            InvocationMode::MissionControl,
-        ] {
+        for mode in [InvocationMode::Print, InvocationMode::MissionControl] {
             assert!(auto_compaction_eligible(true, true, true, mode));
         }
         assert!(!auto_compaction_eligible(
@@ -2173,112 +2166,6 @@ mod primary_agent_tests {
             ),
         }
     }
-    #[cfg(unix)]
-    fn write_ax_probe_marker(temp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
-        use std::{fs, os::unix::fs::PermissionsExt};
-
-        let executable = temp.path().join("marker-ax");
-        let marker = temp.path().join("ax-probed");
-        let marker_literal = marker.to_string_lossy().replace('\'', "'\\''");
-        fs::write(
-            &executable,
-            format!("#!/bin/sh\nprintf probe >> '{marker_literal}'\nexit 1\n"),
-        )
-        .unwrap();
-        let mut permissions = fs::metadata(&executable).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&executable, permissions).unwrap();
-        (executable, marker)
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn disabled_web_extract_does_not_probe_configured_ax_in_provider_runner() {
-        for use_shared_override in [false, true] {
-            let temp = tempfile::TempDir::new().unwrap();
-            let (ax_path, marker) = write_ax_probe_marker(&temp);
-            let (base_url, server) = start_auto_compact_server(vec![Ok("done")], false);
-            let (config, mut settings, session) =
-                prepare_auto_compact_fixture(&temp, &base_url, 400_000);
-            settings.tools.web_extract.ax_path = Some(ax_path);
-            let disabled_tools = if use_shared_override {
-                settings.tools.disabled.clear();
-                Some(Arc::new(Mutex::new(HashSet::from([
-                    "web_extract".to_string()
-                ]))))
-            } else {
-                settings.tools.disabled = vec!["web_extract".to_string()];
-                None
-            };
-            let mut sink = AutoCompactSink::default();
-
-            let output = run_provider_once_streaming(
-                &config,
-                &[],
-                &SkillDiscovery::default(),
-                ProviderRunOptions {
-                    settings: Some(settings),
-                    prompt: "finish current task",
-                    session: Some(&session),
-                    cwd: temp.path(),
-                    output_sink: Some(&mut sink),
-                    selected_primary_agent: None,
-                    cancellation: None,
-                    session_title_notifier: None,
-                    herdr_reporter: None,
-                    invocation_mode: InvocationMode::Print,
-                    disabled_tools,
-                    disabled_subagent_profiles: None,
-                    subagent_profile_discovery: None,
-                    mcp: None,
-                },
-            )
-            .unwrap();
-
-            assert_eq!(output.text, "done");
-            assert!(!marker.exists(), "disabled web_extract probed ax");
-            assert_eq!(server.join().unwrap().unwrap().len(), 1);
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn bash_mode_does_not_probe_web_extract_ax() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (ax_path, marker) = write_ax_probe_marker(&temp);
-        let mut settings = Settings::default();
-        settings.tools.web_extract.ax_path = Some(ax_path);
-        let config = base_config(
-            McPaths::from_root(temp.path().join("mc")),
-            "test-provider",
-            "test-model",
-        );
-        let mut sink = AutoCompactSink::default();
-
-        run_bash_mode_once(
-            &config,
-            &SkillDiscovery::default(),
-            ProviderRunOptions {
-                settings: Some(settings),
-                prompt: "!printf ok",
-                session: None,
-                cwd: temp.path(),
-                output_sink: Some(&mut sink),
-                selected_primary_agent: None,
-                cancellation: None,
-                session_title_notifier: None,
-                herdr_reporter: None,
-                invocation_mode: InvocationMode::Shell,
-                disabled_tools: None,
-                disabled_subagent_profiles: None,
-                subagent_profile_discovery: None,
-                mcp: None,
-            },
-        )
-        .unwrap();
-
-        assert!(!marker.exists(), "bash mode probed ax without web_extract");
-    }
 
     #[test]
     fn auto_compaction_rotates_then_persists_and_sends_labeled_continue() {
@@ -2384,29 +2271,27 @@ mod primary_agent_tests {
     }
 
     #[test]
-    fn auto_compaction_runs_through_shell_and_mission_control_shared_orchestration() {
-        for mode in [InvocationMode::Shell, InvocationMode::MissionControl] {
-            let temp = tempfile::TempDir::new().unwrap();
-            let (base_url, server) = start_auto_compact_server(
-                vec![Ok("first done"), Ok("summary"), Ok("continued done")],
-                false,
-            );
-            let (config, settings, session) =
-                prepare_auto_compact_fixture(&temp, &base_url, 30_000);
-            let mut sink = AutoCompactSink::default();
+    fn auto_compaction_runs_through_mission_control_shared_orchestration() {
+        let mode = InvocationMode::MissionControl;
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![Ok("first done"), Ok("summary"), Ok("continued done")],
+            false,
+        );
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let mut sink = AutoCompactSink::default();
 
-            let output = run_auto_compact_fixture_in_mode(
-                &temp, &config, settings, &session, &mut sink, None, None, mode,
-            )
-            .unwrap();
+        let output = run_auto_compact_fixture_in_mode(
+            &temp, &config, settings, &session, &mut sink, None, None, mode,
+        )
+        .unwrap();
 
-            assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
-            assert!(output.text.contains("continued done"), "{mode:?}");
-            assert!(sink.events.iter().any(|event| matches!(
-                event,
-                OutputEvent::AutomaticUserPrompt { text } if text == "continue"
-            )));
-        }
+        assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
+        assert!(output.text.contains("continued done"), "{mode:?}");
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+        )));
     }
 
     #[test]

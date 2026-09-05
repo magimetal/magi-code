@@ -678,7 +678,6 @@ mod equality_tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: crate::config::McPaths::from_root(std::path::PathBuf::from(
                 "/tmp/drain-result-tests",

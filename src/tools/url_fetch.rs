@@ -82,31 +82,6 @@ pub(crate) struct UrlFetchOutput {
     pub(crate) metadata: serde_json::Value,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct StaticHtmlFetchOutput {
-    pub(crate) html: String,
-    pub(crate) status: StatusCode,
-    pub(crate) content_type: String,
-    pub(crate) final_url: Url,
-    pub(crate) bytes: usize,
-}
-
-pub(crate) fn fetch_static_html(
-    url: &str,
-    cancellation: &AgentCancellation,
-) -> anyhow::Result<StaticHtmlFetchOutput> {
-    cancellation.check()?;
-    let input = UrlFetchInput {
-        url: url.to_string(),
-        max_tokens: None,
-    }
-    .validate()?;
-    let url = Url::parse(&input.url)?;
-    let response = fetch_protected_response(url.clone(), cancellation)?;
-    cancellation.check()?;
-    static_html_output(url, response)
-}
-
 pub(crate) fn fetch_url(
     input: UrlFetchInput,
     cancellation: &AgentCancellation,
@@ -141,45 +116,11 @@ fn fetch_protected_response(
     fetch_response_with_client(&client, &url, cancellation)
 }
 
+#[derive(Debug)]
 struct FetchHttpResponse {
     status: StatusCode,
     content_type: String,
     bytes: Vec<u8>,
-}
-
-fn static_html_output(
-    final_url: Url,
-    response: FetchHttpResponse,
-) -> anyhow::Result<StaticHtmlFetchOutput> {
-    let FetchHttpResponse {
-        status,
-        content_type,
-        bytes,
-    } = response;
-    if !status.is_success() {
-        anyhow::bail!(
-            "web_extract requires a successful HTTP status; received {status} for {final_url}"
-        );
-    }
-    if !is_html_content_type(&content_type) {
-        let received_content_type = if content_type.trim().is_empty() {
-            "missing Content-Type"
-        } else {
-            content_type.as_str()
-        };
-        anyhow::bail!(
-            "web_extract requires an HTML response (text/html or application/xhtml+xml); received {received_content_type}; use read for plain text/JSON"
-        );
-    }
-    let byte_count = bytes.len();
-    let html = decode_response_body(&bytes, &content_type);
-    Ok(StaticHtmlFetchOutput {
-        html,
-        status,
-        content_type,
-        final_url,
-        bytes: byte_count,
-    })
 }
 
 fn is_html_content_type(content_type: &str) -> bool {
@@ -320,17 +261,6 @@ fn meta_charset_encoding(label: &str) -> Option<&'static Encoding> {
         return Some(UTF_8);
     }
     Encoding::for_label(label.as_bytes())
-}
-
-#[cfg(test)]
-fn fetch_static_html_with_client(
-    url: Url,
-    client: &Client,
-    cancellation: &AgentCancellation,
-) -> anyhow::Result<StaticHtmlFetchOutput> {
-    let response = fetch_response_with_client(client, &url, cancellation)?;
-    cancellation.check()?;
-    static_html_output(url, response)
 }
 
 struct DnsResolverPermit<'a> {
@@ -727,6 +657,14 @@ fn truncate_to_char_boundary(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
+pub(super) fn validate_public_url(
+    url: &Url,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<()> {
+    cancellation.check()?;
+    resolve_public_target(url, cancellation).map(|_| ())
+}
+
 fn resolve_public_target(
     url: &Url,
     cancellation: &AgentCancellation,
@@ -1083,80 +1021,6 @@ mod tests {
     }
 
     #[test]
-    fn static_html_fetch_returns_raw_html_and_metadata() {
-        let html = "<html><body><h1>Static page</h1></body></html>";
-        let (addr, rx, handle) = fake_server(http_response("TEXT/HTML; charset=UTF-8", html));
-        let client = pinned_loopback_client(addr);
-        let url = Url::parse("http://example.test/static").unwrap();
-        let output =
-            fetch_static_html_with_client(url.clone(), &client, &AgentCancellation::default())
-                .unwrap();
-        handle.join().unwrap();
-        let request = rx.recv().unwrap();
-
-        assert!(request.starts_with("GET /static HTTP/1.1"), "{request}");
-        assert_eq!(output.html, html);
-        assert_eq!(output.status, StatusCode::OK);
-        assert_eq!(output.content_type, "TEXT/HTML; charset=UTF-8");
-        assert_eq!(output.final_url, url);
-        assert_eq!(output.bytes, html.len());
-    }
-
-    #[test]
-    fn static_html_fetch_rejects_non_html_without_exposing_body() {
-        let body = "{\"private\":\"response marker\"}";
-        let (addr, _, handle) = fake_server(http_response("application/json; charset=utf-8", body));
-        let client = pinned_loopback_client(addr);
-        let error = fetch_static_html_with_client(
-            Url::parse("http://example.test/json").unwrap(),
-            &client,
-            &AgentCancellation::default(),
-        )
-        .unwrap_err();
-        handle.join().unwrap();
-
-        let message = error.to_string();
-        assert!(message.contains("application/json"), "{message}");
-        assert!(message.contains("use read"), "{message}");
-        assert!(!message.contains(body), "{message}");
-    }
-
-    #[test]
-    fn static_html_fetch_rejects_redirects_without_following_them() {
-        let response = "HTTP/1.1 302 Found\r\nLocation: http://example.test/final\r\nContent-Type: text/html\r\nContent-Length: 8\r\n\r\nredirect".to_string();
-        let (addr, rx, handle) = fake_server(response);
-        let client = pinned_loopback_client(addr);
-        let error = fetch_static_html_with_client(
-            Url::parse("http://example.test/redirect").unwrap(),
-            &client,
-            &AgentCancellation::default(),
-        )
-        .unwrap_err();
-        handle.join().unwrap();
-        let request = rx.recv().unwrap();
-
-        assert!(request.starts_with("GET /redirect HTTP/1.1"), "{request}");
-        let message = error.to_string();
-        assert!(message.contains("302"), "{message}");
-        assert!(!message.contains("/final"), "{message}");
-    }
-
-    #[test]
-    fn static_html_fetch_validates_http_host_and_public_target() {
-        for (url, expected) in [
-            ("", "url must not be empty"),
-            (
-                "file:///tmp/page.html",
-                "url must be an http(s) URL with a host",
-            ),
-            ("http://127.0.0.1/", "unsafe IP address"),
-        ] {
-            let error = fetch_static_html(url, &AgentCancellation::default()).unwrap_err();
-            assert!(error.to_string().contains(expected), "{url}: {error}");
-        }
-    }
-
-    #[test]
     fn response_body_decoding_honors_bom_header_meta_and_utf8_fallback() {
         assert_eq!(
             decode_response_body(b"<p>caf\xe9</p>", "text/html; charset=windows-1252"),
@@ -1191,37 +1055,6 @@ mod tests {
     }
 
     #[test]
-    fn static_html_output_decodes_bytes_and_preserves_byte_count() {
-        let bytes = b"<p>bad \xff utf8</p>".to_vec();
-        let output = static_html_output(
-            Url::parse("https://example.test/page").unwrap(),
-            FetchHttpResponse {
-                status: StatusCode::OK,
-                content_type: "application/xhtml+xml; charset=utf-8".to_string(),
-                bytes: bytes.clone(),
-            },
-        )
-        .unwrap();
-
-        assert_eq!(output.html, "<p>bad � utf8</p>");
-        assert_eq!(output.bytes, bytes.len());
-        assert!(is_html_content_type("Application/XHTML+XML; charset=UTF-8"));
-        assert!(!is_html_content_type("text/plain; charset=utf-8"));
-
-        let error = static_html_output(
-            Url::parse("https://example.test/missing-type").unwrap(),
-            FetchHttpResponse {
-                status: StatusCode::OK,
-                content_type: String::new(),
-                bytes: Vec::new(),
-            },
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("missing Content-Type"));
-        assert!(error.to_string().contains("use read"));
-    }
-
-    #[test]
     fn redirects_are_not_followed() {
         let response = "HTTP/1.1 302 Found\r\nLocation: http://example.test/final\r\nContent-Length: 8\r\n\r\nredirect".to_string();
         let (addr, rx, handle) = fake_server(response);
@@ -1251,9 +1084,9 @@ mod tests {
         );
         let (addr, _, handle) = fake_server(response);
         let client = pinned_loopback_client(addr);
-        let error = fetch_static_html_with_client(
-            Url::parse("http://example.test/too-large").unwrap(),
+        let error = fetch_response_with_client(
             &client,
+            &Url::parse("http://example.test/too-large").unwrap(),
             &AgentCancellation::default(),
         )
         .unwrap_err();
@@ -1269,9 +1102,9 @@ mod tests {
         );
         let (addr, _, handle) = fake_server(response);
         let client = pinned_loopback_client(addr);
-        let error = fetch_static_html_with_client(
-            Url::parse("http://example.test/stream-too-large").unwrap(),
+        let error = fetch_response_with_client(
             &client,
+            &Url::parse("http://example.test/stream-too-large").unwrap(),
             &AgentCancellation::default(),
         )
         .unwrap_err();
@@ -1391,9 +1224,9 @@ mod tests {
         });
         let start = Instant::now();
 
-        let error = fetch_static_html_with_client(
-            Url::parse("http://example.test/hang").unwrap(),
+        let error = fetch_response_with_client(
             &client,
+            &Url::parse("http://example.test/hang").unwrap(),
             &cancellation,
         )
         .unwrap_err();

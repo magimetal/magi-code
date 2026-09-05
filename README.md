@@ -25,19 +25,18 @@ cd /path/to/your/repository
 magi-code
 ```
 
-For Codex, connect your account from the interactive shell:
+For Codex, connect your account in Mission Control:
 
 ```text
 /login openai-codex
 ```
 
-Magi-code also supports Anthropic API keys and configured OpenAI-compatible providers. See [provider setup](docs/features/provider-authentication.md) for those options. Bare `/login` lists providers in the classic shell.
+Magi-code also supports Anthropic API keys and configured OpenAI-compatible providers. See [provider setup](docs/features/provider-authentication.md) for those options. Bare `/login` opens Connect Provider.
 
-Ask a question or describe a change. You can also use the Mission Control terminal interface or run a single prompt:
+Ask a question or describe a change. Mission Control starts by default; optionally supply its first prompt:
 
 ```sh
-magi-code --tui
-magi-code --print "Summarize this repository."
+magi-code --prompt "Summarize this repository."
 ```
 
 Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned versions, source installs, and updates, see [Installation and updates](docs/features/installation-and-updates.md).
@@ -45,10 +44,11 @@ Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned v
 ## What it does
 
 - Reads repository instructions and uses file, search, editing, and shell tools.
+- Researches public pages with `web` search/open/find; network research uses `EXA_API_KEY`.
 - Saves sessions so you can resume work and manage conversation context.
 - Supports skills, custom agent profiles, and parallel subagents.
 - Connects to MCP tools and optional language-server diagnostics.
-- Runs in an interactive shell, Mission Control, one-shot mode, or a service for other frontends.
+- Runs in Mission Control or as a JSONL service for other frontends (`--app service`).
 
 ## Guides
 
@@ -71,6 +71,8 @@ Magi-code can edit files and run commands. Shell guardrails are **not an OS-leve
 Settings and saved state default to `~/.magi-code`; set `MC_HOME` to use another location. Keep credentials out of `settings.json` and never commit auth files or secrets. See [Security notes](docs/features/security.md) for credential handling and tool limits.
 
 ## Development
+
+Start with [Contributing](CONTRIBUTING.md) for source setup, the folder map, and contributor guidance.
 
 See the [testing guide](docs/features/risk-based-testing.md), [release checklist](docs/release.md), and [architecture decisions](docs/adr/).
 

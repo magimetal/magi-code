@@ -284,7 +284,7 @@ To add rule:
 ## Limitations
 
 - No arbitrary shell-output compression.
-- No curated compression for `read`, `grep`, `hash_edit`, `write`, `subagents`, `web_search`, or `code_search`. Failed empty `grep`/`ffgrep` results still have the separate diagnostic normalization described above.
+- No curated compression for `read`, `grep`, `hash_edit`, `write`, `subagents`, or `web`. Failed empty `grep`/`ffgrep` results still have the separate diagnostic normalization described above.
 - No provider billing-token guarantee. Selection requires strict text-token savings under both embedded tokenizers, not the active provider's full request accounting. Other model tokenizers may differ.
 - No shell parsing beyond conservative token/operator checks. Exact fd redirects `2>&1` / `1>&2` are the only supported compound shell forms; commands containing quotes, escapes, parameter/command/brace/tilde expansions, glob syntax, or other uncertain shell syntax pass through unchanged, and every literal pipeline passes through unchanged.
 - Git rules are intentionally narrow: status requires an explicit short/porcelain form; diff requires supported patch-shaped output and passes through output-formatting/indicator and global options before the first exact `--`, while tokens after `--` are treated as pathspecs; cwd-qualified diff accepts only the three strict `-C <path>` prefix orders with one conservative path token; log requires plain oneline output with no patch/stat/graph, decoration, parent/child, or format override. Qualified status/log forms are not recognized.

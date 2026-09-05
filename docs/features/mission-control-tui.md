@@ -7,11 +7,11 @@
 Use Mission Control to edit prompts, follow tools and subagents, inspect captured output, and change settings without leaving the terminal.
 
 ```sh
-magi-code --tui
-magi-code --tui --prompt "Summarize this repository."
+magi-code
+magi-code --prompt "Summarize this repository."
 ```
 
-Both stdin and stdout must be TTYs. Use `--print` for scripts and pipes; `--tui` rejects `--print` and positional prompts. The TUI-only `--prompt` rejects whitespace-only input.
+Mission Control is the default interface. Both stdin and stdout must be TTYs. Use `--app service` for non-interactive frontend clients; see [Application service](application-service.md). `--prompt` rejects whitespace-only input.
 
 ## Details
 
@@ -19,7 +19,7 @@ Both stdin and stdout must be TTYs. Use `--print` for scripts and pipes; `--tui`
 
 You can edit the focused prompt as soon as Mission Control draws its first frame, before execution readiness completes. CLI setup happens earlier: settings/config, instructions, skill discovery, and session setup/discovery. Background session pruning is scheduled before TUI entry on an unjoined thread; it may overlap startup and does not block readiness.
 
-Execution waits for the current settings/policy snapshot, selected primary agent (or explicit None), enabled subagent profiles, and every enabled MCP server's connection, initialization, and `tools/list`. Selected-profile, enabled-subagent, or strict MCP startup failures block execution. Non-selected/disabled profile diagnostics only warn. Autocomplete, titles, Git/branch data, and other decoration are best effort and do not block. This MCP gate is stricter than classic/print mode or `magi-code mcp list`; see [MCP tools](mcp-stdio-tools.md).
+Execution waits for the current settings/policy snapshot, selected primary agent (or explicit None), enabled subagent profiles, and every enabled MCP server's connection, initialization, and `tools/list`. Selected-profile, enabled-subagent, or strict MCP startup failures block execution. Non-selected/disabled profile diagnostics only warn. Autocomplete, titles, Git/branch data, and other decoration are best effort and do not block. This MCP gate is stricter than `magi-code mcp list`; see [MCP tools](mcp-stdio-tools.md).
 
 The controlled `TestBackend` responsiveness gate is strictly `<50 ms>` from process-side edit receipt through bounded event draining/state projection to completed Ratatui draw. It does not measure whole-process startup or physical terminal write/flush. The `<16 ms>` physical-terminal target remains non-gating and unverified; no physical TTY test has been performed.
 
@@ -74,7 +74,7 @@ Transcript cards have full-width role headers and status marks. The title is ins
 
 Selected Activity Detail has `Status`, `Tool • <actual name> • <label>`, `Metadata / Params`, and `Sanitized Output`. A successful live `hash_edit` may add `Applied Diff`. Click `▸ Metadata / Params` (or other activities' `▸ Metadata`) to expand; click `▾` to collapse. Selecting another activity resets it to collapsed.
 
-Detail retains all submitted parameters and result-metadata fields with recursive credential redaction and terminal-control sanitization. Output is complete up to each tool's native capture limit; expanded metadata retains truncation details. Parent `subagents` output is not compacted here. Applied diffs are display-only and absent after session hydration. Provider-visible compression and classic/print formats are unchanged.
+Detail retains all submitted parameters and result-metadata fields with recursive credential redaction and terminal-control sanitization. Output is complete up to each tool's native capture limit; expanded metadata retains truncation details. Parent `subagents` output is not compacted here. Applied diffs are display-only and absent after session hydration. Provider-visible compression is unchanged.
 
 There is no separate Git list/diff pane. Generic diffs remain in activity detail; branch status, `#git-status`, and Git-aware autocomplete remain available.
 
@@ -95,7 +95,7 @@ Provider-injection visibility uses separate `automation.hooks.injected_content` 
 - `/` as the first character suggests slash commands, including `/help`, `/login`, `/logout`, `/fast`, `/setmodel`, `/models`, `/skills`, `/sessions`, `/system-prompt`, `/new`, `/export`, and `/quit`.
 - `@` anywhere suggests regular files under cwd and inserts slash-normalized relative tags such as `@src/lib.rs`.
 - `$` anywhere suggests enabled skills and inserts literal tags such as `$rust-dev`. Tags do not auto-load skills or add provider/session metadata.
-- `#` anywhere suggests `#tree` and `#git-status`. Acceptance only inserts text; it does not run commands or submit. After top-level submission in print/classic/TUI modes, exact tags expand through guarded bash in cwd into bounded context, including failures. See [prompt context](commands-and-interfaces.md#add-prompt-context).
+- `#` anywhere suggests `#tree` and `#git-status`. Acceptance only inserts text; it does not run commands or submit. After top-level submission in Mission Control, exact tags expand through guarded bash in cwd into bounded context, including failures. See [prompt context](commands-and-interfaces.md#add-prompt-context).
 
 ### Fast mode
 

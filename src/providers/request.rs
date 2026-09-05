@@ -757,7 +757,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers,
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: Some(ProviderCredential::NoAuth),
             paths: McPaths::from_root(temp.path().join("mc")),
         };
@@ -781,7 +780,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: Some("anthropic-key".to_string()),
             auth: Some(ProviderCredential::ApiKey {
                 key: "anthropic-key".to_string(),
             }),
@@ -807,7 +805,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: Some("not-for-codex".to_string()),
             auth: Some(ProviderCredential::ApiKey {
                 key: "not-for-codex".to_string(),
             }),

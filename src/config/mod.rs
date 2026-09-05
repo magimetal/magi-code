@@ -22,10 +22,12 @@ pub(crate) use auth::{
 };
 pub(crate) use auth::{
     CredentialReadiness, classify_provider_auth_record, current_provider_auth_readiness,
-    custom_provider_auth_readiness, extract_chatgpt_account_id_from_jwt,
+    extract_chatgpt_account_id_from_jwt,
 };
 #[cfg(test)]
-pub(crate) use auth::{classify_codex_oauth_record, extract_oauth_account_id_from_jwt};
+pub(crate) use auth::{
+    classify_codex_oauth_record, custom_provider_auth_readiness, extract_oauth_account_id_from_jwt,
+};
 pub(crate) use codex_auth::{
     NormalizedToken, OPENAI_CODEX_CLIENT_ID, OPENAI_CODEX_REDIRECT_URI,
     OPENAI_CODEX_RELOGIN_GUIDANCE, codex_credential_from_store,
@@ -64,8 +66,7 @@ pub use settings::{
     OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, SelectedModelSettings,
     SessionTitleSettings, Settings, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
     TextVerbosity, ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings,
-    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings,
-    WriteToolSettings,
+    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{
@@ -117,8 +118,6 @@ pub(crate) struct EffectiveConfig {
     pub(crate) file_autocomplete_respects_gitignore: bool,
     pub(crate) custom_providers: BTreeMap<String, CustomProviderConfig>,
     pub(crate) thinking_level: ThinkingLevel,
-    /// Deprecated compatibility surface. Present only when resolved auth is an API key.
-    pub(crate) api_key: Option<String>,
     pub(crate) auth: Option<ProviderCredential>,
     pub(crate) paths: McPaths,
 }
@@ -134,7 +133,6 @@ impl fmt::Debug for EffectiveConfig {
                 &self.file_autocomplete_respects_gitignore,
             )
             .field("custom_providers", &self.custom_providers)
-            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("auth", &self.auth)
             .field("thinking_level", &self.thinking_level)
             .field("paths", &self.paths)
@@ -179,11 +177,6 @@ impl EffectiveConfig {
             cli.api_key,
             &settings.custom_providers,
         )?;
-        let api_key = match &auth {
-            Some(ProviderCredential::ApiKey { key }) => Some(key.clone()),
-            _ => None,
-        };
-
         Ok(Self {
             provider,
             model,
@@ -191,7 +184,6 @@ impl EffectiveConfig {
             file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
             custom_providers: settings.custom_providers,
             thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
-            api_key,
             auth,
             paths,
         })
@@ -226,24 +218,6 @@ impl EffectiveConfig {
             .credential()
             .cloned()
             .ok_or_else(|| self.missing_auth_error())
-    }
-
-    pub(crate) fn can_prepare_provider_auth(&self) -> anyhow::Result<bool> {
-        if self.auth_state().is_ready() {
-            return Ok(true);
-        }
-        if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
-            return Ok(false);
-        }
-        let auth = read_auth(&self.paths)?;
-        Ok(matches!(
-            classify_provider_auth_record(
-                self.provider_id(),
-                auth.providers.get(self.provider_id()),
-                chrono::Utc::now().timestamp(),
-            ),
-            CredentialReadiness::Ready | CredentialReadiness::Refreshable
-        ))
     }
 
     /// Read and classify the current shared auth without resolving or refreshing a credential.
@@ -333,10 +307,6 @@ pub(crate) fn load_effective_provider_selection(
     let settings = read_settings(paths)?;
     let auth_file = read_auth(paths)?;
     let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
-    let api_key = match &auth {
-        Some(ProviderCredential::ApiKey { key }) => Some(key.clone()),
-        _ => None,
-    };
     let (color_enabled, _) = resolve_output_style(&settings, None);
     Ok(EffectiveConfig {
         provider: Some(provider.to_string()),
@@ -345,7 +315,6 @@ pub(crate) fn load_effective_provider_selection(
         file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
         custom_providers: settings.custom_providers,
         thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
-        api_key,
         auth,
         paths: paths.clone(),
     })
@@ -1474,7 +1443,6 @@ mod tests {
         .unwrap();
         assert!(matches!(config.auth, Some(ProviderCredential::NoAuth)));
         assert!(config.auth_state().is_ready());
-        assert_eq!(config.api_key, None);
     }
 
     #[test]
@@ -1560,7 +1528,9 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(config.api_key.as_deref(), Some("custom-key"));
+        assert!(
+            matches!(config.auth, Some(ProviderCredential::ApiKey { key }) if key == "custom-key")
+        );
     }
 
     #[test]
@@ -1769,7 +1739,9 @@ mod tests {
 
         assert_eq!(config.provider.as_deref(), Some("cli-provider"));
         assert_eq!(config.model.as_deref(), Some("cli-model"));
-        assert_eq!(config.api_key.as_deref(), Some("cli-key"));
+        assert!(
+            matches!(config.auth, Some(ProviderCredential::ApiKey { key }) if key == "cli-key")
+        );
 
         env.remove_var("MC_PROVIDER");
         env.remove_var("MC_MODEL");
@@ -1797,7 +1769,9 @@ mod tests {
         let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
         assert_eq!(config.provider.as_deref(), Some("env-provider"));
         assert_eq!(config.model.as_deref(), Some("env-model"));
-        assert_eq!(config.api_key.as_deref(), Some("env-key"));
+        assert!(
+            matches!(config.auth, Some(ProviderCredential::ApiKey { key }) if key == "env-key")
+        );
 
         env.remove_var("MC_PROVIDER");
         env.remove_var("MC_MODEL");
@@ -1911,7 +1885,6 @@ mod tests {
 
         assert_eq!(config.provider.as_deref(), Some("openai"));
         assert!(config.auth.is_none());
-        assert!(config.api_key.is_none());
     }
 
     #[test]
@@ -1996,7 +1969,9 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(config.api_key.as_deref(), Some("anthropic-env-key"));
+        assert!(
+            matches!(config.auth, Some(ProviderCredential::ApiKey { ref key }) if key == "anthropic-env-key")
+        );
         assert!(config.auth_state().is_ready());
     }
 
@@ -2064,7 +2039,9 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(config.api_key.as_deref(), Some("env-key"));
+        assert!(
+            matches!(config.auth, Some(ProviderCredential::ApiKey { key }) if key == "env-key")
+        );
     }
 
     #[test]
@@ -2388,7 +2365,6 @@ mod tests {
         .unwrap();
 
         assert!(config.auth_state().credential().is_none());
-        assert!(config.api_key.is_none());
         env.remove_var("OPENAI_API_KEY");
     }
 
@@ -2419,7 +2395,6 @@ mod tests {
         .unwrap();
 
         assert!(openai.auth_state().credential().is_none());
-        assert!(openai.api_key.is_none());
         assert!(codex.auth.is_none());
     }
 
@@ -2452,7 +2427,6 @@ mod tests {
                 account_id: Some("acct".to_string())
             })
         );
-        assert!(config.api_key.is_none());
         env.remove_var("OPENAI_API_KEY");
     }
 
@@ -2593,7 +2567,6 @@ mod tests {
                 },
             )]),
             thinking_level: ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: McPaths::from_root(temp.path().join("local-config")),
         };
@@ -2633,7 +2606,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: BTreeMap::new(),
             thinking_level: ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: paths.clone(),
         }
@@ -2652,7 +2624,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: BTreeMap::new(),
             thinking_level: ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: paths.clone(),
         }
@@ -2774,7 +2745,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: Some("sk-effective-secret".to_string()),
             auth: Some(ProviderCredential::OAuth {
                 access: "effective-access-secret".to_string(),
                 account_id: Some("effective-acct-secret".to_string()),
@@ -2796,7 +2766,6 @@ mod tests {
             "access-secret",
             "refresh-secret",
             "acct-secret",
-            "sk-effective-secret",
             "effective-access-secret",
             "effective-acct-secret",
         ] {

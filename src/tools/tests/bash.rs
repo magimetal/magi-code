@@ -84,15 +84,13 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
             "read",
             "view_image",
             "bash",
-            "browser",
             "hash_edit",
             "write",
             "grep",
             "find",
             "list_files",
             "subagents",
-            "web_search",
-            "code_search",
+            "web",
             "ast_grep"
         ]
     );
@@ -103,7 +101,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
     let definitions = mvp_tool_definitions_json();
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 13);
+    assert_eq!(definitions.len(), 11);
     assert!(
         !definitions
             .iter()
@@ -196,111 +194,6 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert!(bash_description.contains("**Tool Name**: `bash`"));
     assert!(bash_description.contains("Run non-interactive commands from cwd"));
     assert!(bash_description.contains("instead of shell-based editing"));
-}
-
-#[test]
-fn web_search_schema_and_validation_are_bounded() {
-    let definitions = mvp_tool_definitions_json();
-    let web = definitions
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|definition| definition["name"] == "web_search")
-        .unwrap();
-    assert_eq!(web["parameters"]["additionalProperties"], false);
-    assert_eq!(web["parameters"]["properties"]["queries"]["maxItems"], 5);
-    assert_eq!(web["parameters"]["properties"]["numResults"]["maximum"], 10);
-    assert_eq!(
-        web["parameters"]["properties"]["recencyFilter"]["enum"],
-        json!(["day", "week", "month", "year"])
-    );
-
-    let (_temp, runtime) = runtime();
-
-    let args = serde_json::from_value::<WebSearchArgs>(json!({
-        "queries":["Rust programming language official website"],
-        "numResults":2,
-        "includeContent":false,
-        "recencyFilter":"year",
-        "domainFilter":[]
-    }))
-    .unwrap()
-    .validate()
-    .unwrap();
-    assert_eq!(
-        args.normalized_queries(),
-        vec!["Rust programming language official website".to_string()]
-    );
-
-    for args in [
-        json!({}),
-        json!({"queries":["   "]}),
-        json!({"query":"one", "queries":["two"]}),
-        json!({"queries":["one", "two", "three", "four", "five", "six"]}),
-        json!({"queries":["one"], "numResults":0}),
-        json!({"queries":["one"], "numResults":11}),
-        json!({"queries":["one"], "recencyFilter":"hour"}),
-        json!({"queries":["one"], "domainFilter":["https://example.com"]}),
-        json!({"queries":["one"], "domainFilter":["example.com/path"]}),
-        json!({"queries":["one"], "domainFilter":["example.com:443"]}),
-        json!({"queries":["one"], "domainFilter":[".example.com"]}),
-        json!({"queries":["one"], "domainFilter":["example.com."]}),
-        json!({"queries":["one"], "domainFilter":["example..com"]}),
-        json!({"queries":["one"], "domainFilter":["bad_domain.com"]}),
-        json!({"queries":["one"], "domainFilter":["*.example.com"]}),
-        json!({"queries":["one"], "domainFilter":["good.-bad.com"]}),
-        json!({"queries":["one"], "domainFilter":["bad-.example.com"]}),
-        json!({"queries":["one"], "domainFilter":[format!("{}.com", "a".repeat(64))]}),
-        json!({"queries":["one"], "domainFilter":["--example.com"]}),
-        json!({"queries":["one"], "domainFilter":["-"]}),
-    ] {
-        let result = runtime.dispatch("web_search", args);
-        assert!(!result.success, "accepted invalid args: {}", result.content);
-    }
-
-    let valid_domains = serde_json::from_value::<WebSearchArgs>(json!({
-        "queries":["one"],
-        "domainFilter":["example.com", "sub.example-123.com", "-old.example.com"]
-    }))
-    .unwrap()
-    .validate()
-    .unwrap();
-    assert_eq!(
-        valid_domains.domain_filter.unwrap(),
-        vec!["example.com", "sub.example-123.com", "-old.example.com"]
-    );
-}
-
-#[test]
-fn code_search_schema_and_validation_are_bounded() {
-    let definitions = mvp_tool_definitions_json();
-    let code = definitions
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|definition| definition["name"] == "code_search")
-        .unwrap();
-    assert_eq!(code["parameters"]["required"], json!(["query"]));
-    assert_eq!(code["parameters"]["additionalProperties"], false);
-    assert_eq!(
-        code["parameters"]["properties"]["maxTokens"]["minimum"],
-        1000
-    );
-    assert_eq!(
-        code["parameters"]["properties"]["maxTokens"]["maximum"],
-        10000
-    );
-
-    let (_temp, runtime) = runtime();
-    for args in [
-        json!({}),
-        json!({"query":"   "}),
-        json!({"query":"rust", "maxTokens":999}),
-        json!({"query":"rust", "maxTokens":10001}),
-    ] {
-        let result = runtime.dispatch("code_search", args);
-        assert!(!result.success, "accepted invalid args: {}", result.content);
-    }
 }
 
 #[test]

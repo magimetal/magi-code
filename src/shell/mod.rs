@@ -1,104 +1,21 @@
-mod auth;
 mod compact;
 pub(crate) mod runtime;
 
-use self::{
-    auth::{
-        handle_login_builtin_interactive, handle_logout_builtin_interactive,
-        refresh_codex_auth_state,
-    },
-    compact::handle_compact_builtin,
-};
+use self::compact::handle_compact_builtin;
 use crate::{
     checkpoints::{
         ChangeClassification, ChangesReadModel, CheckpointStore, ParsedRewindTarget, RestorePlan,
-        RestoreStatus, parse_rewind_target, redacted_path_for_display, rewind_event_payload,
+        RestoreStatus, parse_rewind_target, redacted_path_for_display,
     },
-    commands::{
-        BuiltInCommand, CommandRegistry, FastModeCommand, ParsedSlashCommand,
-        parse_fast_mode_command, parse_slash_command,
-    },
+    commands::{BuiltInCommand, FastModeCommand, parse_fast_mode_command},
     config::{AuthState, EffectiveConfig},
     herdr::{HerdrReporter, HerdrSessionStartSource},
-    session_titles::{SessionTitleNotifier, SessionTitleUpdate},
     sessions::{
-        Session, SessionEventKind, SessionExportReport, SessionManager, export_session,
-        parse_prune_sessions_days, record_session_event,
+        Session, SessionExportReport, SessionManager, export_session, parse_prune_sessions_days,
     },
 };
 
-use rustyline::{Config, DefaultEditor, error::ReadlineError};
-use serde_json::json;
-use std::{
-    collections::HashMap,
-    io::{BufRead, Write},
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShellAction {
-    Empty,
-    Prompt(String),
-    Quit,
-    BuiltIn {
-        command: BuiltInCommand,
-        arg: Option<String>,
-    },
-    UnknownCommand(String),
-}
-
-#[derive(Clone, Debug)]
-struct HerdrSessionTracker {
-    reporter: HerdrReporter,
-    current_session_id: Arc<Mutex<Option<String>>>,
-}
-
-impl HerdrSessionTracker {
-    fn new(reporter: HerdrReporter, current_session: Option<&Session>) -> Self {
-        Self {
-            reporter,
-            current_session_id: Arc::new(Mutex::new(
-                current_session.map(|session| session.id().to_string()),
-            )),
-        }
-    }
-
-    fn notifier(&self) -> Option<SessionTitleNotifier> {
-        let current_session_id = self
-            .current_session_id
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if current_session_id.is_none() {
-            return None;
-        }
-        let tracker = self.clone();
-        Some(Arc::new(move |update| {
-            tracker.report_title_if_current(update)
-        }))
-    }
-
-    fn report_title_if_current(&self, update: SessionTitleUpdate) {
-        let current_session_id = self
-            .current_session_id
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if current_session_id.as_deref() == Some(update.session_id.as_str()) {
-            self.reporter.report_title(Some(&update.title));
-        }
-    }
-
-    fn commit_new_session(&self, session_id: &str) {
-        let mut current_session_id = self
-            .current_session_id
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *current_session_id = Some(session_id.to_string());
-        self.reporter
-            .report_agent_session_with_source(session_id, HerdrSessionStartSource::New);
-        self.reporter.report_title(None);
-    }
-}
+use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShellFastObservation {
@@ -115,11 +32,9 @@ pub struct ShellState {
     pub auth_state: AuthState,
     pub config: Option<EffectiveConfig>,
     pub(crate) herdr_reporter: Option<HerdrReporter>,
-    herdr_session_tracker: Option<HerdrSessionTracker>,
     // Display-only session state; Fast observations are never serialized.
     fast_observations: HashMap<(String, String), ShellFastObservation>,
     next_prompt_order: u64,
-    runtime_config_revision: u64,
 }
 impl ShellState {
     pub fn new(
@@ -137,17 +52,12 @@ impl ShellState {
             auth_state,
             config: None,
             herdr_reporter: None,
-            herdr_session_tracker: None,
             fast_observations: HashMap::new(),
             next_prompt_order: 0,
-            runtime_config_revision: 0,
         }
     }
 
     pub(crate) fn with_herdr_reporter(mut self, herdr_reporter: Option<HerdrReporter>) -> Self {
-        self.herdr_session_tracker = herdr_reporter
-            .clone()
-            .map(|reporter| HerdrSessionTracker::new(reporter, self.current_session.as_ref()));
         self.herdr_reporter = herdr_reporter;
         self
     }
@@ -212,235 +122,6 @@ impl ShellState {
     pub(crate) fn clear_fast_observations(&mut self) {
         self.fast_observations.clear();
     }
-    pub(crate) fn session_title_notifier(&self) -> Option<SessionTitleNotifier> {
-        self.herdr_session_tracker
-            .as_ref()
-            .and_then(HerdrSessionTracker::notifier)
-    }
-    pub(crate) fn runtime_config_revision(&self) -> u64 {
-        self.runtime_config_revision
-    }
-
-    pub(crate) fn bump_runtime_config_revision(&mut self) {
-        self.runtime_config_revision = self.runtime_config_revision.wrapping_add(1);
-    }
-}
-
-pub fn handle_line(line: &str, commands: &CommandRegistry) -> ShellAction {
-    match parse_slash_command(line, commands) {
-        ParsedSlashCommand::Empty => ShellAction::Empty,
-        ParsedSlashCommand::Prompt(prompt) => ShellAction::Prompt(prompt.to_string()),
-        ParsedSlashCommand::Unknown { token } => ShellAction::UnknownCommand(token.to_string()),
-        ParsedSlashCommand::BuiltIn { command, arg } => match command {
-            BuiltInCommand::Quit => ShellAction::Quit,
-            command => ShellAction::BuiltIn {
-                command,
-                arg: arg.map(str::to_string),
-            },
-        },
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LineRead {
-    Line(String),
-    Eof,
-    Interrupted,
-}
-
-pub trait LineReader {
-    fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead>;
-
-    fn read_sensitive_line(
-        &mut self,
-        prompt: &str,
-        writer: &mut dyn Write,
-    ) -> anyhow::Result<LineRead> {
-        self.read_line(prompt, writer)
-    }
-}
-
-pub struct BufReadLineReader<'a, R: BufRead> {
-    reader: &'a mut R,
-}
-
-impl<'a, R: BufRead> BufReadLineReader<'a, R> {
-    pub fn new(reader: &'a mut R) -> Self {
-        Self { reader }
-    }
-}
-
-impl<R: BufRead> LineReader for BufReadLineReader<'_, R> {
-    fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead> {
-        write!(writer, "{prompt}")?;
-        writer.flush()?;
-        let mut line = String::new();
-        if self.reader.read_line(&mut line)? == 0 {
-            return Ok(LineRead::Eof);
-        }
-        Ok(LineRead::Line(line))
-    }
-}
-
-pub struct RustylineLineReader {
-    editor: DefaultEditor,
-}
-
-impl RustylineLineReader {
-    pub fn new() -> anyhow::Result<Self> {
-        let config = Config::builder()
-            .auto_add_history(false)
-            .history_ignore_space(true)
-            .build();
-        Ok(Self {
-            editor: DefaultEditor::with_config(config)?,
-        })
-    }
-}
-
-impl LineReader for RustylineLineReader {
-    fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead> {
-        writer.flush()?;
-        match self.editor.readline(prompt) {
-            Ok(line) => {
-                if !line.trim().is_empty() && !line.trim_start().starts_with("/compact") {
-                    self.editor.add_history_entry(line.as_str())?;
-                }
-                Ok(LineRead::Line(line))
-            }
-            Err(ReadlineError::Eof) => Ok(LineRead::Eof),
-            Err(ReadlineError::Interrupted) => Ok(LineRead::Interrupted),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn read_sensitive_line(
-        &mut self,
-        prompt: &str,
-        writer: &mut dyn Write,
-    ) -> anyhow::Result<LineRead> {
-        writer.flush()?;
-        match self.editor.readline(prompt) {
-            Ok(line) => Ok(LineRead::Line(line)),
-            Err(ReadlineError::Eof) => Ok(LineRead::Eof),
-            Err(ReadlineError::Interrupted) => Ok(LineRead::Interrupted),
-            Err(error) => Err(error.into()),
-        }
-    }
-}
-
-pub fn run_repl<R: BufRead, W: Write>(
-    reader: &mut R,
-    writer: &mut W,
-    commands: &CommandRegistry,
-    state: &mut ShellState,
-    on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
-) -> anyhow::Result<()> {
-    let mut line_reader = BufReadLineReader::new(reader);
-    run_repl_with_line_reader(&mut line_reader, writer, commands, state, on_prompt)
-}
-
-pub fn run_tty_repl<W: Write>(
-    writer: &mut W,
-    commands: &CommandRegistry,
-    state: &mut ShellState,
-    on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
-) -> anyhow::Result<()> {
-    let mut line_reader = RustylineLineReader::new()?;
-    run_repl_with_line_reader(&mut line_reader, writer, commands, state, on_prompt)
-}
-
-pub fn run_repl_with_line_reader<W: Write>(
-    line_reader: &mut dyn LineReader,
-    writer: &mut W,
-    commands: &CommandRegistry,
-    state: &mut ShellState,
-    mut on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
-) -> anyhow::Result<()> {
-    writeln!(writer, "magi-code interactive shell. Type /quit to exit.")?;
-    loop {
-        let line = match line_reader.read_line("> ", writer)? {
-            LineRead::Line(line) => line,
-            LineRead::Eof => {
-                writeln!(writer, "bye")?;
-                break;
-            }
-            LineRead::Interrupted => {
-                writeln!(writer, "^C")?;
-                continue;
-            }
-        };
-        match handle_line(&line, commands) {
-            ShellAction::Empty => {}
-            ShellAction::Quit => {
-                writeln!(writer, "bye")?;
-                break;
-            }
-            ShellAction::BuiltIn { command, arg } => {
-                match handle_builtin_interactive(
-                    command,
-                    arg.as_deref(),
-                    state,
-                    line_reader,
-                    writer,
-                ) {
-                    Ok(output) => {
-                        state.bump_runtime_config_revision();
-                        writeln!(writer, "{output}")?;
-                    }
-                    Err(error) => {
-                        let message = error.to_string();
-                        append_shell_diagnostic(state, &message)?;
-                        writeln!(writer, "{message}")?;
-                    }
-                }
-            }
-            ShellAction::UnknownCommand(command) => {
-                let message = format!("unknown command: {command}");
-                append_shell_diagnostic(state, &message)?;
-                writeln!(writer, "{message}")?;
-            }
-            ShellAction::Prompt(prompt) => {
-                let response = on_prompt(state, &prompt, writer)?;
-                if !response.is_empty() {
-                    writeln!(writer, "{response}")?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn append_shell_diagnostic(state: &ShellState, message: &str) -> anyhow::Result<()> {
-    record_session_event(
-        state.current_session.as_ref(),
-        &state.cwd,
-        SessionEventKind::Diagnostic,
-        json!({"level":"error", "message": message}),
-    )
-    .map(|_| ())
-}
-
-fn handle_builtin_interactive(
-    command: BuiltInCommand,
-    arg: Option<&str>,
-    state: &mut ShellState,
-    line_reader: &mut dyn LineReader,
-    writer: &mut dyn Write,
-) -> anyhow::Result<String> {
-    if command == BuiltInCommand::Login {
-        return handle_login_builtin_interactive(arg, state, line_reader, writer);
-    }
-    if command == BuiltInCommand::Logout {
-        return handle_logout_builtin_interactive(arg, state, line_reader, writer);
-    }
-    if command == BuiltInCommand::Compact {
-        writeln!(writer, "compacting session…")?;
-    }
-    if command == BuiltInCommand::Rewind {
-        return handle_rewind_builtin_interactive(arg, state, line_reader, writer);
-    }
-    handle_builtin(command, arg, state)
 }
 
 pub fn handle_builtin(
@@ -459,8 +140,10 @@ pub fn handle_builtin(
             let session_id = session.id().to_string();
             state.current_session = Some(session);
             state.clear_fast_observations();
-            if let Some(tracker) = state.herdr_session_tracker.as_ref() {
-                tracker.commit_new_session(&session_id);
+            if let Some(reporter) = state.herdr_reporter.as_ref() {
+                reporter
+                    .report_agent_session_with_source(&session_id, HerdrSessionStartSource::New);
+                reporter.report_title(None);
             }
             Ok(format!(
                 "new session: {}",
@@ -468,25 +151,7 @@ pub fn handle_builtin(
             ))
         }
         BuiltInCommand::Login => {
-            let config = state
-                .config
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("/login requires loaded runtime config"))?;
-            let Some(provider) = arg else {
-                return Ok(crate::login::provider_list_text(&config.paths));
-            };
-            if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
-                anyhow::bail!("/login custom-provider requires interactive shell prompts")
-            }
-            if provider == crate::providers::ANTHROPIC_PROVIDER {
-                return Ok(crate::login::anthropic_api_key_setup_guidance().to_string());
-            }
-            if provider != crate::providers::OPENAI_CODEX_PROVIDER {
-                anyhow::bail!(crate::login::unsupported_login_provider_message(provider));
-            }
-            let result = crate::login::login_openai_codex(&config.paths)?;
-            refresh_codex_auth_state(state);
-            Ok(result.message)
+            anyhow::bail!("/login requires the Mission Control login dialog")
         }
         BuiltInCommand::Logout => {
             let config = state
@@ -520,9 +185,7 @@ pub fn handle_builtin(
         }
         BuiltInCommand::PruneSessions => handle_prune_sessions_builtin(arg, state),
         BuiltInCommand::Help => {
-            anyhow::bail!(
-                "/help is only available in Mission Control TUI; use README.md for shell commands"
-            )
+            anyhow::bail!("/help is only available in Mission Control TUI")
         }
         BuiltInCommand::SystemPrompt => {
             anyhow::bail!("/system-prompt is only available in Mission Control TUI")
@@ -689,71 +352,6 @@ fn handle_rewind_builtin_noninteractive(
     }
 }
 
-fn handle_rewind_builtin_interactive(
-    arg: Option<&str>,
-    state: &mut ShellState,
-    line_reader: &mut dyn LineReader,
-    writer: &mut dyn Write,
-) -> anyhow::Result<String> {
-    let (store, session_id) = checkpoint_store_and_session(state)?;
-    let target_turn = match parse_rewind_target(arg)
-        .map_err(|usage| anyhow::anyhow!(rewind_usage(&usage)))?
-    {
-        ParsedRewindTarget::NeedsSelection => {
-            let changes = store.changes(&session_id);
-            writeln!(writer, "{}", format_changes_for_tui(&changes))?;
-            let turns = changes
-                .turns
-                .iter()
-                .filter(|turn| turn.changes.iter().any(|change| change.rewindable))
-                .map(|turn| turn.user_turn)
-                .collect::<Vec<_>>();
-            if turns.is_empty() {
-                return Ok("no rewindable file changes".to_string());
-            }
-            match line_reader.read_line("rewind to turn (empty cancels): ", writer)? {
-                LineRead::Line(line) => {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        return Ok("rewind cancelled".to_string());
-                    }
-                    trimmed.parse::<u64>().map_err(|_| {
-                        anyhow::anyhow!("rewind target must be a positive turn number")
-                    })?
-                }
-                LineRead::Eof | LineRead::Interrupted => return Ok("rewind cancelled".to_string()),
-            }
-        }
-        ParsedRewindTarget::Target {
-            target_turn,
-            dry_run,
-        } => {
-            let plan = store.plan_rewind(&session_id, &state.cwd, target_turn);
-            if dry_run {
-                return Ok(format_rewind_plan_for_tui(&plan));
-            }
-            target_turn
-        }
-    };
-    let plan = store.plan_rewind(&session_id, &state.cwd, target_turn);
-    writeln!(writer, "{}", format_rewind_plan_for_tui(&plan))?;
-    match line_reader.read_line("Apply rewind? [y/N] ", writer)? {
-        LineRead::Line(line) if line.trim().eq_ignore_ascii_case("y") => {
-            let execution = store.execute_plan(&plan, &state.cwd);
-            record_session_event(
-                state.current_session.as_ref(),
-                &state.cwd,
-                SessionEventKind::Rewind,
-                rewind_event_payload(&plan, &execution),
-            )?;
-            Ok(format_rewind_execution_for_tui(&execution))
-        }
-        LineRead::Line(_) | LineRead::Eof | LineRead::Interrupted => {
-            Ok("rewind cancelled".to_string())
-        }
-    }
-}
-
 fn checkpoint_store_and_session(state: &ShellState) -> anyhow::Result<(CheckpointStore, String)> {
     let config = state
         .config
@@ -875,10 +473,7 @@ fn handle_prune_sessions_builtin(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        commands::CommandRegistry,
-        sessions::{SessionEvent, SessionManager},
-    };
+    use crate::sessions::{SessionEvent, SessionManager};
     use tempfile::TempDir;
 
     fn test_state(temp: &TempDir) -> ShellState {
@@ -955,7 +550,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths,
         }
@@ -969,7 +563,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: Some(crate::config::ProviderCredential::OAuth {
                 access: "access".into(),
                 account_id: Some("acct".into()),
@@ -987,7 +580,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: Some("stored-test-key".to_string()),
             auth: Some(crate::config::ProviderCredential::ApiKey {
                 key: "stored-test-key".to_string(),
             }),
@@ -1062,114 +654,6 @@ mod tests {
     }
 
     #[test]
-    fn line_handler_supports_parity_slash_commands() {
-        let commands = CommandRegistry::mvp();
-        assert_eq!(handle_line("/quit", &commands), ShellAction::Quit);
-        assert_eq!(
-            handle_line("/new", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::New,
-                arg: None
-            }
-        );
-        assert_eq!(
-            handle_line("/login openai-codex", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Login,
-                arg: Some("openai-codex".to_string())
-            }
-        );
-        assert_eq!(
-            handle_line("/logout openai-codex", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Logout,
-                arg: Some("openai-codex".to_string())
-            }
-        );
-        assert_eq!(
-            handle_line("/compact preserve file list", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Compact,
-                arg: Some("preserve file list".to_string())
-            }
-        );
-        assert_eq!(
-            handle_line("/sessions", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Sessions,
-                arg: None
-            }
-        );
-        assert_eq!(
-            handle_line("/models", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Models,
-                arg: None
-            }
-        );
-        assert_eq!(
-            handle_line("/usage", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Usage,
-                arg: None
-            }
-        );
-        assert_eq!(
-            handle_line("/mcp", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Mcp,
-                arg: None
-            }
-        );
-        assert_eq!(
-            handle_line("/subagents", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Subagents,
-                arg: None
-            }
-        );
-        assert_eq!(
-            handle_line("/tools", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Tools,
-                arg: None
-            }
-        );
-        assert_eq!(
-            handle_line("/setmodel openai-codex/gpt-next", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::Model,
-                arg: Some("openai-codex/gpt-next".to_string())
-            }
-        );
-        assert_eq!(
-            handle_line("/prune-sessions 7", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::PruneSessions,
-                arg: Some("7".to_string())
-            }
-        );
-        assert_eq!(
-            handle_line("/prune-sessions", &commands),
-            ShellAction::BuiltIn {
-                command: BuiltInCommand::PruneSessions,
-                arg: None
-            }
-        );
-        assert_eq!(
-            handle_line("/skill:review", &commands),
-            ShellAction::UnknownCommand("/skill:review".to_string())
-        );
-        assert_eq!(
-            handle_line("/missing", &commands),
-            ShellAction::UnknownCommand("/missing".to_string())
-        );
-        assert_eq!(
-            handle_line("hello", &commands),
-            ShellAction::Prompt("hello".to_string())
-        );
-    }
-    #[test]
     fn new_session_reports_new_transition_and_clears_title_after_commit() {
         let temp = TempDir::new().unwrap();
         let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
@@ -1219,7 +703,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: paths.clone(),
         };
@@ -1270,7 +753,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: paths.clone(),
         };
@@ -1327,7 +809,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: paths.clone(),
         };
@@ -1423,94 +904,6 @@ mod tests {
     }
 
     #[test]
-    fn logout_direct_provider_removes_codex_after_confirmation() {
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        write_codex_auth(&paths);
-        let mut state = ready_codex_state(&temp, &paths);
-        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("yes".into())]);
-        let mut output = Vec::new();
-
-        let message = handle_logout_builtin_interactive(
-            Some(crate::providers::OPENAI_CODEX_PROVIDER),
-            &mut state,
-            &mut reader,
-            &mut output,
-        )
-        .unwrap();
-
-        assert!(message.contains("removed local auth"));
-        assert!(
-            !crate::config::read_auth(&paths)
-                .unwrap()
-                .providers
-                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
-        );
-        assert!(!state.auth_state.is_ready());
-        assert!(state.config.as_ref().unwrap().auth.is_none());
-    }
-
-    #[test]
-    fn login_anthropic_returns_same_setup_guidance_without_prompting() {
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        let config = crate::config::EffectiveConfig {
-            provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
-            model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: std::collections::BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
-            auth: None,
-            paths,
-        };
-        let mut state = test_state(&temp).with_config(config);
-        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("unexpected".into())]);
-        let mut writer = Vec::new();
-
-        let interactive = handle_login_builtin_interactive(
-            Some(crate::providers::ANTHROPIC_PROVIDER),
-            &mut state,
-            &mut reader,
-            &mut writer,
-        )
-        .unwrap();
-        let noninteractive = handle_builtin(
-            BuiltInCommand::Login,
-            Some(crate::providers::ANTHROPIC_PROVIDER),
-            &mut state,
-        )
-        .unwrap();
-
-        assert_eq!(
-            interactive,
-            crate::login::anthropic_api_key_setup_guidance()
-        );
-        assert_eq!(noninteractive, interactive);
-        assert_eq!(reader.lines.len(), 1);
-        assert!(writer.is_empty());
-        assert!(!interactive.contains("OAuth"));
-    }
-    #[test]
-    fn login_unknown_provider_lists_anthropic_as_supported() {
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        let config = missing_codex_config(paths);
-        let mut state = test_state(&temp).with_config(config);
-
-        let error = handle_builtin(BuiltInCommand::Login, Some("unknown-provider"), &mut state)
-            .unwrap_err()
-            .to_string();
-
-        assert!(
-            error.contains("supported providers: openai-codex, anthropic, custom-provider"),
-            "{error}"
-        );
-        assert!(!error.contains("stored-test-key"), "{error}");
-    }
-
-    #[test]
     fn noninteractive_logout_anthropic_keeps_environment_auth_ready() {
         let env = crate::test_support::env::env_lock();
         let _saved_key = env.save("ANTHROPIC_API_KEY");
@@ -1545,161 +938,11 @@ mod tests {
             } if provider == crate::providers::ANTHROPIC_PROVIDER && key == "environment-test-key"
         ));
         let config = state.config.as_ref().unwrap();
-        assert_eq!(config.api_key.as_deref(), Some("environment-test-key"));
         assert!(matches!(
             config.auth,
             Some(crate::config::ProviderCredential::ApiKey { ref key })
                 if key == "environment-test-key"
         ));
-    }
-
-    #[test]
-    fn logout_codex_preserves_legacy_api_key_surface() {
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        write_codex_auth(&paths);
-        let mut state = ready_codex_state(&temp, &paths);
-        state.config.as_mut().unwrap().api_key = Some("legacy-test-key".to_string());
-
-        handle_builtin(
-            BuiltInCommand::Logout,
-            Some(crate::providers::OPENAI_CODEX_PROVIDER),
-            &mut state,
-        )
-        .unwrap();
-
-        let config = state.config.as_ref().unwrap();
-        assert!(config.auth.is_none());
-        assert_eq!(config.api_key.as_deref(), Some("legacy-test-key"));
-    }
-
-    #[test]
-    fn logout_anthropic_keeps_environment_auth_and_removes_only_local_record() {
-        let env = crate::test_support::env::env_lock();
-        let _saved_key = env.save("ANTHROPIC_API_KEY");
-        env.set_var("ANTHROPIC_API_KEY", "environment-test-key");
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        let mut auth = crate::config::Auth::default();
-        auth.providers.insert(
-            crate::providers::ANTHROPIC_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::ApiKey {
-                key: "stored-test-key".to_string(),
-            },
-        );
-        auth.providers.insert(
-            "other-provider".to_string(),
-            crate::config::AuthProviderRecord::ApiKey {
-                key: "other-test-key".to_string(),
-            },
-        );
-        crate::config::write_auth(&paths, &auth).unwrap();
-        let mut state = ready_anthropic_state(&temp, &paths);
-        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("yes".into())]);
-        let mut output = Vec::new();
-
-        let message = handle_logout_builtin_interactive(
-            Some(crate::providers::ANTHROPIC_PROVIDER),
-            &mut state,
-            &mut reader,
-            &mut output,
-        )
-        .unwrap();
-
-        let saved = crate::config::read_auth(&paths).unwrap();
-        assert!(
-            !saved
-                .providers
-                .contains_key(crate::providers::ANTHROPIC_PROVIDER)
-        );
-        assert!(saved.providers.contains_key("other-provider"));
-        assert_eq!(
-            std::env::var("ANTHROPIC_API_KEY").as_deref(),
-            Ok("environment-test-key")
-        );
-        assert!(state.auth_state.is_ready());
-        assert!(matches!(
-            state.auth_state,
-            AuthState::Ready {
-                provider,
-                credential: crate::config::ProviderCredential::ApiKey { key }
-            } if provider == crate::providers::ANTHROPIC_PROVIDER && key == "environment-test-key"
-        ));
-        let config = state.config.as_ref().unwrap();
-        assert_eq!(config.api_key.as_deref(), Some("environment-test-key"));
-        assert!(matches!(
-            config.auth,
-            Some(crate::config::ProviderCredential::ApiKey { ref key }) if key == "environment-test-key"
-        ));
-        assert!(!message.contains("stored-test-key"));
-    }
-
-    #[test]
-    fn logout_anthropic_without_environment_auth_becomes_missing() {
-        let env = crate::test_support::env::env_lock();
-        let _saved_key = env.save("ANTHROPIC_API_KEY");
-        env.remove_var("ANTHROPIC_API_KEY");
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        let mut auth = crate::config::Auth::default();
-        auth.providers.insert(
-            crate::providers::ANTHROPIC_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::ApiKey {
-                key: "stored-test-key".to_string(),
-            },
-        );
-        crate::config::write_auth(&paths, &auth).unwrap();
-        let mut state = ready_anthropic_state(&temp, &paths);
-        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("yes".into())]);
-        let mut output = Vec::new();
-
-        handle_logout_builtin_interactive(
-            Some(crate::providers::ANTHROPIC_PROVIDER),
-            &mut state,
-            &mut reader,
-            &mut output,
-        )
-        .unwrap();
-
-        assert!(!state.auth_state.is_ready());
-        let config = state.config.as_ref().unwrap();
-        assert!(config.auth.is_none());
-        assert!(config.api_key.is_none());
-    }
-
-    #[test]
-    fn logout_cancel_preserves_auth_and_state() {
-        for cancellation in [
-            LineRead::Line(String::new()),
-            LineRead::Line("definitely not yes".into()),
-            LineRead::Eof,
-            LineRead::Interrupted,
-        ] {
-            let temp = TempDir::new().unwrap();
-            let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-            write_codex_auth(&paths);
-            let mut state = ready_codex_state(&temp, &paths);
-            let mut reader = ScriptedLineReader::new(vec![cancellation]);
-            let mut output = Vec::new();
-
-            let message = handle_logout_builtin_interactive(
-                Some(crate::providers::OPENAI_CODEX_PROVIDER),
-                &mut state,
-                &mut reader,
-                &mut output,
-            )
-            .unwrap();
-
-            assert!(message.contains("cancelled"));
-            assert!(
-                crate::config::read_auth(&paths)
-                    .unwrap()
-                    .providers
-                    .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
-            );
-            assert!(state.auth_state.is_ready());
-            assert!(state.config.as_ref().unwrap().auth.is_some());
-        }
     }
 
     #[test]
@@ -1713,7 +956,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths,
         };
@@ -1840,31 +1082,6 @@ mod tests {
     }
 
     #[test]
-    fn prune_sessions_repl_does_not_route_command_to_prompt() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let mut input = std::io::Cursor::new(b"/prune-sessions 7\n/quit\n".to_vec());
-        let mut output = Vec::new();
-        let mut prompt_calls = 0;
-
-        run_repl(
-            &mut input,
-            &mut output,
-            &CommandRegistry::mvp(),
-            &mut state,
-            |_, _, _| {
-                prompt_calls += 1;
-                Ok("prompt".to_string())
-            },
-        )
-        .unwrap();
-
-        assert_eq!(prompt_calls, 0);
-        let output = String::from_utf8(output).unwrap();
-        assert!(output.contains("pruned 0 sessions older than 7 days"));
-    }
-
-    #[test]
     fn compact_builtin_requires_active_session() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
@@ -1927,234 +1144,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-    }
-
-    #[test]
-    fn repl_compact_does_not_route_to_prompt_without_active_session() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let commands = CommandRegistry::mvp();
-        let input = b"/compact\n/quit\n";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-        let mut prompts = Vec::new();
-
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |_state, prompt, _writer| {
-                prompts.push(prompt.to_string());
-                Ok(String::new())
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("/compact requires an active persisted session"));
-        assert!(prompts.is_empty());
-    }
-
-    #[test]
-    fn repl_streams_prompt_output_without_duplicate_final_response() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let commands = CommandRegistry::mvp();
-        let input = b"hello\n/quit\n";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |_state, _prompt, writer| {
-                write!(writer, "hel")?;
-                writer.flush()?;
-                write!(writer, "lo")?;
-                writer.flush()?;
-                writeln!(writer)?;
-                Ok(String::new())
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert_eq!(text.matches("hello").count(), 1);
-        assert!(text.contains("hello\n> bye\n"));
-    }
-
-    #[test]
-    fn repl_streams_tool_block_once_and_keeps_next_prompt_readable() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let commands = CommandRegistry::mvp();
-        let input = b"hello\n/quit\n";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |_state, _prompt, writer| {
-                write!(writer, "before")?;
-                writeln!(writer)?;
-                writeln!(writer, "--- TOOL START: read ---")?;
-                writeln!(writer, "STATUS: success")?;
-                writeln!(writer, "PATH: file.txt")?;
-                writeln!(writer, "OUTPUT:")?;
-                writeln!(writer, "hello")?;
-                writeln!(writer, "--- TOOL END: read ---")?;
-                write!(writer, "after")?;
-                writeln!(writer)?;
-                Ok(String::new())
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert_eq!(text.matches("--- TOOL START: read ---").count(), 1);
-        assert_eq!(text.matches("before").count(), 1);
-        assert_eq!(text.matches("after").count(), 1);
-        assert!(text.contains("--- TOOL END: read ---\nafter\n> bye\n"));
-    }
-
-    #[test]
-    fn repl_streaming_error_keeps_next_prompt_readable() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let commands = CommandRegistry::mvp();
-        let input = b"hello\n/quit\n";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |_state, _prompt, writer| {
-                write!(writer, "partial")?;
-                writer.flush()?;
-                writeln!(writer)?;
-                Ok("stream failed".to_string())
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("partial\nstream failed\n> bye\n"));
-        assert_eq!(text.matches("partial").count(), 1);
-    }
-
-    #[test]
-    fn repl_eof_exits_cleanly() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let commands = CommandRegistry::mvp();
-        let input = b"";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |_state, _prompt, _writer| Ok(String::new()),
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert_eq!(
-            text,
-            "magi-code interactive shell. Type /quit to exit.\n> bye\n"
-        );
-    }
-
-    struct ScriptedLineReader {
-        lines: std::collections::VecDeque<LineRead>,
-    }
-
-    impl ScriptedLineReader {
-        fn new(lines: Vec<LineRead>) -> Self {
-            Self {
-                lines: lines.into(),
-            }
-        }
-    }
-
-    impl LineReader for ScriptedLineReader {
-        fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead> {
-            write!(writer, "{prompt}")?;
-            Ok(self.lines.pop_front().unwrap_or(LineRead::Eof))
-        }
-    }
-
-    #[test]
-    fn repl_ctrl_c_clears_line_and_continues() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let commands = CommandRegistry::mvp();
-        let mut reader =
-            ScriptedLineReader::new(vec![LineRead::Interrupted, LineRead::Line("/quit".into())]);
-        let mut output = Vec::new();
-
-        run_repl_with_line_reader(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |_state, _prompt, _writer| Ok(String::new()),
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("> ^C\n> bye\n"));
-    }
-
-    #[test]
-    fn repl_handles_model_diagnostics_and_rejects_removed_slash_commands_without_prompting() {
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        let config = crate::config::EffectiveConfig {
-            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
-            model: Some("gpt-test".to_string()),
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: std::collections::BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
-            auth: None,
-            paths,
-        };
-        let mut state = test_state(&temp).with_config(config);
-        let commands = CommandRegistry::mvp();
-        let input = b"/setmodel gpt-next\n/skill:review\n/quit\n";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-        let mut prompts = Vec::new();
-
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |_state, prompt, _writer| {
-                prompts.push(prompt.to_string());
-                Ok(String::new())
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("model id must use provider/model-name format"));
-        assert!(text.contains("unknown command: /skill:review"));
-        assert!(prompts.is_empty());
     }
 
     #[test]
@@ -2419,90 +1408,5 @@ mod tests {
             handle_builtin(BuiltInCommand::Fast, Some("on"), &mut state).unwrap(),
             "Fast remains on, but anthropic/gpt-5.4 has no configured Fast support."
         );
-    }
-
-    #[test]
-    fn shell_title_updates_are_serialized_with_new_session_transition() {
-        let temp = TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let old_session = manager.create().unwrap();
-        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
-        let mut state = ShellState::new(
-            manager,
-            Some(old_session.clone()),
-            temp.path().to_path_buf(),
-            "model".to_string(),
-            AuthState::Missing {
-                provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            },
-        )
-        .with_herdr_reporter(Some(owner.reporter()));
-        let notifier = state.session_title_notifier().unwrap();
-
-        notifier(crate::session_titles::SessionTitleUpdate {
-            session_id: old_session.id().to_string(),
-            title: "old title".to_string(),
-        });
-        handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
-        notifier(crate::session_titles::SessionTitleUpdate {
-            session_id: old_session.id().to_string(),
-            title: "late old title".to_string(),
-        });
-
-        let lines = lines.lock().unwrap();
-        assert_eq!(lines.len(), 3);
-        let reports = lines
-            .iter()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(reports[0]["method"], "pane.report_metadata");
-        assert_eq!(reports[0]["params"]["title"], "old title");
-        assert_eq!(reports[1]["method"], "pane.report_agent_session");
-        assert_eq!(reports[1]["params"]["session_start_source"], "new");
-        assert_eq!(reports[2]["method"], "pane.report_metadata");
-        assert_eq!(reports[2]["params"]["clear_title"], true);
-    }
-
-    #[test]
-    fn shell_new_session_wins_when_old_title_callback_arrives_after_commit() {
-        let temp = TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let old_session = manager.create().unwrap();
-        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
-        let mut state = ShellState::new(
-            manager,
-            Some(old_session.clone()),
-            temp.path().to_path_buf(),
-            "model".to_string(),
-            AuthState::Missing {
-                provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            },
-        )
-        .with_herdr_reporter(Some(owner.reporter()));
-        let notifier = state.session_title_notifier().unwrap();
-
-        handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
-        notifier(crate::session_titles::SessionTitleUpdate {
-            session_id: old_session.id().to_string(),
-            title: "late old title".to_string(),
-        });
-
-        let lines = lines.lock().unwrap();
-        assert_eq!(lines.len(), 2);
-        let reports = lines
-            .iter()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(reports[0]["method"], "pane.report_agent_session");
-        assert_eq!(reports[1]["params"]["clear_title"], true);
-    }
-
-    #[test]
-    fn shell_no_session_does_not_create_a_title_notifier() {
-        let temp = TempDir::new().unwrap();
-        let (owner, _lines) = crate::herdr::HerdrOwner::new_for_test();
-        let state = test_state(&temp).with_herdr_reporter(Some(owner.reporter()));
-
-        assert!(state.session_title_notifier().is_none());
     }
 }

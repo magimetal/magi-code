@@ -20,20 +20,8 @@ pub(crate) mod arg_key {
     pub(crate) const IDENTITY: &str = "identity";
     pub(crate) const CONCURRENCY: &str = "concurrency";
     pub(crate) const QUERY: &str = "query";
-    pub(crate) const QUERIES: &str = "queries";
-    pub(crate) const NUM_RESULTS: &str = "numResults";
-    pub(crate) const INCLUDE_CONTENT: &str = "includeContent";
-    pub(crate) const RECENCY_FILTER: &str = "recencyFilter";
-    pub(crate) const DOMAIN_FILTER: &str = "domainFilter";
-    pub(crate) const MAX_TOKENS: &str = "maxTokens";
     pub(crate) const MODE: &str = "mode";
-    pub(crate) const CONNECT_URL: &str = "connectUrl";
-    pub(crate) const IGNORE_HTTPS_ERRORS: &str = "ignoreHttpsErrors";
-    pub(crate) const URL: &str = "url";
     pub(crate) const OPERATION: &str = "operation";
-    pub(crate) const SELECTOR: &str = "selector";
-    pub(crate) const ATTRIBUTE: &str = "attribute";
-    pub(crate) const FIELDS: &str = "fields";
 }
 
 pub(crate) mod display_label {
@@ -63,19 +51,12 @@ pub(crate) mod display_label {
     pub(crate) const TOTAL_TOKENS: &str = "TOTAL_TOKENS";
     pub(crate) const CONCURRENCY: &str = "CONCURRENCY";
     pub(crate) const QUERY: &str = "QUERY";
-    pub(crate) const QUERY_COUNT: &str = "QUERY_COUNT";
     pub(crate) const RESULTS: &str = "RESULTS";
-    pub(crate) const INCLUDE_CONTENT: &str = "INCLUDE_CONTENT";
     pub(crate) const TRUNCATED: &str = "TRUNCATED";
     pub(crate) const PROVIDER: &str = "PROVIDER";
     pub(crate) const MODEL: &str = "MODEL";
     pub(crate) const MEDIA_TYPE: &str = "MEDIA_TYPE";
     pub(crate) const IMAGE_BYTES: &str = "IMAGE_BYTES";
-    pub(crate) const MODE: &str = "MODE";
-    pub(crate) const ACTION: &str = "ACTION";
-    pub(crate) const CONNECT_URL: &str = "CONNECT_URL";
-    pub(crate) const IGNORE_HTTPS_ERRORS: &str = "IGNORE_HTTPS_ERRORS";
-    pub(crate) const SCREENSHOT_PATH: &str = "SCREENSHOT_PATH";
 }
 
 pub(crate) mod metadata_key {
@@ -106,8 +87,6 @@ pub(crate) mod metadata_key {
     pub(crate) const STDERR_LIMIT_BYTES: &str = "stderr_limit_bytes";
     pub(crate) const CLEANUP_WARNING: &str = "cleanup_warning";
     pub(crate) const ENGINE: &str = "engine";
-    pub(crate) const ENGINE_VERSION: &str = "engine_version";
-    pub(crate) const OPERATION: &str = "operation";
     pub(crate) const LANGUAGE: &str = "language";
     pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
@@ -127,25 +106,12 @@ pub(crate) mod metadata_key {
     pub(crate) const CONCURRENCY: &str = "concurrency";
     pub(crate) const PROVIDER: &str = "provider";
     pub(crate) const QUERY: &str = "query";
-    pub(crate) const QUERY_COUNT: &str = "query_count";
-    pub(crate) const TOTAL_RESULTS: &str = "total_results";
     pub(crate) const RESULTS: &str = "results";
-    pub(crate) const INCLUDE_CONTENT: &str = "include_content";
     pub(crate) const TIMEOUT: &str = "timeout";
-    pub(crate) const RATE_LIMITED: &str = "rate_limited";
-    pub(crate) const MAX_TOKENS: &str = "max_tokens";
-    pub(crate) const CHAR_BUDGET: &str = "char_budget";
-    pub(crate) const ACTION: &str = "action";
-    pub(crate) const COMMAND: &str = "command";
-    pub(crate) const MODE: &str = "mode";
-    pub(crate) const CONNECT_URL: &str = "connect_url";
-    pub(crate) const IGNORE_HTTPS_ERRORS: &str = "ignore_https_errors";
-    pub(crate) const SCREENSHOT_PATH: &str = "screenshot_path";
 }
 
 pub(crate) mod summary_metadata_label {
     pub(crate) const BYTES: &str = "bytes";
-    pub(crate) const EDIT_COUNT: &str = "edit_count";
     pub(crate) const EXIT_CODE: &str = "exit_code";
     pub(crate) const IDENTITIES: &str = "identities";
     pub(crate) const LIMIT: &str = "limit";
@@ -171,11 +137,8 @@ pub(crate) mod tool_name {
     pub(crate) const FIND: &str = "find";
     pub(crate) const LIST_FILES: &str = "list_files";
     pub(crate) const SUBAGENTS: &str = "subagents";
-    pub(crate) const WEB_SEARCH: &str = "web_search";
-    pub(crate) const CODE_SEARCH: &str = "code_search";
+    pub(crate) const WEB: &str = "web";
     pub(crate) const AST_GREP: &str = "ast_grep";
-    pub(crate) const BROWSER: &str = "browser";
-    pub(crate) const WEB_EXTRACT: &str = "web_extract";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];

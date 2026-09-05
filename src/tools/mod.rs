@@ -7,9 +7,7 @@ pub(crate) use crate::config::{ToolOutputCompressionSettings, ToolSettings};
 
 mod args;
 mod ast_grep;
-pub(crate) mod ax;
 mod bash;
-mod browser;
 mod capability;
 pub(crate) mod contract;
 mod descriptions;
@@ -30,10 +28,8 @@ mod runtime;
 mod skill;
 pub(crate) mod url_fetch;
 mod view_image;
-pub(crate) mod web_extract;
 mod workspace;
 
-pub(crate) use browser::browser_command_summary;
 pub use capability::ToolCapability;
 #[cfg(test)]
 pub(crate) use capability::mvp_tool_definitions_json;

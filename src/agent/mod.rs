@@ -502,7 +502,7 @@ pub(crate) fn next_request_sequence(owner: &AtomicU64) -> u64 {
 fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
     matches!(
         invocation_mode,
-        InvocationMode::Print | InvocationMode::Shell | InvocationMode::MissionControl
+        InvocationMode::Print | InvocationMode::MissionControl
     )
 }
 
@@ -533,7 +533,7 @@ fn prompt_cache_key_for_run(
                 run.session
                     .map(|session| prompt_cache_key_for_session_id(session.id()))
             }),
-        InvocationMode::Print | InvocationMode::Shell | InvocationMode::MissionControl => run
+        InvocationMode::Print | InvocationMode::MissionControl => run
             .session
             .map(|session| prompt_cache_key_for_session_id(session.id())),
     }
@@ -561,7 +561,7 @@ fn finish_title_generation_for_mode(
                 let _ = title_handle.take();
             }
         }
-        InvocationMode::Shell | InvocationMode::MissionControl | InvocationMode::Subagent => {
+        InvocationMode::MissionControl | InvocationMode::Subagent => {
             join_title_if_finished(title_handle);
         }
     }
@@ -2327,7 +2327,42 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tool_configuration: &ToolRequestConfiguration,
     ) -> ProviderRequest {
-        let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
+        self.configure_request(
+            ProviderRequest::from_conversation(self.model.clone(), conversation),
+            semantic_progress_timeout,
+            prompt_cache_key,
+            tool_configuration,
+        )
+    }
+
+    fn request_from_shared_conversation(
+        &self,
+        base_conversation: Arc<[ProviderConversationItem]>,
+        turn_items: &[ProviderConversationItem],
+        semantic_progress_timeout: Option<Duration>,
+        prompt_cache_key: Option<&str>,
+        tool_configuration: &ToolRequestConfiguration,
+    ) -> ProviderRequest {
+        self.configure_request(
+            ProviderRequest::from_shared_conversation(
+                self.model.clone(),
+                base_conversation,
+                turn_items,
+            ),
+            semantic_progress_timeout,
+            prompt_cache_key,
+            tool_configuration,
+        )
+    }
+
+    fn configure_request(
+        &self,
+        request: ProviderRequest,
+        semantic_progress_timeout: Option<Duration>,
+        prompt_cache_key: Option<&str>,
+        tool_configuration: &ToolRequestConfiguration,
+    ) -> ProviderRequest {
+        let mut request = request
             .with_thinking_level(self.thinking_level)
             .with_text_verbosity(self.text_verbosity)
             .with_default_reasoning_summary(self.send_default_reasoning_summary)
@@ -2340,40 +2375,6 @@ impl AgentSession {
                     .collect(),
             )
             .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
-        if let Some(prompt_cache_key) = prompt_cache_key {
-            request = request.with_prompt_cache_key(prompt_cache_key);
-        }
-        match semantic_progress_timeout {
-            Some(timeout) => request.with_semantic_progress_timeout(timeout),
-            None => request,
-        }
-    }
-
-    fn request_from_shared_conversation(
-        &self,
-        base_conversation: Arc<[ProviderConversationItem]>,
-        turn_items: &[ProviderConversationItem],
-        semantic_progress_timeout: Option<Duration>,
-        prompt_cache_key: Option<&str>,
-        tool_configuration: &ToolRequestConfiguration,
-    ) -> ProviderRequest {
-        let mut request = ProviderRequest::from_shared_conversation(
-            self.model.clone(),
-            base_conversation,
-            turn_items,
-        )
-        .with_thinking_level(self.thinking_level)
-        .with_text_verbosity(self.text_verbosity)
-        .with_default_reasoning_summary(self.send_default_reasoning_summary)
-        .with_subagents_tool_enabled(tool_configuration.subagents_tool_enabled)
-        .with_disabled_tool_names(
-            tool_configuration
-                .disabled_tool_names
-                .iter()
-                .cloned()
-                .collect(),
-        )
-        .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
         }
@@ -2407,24 +2408,21 @@ impl AgentSession {
 }
 
 #[cfg(test)]
-mod web_extract_request_tests {
+mod web_request_tests {
     use super::*;
 
     #[test]
-    fn advertised_tool_names_follow_injected_web_extract_availability_and_disable_state() {
+    fn advertised_web_tool_respects_disable_state() {
         let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_web_extract_executable(crate::tools::ax::AxExecutable {
-                path: temp.path().join("ax-snapshot"),
-                version: "0.1.25".to_string(),
-            });
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
 
         let advertised = advertised_tool_names_for_request(Some(&runtime));
-        assert!(advertised.contains("web_extract"), "{advertised:?}");
-
-        runtime.set_tool_enabled("web_extract", false).unwrap();
+        assert!(advertised.contains("web"), "{advertised:?}");
+        for removed in ["browser", "web_extract", "web_search", "code_search"] {
+            assert!(!advertised.contains(removed));
+        }
+        runtime.set_tool_enabled("web", false).unwrap();
         let advertised = advertised_tool_names_for_request(Some(&runtime));
-        assert!(!advertised.contains("web_extract"), "{advertised:?}");
+        assert!(!advertised.contains("web"), "{advertised:?}");
     }
 }

@@ -1397,7 +1397,7 @@ fn subagent_card_mouse_routes_exact_typed_controls_without_stealing_text_selecti
         state.expanded.clone(),
         state.transcript_scroll_offset(),
         state.detail_offset(),
-        state.selection.clone(),
+        state.selection,
     );
     assert!(handle_mouse_event(
         mouse(

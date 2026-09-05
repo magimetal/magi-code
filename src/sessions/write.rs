@@ -128,10 +128,7 @@ use std::{
 #[cfg(test)]
 pub(crate) const SESSION_TITLE_EVENT: &str = SessionEventKind::SessionTitle.as_str();
 
-/// Append a session event for paths where persistence is part of user-visible behavior.
-///
-/// Use this for CLI-managed user input, diagnostics, explicit session creation/resume flows,
-/// and other user-visible append paths where failures should be returned to the caller.
+/// Append a session event, returning failures for the caller to handle.
 pub(crate) fn record_session_event(
     session: Option<&Session>,
     cwd: &Path,
@@ -147,16 +144,6 @@ pub(crate) fn record_session_event(
         cwd.to_path_buf(),
         payload,
     ))
-}
-
-/// Best-effort session event recording for runtime telemetry.
-pub(crate) fn try_record_session_event(
-    session: Option<&Session>,
-    cwd: &Path,
-    event_type: impl AsRef<str>,
-    payload: Value,
-) -> anyhow::Result<SessionAppendOutcome> {
-    record_session_event(session, cwd, event_type, payload)
 }
 
 pub(crate) fn sanitize_session_title(raw: &str) -> Option<String> {
@@ -1578,12 +1565,12 @@ mod tests {
     }
 
     #[test]
-    fn try_record_session_event_returns_append_failure() {
+    fn record_session_event_returns_append_failure() {
         let temp = TempDir::new().unwrap();
         let invalid_session =
             Session::unchecked_for_test("../unsafe".to_string(), temp.path().join("unsafe.jsonl"));
 
-        let error = try_record_session_event(
+        let error = record_session_event(
             Some(&invalid_session),
             temp.path(),
             "assistant_chunk",

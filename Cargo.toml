@@ -57,7 +57,6 @@ tui-textarea = { package = "tui-textarea-2", version = "=0.13.2", default-featur
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 opaline = { version = "=0.4.1", default-features = false, features = ["builtin-themes", "gradients"] }
 tui-scrollview = "0.6.7"
-rustyline = { version = "18.0", default-features = false }
 syntect = { version = "5.2", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = "2.0"
 unicode-width = "0.2"

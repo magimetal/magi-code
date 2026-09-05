@@ -6,7 +6,7 @@ description: Use when executing or planning a normal magi-code crates.io release
 <Magi-Code-Release-Process>
   <Purpose>
     Execute normal magi-code releases: crates.io first, then immutable SemVer tag and reviewed GitHub Release. This is guidance; it does not replace the first-publication runbook or infer an execution instruction.
-    Determine publication state from observed crates.io exact CRATE/VERSION and repository refs (VERSION/TAG/GitHub Release); never assume state from this skill or PUBLISH.md. If CRATE is unpublished, follow the PUBLISH.md first-publication runbook. If published, follow the normal release path below. PUBLISH.md may retain historical pre-publication wording; observed external state controls routing, and this skill does not rewrite authoritative docs.
+    Determine publication state from observed crates.io exact CRATE/VERSION and repository refs (VERSION/TAG/GitHub Release); never assume state from this skill or historical records. If CRATE is unpublished, follow the archived docs/archive/first-publication.md runbook. If published, follow the normal release path below and docs/release.md. The archive retains historical pre-publication wording; observed external state controls routing, and this skill does not rewrite authoritative docs.
   </Purpose>
   <Trigger-Conditions>
     - Release, version bump, crates.io publication, immutable tag, GitHub Release, or release-process guidance request.
@@ -15,13 +15,13 @@ description: Use when executing or planning a normal magi-code crates.io release
   </Trigger-Conditions>
   <Inputs-And-Evidence>
     - Require exact `VERSION=X.Y.Z`; derive `TAG=v${VERSION}` and `CRATE=magi-code`. If VERSION is missing, ask one targeted question and stop.
-    - Read [PUBLISH.md](../../../PUBLISH.md), [docs/release.md](../../../docs/release.md), [ADR-0054](../../../docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md), and the current changelog.
+    - Read [docs/release.md](../../../docs/release.md), [ADR-0054](../../../docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md), and the current changelog. For an unpublished CRATE, also read the [first-publication runbook](../../../docs/archive/first-publication.md).
     - Label evidence observed, supplied, or inferred. Never infer legal, business, account, ownership, authentication, release-instruction, or crates.io-acceptance facts.
     - Preserve the controlling user instruction verbatim for the active run. Record its exact VERSION, CRATE/TAG, requested irreversible actions, intended shipped scope, and release-note basis.
     - Keep technical candidate evidence separate from instruction scope. `COMMIT` and `ARCHIVE_SHA256` identify the current candidate package; neither grants, expands, or invalidates the requested action set by itself.
   </Inputs-And-Evidence>
   <Release-Execution-Contract>
-    - This run-scoped contract applies only to normal releases for an existing CRATE. First publication follows PUBLISH.md checkpoints unchanged and never uses this contract to bypass them.
+    - This run-scoped contract applies only to normal releases for an existing CRATE. First publication follows docs/archive/first-publication.md checkpoints unchanged and never uses this contract to bypass them.
     - A valid execution instruction is an explicit user instruction in the active run that names exact VERSION and every requested irreversible action. It may name one `cargo publish --locked` attempt for CRATE, the matching GitHub flow (push main, create and push immutable TAG, create and inspect a draft, and publish that draft as stable), or both.
     - Planning, preparation, verification, a prior run, a summary, or inferred intent is not an execution instruction and cannot publish, tag, push, create a draft, or make a release stable. A Cargo-only instruction does not include GitHub actions; a GitHub-only instruction does not include crates.io publication.
     - One exact end-to-end instruction may cover the whole normal existing-crate run: metadata preparation, locked gates, harmless remediation, amended or replacement release commits, rebuilt archives, one publish attempt, acceptance/install checks, tag push, draft creation and inspection, formatting-only note fixes, and `gh release edit "$TAG" --draft=false`. These steps remain in scope while VERSION/CRATE/TAG, requested action-scope, substantive shipped scope, and release-note substance stay unchanged.
@@ -288,7 +288,8 @@ description: Use when executing or planning a normal magi-code crates.io release
     - Do not ask a separate legal/business confirmation unless the user explicitly requested that named checkpoint. Normal execution uses the concrete license and release-safety gates above; no abstract legal/business escalation is implied.
   </Incident-Handling>
   <References>
-    - [PUBLISH.md](../../../PUBLISH.md): first-publication runbook when observed crates.io state shows CRATE is unpublished; external state overrides historical wording in this file.
+    - [docs/release.md](../../../docs/release.md): authoritative current release procedure.
+    - [First-publication archive](../../../docs/archive/first-publication.md): runbook when observed crates.io state shows CRATE is unpublished; external state overrides historical wording.
     - [ADR-0054](../../../docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md): license wording.
     - [LICENSE](../../../LICENSE): license text.
   </References>
