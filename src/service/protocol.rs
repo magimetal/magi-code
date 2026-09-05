@@ -74,6 +74,7 @@ pub(crate) enum ResponsePayload {
     TurnStart(TurnStartResult),
     TurnCancel(TurnCancelResult),
     Auth(serde_json::Value),
+    Session(serde_json::Value),
 }
 
 #[derive(Debug, Serialize)]
@@ -133,6 +134,11 @@ pub(crate) struct ProtocolLimits {
     pub(crate) max_array_items: usize,
     pub(crate) max_object_fields: usize,
     pub(crate) max_negotiation_items: usize,
+    pub(crate) max_session_attachments: usize,
+    pub(crate) max_session_page_items: usize,
+    pub(crate) max_session_replay_page_bytes: usize,
+    pub(crate) max_session_replay_window_bytes: usize,
+    pub(crate) max_session_list_scan_entries: usize,
 }
 
 impl ProtocolLimits {
@@ -148,6 +154,11 @@ impl ProtocolLimits {
             max_array_items: MAX_ARRAY_ITEMS,
             max_object_fields: MAX_OBJECT_FIELDS,
             max_negotiation_items: MAX_NEGOTIATION_ITEMS,
+            max_session_attachments: super::sessions::MAX_ATTACHMENTS,
+            max_session_page_items: crate::sessions::FRONTEND_PAGE_LIMIT,
+            max_session_replay_page_bytes: crate::sessions::FRONTEND_REPLAY_PAGE_BYTES,
+            max_session_replay_window_bytes: crate::sessions::FRONTEND_REPLAY_WINDOW_BYTES,
+            max_session_list_scan_entries: crate::sessions::FRONTEND_LIST_SCAN_ENTRIES,
         }
     }
 }
@@ -259,6 +270,7 @@ pub(crate) enum ServiceErrorCode {
     TooManyActiveTurns,
     SessionBusy,
     SessionUnavailable,
+    InvalidSessionId,
     UnknownTurn,
     AuthBusy,
     UnknownLogin,
@@ -282,8 +294,9 @@ impl ServiceErrorCode {
             Self::InvalidPayload => "operation payload is invalid",
             Self::DuplicateRequestId => "request_id is already in flight",
             Self::TooManyActiveTurns => "the service has reached its active turn limit",
-            Self::SessionBusy => "session already has an active turn",
+            Self::SessionBusy => "session has a conflicting writer or is closing",
             Self::SessionUnavailable => "session is unavailable",
+            Self::InvalidSessionId => "session ID is invalid",
             Self::UnknownTurn => "turn is unknown or already terminal",
             Self::AuthBusy => "authentication operation is already running",
             Self::UnknownLogin => "login is unknown or already terminal",

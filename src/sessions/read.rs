@@ -1,16 +1,13 @@
 use super::event::SessionEvent;
 use super::manager::Session;
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::time::SystemTime;
 use std::{
     collections::VecDeque,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::PathBuf,
-};
-#[cfg(test)]
-use std::{
-    io::{Seek, SeekFrom},
-    time::SystemTime,
 };
 pub fn validate_session_id(id: String) -> anyhow::Result<String> {
     if id.is_empty() {
@@ -369,7 +366,6 @@ impl Session {
         self.collect_recent_events_tolerant_lines(lines, max_events, max_bytes)
     }
 
-    #[cfg(test)]
     pub(crate) fn read_recent_events_tolerant_tail(
         &self,
         max_events: usize,
@@ -389,33 +385,37 @@ impl Session {
                 cutoff_bytes: 0,
             });
         }
-        let metadata = open_session_file(self)?.metadata()?;
-        let file_len = metadata.len();
-        let max_read_bytes_u64 = u64::try_from(max_read_bytes).unwrap_or(u64::MAX);
-        if file_len <= max_read_bytes_u64 {
-            return self.read_recent_events_tolerant(max_events, max_retained_bytes);
-        }
-        let start = file_len - max_read_bytes_u64;
+        // Pin the byte window on the same validated handle. In particular, a file that was
+        // small at stat time must not fall back to an unbounded read while a writer appends.
         let mut file = open_session_file(self)?;
+        let file_len = file.metadata()?.len();
+        let read_bytes = file_len.min(u64::try_from(max_read_bytes).unwrap_or(u64::MAX));
+        let start = file_len - read_bytes;
         file.seek(SeekFrom::Start(start))?;
-        let mut tail = Vec::with_capacity(max_read_bytes);
-        file.take(max_read_bytes_u64).read_to_end(&mut tail)?;
+        let mut tail = Vec::with_capacity(read_bytes as usize);
+        file.take(read_bytes).read_to_end(&mut tail)?;
 
-        let first_complete_line = tail
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map_or(tail.len(), |index| index + 1);
+        let first_complete_line = if start == 0 {
+            0
+        } else {
+            tail.iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(tail.len(), |index| index + 1)
+        };
         let tail = &tail[first_complete_line..];
+        let mut line_count = 0;
         let lines = tail
             .split_inclusive(|byte| *byte == b'\n')
             .enumerate()
+            .inspect(|_| line_count += 1)
             .map(|(index, line)| {
                 let line = line.strip_suffix(b"\n").unwrap_or(line);
                 (index + 1, Ok(line.to_vec()))
             });
         let mut result =
             self.collect_recent_events_tolerant_lines(lines, max_events, max_retained_bytes)?;
-        result.diagnostics.insert(
+        if start > 0 || (line_count > result.events.len() && result.diagnostics.is_empty()) {
+            result.diagnostics.insert(
             0,
             SessionReadDiagnostic {
                 line: 0,
@@ -424,6 +424,7 @@ impl Session {
                 ),
             },
         );
+        }
         Ok(result)
     }
 

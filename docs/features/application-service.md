@@ -6,13 +6,14 @@
 
 `magi-code --app service` starts a local application-service process for a native frontend. It reads the normal configuration and provider credentials, then accepts bounded JSONL requests over stdio.
 
-Version 1 supports service discovery, streamed agent turns, and authentication:
+Version 1 supports service discovery, durable sessions, streamed agent turns, and authentication:
 
 - `initialize`, `status`, and `capabilities` describe the service;
+- `session.list`, `session.create`, `session.open`, `session.replay`, and `session.close` manage sessions;
 - `turn.start` and `turn.cancel` run and cancel agent turns;
 - `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout` manage shared authentication.
 
-The service is not a persistent daemon, reconnect protocol, or session-management API. Session, turn, and login IDs are opaque values returned by the service.
+The service is not a persistent daemon or reconnect transport. Session, turn, login, and replay cursor IDs are opaque values returned by the service; durable replay cursors can be reused by a later service process.
 
 ## Launch and streams
 
@@ -22,7 +23,7 @@ Launch the service as a child process:
 magi-code --app service
 ```
 
-`--app service` cannot be combined with normal prompt, print, TUI, provider, model, credential, color, theme, session, or subcommand arguments. Startup may create the normal runtime directories and generated settings schema. A turn creates or opens a session only after a valid `turn.start` request.
+`--app service` cannot be combined with normal prompt, print, TUI, provider, model, credential, color, theme, session, or subcommand arguments. Startup may create the normal runtime directories and generated settings schema. Sessions are created or attached only through session operations or a valid `turn.start` request.
 
 - **stdin:** newline-delimited JSON request records.
 - **stdout:** protocol JSONL only. Responses and turn events are flushed as they are ready. No banner, prompt, progress, tool log, or diagnostic text is written here.
@@ -89,7 +90,7 @@ Events are not responses and do not consume a request's response slot. `event_id
 
 ## Initialization and negotiation
 
-The client must initialize before requesting status, capabilities, turns, or authentication. Send:
+The client must initialize before requesting status, capabilities, sessions, turns, or authentication. Send:
 
 ```json
 {
@@ -170,6 +171,69 @@ Logout removes only that provider's local record and preserves unrelated records
 
 Protected auth writes retain permissions, atomic replacement, and cross-process locking. Logout advances the provider generation even if its record is absent. Login commits only against the generation observed at start, so concurrent logout, login, or refresh can cause `auth_changed` instead of overwriting newer state. Fresh login never inherits another account's refresh token. Refresh remains internal to provider execution with its existing generation checks; there is no service refresh operation.
 
+### Sessions
+
+All session requests require initialization and reject unknown payload fields. IDs are opaque, at most 128 bytes, and validated by the server before path resolution. Do not construct IDs or inspect storage files. There are no session lifecycle push events: these operations return ordinary correlated responses.
+
+| Method | Outer `session_id` | Request payload | Success payload |
+| --- | --- | --- | --- |
+| `session.list` | Omit | `{"after":null,"limit":32}` | `{"sessions":[{"session_id":"<id>","title":null,"updated_at":"<RFC 3339 timestamp>"}],"next_after":null,"truncated":false,"incomplete":false}` |
+| `session.create` | Omit | `{}` | `{"session_id":"<id>","status":"open"}` |
+| `session.open` | Required | `{}` | `{"session_id":"<id>","status":"open"}` |
+| `session.replay` | Required | `{"after":null,"limit":32}` | Replay page below |
+| `session.close` | Required | `{}` | `{"session_id":"<id>","status":"closed"}` or `status:"closing"` |
+
+`after` and `limit` are optional. The default limit is 32; valid limits are 1–32. Continuation strings are at most 128 bytes. `session.open` attaches an existing session; resume by sending `turn.start` with that ID. Create records the new session durably, even before its first user turn.
+
+#### Listing
+
+Lists are ordered by session ID, not activity time. Pass `next_after` as the next list request's `after`; it identifies the last examined ID, which need not have a returned summary. `truncated:true` means more candidates remain. `incomplete:true` means some candidates could not be represented or read; it is not a continuation flag. Titles are optional, sanitized, and passed through the existing redaction policy.
+
+Each request scans at most 20,000 directory entries, including non-session entries. Exceeding this budget returns `limit_exceeded`, not an arbitrary partial page. Metadata reads are bounded. Listing is not a frozen snapshot: concurrent creation, deletion, or updates can change later pages. Restart without `after` to refresh the list.
+
+#### Durable replay
+
+Replay is read-only and requires no attachment or writer lease. It can read a session held by another service. A conflicting durable append/rotation lock returns `session_busy`; retry later. The response payload is:
+
+```json
+{
+  "events": [
+    {"cursor":"<cursor-1>","kind":"message","role":"user","text":"Question","part":0,"last_part":true},
+    {"cursor":"<cursor-2>","kind":"message","role":"assistant","text":"Partial answer","part":0,"last_part":true},
+    {"cursor":"<cursor-3>","kind":"terminal","status":"cancelled"}
+  ],
+  "next_cursor": "<cursor-3>",
+  "snapshot_cursor": "<cursor-3>",
+  "truncated": false,
+  "gap": false,
+  "resync_required": false
+}
+```
+
+The allowlisted projection contains user/assistant `message` items, `terminal` items with `completed`, `cancelled`, `failed`, or `compaction_required`, and compaction `summary` items. A summary has `text`, `part`, and `last_part`, but no `role`. Text is split at UTF-8 boundaries into at most 2,048 bytes per part; `part` starts at zero for each message or summary. Parts can span pages. Cancelled/failed terminal records preserve their accepted `assistant_text`, so replay includes the user and partial assistant messages, not just the terminal label.
+
+Replay reads the recent 2 MiB window, at most 100,000 records, rather than exporting all history. When a valid compaction checkpoint is available in that window, its summary precedes the conversation after its cutoff. Older history may be outside the window. Tool arguments/results, provider records, reasoning, local diagnostics, recovery notes, display metadata, raw JSONL, malformed lines, storage paths, and sidecar internals are not separate frontend fields or events. Projected text uses the existing redaction policy; this is not a guarantee that arbitrary user-written secrets or paths cannot appear in conversational text.
+
+Each page has at most the requested item count and a complete encoded payload of at most 16 KiB, including cursor fields and JSON framing. Its fields mean:
+
+- Each event's `cursor` identifies the accepted projection prefix through that item. Save it only after accepting the item; pass it as replay `after` to continue without accepting the same item twice.
+- `next_cursor` is the position after this page, also provided for an empty page. `snapshot_cursor` identifies the end observed for this request, not a retained server snapshot or subscription.
+- `truncated:true` means more projected items remain in this snapshot. Continue with `after:next_cursor`. At the current end, `next_cursor` equals `snapshot_cursor`; poll that cursor later for new durable items.
+- `resync_required:true` means `after` does not match the current projection: it may be invalid, from another session, or stale after compaction, rewind, corruption, or a moving tail window. The page contains no events and gives the current starting position in `next_cursor`. Discard the cached projection and replay without `after` (or from that starting cursor), following bounded pages.
+- `gap:true` reports read/checkpoint diagnostics or mismatched session records, including bounded-window omissions. A usable cursor can coexist with a gap. Show incomplete history; a resync cannot recover records absent from the available window, and the flag may persist.
+
+Cursors survive process restart and append-only changes **when the projected prefix stays unchanged**. They are not live `event_id` values or turn IDs. In-progress durable text may be replaced or regrouped as a turn settles, making a previously accepted prefix stale. Live `turn.assistant_delta` events are transient output, not durable replay notifications. Use `turn.terminal.assistant_text` to settle live display, then poll replay to reconcile durable history; do not concatenate live deltas onto replay items.
+
+#### Attachments, close, and conflicts
+
+Create/open acquires an exclusive service writer lease, distinct from the shared retention lease. Reopening in the same process reuses the attachment; opening a turn-created attachment makes it explicit. Another service cannot attach or start a turn on it while held (`session_busy`). List/replay do not consume attachment slots. At most 16 explicit or implicit attachments are held per process.
+
+Explicit attachments survive successful, cancelled, and failed turns until close or shutdown. A turn without an existing attachment acquires an implicit one; its lease is released after terminal output handling and worker cleanup, including failure/cancellation. Only one turn may be active per session. Reservations survive the terminal write attempt, not just worker completion.
+
+Closing an idle attachment releases it immediately and returns `closed`. Closing during a turn marks it closing, requests cancellation, and returns `closing`; repeated closes remain `closing` until cleanup. New opens/turns on that closing attachment return `session_busy`. Wait for the existing turn's terminal event, then repeat close to observe `closed`; there is no separate session-closed event. Completion that wins the cancellation race can still report `completed`.
+
+Close never deletes history or releases another process's lease. With no active local turn it is idempotent for any valid ID, including an unattached, missing, or previously removed session. EOF/output failure cancels and drains workers before releasing remaining attachments; output failure does not promise terminal delivery. Later processes may open the durable session again.
+
 ### `turn.start`
 
 A start request uses the optional outer `session_id` and this payload:
@@ -183,7 +247,7 @@ A start request uses the optional outer `session_id` and this payload:
 
 `prompt` must contain non-whitespace text. `options` is currently optional and must be an empty object; unknown option fields are rejected. Prompt, identity, nesting, and total payload limits apply before a turn is started.
 
-Without `session_id`, the service creates a new durable session through the normal session manager. With an opaque existing `session_id`, it validates and replays the existing bounded session before activating it. An unavailable, unsafe, unreadable, or already-active session returns a request error and does not start a turn.
+Without `session_id`, the service creates a new durable session through the normal session manager. With an opaque existing `session_id`, it reuses this process's attachment or acquires an implicit one, then validates the existing bounded history before starting. Unsafe, unavailable, unreadable, conflicting, closing, or already-running sessions return a request error. Successful `session.open` or partial `session.replay` alone does not guarantee that history meets the stricter turn-admission read bounds.
 
 The successful response contains the assigned identities:
 
@@ -270,7 +334,7 @@ Errors use stable codes and short fixed messages. Request data is never included
 | `record_too_large` | The JSONL record exceeds the record limit. |
 | `invalid_request` | The envelope is missing, has an unknown field, or has an invalid field type/value. |
 | `payload_too_large` | The compact JSON payload exceeds its byte limit. |
-| `limit_exceeded` | A nesting, field, string, identity, array, object, or negotiation limit was exceeded. |
+| `limit_exceeded` | A protocol limit, session page/continuation limit, attachment cap, or list scan budget was exceeded. |
 | `unsupported_version` | The request version or initialization version set is unsupported. |
 | `unsupported_capability` | Initialization requested an unsupported capability. |
 | `unsupported_operation` | The method is not implemented. |
@@ -278,8 +342,9 @@ Errors use stable codes and short fixed messages. Request data is never included
 | `invalid_payload` | A known operation received an invalid payload shape. |
 | `duplicate_request_id` | The request ID is already used by an in-flight request. |
 | `too_many_active_turns` | The service has reached its active-turn limit. |
-| `session_busy` | The requested session already has an active turn. |
+| `session_busy` | A conflicting writer, active turn, closing attachment, or busy durable replay snapshot prevents the operation. |
 | `session_unavailable` | The requested session is missing, unsafe, unreadable, or outside the supported replay bounds. |
+| `invalid_session_id` | A session ID or list continuation fails session-ID validation. Envelope validation may reject unsafe identity fields earlier. |
 | `unknown_turn` | The turn ID is unknown or already terminal. |
 | `auth_busy` | A login is already active or its callback has already been submitted. |
 | `unknown_login` | The login ID is unknown or already terminal. |
@@ -307,14 +372,19 @@ These limits are fixed in protocol version `1` and are returned in `initialize.p
 | `max_array_items` | `64` | Items in any JSON array. |
 | `max_object_fields` | `64` | Fields in any JSON object. |
 | `max_negotiation_items` | `8` | Protocol-version and requested-capability lists during initialization. |
+| `max_session_attachments` | `16` | Explicit and implicit attachments held by one service. |
+| `max_session_page_items` | `32` | Maximum/default list or replay page item count. |
+| `max_session_replay_page_bytes` | `16384` | Complete encoded replay payload, including events, cursors, flags, and JSON framing. |
+| `max_session_replay_window_bytes` | `2097152` | Recent durable replay read window. |
+| `max_session_list_scan_entries` | `20000` | Directory entries examined per list request. |
 
-Limits are checked before service dispatch. Input and output are rejected rather than silently truncated. The service uses bounded input, turn-event, and provider-cleanup workers; cancellation cleanup has a bounded join grace period and a wall-clock limit for abandoned provider reads.
+Request limits are checked before dispatch. Oversized input and live output are rejected rather than silently truncated; session projections use explicit paging, text parts, and gap/resync flags. The service uses bounded input, turn-event, and provider-cleanup workers; cancellation cleanup has a bounded join grace period and a wall-clock limit for abandoned provider reads.
 
 ## Client boundary
 
 The client should depend only on this wire contract. It must not read `MC_HOME`, settings, auth files, session JSONL, provider payloads, or private runtime files to infer service state. Later service operations may provide other sanitized projections through this protocol.
 
-The dispatcher is transport-neutral: the composition/adapter boundary injects advertised transport names, and stdio framing is the current adapter. Persistent sockets, reconnects, complete session management, client tools, structured activity, and frontend UI integration are outside this slice.
+The dispatcher is transport-neutral: the composition/adapter boundary injects advertised transport names, and stdio framing is the current adapter. Persistent sockets, reconnect transport, destructive session operations, client tools, structured activity, and frontend UI integration are outside this slice.
 
 ---
 

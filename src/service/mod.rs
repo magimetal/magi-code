@@ -2,6 +2,7 @@ mod auth;
 mod coordinator;
 mod dispatcher;
 mod protocol;
+mod sessions;
 mod stdio;
 mod turns;
 
