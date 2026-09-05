@@ -64,14 +64,9 @@ Input and result limits include URL 2,048 characters, query 512, selector 512, a
 
 ## Visible tool output
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `hash_edit` calls appear as soon as they start with `STATUS: running`, safe input-byte metadata, and then resolve with the final success/failure block. When opt-in LSP edit injection has fresh diagnostics, the diagnostics text is appended to the same successful `write`/`hash_edit` tool result. `browser` calls appear while running and show safe command/mode/action/exit/truncation metadata without generated JavaScript or binary screenshot data. `read` calls show requested path values instead of path counts. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`hash_edit` entries do not include file contents or edit replacement payloads. Mission Control may additionally show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff; both are display-only and are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+Mission Control shows pending and completed tool activity with safe status and metadata. Pending `write`/`hash_edit` entries do not include file contents or replacement payloads. Browser summaries omit generated JavaScript and binary screenshot data; search summaries redact credential-shaped text; subagent summaries omit raw child output. Shared summaries live in `src/output/tool_summary.rs`.
 
-```text
-STATUS: success
-PATHS: README.md
-OUTPUT:
-<tool output>
-```
+When opt-in LSP edit injection has fresh diagnostics, they are appended to the successful `write`/`hash_edit` tool result. Mission Control may show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff. Both are display-only, not provider tool results or JSONL session data.
 
 `subagents` displays only a bounded aggregate summary, never raw child output. `ffgrep` and `fffind` are dispatch aliases for `grep` and `find`; `parallel_subagents` is not callable.
 

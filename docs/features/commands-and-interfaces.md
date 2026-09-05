@@ -4,30 +4,27 @@
 
 ## Purpose
 
-Start an interactive session, run a prompt from a script, or open Mission Control. The only shipped binary is `magi-code`; for a shorter command, define `alias mc='magi-code'`.
+Use Mission Control for terminal conversations or the application service for other frontends. The only shipped binary is `magi-code`; for a shorter command, define `alias mc='magi-code'`.
 
 ## Details
 
 ### Choose an interface
 
 ```sh
-magi-code                         # start a new interactive session
-magi-code --no-session            # interactive shell without session persistence
+magi-code                         # open Mission Control
+magi-code --no-session            # Mission Control without session persistence
 magi-code --continue              # continue the most recent session, or create one if none exists
 magi-code --resume <SESSION_ID>   # resume a specific session
 magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
 magi-code --api-key <KEY>         # process-local API-key override where supported; ignored for openai-codex and anthropic
 magi-code --version               # print the installed magi-code version and exit
-magi-code --color <auto|always|never> # ANSI color: flag > interface.no_color > NO_COLOR > auto TTY
-magi-code --print "Prompt"        # one-shot prompt with plain streamed output
-magi-code "Prompt"                # same one-shot behavior using a trailing prompt
-magi-code --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
-magi-code --tui --prompt "Prompt" # launch Mission Control with an initial prompt
+magi-code --theme <THEME>         # appearance theme for this run
+magi-code --prompt "Prompt"       # Mission Control with an initial prompt
 magi-code --app service           # app-service JSONL protocol over stdin/stdout
 ```
 
-Use `--print` or a trailing prompt for scripts, pipes, logs, and command substitution. Mission Control requires TTY stdin/stdout and rejects `--print` and positional prompts. Its named `--prompt` flag is TUI-only and rejects whitespace-only text.
+Mission Control requires TTY stdin/stdout. `--prompt` supplies its initial prompt and rejects whitespace-only text. For non-interactive clients, use the JSONL application service, not a plain-text prompt pipe. `--tui`, `--print`, positional prompts, and `--color` are no longer accepted.
 
 `--app service` writes only versioned protocol JSONL to stdout; startup and I/O diagnostics go to stderr. It supports `initialize`, `status`, `capabilities`, `turn.start`, `turn.cancel`, `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout`. Turns use the full agent runtime and can create or attach sessions; authentication uses the protected shared store without exposing credentials. See [Application service](application-service.md) for protocol details and limits.
 
@@ -46,11 +43,11 @@ Review current changes. #git-status
 Map repository layout first. #tree
 ```
 
-Exact standalone `#tree` and `#git-status` expand after submission in print mode, classic shell, and Mission Control, before request construction and context-budget checks. They run bounded `tree` and `git status` commands in the active cwd through guarded bash. Missing commands and other failures become bounded context blocks rather than aborting the prompt. Unknown tags, `#40`, Markdown headings, and embedded forms such as `abc#tree` stay ordinary text.
+Exact standalone `#tree` and `#git-status` expand after submission in Mission Control, before request construction and context-budget checks. They run bounded `tree` and `git status` commands in the active cwd through guarded bash. Missing commands and other failures become bounded context blocks rather than aborting the prompt. Unknown tags, `#40`, Markdown headings, and embedded forms such as `abc#tree` stay ordinary text.
 
 ### Color and exit codes
 
-Color precedence is `--color` > `interface.no_color` > `NO_COLOR` > automatic TTY detection. `--color=always` forces ANSI color even in print mode or redirected output; `--color=never` suppresses it. `NO_COLOR` affects ANSI color only. Unicode marks and the line editor still depend on stdin/stdout TTY status.
+Color follows saved `interface.no_color`, then `NO_COLOR`, then terminal detection. Unicode and animation settings are separate from color. See [Runtime theming](runtime-theming.md).
 
 Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usage/config/launch-validation failure.
 
@@ -59,10 +56,10 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | Command | Use |
 | --- | --- |
 | `/help` | Open Mission Control help, also available with `F1`. |
-| `/login` | List providers in classic shell; open Connect Provider in Mission Control. |
+| `/login` | Open Connect Provider. |
 | `/login openai-codex` | Start Codex OAuth or select it in the TUI modal. |
 | `/login custom-provider` | Configure a label, base URL, and optional API-key environment-variable name, never the key value. |
-| `/logout` | List logout-capable providers in classic shell; open the TUI logout picker. |
+| `/logout` | Open the logout picker. |
 | `/logout openai-codex` | Remove local Codex auth after confirmation. |
 | `/logout anthropic` | Remove the local provider-keyed auth record after confirmation; cannot unset or override higher-priority `ANTHROPIC_API_KEY`. |
 | `/logout <custom-provider-id>` | Remove local custom-provider metadata after confirmation. |
@@ -74,7 +71,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/export` | Write an unencrypted, private local session ZIP. It may contain sensitive data; do not assume it is safe to share. |
 | `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
 | `/setmodel <provider>/<model-name>` | Validate against a discovered/cached catalog, switch provider/model, and persist settings. |
-| `/setmodel` | Show usage in classic shell; open the TUI picker, also available with `Alt-M` while idle. |
+| `/setmodel` | Open the model picker, also available with `Alt-M` while idle. |
 | `/models` | Enable/disable models in Mission Control. |
 | `/usage` | Show provider quota in Mission Control using `quota-axi --json`. |
 | `/sessions` | Open the Mission Control session list and preview. |
@@ -84,7 +81,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/theme` | Change appearance; see [Runtime theming](runtime-theming.md). |
 | `/quit` | Exit. |
 
-`/help`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/models`, `/usage`, `/mcp`, and `/system-prompt` are TUI-only. Unknown slash commands report an error and record a diagnostic when a session is active.
+Slash commands belong to Mission Control; service clients use protocol requests. Unknown slash commands report an error and record a diagnostic when a session is active.
 
 ### Mission Control provider connection
 
@@ -100,7 +97,7 @@ Accepted writes settle during cleanup, with no fixed total wait if filesystem wo
 
 `/compact`, `/export`, `/changes`, `/rewind`, and `/prune-sessions` are local maintenance commands, not chat prompts. Only compaction calls a provider; changes and rewind need no provider auth. Mission Control rejects compaction, export, and pruning during active work.
 
-Rewind covers only this session's captured `write`/`hash_edit` changes, not the whole worktree or bash side effects. Without a target, classic shell asks for a turn and Mission Control opens a picker. Shell confirmation defaults to No (`y/N`); TUI confirmation requires Enter in the preview. `--dry-run` never mutates.
+Rewind covers only this session's captured `write`/`hash_edit` changes, not the whole worktree or bash side effects. Without a target, Mission Control opens a picker. Confirmation requires Enter in the preview. `--dry-run` never mutates.
 
 Restore verifies hashes to avoid overwriting later user edits. Secret/denied paths, files over the 1 MiB snapshot limit, missing blobs, and hash conflicts are skipped and reported. Created files are removed directly using containment-safe filesystem operations, not OS trash. Their post-images remain recovery evidence while checkpoint references exist; pruning or storage failure can make snapshots unavailable. A final directory-sync failure after mutation reports a committed-but-undurable warning. Output never includes file bytes, diffs, blob hashes, denied paths, or secret-looking paths.
 

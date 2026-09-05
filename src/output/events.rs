@@ -407,7 +407,6 @@ pub(crate) type ActivitySender = std::sync::Arc<dyn Fn(ActivityEvent) + Send + S
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InvocationMode {
     Print,
-    Shell,
     MissionControl,
     Subagent,
 }
@@ -416,7 +415,6 @@ impl InvocationMode {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Print => "print",
-            Self::Shell => "shell",
             Self::MissionControl => "mission_control",
             Self::Subagent => "subagent",
         }
@@ -511,47 +509,9 @@ impl ToolDispatchContext {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OutputMode {
-    Plain,
-    Rich(RichStyle),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RichStyle {
-    pub(crate) unicode: bool,
-}
-
-pub(crate) fn output_mode(is_tty: bool, color_enabled: bool, unicode_enabled: bool) -> OutputMode {
-    if is_tty || color_enabled {
-        OutputMode::Rich(RichStyle {
-            unicode: unicode_enabled,
-        })
-    } else {
-        OutputMode::Plain
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn output_mode_uses_rich_for_tty_or_forced_color() {
-        assert_eq!(output_mode(false, false, false), OutputMode::Plain);
-        assert_eq!(
-            output_mode(false, true, false),
-            OutputMode::Rich(RichStyle { unicode: false })
-        );
-        assert_eq!(
-            output_mode(true, true, true),
-            OutputMode::Rich(RichStyle { unicode: true })
-        );
-        assert_eq!(
-            output_mode(true, false, true),
-            OutputMode::Rich(RichStyle { unicode: true })
-        );
-    }
 
     #[test]
     fn activity_id_child_and_path_ancestry_preserve_existing_strings() {

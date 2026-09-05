@@ -35,7 +35,7 @@ Startup generates the schema for editor help. The sections are `agent`, `provide
 
 Highest priority first:
 
-1. CLI flags such as `--provider`, `--model`, `--api-key`, and `--color`.
+1. CLI flags such as `--provider`, `--model`, `--api-key`, and `--theme`.
 2. Environment variables such as `MC_PROVIDER`, `MC_MODEL`, and applicable API-key variables.
 3. Cwd project settings.
 4. Global settings and provider-keyed credentials.
@@ -44,7 +44,7 @@ Highest priority first:
 Exceptions:
 
 - `agent.fast` and `interface.appearance` are global-only. Project values cannot override them in either direction.
-- Color follows `--color <auto|always|never>` > `interface.no_color` > `NO_COLOR` > stdout TTY detection. `NO_COLOR` affects ANSI color only, not Unicode marks or the line editor.
+- Color follows `interface.no_color` > `NO_COLOR` > terminal detection. Unicode and animation settings are separate from color.
 - Codex requires its OAuth record and ignores API keys. Anthropic checks `ANTHROPIC_API_KEY`, then its saved API-key record; it ignores `--api-key`, `MC_API_KEY`, and OpenAI keys. A custom provider with `api_key_env_var` reads only that named variable.
 
 Objects merge recursively; arrays and scalars replace. `capabilities.mcp` and `providers.custom` union by key, with the project value winning for the same key. For example:
@@ -234,7 +234,7 @@ Optional `capabilities.tools.web_extract.ax_path` is authoritative when set, wit
 Search tools use only the process environment:
 
 ```sh
-EXA_API_KEY=<EXA_API_KEY> magi-code --print "Use web_search for current Rust release notes, cite sources."
+EXA_API_KEY="<EXA_API_KEY>" magi-code --prompt "Use web_search for current Rust release notes, cite sources."
 ```
 
 `EXA_API_KEY` is for `web_search`/`code_search`, never settings, auth records, sessions, hooks, fixtures, or prompts. Search does not reuse OpenAI keys, `MC_API_KEY`, provider OAuth, bearer headers, or custom-provider keys.
@@ -348,7 +348,7 @@ Startup adds `$schema: "./state/settings.schema.json"` when settings are missing
 
 ### Settings schema and migration
 
-Current schema is `2`. Normal interactive, `--print`, and TUI agent startup migrate unversioned/v1 global settings and any existing exact-cwd project file, then persist v2. Early `--help`/`--version` routes may normalize only in memory. Migration neither searches parents nor creates a project file. Unsupported versions fail locally without rewriting.
+Current schema is `2`. Mission Control startup migrates unversioned/v1 global settings and any existing exact-cwd project file, then persists v2. Early `--help`/`--version` routes may normalize only in memory. Migration neither searches parents nor creates a project file. Unsupported versions fail locally without rewriting.
 
 Before replacing a pre-v2 file, migration creates adjacent `<filename>.pre-v2.bak`, preserving exact bytes and Unix rwx bits. Backups are never overwritten: an identical regular backup with matching Unix bits is reused; differing content/mode, symlink, or nonregular collisions block replacement. Non-Unix backup modes are not compared. Migration locks against other magi-code settings writes; do not manually edit the same file concurrently.
 

@@ -4,7 +4,6 @@ use super::*;
 fn agent_run_request_invocation_mode_reaches_hook_payload() {
     for (mode, expected) in [
         (InvocationMode::Print, "print"),
-        (InvocationMode::Shell, "shell"),
         (InvocationMode::MissionControl, "mission_control"),
     ] {
         let temp = tempfile::TempDir::new().unwrap();

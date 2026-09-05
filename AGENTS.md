@@ -7,6 +7,8 @@ Read `AGENTS_CUSTOM.MD` before changing this repository. Keep its manual invaria
 
 `magi-code` is a repository-aware coding-agent CLI using Rust 2024 / Rust 1.88. It ships one binary, `magi-code`. `src/lib.rs` exposes `run_from_env()` and `run_from_env_with_exit_code()` as process entrypoints.
 
+Conversation interfaces are Mission Control (default, TTY stdin/stdout required) and `--app service` (JSONL for frontend clients). `--prompt` queues an initial Mission Control prompt. There is no text REPL, print mode, positional prompt, `--tui`, or `--color`; MCP diagnostics and session repair/measurement subcommands remain separate maintenance routes.
+
 The runtime uses blocking provider HTTP, worker threads, crossbeam channels, bounded tools, and JSONL sessions. MCP HTTP GET-SSE notification handling uses an isolated Tokio current-thread runtime; do not introduce another general async execution path.
 
 ## Where to look
@@ -21,7 +23,8 @@ The runtime uses blocking provider HTTP, worker threads, crossbeam channels, bou
 | Session history, context, compaction | `src/sessions/`, `src/context/`, `src/compaction.rs` |
 | Built-in tools, processes, MCP, diagnostics | `src/tools/`, `src/shell/`, `src/mcp/`, `src/lsp/` |
 | Provider-visible guidance | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/` |
-| Hooks and terminal output | `src/hooks/`, `src/output/`, `src/rendering/` |
+| Hooks, output events, and tool summaries | `src/hooks/`, `src/output/`, `src/output/tool_summary.rs` |
+| Shared display formatting | `src/rendering/` |
 | Mission Control | `src/tui/` |
 | Frontend application service | `src/service/`, `docs/features/application-service.md` |
 | Offline tool-output measurement | `src/tool_output_measurement.rs`, `src/tool_output_measurement/` |

@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Made Mission Control the default conversation interface; use `--prompt` for an initial prompt and `--app service` for native frontend integration. Removed the legacy interactive shell, one-shot print mode, positional prompts, and `--tui`, `--print`, and `--color` flags while retaining maintenance commands.
+- Removed legacy text transcript renderers and the `rustyline` dependency while preserving shared runtime and tool-summary helpers.
 - Removed the `repo_map` built-in tool, its settings, prompts, and display cards; repository discovery remains available through `find`, `grep`, and `ast_grep`.
 - Updated Mission Control selected subagent cards to compare whole-run and latest cache-read coverage while preserving usage across reload.
 - Removed automatic disk context snapshots and the unused cache-directory builder; existing files and in-memory replay/token caches remain untouched.

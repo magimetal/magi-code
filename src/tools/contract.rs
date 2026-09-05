@@ -145,7 +145,6 @@ pub(crate) mod metadata_key {
 
 pub(crate) mod summary_metadata_label {
     pub(crate) const BYTES: &str = "bytes";
-    pub(crate) const EDIT_COUNT: &str = "edit_count";
     pub(crate) const EXIT_CODE: &str = "exit_code";
     pub(crate) const IDENTITIES: &str = "identities";
     pub(crate) const LIMIT: &str = "limit";

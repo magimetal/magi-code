@@ -118,7 +118,7 @@ Interpretation rules:
 | tui_render_pipeline | `profile_tui_render_pipeline` | full Mission Control `Terminal::draw`, controlled `render::draw`, Ratatui diff, TestBackend/crossterm byte and flush accounting |
 | tui_streaming_simulation | `profile_cpu_tui_streaming_simulation` | assistant deltas, activity events, transcript/activity caches |
 | tool_timeout_cleanup | `profile_cpu_tool_timeout_cleanup` | `src/tools/process.rs::terminate_child_tree_and_wait` process-group cleanup |
-| idle Mission Control TUI | manual real terminal or non-interactive PTY | static `--tui --no-session` wakeups/CPU while no prompt is submitted |
+| idle Mission Control TUI | manual real terminal or non-interactive PTY | static `--no-session` wakeups/CPU while no prompt is submitted |
 
 ## Issue #381 skill discovery benchmark
 
@@ -151,14 +151,14 @@ wait "$cargo_pid"
 Idle Mission Control TUI real-terminal command:
 
 ```sh
-MC_HOME="$(mktemp -d)" cargo run --bin magi-code -- --tui --no-session
+MC_HOME="$(mktemp -d)" cargo run --bin magi-code -- --no-session
 # In another terminal:
-pgrep -fl "magi-code.*--tui"
+pgrep -fl "magi-code.*--no-session"
 sample <pid> 30 -file target/profiling/issue-48/idle-tui.sample.txt
 spindump <pid> 10 -file target/profiling/issue-48/idle-tui.spindump.txt
 ```
 
-Idle rules: do not submit a prompt, do not run `/login`, do not configure provider credentials, do not refresh model catalogs, exit with `/quit` after sampling. A non-interactive `/usr/bin/script` PTY baseline is acceptable for issue #48 if it launches `magi-code --tui --no-session`, keeps stdin open, uses isolated `MC_HOME`, captures `sample`, and is labeled as PTY rather than physical terminal evidence.
+Idle rules: do not submit a prompt, do not run `/login`, do not configure provider credentials, do not refresh model catalogs, exit with `/quit` after sampling. A non-interactive `/usr/bin/script` PTY baseline is acceptable for issue #48 if it launches `magi-code --no-session`, keeps stdin open, uses isolated `MC_HOME`, captures `sample`, and is labeled as PTY rather than physical terminal evidence. Recorded baselines below retain the launch flags used at the time.
 
 ## Linux perf parity
 

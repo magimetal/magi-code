@@ -10,12 +10,9 @@ Parses Clap arguments, validates launch modes, and hands work to runtime owners.
 | --- | --- |
 | Arguments, subcommands, startup routing | `mod.rs` |
 | Cross-flag/mode validation | `validation.rs` |
-| Interactive and TUI startup | `interactive.rs` |
-| Non-interactive run | `print.rs` |
-| Runtime output sink | `output.rs` |
+| Mission Control startup and service handoff | `mod.rs` |
 | Session operations | `sessions.rs` |
 | MCP commands | `mcp.rs` |
-| Inspection commands | `diagnostics.rs` |
 
 ## Local rules
 
@@ -23,5 +20,6 @@ Parses Clap arguments, validates launch modes, and hands work to runtime owners.
 - Validate launch combinations before session/worker/provider side effects. Application-service mode rejects prompt, provider/model/auth, appearance, session-selection, and subcommand inputs intended for normal startup.
 - Keep parsing in Clap types and cross-mode rules in `validation.rs`; do not scatter alternate argument parsing into runtime modules.
 - Pass CLI overrides into configuration resolution instead of recreating provider/auth precedence in handlers.
-- Keep the print output sink separate from provider streaming and session storage. TUI launch must hand off to the existing worker-backed runtime.
-- Session, MCP, and diagnostic subcommands call their owning subsystems; CLI errors must not expose credentials or raw sensitive responses.
+- Default launch hands off to the worker-backed Mission Control runtime and requires TTY stdin/stdout. `--prompt` queues its initial input; `--app service` is the non-interactive conversation interface.
+- Do not restore print mode, positional prompts, `--tui`, `--color`, or a text REPL.
+- Session and MCP subcommands call their owning subsystems; CLI errors must not expose credentials or raw sensitive responses.

@@ -25,19 +25,18 @@ cd /path/to/your/repository
 magi-code
 ```
 
-For Codex, connect your account from the interactive shell:
+For Codex, connect your account in Mission Control:
 
 ```text
 /login openai-codex
 ```
 
-Magi-code also supports Anthropic API keys and configured OpenAI-compatible providers. See [provider setup](docs/features/provider-authentication.md) for those options. Bare `/login` lists providers in the classic shell.
+Magi-code also supports Anthropic API keys and configured OpenAI-compatible providers. See [provider setup](docs/features/provider-authentication.md) for those options. Bare `/login` opens Connect Provider.
 
-Ask a question or describe a change. You can also use the Mission Control terminal interface or run a single prompt:
+Ask a question or describe a change. Mission Control starts by default; optionally supply its first prompt:
 
 ```sh
-magi-code --tui
-magi-code --print "Summarize this repository."
+magi-code --prompt "Summarize this repository."
 ```
 
 Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned versions, source installs, and updates, see [Installation and updates](docs/features/installation-and-updates.md).
@@ -48,7 +47,7 @@ Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned v
 - Saves sessions so you can resume work and manage conversation context.
 - Supports skills, custom agent profiles, and parallel subagents.
 - Connects to MCP tools and optional language-server diagnostics.
-- Runs in an interactive shell, Mission Control, one-shot mode, or a service for other frontends.
+- Runs in Mission Control or as a JSONL service for other frontends (`--app service`).
 
 ## Guides
 
