@@ -403,6 +403,7 @@ mod tests {
         };
         let summary = crate::output::tool_display_summary(&call, &result);
         let finish = wire(OutputEvent::ToolResult {
+            changed_paths: Vec::new(),
             call: Box::new(call),
             result: Box::new(result),
             summary: Box::new(summary),

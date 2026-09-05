@@ -77,6 +77,7 @@ fn parallel_children_scope_reused_tool_ids_on_sink_and_worker_paths() {
                     };
                     let summary = crate::output::tool_display_summary(&call, &result);
                     sink.output_event(OutputEvent::ToolResult {
+                        changed_paths: Vec::new(),
                         call: Box::new(call),
                         result: Box::new(result),
                         summary: Box::new(summary),
