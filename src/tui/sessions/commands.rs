@@ -387,6 +387,7 @@ pub(crate) fn apply_session_hydration_snapshot(
     ui_state: &mut state::MissionControlState,
     snapshot: SessionHydrationSnapshot,
 ) {
+    ui_state.activity_motion = Default::default();
     ui_state.session_usage = snapshot.session_usage;
     ui_state.last_known_session_cache_percent = snapshot.last_known_session_cache_percent;
     ui_state.transcript = snapshot.transcript;

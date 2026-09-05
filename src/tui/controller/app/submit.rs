@@ -459,6 +459,7 @@ impl MissionControlApp {
         self.clear_pending_startup_prompt();
         ui_state.startup_prompt_queued = false;
         ui_state.start_running_prompt(prompt.clone());
+        ui_state.activity_motion.run_namespace = Some(activity_namespace.clone());
         ui_state.commit_prompt_submission();
         ui_state.status = if is_bash_mode {
             "bash-mode: running command…".to_string()

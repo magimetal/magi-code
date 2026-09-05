@@ -1,3 +1,4 @@
+mod activity_motion;
 #[cfg(test)]
 pub(crate) use super::prompt_editor::MAX_PROMPT_BYTES;
 pub(crate) use super::prompt_editor::{
@@ -341,6 +342,7 @@ pub(crate) struct MissionControlState {
     pub(crate) fast_mode_effective: bool,
     pub(crate) color_enabled: bool,
     pub(crate) fast_mode_rainbow_phase: usize,
+    pub(crate) activity_motion: activity_motion::ActivityMotion,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) activity_follow_tail: bool,
 
