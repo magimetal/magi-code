@@ -1,200 +1,30 @@
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
-    args::{
-        AST_GREP_DEFAULT_LIMIT, AST_GREP_STDERR_MAX_BYTES, AST_GREP_STDOUT_MAX_BYTES, AstGrepArgs,
-        AstGrepOperation,
-    },
+    args::{AST_GREP_DEFAULT_LIMIT, AST_GREP_STDOUT_MAX_BYTES, AstGrepArgs, AstGrepOperation},
     contract::{metadata_key as meta, tool_name},
     fs::ExistingPathPolicy,
-    process::{BoundedChildProcessLimits, run_bounded_child_process},
     workspace::WorkspaceWalkOptions,
 };
-use crate::{
-    cancellation::AgentCancellation,
-    process_environment::{self, SubprocessEnvProfile},
-};
+use crate::cancellation::AgentCancellation;
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
-
 const AST_GREP_TIMEOUT: Duration = Duration::from_secs(30);
 
+mod embedded;
 mod outline;
-const AST_GREP_MAX_BATCH_ARG_BYTES: usize = 24 * 1024;
-
-const AST_GREP_MISSING: &str = "ast-grep is not installed. Install with: brew install ast-grep | cargo install ast-grep --locked | npm install --global @ast-grep/cli";
-
-fn path_arg_bytes(path: &Path) -> usize {
-    path.as_os_str().as_encoded_bytes().len() + 1
-}
-
-fn batch_would_overflow(current_bytes: usize, path: &Path) -> bool {
-    current_bytes > 0
-        && path_arg_bytes(path) > AST_GREP_MAX_BATCH_ARG_BYTES.saturating_sub(current_bytes)
-}
-
-#[cfg(test)]
-mod batch_tests {
-    use super::*;
-
-    #[test]
-    fn argument_budget_starts_new_batch_before_overflow() {
-        let first = PathBuf::from("a".repeat(AST_GREP_MAX_BATCH_ARG_BYTES / 2));
-        let second = PathBuf::from("b".repeat(AST_GREP_MAX_BATCH_ARG_BYTES / 2));
-        assert!(!batch_would_overflow(0, &first));
-        assert!(batch_would_overflow(path_arg_bytes(&first), &second));
-    }
-
-    #[test]
-    fn oversized_single_path_still_makes_progress() {
-        let path = PathBuf::from("x".repeat(AST_GREP_MAX_BATCH_ARG_BYTES + 1));
-        assert!(!batch_would_overflow(0, &path));
-    }
-}
+mod search;
 
 #[derive(Default)]
 struct AstGrepRunState {
     stdout: String,
-    stderr: String,
     exit_code: i32,
     timed_out: bool,
-    cleanup_warning: Option<String>,
     stdout_truncated: bool,
-    stderr_truncated: bool,
-    missing_binary: bool,
     workset_truncated: bool,
-    stdout_bytes: usize,
-    outline_error: Option<String>,
-}
-
-struct AstGrepBatchContext<'a> {
-    runtime: &'a ToolRuntime,
-    bin: &'a Path,
-    args: &'a AstGrepArgs,
-    cancellation: &'a AgentCancellation,
-    started: Instant,
-    limit: usize,
-    timeout: Duration,
-    outline_config: Option<PathBuf>,
-}
-
-fn run_ast_grep_batch(
-    context: &AstGrepBatchContext<'_>,
-    batch: &[PathBuf],
-    state: &mut AstGrepRunState,
-) -> anyhow::Result<bool> {
-    context.cancellation.check()?;
-    let remaining = context.timeout.saturating_sub(context.started.elapsed());
-    if remaining.is_zero() {
-        state.exit_code = -1;
-        state.timed_out = true;
-        return Ok(false);
-    }
-
-    let mut command = Command::new(context.bin);
-    if context.args.operation == AstGrepOperation::Outline {
-        outline::configure_command(
-            &mut command,
-            context.args,
-            context.outline_config.as_deref(),
-        );
-    } else {
-        command
-            .arg("run")
-            .arg("--pattern")
-            .arg(context.args.pattern.as_deref().unwrap_or_default())
-            .arg("--heading=never");
-        if let Some(rewrite) = &context.args.rewrite {
-            command.arg("--rewrite").arg(rewrite);
-        }
-    }
-    if let Some(lang) = &context.args.language {
-        command.arg("--lang").arg(lang);
-    }
-    command.arg("--");
-    for path in batch {
-        command.arg(path);
-    }
-    command
-        .current_dir(&context.runtime.cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    process_environment::apply_profile(&mut command, SubprocessEnvProfile::AstGrep);
-    #[cfg(unix)]
-    command.process_group(0);
-    let child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            state.missing_binary = true;
-            return Ok(false);
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let output = run_bounded_child_process(
-        child,
-        BoundedChildProcessLimits {
-            stdout_max_bytes: AST_GREP_STDOUT_MAX_BYTES.saturating_sub(
-                if context.args.operation == AstGrepOperation::Outline {
-                    state.stdout_bytes
-                } else {
-                    state.stdout.len()
-                },
-            ),
-            stderr_max_bytes: AST_GREP_STDERR_MAX_BYTES.saturating_sub(state.stderr.len()),
-            timeout: remaining,
-            poll_interval: Duration::from_millis(20),
-        },
-        context.cancellation,
-    )?;
-    let batch_lines = output.stdout.lines().count();
-    state.stdout_bytes = state.stdout_bytes.saturating_add(output.stdout.len());
-    if context.args.operation == AstGrepOperation::Outline {
-        outline::append_output(
-            context,
-            batch,
-            state,
-            &output.stdout,
-            output.stdout_truncated || output.timed_out,
-        )?;
-    } else {
-        append_batch_output(&mut state.stdout, &output.stdout);
-    }
-    append_batch_output(&mut state.stderr, &output.stderr);
-    state.stdout_truncated |= output.stdout_truncated;
-    state.stderr_truncated |= output.stderr_truncated;
-    state.timed_out |= output.timed_out;
-    if state.cleanup_warning.is_none() {
-        state.cleanup_warning = output.cleanup_warning;
-    }
-    state.exit_code = output
-        .status
-        .as_ref()
-        .and_then(|status| status.code())
-        .unwrap_or(-1);
-    if context.args.operation == AstGrepOperation::Search
-        && state.exit_code == 1
-        && batch_lines == 0
-        && !state.stdout.is_empty()
-    {
-        state.exit_code = 0;
-    }
-    Ok(!state.timed_out
-        && !state.stdout_truncated
-        && !state.stderr_truncated
-        && state.cleanup_warning.is_none()
-        && state.outline_error.is_none()
-        && !state.workset_truncated
-        && (state.exit_code == 0
-            || (context.args.operation == AstGrepOperation::Search
-                && state.exit_code == 1
-                && batch_lines == 0))
-        && state.stdout.lines().count() < context.limit)
 }
 
 impl ToolRuntime {
@@ -203,134 +33,26 @@ impl ToolRuntime {
         args: AstGrepArgs,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
-        self.ast_grep_with_bin(args, Path::new("ast-grep"), cancellation)
+        self.ast_grep_with_timeout(args, cancellation, AST_GREP_TIMEOUT)
     }
 
-    pub(super) fn ast_grep_with_bin(
+    fn ast_grep_with_timeout(
         &self,
         args: AstGrepArgs,
-        bin: &Path,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<ToolResult> {
-        self.ast_grep_with_bin_timeout(args, bin, cancellation, AST_GREP_TIMEOUT)
-    }
-
-    fn ast_grep_with_bin_timeout(
-        &self,
-        args: AstGrepArgs,
-        bin: &Path,
         cancellation: &AgentCancellation,
         timeout: Duration,
     ) -> anyhow::Result<ToolResult> {
         let args = args.validate()?;
-        let limit = args.limit.unwrap_or(AST_GREP_DEFAULT_LIMIT);
         let path_arg = args.path.clone().unwrap_or_else(|| ".".to_string());
         let resolved = self.resolve_existing_path(
             &path_arg,
             ExistingPathPolicy::ast_grep(self.ast_grep_absolute_paths),
         )?;
         cancellation.check()?;
-        // Never discover project configs: custom grammars/extractors can read outside the approved workset.
-        let outline_config = if args.operation == AstGrepOperation::Outline {
-            Some(outline::IsolatedConfig::create()?)
-        } else {
-            None
-        };
-
-        let context = AstGrepBatchContext {
-            runtime: self,
-            bin,
-            args: &args,
-            cancellation,
-            started: Instant::now(),
-            limit,
-            timeout,
-            outline_config: outline_config.as_ref().map(|config| config.path()),
-        };
-        let mut state = AstGrepRunState {
-            exit_code: if args.operation == AstGrepOperation::Outline {
-                0
-            } else {
-                1
-            },
-            ..Default::default()
-        };
-
-        if resolved.is_dir() {
-            let mut batch = Vec::new();
-            let mut batch_bytes = 0;
-            let mut continue_search = true;
-            let options = WorkspaceWalkOptions {
-                root: &resolved,
-                skip_dirs: &[".git"],
-                cancel_interval: 32,
-            };
-            let visitor = |path: PathBuf| {
-                if context.started.elapsed() >= context.timeout {
-                    state.exit_code = -1;
-                    state.timed_out = true;
-                    continue_search = false;
-                    return Ok(false);
-                }
-                if batch_would_overflow(batch_bytes, &path) {
-                    continue_search = run_ast_grep_batch(&context, &batch, &mut state)?;
-                    if !continue_search && state.stdout.lines().count() >= limit {
-                        state.workset_truncated = true;
-                    }
-                    batch.clear();
-                    batch_bytes = 0;
-                    if !continue_search {
-                        return Ok(false);
-                    }
-                }
-                batch_bytes += path_arg_bytes(&path);
-                batch.push(path);
-                Ok(true)
-            };
-            if args.operation == AstGrepOperation::Outline {
-                let status = self.workspace_walker.visit_sorted_files_with_diagnostics(
-                    options,
-                    Some(cancellation),
-                    visitor,
-                )?;
-                state.workset_truncated |= status.walk_errors > 0 || status.entries_omitted > 0;
-            } else {
-                self.workspace_walker
-                    .visit_files(options, Some(cancellation), visitor)?;
-            }
-            if continue_search && !batch.is_empty() {
-                run_ast_grep_batch(&context, &batch, &mut state)?;
-            } else if batch.is_empty()
-                && context.started.elapsed() >= context.timeout
-                && !state.timed_out
-            {
-                state.exit_code = -1;
-                state.timed_out = true;
-            }
-        } else {
-            run_ast_grep_batch(&context, &[resolved], &mut state)?;
+        if args.operation == AstGrepOperation::Search {
+            return search::run(self, &args, &resolved, cancellation, timeout);
         }
-
-        if state.missing_binary {
-            return Ok(ast_grep_failure_result(AST_GREP_MISSING));
-        }
-        if args.operation == AstGrepOperation::Outline {
-            return Ok(outline::result(&state, &args));
-        }
-        Ok(ast_grep_result(
-            AstGrepResultInput {
-                stdout: &state.stdout,
-                stderr: &state.stderr,
-                exit_code: state.exit_code,
-                timed_out: state.timed_out,
-                stdout_truncated: state.stdout_truncated,
-                stderr_truncated: state.stderr_truncated,
-                cleanup_warning: state.cleanup_warning,
-                workset_truncated: state.workset_truncated,
-            },
-            &args,
-            limit,
-        ))
+        outline::run(self, &args, &resolved, cancellation, timeout)
     }
 }
 
@@ -345,67 +67,38 @@ fn append_batch_output(aggregate: &mut String, batch: &str) {
     }
 }
 
-#[derive(Default)]
 struct AstGrepResultInput<'a> {
     stdout: &'a str,
-    stderr: &'a str,
     exit_code: i32,
     timed_out: bool,
     stdout_truncated: bool,
-    stderr_truncated: bool,
     workset_truncated: bool,
-    cleanup_warning: Option<String>,
 }
 
 fn ast_grep_result(input: AstGrepResultInput<'_>, args: &AstGrepArgs, limit: usize) -> ToolResult {
     let AstGrepResultInput {
         stdout,
-        stderr,
         exit_code,
         timed_out,
         stdout_truncated,
-        stderr_truncated,
         workset_truncated,
-        cleanup_warning,
     } = input;
     let no_matches = exit_code == 1 && stdout.trim().is_empty();
     let lines: Vec<&str> = stdout.lines().take(limit).collect();
-    let truncated = stdout.lines().count() > lines.len()
-        || stdout_truncated
-        || stderr_truncated
-        || workset_truncated;
-    let success = !timed_out && cleanup_warning.is_none() && (exit_code == 0 || no_matches);
-    let mut metadata = json!({meta::ENGINE:"ast-grep", meta::EXIT_CODE:exit_code, meta::TIMED_OUT:timed_out, meta::MATCHES_RETURNED:lines.len(), meta::TRUNCATED:truncated, meta::STDOUT_TRUNCATED:stdout_truncated, meta::STDERR_TRUNCATED:stderr_truncated});
+    let truncated = stdout.lines().count() > lines.len() || stdout_truncated || workset_truncated;
+    let success = !timed_out && (exit_code == 0 || no_matches);
+    let mut metadata = json!({meta::ENGINE:"ast-grep", meta::EXIT_CODE:exit_code, meta::TIMED_OUT:timed_out, meta::MATCHES_RETURNED:lines.len(), meta::TRUNCATED:truncated, meta::STDOUT_TRUNCATED:stdout_truncated});
     if let Some(lang) = &args.language {
         metadata[meta::LANGUAGE] = json!(lang);
     }
     if args.rewrite.is_some() {
         metadata[meta::REWRITE] = json!(true);
     }
-    if let Some(warning) = cleanup_warning {
-        metadata[meta::CLEANUP_WARNING] = json!(warning);
-    }
     ToolResult {
         tool_name: tool_name::AST_GREP.to_string(),
         success,
-        content: if !stderr.is_empty() && !success && !no_matches {
-            format!("{stdout}{stderr}")
-        } else {
-            lines.join("\n")
-        },
+        content: lines.join("\n"),
         metadata,
-        display: ToolResultDisplay::default(),
-    }
-}
-
-fn ast_grep_failure_result(message: &str) -> ToolResult {
-    ToolResult {
-        tool_name: tool_name::AST_GREP.to_string(),
-        success: false,
-        content: message.to_string(),
-        metadata: json!({
-            meta::ENGINE: "ast-grep",
-        }),
         display: ToolResultDisplay::default(),
     }
 }
@@ -417,23 +110,10 @@ mod tests {
     use serde_json::json;
     use std::{
         fs,
-        path::Path,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
-        thread,
+        sync::{Arc, atomic::AtomicBool},
         time::Duration,
     };
     use tempfile::TempDir;
-
-    #[cfg(unix)]
-    fn make_executable(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).unwrap();
-    }
 
     fn runtime() -> (TempDir, ToolRuntime) {
         let temp = TempDir::new().unwrap();
@@ -441,15 +121,11 @@ mod tests {
         (temp, runtime)
     }
 
-    #[cfg(unix)]
     #[test]
     fn ast_grep_respects_absolute_paths_setting() {
         let (temp, runtime) = runtime();
         let outside = TempDir::new().unwrap();
         fs::write(outside.path().join("outside.rs"), "fn outside() {}\n").unwrap();
-        let fake = temp.path().join("fake-ast-grep-path-policy");
-        fs::write(&fake, "#!/bin/sh\necho match\n").unwrap();
-        make_executable(&fake);
 
         let args = AstGrepArgs {
             pattern: Some("fn $NAME() {}".to_string()),
@@ -460,15 +136,16 @@ mod tests {
             ..Default::default()
         };
         let allowed = runtime
-            .ast_grep_with_bin(args.clone(), &fake, &AgentCancellation::default())
+            .ast_grep(args.clone(), &AgentCancellation::default())
             .unwrap();
         assert!(allowed.success, "{}", allowed.content);
+        assert!(allowed.content.contains("fn outside() {}"));
 
         let mut settings = crate::config::ToolSettings::default();
         settings.ast_grep.absolute_paths = false;
         let restricted = ToolRuntime::new_with_settings(temp.path(), settings).unwrap();
         let error = restricted
-            .ast_grep_with_bin(args, &fake, &AgentCancellation::default())
+            .ast_grep(args, &AgentCancellation::default())
             .unwrap_err()
             .to_string();
         assert!(error.contains("tools.ast_grep.absolute_paths"), "{error}");
@@ -505,334 +182,215 @@ mod tests {
         assert!(!result.success);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn missing_binary_returns_install_message() {
-        let (temp, runtime) = runtime();
-        fs::write(temp.path().join("visible.rs"), "test").unwrap();
-        let result = runtime
-            .ast_grep_with_bin(
-                AstGrepArgs {
-                    pattern: Some("test".to_string()),
-                    language: None,
-                    path: Some(".".to_string()),
-                    rewrite: None,
-                    limit: None,
-                    ..Default::default()
-                },
-                Path::new("/nonexistent/ast-grep-binary-12345"),
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-        assert!(!result.success);
-        assert!(result.content.contains("ast-grep is not installed"));
-        assert_eq!(result.metadata[meta::ENGINE], "ast-grep");
-        let _ = temp;
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn fake_binary_returns_matches() {
-        let (temp, runtime) = runtime();
-        let fake = temp.path().join("fake-ast-grep");
-        fs::write(
-            &fake,
-            "#!/bin/sh\necho 'src/main.rs:5:unwrap()'\necho 'src/lib.rs:12:unwrap()'\nexit 0\n",
-        )
-        .unwrap();
-        make_executable(&fake);
-
-        let result = runtime
-            .ast_grep_with_bin(
-                AstGrepArgs {
-                    pattern: Some("unwrap()".to_string()),
-                    language: Some("rust".to_string()),
-
-                    path: Some(".".to_string()),
-                    rewrite: None,
-                    limit: Some(10),
-                    ..Default::default()
-                },
-                &fake,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-
-        assert!(result.success, "{}", result.content);
-        assert!(result.content.contains("src/main.rs:5:unwrap()"));
-        assert!(result.content.contains("src/lib.rs:12:unwrap()"));
-        assert_eq!(result.metadata[meta::ENGINE], "ast-grep");
-        assert_eq!(result.metadata[meta::EXIT_CODE], 0);
-        assert_eq!(result.metadata[meta::MATCHES_RETURNED], 2);
-        assert_eq!(result.metadata[meta::TRUNCATED], false);
-        assert_eq!(result.metadata[meta::LANGUAGE], "rust");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn directory_walk_passes_only_visible_files_after_separator() {
+    fn embedded_search_ignores_hidden_and_ignored_files_and_project_config() {
         let (temp, runtime) = runtime();
         fs::write(temp.path().join(".p4ignore"), "ignored.rs\n").unwrap();
-        fs::write(temp.path().join("ignored.rs"), "hidden").unwrap();
-        fs::write(temp.path().join("visible.rs"), "shown").unwrap();
-        let fake = temp.path().join("fake-ast-grep");
+        fs::write(temp.path().join("ignored.rs"), "fn ignored() {}\n").unwrap();
+        fs::write(temp.path().join(".hidden.rs"), "fn hidden() {}\n").unwrap();
+        fs::write(temp.path().join("visible.rs"), "fn visible() {}\n").unwrap();
         fs::write(
-            &fake,
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\necho match\n",
+            temp.path().join("sgconfig.yml"),
+            "customLanguages: deliberately invalid",
         )
         .unwrap();
-        make_executable(&fake);
-        let result = runtime
-            .ast_grep_with_bin(
-                AstGrepArgs {
-                    pattern: Some("x".into()),
-                    language: None,
-                    path: Some(".".into()),
-                    rewrite: Some("y".into()),
-                    limit: None,
-                    ..Default::default()
-                },
-                &fake,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-        assert!(result.success);
-        let argv = fs::read_to_string(format!("{}.args", fake.display())).unwrap();
-        assert!(argv.contains("visible.rs"));
-        assert!(!argv.contains("ignored.rs"));
-        assert!(argv.contains("--rewrite"));
+        let result = runtime.dispatch("ast_grep", json!({"pattern":"fn $NAME() {}"}));
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, "visible.rs:1:fn visible() {}");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn exact_limit_stops_before_later_argument_batch() {
+    fn embedded_rewrite_substitutes_captures_without_modifying_source() {
         let (temp, runtime) = runtime();
-        for index in 0..140 {
-            fs::write(
-                temp.path()
-                    .join(format!("{index:03}-{}.rs", "x".repeat(190))),
-                "match",
-            )
-            .unwrap();
-        }
-        let fake = temp.path().join("fake-ast-grep");
-        fs::write(&fake, "#!/bin/sh\necho call >> \"$0.calls\"\necho match\n").unwrap();
-        make_executable(&fake);
-
-        let result = runtime
-            .ast_grep_with_bin(
-                AstGrepArgs {
-                    pattern: Some("match".into()),
-                    language: None,
-                    path: Some(".".into()),
-                    rewrite: None,
-                    limit: Some(1),
-                    ..Default::default()
-                },
-                &fake,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-
+        let path = temp.path().join("main.ts");
+        let source = "console.log(first, second);\n";
+        fs::write(&path, source).unwrap();
+        let result = runtime.dispatch("ast_grep", json!({
+            "path":"main.ts", "pattern":"console.log($$$ARGS)", "rewrite":"console.warn($$$ARGS)"
+        }));
         assert!(result.success, "{}", result.content);
-        assert_eq!(result.metadata[meta::MATCHES_RETURNED], 1);
+        assert!(
+            result.content.contains("-console.log(first, second)"),
+            "{}",
+            result.content
+        );
+        assert!(
+            result.content.contains("+console.warn(first, second)"),
+            "{}",
+            result.content
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), source);
+        assert_eq!(result.metadata[meta::REWRITE], true);
+    }
+
+    #[test]
+    fn embedded_rewrite_preserves_trailing_comment_and_semicolon() {
+        let (temp, runtime) = runtime();
+        let path = temp.path().join("main.ts");
+        let source = "function value() { return 123 /* keep */; }\n";
+        fs::write(&path, source).unwrap();
+        let result = runtime.dispatch(
+            "ast_grep",
+            json!({
+                "path":"main.ts", "pattern":"return $X", "rewrite":"return 456"
+            }),
+        );
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            result.content,
+            "@@ main.ts:1 bytes 19..29 (end exclusive; surrounding text unchanged) @@\n-return 123\n+return 456"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), source);
+    }
+
+    #[test]
+    fn embedded_search_limits_and_no_matches() {
+        let (temp, runtime) = runtime();
+        fs::write(
+            temp.path().join("main.rs"),
+            "fn one() {}\nfn two() {}\nfn three() {}\n",
+        )
+        .unwrap();
+        let result = runtime.dispatch("ast_grep", json!({"pattern":"fn $NAME() {}", "limit":2}));
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content.lines().count(), 2);
         assert_eq!(result.metadata[meta::TRUNCATED], true);
-        let calls = fs::read_to_string(format!("{}.calls", fake.display())).unwrap();
-        assert_eq!(calls.lines().count(), 1);
+        let result = runtime.dispatch("ast_grep", json!({"pattern":"unmatched()"}));
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, "");
+        assert_eq!(result.metadata[meta::EXIT_CODE], 1);
+    }
+
+    #[test]
+    fn embedded_search_rejects_bad_patterns_and_undefined_rewrite_variables() {
+        let (_temp, runtime) = runtime();
+        for args in [
+            json!({"pattern":"$$$ARGS", "language":"rust"}),
+            json!({"pattern":"a(); b();", "language":"rust"}),
+            json!({"pattern":"a()", "language":"not-a-language"}),
+            json!({"pattern":"a($X)", "rewrite":"b($MISSING)", "language":"rust"}),
+            json!({"pattern":"x".repeat(4097), "language":"rust"}),
+        ] {
+            let result = runtime.dispatch("ast_grep", args);
+            assert!(!result.success, "{}", result.content);
+        }
+    }
+
+    #[test]
+    fn embedded_search_reports_oversized_and_deep_files_as_partial() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("large.rs"), " ".repeat(256 * 1024 + 1)).unwrap();
+        fs::write(
+            temp.path().join("deep.rs"),
+            format!("fn deep() {{ {}1{} }}", "(".repeat(100), ")".repeat(100)),
+        )
+        .unwrap();
+        fs::write(temp.path().join("small.rs"), "fn small() {}\n").unwrap();
+        let result = runtime.dispatch("ast_grep", json!({"pattern":"fn $NAME() {}"}));
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, "small.rs:1:fn small() {}");
+        assert_eq!(result.metadata["files_skipped"], 2);
+        assert_eq!(result.metadata["partial"], true);
+    }
+
+    #[test]
+    fn embedded_search_timeout_and_cancellation() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("visible.rs"), "fn visible() {}\n").unwrap();
+        let args = AstGrepArgs {
+            pattern: Some("fn $NAME() {}".into()),
+            ..Default::default()
+        };
+        let result = runtime
+            .ast_grep_with_timeout(args.clone(), &AgentCancellation::default(), Duration::ZERO)
+            .unwrap();
+        assert!(!result.success);
+        assert_eq!(result.metadata[meta::TIMED_OUT], true);
+        let canceled = AgentCancellation::new(Arc::new(AtomicBool::new(true)));
+        let error = runtime.ast_grep(args, &canceled).unwrap_err();
+        assert!(crate::cancellation::is_run_canceled(&error));
     }
 
     #[test]
     fn empty_directory_workset_is_successful_no_match() {
         let (_temp, runtime) = runtime();
-        let result = runtime.dispatch("ast_grep", json!({"pattern": "x"}));
+        let result = runtime.dispatch("ast_grep", json!({"pattern":"x"}));
         assert!(result.success);
         assert_eq!(result.content, "");
         assert_eq!(result.metadata[meta::MATCHES_RETURNED], 0);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn fake_binary_does_not_inherit_credential_env() {
+    fn embedded_search_byte_budget_and_rewrite_expansion_budget() {
         let (temp, runtime) = runtime();
-        let fake = temp.path().join("fake-ast-grep-env");
-        fs::write(
-            &fake,
-            "#!/bin/sh\nprintf '%s' \"$MAGI_CODE_TEST_ENV_PROBE_AST\"\n",
-        )
-        .unwrap();
-        make_executable(&fake);
-        let key = "MAGI_CODE_TEST_ENV_PROBE_AST";
-        let env = crate::test_support::env::env_lock();
-        let _saved_env = env.save(key);
-        env.set_var(key, "leaked");
-
-        let result = runtime
-            .ast_grep_with_bin(
-                AstGrepArgs {
-                    pattern: Some("test".to_string()),
-                    language: None,
-                    path: Some(".".to_string()),
-                    rewrite: None,
-                    limit: None,
-                    ..Default::default()
-                },
-                &fake,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-
-        assert!(result.success, "{}", result.content);
-        assert_eq!(result.content, "");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn no_matches_exit_one_is_success() {
-        let (temp, runtime) = runtime();
-        let fake = temp.path().join("fake-ast-grep");
-        fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
-        make_executable(&fake);
-
-        let result = runtime
-            .ast_grep_with_bin(
-                AstGrepArgs {
-                    pattern: Some("nomatch".to_string()),
-                    language: None,
-                    path: Some(".".to_string()),
-                    rewrite: None,
-                    limit: None,
-                    ..Default::default()
-                },
-                &fake,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-
-        assert!(result.success, "no matches should not be failure");
-        assert_eq!(result.content, "");
-        assert_eq!(result.metadata[meta::EXIT_CODE], 1);
-        assert_eq!(result.metadata[meta::MATCHES_RETURNED], 0);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn limit_caps_returned_lines_and_sets_truncated() {
-        let (temp, runtime) = runtime();
-        let fake = temp.path().join("fake-ast-grep");
-        let lines: Vec<String> = (0..10).map(|i| format!("file:{i}:match")).collect();
-        fs::write(
-            &fake,
-            format!("#!/bin/sh\necho '{}'\nexit 0\n", lines.join("\\n")),
-        )
-        .unwrap();
-        make_executable(&fake);
-
-        let result = runtime
-            .ast_grep_with_bin(
-                AstGrepArgs {
-                    pattern: Some("match".to_string()),
-                    language: None,
-                    path: Some(".".to_string()),
-                    rewrite: None,
-                    limit: Some(3),
-                    ..Default::default()
-                },
-                &fake,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-
-        assert!(result.success, "{}", result.content);
-        assert_eq!(result.metadata[meta::MATCHES_RETURNED], 3);
-        assert_eq!(result.metadata[meta::TRUNCATED], true);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn timeout_produces_failure() {
-        let (temp, runtime) = runtime();
-        let fake = temp.path().join("fake-ast-grep-sleep");
-        fs::write(&fake, "#!/bin/sh\necho 'match'\nsleep 60\n").unwrap();
-        make_executable(&fake);
-
-        let result = runtime
-            .ast_grep_with_bin_timeout(
-                AstGrepArgs {
-                    pattern: Some("match".to_string()),
-                    language: None,
-                    path: Some(".".to_string()),
-                    rewrite: None,
-                    limit: None,
-                    ..Default::default()
-                },
-                &fake,
-                &AgentCancellation::default(),
-                Duration::from_millis(100),
-            )
-            .unwrap();
-
-        assert!(!result.success);
-        assert_eq!(result.metadata[meta::TIMED_OUT], true);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cancellation_aborts_promptly() {
-        let (temp, runtime) = runtime();
-        let fake = temp.path().join("fake-ast-grep-sleep");
-        fs::write(&fake, "#!/bin/sh\nsleep 60\n").unwrap();
-        make_executable(&fake);
-
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        let cancellation = AgentCancellation::new(Arc::clone(&cancel_flag));
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            cancel_flag.store(true, Ordering::SeqCst);
-        });
-
-        let result = runtime.ast_grep_with_bin(
-            AstGrepArgs {
-                pattern: Some("match".to_string()),
-                language: None,
-                path: Some(".".to_string()),
-                rewrite: None,
-                limit: None,
-                ..Default::default()
-            },
-            &fake,
-            &cancellation,
+        let source = format!("print('{}')\n", "x".repeat(1000)).repeat(100);
+        fs::write(temp.path().join("main.py"), &source).unwrap();
+        let result = runtime.dispatch(
+            "ast_grep",
+            json!({"path":"main.py", "pattern":"print($X)", "limit":500}),
         );
+        assert!(result.success, "{}", result.content);
+        assert!(!result.content.is_empty());
+        assert!(result.content.len() <= AST_GREP_STDOUT_MAX_BYTES);
+        assert_eq!(result.metadata[meta::STDOUT_TRUNCATED], true);
+        let result = runtime.dispatch(
+            "ast_grep",
+            json!({
+                "path":"main.py", "pattern":"print($X)", "rewrite":"$X ".repeat(1000)
+            }),
+        );
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, "");
+        assert_eq!(result.metadata["partial"], true);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("main.py")).unwrap(),
+            source
+        );
+    }
 
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("prompt canceled"));
+    #[test]
+    fn embedded_search_infers_languages_and_does_not_match_comment_text() {
+        let (temp, runtime) = runtime();
+        for (path, source, pattern, matched) in [
+            (
+                "main.py",
+                "# print(fake)\nprint(real)\n",
+                "print($X)",
+                "main.py:2:print(real)",
+            ),
+            (
+                "main.go",
+                "package main\nfunc main() { println(real) }\n",
+                "println($X)",
+                "main.go:2:println(real)",
+            ),
+            (
+                "main.tsx",
+                "const view = <div>{value}</div>;\n",
+                "<div>$X</div>",
+                "main.tsx:1:<div>{value}</div>",
+            ),
+        ] {
+            fs::write(temp.path().join(path), source).unwrap();
+            let result = runtime.dispatch("ast_grep", json!({"path":path, "pattern":pattern}));
+            assert!(result.success, "{}", result.content);
+            assert_eq!(result.content, matched);
+        }
+        let result = runtime.dispatch("ast_grep", json!({"path":"main.py", "pattern":"$$$X"}));
+        assert!(!result.success);
+        assert!(result.content.contains("could not compile"));
     }
 
     #[cfg(unix)]
     #[test]
-    fn stderr_failure_included_in_content() {
+    fn embedded_search_rejects_special_files_without_blocking() {
+        use std::os::unix::net::UnixListener;
         let (temp, runtime) = runtime();
-        let fake = temp.path().join("fake-ast-grep-err");
-        fs::write(&fake, "#!/bin/sh\necho 'bad pattern' >&2\nexit 2\n").unwrap();
-        make_executable(&fake);
-
-        let result = runtime
-            .ast_grep_with_bin(
-                AstGrepArgs {
-                    pattern: Some("test".to_string()),
-                    language: None,
-                    path: Some(".".to_string()),
-                    rewrite: None,
-                    limit: None,
-                    ..Default::default()
-                },
-                &fake,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-
-        assert!(!result.success);
-        assert!(result.content.contains("bad pattern"));
-        assert_eq!(result.metadata[meta::EXIT_CODE], 2);
+        let _listener = UnixListener::bind(temp.path().join("socket.rs")).unwrap();
+        let result = runtime.dispatch("ast_grep", json!({"path":"socket.rs", "pattern":"x"}));
+        assert!(result.success);
+        assert_eq!(result.metadata["files_skipped"], 1);
+        assert_eq!(result.metadata["partial"], true);
     }
 
     #[test]
@@ -865,34 +423,6 @@ mod tests {
         );
     }
 
-    fn outline_file(path: &str, count: usize) -> serde_json::Value {
-        let member = json!({"name":"run", "symbolType":"method", "signature":"fn run()", "astKind":"function_item", "isPublic":false,
-            "range":{"start":{"line":2,"column":4},"end":{"line":3,"column":5}}});
-        let items: Vec<_> = (0..count).map(|index| json!({
-            "name":format!("Internal{index}"), "symbolType":"struct", "signature":"struct Internal", "astKind":"struct_item",
-            "isImport":false, "isExported":false,
-            "range":{"start":{"line":0,"column":0},"end":{"line":4,"column":1}},
-            "members":[member.clone()]
-        })).collect();
-        json!({"path":path,"language":"Rust","items":items})
-    }
-
-    #[cfg(unix)]
-    fn outline_fake(temp: &TempDir, output: &str, ending: &str) -> PathBuf {
-        fs::write(temp.path().join("visible.rs"), "struct Internal;\n").unwrap();
-        fs::write(temp.path().join(".outline-response"), output).unwrap();
-        let fake = temp.path().join("fake-outline");
-        fs::write(
-            &fake,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\ncat .outline-response\n{ending}\n"
-            ),
-        )
-        .unwrap();
-        make_executable(&fake);
-        fake
-    }
-
     fn outline_args() -> AstGrepArgs {
         AstGrepArgs {
             operation: AstGrepOperation::Outline,
@@ -901,164 +431,278 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn outline_returns_complete_internal_symbols_and_isolates_config() {
-        let (temp, runtime) = runtime();
-        fs::write(
-            temp.path().join("sgconfig.yml"),
-            "customLanguages: deliberately invalid",
-        )
-        .unwrap();
-        let fake = outline_fake(&temp, &outline_file("visible.rs", 2).to_string(), "exit 0");
-        let result = runtime
-            .ast_grep_with_bin(outline_args(), &fake, &AgentCancellation::default())
-            .unwrap();
+    fn outline_entries(result: &ToolResult) -> Vec<serde_json::Value> {
         assert!(result.success, "{}", result.content);
-        let entries: Vec<serde_json::Value> = result
+        result
             .content
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0]["item"]["name"], "Internal0");
-        assert_eq!(
-            entries[0]["item"]["range"]["start"],
-            json!({"line":1,"column":1})
-        );
-        assert_eq!(
-            entries[0]["item"]["members"][0]["range"]["start"],
-            json!({"line":3,"column":5})
-        );
-        assert_eq!(entries[0]["item"]["members"][0]["isPublic"], false);
-        assert_eq!(result.metadata["partial"], false);
-        let argv = fs::read_to_string(format!("{}.args", fake.display())).unwrap();
-        assert!(
-            argv.starts_with(
-                "outline\n--json=stream\n--items\nstructure\n--view\ndigest\n--config\n"
-            ),
-            "{argv}"
-        );
-        let config = argv
-            .lines()
-            .skip_while(|line| *line != "--config")
-            .nth(1)
-            .unwrap();
-        assert!(
-            !Path::new(config).exists(),
-            "temporary config must be removed"
-        );
-        assert_ne!(Path::new(config), temp.path().join("sgconfig.yml"));
+            .collect()
     }
 
-    #[cfg(unix)]
     #[test]
-    fn outline_directory_traversal_omissions_keep_symbols_but_report_partial() {
-        for (walk_errors, entries_omitted, partial) in [(0, 0, false), (1, 1, true), (0, 1, true)] {
-            let (temp, mut runtime) = runtime();
+    fn outline_top_level_filters_do_not_promote_members() {
+        let (temp, runtime) = runtime();
+        fs::write(
+            temp.path().join("visible.rs"),
+            "impl Thing {\n    fn member() {}\n}\nfn standalone() {}\n",
+        )
+        .unwrap();
+        let run = |filter: serde_json::Value| {
+            let mut args = json!({"operation":"outline", "path":"visible.rs"});
+            args.as_object_mut()
+                .unwrap()
+                .extend(filter.as_object().unwrap().clone());
+            runtime.dispatch("ast_grep", args)
+        };
+        let baseline = outline_entries(&run(json!({})));
+        assert_eq!(baseline.len(), 2);
+        assert_eq!(baseline[0]["item"]["name"], "Thing");
+        assert_eq!(baseline[0]["item"]["members"][0]["name"], "member");
+        for filter in [
+            json!({"symbol_type":"function", "limit":1}),
+            json!({"name":"member|standalone", "limit":1}),
+            json!({"symbol_type":"function", "name":"member|standalone", "limit":1}),
+        ] {
+            let result = run(filter);
+            let entries = outline_entries(&result);
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0]["item"]["name"], "standalone");
+            assert_eq!(result.metadata["symbols_returned"], 1);
+            assert_eq!(result.metadata["partial"], false);
+        }
+        assert!(outline_entries(&run(json!({"name":"^member$"}))).is_empty());
+    }
+
+    #[test]
+    fn ast_directory_only_deadline_reports_partial_timeout() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("nested/empty")).unwrap();
+        for operation in [AstGrepOperation::Search, AstGrepOperation::Outline] {
+            let args = AstGrepArgs {
+                operation,
+                pattern: (operation == AstGrepOperation::Search).then(|| "fn $F() {}".into()),
+                ..Default::default()
+            };
+            let result = runtime
+                .ast_grep_with_timeout(args, &AgentCancellation::default(), Duration::ZERO)
+                .unwrap();
+            assert!(!result.success);
+            assert!(result.content.is_empty());
+            assert_eq!(result.metadata[meta::TIMED_OUT], true);
+            assert_eq!(result.metadata["partial"], true);
+        }
+    }
+
+    #[test]
+    fn outline_filters_views_and_positions_use_real_rules() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("visible.rs"), "use std::fmt;\npub struct Public { pub exposed: u32, hidden: bool }\nfn internal() {}\n").unwrap();
+        let run = |options: serde_json::Value| {
+            let mut args = json!({"operation":"outline", "path":"visible.rs"});
+            args.as_object_mut()
+                .unwrap()
+                .extend(options.as_object().unwrap().clone());
+            outline_entries(&runtime.dispatch("ast_grep", args))
+        };
+        let entries = run(json!({}));
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries[0]["item"]["range"]["start"],
+            json!({"line":2,"column":1})
+        );
+        assert_eq!(
+            entries[0]["item"]["range"]["end"],
+            json!({"line":2,"column":53})
+        );
+        assert_eq!(entries[0]["item"]["members"].as_array().unwrap().len(), 2);
+        assert_eq!(entries[0]["item"]["members"][0]["signature"], "");
+        assert_eq!(run(json!({"items":"imports"})).len(), 1);
+        assert_eq!(run(json!({"items":"exports"})).len(), 1);
+        assert_eq!(run(json!({"items":"all"})).len(), 3);
+        assert_eq!(
+            run(json!({"name":"^internal$", "symbol_type":"function"})).len(),
+            1
+        );
+        assert!(run(json!({"name":"Public", "symbol_type":"function"})).is_empty());
+        let entries = run(json!({"pub_members":true,"view":"expanded","symbol_type":"struct"}));
+        assert_eq!(entries[0]["item"]["members"].as_array().unwrap().len(), 1);
+        assert!(
+            entries[0]["item"]["members"][0]["signature"]
+                .as_str()
+                .unwrap()
+                .contains("u32")
+        );
+        for view in ["names", "signatures"] {
+            let entries = run(json!({"view":view}));
+            assert!(entries[0]["item"].get("members").is_none());
+            assert_eq!(
+                entries[0]["item"]["signature"].as_str().unwrap().is_empty(),
+                view == "names"
+            );
+        }
+        // Name filtering still computes signatures in the names view.
+        assert_eq!(run(json!({"view":"names","name":"pub struct"})).len(), 1);
+    }
+
+    #[test]
+    fn outline_covers_all_bundled_languages_and_explicit_hints() {
+        let (temp, runtime) = runtime();
+        for (extension, source) in [
+            ("rs", "fn visible() {}"),
+            ("ts", "function visible() {}"),
+            ("tsx", "function visible() { return <div/>; }"),
+            ("js", "function visible() {}"),
+            ("py", "def visible():\n    pass\n"),
+            ("go", "package main\nfunc visible() {}"),
+            ("kt", "fun visible() {}"),
+            ("java", "class Visible {}"),
+            ("swift", "func visible() {}"),
+        ] {
+            let path = format!("source.{extension}");
+            fs::write(temp.path().join(&path), source).unwrap();
+            let result = runtime.dispatch("ast_grep", json!({"operation":"outline","path":path}));
+            let entries = outline_entries(&result);
+            assert_eq!(entries.len(), 1, "{extension}: {}", result.content);
+            assert_eq!(result.metadata["partial"], false, "{extension}");
+        }
+        fs::write(temp.path().join("source.unknown"), "fn hinted() {}").unwrap();
+        let result = runtime.dispatch(
+            "ast_grep",
+            json!({"operation":"outline","path":"source.unknown","language":"rust"}),
+        );
+        assert_eq!(outline_entries(&result)[0]["item"]["name"], "hinted");
+    }
+
+    #[test]
+    fn outline_preserves_ignore_path_and_traversal_boundaries() {
+        let (temp, mut runtime) = runtime();
+        for name in ["visible.rs", "ignored.rs", ".hidden.rs"] {
+            fs::write(temp.path().join(name), "struct Visible;").unwrap();
+        }
+        fs::write(temp.path().join(".p4ignore"), "ignored.rs\n").unwrap();
+        fs::write(temp.path().join("sgconfig.yml"), "invalid: [must not load").unwrap();
+        for (walk_errors, entries_omitted, partial) in [(0, 0, false), (1, 0, true), (0, 1, true)] {
             runtime.workspace_walker =
                 super::super::workspace::WorkspaceWalker::with_forced_diagnostics(
                     walk_errors,
                     entries_omitted,
                 )
                 .into();
-            let fake = outline_fake(&temp, &outline_file("visible.rs", 1).to_string(), "exit 0");
+            let result = runtime.dispatch("ast_grep", json!({"operation":"outline"}));
+            assert_eq!(outline_entries(&result).len(), 1);
+            assert_eq!(result.metadata["partial"], partial);
+        }
+        let explicit = runtime.dispatch(
+            "ast_grep",
+            json!({"operation":"outline","path":"ignored.rs"}),
+        );
+        assert_eq!(outline_entries(&explicit).len(), 1);
+        let outside = TempDir::new().unwrap();
+        fs::write(outside.path().join("outside.rs"), "struct Outside;").unwrap();
+        let args = json!({"operation":"outline","path":outside.path().join("outside.rs")});
+        assert_eq!(
+            outline_entries(&runtime.dispatch("ast_grep", args.clone())).len(),
+            1
+        );
+        let mut settings = crate::config::ToolSettings::default();
+        settings.ast_grep.absolute_paths = false;
+        let restricted = ToolRuntime::new_with_settings(temp.path(), settings).unwrap();
+        assert!(!restricted.dispatch("ast_grep", args).success);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                outside.path().join("outside.rs"),
+                temp.path().join("link.rs"),
+            )
+            .unwrap();
+            let result =
+                restricted.dispatch("ast_grep", json!({"operation":"outline","path":"link.rs"}));
+            assert!(!result.success);
+        }
+    }
+
+    #[test]
+    fn outline_entry_and_byte_limits_never_split_members() {
+        let (temp, runtime) = runtime();
+        for (count, partial) in [(0, false), (1, false), (3, true)] {
+            let source = (0..count)
+                .map(|i| format!("struct Item{i} {{ field: u32 }}\n"))
+                .collect::<String>();
+            fs::write(temp.path().join("visible.rs"), source).unwrap();
             let result = runtime
-                .ast_grep_with_bin(
+                .ast_grep(
                     AstGrepArgs {
-                        path: Some(".".into()),
+                        limit: Some(1),
                         ..outline_args()
                     },
-                    &fake,
                     &AgentCancellation::default(),
                 )
                 .unwrap();
-            assert!(result.success, "{}", result.content);
-            let entry: serde_json::Value = serde_json::from_str(&result.content).unwrap();
-            assert_eq!(entry["item"]["name"], "Internal0");
-            assert_eq!(result.metadata["symbols_returned"], 1);
+            let entries = outline_entries(&result);
+            assert_eq!(entries.len(), count.min(1));
             assert_eq!(result.metadata["partial"], partial);
-            assert_eq!(result.metadata["truncated"], partial);
-            assert_eq!(result.metadata["workset_truncated"], partial);
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn outline_empty_and_entry_limits() {
-        for (count, limit, returned, partial) in
-            [(0, 1, 0, false), (1, 1, 1, false), (3, 1, 1, true)]
-        {
-            let (temp, runtime) = runtime();
-            let fake = outline_fake(
-                &temp,
-                &outline_file("visible.rs", count).to_string(),
-                "exit 0",
-            );
-            let args = AstGrepArgs {
-                limit: Some(limit),
-                ..outline_args()
-            };
-            let result = runtime
-                .ast_grep_with_bin(args, &fake, &AgentCancellation::default())
-                .unwrap();
-            assert!(result.success, "{}", result.content);
-            assert_eq!(result.metadata["symbols_returned"], returned);
-            assert_eq!(result.metadata["partial"], partial);
-            for line in result.content.lines() {
-                let entry: serde_json::Value = serde_json::from_str(line).unwrap();
-                assert_eq!(entry["item"]["members"].as_array().unwrap().len(), 1);
+            if count > 0 {
+                assert_eq!(entries[0]["item"]["members"].as_array().unwrap().len(), 1);
             }
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn outline_truncated_file_json_keeps_only_complete_previous_files() {
-        let (temp, runtime) = runtime();
-        let output = format!(
-            "{}\n{{\"path\":\"visible.rs\",\"padding\":\"{}",
-            outline_file("visible.rs", 1),
-            "x".repeat(AST_GREP_STDOUT_MAX_BYTES)
-        );
-        // Keep the process alive so hitting the byte cap deterministically exercises forced cleanup.
-        let fake = outline_fake(&temp, &output, "sleep 60");
+        let fields = (0..600)
+            .map(|i| format!("field_{i}_{}: u32,\n", "x".repeat(80)))
+            .collect::<String>();
+        fs::write(
+            temp.path().join("visible.rs"),
+            format!("struct Small;\nstruct Large {{ {fields} }}"),
+        )
+        .unwrap();
         let result = runtime
-            .ast_grep_with_bin(outline_args(), &fake, &AgentCancellation::default())
+            .ast_grep(
+                AstGrepArgs {
+                    view: Some("expanded".into()),
+                    ..outline_args()
+                },
+                &AgentCancellation::default(),
+            )
             .unwrap();
-        assert!(
-            !result.success,
-            "a process killed at the byte cap remains a partial failure"
-        );
-        assert_eq!(result.metadata["symbols_returned"], 1);
+        assert_eq!(outline_entries(&result).len(), 1);
+        assert_eq!(result.metadata["stdout_truncated"], true);
         assert_eq!(result.metadata["partial"], true);
-        assert_eq!(result.metadata[meta::STDOUT_TRUNCATED], true);
-        let entry: serde_json::Value = serde_json::from_str(&result.content).unwrap();
-        assert_eq!(entry["item"]["name"], "Internal0");
-        assert!(!result.content.contains("padding"));
+        assert!(!result.content.contains("Large"));
+        assert!(result.content.len() <= AST_GREP_STDOUT_MAX_BYTES);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn outline_rejects_malformed_json_unapproved_paths_and_invalid_ranges() {
-        let mut invalid_range = outline_file("visible.rs", 1);
-        invalid_range["items"][0]["range"]["start"]["line"] = json!(99);
-        for output in [
-            "{malformed-secret".into(),
-            outline_file("../outside.rs", 1).to_string(),
-            invalid_range.to_string(),
+    fn outline_skips_unreadable_or_over_budget_sources_and_stops() {
+        let (temp, runtime) = runtime();
+        for source in [
+            vec![b'x'; 256 * 1024 + 1],
+            vec![0xff],
+            format!("fn deep() {{ {}0{}; }}", "(".repeat(100), ")".repeat(100)).into_bytes(),
+            "const X: u8 = 0;\n".repeat(2200).into_bytes(),
         ] {
-            let (temp, runtime) = runtime();
-            let fake = outline_fake(&temp, &output, "exit 0");
+            fs::write(temp.path().join("visible.rs"), source).unwrap();
             let result = runtime
-                .ast_grep_with_bin(outline_args(), &fake, &AgentCancellation::default())
+                .ast_grep(outline_args(), &AgentCancellation::default())
                 .unwrap();
-            assert!(!result.success);
-            assert_eq!(result.metadata["symbols_returned"], 0);
+            assert!(outline_entries(&result).is_empty());
+            assert_eq!(result.metadata["files_skipped"], 1);
             assert_eq!(result.metadata["partial"], true);
-            assert!(!result.content.contains("malformed-secret"));
-            assert!(!result.content.contains("Internal0"));
         }
+        fs::write(temp.path().join("visible.rs"), "struct Visible;").unwrap();
+        let result = runtime
+            .ast_grep_with_timeout(
+                outline_args(),
+                &AgentCancellation::default(),
+                Duration::ZERO,
+            )
+            .unwrap();
+        assert!(!result.success);
+        assert!(result.content.is_empty());
+        assert_eq!(result.metadata["timed_out"], true);
+        assert_eq!(result.metadata["partial"], true);
+        let cancellation = AgentCancellation::new(Arc::new(AtomicBool::new(true)));
+        assert!(crate::cancellation::is_run_canceled(
+            &runtime.ast_grep(outline_args(), &cancellation).unwrap_err()
+        ));
     }
 
     #[test]
@@ -1085,147 +729,8 @@ mod tests {
         assert_eq!(result.metadata["symbols_returned"], 0);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn outline_options_and_cli_errors() {
-        let (temp, runtime) = runtime();
-        let fake = outline_fake(
-            &temp,
-            "",
-            "echo \"error: unrecognized subcommand 'outline'\" >&2\nexit 2",
-        );
-        let args = AstGrepArgs {
-            items: Some("all".into()),
-            view: Some("expanded".into()),
-            name: Some("Internal.*".into()),
-            symbol_type: Some("struct,enum".into()),
-            pub_members: Some(true),
-            language: Some("rust".into()),
-            ..outline_args()
-        };
-        let result = runtime
-            .ast_grep_with_bin(args, &fake, &AgentCancellation::default())
-            .unwrap();
-        assert!(!result.success);
-        assert!(result.content.contains("Update ast-grep"));
-        let argv = fs::read_to_string(format!("{}.args", fake.display())).unwrap();
-        for option in [
-            "--items\nall",
-            "--view\nexpanded",
-            "--match\nInternal.*",
-            "--type\nstruct,enum",
-            "--pub-members",
-            "--lang\nrust",
-            "--\n",
-        ] {
-            assert!(argv.contains(option), "missing {option}: {argv}");
-        }
-        for ending in ["echo 'parse failed' >&2\nexit 2", "exit 1"] {
-            let fake = outline_fake(&temp, "", ending);
-            let result = runtime
-                .ast_grep_with_bin(outline_args(), &fake, &AgentCancellation::default())
-                .unwrap();
-            assert!(!result.success, "outline exit 1 is not search no-match");
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn outline_timeout_and_cancellation() {
-        let (temp, runtime) = runtime();
-        let fake = outline_fake(&temp, "{\"path\":", "sleep 60");
-        let result = runtime
-            .ast_grep_with_bin_timeout(
-                outline_args(),
-                &fake,
-                &AgentCancellation::default(),
-                Duration::from_millis(100),
-            )
-            .unwrap();
-        assert!(!result.success);
-        assert!(result.content.is_empty());
-        assert_eq!(result.metadata[meta::TIMED_OUT], true);
-        assert_eq!(result.metadata["partial"], true);
-        let flag = Arc::new(AtomicBool::new(false));
-        let cancellation = AgentCancellation::new(Arc::clone(&flag));
-        let worker = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            flag.store(true, Ordering::SeqCst);
-        });
-        let error = runtime
-            .ast_grep_with_bin(outline_args(), &fake, &cancellation)
-            .unwrap_err();
-        worker.join().unwrap();
-        assert!(error.to_string().contains("prompt canceled"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn outline_directory_limit_stops_before_later_batches() {
-        let (temp, runtime) = runtime();
-        for index in 0..140 {
-            fs::write(
-                temp.path()
-                    .join(format!("{index:03}-{}.rs", "x".repeat(190))),
-                "struct Internal;",
-            )
-            .unwrap();
-        }
-        fs::write(temp.path().join(".p4ignore"), "ignored.rs\n").unwrap();
-        fs::write(temp.path().join("ignored.rs"), "struct Ignored;").unwrap();
-        let fake = temp.path().join("fake-outline");
-        fs::write(&fake, format!("#!/bin/sh\necho call >> \"$0.calls\"\nprintf '%s\\n' \"$@\" > \"$0.args\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nprintf '{}\\n' \"$1\"\n", outline_file("%s", 1))).unwrap();
-        make_executable(&fake);
-        let args = AstGrepArgs {
-            path: Some(".".into()),
-            limit: Some(1),
-            ..outline_args()
-        };
-        let result = runtime
-            .ast_grep_with_bin(args, &fake, &AgentCancellation::default())
-            .unwrap();
-        assert!(result.success, "{}", result.content);
-        assert_eq!(result.metadata["symbols_returned"], 1);
-        assert_eq!(result.metadata["partial"], true);
-        assert_eq!(
-            fs::read_to_string(format!("{}.calls", fake.display()))
-                .unwrap()
-                .lines()
-                .count(),
-            1
-        );
-        assert!(
-            !fs::read_to_string(format!("{}.args", fake.display()))
-                .unwrap()
-                .contains("ignored.rs")
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn outline_expanded_output_budget_keeps_entries_whole() {
-        let (temp, runtime) = runtime();
-        let mut file = outline_file("visible.rs", 3);
-        // Repeated per-entry file metadata can make returned output larger than subprocess output.
-        file["language"] = json!("x".repeat(24_000));
-        let fake = outline_fake(&temp, &file.to_string(), "exit 0");
-        let result = runtime
-            .ast_grep_with_bin(outline_args(), &fake, &AgentCancellation::default())
-            .unwrap();
-        assert!(result.success, "{}", result.content);
-        assert_eq!(result.metadata["symbols_returned"], 2);
-        assert_eq!(result.metadata["partial"], true);
-        assert_eq!(result.metadata[meta::STDOUT_TRUNCATED], false);
-        assert!(result.content.len() <= AST_GREP_STDOUT_MAX_BYTES);
-        for line in result.content.lines() {
-            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
-            assert_eq!(entry["item"]["members"][0]["name"], "run");
-        }
-    }
-
-    #[test]
-    #[ignore = "requires an installed ast-grep with outline support"]
-    fn installed_ast_grep_outline_uses_bundled_rules_and_keeps_internal_symbols() {
+    fn embedded_outline_uses_bundled_rules_and_keeps_internal_symbols() {
         let (temp, runtime) = runtime();
         fs::write(
             temp.path().join("visible.rs"),

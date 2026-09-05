@@ -14,7 +14,6 @@ pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
 pub(crate) const FIND_DEFAULT_LIMIT: usize = 50;
 pub(crate) const FIND_MAX_LIMIT: usize = 200;
 pub(crate) const AST_GREP_STDOUT_MAX_BYTES: usize = 64 * 1024;
-pub(crate) const AST_GREP_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const AST_GREP_TIMEOUT_SECS: u64 = 30;
 pub(crate) const AST_GREP_DEFAULT_LIMIT: usize = 100;
 pub(crate) const AST_GREP_MAX_LIMIT: usize = 500;
