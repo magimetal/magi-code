@@ -4,7 +4,7 @@
 
 ## Connect a provider
 
-Run `/login` in the interactive shell or Mission Control. Choose OpenAI Codex for ChatGPT OAuth, Anthropic for Messages API access billed through Anthropic API credits, or Custom Provider for an OpenAI-compatible service.
+Run `/login` in Mission Control. Choose OpenAI Codex for ChatGPT OAuth, Anthropic for Messages API access billed through Anthropic API credits, or Custom Provider for an OpenAI-compatible service.
 
 Never commit credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets. Settings contain non-secret options only; credentials belong in the provider's environment variable or private `auth.json` under `~/.magi-code` (or `$MC_HOME`).
 
@@ -17,7 +17,7 @@ Never commit credentials, copied tokens, account ids, terminal auth output, or t
 Complete the ChatGPT browser OAuth flow, then check access:
 
 ```sh
-magi-code --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
+magi-code --provider openai-codex --model gpt-5.5 --prompt "Reply with only: ok"
 ```
 
 `openai-codex` requires provider-keyed OAuth credentials and a ChatGPT account id. It calls `https://chatgpt.com/backend-api/codex/responses`. Inference and model discovery do not use `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, or custom-provider keys. Do not pass OAuth tokens through those options: runtime-token/API-key auth is refused for Codex.
@@ -34,7 +34,7 @@ Logout removes the local OAuth record only. It does not revoke remote tokens or 
 
 ```sh
 export ANTHROPIC_API_KEY="<ANTHROPIC_API_KEY>"
-magi-code --provider anthropic --model claude-sonnet-4-5-20250929 --print "Reply with only: ok"
+magi-code --provider anthropic --model claude-sonnet-4-5-20250929 --prompt "Reply with only: ok"
 ```
 
 Auth checks `ANTHROPIC_API_KEY` first, then the provider-keyed `anthropic` API-key record in `auth.json`. OAuth and no-auth configurations are rejected. Anthropic ignores `--api-key`, `MC_API_KEY`, and OpenAI keys such as `OPENAI_API_KEY`.
@@ -64,11 +64,11 @@ If you configure an API-key variable, only that named variable is read and it mu
 
 ```sh
 # No-auth local provider:
-magi-code --provider local-provider --model model-name --print "Reply with only: ok"
+magi-code --provider local-provider --model model-name --prompt "Reply with only: ok"
 
 # Env-var-backed provider:
 export HOSTED_PROVIDER_API_KEY="<CUSTOM_PROVIDER_API_KEY>"
-magi-code --provider hosted-provider --model model-name --print "Reply with only: ok"
+magi-code --provider hosted-provider --model model-name --prompt "Reply with only: ok"
 ```
 
 Custom requests use `{base_url}/chat/completions` by default. The URL is a normalized API root, not a request endpoint. Model discovery uses `{base_url}/models`. Edit `providers.custom.<id>` in `settings.json` for options not prompted by login:

@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Made Mission Control the default conversation interface; use `--prompt` for an initial prompt and `--app service` for native frontend integration. Removed the legacy interactive shell, one-shot print mode, positional prompts, and `--tui`, `--print`, and `--color` flags while retaining maintenance commands.
+- Removed legacy text transcript renderers and the `rustyline` dependency while preserving shared runtime and tool-summary helpers.
 - Consolidated web and code search into one Exa-backed `web` tool with search, open, cached find, and domain/date filters. Removed built-in browser and HTML extraction tools and their settings; direct URL reads remain available and skills are unchanged.
 - Removed the `repo_map` built-in tool, its settings, prompts, and display cards; repository discovery remains available through `find`, `grep`, and `ast_grep`.
 - Updated Mission Control selected subagent cards to compare whole-run and latest cache-read coverage while preserving usage across reload.

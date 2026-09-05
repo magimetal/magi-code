@@ -26,7 +26,7 @@ cd /path/to/your/repository
 magi-code
 ```
 
-Connect a provider in the interactive shell or Mission Control:
+Connect a provider in Mission Control:
 
 ```text
 /login
@@ -35,16 +35,13 @@ Connect a provider in the interactive shell or Mission Control:
 
 Use ChatGPT/Codex OAuth, an Anthropic API key, or a configured OpenAI-compatible provider. See [Provider authentication](provider-authentication.md).
 
-```sh
-magi-code --print "Summarize this repository."
-magi-code --tui
-```
-
-A trailing prompt without `--print` uses the same one-shot print path:
+Mission Control starts by default and requires TTY stdin/stdout. To queue its first prompt:
 
 ```sh
-magi-code "Summarize the current directory."
+magi-code --prompt "Summarize this repository."
 ```
+
+For non-interactive frontend clients, use `magi-code --app service` and the [JSONL protocol](application-service.md). Plain one-shot output and positional prompts are not supported.
 
 ## Update manually
 
@@ -64,8 +61,7 @@ cd magi-code
 cargo build
 cargo run --bin magi-code -- --help
 cargo run --bin magi-code --
-cargo run --bin magi-code -- --print "Find the main entrypoints."
-cargo run --bin magi-code -- --tui
+cargo run --bin magi-code -- --prompt "Find the main entrypoints."
 ```
 
 Run a built binary or install the checkout:
@@ -97,7 +93,6 @@ The crate ships one binary, `magi-code`, not `mc`. Add aliases in your shell if 
 
 ```sh
 alias mc='magi-code'
-alias mcp='magi-code --print'
 alias mcc='magi-code --continue'
 ```
 
@@ -106,5 +101,5 @@ To run an uninstalled development checkout from another repository:
 ```sh
 alias magi-code-dev='cargo run --manifest-path /absolute/path/to/magi-code/Cargo.toml --bin magi-code --'
 magi-code-dev
-magi-code-dev --print "Summarize this repo."
+magi-code-dev --prompt "Summarize this repo."
 ```

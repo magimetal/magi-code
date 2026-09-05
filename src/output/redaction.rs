@@ -198,53 +198,6 @@ impl StreamingRedactor {
         String::new()
     }
 
-    pub(crate) fn drain(&mut self) -> String {
-        if self.suppressing_secret_until.is_some() {
-            let mut emitted = String::new();
-            if self.redaction_marker_pending {
-                emitted.push_str(&self.start_pending_secret());
-            }
-            if self.suppressing_secret_until.is_some() {
-                if let Some(index) = self.pending.find(|ch: char| {
-                    if self.suppressing_secret_until == Some(' ') {
-                        ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']')
-                    } else {
-                        self.suppressing_secret_until == Some(ch)
-                    }
-                }) {
-                    let split = if self.suppressing_secret_until == Some(' ') {
-                        index
-                    } else {
-                        index + self.pending[index..].chars().next().unwrap().len_utf8()
-                    };
-                    self.pending.drain(..split);
-                    self.suppressing_secret_until = None;
-                } else {
-                    self.pending.clear();
-                }
-            }
-            return emitted;
-        }
-
-        let pending = std::mem::take(&mut self.pending);
-        if let Some((value_start, terminator)) =
-            forced_secret_value_start(&pending).filter(|(value_start, terminator)| {
-                matches!(terminator, '"' | '\'')
-                    && !pending[*value_start + terminator.len_utf8()..].contains(*terminator)
-            })
-        {
-            let mut emitted = pending[..value_start].to_owned();
-            emitted.push_str("<redacted>");
-            self.suppressing_secret_until = Some(terminator);
-            return emitted;
-        }
-        if pending_may_start_secret(&pending) {
-            self.pending = pending;
-            return String::new();
-        }
-        redact_sensitive_text(&pending)
-    }
-
     pub(crate) fn flush(&mut self) -> String {
         if self.suppressing_secret_until.is_some() {
             let mut emitted = String::new();
@@ -762,20 +715,6 @@ mod tests {
         let emitted = redactor.push(&input);
         assert!(redactor.pending.chars().count() <= StreamingRedactor::MAX_PENDING_CHARS);
         assert_eq!(format!("{emitted}{}", redactor.flush()), input);
-    }
-    #[test]
-    fn nonterminal_drain_preserves_quoted_suppression_until_finish() {
-        for quote in ['"', '\''] {
-            let mut redactor = StreamingRedactor::default();
-            let mut output = redactor.push(&format!("api_key={quote}first\n"));
-            output.push_str(&redactor.drain());
-            output.push_str(&redactor.push(&format!("second{quote} suffix")));
-            output.push_str(&redactor.flush());
-            assert_eq!(output.matches("<redacted>").count(), 1, "{output:?}");
-            assert!(!output.contains("first"), "{output:?}");
-            assert!(!output.contains("second"), "{output:?}");
-            assert!(output.ends_with(" suffix"), "{output:?}");
-        }
     }
 }
 

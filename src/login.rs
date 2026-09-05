@@ -132,50 +132,6 @@ pub(crate) fn login_provider_status_label(
     Ok(status.label())
 }
 
-pub(crate) fn provider_list_text(paths: &McPaths) -> String {
-    let mut out = String::from("login providers:\n");
-    let mut auth_error = None;
-    for provider in providers() {
-        let status = match login_provider_status_label(paths, provider.id) {
-            Ok(status) => status,
-            Err(error) => {
-                auth_error.get_or_insert_with(|| error.to_string());
-                "auth store error"
-            }
-        };
-        out.push_str(&format!(
-            "- {} ({}) [{status}]: {}\n",
-            provider.label, provider.id, provider.description
-        ));
-    }
-    if let Ok(settings) = config::read_settings(paths) {
-        for (id, provider) in settings.custom_providers {
-            let readiness = config::custom_provider_auth_readiness(&provider);
-            let status = if readiness.is_ready() {
-                "ready"
-            } else {
-                "configured; missing env"
-            };
-            let auth_description = match &provider.api_key_env_var {
-                Some(env_var) => format!("using {env_var}"),
-                None => "API key not required".to_string(),
-            };
-            out.push_str(&format!(
-                "- {} ({}) [{status}]: custom OpenAI-compatible provider; {auth_description}\n",
-                provider.label, id
-            ));
-        }
-    }
-    if let Some(error) = auth_error {
-        out.push_str(&format!("auth store error: {error}\n"));
-    }
-    out.push_str(&format!(
-        "usage: /login openai-codex, /login anthropic, or /login custom-provider; for anthropic {}",
-        anthropic_api_key_setup_guidance()
-    ));
-    out
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LogoutProviderStatus {
     Missing,
@@ -355,13 +311,6 @@ pub(crate) fn configure_custom_provider(
         ),
     })
 }
-pub(crate) fn login_openai_codex(paths: &McPaths) -> anyhow::Result<LoginResult> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    login_openai_codex_with_controls(paths, Arc::clone(&cancel), None, |instructions| {
-        eprintln!("{}", instructions.message);
-    })
-}
-
 pub(crate) fn login_openai_codex_with_controls(
     paths: &McPaths,
     cancel: Arc<AtomicBool>,
@@ -859,73 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_provider_list_reports_env_api_key_neutrally() {
-        let env = crate::test_support::env::env_lock();
-        let _saved_key = env.save("ANTHROPIC_API_KEY");
-        env.set_var("ANTHROPIC_API_KEY", "test-key");
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-
-        let list = provider_list_text(&paths);
-
-        assert!(
-            list.contains("- Anthropic (anthropic) [ready via Anthropic API key]"),
-            "{list}"
-        );
-        assert!(!list.contains("ready via ANTHROPIC_API_KEY"), "{list}");
-    }
-
-    #[test]
-    fn anthropic_provider_list_reports_provider_keyed_api_key_neutrally() {
-        let env = crate::test_support::env::env_lock();
-        let _saved_key = env.save("ANTHROPIC_API_KEY");
-        env.remove_var("ANTHROPIC_API_KEY");
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut auth = config::Auth::default();
-        auth.providers.insert(
-            ANTHROPIC_PROVIDER.to_string(),
-            AuthProviderRecord::ApiKey {
-                key: "stored-key".to_string(),
-            },
-        );
-        config::write_auth(&paths, &auth).unwrap();
-
-        let list = provider_list_text(&paths);
-
-        assert!(
-            list.contains("- Anthropic (anthropic) [ready via Anthropic API key]"),
-            "{list}"
-        );
-        assert!(!list.contains("ready via ANTHROPIC_API_KEY"), "{list}");
-    }
-
-    #[test]
-    fn anthropic_provider_list_missing_status_and_usage_mention_both_api_key_sources() {
-        let env = crate::test_support::env::env_lock();
-        let _saved_key = env.save("ANTHROPIC_API_KEY");
-        env.remove_var("ANTHROPIC_API_KEY");
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-
-        let list = provider_list_text(&paths);
-
-        assert!(
-            list.contains("- Anthropic (anthropic) [needs API key]"),
-            "{list}"
-        );
-        assert!(!list.contains("configured/refreshable"), "{list}");
-        assert!(!list.contains("needs re-login"), "{list}");
-        assert!(
-            list.contains(&format!(
-                "for anthropic {}",
-                anthropic_api_key_setup_guidance()
-            )),
-            "{list}"
-        );
-    }
-
-    #[test]
     fn login_provider_status_label_preserves_provider_specific_vocabulary() {
         let env = crate::test_support::env::env_lock();
         let _saved_key = env.save("ANTHROPIC_API_KEY");
@@ -1181,10 +1063,6 @@ mod tests {
             error.contains("expected") || error.contains("key"),
             "{error}"
         );
-
-        let list = provider_list_text(&paths);
-        assert!(list.contains("[auth store error]"), "{list}");
-        assert!(!list.contains("[needs re-login]"), "{list}");
     }
 
     #[test]

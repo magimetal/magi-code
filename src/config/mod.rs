@@ -22,10 +22,12 @@ pub(crate) use auth::{
 };
 pub(crate) use auth::{
     CredentialReadiness, classify_provider_auth_record, current_provider_auth_readiness,
-    custom_provider_auth_readiness, extract_chatgpt_account_id_from_jwt,
+    extract_chatgpt_account_id_from_jwt,
 };
 #[cfg(test)]
-pub(crate) use auth::{classify_codex_oauth_record, extract_oauth_account_id_from_jwt};
+pub(crate) use auth::{
+    classify_codex_oauth_record, custom_provider_auth_readiness, extract_oauth_account_id_from_jwt,
+};
 pub(crate) use codex_auth::{
     NormalizedToken, OPENAI_CODEX_CLIENT_ID, OPENAI_CODEX_REDIRECT_URI,
     OPENAI_CODEX_RELOGIN_GUIDANCE, codex_credential_from_store,
@@ -225,24 +227,6 @@ impl EffectiveConfig {
             .credential()
             .cloned()
             .ok_or_else(|| self.missing_auth_error())
-    }
-
-    pub(crate) fn can_prepare_provider_auth(&self) -> anyhow::Result<bool> {
-        if self.auth_state().is_ready() {
-            return Ok(true);
-        }
-        if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
-            return Ok(false);
-        }
-        let auth = read_auth(&self.paths)?;
-        Ok(matches!(
-            classify_provider_auth_record(
-                self.provider_id(),
-                auth.providers.get(self.provider_id()),
-                chrono::Utc::now().timestamp(),
-            ),
-            CredentialReadiness::Ready | CredentialReadiness::Refreshable
-        ))
     }
 
     /// Read and classify the current shared auth without resolving or refreshing a credential.

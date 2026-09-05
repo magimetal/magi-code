@@ -69,14 +69,9 @@ Use one operation per call; omit unused fields or set them to null:
 
 ## Visible tool output
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes, with status, safe metadata, and bounded output. `write` and `hash_edit` show pending state without file contents or edit payloads. `web` shows query/result/truncation metadata and redacts credential-shaped text. `read` shows requested paths. Subagents show aggregate summaries, not raw child output. Mission Control edit previews remain display-only.
+Mission Control shows pending and completed tool activity with safe status, metadata, and bounded output. Pending `write`/`hash_edit` entries do not include file contents or replacement payloads. `web` shows query/result/truncation metadata and redacts credential-shaped text. `read` shows requested paths. Subagent summaries omit raw child output. Shared summaries live in `src/output/tool_summary.rs`.
 
-```text
-STATUS: success
-PATHS: README.md
-OUTPUT:
-<tool output>
-```
+When opt-in LSP edit injection has fresh diagnostics, they are appended to the successful `write`/`hash_edit` tool result. Mission Control may show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff. Both are display-only, not provider tool results or JSONL session data.
 
 `subagents` displays only a bounded aggregate summary, never raw child output. `ffgrep` and `fffind` are dispatch aliases for `grep` and `find`; `parallel_subagents` is not callable.
 
@@ -193,7 +188,7 @@ LSP edit diagnostics are opt-in and workspace-bound. Missing, slow, crashed, sta
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `web` uses direct Exa REST only, requires environment-only `EXA_API_KEY` for network operations, and has no MCP fallback. Public URL checks, timeouts, bounded snapshots, and output limits are described [above](#web-contract).
 - `grep` output is capped at 64 KiB; `web` output is capped at 48 KiB with explicit truncation metadata.
-- Classic/print output generally follows tool result content; `subagents` shows only safe summaries. Mission Control has separate [transcript-card and Selected Activity Detail projections](mission-control-tui.md). Compression changes only provider-visible results; local/session raw results remain unchanged. Do not ask tools to read or print secrets unless you accept them in terminal output and session artifacts.
+- Mission Control has separate [transcript-card and Selected Activity Detail projections](mission-control-tui.md); `subagents` shows only safe summaries. Compression changes only provider-visible results; local/session raw results remain unchanged. Do not ask tools to read or print secrets unless you accept them in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 
 ## Token-triggered streaming reminders

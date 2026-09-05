@@ -21,7 +21,7 @@
 ## Local conventions
 
 - The intentional public surface is documented in `lib.rs`: process entrypoints, config/context/session modules, and shared message, usage, and thinking types. Keep changes to those exports explicit.
-- CLI code chooses modes and validates flags; provider, tool, auth, session, and TUI policy stays with its owner.
+- CLI code chooses Mission Control (default), application service, or maintenance subcommands and validates flags; provider, tool, auth, session, and TUI policy stays with its owner. There is no text REPL or print conversation path.
 - Keep extracted implementations behind their owning facade, including `agent/runner/`, `config/settings/`, and tool-output measurement children.
 - Keep shared runtime helpers neutral. Avoid dependencies from cancellation/path utilities back into an individual subsystem.
 - Keep title-provider work outside the storage facade; orchestration delegates durable recording to `sessions/`.
