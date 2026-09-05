@@ -4,7 +4,7 @@
 
 Use trusted local hooks for auditing, policy checks, notifications, or context injection. Hooks are disabled by default and run in the active agent cwd, including the child cwd for inherited subagent hooks.
 
-Hooks wrap `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, and `code_search`. Message hooks also run after complete assistant messages or reasoning summaries. They run separately from the `bash` tool and do not recurse.
+Hooks wrap built-in tools, including `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, and `web`. Message hooks also run after complete assistant messages or reasoning summaries. They run separately from the `bash` tool and do not recurse.
 
 Each hook receives JSON on stdin. Its stdout/stderr stays local and cannot rewrite tool arguments or results. Only successful, explicitly enabled after hooks can inject provider context. Hook processes are bounded and cleaned up even after success; do not launch background jobs that must survive them.
 
@@ -89,7 +89,7 @@ Per-hook fields apply to all four phase arrays:
 | `stderr_max_bytes` | integer | global `automation.hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
 | `provider_context_injection` | boolean | global `automation.hooks.provider_context_injection` | Per-hook context-injection override for after phases. No runtime effect for `before_tool`. |
 | `provider_context_max_bytes` | integer | global `automation.hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
-| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, `code_search`. Has no effect for `after_assistant` / `after_reasoning`. |
+| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical names such as `read`, `bash`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
 Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap are moved to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded legacy summaries.

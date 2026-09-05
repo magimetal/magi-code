@@ -1,682 +1,507 @@
-use super::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
-    args::{
-        CODE_SEARCH_MAX_MAX_TOKENS, CodeSearchArgs, RecencyFilter, WEB_SEARCH_MAX_RESULTS,
-        WebSearchArgs,
-    },
-    contract::{metadata_key as meta, tool_name},
+use super::{ToolResult, ToolResultDisplay, ToolRuntime, url_fetch};
+use crate::{
+    cancellation::AgentCancellation,
+    output::{is_credential_like_key, redact_sensitive_text},
 };
-use crate::{cancellation::AgentCancellation, output::redact_sensitive_text};
 use chrono::{Duration as ChronoDuration, Utc};
-use reqwest::{StatusCode, blocking::Client};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::{io::Read, time::Duration};
+use reqwest::{Url, blocking::Client, redirect::Policy};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{collections::VecDeque, io::Read, time::Duration};
 
-const EXA_BASE_URL: &str = "https://api.exa.ai";
-const EXA_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const EXA_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-#[cfg(test)]
-const EXA_TEST_CONNECT_TIMEOUT: Duration = Duration::from_millis(100);
-#[cfg(test)]
-const EXA_TEST_REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
-const EXA_ERROR_BODY_MAX_BYTES: u64 = 2_000;
-const EXA_RESPONSE_MAX_BYTES: usize = 2 * 1024 * 1024;
-pub(crate) const TOOL_OUTPUT_MAX_BYTES: usize = 48 * 1024;
-pub(crate) const WEB_INLINE_SOURCE_MAX_BYTES: usize = 2_000;
-pub(crate) const WEB_INLINE_QUERY_MAX_BYTES: usize = 8_000;
-const CODE_SEARCH_RESULTS: u64 = 5;
-const TRUNCATION_MARKER: &str = "\n[truncated]";
+pub(super) const OUTPUT_MAX_BYTES: usize = 48 * 1024;
+const RESPONSE_MAX_BYTES: usize = 2 * 1024 * 1024;
+const PAGE_MAX_BYTES: usize = 40_000;
+const CACHE_MAX_PAGES: usize = 64;
 
-#[derive(Debug, Clone)]
-pub(super) struct ExaClient {
-    client: Client,
-    base_url: String,
-    api_key: String,
+pub(super) const MAX_DOMAINS: usize = 20;
+pub(super) const MAX_DOMAIN_CHARS: usize = 253;
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum RecencyFilter {
+    Day,
+    Week,
+    Month,
+    Year,
 }
 
-#[derive(Debug, Clone, Serialize)]
-struct ExaSearchRequest {
-    query: String,
-    #[serde(rename = "type")]
-    search_type: &'static str,
-    #[serde(rename = "numResults")]
-    num_results: u64,
-    #[serde(rename = "includeDomains", skip_serializing_if = "Vec::is_empty")]
-    include_domains: Vec<String>,
-    #[serde(rename = "excludeDomains", skip_serializing_if = "Vec::is_empty")]
-    exclude_domains: Vec<String>,
-    #[serde(rename = "startPublishedDate", skip_serializing_if = "Option::is_none")]
-    start_published_date: Option<String>,
-    contents: ExaContents,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct ExaContents {
-    text: ExaTextRequest,
-    highlights: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(untagged)]
-enum ExaTextRequest {
-    Enabled(bool),
-    Limited {
-        #[serde(rename = "maxCharacters")]
-        max_characters: usize,
-    },
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub(super) struct ExaSearchResponse {
-    results: Vec<ExaResult>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub(super) struct ExaResult {
-    title: Option<String>,
-    url: Option<String>,
-    #[serde(rename = "publishedDate")]
-    published_date: Option<String>,
-    author: Option<String>,
-    text: Option<String>,
-    highlights: Option<Vec<String>>,
-    #[serde(rename = "highlightScores")]
-    _highlight_scores: Option<Vec<f64>>,
-}
-
-#[derive(Debug, Clone)]
-struct ExaToolError {
-    message: String,
-    timeout: bool,
-    rate_limited: bool,
-}
-
-impl ExaToolError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: redact_sensitive_text(&message.into()),
-            timeout: false,
-            rate_limited: false,
-        }
-    }
-
-    fn timeout(message: impl Into<String>) -> Self {
-        Self {
-            message: redact_sensitive_text(&message.into()),
-            timeout: true,
-            rate_limited: false,
-        }
-    }
-
-    fn status(status: StatusCode, body: String) -> Self {
-        Self {
-            message: format!(
-                "EXA API error {status}: {}",
-                redact_sensitive_text(body.trim())
-            ),
-            timeout: false,
-            rate_limited: status == StatusCode::TOO_MANY_REQUESTS,
-        }
+impl RecencyFilter {
+    fn start_date(self) -> String {
+        let days = match self {
+            Self::Day => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+            Self::Year => 365,
+        };
+        (Utc::now().date_naive() - ChronoDuration::days(days)).to_string()
     }
 }
 
-type ExaResultValue<T> = Result<T, ExaToolError>;
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Operation {
+    Search,
+    Open,
+    Find,
+}
 
-impl ExaClient {
-    fn from_env() -> ExaResultValue<Self> {
-        // EXA_API_KEY is env-only by ADR-0024. settings.json is non-secret and must not store EXA credentials.
-        let api_key = std::env::var("EXA_API_KEY")
-            .ok()
-            .map(|key| key.trim().to_string())
-            .filter(|key| !key.is_empty())
-            .ok_or_else(|| {
-                ExaToolError::new("EXA_API_KEY is required for EXA-backed search tools; set/export EXA_API_KEY in the process environment")
-            })?;
-        Self::new(
-            EXA_BASE_URL,
-            api_key,
-            EXA_CONNECT_TIMEOUT,
-            EXA_REQUEST_TIMEOUT,
-        )
-    }
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WebArgs {
+    pub operation: Operation,
+    pub query: Option<String>,
+    pub url: Option<String>,
+    pub reference: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+    #[serde(rename = "domainFilter")]
+    pub domain_filter: Option<Vec<String>>,
+    #[serde(rename = "recencyFilter")]
+    pub recency_filter: Option<RecencyFilter>,
+}
 
-    fn new(
-        base_url: &str,
-        api_key: String,
-        connect_timeout: Duration,
-        request_timeout: Duration,
-    ) -> ExaResultValue<Self> {
-        let client = Client::builder()
-            .connect_timeout(connect_timeout)
-            .timeout(request_timeout)
-            .user_agent(format!("magi-code/{}", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|error| ExaToolError::new(format!("EXA HTTP client setup failed: {error}")))?;
-        Ok(Self {
-            client,
-            base_url: base_url.trim_end_matches('/').to_string(),
-            api_key,
-        })
-    }
-
-    #[cfg(test)]
-    pub(super) fn for_test(base_url: &str) -> Self {
-        Self::new(
-            base_url,
-            "test-exa-key".to_string(),
-            EXA_TEST_CONNECT_TIMEOUT,
-            EXA_TEST_REQUEST_TIMEOUT,
-        )
-        .unwrap()
-    }
-
-    fn search(&self, request: &ExaSearchRequest) -> ExaResultValue<ExaSearchResponse> {
-        let url = format!("{}/search", self.base_url);
-        let response = self
-            .client
-            .post(url)
-            .header("x-api-key", &self.api_key)
-            .json(request)
-            .send()
-            .map_err(|error| {
-                if error.is_timeout() {
-                    ExaToolError::timeout("EXA request timed out")
-                } else {
-                    ExaToolError::new(format!("EXA network error: {error}"))
-                }
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = read_error_body(response);
-            return Err(ExaToolError::status(status, body));
-        }
-        if response
-            .content_length()
-            .is_some_and(|length| length > EXA_RESPONSE_MAX_BYTES as u64)
+impl WebArgs {
+    pub(super) fn validate(mut self) -> anyhow::Result<Self> {
+        for value in [&mut self.query, &mut self.url, &mut self.reference]
+            .into_iter()
+            .flatten()
         {
-            return Err(ExaToolError::new(format!(
-                "EXA response exceeded {EXA_RESPONSE_MAX_BYTES} byte limit"
-            )));
+            *value = value.trim().to_owned();
+            anyhow::ensure!(
+                !value.is_empty(),
+                "query, url and reference must not be blank"
+            );
         }
-        let mut bytes = Vec::new();
-        response
-            .take((EXA_RESPONSE_MAX_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|error| ExaToolError::new(format!("EXA response read failed: {error}")))?;
-        if bytes.len() > EXA_RESPONSE_MAX_BYTES {
-            return Err(ExaToolError::new(format!(
-                "EXA response exceeded {EXA_RESPONSE_MAX_BYTES} byte limit"
-            )));
+        anyhow::ensure!(
+            self.query.as_ref().is_none_or(|q| q.chars().count() <= 512),
+            "query exceeds 512 characters"
+        );
+        anyhow::ensure!(
+            self.url.as_ref().is_none_or(|u| u.len() <= 2048),
+            "url exceeds 2048 bytes"
+        );
+        anyhow::ensure!(
+            self.reference.as_ref().is_none_or(|r| r.len() <= 80),
+            "reference exceeds 80 bytes"
+        );
+        anyhow::ensure!(
+            self.limit.is_none_or(|n| (1..=10).contains(&n)),
+            "limit must be between 1 and 10"
+        );
+        anyhow::ensure!(
+            self.offset.is_none_or(|n| n <= PAGE_MAX_BYTES),
+            "offset exceeds 40000"
+        );
+        if let Some(domains) = &mut self.domain_filter {
+            anyhow::ensure!(
+                domains.len() <= MAX_DOMAINS,
+                "domainFilter must contain at most {MAX_DOMAINS} domains"
+            );
+            for domain in domains {
+                *domain = domain.trim().to_owned();
+                validate_domain_filter(domain)?;
+            }
         }
-        serde_json::from_slice::<ExaSearchResponse>(&bytes)
-            .map_err(|error| ExaToolError::new(format!("EXA returned malformed JSON: {error}")))
+        anyhow::ensure!(
+            self.operation == Operation::Search
+                || (self.domain_filter.is_none() && self.recency_filter.is_none()),
+            "domainFilter and recencyFilter are search-only; omit them for open/find"
+        );
+        match self.operation {
+            Operation::Search => anyhow::ensure!(
+                self.query.is_some()
+                    && self.url.is_none()
+                    && self.reference.is_none()
+                    && self.offset.is_none(),
+                "search requires query; url, reference and offset must be omitted"
+            ),
+            Operation::Open => anyhow::ensure!(
+                self.query.is_none()
+                    && (self.url.is_some() != self.reference.is_some())
+                    && self.limit.is_none()
+                    && self.offset.is_none(),
+                "open requires exactly one of url or reference; query, limit and offset must be omitted"
+            ),
+            Operation::Find => anyhow::ensure!(
+                self.query.is_some() && self.reference.is_some() && self.url.is_none(),
+                "find requires query and reference; url must be omitted"
+            ),
+        }
+        Ok(self)
     }
 }
 
-fn read_error_body(mut response: reqwest::blocking::Response) -> String {
-    let mut body = String::new();
-    let read_result = response
-        .by_ref()
-        .take(EXA_ERROR_BODY_MAX_BYTES + 1)
-        .read_to_string(&mut body);
-    if let Err(error) = read_result {
-        body.push_str(&format!("<failed to read error body: {error}>"));
+fn validate_domain_filter(domain: &str) -> anyhow::Result<()> {
+    let domain = domain.strip_prefix('-').unwrap_or(domain);
+    anyhow::ensure!(
+        !domain.is_empty() && domain.len() <= MAX_DOMAIN_CHARS,
+        "domainFilter domain portion must contain 1 to {MAX_DOMAIN_CHARS} characters"
+    );
+    for label in domain.split('.') {
+        anyhow::ensure!(
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
+            "domainFilter entries must be bare ASCII domains with labels of 1 to 63 characters; no schemes, ports, paths, whitespace, or leading/trailing label hyphens"
+        );
     }
-    if body.len() > EXA_ERROR_BODY_MAX_BYTES as usize {
-        truncate_to_char_boundary(&body, EXA_ERROR_BODY_MAX_BYTES as usize).to_string()
-    } else {
-        body
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct Page {
+    reference: String,
+    url: String,
+    title: String,
+    text: String,
+    truncated: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct WebCache {
+    pages: VecDeque<Page>,
+}
+
+impl WebCache {
+    fn insert(&mut self, url: String, title: String, text: String) -> Page {
+        let text = redact_sensitive_text(&text);
+        let truncated = text.len() > PAGE_MAX_BYTES;
+        let text = clip(&text, PAGE_MAX_BYTES).to_owned();
+        let title = clip(&redact_sensitive_text(&title), 512).to_owned();
+        let mut digest = Sha256::new();
+        for value in [&url, &title, &text] {
+            digest.update((value.len() as u64).to_le_bytes());
+            digest.update(value.as_bytes());
+        }
+        digest.update([u8::from(truncated)]);
+        let digest = digest.finalize();
+        let reference = format!(
+            "web:{}",
+            digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
+        if let Some(index) = self.pages.iter().position(|p| p.reference == reference) {
+            // A result returned again is fresh, even when its content is unchanged.
+            self.pages.remove(index);
+        }
+        let page = Page {
+            reference,
+            url,
+            title,
+            text,
+            truncated,
+        };
+        if self.pages.len() == CACHE_MAX_PAGES {
+            self.pages.pop_front();
+        }
+        self.pages.push_back(page.clone());
+        page
     }
+
+    fn get(&self, reference: &str) -> anyhow::Result<Page> {
+        self.pages.iter().find(|p| p.reference == reference).cloned()
+            .ok_or_else(|| anyhow::anyhow!("web cache miss: reference expired or belongs to another runtime; open the public URL again"))
+    }
+}
+
+#[derive(Deserialize)]
+struct Response {
+    results: Vec<SearchResult>,
+}
+#[derive(Deserialize)]
+struct SearchResult {
+    url: String,
+    title: Option<String>,
+    text: Option<String>,
 }
 
 impl ToolRuntime {
-    pub(super) fn web_search(
+    pub(super) fn web(
         &self,
-        args: WebSearchArgs,
+        args: WebArgs,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
-        let client = match ExaClient::from_env() {
-            Ok(client) => client,
-            Err(error) => return Ok(search_error_result(tool_name::WEB_SEARCH, error, None)),
-        };
-        Ok(self.web_search_with_client_cancellable(args, &client, cancellation))
-    }
-
-    pub(super) fn code_search(
-        &self,
-        args: CodeSearchArgs,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<ToolResult> {
+        let args = args.validate()?;
         cancellation.check()?;
-        let client = match ExaClient::from_env() {
-            Ok(client) => client,
-            Err(error) => return Ok(search_error_result(tool_name::CODE_SEARCH, error, None)),
-        };
-        Ok(self.code_search_with_client_cancellable(args, &client, cancellation))
-    }
-
-    #[cfg(test)]
-    pub(super) fn web_search_with_client(
-        &self,
-        args: WebSearchArgs,
-        client: &ExaClient,
-    ) -> ToolResult {
-        self.web_search_with_client_cancellable(args, client, &AgentCancellation::default())
-    }
-
-    pub(super) fn web_search_with_client_cancellable(
-        &self,
-        args: WebSearchArgs,
-        client: &ExaClient,
-        cancellation: &AgentCancellation,
-    ) -> ToolResult {
-        let queries = args.normalized_queries();
-        let mut sections = Vec::new();
-        let mut total_results = 0usize;
-        let mut truncated = false;
-        let mut failures = Vec::new();
-        let include_content = args.include_content();
-        for query in &queries {
-            if let Err(error) = cancellation.check() {
-                return cancellation_result(tool_name::WEB_SEARCH, error);
-            }
-            let request = web_request(query, &args);
-            match client.search(&request) {
-                Ok(response) => {
-                    if let Err(error) = cancellation.check() {
-                        return cancellation_result(tool_name::WEB_SEARCH, error);
-                    }
-                    total_results += response.results.len();
-                    let (section, section_truncated) = format_web_query_section(
-                        query,
-                        response.results.as_slice(),
-                        include_content,
-                    );
-                    truncated |= section_truncated;
-                    sections.push(section);
-                }
-                Err(error) => {
-                    failures.push(error.clone());
-                    sections.push(format!("# {query}\n\nEXA search failed: {}", error.message));
-                }
-            }
-        }
-        if failures.len() == queries.len() {
-            let error = aggregate_search_errors(failures);
-            return search_error_result(tool_name::WEB_SEARCH, error, Some(queries.len()));
-        }
-        let mut content = sections.join("\n\n");
-        truncated |= enforce_output_cap(&mut content);
-        content = redact_sensitive_text(&content);
-        truncated |= enforce_output_cap(&mut content);
-        ToolResult {
-            tool_name: tool_name::WEB_SEARCH.to_string(),
-            success: true,
-            content,
-            metadata: json!({
-                (meta::PROVIDER): "exa",
-                (meta::QUERY_COUNT): queries.len(),
-                (meta::TOTAL_RESULTS): total_results,
-                (meta::INCLUDE_CONTENT): include_content,
-                (meta::TRUNCATED): truncated,
-                (meta::TIMEOUT): failures.iter().any(|failure| failure.timeout),
-                (meta::RATE_LIMITED): failures.iter().any(|failure| failure.rate_limited),
-            }),
-            display: ToolResultDisplay::default(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn code_search_with_client(
-        &self,
-        args: CodeSearchArgs,
-        client: &ExaClient,
-    ) -> ToolResult {
-        self.code_search_with_client_cancellable(args, client, &AgentCancellation::default())
-    }
-
-    pub(super) fn code_search_with_client_cancellable(
-        &self,
-        args: CodeSearchArgs,
-        client: &ExaClient,
-        cancellation: &AgentCancellation,
-    ) -> ToolResult {
-        if let Err(error) = cancellation.check() {
-            return cancellation_result(tool_name::CODE_SEARCH, error);
-        }
-        let max_tokens = args.max_tokens();
-        let char_budget = (max_tokens * 4).clamp(4_000, CODE_SEARCH_MAX_MAX_TOKENS * 4) as usize;
-        let request = ExaSearchRequest {
-            query: format!("{} official documentation code examples GitHub", args.query),
-            search_type: "auto",
-            num_results: CODE_SEARCH_RESULTS,
-            include_domains: Vec::new(),
-            exclude_domains: Vec::new(),
-            start_published_date: None,
-            contents: ExaContents {
-                text: ExaTextRequest::Limited {
-                    max_characters: char_budget,
-                },
-                highlights: true,
-            },
-        };
-        let response = match client.search(&request) {
-            Ok(response) => response,
-            Err(error) => return search_error_result(tool_name::CODE_SEARCH, error, None),
-        };
-        if let Err(error) = cancellation.check() {
-            return cancellation_result(tool_name::CODE_SEARCH, error);
-        }
-        let (mut content, mut truncated) =
-            format_code_search_output(&args.query, &response.results, char_budget);
-        truncated |= enforce_output_cap(&mut content);
-        content = redact_sensitive_text(&content);
-        truncated |= enforce_output_cap(&mut content);
-        ToolResult {
-            tool_name: tool_name::CODE_SEARCH.to_string(),
-            success: true,
-            content,
-            metadata: json!({
-                (meta::PROVIDER): "exa",
-                (meta::QUERY): args.query,
-                (meta::MAX_TOKENS): max_tokens,
-                (meta::RESULTS): response.results.len(),
-                (meta::CHAR_BUDGET): char_budget,
-                (meta::TRUNCATED): truncated,
-            }),
-            display: ToolResultDisplay::default(),
-        }
-    }
-}
-
-fn web_request(query: &str, args: &WebSearchArgs) -> ExaSearchRequest {
-    let (include_domains, exclude_domains) =
-        map_domains(args.domain_filter.as_deref().unwrap_or(&[]));
-    ExaSearchRequest {
-        query: query.to_string(),
-        search_type: "auto",
-        num_results: args.num_results().min(WEB_SEARCH_MAX_RESULTS),
-        include_domains,
-        exclude_domains,
-        start_published_date: args.recency_filter.map(recency_start_date),
-        contents: ExaContents {
-            text: if args.include_content() {
-                ExaTextRequest::Enabled(true)
+        if let Some(reference) = &args.reference {
+            let page = self
+                .web_cache
+                .lock()
+                .map_err(|_| anyhow::anyhow!("web cache lock poisoned"))?
+                .get(reference)?;
+            return Ok(if args.operation == Operation::Find {
+                find_page(
+                    &page,
+                    args.query.as_deref().unwrap_or_default(),
+                    args.limit.unwrap_or(5),
+                    args.offset.unwrap_or(0),
+                )
             } else {
-                ExaTextRequest::Limited {
-                    max_characters: 3000,
+                page_result(&page)
+            });
+        }
+        let key = std::env::var("EXA_API_KEY")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "EXA_API_KEY is required for web search/open; set it in the process environment"
+                )
+            })?;
+        if let Some(url) = &args.url {
+            validate_url(url, cancellation)?;
+        }
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(20))
+            .redirect(Policy::none())
+            .user_agent(concat!("magi-code/", env!("CARGO_PKG_VERSION")))
+            .build()?;
+        self.web_with_client(
+            args,
+            &client,
+            "https://api.exa.ai",
+            key.trim(),
+            cancellation,
+        )
+    }
+
+    fn web_with_client(
+        &self,
+        args: WebArgs,
+        client: &Client,
+        base: &str,
+        key: &str,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
+        let (endpoint, body) = match args.operation {
+            Operation::Search => {
+                let mut body = json!({"query": args.query, "type": "auto", "numResults": args.limit.unwrap_or(5), "contents": {"text": {"maxCharacters": 10000}}});
+                let mut include_domains = Vec::new();
+                let mut exclude_domains = Vec::new();
+                for domain in args.domain_filter.as_deref().unwrap_or_default() {
+                    if let Some(excluded) = domain.strip_prefix('-') {
+                        exclude_domains.push(excluded);
+                    } else {
+                        include_domains.push(domain.as_str());
+                    }
                 }
-            },
-            highlights: true,
-        },
-    }
-}
-
-fn map_domains(domains: &[String]) -> (Vec<String>, Vec<String>) {
-    let mut include_domains = Vec::new();
-    let mut exclude_domains = Vec::new();
-    for domain in domains {
-        if let Some(excluded) = domain.strip_prefix('-') {
-            exclude_domains.push(excluded.to_string());
-        } else {
-            include_domains.push(domain.to_string());
-        }
-    }
-    (include_domains, exclude_domains)
-}
-
-fn recency_start_date(filter: RecencyFilter) -> String {
-    let days = match filter {
-        RecencyFilter::Day => 1,
-        RecencyFilter::Week => 7,
-        RecencyFilter::Month => 30,
-        RecencyFilter::Year => 365,
-    };
-    (Utc::now().date_naive() - ChronoDuration::days(days)).to_string()
-}
-
-fn format_web_query_section(
-    query: &str,
-    results: &[ExaResult],
-    include_content: bool,
-) -> (String, bool) {
-    let mut section = format!("# {query}\n");
-    if results.is_empty() {
-        section.push_str("\nNo EXA results returned.");
-        return (section, false);
-    }
-    if let Some(answer) = synthesized_context(results, 1_200) {
-        section.push('\n');
-        section.push_str(&answer);
-        section.push('\n');
-    }
-    section.push_str("\n## Sources\n");
-    for (index, result) in results.iter().enumerate() {
-        let title = result.title.as_deref().unwrap_or("Untitled source");
-        let url = result.url.as_deref().unwrap_or("<no url>");
-        section.push_str(&format!("{}. {}\n   URL: {}\n", index + 1, title, url));
-        if let Some(date) = result.published_date.as_deref() {
-            section.push_str(&format!("   Published: {date}\n"));
-        }
-        if let Some(author) = result.author.as_deref() {
-            section.push_str(&format!("   Author: {author}\n"));
-        }
-        if let Some(snippet) = snippet(result) {
-            section.push_str(&format!("   Snippet: {snippet}\n"));
-        }
-    }
-    let mut truncated = false;
-    if include_content {
-        let mut used = 0usize;
-        section.push_str("\n## Inline content\n");
-        for (index, result) in results.iter().enumerate() {
-            let Some(text) = result
-                .text
-                .as_deref()
-                .filter(|text| !text.trim().is_empty())
-            else {
-                continue;
-            };
-            if used >= WEB_INLINE_QUERY_MAX_BYTES {
-                truncated = true;
-                break;
+                if !include_domains.is_empty() {
+                    body["includeDomains"] = json!(include_domains);
+                }
+                if !exclude_domains.is_empty() {
+                    body["excludeDomains"] = json!(exclude_domains);
+                }
+                if let Some(recency) = args.recency_filter {
+                    body["startPublishedDate"] = json!(recency.start_date());
+                }
+                ("search", body)
             }
-            let remaining = WEB_INLINE_QUERY_MAX_BYTES - used;
-            let cap = WEB_INLINE_SOURCE_MAX_BYTES.min(remaining);
-            let clipped = truncate_text(text.trim(), cap, &mut truncated);
-            used += clipped.len();
-            section.push_str(&format!(
-                "\n### Source {} content\n{}\n",
-                index + 1,
-                clipped
+            Operation::Open => (
+                "contents",
+                json!({"urls": [args.url], "text": {"maxCharacters": 10000}}),
+            ),
+            Operation::Find => unreachable!("find is cache-only"),
+        };
+        cancellation.check()?;
+        let response = client
+            .post(format!("{base}/{endpoint}"))
+            .header("x-api-key", key)
+            .json(&body)
+            .send();
+        cancellation.check()?;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                return Ok(result(
+                    false,
+                    "EXA request failed".into(),
+                    json!({"timeout": error.is_timeout()}),
+                ));
+            }
+        };
+        let status = response.status();
+        if !status.is_success() {
+            // Never echo provider error bodies or credentials.
+            return Ok(result(
+                false,
+                format!("EXA API error {status}"),
+                json!({"rate_limited": status.as_u16() == 429}),
             ));
         }
-    }
-    (section, truncated)
-}
-
-fn format_code_search_output(
-    query: &str,
-    results: &[ExaResult],
-    char_budget: usize,
-) -> (String, bool) {
-    let mut output = format!("# Code search: {query}\n\n## Search results\n");
-    if results.is_empty() {
-        output.push_str("No EXA results returned.\n");
-        return (output, false);
-    }
-    for (index, result) in results.iter().enumerate() {
-        let title = result.title.as_deref().unwrap_or("Untitled source");
-        let url = result.url.as_deref().unwrap_or("<no url>");
-        output.push_str(&format!("{}. {}\n   URL: {}\n", index + 1, title, url));
-        if let Some(snippet) = snippet(result) {
-            output.push_str(&format!("   Snippet: {snippet}\n"));
-        }
-    }
-    output.push_str("\n## Context\n");
-    let mut remaining = char_budget;
-    let mut truncated = false;
-    for (index, result) in results.iter().enumerate() {
-        let Some(text) = result_context_text(result) else {
-            continue;
+        anyhow::ensure!(
+            response
+                .content_length()
+                .is_none_or(|n| n <= RESPONSE_MAX_BYTES as u64),
+            "EXA response exceeds byte limit"
+        );
+        let mut bytes = Vec::new();
+        let read_result = response
+            .take((RESPONSE_MAX_BYTES + 1) as u64)
+            .read_to_end(&mut bytes);
+        cancellation.check()?;
+        read_result.map_err(|_| anyhow::anyhow!("EXA response body read failed"))?;
+        anyhow::ensure!(
+            bytes.len() <= RESPONSE_MAX_BYTES,
+            "EXA response exceeds byte limit"
+        );
+        let response: Response = serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("EXA returned malformed JSON"))?;
+        let mut pages = Vec::new();
+        let max_results = if args.operation == Operation::Open {
+            1
+        } else {
+            args.limit.unwrap_or(5)
         };
-        if remaining == 0 {
-            truncated = true;
-            break;
-        }
-        let clipped = truncate_text(&text, remaining, &mut truncated);
-        remaining = remaining.saturating_sub(clipped.len());
-        output.push_str(&format!("\n### Source {}\n{}\n", index + 1, clipped));
-    }
-    (output, truncated)
-}
-
-fn synthesized_context(results: &[ExaResult], limit: usize) -> Option<String> {
-    let mut text = String::new();
-    let mut truncated = false;
-    for result in results {
-        if let Some(snippet) = snippet(result) {
-            if !text.is_empty() {
-                text.push(' ');
+        let mut omitted = response.results.len().saturating_sub(max_results);
+        for source in response.results.into_iter().take(max_results) {
+            cancellation.check()?;
+            if validate_url(&source.url, cancellation).is_err() {
+                cancellation.check()?;
+                omitted += 1;
+                continue;
             }
-            text.push_str(&snippet);
+            let Some(text) = source.text.filter(|t| !t.trim().is_empty()) else {
+                omitted += 1;
+                continue;
+            };
+            let page = self
+                .web_cache
+                .lock()
+                .map_err(|_| anyhow::anyhow!("web cache lock poisoned"))?
+                .insert(source.url, source.title.unwrap_or_default(), text);
+            pages.push(page);
         }
-    }
-    if text.trim().is_empty() {
-        return None;
-    }
-    Some(truncate_text(text.trim(), limit, &mut truncated))
-}
-
-fn snippet(result: &ExaResult) -> Option<String> {
-    result
-        .highlights
-        .as_ref()
-        .and_then(|highlights| {
-            let joined = highlights
-                .iter()
-                .map(|highlight| highlight.trim())
-                .filter(|highlight| !highlight.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            (!joined.is_empty()).then_some(joined)
-        })
-        .or_else(|| {
-            result
-                .text
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(|text| text.chars().take(240).collect::<String>())
-        })
-}
-
-fn result_context_text(result: &ExaResult) -> Option<String> {
-    let mut parts = Vec::new();
-    if let Some(highlights) = result.highlights.as_ref() {
-        let joined = highlights
-            .iter()
-            .map(|highlight| highlight.trim())
-            .filter(|highlight| !highlight.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !joined.is_empty() {
-            parts.push(joined);
+        cancellation.check()?;
+        if args.operation == Operation::Open {
+            return Ok(pages.first().map(page_result).unwrap_or_else(|| {
+                result(
+                    false,
+                    "EXA returned no usable public page content".into(),
+                    json!({"omitted": omitted}),
+                )
+            }));
         }
+        let mut content = String::new();
+        for page in &pages {
+            content.push_str(&format!(
+                "[{}] {}\nURL: {}\n{}\n\n",
+                page.reference,
+                page.title,
+                page.url,
+                clip(&page.text, 1200)
+            ));
+        }
+        if pages.is_empty() {
+            content.push_str("No usable public results returned.");
+        }
+        Ok(result(
+            true,
+            content,
+            json!({"results": pages.len(), "omitted": omitted, "truncated": pages.iter().any(|page| page.truncated || page.text.len() > 1200), "scope": "bounded Exa page text; open a reference to inspect cached text"}),
+        ))
     }
-    if let Some(text) = result
-        .text
-        .as_deref()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-    {
-        parts.push(text.to_string());
-    }
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
-fn truncate_text(text: &str, max_bytes: usize, truncated: &mut bool) -> String {
-    if text.len() <= max_bytes {
-        return text.to_string();
-    }
-    *truncated = true;
-    truncate_with_marker(text, max_bytes).to_string()
-}
-
-fn enforce_output_cap(content: &mut String) -> bool {
-    if content.len() <= TOOL_OUTPUT_MAX_BYTES {
-        return false;
-    }
-    *content = truncate_with_marker(content, TOOL_OUTPUT_MAX_BYTES).to_string();
-    true
-}
-
-fn truncate_with_marker(text: &str, max_bytes: usize) -> std::borrow::Cow<'_, str> {
-    if text.len() <= max_bytes {
-        return std::borrow::Cow::Borrowed(text);
-    }
-    if max_bytes <= TRUNCATION_MARKER.len() {
-        return std::borrow::Cow::Owned(
-            truncate_to_char_boundary(TRUNCATION_MARKER, max_bytes).to_string(),
+fn validate_url(url: &str, cancellation: &AgentCancellation) -> anyhow::Result<()> {
+    anyhow::ensure!(url.len() <= 2048, "public URL exceeds 2048 bytes");
+    let parsed = Url::parse(url).map_err(|_| anyhow::anyhow!("invalid public URL"))?;
+    anyhow::ensure!(
+        parsed.username().is_empty() && parsed.password().is_none(),
+        "URL credentials are not allowed"
+    );
+    anyhow::ensure!(
+        !parsed
+            .query_pairs()
+            .any(|(name, _)| is_credential_like_key(&name)),
+        "sensitive URL parameters are not allowed"
+    );
+    if let Some(fragment) = parsed.fragment() {
+        // Fragments are submitted to Exa too; decode parameter names just like queries.
+        let mut fragment_url = parsed.clone();
+        fragment_url.set_query(Some(fragment));
+        anyhow::ensure!(
+            !fragment_url
+                .query_pairs()
+                .any(|(name, _)| is_credential_like_key(&name)),
+            "sensitive URL parameters are not allowed"
         );
     }
-    let text_budget = max_bytes - TRUNCATION_MARKER.len();
-    let clipped = truncate_to_char_boundary(text, text_budget);
-    std::borrow::Cow::Owned(format!("{clipped}{TRUNCATION_MARKER}"))
+    anyhow::ensure!(
+        redact_sensitive_text(url) == url,
+        "sensitive URL parameters are not allowed"
+    );
+    url_fetch::validate_public_url(&parsed, cancellation)
 }
 
-fn truncate_to_char_boundary(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
+fn page_result(page: &Page) -> ToolResult {
+    result(
+        true,
+        format!(
+            "[{}] {}\nURL: {}\n\n{}",
+            page.reference, page.title, page.url, page.text
+        ),
+        json!({"reference": page.reference, "url": page.url, "cache": true, "truncated": page.truncated, "scope": "bounded Exa page text, not necessarily the complete page"}),
+    )
+}
+
+fn find_page(page: &Page, query: &str, limit: usize, offset: usize) -> ToolResult {
+    let matches: Vec<_> = page
+        .text
+        .match_indices(query)
+        .skip(offset)
+        .take(limit + 1)
+        .collect();
+    let more = matches.len() > limit;
+    let mut passages = Vec::new();
+    for (start, matched) in matches.iter().take(limit) {
+        let mut left = start.saturating_sub(180);
+        while !page.text.is_char_boundary(left) {
+            left += 1;
+        }
+        let end = (*start + matched.len() + 180).min(page.text.len());
+        let passage = clip(&page.text[left..], end - left);
+        passages.push(format!("[{}] byte {}: {}", page.reference, start, passage));
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
+    let count = passages.len();
+    let content = if count == 0 {
+        "No matches in cached text (the cached page may be incomplete).".into()
+    } else {
+        passages.join("\n\n")
+    };
+    result(
+        true,
+        content,
+        json!({"reference": page.reference, "matches": count, "has_more": more, "next_offset": if more { Some(offset + count) } else { None }, "cache": true, "scope": "case-sensitive literal search of cached text only"}),
+    )
+}
+
+fn clip(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
         end -= 1;
     }
     &text[..end]
 }
 
-fn aggregate_search_errors(failures: Vec<ExaToolError>) -> ExaToolError {
-    let timeout = failures.iter().any(|failure| failure.timeout);
-    let rate_limited = failures.iter().any(|failure| failure.rate_limited);
-    let mut error = failures
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| ExaToolError::new("EXA search failed"));
-    error.timeout = timeout;
-    error.rate_limited = rate_limited;
-    error
-}
-
-fn cancellation_result(tool_name_value: &str, error: anyhow::Error) -> ToolResult {
-    ToolResult {
-        tool_name: tool_name_value.to_string(),
-        success: false,
-        content: error.to_string(),
-        metadata: json!({}),
-        display: ToolResultDisplay::default(),
-    }
-}
-
-fn search_error_result(
-    tool_name_value: &str,
-    error: ExaToolError,
-    query_count: Option<usize>,
-) -> ToolResult {
-    let mut metadata = json!({
-        (meta::PROVIDER): "exa",
-        (meta::TRUNCATED): false,
-        (meta::TIMEOUT): error.timeout,
-        (meta::RATE_LIMITED): error.rate_limited,
-    });
-    if let Some(query_count) = query_count {
-        metadata[meta::QUERY_COUNT] = json!(query_count);
+fn result(success: bool, content: String, mut metadata: Value) -> ToolResult {
+    let content = redact_sensitive_text(&content);
+    metadata["provider"] = json!("exa");
+    if content.len() > OUTPUT_MAX_BYTES {
+        metadata["truncated"] = json!(true);
     }
     ToolResult {
-        tool_name: tool_name_value.to_string(),
-        success: false,
-        content: error.message,
+        tool_name: "web".into(),
+        success,
+        content: clip(&content, OUTPUT_MAX_BYTES).to_owned(),
         metadata,
         display: ToolResultDisplay::default(),
     }
@@ -685,412 +510,452 @@ fn search_error_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-            mpsc,
-        },
-        thread,
-    };
+    use std::{io::Write, net::TcpListener, thread};
 
-    fn fake_server(
-        response: &'static str,
-    ) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
-        fake_server_with_delay(response, Duration::ZERO)
-    }
-
-    fn fake_server_with_delay(
-        response: &'static str,
-        delay: Duration,
-    ) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let (tx, rx) = mpsc::channel();
-        let handle = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0_u8; 16384];
-            let n = stream.read(&mut buf).unwrap();
-            let request = String::from_utf8_lossy(&buf[..n]).to_string();
-            tx.send(request).unwrap();
-            if !delay.is_zero() {
-                thread::sleep(delay);
+    #[test]
+    fn search_filters_validate_bounds_and_reject_other_operations_and_aliases() {
+        let parse = |value| serde_json::from_value::<WebArgs>(value)?.validate();
+        let longest = format!(
+            "{}.{}.{}.{}",
+            "a".repeat(63),
+            "b".repeat(63),
+            "c".repeat(63),
+            "d".repeat(61)
+        );
+        let args = parse(json!({"operation":"search","query":"docs","domainFilter":[format!(" {longest} "), format!("-{longest}")]})).unwrap();
+        assert_eq!(
+            args.domain_filter.unwrap(),
+            vec![longest.clone(), format!("-{longest}")]
+        );
+        for domain in [
+            "",
+            "-",
+            "--example.com",
+            "https://example.com",
+            "example.com/path",
+            "example.com:443",
+            "ex ample.com",
+            ".example.com",
+            "example.com.",
+            "a..com",
+            "a-.com",
+            "é.com",
+            &"a".repeat(64),
+            &format!("{longest}e"),
+            &format!("-{longest}e"),
+        ] {
+            assert!(
+                parse(json!({"operation":"search","query":"docs","domainFilter":[domain]}))
+                    .is_err(),
+                "{domain}"
+            );
+        }
+        assert!(
+            parse(
+                json!({"operation":"search","query":"docs","domainFilter":vec!["example.com"; 21]})
+            )
+            .is_err()
+        );
+        assert!(
+            parse(
+                json!({"operation":"search","query":"docs","domainFilter":vec!["example.com"; 20]})
+            )
+            .is_ok()
+        );
+        for (filter, days) in [("day", 1), ("week", 7), ("month", 30), ("year", 365)] {
+            let before = Utc::now().date_naive() - ChronoDuration::days(days);
+            let args =
+                parse(json!({"operation":"search","query":"docs","recencyFilter":filter})).unwrap();
+            let actual = args.recency_filter.unwrap().start_date();
+            let after = Utc::now().date_naive() - ChronoDuration::days(days);
+            assert!(actual == before.to_string() || actual == after.to_string());
+        }
+        for invalid in [
+            json!({"recencyFilter":"Week"}),
+            json!({"recencyFilter":"hour"}),
+            json!({"domain_filter":[]}),
+            json!({"recency_filter":"week"}),
+            json!({"queries":["docs"]}),
+        ] {
+            let mut value = json!({"operation":"search","query":"docs"});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(invalid.as_object().unwrap().clone());
+            assert!(parse(value).is_err());
+        }
+        for base in [
+            json!({"operation":"open","url":"https://example.com"}),
+            json!({"operation":"find","reference":"web:test","query":"docs"}),
+        ] {
+            for (key, value) in [("domainFilter", json!([])), ("recencyFilter", json!("day"))] {
+                let mut args = base.clone();
+                args[key] = value;
+                assert!(parse(args.clone()).is_err());
+                args[key] = Value::Null;
+                assert!(parse(args).is_ok());
             }
-            let _ = stream.write_all(response.as_bytes());
-        });
-        (format!("http://{address}"), rx, handle)
-    }
-
-    fn fake_server_responses(
-        responses: Vec<String>,
-    ) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let (tx, rx) = mpsc::channel();
-        let handle = thread::spawn(move || {
-            for response in responses {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0_u8; 16384];
-                let n = stream.read(&mut buf).unwrap();
-                tx.send(String::from_utf8_lossy(&buf[..n]).to_string())
-                    .unwrap();
-                let _ = stream.write_all(response.as_bytes());
-            }
-        });
-        (format!("http://{address}"), rx, handle)
-    }
-
-    fn http_ok(body: &str) -> String {
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-            body.len(),
-            body
-        )
+        }
     }
 
     #[test]
-    fn missing_env_var_reports_exa_api_key_without_secret() {
-        let env = crate::test_support::env::env_lock();
-        let _saved_env = env.save("EXA_API_KEY");
-        env.remove_var("EXA_API_KEY");
+    fn exa_timeout_and_cancellation_are_reported_without_body_leaks() {
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let result = runtime.dispatch("web_search", json!({"queries":["rust"]}));
-        assert!(!result.success);
-        assert!(result.content.contains("EXA_API_KEY"));
-        assert!(!result.content.contains("sk-"));
-    }
-
-    #[test]
-    fn web_search_success_posts_search_request_and_formats_sources() {
-        let body = r#"{"results":[{"title":"Rust","url":"https://www.rust-lang.org","publishedDate":"2026-01-01","author":"Rust Team","text":"Rust language text","highlights":["safe systems"]}]}"#;
-        let response = http_ok(body);
-        let (base, rx, handle) = fake_server(Box::leak(response.into_boxed_str()));
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args =
-            serde_json::from_value::<WebSearchArgs>(json!({"queries":[" rust "],"numResults":3}))
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buffer = [0; 4096];
+            let _ = socket.read(&mut buffer);
+            thread::sleep(Duration::from_millis(200));
+        });
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(50))
+            .build()
+            .unwrap();
+        let args = || {
+            serde_json::from_value::<WebArgs>(json!({"operation":"search", "query":"docs"}))
                 .unwrap()
                 .validate()
-                .unwrap();
-        let result = runtime.web_search_with_client(args, &client);
-        handle.join().unwrap();
-        let request = rx.recv().unwrap();
-        assert!(request.starts_with("POST /search HTTP/1.1"), "{request}");
-        assert!(request.contains("x-api-key"), "{request}");
-        assert!(
-            request
-                .to_ascii_lowercase()
-                .contains("content-type: application/json"),
-            "{request}"
+                .unwrap()
+        };
+        let result = runtime
+            .web_with_client(
+                args(),
+                &client,
+                &base,
+                "test-key",
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+        server.join().unwrap();
+        assert!(!result.success);
+        assert_eq!(result.metadata["timeout"], true);
+        assert!(!result.content.contains("test-key"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (cancellation, handle) = AgentCancellation::default().child_token();
+        handle.cancel();
+        let error = runtime
+            .web_with_client(args(), &client, &base, "test-key", &cancellation)
+            .unwrap_err();
+        assert_eq!(error.to_string(), "prompt canceled");
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
-        assert!(request.contains("\"query\":\"rust\""), "{request}");
-        assert!(request.contains("\"numResults\":3"), "{request}");
-        assert!(result.success, "{}", result.content);
-        assert!(result.content.contains("# rust"));
-        assert!(result.content.contains("Rust"));
-        assert!(result.content.contains("https://www.rust-lang.org"));
-        assert_eq!(result.metadata[meta::TOTAL_RESULTS], 1);
     }
 
-    #[test]
-    fn web_search_maps_recency_domains_and_truncates_inline_content() {
-        let long = "x".repeat(WEB_INLINE_SOURCE_MAX_BYTES + 50);
-        let body = format!(
-            r#"{{"results":[{{"title":"One","url":"https://example.com","text":"{long}"}}]}}"#
-        );
-        let response = http_ok(&body);
-        let (base, rx, handle) = fake_server(Box::leak(response.into_boxed_str()));
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<WebSearchArgs>(json!({
-            "queries":["rust"],
-            "includeContent": true,
-            "recencyFilter":"week",
-            "domainFilter":["example.com", "-old.example.com"]
-        }))
-        .unwrap()
-        .validate()
-        .unwrap();
-        let result = runtime.web_search_with_client(args, &client);
-        handle.join().unwrap();
-        let request = rx.recv().unwrap();
-        assert!(
-            request.contains("\"includeDomains\":[\"example.com\"]"),
-            "{request}"
-        );
-        assert!(
-            request.contains("\"excludeDomains\":[\"old.example.com\"]"),
-            "{request}"
-        );
-        assert!(request.contains("startPublishedDate"), "{request}");
-        assert!(request.contains("\"text\":true"), "{request}");
-        assert!(result.content.contains("## Inline content"));
-        assert!(result.content.contains("[truncated]"));
-        assert_eq!(result.metadata[meta::TRUNCATED], true);
-    }
-
-    #[test]
-    fn web_search_cancellation_after_query_response_aborts_batch() {
-        let response = http_ok(
-            r#"{"results":[{"title":"One","url":"https://one.example","highlights":["first"]}]}"#,
-        );
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancellation = AgentCancellation::new(Arc::clone(&cancel));
+    fn mock_call(
+        operation: &str,
+        response: String,
+    ) -> (anyhow::Result<ToolResult>, String, ToolRuntime) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let (tx, rx) = mpsc::channel();
-        let handle = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0_u8; 16384];
-            let n = stream.read(&mut buf).unwrap();
-            tx.send(String::from_utf8_lossy(&buf[..n]).to_string())
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
-            cancel.store(true, Ordering::SeqCst);
-            let _ = stream.write_all(response.as_bytes());
+            let mut bytes = Vec::new();
+            loop {
+                let mut buffer = [0; 4096];
+                let count = socket.read(&mut buffer).unwrap();
+                if count == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&buffer[..count]);
+                if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let header = String::from_utf8_lossy(&bytes[..end]);
+                    let length: usize = header
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|n| n.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if bytes.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let _ = socket.write_all(response.as_bytes());
+            String::from_utf8(bytes).unwrap()
         });
-        let client = ExaClient::for_test(&format!("http://{address}"));
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<WebSearchArgs>(json!({"queries":["one", "two"]}))
+        let value = if operation == "search" {
+            json!({"operation":"search", "query":"Rust docs", "limit":2, "domainFilter":[" example.com ", "-old.example.com"], "recencyFilter":"week"})
+        } else {
+            json!({"operation":"open", "url":"https://1.1.1.1/page"})
+        };
+        let args = serde_json::from_value::<WebArgs>(value)
             .unwrap()
             .validate()
             .unwrap();
-
-        let result = runtime.web_search_with_client_cancellable(args, &client, &cancellation);
-        handle.join().unwrap();
-        let first_request = rx.recv().unwrap();
-
-        assert!(
-            first_request.contains("\"query\":\"one\""),
-            "{first_request}"
-        );
-        assert!(!result.success);
-        assert_eq!(result.content, "prompt canceled");
-        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
-    }
-
-    #[test]
-    fn oversized_success_response_is_rejected_before_json_parse() {
-        let oversized = "{".repeat(EXA_RESPONSE_MAX_BYTES + 1);
-        let response = http_ok(&oversized);
-        let (base, _rx, handle) = fake_server(Box::leak(response.into_boxed_str()));
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<CodeSearchArgs>(json!({"query":"rust"}))
-            .unwrap()
-            .validate()
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(2))
+            .build()
             .unwrap();
-
-        let result = runtime.code_search_with_client(args, &client);
-        handle.join().unwrap();
-
-        assert!(!result.success);
-        assert!(result.content.contains("exceeded"), "{}", result.content);
-        assert!(
-            !result.content.contains("malformed JSON"),
-            "{}",
-            result.content
+        let result = runtime.web_with_client(
+            args,
+            &client,
+            &format!("http://{address}"),
+            "test-key",
+            &AgentCancellation::default(),
         );
+        (result, server.join().unwrap(), runtime)
     }
 
-    #[test]
-    fn aggregate_search_errors_preserves_first_message_and_any_flags() {
-        let error = aggregate_search_errors(vec![
-            ExaToolError::timeout("first timeout"),
-            ExaToolError::status(StatusCode::TOO_MANY_REQUESTS, "rate limited".to_string()),
-        ]);
-
-        assert_eq!(error.message, "first timeout");
-        assert!(error.timeout);
-        assert!(error.rate_limited);
-    }
-
-    #[test]
-    fn web_search_all_failed_metadata_rate_limited_from_any_error() {
-        let first = "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nfirst".to_string();
-        let second = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\nsecond".to_string();
-        let (base, _rx, handle) = fake_server_responses(vec![first, second]);
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<WebSearchArgs>(json!({"queries":["one", "two"]}))
-            .unwrap()
-            .validate()
-            .unwrap();
-
-        let result = runtime.web_search_with_client(args, &client);
-        handle.join().unwrap();
-
-        assert!(!result.success);
-        assert_eq!(result.metadata[meta::QUERY_COUNT], 2);
-        assert_eq!(result.metadata[meta::RATE_LIMITED], true);
-    }
-
-    #[test]
-    fn web_search_multi_query_keeps_sections_distinct() {
-        let first = http_ok(
-            r#"{"results":[{"title":"One","url":"https://one.example","highlights":["first"]}]}"#,
-        );
-        let second = http_ok(
-            r#"{"results":[{"title":"Two","url":"https://two.example","highlights":["second"]}]}"#,
-        );
-        let (base, rx, handle) = fake_server_responses(vec![first, second]);
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<WebSearchArgs>(json!({"queries":["one", "two"]}))
-            .unwrap()
-            .validate()
-            .unwrap();
-        let result = runtime.web_search_with_client(args, &client);
-        handle.join().unwrap();
-        let first_request = rx.recv().unwrap();
-        let second_request = rx.recv().unwrap();
-        assert!(
-            first_request.contains("\"query\":\"one\""),
-            "{first_request}"
-        );
-        assert!(
-            second_request.contains("\"query\":\"two\""),
-            "{second_request}"
-        );
-        assert!(result.success, "{}", result.content);
-        assert!(result.content.contains("# one"));
-        assert!(result.content.contains("# two"));
-        assert_eq!(result.metadata[meta::QUERY_COUNT], 2);
-        assert_eq!(result.metadata[meta::TOTAL_RESULTS], 2);
-    }
-
-    #[test]
-    fn web_search_trims_query_before_request() {
-        let response = http_ok(
-            r#"{"results":[{"title":"Rust","url":"https://rust.example","highlights":["safe"]}]}"#,
-        );
-        let (base, rx, handle) = fake_server(response.leak());
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<WebSearchArgs>(json!({
-            "queries":[" rust "]
-        }))
-        .unwrap()
-        .validate()
-        .unwrap();
-
-        assert_eq!(args.normalized_queries(), vec!["rust".to_string()]);
-        let result = runtime.web_search_with_client(args, &client);
-        handle.join().unwrap();
-        let request = rx.recv().unwrap();
-
-        assert!(request.contains("\"query\":\"rust\""), "{request}");
-        assert!(!request.contains("\"query\":\"\""), "{request}");
-        assert!(result.success, "{}", result.content);
-    }
-
-    #[test]
-    fn truncation_markers_fit_within_documented_caps() {
-        let mut truncated = false;
-        let clipped = truncate_text(
-            &"x".repeat(WEB_INLINE_SOURCE_MAX_BYTES + 50),
-            WEB_INLINE_SOURCE_MAX_BYTES,
-            &mut truncated,
-        );
-        assert!(truncated);
-        assert!(clipped.ends_with(TRUNCATION_MARKER));
-        assert!(clipped.len() <= WEB_INLINE_SOURCE_MAX_BYTES);
-
-        let mut output = "x".repeat(TOOL_OUTPUT_MAX_BYTES + 50);
-        assert!(enforce_output_cap(&mut output));
-        assert!(output.ends_with(TRUNCATION_MARKER));
-        assert!(output.len() <= TOOL_OUTPUT_MAX_BYTES);
-    }
-
-    #[test]
-    fn code_search_enriches_query_and_formats_context() {
-        let body = r#"{"results":[{"title":"Reqwest docs","url":"https://docs.rs/reqwest","text":"Client::builder().timeout(Duration::from_secs(20))","highlights":["blocking client timeout example"]}]}"#;
-        let response = http_ok(body);
-        let (base, rx, handle) = fake_server(Box::leak(response.into_boxed_str()));
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<CodeSearchArgs>(
-            json!({"query":"reqwest timeout","maxTokens":1000}),
+    fn http_response(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
         )
-        .unwrap()
-        .validate()
-        .unwrap();
-        let result = runtime.code_search_with_client(args, &client);
-        handle.join().unwrap();
-        let request = rx.recv().unwrap();
-        assert!(
-            request.contains("reqwest timeout official documentation code examples GitHub"),
-            "{request}"
-        );
-        assert!(result.success, "{}", result.content);
-        assert!(result.content.contains("# Code search: reqwest timeout"));
-        assert!(result.content.contains("## Context"));
-        assert!(result.content.contains("https://docs.rs/reqwest"));
     }
 
     #[test]
-    fn http_status_errors_are_redacted_and_rate_limited() {
-        let body = "EXA_API_KEY=sk-statusSecret123456 Bearer abcdefghijk";
+    fn exa_endpoints_return_references_and_reuse_cached_content() {
+        let body = json!({"results":[{"url":"https://1.1.1.1/page", "title":"Docs", "text":"Rust docs: cached needle"}]}).to_string();
+        for operation in ["search", "open"] {
+            let (outcome, request, runtime) = mock_call(operation, http_response("200 OK", &body));
+            let result = outcome.unwrap();
+            assert!(result.success, "{}", result.content);
+            let endpoint = if operation == "search" {
+                "search"
+            } else {
+                "contents"
+            };
+            assert!(request.starts_with(&format!("POST /{endpoint} HTTP/1.1")));
+            assert!(request.contains("x-api-key: test-key"));
+            let body: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            if operation == "search" {
+                assert_eq!(body["query"], "Rust docs");
+                assert_eq!(body["numResults"], 2);
+                assert_eq!(body["contents"]["text"]["maxCharacters"], 10000);
+                assert_eq!(body["includeDomains"], json!(["example.com"]));
+                assert_eq!(body["excludeDomains"], json!(["old.example.com"]));
+                let date = chrono::NaiveDate::parse_from_str(
+                    body["startPublishedDate"].as_str().unwrap(),
+                    "%Y-%m-%d",
+                )
+                .unwrap();
+                assert!((7..=8).contains(&(Utc::now().date_naive() - date).num_days()));
+            } else {
+                assert_eq!(body["urls"], json!(["https://1.1.1.1/page"]));
+                assert_eq!(body["text"]["maxCharacters"], 10000);
+                for key in ["includeDomains", "excludeDomains", "startPublishedDate"] {
+                    assert!(body.get(key).is_none());
+                }
+            }
+            let reference = runtime.web_cache.lock().unwrap().pages[0].reference.clone();
+            assert!(result.content.contains(&reference));
+            let found = runtime.dispatch(
+                "web",
+                json!({"operation":"find", "reference":reference, "query":"needle"}),
+            );
+            assert!(found.success);
+            assert_eq!(found.metadata["matches"], 1);
+        }
+    }
+
+    #[test]
+    fn exa_errors_bounds_and_unsafe_results_fail_safely() {
+        for status in ["401 Unauthorized", "429 Too Many Requests", "302 Found"] {
+            let (outcome, _, _) =
+                mock_call("search", http_response(status, "secret provider body"));
+            let result = outcome.unwrap();
+            assert!(!result.success);
+            assert!(!result.content.contains("secret provider body"));
+            assert_eq!(result.metadata["rate_limited"], status.starts_with("429"));
+        }
+        let (outcome, _, _) = mock_call("open", http_response("200 OK", "not-json"));
+        assert!(outcome.unwrap_err().to_string().contains("malformed JSON"));
         let response = format!(
-            "HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
-            body.len(),
-            body
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            RESPONSE_MAX_BYTES + 1
         );
-        let (base, _rx, handle) = fake_server(Box::leak(response.into_boxed_str()));
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<CodeSearchArgs>(json!({"query":"rust"}))
-            .unwrap()
-            .validate()
-            .unwrap();
-        let result = runtime.code_search_with_client(args, &client);
-        handle.join().unwrap();
+        assert!(
+            mock_call("open", response)
+                .0
+                .unwrap_err()
+                .to_string()
+                .contains("byte limit")
+        );
+        let body = json!({"results":[{"url":"http://127.0.0.1/private", "text":"private marker"}]})
+            .to_string();
+        let (outcome, _, runtime) = mock_call("open", http_response("200 OK", &body));
+        let result = outcome.unwrap();
         assert!(!result.success);
-        assert!(result.content.contains("429"));
-        assert!(result.content.contains("<redacted>"));
-        assert!(!result.content.contains("sk-statusSecret"));
-        assert_eq!(result.metadata[meta::RATE_LIMITED], true);
+        assert!(!result.content.contains("private marker"));
+        assert!(runtime.web_cache.lock().unwrap().pages.is_empty());
+        let (outcome, _, _) = mock_call(
+            "open",
+            http_response(
+                "200 OK",
+                r#"{"results":[],"statuses":[{"status":"error"}]}"#,
+            ),
+        );
+        assert!(!outcome.unwrap().success);
     }
 
     #[test]
-    fn malformed_json_and_timeout_return_tool_failures() {
-        let response = http_ok("not-json");
-        let (base, _rx, handle) = fake_server(Box::leak(response.into_boxed_str()));
-        let client = ExaClient::for_test(&base);
+    fn cache_redacts_bounds_and_cancellation_prevents_access() {
+        let mut cache = WebCache::default();
+        let text = format!(
+            "EXA_API_KEY=sk-testSecret123456\n{}",
+            "界".repeat(PAGE_MAX_BYTES)
+        );
+        let page = cache.insert("https://1.1.1.1/page".into(), "title".into(), text);
+        assert!(page.truncated);
+        assert!(page.text.len() <= PAGE_MAX_BYTES);
+        assert!(!page.text.contains("sk-testSecret123456"));
+        let output = page_result(&page);
+        assert!(output.content.len() <= OUTPUT_MAX_BYTES);
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<CodeSearchArgs>(json!({"query":"rust"}))
-            .unwrap()
-            .validate()
-            .unwrap();
-        let result = runtime.code_search_with_client(args, &client);
-        handle.join().unwrap();
-        assert!(!result.success);
-        assert!(result.content.contains("malformed JSON"));
+        let (cancellation, handle) = AgentCancellation::default().child_token();
+        handle.cancel();
+        let args =
+            serde_json::from_value::<WebArgs>(json!({"operation":"open","reference":"missing"}))
+                .unwrap();
+        assert_eq!(
+            runtime.web(args, &cancellation).unwrap_err().to_string(),
+            "prompt canceled"
+        );
+    }
 
-        let response = http_ok(r#"{"results":[]}"#);
-        let (base, _rx, handle) =
-            fake_server_with_delay(Box::leak(response.into_boxed_str()), Duration::from_secs(1));
-        let client = ExaClient::for_test(&base);
-        let args = serde_json::from_value::<CodeSearchArgs>(json!({"query":"rust"}))
-            .unwrap()
-            .validate()
-            .unwrap();
-        let result = runtime.code_search_with_client(args, &client);
-        let _ = handle.join();
-        assert!(!result.success);
-        assert_eq!(result.metadata[meta::TIMEOUT], true);
+    #[test]
+    fn cached_find_paginates_unicode_and_misses_explicitly() {
+        let mut cache = WebCache::default();
+        let page = cache.insert(
+            "https://example.com".into(),
+            "title".into(),
+            "é needle one\nneedle two".into(),
+        );
+        let first = find_page(&page, "needle", 1, 0);
+        assert!(first.content.contains("needle one"));
+        assert_eq!(first.metadata["next_offset"], 1);
+        let second = find_page(&page, "needle", 1, 1);
+        assert_eq!(second.metadata["has_more"], false);
+        assert_eq!(find_page(&page, "absent", 5, 0).metadata["matches"], 0);
+        assert!(
+            cache
+                .get("unknown")
+                .unwrap_err()
+                .to_string()
+                .contains("cache miss")
+        );
+        assert_eq!(
+            cache
+                .insert(page.url.clone(), page.title.clone(), page.text.clone())
+                .reference,
+            page.reference
+        );
+        for n in 0..CACHE_MAX_PAGES {
+            cache.insert(
+                format!("https://example.com/{n}"),
+                String::new(),
+                "text".into(),
+            );
+        }
+        assert!(cache.get(&page.reference).is_err());
+    }
+
+    #[test]
+    fn fresh_duplicate_reference_survives_full_cache_insertion() {
+        let mut cache = WebCache::default();
+        let pages: Vec<_> = (0..CACHE_MAX_PAGES)
+            .map(|n| cache.insert(format!("https://1.1.1.1/{n}"), String::new(), "text".into()))
+            .collect();
+        let oldest = &pages[0];
+        let duplicate = cache.insert(
+            oldest.url.clone(),
+            oldest.title.clone(),
+            oldest.text.clone(),
+        );
+        let fresh = cache.insert("https://1.1.1.1/new".into(), String::new(), "new".into());
+        assert_eq!(duplicate.reference, oldest.reference);
+        assert_eq!(cache.get(&duplicate.reference).unwrap().text, oldest.text);
+        assert_eq!(cache.get(&fresh.reference).unwrap().text, "new");
+        assert!(cache.get(&pages[1].reference).is_err());
+        assert_eq!(cache.pages.len(), CACHE_MAX_PAGES);
+    }
+
+    #[test]
+    fn operation_validation_rejects_mixed_arguments() {
+        for value in [
+            json!({"operation":"find", "query":"x", "url":"https://example.com"}),
+            json!({"operation":"open","url":"https://example.com","reference":"x"}),
+            json!({"operation":"search","query":" ","limit":0}),
+        ] {
+            assert!(
+                serde_json::from_value::<WebArgs>(value)
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn public_url_rejects_credentials_and_private_networks() {
+        for url in [
+            "http://127.0.0.1",
+            "http://10.0.0.1",
+            "https://user:pass@example.com",
+            "file:///tmp/test",
+            "https://1.1.1.1/?%74oken=opaqueSecret123",
+            "https://1.1.1.1/?safe=yes&%61pi%5fkey=opaqueSecret123",
+            "https://1.1.1.1/#%74oken=opaqueSecret123",
+            "https://1.1.1.1/#safe=yes&%61ccess_token=opaqueSecret123",
+        ] {
+            assert!(validate_url(url, &AgentCancellation::default()).is_err());
+        }
+        assert!(
+            validate_url(
+                "https://1.1.1.1/?%71=docs&input_tokens=10#section",
+                &AgentCancellation::default()
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn cached_runtime_calls_need_no_api_key_or_network() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let page = runtime.web_cache.lock().unwrap().insert(
+            "https://example.com".into(),
+            "title".into(),
+            "find this cached text".into(),
+        );
+        let cloned = runtime.clone();
+        let found = cloned.dispatch(
+            "web",
+            json!({"operation":"find","reference":page.reference,"query":"cached"}),
+        );
+        assert!(found.success, "{}", found.content);
+        assert_eq!(found.metadata["matches"], 1);
+        assert!(
+            cloned
+                .dispatch(
+                    "web",
+                    json!({"operation":"open","reference":page.reference})
+                )
+                .content
+                .contains("cached text")
+        );
     }
 }

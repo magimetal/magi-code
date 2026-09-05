@@ -8,8 +8,6 @@ Choose a tool below, then check its path, output, and credential limits before u
 | --- | --- |
 | `read` | Read known local files, internal resources, or public URLs. Local output supplies tags and line anchors for `hash_edit`; see [reading files](#reading-files). |
 | `bash` / `shell` | Run non-interactive commands in the active cwd with configurable preflight, timeout, and bounded output. The host shell has no OS sandbox; see [environment profiles](security.md#subprocess-environment-boundaries). |
-| `browser` | Control a browser through external `dev-browser` CLI with strict commands, serialized session state, and bounded stdout/stderr. Supports headless/headed managed Chromium and connect mode. |
-| `web_extract` | Conditional static-HTML extraction through a separately installed compatible external `ax`. Accepts typed `url` + `operation` input for outline/locate/CSS text/attribute/count/rows/table operations; the provider schema and prompt mention it only when compatibility probes accept `ax` for the current provider-run invocation and the tool is enabled. |
 | `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Use for anchored changes to existing files. |
 | `write` | Create or fully replace a file; both `path` and `content` are required. Empty content is allowed, replacement is atomic, parent directories are created recursively, UTF-8 content is capped at 1 MiB, and final symlink targets are rejected. Relative paths resolve from cwd; absolute behavior follows `capabilities.tools.write.absolute_paths`. Use for new files or complete replacements. |
 | `grep` | Bounded, in-process content search with OR patterns, ranked/raw modes, pagination, and partial-scan metadata. No external `rg` is needed. |
@@ -18,8 +16,7 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `ast_grep` | Run external ast-grep. Explicit single-file paths pass through directly. Directory paths are expanded to visible regular files by shared git/P4-aware workspace walking, then passed explicitly after `--`; ignored files, including P4IGNORE files, are never scanned or rewritten. Empty visible worksets return successful no-match. |
 | `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `capabilities.tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
 | `subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
-| `web_search` | Search current public web information through EXA REST `/search`. Requires `queries` with 1–5 trimmed, nonblank strings; each query item is at most 512 characters. Use one item for a single search or multiple items to batch, processed sequentially in input order. Also accepts `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare ASCII domains (domain.com includes; -domain.com excludes). A domain portion is at most 253 characters; an optional leading `-` makes an exclusion item up to 254 characters. Inline source content is capped at 2,000 UTF-8 bytes/source and 8,000 UTF-8 bytes/query; output is capped at 48 KiB. Requires `EXA_API_KEY`. |
-| `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and approximate `maxTokens` 1,000–10,000 (default 5,000); each unit is roughly 4 UTF-8 bytes and output may truncate. Query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
+| `web` | Public research and programming documentation through Exa. `search` accepts a query; `open` accepts a public URL or cached reference; `find` searches cached text without refetching. See below. |
 
 
 ## URL routing
@@ -29,42 +26,35 @@ Choose the narrowest URL-capable tool:
 | Need | Tool | Use |
 | --- | --- | --- |
 | Public unauthenticated plain text, Markdown, or JSON ordinary GET | `read` | Bounded native fetch/readability; no JavaScript or interaction. |
-| Static HTML structure | `web_extract` | Outline, text locate, CSS-selector text/attribute/count, rows, or tables, when a compatible external `ax` is available. |
-| JavaScript or browser state | `browser` | Interaction, cookies, auth/session state, rendered behavior, visual checks, or screenshots. |
+| Public research and page passages | `web` | Search, open, and find; no browser interaction or CSS extraction. |
 | Custom or non-public HTTP work | `bash` | Custom methods, headers, bodies, redirect control, binary downloads, private/local services, or an explicit request. |
 
 This is routing guidance, not a change to runtime boundaries. Native URL reads retain bounded readability extraction for substantial HTML. Never block or rewrite `curl`.
 
-## `web_extract` contract
+## `web` contract
 
-`web_extract` is conditional. If `capabilities.tools.web_extract.ax_path` is set, that configured path is authoritative and magi-code does not fall back to `PATH`; if unset, it searches `PATH`. Blank or whitespace-only values are invalid. Absolute paths are recommended; relative configured paths are accepted and resolved/canonicalized during provider-run setup. Compatibility is probed with `ax --version` and `ax --help`; accepted output must report a version in the supported range `>=0.1.25,<0.2.0`, identify `ax`, support source/stdin input, and advertise the required extraction capabilities. Detection runs once per provider-run invocation, caching the resolved path and version for that invocation and inherited subagents; it does not copy, hash, or cryptographically pin the binary. If no compatible `ax` is available or `web_extract` is in `capabilities.tools.disabled`, the runtime tool and every provider-visible routing mention are omitted.
-
-All eight provider-schema keys are required: `url`, `operation`, `query`, `selector`, `attribute`, `fields`, `limit`, and `offset`. Set unused arguments to `null`. Unknown fields and invalid combinations are rejected.
-
-| Operation | Required values besides `url` and `operation` |
-| --- | --- |
-| `outline` | None |
-| `locate` | `query` |
-| `text`, `table` | `selector` |
-| `attribute` | `selector`, `attribute` |
-| `count` | `selector`; `limit` and `offset` must be null |
-| `rows` | Non-empty `selector` and `fields`; each field requires `name`, `selector`, and nullable `attribute` |
-
-Supported operations accept bounded `limit` and `offset` pagination. Example:
+Use one operation per call; omit unused fields or set them to null:
 
 ```json
-{ "url": "https://example.com/catalog", "operation": "rows", "query": null, "selector": ".item", "attribute": null, "fields": [{ "name": "title", "selector": "h2", "attribute": null }, { "name": "href", "selector": "a", "attribute": "href" }], "limit": null, "offset": null }
+{"operation":"search","query":"Rust official release notes","limit":5,"domainFilter":["rust-lang.org","-old.rust-lang.org"],"recencyFilter":"month"}
+{"operation":"open","url":"https://www.rust-lang.org/"}
+{"operation":"open","reference":"web:<reference from a result>"}
+{"operation":"find","reference":"web:<reference from a result>","query":"Rust","limit":5,"offset":0}
 ```
 
-Only public HTTP(S), successful HTML GETs (`text/html` or `application/xhtml+xml`) are accepted. There are no redirects, authentication, custom headers, cookies, request bodies, custom methods, local/private destinations, or JavaScript rendering; arbitrary `ax` arguments and `ax` URL fetching/cache are also unavailable. The protected magi-code fetch validates public resolved IPs, pins DNS addresses, uses no ambient proxy, and bounds DNS/connect to 5s, the request to 15s, and the response body to 512 KiB. HTML is decoded using BOM, response-header, or meta charset information before it is sent to `ax` through stdin.
-
-The detected absolute `ax` executable runs directly with a minimized environment; probes retain a limited OS/runtime allowlist, and Windows retains required startup variables. It is bounded to 30s, 64 KiB stdout, and 16 KiB stderr. Failed or unsafe runs discard parser output rather than returning fetched HTML; successful output is sanitized and bounded. Magi-code never installs `ax`, which is not Cargo-bundled. Use the separate official [ax install guidance](https://ax.yusuke.run/#install).
-
-Input and result limits include URL 2,048 characters, query 512, selector 512, attribute 128, at most 16 row fields, field names 64 characters, `limit` at most 200, and `offset` at most 1,000,000.
+- Search and URL open use fixed Exa `/search` and `/contents` endpoints, with environment-only `EXA_API_KEY` and no MCP fallback. Programming research uses the same search operation.
+- Query: 1–512 characters after trimming. URL: at most 2,048 UTF-8 bytes. Search results/find passages: 1–10, default 5. Find offset counts skipped matches, defaults to 0, and is capped at 40,000.
+- Search-only filters: `domainFilter` accepts at most 20 bare ASCII domains (253 characters per domain, 63 per label); prefix `-` to exclude. No schemes, ports, paths, whitespace, empty labels, or leading/trailing label hyphens. Entries are trimmed. Includes/excludes map to Exa `includeDomains`/`excludeDomains`. `recencyFilter` accepts only `day`, `week`, `month`, or `year`, mapping to `startPublishedDate` at the current UTC date minus 1, 7, 30, or 365 days. It filters publication dates, not crawl freshness. Filters must be omitted or null for open/find; no aliases or query batches.
+- Only public HTTP(S) URLs are accepted. Credentials and sensitive URL parameters are rejected. Resolved private/local addresses are rejected before submitting URLs to Exa; returned URLs are checked too. Exa performs its own fetching; this is not the direct, DNS-pinned `read` transport.
+- Exa text requests are capped at 10,000 characters per page. Responses are capped at 2 MiB, cached text at 40,000 bytes per page, and tool output at 48 KiB. Connect/request timeouts are 5s/20s; cancellation is checked around network work.
+- Search shows source URLs, stable references, and bounded excerpts. Cached open returns the stored text. Find is case-sensitive literal matching and returns bounded surrounding passages with byte positions and pagination metadata. No matches means no matches in the cached excerpt, not necessarily the entire page.
+- The runtime stores at most 64 immutable page snapshots, evicting the oldest. Runtime clones share this cache. It is not persisted or restored from sessions; an expired or unknown reference fails explicitly without network work. Reopen the public URL to obtain a new reference.
+- Freshness limitation: URL open returns Exa-provided text, not a guaranteed live fetch. Cached open returns the same stored snapshot without refreshing it. Output does not provide publication, crawl, or fetch timestamps; do not infer them or treat a new reference as proof of fresh content.
+- Built-in `browser`, `web_extract`, `web_search`, and `code_search` were removed. No ax/dev-browser setup is needed. Browser automation can be supplied separately through skills; skills are unchanged.
 
 ## Visible tool output
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `hash_edit` calls appear as soon as they start with `STATUS: running`, safe input-byte metadata, and then resolve with the final success/failure block. When opt-in LSP edit injection has fresh diagnostics, the diagnostics text is appended to the same successful `write`/`hash_edit` tool result. `browser` calls appear while running and show safe command/mode/action/exit/truncation metadata without generated JavaScript or binary screenshot data. `read` calls show requested path values instead of path counts. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`hash_edit` entries do not include file contents or edit replacement payloads. Mission Control may additionally show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff; both are display-only and are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes, with status, safe metadata, and bounded output. `write` and `hash_edit` show pending state without file contents or edit payloads. `web` shows query/result/truncation metadata and redacts credential-shaped text. `read` shows requested paths. Subagents show aggregate summaries, not raw child output. Mission Control edit previews remain display-only.
 
 ```text
 STATUS: success
@@ -97,38 +87,6 @@ Use `paths` for known files or resources:
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
 - `hash_edit` anchors must use the newest tag and visible line numbers from the most recent `read` or successful `hash_edit` response for that file. Stale-tag failures mean re-read first, then retry with fresh anchors.
 
-## Browser sessions
-
-Install the external browser CLI:
-
-```sh
-npm install -g dev-browser
-dev-browser install
-```
-
-Provider calls require all four keys. Direct runtime callers may omit transport fields for managed headless defaults:
-
-```json
-{
-  "command": "open https://example.com",
-  "mode": null,
-  "connectUrl": null,
-  "ignoreHttpsErrors": null
-}
-```
-
-Rules:
-
-- All four provider-schema keys are required so strict function-calling adapters preserve the contract. `null` means “not supplied” for transport fields; direct runtime callers may omit those fields.
-- `mode: null` defaults to managed headless. `mode` also accepts `headless`, `headed`, or `connect`.
-- `connectUrl` must be a CDP URL with `mode: "connect"` and `null` otherwise. Connect mode accepts `false` or `null` for `ignoreHttpsErrors`; `true` is valid only for managed modes.
-- Accepted command grammar: `open <url>`, `snapshot [-i]`, `click <@ref>`, `fill <@ref> <text>`, `type <@ref> <text>`, `select <@ref> <value>`, `press <key>`, `scroll <up|down|left|right> [px]`, `get title|url|text [@ref]`, `wait <@ref|ms>`, `screenshot [--full]`, `close`.
-- Refs accept `@e12` or `e12`; snapshots rewrite `[ref=e12]` to `@e12` for follow-up commands.
-- Browser calls are serialized, use page name `main`, run `dev-browser` directly without shell, and never call global `dev-browser stop`. On Unix, `close`, cancellation/error cleanup, and final `ToolRuntime` release send the daemon's scoped `browser-stop` request for only the random instance owned by that runtime.
-- Non-zero `dev-browser` exits return recoverable tool failure content. Missing CLI reports install instructions. Timeout, cancellation, and output caps terminate the child process tree; Unix cancellation also releases the detached daemon-managed browser instance.
-- Screenshots return `Screenshot saved: <path>` text only; magi-code does not inline image bytes in this first pass.
-
-For a headed local page, use `mode: "headed"` and optionally `ignoreHttpsErrors: true`. For an attached browser, repeat `mode: "connect"` and its `connectUrl` on follow-up calls.
 
 ## Finding paths
 
@@ -218,10 +176,8 @@ LSP edit diagnostics are opt-in and workspace-bound. Missing, slow, crashed, sta
 - `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
-- `browser` uses `Command::new("dev-browser")` directly, never a shell. Provider text is parsed by strict grammar and every generated JavaScript string literal is JSON-quoted. Temporary scripts live in a unique OS temp directory and are removed after each call. Browser sessions are named per `ToolRuntime`, cloned runtimes share serialized state, and Unix cleanup sends a bounded, per-name daemon request rather than stopping the shared daemon. `close` closes page `main` and releases that named instance; final runtime release is a fallback when `close` was omitted. Connected external Chrome is disconnected, not terminated.
-- `web_search` and `code_search` use direct EXA REST only, require `EXA_API_KEY` in the process environment, do not use `MC_API_KEY`/`OPENAI_API_KEY`, do not read EXA keys from settings/auth files, and have no MCP or `fetch_content` fallback.
-- `web_extract` uses only the protected public fetch and bounded parser described [above](#web_extract-contract); it never passes URLs, credentials, or arbitrary arguments to `ax`.
-- Search and browser outputs are bounded: `grep` content output is capped at 64 KiB, browser stdout is capped at 64 KiB, browser stderr at 16 KiB with a 60s timeout, EXA connect timeout 5s, request timeout 20s, web inline content 2,000 UTF-8 bytes/source and 8,000 UTF-8 bytes/query, code context up to `maxTokens * 4` UTF-8 bytes (clamped 4,000–40,000), and EXA provider-visible tool output 48 KiB with explicit `[truncated]` markers.
+- `web` uses direct Exa REST only, requires environment-only `EXA_API_KEY` for network operations, and has no MCP fallback. Public URL checks, timeouts, bounded snapshots, and output limits are described [above](#web-contract).
+- `grep` output is capped at 64 KiB; `web` output is capped at 48 KiB with explicit truncation metadata.
 - Classic/print output generally follows tool result content; `subagents` shows only safe summaries. Mission Control has separate [transcript-card and Selected Activity Detail projections](mission-control-tui.md). Compression changes only provider-visible results; local/session raw results remain unchanged. Do not ask tools to read or print secrets unless you accept them in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 

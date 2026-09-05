@@ -122,7 +122,6 @@ fn prepare_with_codex_auth<'config>(
         settings.clone(),
         options.mcp.clone(),
         Arc::clone(&disabled_tools),
-        true,
     )?
     .with_skills(skills);
     let herdr_reporter = options.herdr_reporter.clone();

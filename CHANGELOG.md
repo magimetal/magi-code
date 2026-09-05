@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Consolidated web and code search into one Exa-backed `web` tool with search, open, cached find, and domain/date filters. Removed built-in browser and HTML extraction tools and their settings; direct URL reads remain available and skills are unchanged.
 - Removed the `repo_map` built-in tool, its settings, prompts, and display cards; repository discovery remains available through `find`, `grep`, and `ast_grep`.
 - Updated Mission Control selected subagent cards to compare whole-run and latest cache-read coverage while preserving usage across reload.
 - Removed automatic disk context snapshots and the unused cache-directory builder; existing files and in-memory replay/token caches remain untouched.

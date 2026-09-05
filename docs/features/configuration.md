@@ -225,19 +225,15 @@ For image inspection, configure a vision model and optional byte limit:
 }
 ```
 
-### Web extraction and search
+### Web research
 
-`web_extract` requires separately installed [ax](https://ax.yusuke.run/) ([install guidance](https://ax.yusuke.run/#install)), version `>=0.1.25,<0.2.0`. It is neither bundled nor a Cargo dependency; magi-code never installs it or rewrites `curl`.
-
-Optional `capabilities.tools.web_extract.ax_path` is authoritative when set, with no `PATH` fallback. Unset uses `PATH`; blank/whitespace-only values fail. Absolute paths are recommended; relative paths are accepted and canonicalized during provider-run setup. Version/help probes must identify ax, support source/stdin input, and list required extraction options. Detection runs once per provider-run invocation, caching path/version for that run and inherited subagents; it does not copy, hash, or cryptographically pin the binary. Without compatible ax, or with `web_extract` in `capabilities.tools.disabled`, the tool and its runtime routing mentions disappear.
-
-Search tools use only the process environment:
+`web` search and URL open require the process environment credential below. Cached open/find do not need a credential. There is no ax/dev-browser dependency or web extraction setting.
 
 ```sh
-EXA_API_KEY=<EXA_API_KEY> magi-code --print "Use web_search for current Rust release notes, cite sources."
+EXA_API_KEY=<EXA_API_KEY> magi-code --print "Use web to research current Rust release notes, cite sources."
 ```
 
-`EXA_API_KEY` is for `web_search`/`code_search`, never settings, auth records, sessions, hooks, fixtures, or prompts. Search does not reuse OpenAI keys, `MC_API_KEY`, provider OAuth, bearer headers, or custom-provider keys.
+`EXA_API_KEY` is for `web`, never settings, auth records, sessions, hooks, fixtures, or prompts. Web research does not reuse other provider keys or OAuth and never falls back to MCP.
 
 ### MCP servers
 
@@ -367,7 +363,7 @@ Existing `~/.mc` migrates on first launch only if `MC_HOME` is unset and `~/.mag
 | `ANTHROPIC_API_KEY` | Anthropic credential, before its saved API-key record. |
 | Custom `api_key_env_var` name | Secret custom-provider value read only at runtime. |
 | MCP `{env:VAR_NAME}` reference | Runtime HTTP header value; settings store only the reference. |
-| `EXA_API_KEY` | Search-only secret process credential. |
+| `EXA_API_KEY` | Secret process credential for web search and URL open. |
 | `HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH` | Optional local Herdr reporting. |
 
 Codex durable credentials use provider-keyed OAuth records, not API keys:

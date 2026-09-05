@@ -324,7 +324,7 @@ fn staged_recovery_persistence_failure_stops_before_continuation_request() {
 }
 #[test]
 fn dangling_tool_intent_recovery_finishes_the_promise_segment() {
-    const PROMISE: &str = "Now actually running the browser tool.";
+    const PROMISE: &str = "Now actually running the web tool.";
     let corrective_prompt = crate::agent::recovery::DANGLING_TOOL_INTENT_PROMPT;
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -877,7 +877,7 @@ fn dangling_tool_intent_after_assistant_hook_receives_only_new_response() {
     )
     .unwrap();
     let provider = ScriptedProvider::new(vec![
-        text_done("I'll invoke browser now."),
+        text_done("I'll invoke web now."),
         text_done("final response"),
     ]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -893,7 +893,7 @@ fn dangling_tool_intent_after_assistant_hook_receives_only_new_response() {
         )
         .unwrap();
 
-    assert_eq!(output.text, "I'll invoke browser now.\n\nfinal response");
+    assert_eq!(output.text, "I'll invoke web now.\n\nfinal response");
     let payload: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(temp.path().join("hook.json")).unwrap())
             .unwrap();
