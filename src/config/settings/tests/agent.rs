@@ -200,3 +200,105 @@ fn auto_compaction_trigger_uses_safe_percentage_math_and_boundaries() {
     assert!(!tokens.triggered(u64::MAX - 1, u64::MAX));
     assert!(tokens.triggered(u64::MAX, 1));
 }
+
+#[test]
+fn summarizer_settings_round_trip_and_validate_overrides() {
+    let defaults: Settings = serde_json::from_str("{}").unwrap();
+    assert!(!defaults.summarizer.auto_start);
+    assert!(defaults.summarizer.provider.is_none());
+    assert!(defaults.summarizer.model.is_none());
+    assert!(defaults.summarizer.reasoning.is_none());
+    assert!(defaults.summarizer.prompt.is_none());
+    let configured = json!({"schema_version": 2, "agent": {"summarizer": {
+        "auto_start": true, "provider": "anthropic", "model": "summary-model",
+        "reasoning": "high", "prompt": "Summarize decisions.\nKeep open questions."
+    }}});
+    let settings: Settings = serde_json::from_value(configured.clone()).unwrap();
+    validate_settings(&settings).unwrap();
+    assert_eq!(settings.summarizer.reasoning, Some(ThinkingLevel::High));
+    let serialized = serde_json::to_value(&settings).unwrap();
+    assert_eq!(
+        serialized["agent"]["summarizer"],
+        configured["agent"]["summarizer"]
+    );
+    assert_eq!(
+        serde_json::from_value::<Settings>(serialized).unwrap(),
+        settings
+    );
+    for invalid in [
+        json!({"provider": " "}),
+        json!({"model": "bad model"}),
+        json!({"prompt": "\n "}),
+        json!({"reasoning": "invalid"}),
+        json!({"auto_start": "yes"}),
+    ] {
+        assert!(
+            parse_validated_settings(&json!({"agent": {"summarizer": invalid}}).to_string())
+                .is_err()
+        );
+    }
+    for partial in [
+        json!({"provider": "anthropic"}),
+        json!({"model": "summary-model"}),
+    ] {
+        parse_validated_settings(&json!({"agent": {"summarizer": partial}}).to_string()).unwrap();
+    }
+}
+
+#[test]
+fn summarizer_project_merge_and_mutations_preserve_unknown_fields() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (paths, local_settings) = paths_with_local_settings(&temp);
+    fs::write(&paths.settings_file, json!({"schema_version": 2, "agent": {"summarizer": {
+        "auto_start": true, "provider": "anthropic", "reasoning": "low", "prompt": "Global prompt",
+        "future": {"keep": true}
+    }}}).to_string()).unwrap();
+    fs::write(
+        &local_settings,
+        json!({"schema_version": 2, "agent": {"summarizer": {
+            "auto_start": false, "model": "project-model", "prompt": "Project prompt"
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let merged = read_settings(&paths).unwrap();
+    assert!(!merged.summarizer.auto_start);
+    assert_eq!(merged.summarizer.provider.as_deref(), Some("anthropic"));
+    assert_eq!(merged.summarizer.model.as_deref(), Some("project-model"));
+    assert_eq!(merged.summarizer.reasoning, Some(ThinkingLevel::Low));
+    assert_eq!(merged.summarizer.prompt.as_deref(), Some("Project prompt"));
+    update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+        settings.summarizer.auto_start = false;
+        settings.summarizer.prompt = Some("Updated global prompt".to_string());
+    })
+    .unwrap();
+    let saved = read_settings_value(&paths);
+    assert_eq!(saved["agent"]["summarizer"]["auto_start"], false);
+    assert_eq!(saved["agent"]["summarizer"]["future"]["keep"], true);
+    assert_eq!(
+        saved["agent"]["summarizer"]["prompt"],
+        "Updated global prompt"
+    );
+    assert_eq!(
+        read_settings(&paths).unwrap().summarizer.prompt.as_deref(),
+        Some("Project prompt")
+    );
+    update_settings_for_scope_preserving_unknown_top_level_fields(
+        &paths,
+        SettingsScope::Project,
+        |settings| settings.summarizer = SummarizerSettings::default(),
+    )
+    .unwrap();
+    let cleared = read_settings(&paths).unwrap().summarizer;
+    assert_eq!(cleared, SummarizerSettings::default());
+    let project: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&local_settings).unwrap()).unwrap();
+    assert_eq!(
+        project["agent"]["summarizer"]["prompt"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        read_settings_value(&paths)["agent"]["summarizer"]["prompt"],
+        "Updated global prompt"
+    );
+}

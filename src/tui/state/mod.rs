@@ -83,7 +83,7 @@ pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 #[cfg(test)]
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 1;
 
-pub(crate) const SUMMARY_TEXT: &str = "Summary functionality coming soon";
+mod summary;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum RightColumnTab {
@@ -274,6 +274,7 @@ pub(crate) struct MissionControlState {
     pub(crate) layout_mode: TuiLayoutMode,
     pub(crate) activity_column_hidden: bool,
     pub(crate) right_column_tab: RightColumnTab,
+    pub(crate) summary: summary::SummaryDisplay,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,

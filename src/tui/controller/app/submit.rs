@@ -56,6 +56,32 @@ impl MissionControlApp {
         _receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
     ) -> bool {
+        if let TuiSubmitCommand::Summarize { enabled, arg } =
+            tui_submit_command(&prompt, &self.commands)
+        {
+            if arg.is_some() {
+                ui_state.status =
+                    "usage: /summarize-start or /summarize-stop (no arguments)".into();
+            } else if self.state.current_session.is_none() {
+                ui_state.focus_summary();
+                ui_state.summary.error =
+                    Some("Start a session before using summary controls.".into());
+                ui_state.status = "No active session to summarize".into();
+            } else {
+                self.poll_summarizer(ui_state);
+                ui_state.summary.requested_enabled = Some(enabled);
+                self.poll_summarizer(ui_state);
+                ui_state.focus_summary();
+                ui_state.status = if enabled {
+                    "Summary start requested"
+                } else {
+                    "Summary stop requested"
+                }
+                .into();
+            }
+            ui_state.commit_prompt_submission();
+            return false;
+        }
         if self
             .worker
             .as_ref()
@@ -185,6 +211,7 @@ impl MissionControlApp {
             ui_state.commit_prompt_submission();
         }
         match command {
+            TuiSubmitCommand::Summarize { .. } => return false,
             TuiSubmitCommand::Fast(command) => {
                 self.handle_fast_mode_command(command, ui_state);
                 return false;

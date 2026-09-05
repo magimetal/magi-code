@@ -24,6 +24,7 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_mcp_servers_settings(&settings.mcp_servers)?;
     validate_lsp_settings(&settings.lsp)?;
     settings.compaction.validate()?;
+    settings.summarizer.validate()?;
     settings.provider_stream.validate()?;
     settings.subagents.validate()?;
     settings.tui.validate()?;

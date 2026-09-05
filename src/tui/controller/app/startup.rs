@@ -322,6 +322,7 @@ impl MissionControlApp {
     }
 
     pub(crate) fn cleanup_after_run(&mut self) -> anyhow::Result<()> {
+        self.summarizer.shutdown();
         self.startup_cancel.store(true, Ordering::SeqCst);
         self.fast_mode_persistence.request_shutdown();
         if let Some(worker) = self.worker.as_ref()

@@ -33,6 +33,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     PruneSessions(Option<&'a str>),
     Fast(FastModeCommand),
     FastUsage,
+    Summarize { enabled: bool, arg: Option<&'a str> },
     Quit,
     Unsupported(&'a str),
     None,
@@ -85,6 +86,7 @@ impl TuiSubmitCommand<'_> {
             }
             Self::Fast(FastModeCommand::Status) | Self::FastUsage => None,
             Self::SystemPrompt
+            | Self::Summarize { .. }
             | Self::Changes
             | Self::Help
             | Self::Quit
@@ -106,6 +108,11 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Login => TuiSubmitCommand::Login(arg),
             BuiltInCommand::Logout => TuiSubmitCommand::Logout(arg),
             BuiltInCommand::Compact => TuiSubmitCommand::Compact(arg),
+            BuiltInCommand::SummarizeStart => TuiSubmitCommand::Summarize { enabled: true, arg },
+            BuiltInCommand::SummarizeStop => TuiSubmitCommand::Summarize {
+                enabled: false,
+                arg,
+            },
             BuiltInCommand::Fast => parse_fast_mode_command(arg)
                 .map(TuiSubmitCommand::Fast)
                 .unwrap_or(TuiSubmitCommand::FastUsage),
@@ -148,6 +155,8 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Logout => "/logout",
             BuiltInCommand::Compact => "/compact",
             BuiltInCommand::Fast => "/fast",
+            BuiltInCommand::SummarizeStart => "/summarize-start",
+            BuiltInCommand::SummarizeStop => "/summarize-stop",
             BuiltInCommand::Theme => "/theme",
             BuiltInCommand::Changes => "/changes",
             BuiltInCommand::Export => "/export",

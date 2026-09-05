@@ -61,6 +61,31 @@ pub(super) fn apply_display_command(
         input::DisplayCommand::StandaloneCtrl { kind, now } => {
             apply_standalone_ctrl(kind, now, ui_state)
         }
+        input::DisplayCommand::ToggleSummary => {
+            ui_state.focus_summary();
+            ui_state.summary.requested_enabled = Some(
+                !ui_state
+                    .summary
+                    .requested_enabled
+                    .unwrap_or(ui_state.summary.enabled),
+            );
+            DisplayApplyResult::changed(true)
+        }
+        input::DisplayCommand::ScrollSummary {
+            down,
+            rows,
+            width,
+            height,
+        } => {
+            let before = ui_state.summary.scroll;
+            let max = ui_state.summary.max_scroll(width, height);
+            ui_state.summary.scroll = if down {
+                before.min(max).saturating_add(rows).min(max)
+            } else {
+                before.min(max).saturating_sub(rows)
+            };
+            DisplayApplyResult::changed(before != ui_state.summary.scroll)
+        }
         input::DisplayCommand::Focus(command) => apply_focus_command(command, ui_state),
         input::DisplayCommand::Prompt(command) => {
             apply_prompt_command(command, ui_state, autocomplete_candidates)
@@ -837,6 +862,24 @@ fn apply_mouse_command(
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn summary_toggle_before_ack_reverses_submitted_intent() {
+        let mut ui = state::MissionControlState::default();
+        apply_display_command(input::DisplayCommand::ToggleSummary, &mut ui, &[]);
+        assert_eq!(ui.summary.take_requested_enabled(), Some(true));
+        apply_display_command(input::DisplayCommand::ToggleSummary, &mut ui, &[]);
+        assert_eq!(ui.summary.take_requested_enabled(), Some(false));
+        ui.summary.apply(crate::summarizer::SummarySnapshot {
+            session_id: "primary".into(),
+            enabled: false,
+            running: false,
+            entries: vec![],
+            error: Some("worker unavailable".into()),
+        });
+        apply_display_command(input::DisplayCommand::ToggleSummary, &mut ui, &[]);
+        assert_eq!(ui.summary.take_requested_enabled(), Some(true));
+    }
 
     fn add_activity(state: &mut state::MissionControlState, id: &str, parent_id: Option<&str>) {
         state.apply_activity_event(crate::output::ActivityEvent::Started {

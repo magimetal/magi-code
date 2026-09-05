@@ -448,6 +448,7 @@ impl MissionControlApp {
         ) {
             Ok(refreshed) => {
                 self.config = refreshed.clone();
+                self.summarizer.refresh_config(&self.config, &self.settings);
                 self.state.auth_state = refreshed.auth_state();
                 self.state.model = model.clone();
                 self.state.config = Some(refreshed.clone());

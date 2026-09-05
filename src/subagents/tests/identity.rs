@@ -40,6 +40,7 @@ fn child_prompt_reuses_parent_agents_and_filtered_skills_without_tool_inventory(
         profiles: BTreeMap::new(),
         subagent_profiles_prompt: None,
         sessions_root: None,
+        parent_session_id: None,
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,

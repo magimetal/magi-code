@@ -104,6 +104,14 @@ pub(crate) fn key_viewports(
         transcript: transcript_viewport,
         activity_tree: activity_tree_viewport,
         detail: detail_viewport,
+        summary: layout.summary.map(|area| {
+            let text = render::content_text_area_for_pane(render::TuiPane::Summary, area);
+            ratatui::layout::Rect {
+                y: text.y.saturating_add(2),
+                height: text.height.saturating_sub(2),
+                ..text
+            }
+        }),
         system_prompt: system_prompt_viewport,
         rewind_modal: render::rewind_modal_text_area(terminal_area).map(|area| {
             input::SystemPromptViewport {

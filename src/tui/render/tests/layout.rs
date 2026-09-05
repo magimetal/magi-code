@@ -155,9 +155,12 @@ fn default_right_column_starts_on_activity_with_tree_and_detail() {
 }
 
 #[test]
-fn summary_renders_exact_placeholder_without_activity_panes() {
+fn summary_renders_controls_status_errors_and_log_without_activity_panes() {
     let mut state = MissionControlState::default();
     state.focus_summary();
+    state.summary.enabled = true;
+    state.summary.entries = vec!["Implemented session controls".into()];
+    state.summary.error = Some("Provider unavailable".into());
     let area = Rect::new(0, 0, 100, 30);
     let layout = layout_for(area, &state);
 
@@ -168,13 +171,14 @@ fn summary_renders_exact_placeholder_without_activity_panes() {
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = rendered_text_in_area(terminal.backend().buffer(), summary);
-    assert_eq!(
-        rendered
-            .matches("Summary functionality coming soon")
-            .count(),
-        1,
-        "{rendered}"
-    );
+    for text in [
+        "[ Stop ]",
+        "Waiting",
+        "Provider unavailable",
+        "Implemented session controls",
+    ] {
+        assert!(rendered.contains(text), "{rendered}");
+    }
     assert!(!rendered.contains("[Alt-A]"), "{rendered}");
 
     let whole_screen = rendered_text_in_area(terminal.backend().buffer(), area);

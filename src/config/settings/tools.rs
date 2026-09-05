@@ -278,20 +278,22 @@ pub(crate) fn default_view_image_max_image_bytes() -> u64 {
 }
 
 pub(crate) fn validate_view_image_identifier(field: &str, value: &str) -> anyhow::Result<String> {
+    validate_model_identifier(&format!("tools.view_image.vision_model.{field}"), value)
+}
+
+pub(super) fn validate_model_identifier(field: &str, value: &str) -> anyhow::Result<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        anyhow::bail!("tools.view_image.vision_model.{field} must not be empty");
+        anyhow::bail!("{field} must not be empty");
     }
     if trimmed
         .chars()
         .any(|ch| ch.is_ascii_control() || ch.is_ascii_whitespace())
     {
-        anyhow::bail!(
-            "tools.view_image.vision_model.{field} must not contain ASCII whitespace or control characters"
-        );
+        anyhow::bail!("{field} must not contain ASCII whitespace or control characters");
     }
     if crate::config::looks_like_secret_value(trimmed) {
-        anyhow::bail!("tools.view_image.vision_model.{field} must not look like a secret value");
+        anyhow::bail!("{field} must not look like a secret value");
     }
     Ok(trimmed.to_string())
 }

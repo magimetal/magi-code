@@ -74,6 +74,28 @@
         },
         "subagents": {
           "$ref": "#/$defs/AgentSubagentsSettingsSchema"
+        },
+        "summarizer": {
+          "$ref": "#/$defs/SummarizerSettings",
+          "default": { "auto_start": false }
+        }
+      }
+    },
+    "SummarizerSettings": {
+      "description": "Independent session summarizer options; omitted selection fields inherit at runtime.",
+      "type": "object",
+      "properties": {
+        "auto_start": {
+          "description": "Enable the summarizer automatically for each session.",
+          "type": "boolean",
+          "default": false
+        },
+        "provider": { "type": ["string", "null"] },
+        "model": { "type": ["string", "null"] },
+        "reasoning": { "anyOf": [{"$ref": "#/$defs/ThinkingLevel"}, {"type": "null"}] },
+        "prompt": {
+          "description": "Replace the built-in summarizer system prompt, rather than append to it.",
+          "type": ["string", "null"]
         }
       }
     },

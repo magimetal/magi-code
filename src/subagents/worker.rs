@@ -123,6 +123,41 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         },
         None => None,
     };
+    // Publish the durable edge before any child provider work starts. Nested runs
+    // share the child store, but append their edge to their immediate parent.
+    if let (Some(root), Some(parent_id), Some(child)) =
+        (&config.sessions_root, &config.parent_session_id, &session)
+    {
+        let parent_root = if config.depth == 0 {
+            root.clone()
+        } else {
+            root.join("subagents")
+        };
+        let linked = SessionManager::new(parent_root)
+            .open_existing(parent_id.clone())
+            .and_then(|parent| {
+                crate::sessions::record_session_event(
+                    Some(&parent),
+                    &config.parent_cwd,
+                    SessionEventKind::SubagentSession,
+                    json!({"session_id": child.id()}),
+                )
+            });
+        if let Err(error) = linked {
+            return finish_failed_subagent(FailedSubagentInput {
+                config,
+                task_activity_id,
+                id,
+                task,
+                cwd,
+                error: format!("subagent session linkage failed: {error}"),
+                finisher: &finisher,
+                session: session.as_ref(),
+                partial_output: None,
+                usage: None,
+            });
+        }
+    }
     if let (Some(reporter), Some(session)) = (&reporter, &session) {
         reporter.session(session.id().to_string(), session.path().to_path_buf());
         reporter.progress();
@@ -187,6 +222,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             None
         },
         sessions_root: config.sessions_root.clone(),
+        parent_session_id: None,
         depth: config.depth + 1,
         parent_activity_id: Some(task_activity_id.clone()),
         activity_sender: config.activity_sender.clone(),
@@ -197,6 +233,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     };
     tools = tools.with_subagents(move |arguments, context| {
         let mut config = child_config.clone();
+        config.parent_session_id = context.hook_context.session_id;
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
         dispatch_subagents(arguments, config)
