@@ -1,6 +1,128 @@
 use super::support::*;
 
 #[test]
+fn parallel_children_scope_reused_tool_ids_on_sink_and_worker_paths() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let sender: ActivitySender = Arc::new(move |event| captured.lock().unwrap().push(event));
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    thread::scope(|threads| {
+        for child in ["batch/g1", "batch/g2"] {
+            let sender = sender.clone();
+            let barrier = barrier.clone();
+            threads.spawn(move || {
+                let mut sink = SubagentActivitySink {
+                    parent_id: ActivityId::new(child),
+                    activity_sender: Some(sender),
+                    assistant_id: ActivityId::new(format!("{child}/assistant")),
+                    assistant_started: false,
+                    reasoning_summary_group_count: 0,
+                    reasoning_summary_group_lines: Vec::new(),
+                    progress_reporter: None,
+                    cancellation: AgentCancellation::default(),
+                    changed_files: BTreeSet::new(),
+                    compaction_sequence: 0,
+                    usage_by_request: UsageAccumulator::default(),
+                    active_compaction: None,
+                };
+                let worker_sender = sink.activity_sender().unwrap();
+                for call_id in ["reused-provider-id", "call_legacy_function_call"] {
+                    let call = ToolCall {
+                        id: call_id.into(),
+                        name: "bash".into(),
+                        arguments: json!({"command":"true"}),
+                    };
+                    sink.activity_event(ActivityEvent::Started {
+                        id: ActivityId::new(call_id),
+                        parent_id: Some(ActivityId::new(child)),
+                        kind: ActivityKind::Tool,
+                        status: ActivityStatus::Running,
+                        metadata: ActivityMetadata::new("bash"),
+                    })
+                    .unwrap();
+                    barrier.wait();
+                    sink.output_event(OutputEvent::ToolStarted {
+                        call: Box::new(call.clone()),
+                        label: "bash".into(),
+                    })
+                    .unwrap();
+                    // Hook and nested-child parents travel through the worker sender,
+                    // unlike the tool detail events above and below.
+                    worker_sender(ActivityEvent::Started {
+                        id: ActivityId::new(format!("{call_id}/hook")),
+                        parent_id: Some(ActivityId::new(call_id)),
+                        kind: ActivityKind::Hook,
+                        status: ActivityStatus::Running,
+                        metadata: ActivityMetadata::new("hook"),
+                    });
+                    let nested = ActivityId::new(format!("{child}/{call_id}/nested/g1"));
+                    worker_sender(ActivityEvent::Started {
+                        id: nested.clone(),
+                        parent_id: Some(ActivityId::new(format!("{child}/{call_id}"))),
+                        kind: ActivityKind::SubagentTask,
+                        status: ActivityStatus::Running,
+                        metadata: ActivityMetadata::new("nested"),
+                    });
+                    worker_sender(ActivityEvent::Finished {
+                        id: nested,
+                        status: ActivityStatus::Success,
+                        metadata: None,
+                    });
+                    let result = ToolResult {
+                        tool_name: "bash".into(),
+                        success: true,
+                        content: "ok".into(),
+                        metadata: json!({}),
+                        display: Default::default(),
+                    };
+                    let summary = crate::output::tool_display_summary(&call, &result);
+                    sink.output_event(OutputEvent::ToolResult {
+                        call: Box::new(call),
+                        result: Box::new(result),
+                        summary: Box::new(summary),
+                    })
+                    .unwrap();
+                    worker_sender(ActivityEvent::Finished {
+                        id: ActivityId::new(call_id),
+                        status: ActivityStatus::Success,
+                        metadata: None,
+                    });
+                }
+            });
+        }
+    });
+    let events = events.lock().unwrap();
+    let tool_ids = events
+        .iter()
+        .filter_map(|event| match event {
+            ActivityEvent::Started {
+                id,
+                kind: ActivityKind::Tool,
+                ..
+            } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+    assert_eq!(tool_ids.len(), 4);
+    for child in ["batch/g1", "batch/g2"] {
+        for call_id in ["reused-provider-id", "call_legacy_function_call"] {
+            let expected = ActivityId::new(format!("{child}/{call_id}"));
+            assert!(events.iter().any(|event| matches!(event, ActivityEvent::Started { id, parent_id: Some(parent), kind: ActivityKind::Tool, .. } if id == &expected && parent.as_str() == child)));
+            assert!(events.iter().any(|event| matches!(event, ActivityEvent::ToolStartedDetail { id, .. } if id == &expected)));
+            assert!(events.iter().any(|event| matches!(event, ActivityEvent::ToolResultDetail { id, .. } if id == &expected)));
+            assert!(events.iter().any(
+                |event| matches!(event, ActivityEvent::Finished { id, .. } if id == &expected)
+            ));
+            for suffix in ["hook", "nested/g1"] {
+                let descendant = expected.child(suffix);
+                assert!(events.iter().any(|event| matches!(event, ActivityEvent::Started { id, parent_id: Some(parent), .. } if id == &descendant && parent == &expected)));
+            }
+        }
+    }
+    assert_eq!(events.len(), 28);
+}
+
+#[test]
 fn subagent_activity_sink_emits_context_usage_for_task() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = events.clone();
@@ -330,7 +452,7 @@ fn subagent_activity_sink_retains_terminal_and_usage_events_after_cancel() {
             id,
             status: ActivityStatus::Canceled,
             metadata: None,
-        } if id.as_str() == "tool-cancel"
+        } if id.as_str() == "task-cancel/tool-cancel"
     ));
     assert!(matches!(
         &events[4],
@@ -393,12 +515,12 @@ fn display_safety_preserves_tool_start_pair_during_cancellation() {
             parent_id: Some(parent_id),
             kind: ActivityKind::Tool,
             ..
-        } if id.as_str() == "child-tool" && parent_id.as_str() == "task-cancel-tool"
+        } if id.as_str() == "task-cancel-tool/child-tool" && parent_id.as_str() == "task-cancel-tool"
     ));
     assert!(matches!(
         &events[1],
         ActivityEvent::ToolStartedDetail { id, detail }
-            if id.as_str() == "child-tool"
+            if id.as_str() == "task-cancel-tool/child-tool"
                 && detail.tool_name.as_ref() == "bash"
                 && detail.params == json!({"command":"printf retained","timeout":5})
     ));
@@ -469,14 +591,14 @@ fn round_four_reconciles_nested_tool_result_after_cancellation() {
     assert!(matches!(
         &events[1],
         ActivityEvent::ToolResultDetail { id, detail }
-            if id.as_str() == "child-result"
+            if id.as_str() == "task-cancel-result/child-result"
                 && detail.status == ActivityStatus::Success
                 && detail.output.as_ref() == "done"
     ));
     assert!(matches!(
         &events[2],
         ActivityEvent::Finished { id, status: ActivityStatus::Success, .. }
-            if id.as_str() == "child-result"
+            if id.as_str() == "task-cancel-result/child-result"
     ));
 }
 
@@ -682,7 +804,7 @@ fn subagent_activity_sink_tool_result_final_preview() {
     assert!(matches!(
         &events[0],
         ActivityEvent::ToolResultDetail { id, detail }
-            if id.as_str() == "child_tool"
+            if id.as_str() == "task-g1/child_tool"
                 && detail.status == ActivityStatus::Failed
                 && detail.output.as_ref() == "stderr: boom"
     ));
@@ -743,7 +865,7 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
     assert!(matches!(
         &events[0],
         ActivityEvent::ToolResultDetail { id, detail }
-            if id.as_str() == "child_edit"
+            if id.as_str() == "task-g1/child_edit"
                 && detail.status == ActivityStatus::Success
                 && detail.output.as_ref() == "applied 1 edits"
                 && detail.applied_diff.as_deref().is_some_and(|diff| diff.contains("diff --git"))

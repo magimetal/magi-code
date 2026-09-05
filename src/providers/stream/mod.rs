@@ -56,6 +56,9 @@ pub struct ReasoningSummary {
     pub text: String,
     pub item_id: Option<String>,
     pub turn_id: Option<String>,
+    /// True only for explicit provider summary fields, never raw reasoning or inline thinking.
+    #[serde(default)]
+    pub provider_summary: bool,
 }
 
 const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
@@ -120,6 +123,7 @@ pub(crate) struct StreamParser {
     chat_tool_call_indices: BTreeMap<String, String>,
     emitted_response_item_keys: BTreeSet<String>,
     reasoning_summary_text: String,
+    saw_raw_reasoning: bool,
     completed_reasoning_summary_text: Option<String>,
     completed_reasoning_summary_keys: BTreeMap<String, String>,
     saw_identified_reasoning_completion: bool,
@@ -316,8 +320,11 @@ impl StreamParser {
         );
         let is_terminal_completion =
             is_whole_response_completion(&value, item_type) || chat_finish_is_terminal;
-        if let Some(summary) = self.reasoning_summary_delta_from_event(&value, item_type) {
+        if let Some((summary, provider_summary)) =
+            self.reasoning_summary_delta_from_event(&value, item_type)
+        {
             self.reasoning_summary_text.push_str(summary);
+            self.saw_raw_reasoning |= !provider_summary;
             semantic_progress = true;
             events.push(ProviderEvent::ReasoningSummaryDelta(summary.to_string()));
         }
@@ -335,6 +342,7 @@ impl StreamParser {
                 let (reasoning_delta, text_delta) = self.process_chat_content_delta(delta);
                 if let Some(reasoning_delta) = reasoning_delta {
                     self.reasoning_summary_text.push_str(&reasoning_delta);
+                    self.saw_raw_reasoning = true;
                     semantic_progress = true;
                     events.push(ProviderEvent::ReasoningSummaryDelta(reasoning_delta));
                 }
@@ -398,9 +406,20 @@ impl StreamParser {
                 != Some(self.reasoning_summary_text.as_str())
         {
             self.completed_reasoning_summary_text = Some(self.reasoning_summary_text.clone());
-            events.push(ProviderEvent::ReasoningSummaryComplete(
-                self.reasoning_summary_text.clone(),
-            ));
+            if self.saw_raw_reasoning {
+                events.push(ProviderEvent::ReasoningSummaryComplete(
+                    self.reasoning_summary_text.clone(),
+                ));
+            } else {
+                events.push(ProviderEvent::ReasoningSummaryCompleteIdentified(
+                    ReasoningSummary {
+                        text: self.reasoning_summary_text.clone(),
+                        item_id: None,
+                        turn_id: None,
+                        provider_summary: true,
+                    },
+                ));
+            }
         }
         if !self.emitted_done {
             self.emitted_done = true;
@@ -1253,7 +1272,12 @@ mod tests {
             events,
             vec![
                 ProviderEvent::ReasoningSummaryDelta("thinking".to_string()),
-                ProviderEvent::ReasoningSummaryComplete("thinking".to_string()),
+                ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary {
+                    text: "thinking".to_string(),
+                    item_id: None,
+                    turn_id: None,
+                    provider_summary: true,
+                }),
             ]
         );
     }
@@ -1305,7 +1329,12 @@ mod tests {
             events,
             vec![
                 ProviderEvent::ReasoningSummaryDelta("thinking".to_string()),
-                ProviderEvent::ReasoningSummaryComplete("thinking".to_string()),
+                ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary {
+                    text: "thinking".to_string(),
+                    item_id: None,
+                    turn_id: None,
+                    provider_summary: true,
+                }),
                 ProviderEvent::Done,
             ]
         );
@@ -1338,7 +1367,10 @@ mod tests {
         assert_eq!(
             events
                 .iter()
-                .filter(|event| matches!(event, ProviderEvent::ReasoningSummaryComplete(_)))
+                .filter(|event| matches!(
+                    event,
+                    ProviderEvent::ReasoningSummaryCompleteIdentified(_)
+                ))
                 .count(),
             1
         );

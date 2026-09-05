@@ -1016,6 +1016,15 @@ fn assert_tool_schema_contract(tools: &Value) {
         json!(["search", "open", "find"])
     );
     assert_eq!(web["parameters"]["x-outputMaxBytes"], 48 * 1024);
+    // Only search requires pattern; outline rejects it.
+    let ast_grep = tools
+        .iter()
+        .find(|tool| tool["name"] == "ast_grep")
+        .unwrap();
+    assert_eq!(
+        ast_grep["parameters"]["properties"]["operation"]["enum"],
+        json!(["search", "outline"])
+    );
 }
 
 fn fake_jwt(account_id: &str) -> String {
