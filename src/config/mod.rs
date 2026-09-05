@@ -60,11 +60,11 @@ pub use settings::{
     HerdrSettings, InstructionsSettings, IntegrationsSettings, ListFilesToolSettings,
     LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,
     McpServerConfig, McpServersSettings, McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings,
-    OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, RepoMapToolSettings,
-    SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings, SubagentsSettings,
-    SubagentsToolSettings, TextVerbosity, ToolOutputCompressionSettings, ToolSettings,
-    TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
-    ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
+    OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, SelectedModelSettings,
+    SessionTitleSettings, Settings, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
+    TextVerbosity, ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings,
+    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings,
+    WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{

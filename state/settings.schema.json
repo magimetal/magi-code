@@ -1082,15 +1082,6 @@
         }
       }
     },
-    "RepoMapToolSettings": {
-      "type": "object",
-      "properties": {
-        "absolute_paths": {
-          "type": "boolean",
-          "default": true
-        }
-      }
-    },
     "SelectedModelSettings": {
       "type": "object",
       "properties": {
@@ -1264,12 +1255,6 @@
         },
         "read": {
           "$ref": "#/$defs/ReadToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
-        },
-        "repo_map": {
-          "$ref": "#/$defs/RepoMapToolSettings",
           "default": {
             "absolute_paths": true
           }

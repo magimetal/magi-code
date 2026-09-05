@@ -78,13 +78,6 @@ impl ExistingPathPolicy {
         }
     }
 
-    pub(super) fn repo_map(allow_absolute_paths: bool) -> Self {
-        Self {
-            allow_absolute_paths,
-            setting_name: "tools.repo_map.absolute_paths",
-        }
-    }
-
     pub(super) fn ast_grep(allow_absolute_paths: bool) -> Self {
         Self {
             allow_absolute_paths,

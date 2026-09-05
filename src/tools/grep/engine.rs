@@ -444,8 +444,6 @@ pub(super) fn run(r: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
         let status = r.walker.visit_sorted_files_with_diagnostics(
             WorkspaceWalkOptions {
                 root: r.root,
-                include_files: true,
-                include_dirs: false,
                 skip_dirs: &[".git", "target"],
                 cancel_interval: 32,
             },

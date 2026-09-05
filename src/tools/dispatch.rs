@@ -2,7 +2,7 @@ use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
         AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs,
-        ReadArgs, RepoMapArgs, SubagentsArgs, ViewImageArgs, WebExtractArgs, WebSearchArgs,
+        ReadArgs, SubagentsArgs, ViewImageArgs, WebExtractArgs, WebSearchArgs,
     },
     web_extract,
 };
@@ -23,7 +23,6 @@ pub(crate) enum TouchedPathKind {
     Grep,
     Find,
     ListFiles,
-    RepoMap,
     AstGrep,
 }
 
@@ -156,10 +155,6 @@ impl ToolRuntime {
             ToolCapability::ListFiles => {
                 self.list_files(serde_json::from_value::<ListFilesArgs>(arguments)?.validate()?)
             }
-            ToolCapability::RepoMap => self.repo_map(
-                serde_json::from_value::<RepoMapArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
             ToolCapability::Subagents => {
                 let tool_args: SubagentsArgs = serde_json::from_value(arguments)?;
                 let runtime_args = crate::subagents::SubagentsArgs::try_from(tool_args)?;
@@ -223,10 +218,6 @@ impl ToolRuntime {
                 .and_then(|path| {
                     self.touched_existing_path(path, TouchedPathKind::ListFiles, false)
                 })
-                .into_iter()
-                .collect(),
-            ToolCapability::RepoMap if result.success => explicit_path
-                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::RepoMap, false))
                 .into_iter()
                 .collect(),
             ToolCapability::AstGrep if result.success => explicit_path
@@ -409,7 +400,6 @@ fn explicit_path_for_dispatch(name: &str, arguments: &Value) -> Option<String> {
         ToolCapability::Grep
         | ToolCapability::Find
         | ToolCapability::ListFiles
-        | ToolCapability::RepoMap
         | ToolCapability::AstGrep => explicit_argument_path(arguments).map(str::to_owned),
         _ => None,
     }
@@ -776,39 +766,6 @@ mod tests {
             implicit_find.result.content
         );
         assert!(implicit_find.touched_paths.is_empty());
-
-        let explicit_repo_map = runtime.dispatch_with_context_outcome(
-            "repo_map",
-            json!({"path":"src"}),
-            ToolDispatchContext::new(None, None),
-        );
-        assert!(
-            explicit_repo_map.result.success,
-            "{}",
-            explicit_repo_map.result.content
-        );
-        assert_eq!(explicit_repo_map.touched_paths.len(), 1);
-        assert_eq!(
-            explicit_repo_map.touched_paths[0].canonical,
-            temp.path().join("src").canonicalize().unwrap()
-        );
-        assert_eq!(
-            explicit_repo_map.touched_paths[0].kind,
-            TouchedPathKind::RepoMap
-        );
-        assert!(explicit_repo_map.touched_paths[0].is_dir);
-
-        let implicit_repo_map = runtime.dispatch_with_context_outcome(
-            "repo_map",
-            json!({}),
-            ToolDispatchContext::new(None, None),
-        );
-        assert!(
-            implicit_repo_map.result.success,
-            "{}",
-            implicit_repo_map.result.content
-        );
-        assert!(implicit_repo_map.touched_paths.is_empty());
     }
 
     #[test]

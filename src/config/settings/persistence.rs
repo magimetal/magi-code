@@ -316,22 +316,6 @@ fn is_dynamic_map(path: &[&str]) -> bool {
 }
 
 #[cfg(test)]
-pub(super) const KNOWN_TOOL_KEYS: &[&str] = &[
-    "read",
-    "view_image",
-    "hash_edit",
-    "write",
-    "grep",
-    "find",
-    "list_files",
-    "repo_map",
-    "ast_grep",
-    "web_extract",
-    "bash",
-    "output_compression",
-    "disabled",
-];
-#[cfg(test)]
 pub(super) const KNOWN_SUBAGENTS_KEYS: &[&str] =
     &["disabled", "schema_validation_max_retries", "execution"];
 

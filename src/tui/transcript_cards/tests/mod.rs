@@ -24,7 +24,6 @@ mod hash_edit;
 mod headers;
 mod list_files;
 mod read;
-mod repo_map;
 mod routing;
 mod search;
 mod subagent_interaction;

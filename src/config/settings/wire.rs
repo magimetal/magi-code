@@ -21,9 +21,9 @@ use super::{
     services::{LspSettings, McpServersSettings},
     tools::{
         AstGrepToolSettings, BashToolSettings, FindToolSettings, GrepToolSettings,
-        HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, RepoMapToolSettings,
-        SubagentsToolSettings, ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings,
-        WebExtractToolSettings, WriteToolSettings,
+        HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, SubagentsToolSettings,
+        ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings, WebExtractToolSettings,
+        WriteToolSettings,
     },
 };
 use crate::config::{CustomProviderConfig, HookSettings};
@@ -173,8 +173,6 @@ struct ToolCapabilitiesSettingsSchema {
     pub find: FindToolSettings,
     #[serde(default)]
     pub list_files: ListFilesToolSettings,
-    #[serde(default)]
-    pub repo_map: RepoMapToolSettings,
     #[serde(default)]
     pub ast_grep: AstGrepToolSettings,
     #[serde(default)]

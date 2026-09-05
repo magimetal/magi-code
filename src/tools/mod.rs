@@ -25,7 +25,6 @@ mod list_files;
 mod p4ignore;
 pub(crate) mod process;
 mod read_selector;
-mod repo_map;
 mod result;
 mod runtime;
 mod skill;
