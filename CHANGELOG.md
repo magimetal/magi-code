@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added reusable synthetic application-service consumer fixtures and negotiation/lifecycle checks for frontend integration (issue [#497](https://github.com/magimetal/magi-code/issues/497)).
+
+### Documentation
+
+- Defined application-service protocol evolution, bounded optional output decoding, client preflight, and the Companion integration handoff without changing runtime behavior.
+
 ## [0.75.0] - 2026-09-05
 
 ### Changed
