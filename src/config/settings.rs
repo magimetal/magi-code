@@ -45,8 +45,8 @@ pub use services::{
 };
 pub use tools::{
     AstGrepToolSettings, BashToolSettings, FindToolSettings, GrepToolSettings,
-    HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, RepoMapToolSettings,
-    SubagentsToolSettings, ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings,
+    HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, SubagentsToolSettings,
+    ToolOutputCompressionSettings, ToolSettings, ViewImageToolSettings,
     ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
 pub(crate) use tools::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};

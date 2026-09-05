@@ -280,8 +280,6 @@ fn collect_path_matches(
     walker.visit_entries(
         workspace::WorkspaceWalkOptions {
             root: search_root,
-            include_files: true,
-            include_dirs: true,
             skip_dirs: &[".git", "target"],
             cancel_interval: 32,
         },

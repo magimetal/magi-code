@@ -49,24 +49,8 @@ fn classify_walk_entry(
 
 pub(super) struct WorkspaceWalkOptions<'a> {
     pub(super) root: &'a Path,
-    pub(super) include_files: bool,
-    pub(super) include_dirs: bool,
     pub(super) skip_dirs: &'a [&'a str],
     pub(super) cancel_interval: usize,
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct WorkspaceWalkEntry {
-    pub(super) path: PathBuf,
-    pub(super) file_type: fs::FileType,
-}
-
-#[derive(Debug, Clone, Default)]
-pub(super) struct WorkspaceWalkResult {
-    pub(super) entries: Vec<WorkspaceWalkEntry>,
-    pub(super) agents_files: Vec<PathBuf>,
-    pub(super) walk_errors: usize,
-    pub(super) entries_omitted: usize,
 }
 
 impl WorkspaceWalker {
@@ -78,46 +62,6 @@ impl WorkspaceWalker {
                 entries_omitted,
             },
         }
-    }
-
-    fn walk_with_environment(
-        &self,
-        options: WorkspaceWalkOptions<'_>,
-        cancellation: Option<&AgentCancellation>,
-        environment: &P4Environment,
-    ) -> anyhow::Result<WorkspaceWalkResult> {
-        let mut result = WorkspaceWalkResult::default();
-        let include_files = options.include_files;
-        let include_dirs = options.include_dirs;
-        let status = self.visit_entries_with_environment(
-            options,
-            cancellation,
-            environment,
-            false,
-            |path: &Path, file_type: fs::FileType| {
-                if path.file_name().is_some_and(|name| name == "AGENTS.md") {
-                    result.agents_files.push(path.to_path_buf());
-                }
-                if (file_type.is_file() && include_files) || (file_type.is_dir() && include_dirs) {
-                    result.entries.push(WorkspaceWalkEntry {
-                        path: path.to_path_buf(),
-                        file_type,
-                    });
-                }
-                Ok(true)
-            },
-        )?;
-        result.walk_errors = status.walk_errors;
-        result.entries_omitted = status.entries_omitted;
-        Ok(result)
-    }
-
-    pub(super) fn walk(
-        &self,
-        options: WorkspaceWalkOptions<'_>,
-        cancellation: Option<&AgentCancellation>,
-    ) -> anyhow::Result<WorkspaceWalkResult> {
-        self.walk_with_environment(options, cancellation, &P4Environment::process())
     }
 
     pub(super) fn visit_entries<F>(
@@ -279,18 +223,10 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn names(result: &WorkspaceWalkResult) -> Vec<String> {
-        let mut names = result
-            .entries
+    fn names(paths: &[PathBuf]) -> Vec<String> {
+        let mut names = paths
             .iter()
-            .map(|entry| {
-                entry
-                    .path
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect::<Vec<_>>();
         names.sort();
         names
@@ -318,62 +254,62 @@ mod tests {
     }
 
     #[test]
-    fn walk_respects_gitignore() {
+    fn visit_files_respects_gitignore() {
         let temp = tempfile::TempDir::new().unwrap();
         fs::create_dir(temp.path().join(".git")).unwrap();
         fs::write(temp.path().join(".gitignore"), "ignored.txt\n").unwrap();
         fs::write(temp.path().join("ignored.txt"), "hidden").unwrap();
         fs::write(temp.path().join("visible.txt"), "shown").unwrap();
-        let result = WorkspaceWalker::default()
-            .walk(
+        let mut paths = Vec::new();
+        WorkspaceWalker::default()
+            .visit_files(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: true,
-                    include_dirs: false,
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
                 None,
+                |path| {
+                    paths.push(path);
+                    Ok(true)
+                },
             )
             .unwrap();
 
-        let names = names(&result);
+        let names = names(&paths);
         assert!(names.contains(&"visible.txt".to_string()));
         assert!(!names.contains(&"ignored.txt".to_string()));
     }
 
     #[test]
-    fn walk_discovers_agents_files() {
+    fn visit_files_includes_root_and_nested_agents_files() {
         let temp = tempfile::TempDir::new().unwrap();
         fs::write(temp.path().join("AGENTS.md"), "root").unwrap();
         fs::create_dir(temp.path().join("nested")).unwrap();
         fs::write(temp.path().join("nested/AGENTS.md"), "nested").unwrap();
-        let result = WorkspaceWalker::default()
-            .walk(
+        let mut paths = Vec::new();
+        WorkspaceWalker::default()
+            .visit_files(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: false,
-                    include_dirs: false,
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
                 None,
+                |path| {
+                    paths.push(path);
+                    Ok(true)
+                },
             )
             .unwrap();
 
-        assert_eq!(result.entries.len(), 0);
-        assert_eq!(result.agents_files.len(), 2);
-        assert!(
-            result
-                .agents_files
-                .iter()
-                .any(|path| path.ends_with("AGENTS.md"))
-        );
-        assert!(
-            result
-                .agents_files
-                .iter()
-                .any(|path| path.ends_with("nested/AGENTS.md"))
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec![
+                temp.path().join("AGENTS.md"),
+                temp.path().join("nested/AGENTS.md"),
+            ]
         );
     }
 
@@ -384,32 +320,38 @@ mod tests {
         fs::write(temp.path().join("target/hidden.txt"), "hidden").unwrap();
         fs::create_dir(temp.path().join("node_modules")).unwrap();
         fs::write(temp.path().join("node_modules/visible.txt"), "shown").unwrap();
-        let target_only = WorkspaceWalker::default()
-            .walk(
+        let mut target_only = Vec::new();
+        WorkspaceWalker::default()
+            .visit_entries(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: true,
-                    include_dirs: true,
                     skip_dirs: &["target"],
                     cancel_interval: 32,
                 },
                 None,
+                |path, _| {
+                    target_only.push(path.to_path_buf());
+                    Ok(true)
+                },
             )
             .unwrap();
         let target_names = names(&target_only);
         assert!(!target_names.contains(&"hidden.txt".to_string()));
         assert!(target_names.contains(&"visible.txt".to_string()));
 
-        let both = WorkspaceWalker::default()
-            .walk(
+        let mut both = Vec::new();
+        WorkspaceWalker::default()
+            .visit_entries(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: true,
-                    include_dirs: true,
                     skip_dirs: &["target", "node_modules"],
                     cancel_interval: 32,
                 },
                 None,
+                |path, _| {
+                    both.push(path.to_path_buf());
+                    Ok(true)
+                },
             )
             .unwrap();
         let names = names(&both);
@@ -428,26 +370,27 @@ mod tests {
         fs::write(temp.path().join("nested/.p4ignore"), "!build/\n").unwrap();
         fs::write(temp.path().join("nested/build/visible.txt"), "").unwrap();
         fs::write(temp.path().join("visible.txt"), "").unwrap();
-        let result = WorkspaceWalker::default()
-            .walk_with_environment(
+        let mut visited = Vec::new();
+        WorkspaceWalker::default()
+            .visit_entries_with_environment(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: true,
-                    include_dirs: true,
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
                 None,
                 &P4Environment::with_vars([]),
+                false,
+                |path, _| {
+                    visited.push(path.to_path_buf());
+                    Ok(true)
+                },
             )
             .unwrap();
-        let paths = result
-            .entries
+        let paths = visited
             .iter()
-            .map(|entry| {
-                entry
-                    .path
-                    .strip_prefix(temp.path())
+            .map(|path| {
+                path.strip_prefix(temp.path())
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/")
@@ -476,26 +419,29 @@ mod tests {
         }
         fs::write(temp.path().join("logs/ignored.txt"), "").unwrap();
         fs::write(temp.path().join("src/kept.txt"), "").unwrap();
-        let result = WorkspaceWalker::default()
-            .walk_with_environment(
+        let mut visited = Vec::new();
+        WorkspaceWalker::default()
+            .visit_entries_with_environment(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: true,
-                    include_dirs: false,
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
                 None,
                 &P4Environment::with_vars([]),
+                false,
+                |path, ty| {
+                    if ty.is_file() {
+                        visited.push(path.to_path_buf());
+                    }
+                    Ok(true)
+                },
             )
             .unwrap();
-        let paths = result
-            .entries
+        let paths = visited
             .iter()
-            .map(|entry| {
-                entry
-                    .path
-                    .strip_prefix(temp.path())
+            .map(|path| {
+                path.strip_prefix(temp.path())
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/")
@@ -515,20 +461,26 @@ mod tests {
         fs::write(temp.path().join(".gitignore"), "secret.txt\n").unwrap();
         fs::write(temp.path().join(".p4ignore"), "!secret.txt\n").unwrap();
         fs::write(temp.path().join("secret.txt"), "secret").unwrap();
-        let result = WorkspaceWalker::default()
-            .walk_with_environment(
+        let mut paths = Vec::new();
+        WorkspaceWalker::default()
+            .visit_entries_with_environment(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: true,
-                    include_dirs: false,
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
                 None,
                 &P4Environment::with_vars([]),
+                false,
+                |path, ty| {
+                    if ty.is_file() {
+                        paths.push(path.to_path_buf());
+                    }
+                    Ok(true)
+                },
             )
             .unwrap();
-        assert!(!names(&result).contains(&"secret.txt".to_string()));
+        assert!(!names(&paths).contains(&"secret.txt".to_string()));
     }
 
     #[test]
@@ -538,20 +490,24 @@ mod tests {
         fs::write(temp.path().join(".p4ignore"), "generated/\n").unwrap();
         fs::write(temp.path().join("generated/.p4ignore"), "[\n").unwrap();
         fs::write(temp.path().join("generated/large.txt"), "large").unwrap();
-        let result = WorkspaceWalker::default()
-            .walk_with_environment(
+        let mut paths = Vec::new();
+        WorkspaceWalker::default()
+            .visit_entries_with_environment(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: true,
-                    include_dirs: true,
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
                 None,
                 &P4Environment::with_vars([]),
+                false,
+                |path, _| {
+                    paths.push(path.to_path_buf());
+                    Ok(true)
+                },
             )
             .unwrap();
-        assert!(!names(&result).contains(&"large.txt".to_string()));
+        assert!(!names(&paths).contains(&"large.txt".to_string()));
     }
 
     #[test]
@@ -561,26 +517,27 @@ mod tests {
         fs::write(temp.path().join(".p4ignore"), "cache/\n!cache/keep.rs\n").unwrap();
         fs::write(temp.path().join("cache/generated.rs"), "").unwrap();
         fs::write(temp.path().join("cache/keep.rs"), "").unwrap();
-        let result = WorkspaceWalker::default()
-            .walk_with_environment(
+        let mut visited = Vec::new();
+        WorkspaceWalker::default()
+            .visit_entries_with_environment(
                 WorkspaceWalkOptions {
                     root: temp.path(),
-                    include_files: true,
-                    include_dirs: true,
                     skip_dirs: &[],
                     cancel_interval: 32,
                 },
                 None,
                 &P4Environment::with_vars([]),
+                false,
+                |path, _| {
+                    visited.push(path.to_path_buf());
+                    Ok(true)
+                },
             )
             .unwrap();
-        let paths = result
-            .entries
+        let paths = visited
             .iter()
-            .map(|entry| {
-                entry
-                    .path
-                    .strip_prefix(temp.path())
+            .map(|path| {
+                path.strip_prefix(temp.path())
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/")

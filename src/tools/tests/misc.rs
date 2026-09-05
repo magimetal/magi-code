@@ -17,7 +17,6 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
             contract::tool_name::GREP,
             contract::tool_name::FIND,
             contract::tool_name::LIST_FILES,
-            contract::tool_name::REPO_MAP,
             contract::tool_name::SUBAGENTS,
             contract::tool_name::WEB_SEARCH,
             contract::tool_name::CODE_SEARCH,

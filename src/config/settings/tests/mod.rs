@@ -14,7 +14,7 @@ use super::super::settings_storage::{
 };
 use super::super::{CliConfigOverrides, CustomProviderConfig, McPaths};
 use super::persistence::{
-    KNOWN_SUBAGENTS_KEYS, KNOWN_TOOL_KEYS, read_settings_document_with_session_settings,
+    KNOWN_SUBAGENTS_KEYS, read_settings_document_with_session_settings,
     read_settings_with_session_settings, update_raw_from_settings,
 };
 use crate::thinking::ThinkingLevel;

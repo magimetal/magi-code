@@ -27,7 +27,6 @@ pub struct ToolSettings {
     pub grep: GrepToolSettings,
     pub find: FindToolSettings,
     pub list_files: ListFilesToolSettings,
-    pub repo_map: RepoMapToolSettings,
     pub ast_grep: AstGrepToolSettings,
     pub web_extract: WebExtractToolSettings,
     pub bash: BashToolSettings,
@@ -73,8 +72,6 @@ struct ToolSettingsWire {
     find: FindToolSettings,
     #[serde(default, skip_serializing_if = "ListFilesToolSettings::is_default")]
     list_files: ListFilesToolSettings,
-    #[serde(default, skip_serializing_if = "RepoMapToolSettings::is_default")]
-    repo_map: RepoMapToolSettings,
     #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     ast_grep: AstGrepToolSettings,
     #[serde(default, skip_serializing_if = "WebExtractToolSettings::is_default")]
@@ -106,7 +103,6 @@ impl From<ToolSettingsWire> for ToolSettings {
             grep: wire.grep,
             find: wire.find,
             list_files: wire.list_files,
-            repo_map: wire.repo_map,
             ast_grep: wire.ast_grep,
             web_extract: wire.web_extract,
             bash: wire.bash,
@@ -127,7 +123,6 @@ impl From<&ToolSettings> for ToolSettingsWire {
             grep: settings.grep.clone(),
             find: settings.find.clone(),
             list_files: settings.list_files.clone(),
-            repo_map: settings.repo_map.clone(),
             ast_grep: settings.ast_grep.clone(),
             web_extract: settings.web_extract.clone(),
             bash: settings.bash.clone(),
@@ -198,7 +193,6 @@ absolute_path_tool_settings!(
     GrepToolSettings,
     FindToolSettings,
     ListFilesToolSettings,
-    RepoMapToolSettings,
     AstGrepToolSettings,
 );
 

@@ -313,13 +313,6 @@ pub(crate) const FILE_EDIT_TARGET_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
 pub(crate) const FIND_DEFAULT_LIMIT: usize = 50;
 pub(crate) const FIND_MAX_LIMIT: usize = 200;
-pub(crate) const REPO_MAP_DEFAULT_MAX_TOKENS: usize = 4096;
-pub(crate) const REPO_MAP_MIN_MAX_TOKENS: usize = 512;
-pub(crate) const REPO_MAP_MAX_MAX_TOKENS: usize = 20_000;
-pub(crate) const REPO_MAP_MAX_FILES: usize = 1000;
-pub(crate) const REPO_MAP_MAX_FILE_BYTES: usize = 512 * 1024;
-pub(crate) const REPO_MAP_MAX_SYMBOLS_PER_FILE: usize = 200;
-pub(crate) const REPO_MAP_MAX_REFS_PER_FILE: usize = 2000;
 pub(crate) const AST_GREP_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const AST_GREP_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const AST_GREP_TIMEOUT_SECS: u64 = 30;
@@ -723,50 +716,6 @@ pub(crate) enum FindKindArg {
     Files,
     Directories,
     Mixed,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RepoMapArgs {
-    pub(crate) path: Option<String>,
-    pub(crate) query: Option<String>,
-    #[serde(rename = "maxTokens")]
-    pub(crate) max_tokens: Option<usize>,
-}
-
-impl RepoMapArgs {
-    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        if let Some(path) = self.path.take() {
-            let path = path.trim().to_string();
-            if path.is_empty() {
-                anyhow::bail!("path must not be empty");
-            }
-            self.path = Some(path);
-        }
-        if let Some(query) = self.query.take() {
-            let query = query.trim().to_string();
-            if !query.is_empty() {
-                if query.len() > 512 {
-                    anyhow::bail!("query must be at most 512 characters");
-                }
-                self.query = Some(query);
-            }
-        }
-        if let Some(max_tokens) = self.max_tokens
-            && !(REPO_MAP_MIN_MAX_TOKENS..=REPO_MAP_MAX_MAX_TOKENS).contains(&max_tokens)
-        {
-            anyhow::bail!(
-                "maxTokens must be between {REPO_MAP_MIN_MAX_TOKENS} and {REPO_MAP_MAX_MAX_TOKENS}"
-            );
-        }
-        Ok(self)
-    }
-
-    pub(crate) fn max_tokens(&self) -> usize {
-        self.max_tokens
-            .unwrap_or(REPO_MAP_DEFAULT_MAX_TOKENS)
-            .clamp(REPO_MAP_MIN_MAX_TOKENS, REPO_MAP_MAX_MAX_TOKENS)
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -68,7 +68,7 @@ Normal `Tab` cycles Prompt, Transcript, and the selected tab's primary pane, rev
 
 The prompt border shows running/cancel status upper-left and prompt/agent controls lower-left. Lower-right shows live context, such as `Ctx   5%/272k`, then available provider/model/thinking metadata and idle `[Alt-M]`. Context stays visible at prompt start and refreshes with estimates; model/session switches hide it until recalculated. A login fallback stays visible without a ready provider. Footer left shows `Cwd: <cwd> • Branch: <branch>` when available; right shows `MAGI-CODE vX.Y.Z`.
 
-Transcript cards have full-width role headers and status marks. The title is inset at the top, with one blank row before content when space permits. A visual scrollbar replaces textual position labels. Tool cards show bounded, sanitized summaries tailored to browser, bash, read, grep/AST grep, web/code search, find, list-files, repo-map, write, `hash_edit`, and `view_image`. Write/edit cards update in place from running to success/cancelled/failed. Successful `hash_edit` shows at most four changed diff lines, marked as a limited preview.
+Transcript cards have full-width role headers and status marks. The title is inset at the top, with one blank row before content when space permits. A visual scrollbar replaces textual position labels. Tool cards show bounded, sanitized summaries tailored to browser, bash, read, grep/AST grep, web/code search, find, list-files, write, `hash_edit`, and `view_image`. Write/edit cards update in place from running to success/cancelled/failed. Successful `hash_edit` shows at most four changed diff lines, marked as a limited preview.
 
 #### Inspect complete tool output
 
