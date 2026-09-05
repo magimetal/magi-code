@@ -22,6 +22,7 @@ use std::{
 };
 
 const MAX_ENTRIES: usize = 200;
+const RECENT_ENTRIES: usize = 12;
 const MAX_SOURCES: usize = 33;
 const WINDOW_EVENTS: usize = 128;
 const WINDOW_BYTES: usize = 256 * 1024;
@@ -365,11 +366,7 @@ fn worker(receiver: crossbeam_channel::Receiver<Command>, mailbox: Mailbox) {
             let mut checkpoint = state.checkpoint.clone();
             checkpoint.cursors = cursors;
             checkpoint.children = children;
-            for entry in entries {
-                if checkpoint.entries.last() != Some(&entry) {
-                    checkpoint.entries.push(entry);
-                }
-            }
+            append_unique_entries(&mut checkpoint.entries, entries);
             let excess = checkpoint.entries.len().saturating_sub(MAX_ENTRIES);
             checkpoint.entries.drain(..excess);
             state.commit(checkpoint)?;
@@ -381,6 +378,16 @@ fn worker(receiver: crossbeam_channel::Receiver<Command>, mailbox: Mailbox) {
             state.error = Some(safe_error(&error));
         }
         publish(&mailbox, state.command.generation, state.snapshot(false));
+    }
+}
+
+fn append_unique_entries(previous: &mut Vec<String>, entries: Vec<String>) {
+    // Keep the prior window fixed while also checking every entry accepted in this batch.
+    let recent_start = previous.len().saturating_sub(RECENT_ENTRIES);
+    for entry in entries {
+        if !previous[recent_start..].contains(&entry) {
+            previous.push(entry);
+        }
     }
 }
 
@@ -443,7 +450,8 @@ fn collect_activity(
             }
             discover_children(event, &mut children, &mut discovered);
             if let Some(text) = activity_text(event) {
-                let header = format!("{} {}: ", source.id(), event.event_type);
+                let source_label = if index == 0 { "Primary" } else { "Subagent" };
+                let header = format!("{source_label} {} {}: ", source.id(), event.event_type);
                 let overhead = header.chars().count() + 1;
                 let available = remaining.min(source_remaining).saturating_sub(overhead);
                 if available == 0 {
@@ -592,7 +600,7 @@ fn generate(
     let previous = previous
         .iter()
         .rev()
-        .take(12)
+        .take(RECENT_ENTRIES)
         .rev()
         .cloned()
         .collect::<Vec<_>>();
