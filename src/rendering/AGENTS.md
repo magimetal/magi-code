@@ -15,7 +15,7 @@ Converts text into semantic display lines; terminal layout and state belong to c
 
 ## Local rules
 
-- Return `DisplayLine`/`DisplaySpan` with `DisplayRole`, not terminal colors or backend widgets. CLI and TUI callers map roles to their own presentation.
+- Return `DisplayLine`/`DisplaySpan` with `DisplayRole`, not terminal colors or backend widgets. Mission Control maps roles to its presentation.
 - Markdown uses pulldown-cmark events. Code blocks delegate to shared rendering/highlighting rather than embedding another highlighter.
 - Syntax assets are lazily shared through `OnceLock`. Unknown languages and oversized code use fallback roles.
 - Preserve the highlighter limits: 400 lines and 64 KiB. These limit highlighting work, not total rendered output.

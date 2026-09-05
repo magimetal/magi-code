@@ -3,7 +3,7 @@
 
 ## Scope
 
-Mission Control connects blocking workers to terminal input and Ratatui display projections. Repository-wide runtime and persistence rules remain inherited.
+Mission Control is the default conversation interface. It connects blocking workers to terminal input and Ratatui display projections; non-interactive clients use `../service/`. Repository-wide runtime and persistence rules remain inherited.
 
 ## Where to look
 

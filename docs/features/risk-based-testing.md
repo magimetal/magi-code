@@ -28,7 +28,7 @@ Keep a test when it uses the lowest useful layer, asserts an observable contract
 
 P2 claims are limited to these representative samples; they do not claim exhaustive platform, Unicode, PTY, or fault-matrix coverage.
 
-The applied cleanup consolidates direct helper redaction assertions under `src/output/redaction.rs`, keeps plain renderer split-delta coverage under `src/output/renderers/plain.rs`, and owns session duplicate coverage in `src/sessions/write.rs`. The metadata failure case explicitly asserts `SessionAppendOutcome::DurableJsonlMetadataUpdateFailed` while checking readable JSONL and the metadata path's directory boundary.
+Direct helper redaction assertions live under `src/output/redaction.rs`, and session duplicate coverage lives in `src/sessions/write.rs`. Legacy plain renderer coverage was removed with that renderer. The metadata failure case explicitly asserts `SessionAppendOutcome::DurableJsonlMetadataUpdateFailed` while checking readable JSONL and the metadata path's directory boundary.
 
 ## Local checks
 

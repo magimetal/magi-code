@@ -127,11 +127,7 @@ fn print_mode_title_guard_skips_join_when_canceled() {
 
 #[test]
 fn non_print_modes_leave_active_title_generation_non_blocking() {
-    for mode in [
-        InvocationMode::Shell,
-        InvocationMode::MissionControl,
-        InvocationMode::Subagent,
-    ] {
+    for mode in [InvocationMode::MissionControl, InvocationMode::Subagent] {
         let (release_sender, worker_done, worker) = blocked_worker();
         let (receiver, operation) = run_operation(move || {
             let mut handle = Some(worker);
@@ -147,11 +143,7 @@ fn non_print_modes_leave_active_title_generation_non_blocking() {
 
 #[test]
 fn non_print_modes_join_already_finished_title_generation() {
-    for mode in [
-        InvocationMode::Shell,
-        InvocationMode::MissionControl,
-        InvocationMode::Subagent,
-    ] {
+    for mode in [InvocationMode::MissionControl, InvocationMode::Subagent] {
         let worker = std::thread::spawn(|| {});
         wait_for_finished_worker(&worker);
         let mut handle = Some(worker);

@@ -115,7 +115,7 @@ fn auto_compaction_eligible(
         && has_session
         && matches!(
             invocation_mode,
-            InvocationMode::Print | InvocationMode::Shell | InvocationMode::MissionControl
+            InvocationMode::Print | InvocationMode::MissionControl
         )
 }
 
@@ -1047,11 +1047,7 @@ mod primary_agent_tests {
 
     #[test]
     fn auto_compaction_eligibility_requires_opt_in_context_session_and_primary_mode() {
-        for mode in [
-            InvocationMode::Print,
-            InvocationMode::Shell,
-            InvocationMode::MissionControl,
-        ] {
+        for mode in [InvocationMode::Print, InvocationMode::MissionControl] {
             assert!(auto_compaction_eligible(true, true, true, mode));
         }
         assert!(!auto_compaction_eligible(
@@ -2275,29 +2271,27 @@ mod primary_agent_tests {
     }
 
     #[test]
-    fn auto_compaction_runs_through_shell_and_mission_control_shared_orchestration() {
-        for mode in [InvocationMode::Shell, InvocationMode::MissionControl] {
-            let temp = tempfile::TempDir::new().unwrap();
-            let (base_url, server) = start_auto_compact_server(
-                vec![Ok("first done"), Ok("summary"), Ok("continued done")],
-                false,
-            );
-            let (config, settings, session) =
-                prepare_auto_compact_fixture(&temp, &base_url, 30_000);
-            let mut sink = AutoCompactSink::default();
+    fn auto_compaction_runs_through_mission_control_shared_orchestration() {
+        let mode = InvocationMode::MissionControl;
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![Ok("first done"), Ok("summary"), Ok("continued done")],
+            false,
+        );
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let mut sink = AutoCompactSink::default();
 
-            let output = run_auto_compact_fixture_in_mode(
-                &temp, &config, settings, &session, &mut sink, None, None, mode,
-            )
-            .unwrap();
+        let output = run_auto_compact_fixture_in_mode(
+            &temp, &config, settings, &session, &mut sink, None, None, mode,
+        )
+        .unwrap();
 
-            assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
-            assert!(output.text.contains("continued done"), "{mode:?}");
-            assert!(sink.events.iter().any(|event| matches!(
-                event,
-                OutputEvent::AutomaticUserPrompt { text } if text == "continue"
-            )));
-        }
+        assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
+        assert!(output.text.contains("continued done"), "{mode:?}");
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+        )));
     }
 
     #[test]

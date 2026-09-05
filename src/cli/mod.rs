@@ -1,9 +1,8 @@
 use crate::{
     commands::CommandRegistry,
-    config::{CliConfigOverrides, ColorChoice, EffectiveConfig, McPaths},
+    config::{CliConfigOverrides, McPaths},
     herdr::{HerdrOwner, HerdrSessionStartSource},
     instructions::discover_agents_with_additional_markdown,
-    providers::OPENAI_CODEX_PROVIDER,
     sessions::SessionManager,
     skills::{SkillRoots, discover_skills, filter_enabled_skills},
     tui::TuiSessionConfig,
@@ -11,20 +10,15 @@ use crate::{
 
 use anyhow::{Error, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use std::{env, io, io::IsTerminal, path::Path};
+use std::{env, io, io::IsTerminal};
 
-mod diagnostics;
-mod interactive;
 mod mcp;
-mod output;
-mod print;
 mod sessions;
 mod validation;
 
-use output::CliOutputSink;
 use validation::{
-    validate_app_launch, validate_initial_prompt_launch, validate_print_prompt_launch,
-    validate_session_launch, validate_subcommand_launch, validate_tui_launch,
+    validate_app_launch, validate_initial_prompt_launch, validate_session_launch,
+    validate_subcommand_launch, validate_tui_launch,
 };
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
 
@@ -164,20 +158,11 @@ pub enum AppMode {
 #[derive(Debug, Parser)]
 #[command(
     name = "magi-code",
-    about = "Local CLI coding agent MVP foundation",
+    about = "Coding agent with Mission Control",
     version,
-    after_long_help = "Slash commands (interactive shell / Mission Control): /help, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
+    after_long_help = "Mission Control slash commands: /help, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
 )]
 pub struct CliArgs {
-    #[arg(long, help = "Run a single prompt and print the assistant response")]
-    pub print: bool,
-
-    #[arg(
-        long,
-        help = "Launch the opt-in Mission Control TUI for interactive terminal sessions"
-    )]
-    pub tui: bool,
-
     #[arg(
         long,
         value_enum,
@@ -189,7 +174,7 @@ pub struct CliArgs {
     #[arg(
         long = "prompt",
         value_name = "PROMPT",
-        help = "Initial prompt for Mission Control TUI (TUI-only)"
+        help = "Initial prompt for Mission Control"
     )]
     pub initial_prompt: Option<String>,
 
@@ -205,13 +190,6 @@ pub struct CliArgs {
     )]
     pub api_key: Option<String>,
 
-    #[arg(
-        long,
-        value_enum,
-        value_name = "WHEN",
-        help = "Control ANSI color: auto, always, or never"
-    )]
-    pub color: Option<ColorChoice>,
     #[arg(
         long,
         value_name = "THEME",
@@ -230,9 +208,6 @@ pub struct CliArgs {
 
     #[command(subcommand)]
     pub command: Option<CliCommand>,
-
-    #[arg(value_name = "PROMPT", trailing_var_arg = true)]
-    pub prompt: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -310,9 +285,8 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         return runtime(run_subcommand(command));
     }
 
-    validate_tui_launch(&args)?;
     validate_session_launch(&args)?;
-    validate_print_prompt_launch(&args)?;
+    validate_tui_launch()?;
     let cwd = env::current_dir().map_err(AppError::runtime)?;
     if args.api_key.is_some() {
         eprintln!(
@@ -328,7 +302,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
                 provider: args.provider.clone(),
                 model: args.model.clone(),
                 api_key: args.api_key.clone(),
-                color: args.color,
+                color: None,
             },
         ))?;
     let appearance_resolution = crate::appearance::resolve_startup(
@@ -336,7 +310,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         &settings,
         &appearance_settings,
         args.theme.as_deref(),
-        args.color,
+        None,
         io::stdout().is_terminal(),
     )
     .map_err(|error| {
@@ -414,58 +388,21 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let herdr_startup =
         HerdrStartupSnapshot::from_session(active_session.as_ref(), session_start_source);
     let mode_result = run_with_herdr_lifecycle(herdr_owner, Some(herdr_startup), || {
-        if args.print || !args.prompt.is_empty() {
-            print::run_print_mode(
-                &config,
-                &instructions,
-                &skills,
-                &settings,
-                &args.prompt,
-                active_session.as_ref(),
-                &cwd,
-                Some(&appearance),
-                herdr_reporter.clone(),
-            )
-        } else if args.tui {
-            let tui_config = TuiSessionConfig {
-                config,
-                settings,
-                appearance,
-                theme_cli_override: args.theme.is_some(),
-                instructions,
-                initial_prompt: args.initial_prompt.clone(),
-                discovered_skills,
-                skills,
-                commands,
-                manager,
-                active_session,
-                cwd,
-                herdr_reporter: herdr_reporter.clone(),
-            };
-            crate::tui::run_tui(tui_config)
-        } else {
-            print_summary(
-                &cwd,
-                &config,
-                &instructions,
-                &skills,
-                &commands,
-                active_session.as_ref().map(|session| session.id()),
-                &args.prompt,
-            );
-            interactive::run_interactive(
-                config,
-                settings,
-                instructions,
-                skills,
-                commands,
-                manager,
-                active_session,
-                cwd,
-                herdr_reporter,
-                Some(&appearance),
-            )
-        }
+        crate::tui::run_tui(TuiSessionConfig {
+            config,
+            settings,
+            appearance,
+            theme_cli_override: args.theme.is_some(),
+            instructions,
+            initial_prompt: args.initial_prompt,
+            discovered_skills,
+            skills,
+            commands,
+            manager,
+            active_session,
+            cwd,
+            herdr_reporter,
+        })
     });
     mode_result.map_err(AppError::runtime)
 }
@@ -508,99 +445,46 @@ fn run_subcommand(command: &CliCommand) -> Result<()> {
     }
 }
 
-fn print_summary(
-    cwd: &Path,
-    config: &EffectiveConfig,
-    instructions: &[crate::instructions::InstructionFile],
-    skills: &crate::skills::SkillDiscovery,
-    commands: &CommandRegistry,
-    session_id: Option<&str>,
-    prompt: &[String],
-) {
-    println!("magi-code MVP foundation");
-    println!("cwd: {}", cwd.display());
-    println!("mc_home: {}", config.paths.root.display());
-    println!(
-        "provider: {}",
-        config.provider.as_deref().unwrap_or(OPENAI_CODEX_PROVIDER)
-    );
-    println!(
-        "model: {}",
-        config
-            .model
-            .as_deref()
-            .unwrap_or(crate::providers::DEFAULT_CODEX_MODEL)
-    );
-    println!(
-        "auth: {}",
-        if config.auth_state().is_ready() {
-            "<set>"
-        } else {
-            "<unset>"
-        }
-    );
-    println!("session: {}", session_id.unwrap_or("<disabled>"));
-    println!("instructions_loaded: {}", instructions.len());
-    println!("skills_loaded: {}", skills.skills.len());
-    println!("skill_diagnostics: {}", skills.diagnostics.len());
-    println!("commands_registered: {}", commands.list().len());
-    if !prompt.is_empty() {
-        println!("prompt: {}", prompt.join(" "));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        agent::AgentSession,
-        cancellation::AgentCancellation,
-        providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},
-        shell::{ShellState, run_repl},
-    };
-    use serde_json::json;
-    use std::sync::Mutex;
     use tempfile::TempDir;
 
-    struct ScriptedProvider {
-        responses: Mutex<Vec<Vec<ProviderEvent>>>,
-    }
-
-    impl ScriptedProvider {
-        fn new(responses: Vec<Vec<ProviderEvent>>) -> Self {
-            Self {
-                responses: Mutex::new(responses.into_iter().rev().collect()),
-            }
-        }
-    }
-
-    impl Provider for ScriptedProvider {
-        fn stream_cancellable(
-            &self,
-            _request: ProviderRequest,
-            _cancellation: &AgentCancellation,
-            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-        ) -> anyhow::Result<()> {
-            let events = self.responses.lock().unwrap().pop().unwrap_or_default();
-
-            for event in events {
-                on_event(event)?;
-            }
-            Ok(())
-        }
-    }
-
     #[test]
-    fn color_help_and_values_parse() {
-        let help = <CliArgs as clap::CommandFactory>::command()
-            .render_long_help()
-            .to_string();
-        assert!(help.contains("--color"));
-        assert!(help.contains("auto"));
-        assert!(help.contains("always"));
-        assert!(help.contains("never"));
-        let args = CliArgs::parse_from(["magi-code", "--color", "always"]);
-        assert_eq!(args.color, Some(ColorChoice::Always));
+    fn resumed_session_preserves_history_and_rejects_unreadable_events() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        crate::sessions::record_session_title(
+            &session,
+            temp.path(),
+            "Existing title",
+            "provider",
+            "model",
+        )
+        .unwrap();
+        let id = session.id().to_string();
+        drop(session);
+        let session = prepare_session_for_launch(manager.open_existing(&id).unwrap()).unwrap();
+        assert_eq!(
+            crate::sessions::latest_session_title(&session)
+                .unwrap()
+                .as_deref(),
+            Some("Existing title")
+        );
+        drop(session);
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(temp.path().join("sessions").join(format!("{id}.jsonl")))
+            .unwrap();
+        writeln!(file, "not-json").unwrap();
+        let error = prepare_session_for_launch(manager.open_existing(&id).unwrap()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("history contains unreadable events")
+        );
     }
 
     #[test]
@@ -651,502 +535,6 @@ mod tests {
         assert_eq!(args.api_key.as_deref(), Some("placeholder"));
     }
 
-    #[test]
-    fn tui_launch_rejects_print_and_trailing_prompt_before_tty_gate() {
-        let args = CliArgs::parse_from(["magi-code", "--tui", "--print"]);
-        let err = validate_tui_launch(&args).unwrap_err().to_string();
-        assert!(err.contains("--tui cannot be combined with --print"));
-
-        let args = CliArgs::parse_from(["magi-code", "--tui", "hello"]);
-        let err = validate_tui_launch(&args).unwrap_err().to_string();
-        assert!(err.contains("does not support trailing PROMPT"));
-    }
-
-    #[test]
-    fn print_mode_successful_provider_prompt_does_not_duplicate_session_events() {
-        let temp = TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.create().unwrap();
-        let provider = ScriptedProvider::new(vec![vec![
-            ProviderEvent::TextDelta("hello".to_string()),
-            ProviderEvent::Done,
-        ]]);
-        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-
-        let output =
-            print::run_print_mode_with_runner(Some(&session), temp.path(), |session, cwd| {
-                agent.run_print_with_tools(&provider, "say hi", None, session, cwd)
-            })
-            .unwrap();
-
-        assert_eq!(output.text, "hello");
-        let events = session.read_events().unwrap();
-        let user_inputs = events
-            .iter()
-            .filter(|event| event.event_type == "user_input")
-            .count();
-        let assistant_outputs = events
-            .iter()
-            .filter(|event| event.event_type == "assistant_output")
-            .count();
-        assert_eq!(user_inputs, 1);
-        assert_eq!(assistant_outputs, 1);
-        assert_eq!(events[0].event_type, "user_input");
-        assert_eq!(events.last().unwrap().event_type, "assistant_output");
-    }
-
-    #[test]
-    fn print_mode_streams_without_duplicate_final_output() {
-        let temp = TempDir::new().unwrap();
-        let provider = ScriptedProvider::new(vec![vec![
-            ProviderEvent::TextDelta("hel".to_string()),
-            ProviderEvent::TextDelta("lo".to_string()),
-            ProviderEvent::Done,
-        ]]);
-        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let mut output = Vec::new();
-
-        let run_output = print::run_print_mode_streaming_with_runner(
-            &mut output,
-            None,
-            temp.path(),
-            |session, cwd, sink| {
-                agent.run_print_with_tools_streaming_output(
-                    &provider,
-                    "say hi",
-                    None,
-                    session,
-                    cwd,
-                    Some(sink),
-                )
-            },
-        )
-        .unwrap();
-
-        assert_eq!(run_output.text, "hello");
-        assert_eq!(String::from_utf8(output).unwrap(), "hello\n");
-    }
-
-    #[test]
-    fn print_mode_streams_visible_read_tool_block() {
-        let temp = TempDir::new().unwrap();
-        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-        let provider = ScriptedProvider::new(vec![
-            vec![
-                ProviderEvent::ToolCall(ToolCall {
-                    id: "call_1".to_string(),
-                    name: "read".to_string(),
-                    arguments: json!({"path":"file.txt:raw"}),
-                }),
-                ProviderEvent::Done,
-            ],
-            vec![
-                ProviderEvent::TextDelta("done".to_string()),
-                ProviderEvent::Done,
-            ],
-        ]);
-        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
-        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let mut output = Vec::new();
-
-        let run_output = print::run_print_mode_streaming_with_runner(
-            &mut output,
-            None,
-            temp.path(),
-            |session, cwd, sink| {
-                agent.run_print_with_tools_streaming_output(
-                    &provider,
-                    "read file",
-                    Some(&tools),
-                    session,
-                    cwd,
-                    Some(sink),
-                )
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert_eq!(run_output.text, "done");
-        assert!(!text.contains("TOOL START"));
-        assert!(text.contains("STATUS: success"));
-        assert!(text.contains("PATH: file.txt"));
-        assert!(text.contains("OUTPUT:\nhello"));
-        assert!(text.contains("OUTPUT:\nhello\ndone\n"));
-        assert_eq!(text.matches("STATUS: success").count(), 1);
-    }
-
-    #[test]
-    fn print_mode_keeps_newlines_around_tool_blocks_without_duplicate_final_answer() {
-        let temp = TempDir::new().unwrap();
-        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-        let provider = ScriptedProvider::new(vec![
-            vec![
-                ProviderEvent::TextDelta("before".to_string()),
-                ProviderEvent::ToolCall(ToolCall {
-                    id: "call_1".to_string(),
-                    name: "read".to_string(),
-                    arguments: json!({"path":"file.txt:raw"}),
-                }),
-                ProviderEvent::Done,
-            ],
-            vec![
-                ProviderEvent::TextDelta("after".to_string()),
-                ProviderEvent::Done,
-            ],
-        ]);
-        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
-        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let mut output = Vec::new();
-
-        print::run_print_mode_streaming_with_runner(
-            &mut output,
-            None,
-            temp.path(),
-            |session, cwd, sink| {
-                agent.run_print_with_tools_streaming_output(
-                    &provider,
-                    "read file",
-                    Some(&tools),
-                    session,
-                    cwd,
-                    Some(sink),
-                )
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("before\nSTATUS: success"));
-        assert!(text.contains("OUTPUT:\nhello\n\n\nafter\n"));
-        assert_eq!(text.matches("after").count(), 1);
-    }
-
-    #[test]
-    fn print_mode_streams_multiple_tool_blocks_in_order() {
-        let temp = TempDir::new().unwrap();
-        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-        std::fs::write(temp.path().join("other.txt"), "world").unwrap();
-        let provider = ScriptedProvider::new(vec![
-            vec![
-                ProviderEvent::ToolCall(ToolCall {
-                    id: "call_1".to_string(),
-                    name: "read".to_string(),
-                    arguments: json!({"path":"file.txt:raw"}),
-                }),
-                ProviderEvent::Done,
-            ],
-            vec![
-                ProviderEvent::ToolCall(ToolCall {
-                    id: "call_2".to_string(),
-                    name: "read".to_string(),
-                    arguments: json!({"path":"other.txt"}),
-                }),
-                ProviderEvent::Done,
-            ],
-            vec![
-                ProviderEvent::TextDelta("done".to_string()),
-                ProviderEvent::Done,
-            ],
-        ]);
-        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
-        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let mut output = Vec::new();
-
-        print::run_print_mode_streaming_with_runner(
-            &mut output,
-            None,
-            temp.path(),
-            |session, cwd, sink| {
-                agent.run_print_with_tools_streaming_output(
-                    &provider,
-                    "read twice",
-                    Some(&tools),
-                    session,
-                    cwd,
-                    Some(sink),
-                )
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        let first = text.find("PATH: file.txt").unwrap();
-        let second = text.find("PATH: other.txt").unwrap();
-        assert!(first < second);
-        assert_eq!(text.matches("STATUS: success").count(), 2);
-    }
-
-    #[test]
-    fn print_mode_streams_more_than_eight_tool_iterations_without_diagnostic() {
-        let temp = TempDir::new().unwrap();
-        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-        let mut responses = (0..9)
-            .map(|index| {
-                vec![
-                    ProviderEvent::ToolCall(ToolCall {
-                        id: format!("call_{index}"),
-                        name: "read".to_string(),
-                        arguments: json!({"path":"file.txt:raw"}),
-                    }),
-                    ProviderEvent::Done,
-                ]
-            })
-            .collect::<Vec<_>>();
-        responses.push(vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ]);
-        let provider = ScriptedProvider::new(responses);
-        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
-        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let mut output = Vec::new();
-
-        let run_output = print::run_print_mode_streaming_with_runner(
-            &mut output,
-            None,
-            temp.path(),
-            |session, cwd, sink| {
-                agent.run_print_with_tools_streaming_output(
-                    &provider,
-                    "loop",
-                    Some(&tools),
-                    session,
-                    cwd,
-                    Some(sink),
-                )
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert_eq!(run_output.text, "done");
-        assert!(text.contains("done"));
-        assert!(!text.contains("magi-code diagnostic"));
-    }
-
-    #[test]
-    fn print_mode_streaming_error_uses_newline_hygiene_without_replay() {
-        let temp = TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.create().unwrap();
-        let mut output = Vec::new();
-
-        let error = print::run_print_mode_streaming_with_runner(
-            &mut output,
-            Some(&session),
-            temp.path(),
-            |_session, _cwd, sink| {
-                sink.assistant_delta("partial")?;
-                anyhow::bail!("provider failed")
-            },
-        )
-        .unwrap_err()
-        .to_string();
-
-        assert_eq!(error, "provider failed");
-        assert_eq!(String::from_utf8(output).unwrap(), "partial\n");
-        let events = session.read_events().unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].event_type, "diagnostic");
-    }
-
-    #[test]
-    fn interactive_repl_wires_agent_tool_blocks_to_shell_writer() {
-        let temp = TempDir::new().unwrap();
-        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-        let provider = ScriptedProvider::new(vec![
-            vec![
-                ProviderEvent::ToolCall(ToolCall {
-                    id: "call_1".to_string(),
-                    name: "read".to_string(),
-                    arguments: json!({"path":"file.txt:raw"}),
-                }),
-                ProviderEvent::Done,
-            ],
-            vec![
-                ProviderEvent::TextDelta("done".to_string()),
-                ProviderEvent::Done,
-            ],
-        ]);
-        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
-        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let commands = CommandRegistry::mvp();
-        let mut state = ShellState::new(
-            SessionManager::new(temp.path().join("sessions")),
-            None,
-            temp.path().to_path_buf(),
-            "model".to_string(),
-            crate::config::AuthState::Missing {
-                provider: OPENAI_CODEX_PROVIDER.to_string(),
-            },
-        );
-        let input = b"read file\n/quit\n";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |_state, prompt, writer| {
-                let mut sink = CliOutputSink::new(writer);
-                let result = agent.run_print_with_tools_streaming_output(
-                    &provider,
-                    prompt,
-                    Some(&tools),
-                    None,
-                    temp.path(),
-                    Some(&mut sink),
-                );
-                sink.finish_line()?;
-                result.map(|_| String::new())
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert!(!text.contains("TOOL START"));
-        assert!(text.contains("STATUS: success"));
-        assert!(text.contains("PATH: file.txt"));
-        assert!(text.contains("OUTPUT:\nhello"));
-        assert!(text.contains("OUTPUT:\nhello\ndone\n> bye\n"));
-        assert_eq!(text.matches("STATUS: success").count(), 1);
-        assert_eq!(text.matches("done").count(), 1);
-    }
-
-    #[test]
-    fn interactive_rich_repl_renders_transcript_header_once_and_prompts_once() {
-        let temp = TempDir::new().unwrap();
-        let provider = ScriptedProvider::new(vec![
-            vec![
-                ProviderEvent::TextDelta("second".to_string()),
-                ProviderEvent::Done,
-            ],
-            vec![
-                ProviderEvent::TextDelta("first".to_string()),
-                ProviderEvent::Done,
-            ],
-        ]);
-        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let commands = CommandRegistry::mvp();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.create().unwrap();
-        let mut state = ShellState::new(
-            manager,
-            Some(session),
-            temp.path().to_path_buf(),
-            "model".to_string(),
-            crate::config::AuthState::Missing {
-                provider: OPENAI_CODEX_PROVIDER.to_string(),
-            },
-        );
-        let input = b"one\ntwo\n/quit\n";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-        let mut header_rendered = false;
-
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            |state, prompt, writer| {
-                let mut sink = CliOutputSink::with_mode(
-                    writer,
-                    crate::output::OutputMode::Rich(crate::output::RichStyle { unicode: false }),
-                )
-                .suppress_session_header(header_rendered);
-                crate::agent::AgentOutputSink::output_event(
-                    &mut sink,
-                    crate::output::OutputEvent::SessionHeader {
-                        session_id: state
-                            .current_session
-                            .as_ref()
-                            .map(|session| session.id().to_string()),
-                        model: "model".to_string(),
-                        cwd: temp.path().to_path_buf(),
-                    },
-                )?;
-                let result = agent.run_print_with_tools_streaming_output(
-                    &provider,
-                    prompt,
-                    None,
-                    state.current_session.as_ref(),
-                    temp.path(),
-                    Some(&mut sink),
-                );
-                sink.finish_line()?;
-                header_rendered = true;
-                result.map(|_| String::new())
-            },
-        )
-        .unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        assert_eq!(text.matches("magi-code · session").count(), 1);
-        assert_eq!(text.matches("You\n  one").count(), 1);
-        assert_eq!(text.matches("You\n  two").count(), 1);
-        assert_eq!(text.matches("Assistant").count(), 2);
-        assert_eq!(text.matches("first").count(), 1);
-        assert_eq!(text.matches("second").count(), 1);
-        assert!(!text.contains("\x1b["));
-    }
-
-    #[test]
-    fn print_mode_missing_key_returns_actionable_diagnostic_and_persists_events() {
-        let temp = TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.create().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
-            model: None,
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: std::collections::BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            auth: None,
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-        let (owner, lines) = HerdrOwner::new_for_test();
-        let err = print::run_print_mode(
-            &config,
-            &[],
-            &crate::skills::SkillDiscovery::default(),
-            &crate::config::Settings::default(),
-            &["hello".to_string()],
-            Some(&session),
-            temp.path(),
-            None,
-            Some(owner.reporter()),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("missing auth"));
-        let events = session.read_events().unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].event_type, "diagnostic");
-        let statuses = lines
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|line| {
-                let value: serde_json::Value = serde_json::from_str(line).unwrap();
-                (
-                    value["params"]["state"].as_str().unwrap().to_string(),
-                    value["params"]["message"].as_str().unwrap().to_string(),
-                )
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            statuses,
-            vec![
-                ("working".to_string(), "thinking".to_string()),
-                ("blocked".to_string(), "needs attention".to_string()),
-            ]
-        );
-    }
     #[test]
     fn herdr_startup_reports_ready_metadata_then_session_and_release_cleanup() {
         let temp = TempDir::new().unwrap();

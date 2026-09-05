@@ -1,7 +1,4 @@
-use crate::{
-    config::{AppearanceSettings, ColorChoice, McPaths, Settings},
-    output::{OutputMode, RichStyle},
-};
+use crate::config::{AppearanceSettings, ColorChoice, McPaths, Settings};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::{
     ambient_authority,
@@ -51,18 +48,6 @@ pub(crate) struct ColorPolicy {
     pub(crate) rich_output: bool,
 }
 
-impl ColorPolicy {
-    pub(crate) fn output_mode(self) -> OutputMode {
-        if self.rich_output {
-            OutputMode::Rich(RichStyle {
-                unicode: self.unicode_enabled,
-            })
-        } else {
-            OutputMode::Plain
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct RuntimeAppearance {
     pub(crate) theme: Arc<ResolvedTheme>,
@@ -87,10 +72,6 @@ impl Default for RuntimeAppearance {
 }
 
 impl RuntimeAppearance {
-    pub(crate) fn output_mode(&self) -> OutputMode {
-        self.policy.output_mode()
-    }
-
     pub(crate) fn with_resolved_theme(&self, theme: ResolvedTheme) -> Self {
         Self {
             theme: Arc::new(theme),
@@ -670,10 +651,6 @@ pub(crate) struct ThemeRoles {
     pub(crate) assistant_heading_style: OpalineStyle,
     pub(crate) thinking_heading_style: OpalineStyle,
     pub(crate) tool_heading_style: OpalineStyle,
-    pub(crate) success_style: OpalineStyle,
-    pub(crate) warning_style: OpalineStyle,
-    pub(crate) error_style: OpalineStyle,
-    pub(crate) info_style: OpalineStyle,
     pub(crate) standard_styles: ThemeStandardStyles,
     pub(crate) gradients: ThemeGradients,
 }
@@ -846,10 +823,6 @@ impl ThemeRoles {
             heading_style(theme, styles::INFO_STYLE, transcript_assistant);
         let thinking_heading_style = heading_style(theme, styles::INFO_STYLE, transcript_thinking);
         let tool_heading_style = heading_style(theme, styles::INFO_STYLE, transcript_tool);
-        let success_style = status_style(theme, styles::SUCCESS_STYLE, status_success);
-        let warning_style = status_style(theme, styles::WARNING_STYLE, status_running);
-        let error_style = status_style(theme, styles::ERROR_STYLE, status_failed);
-        let info_style = status_style(theme, styles::INFO_STYLE, status_diagnostic);
         let standard_styles = ThemeStandardStyles {
             keyword: standard_style(theme, styles::KEYWORD, syntax_keyword),
             line_number: standard_style(theme, styles::LINE_NUMBER, syntax_gutter),
@@ -940,10 +913,6 @@ impl ThemeRoles {
             assistant_heading_style,
             thinking_heading_style,
             tool_heading_style,
-            success_style,
-            warning_style,
-            error_style,
-            info_style,
             gradients: ThemeGradients { fast },
             standard_styles,
         }
@@ -984,17 +953,6 @@ fn heading_style(theme: &Theme, standard_style: &str, fallback: OpalineColor) ->
         style.fg = Some(fallback);
     }
     style.bold = true;
-    style
-}
-
-fn status_style(theme: &Theme, standard_style: &str, fallback: OpalineColor) -> OpalineStyle {
-    let mut style = theme
-        .try_style(standard_style)
-        .cloned()
-        .unwrap_or_else(|| OpalineStyle::fg(fallback));
-    if style.fg.is_none() {
-        style.fg = Some(fallback);
-    }
     style
 }
 
@@ -1099,71 +1057,6 @@ pub(crate) fn resolve_color_policy_from_env(
     }
 }
 
-pub(crate) fn paint(text: &str, style: &OpalineStyle, depth: ColorDepth) -> String {
-    let mut attributes = Vec::new();
-    if style.bold {
-        attributes.push("1".to_string());
-    }
-    if style.dim {
-        attributes.push("2".to_string());
-    }
-    if style.italic {
-        attributes.push("3".to_string());
-    }
-    if style.underline {
-        attributes.push("4".to_string());
-    }
-    if style.slow_blink {
-        attributes.push("5".to_string());
-    }
-    if style.rapid_blink {
-        attributes.push("6".to_string());
-    }
-    if style.reversed {
-        attributes.push("7".to_string());
-    }
-    if style.hidden {
-        attributes.push("8".to_string());
-    }
-    if style.crossed_out {
-        attributes.push("9".to_string());
-    }
-    if depth != ColorDepth::None {
-        if let Some(color) = style.fg {
-            attributes.push(color_escape(color, depth, false));
-        }
-        if let Some(color) = style.bg {
-            attributes.push(color_escape(color, depth, true));
-        }
-    }
-    if attributes.is_empty() {
-        return text.to_string();
-    }
-    format!("\x1b[{}m{text}\x1b[0m", attributes.join(";"))
-}
-
-fn color_escape(color: OpalineColor, depth: ColorDepth, background: bool) -> String {
-    match depth {
-        ColorDepth::TrueColor => format!(
-            "{};2;{};{};{}",
-            if background { 48 } else { 38 },
-            color.r,
-            color.g,
-            color.b
-        ),
-        ColorDepth::Ansi256 => format!(
-            "{};5;{}",
-            if background { 48 } else { 38 },
-            ansi256_index(color)
-        ),
-        ColorDepth::Ansi16 => {
-            let code = ansi16_code(color, background);
-            code.to_string()
-        }
-        ColorDepth::None => String::new(),
-    }
-}
-
 pub(crate) fn ansi256_index(color: OpalineColor) -> u8 {
     let cube_levels = [0u8, 95, 135, 175, 215, 255];
     let nearest_level = |value: u8| {
@@ -1200,21 +1093,6 @@ pub(crate) fn ansi16_index(color: OpalineColor) -> u8 {
         }
     }
     best_index
-}
-
-pub(crate) fn ansi16_code(color: OpalineColor, background: bool) -> u8 {
-    let best_index = ansi16_index(color);
-    if background {
-        if best_index < 8 {
-            40 + best_index
-        } else {
-            100 + best_index - 8
-        }
-    } else if best_index < 8 {
-        30 + best_index
-    } else {
-        90 + best_index - 8
-    }
 }
 
 const ANSI16_PALETTE: [(u8, u8, u8); 16] = [
@@ -1816,8 +1694,6 @@ mod tests {
         assert_eq!(ansi256_index(OpalineColor::new(255, 0, 0)), 196);
         assert_eq!(ansi256_index(OpalineColor::new(0, 255, 0)), 46);
         assert_eq!(ansi256_index(OpalineColor::new(0, 0, 255)), 21);
-        assert_eq!(ansi16_code(OpalineColor::new(255, 0, 0), false), 91);
-        assert_eq!(ansi16_code(OpalineColor::new(0, 0, 0), true), 40);
     }
 
     #[test]
@@ -1826,38 +1702,7 @@ mod tests {
             let color = OpalineColor::new(r, g, b);
             let index = index as u8;
             assert_eq!(ansi16_index(color), index);
-            assert_eq!(
-                ansi16_code(color, false),
-                if index < 8 {
-                    30 + index
-                } else {
-                    90 + index - 8
-                }
-            );
-            assert_eq!(
-                ansi16_code(color, true),
-                if index < 8 {
-                    40 + index
-                } else {
-                    100 + index - 8
-                }
-            );
         }
-    }
-
-    #[test]
-    fn paint_emits_depth_specific_styles() {
-        let style = OpalineStyle::fg(OpalineColor::new(255, 0, 0)).bold();
-        assert_eq!(
-            paint("x", &style, ColorDepth::TrueColor),
-            "\x1b[1;38;2;255;0;0mx\x1b[0m"
-        );
-        assert_eq!(
-            paint("x", &style, ColorDepth::Ansi256),
-            "\x1b[1;38;5;196mx\x1b[0m"
-        );
-        assert_eq!(paint("x", &style, ColorDepth::Ansi16), "\x1b[1;91mx\x1b[0m");
-        assert_eq!(paint("x", &style, ColorDepth::None), "\x1b[1mx\x1b[0m");
     }
 
     #[test]

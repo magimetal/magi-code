@@ -1,6 +1,6 @@
 # Runtime theming
 
-Magi-code uses one Opaline semantic theme for rich terminal output and Mission Control. Plain output, machine output, protocol output, sessions, provider requests, and tool payloads remain unstyled.
+Magi-code uses one Opaline semantic theme for Mission Control. Machine output, protocol output, sessions, provider requests, and tool payloads remain unstyled.
 
 ## Theme IDs and precedence
 
@@ -19,7 +19,7 @@ Resolution order is: explicit temporary `--theme ID`, saved `interface.appearanc
 }
 ```
 
-The `--color auto|always|never` flag and `NO_COLOR` control terminal color. CLI choice wins over saved `interface.no_color`, then `NO_COLOR`, then terminal detection. Exact detection is truecolor when `COLORTERM` is `truecolor` or `24bit`, ANSI-256 when `TERM` contains `256color`, ANSI-16 for a color terminal, and None when color is disabled. Saved `interface.no_color` forces None only when no CLI `--color` override is supplied; `--color` always can override it but does not force truecolor. Unicode and animation are separate from color.
+Saved `interface.no_color` and `NO_COLOR` control terminal color, followed by terminal detection. Exact detection is truecolor when `COLORTERM` is `truecolor` or `24bit`, ANSI-256 when `TERM` contains `256color`, ANSI-16 for a color terminal, and None when color is disabled. Unicode and animation are separate from color; there is no CLI color override.
 
 ## Complete custom theme example
 
