@@ -20,9 +20,15 @@ struct CapturingOutputSink {
     blocks: Vec<String>,
     outputs: Vec<OutputEvent>,
     activities: Vec<ActivityEvent>,
+    provider_summaries: Vec<String>,
 }
 
 impl AgentOutputSink for CapturingOutputSink {
+    fn provider_reasoning_summary(&mut self, text: &str) -> anyhow::Result<()> {
+        self.provider_summaries.push(text.to_string());
+        Ok(())
+    }
+
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
         self.text.push_str(text);
         Ok(())

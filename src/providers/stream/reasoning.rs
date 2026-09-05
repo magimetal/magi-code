@@ -7,20 +7,17 @@ impl StreamParser {
         &self,
         value: &'a Value,
         item_type: &str,
-    ) -> Option<&'a str> {
-        (item_type == "response.reasoning_summary_text.delta")
-            .then(|| value.pointer("/delta").and_then(Value::as_str))
-            .flatten()
-            .or_else(|| {
-                value
-                    .pointer("/choices/0/delta/reasoning_content")
-                    .and_then(Value::as_str)
-            })
-            .or_else(|| {
-                value
-                    .pointer("/choices/0/message/reasoning_content")
-                    .and_then(Value::as_str)
-            })
+    ) -> Option<(&'a str, bool)> {
+        if item_type == "response.reasoning_summary_text.delta"
+            && let Some(text) = value.get("delta").and_then(Value::as_str)
+        {
+            return Some((text, true));
+        }
+        value
+            .pointer("/choices/0/delta/reasoning_content")
+            .or_else(|| value.pointer("/choices/0/message/reasoning_content"))
+            .and_then(Value::as_str)
+            .map(|text| (text, false))
     }
 
     pub(super) fn reasoning_summary_done_from_event<'a>(
@@ -67,6 +64,7 @@ impl StreamParser {
 
         let mut events = Vec::new();
         if item_id.is_none() {
+            self.completed_reasoning_summary_text = Some(summary.to_string());
             if let Some(suffix) = summary.strip_prefix(&self.reasoning_summary_text) {
                 if !suffix.is_empty() {
                     self.reasoning_summary_text.push_str(suffix);
@@ -78,17 +76,14 @@ impl StreamParser {
             }
         }
 
-        if let Some(item_id) = item_id {
-            events.push(ProviderEvent::ReasoningSummaryCompleteIdentified(
-                ReasoningSummary {
-                    text: summary.to_string(),
-                    item_id: Some(item_id.to_string()),
-                    turn_id: None,
-                },
-            ));
-        } else {
-            events.push(ProviderEvent::ReasoningSummaryComplete(summary.to_string()));
-        }
+        events.push(ProviderEvent::ReasoningSummaryCompleteIdentified(
+            ReasoningSummary {
+                text: summary.to_string(),
+                item_id: item_id.map(ToString::to_string),
+                turn_id: None,
+                provider_summary: true,
+            },
+        ));
         events
     }
 

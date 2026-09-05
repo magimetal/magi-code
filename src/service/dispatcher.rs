@@ -35,10 +35,11 @@ const OPERATIONS: [&str; 20] = [
     "config.get",
     "config.set",
 ];
-const EVENTS: [&str; 5] = [
+const EVENTS: [&str; 6] = [
     super::protocol::TURN_STARTED_EVENT,
     super::protocol::ASSISTANT_DELTA_EVENT,
     super::protocol::TURN_TERMINAL_EVENT,
+    super::activity::ACTIVITY_EVENT,
     "auth.login.progress",
     "auth.login.terminal",
 ];
@@ -374,6 +375,7 @@ impl ServiceDispatcher {
             events: EVENTS.iter().map(|value| (*value).to_string()).collect(),
             transports: self.transport_capabilities.names.clone(),
             limits: ProtocolLimits::current(),
+            activity: super::activity::ActivityCapabilities::current(),
         }
     }
 }

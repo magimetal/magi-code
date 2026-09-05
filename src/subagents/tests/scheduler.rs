@@ -114,8 +114,8 @@ fn subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result
                 .count(),
             1
         );
-    assert!(events.iter().any(|event| matches!(event, ActivityEvent::ToolResultDetail { id, detail } if id.as_str() == "bash_stall_1" && detail.status == ActivityStatus::Success)));
-    assert!(!events.iter().any(|event| matches!(event, ActivityEvent::FinalPreview { id, .. } if id.as_str() == "bash_after_cancel")));
+    assert!(events.iter().any(|event| matches!(event, ActivityEvent::ToolResultDetail { id, detail } if id.as_str() == "subagents/g1/bash_stall_1" && detail.status == ActivityStatus::Success)));
+    assert!(!events.iter().any(|event| matches!(event, ActivityEvent::FinalPreview { id, .. } if id.as_str() == "subagents/g1/bash_after_cancel")));
     drop(events);
 
     let deadline = std::time::Instant::now() + Duration::from_secs(1);
