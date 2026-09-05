@@ -14,7 +14,6 @@ pub(super) mod visual_lines {
 mod assistant_rendering;
 mod ast_grep;
 mod bash;
-mod browser;
 mod cache;
 mod card_rendering;
 mod diagnostics;
@@ -26,7 +25,6 @@ mod list_files;
 mod read;
 mod repo_map;
 mod routing;
-mod search;
 mod subagent_interaction;
 mod subagent_tail;
 mod subagents;

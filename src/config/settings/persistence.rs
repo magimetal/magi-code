@@ -326,7 +326,6 @@ pub(super) const KNOWN_TOOL_KEYS: &[&str] = &[
     "list_files",
     "repo_map",
     "ast_grep",
-    "web_extract",
     "bash",
     "output_compression",
     "disabled",

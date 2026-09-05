@@ -1,6 +1,5 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 use crate::subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH};
 
@@ -29,24 +28,10 @@ pub struct ToolSettings {
     pub list_files: ListFilesToolSettings,
     pub repo_map: RepoMapToolSettings,
     pub ast_grep: AstGrepToolSettings,
-    pub web_extract: WebExtractToolSettings,
     pub bash: BashToolSettings,
     pub subagents: SubagentsToolSettings,
     pub output_compression: ToolOutputCompressionSettings,
     pub disabled: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct WebExtractToolSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = r"\S"))]
-    pub ax_path: Option<PathBuf>,
-}
-
-impl WebExtractToolSettings {
-    pub(crate) fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -77,8 +62,6 @@ struct ToolSettingsWire {
     repo_map: RepoMapToolSettings,
     #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     ast_grep: AstGrepToolSettings,
-    #[serde(default, skip_serializing_if = "WebExtractToolSettings::is_default")]
-    web_extract: WebExtractToolSettings,
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     bash: BashToolSettings,
     #[serde(
@@ -108,7 +91,6 @@ impl From<ToolSettingsWire> for ToolSettings {
             list_files: wire.list_files,
             repo_map: wire.repo_map,
             ast_grep: wire.ast_grep,
-            web_extract: wire.web_extract,
             bash: wire.bash,
             subagents: wire.subagents,
             output_compression: wire.output_compression,
@@ -129,7 +111,6 @@ impl From<&ToolSettings> for ToolSettingsWire {
             list_files: settings.list_files.clone(),
             repo_map: settings.repo_map.clone(),
             ast_grep: settings.ast_grep.clone(),
-            web_extract: settings.web_extract.clone(),
             bash: settings.bash.clone(),
             subagents: settings.subagents.clone(),
             output_compression: settings.output_compression.clone(),

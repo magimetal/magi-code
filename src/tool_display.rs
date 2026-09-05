@@ -784,72 +784,13 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 push_meta_value(lines, label::TOTAL_TOKENS, summary, meta::TOTAL_TOKENS);
             }
         }
-        Some(ToolCapability::WebExtract) => {}
-        Some(ToolCapability::WebSearch) => {
-            push_arg_or_meta_string_array(
-                lines,
-                label::QUERY,
-                &call.arguments,
-                &result.metadata,
-                arg_key::QUERIES,
-            );
-            push_meta_value(
-                lines,
-                label::QUERY_COUNT,
-                &result.metadata,
-                meta::QUERY_COUNT,
-            );
-            push_meta_value(lines, label::RESULTS, &result.metadata, meta::TOTAL_RESULTS);
-            push_meta_value(
-                lines,
-                label::INCLUDE_CONTENT,
-                &result.metadata,
-                meta::INCLUDE_CONTENT,
-            );
-            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
-        }
-        Some(ToolCapability::CodeSearch) => {
+        Some(ToolCapability::Web) => {
+            push_arg_string(lines, "OPERATION", &call.arguments, "operation");
+            push_arg_string(lines, "URL", &call.arguments, "url");
+            push_arg_string(lines, "REFERENCE", &call.arguments, "reference");
             push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
             push_meta_value(lines, label::RESULTS, &result.metadata, meta::RESULTS);
             push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
-        }
-        Some(ToolCapability::Browser) => {
-            push_arg_string(lines, label::COMMAND, &call.arguments, arg_key::COMMAND);
-            push_arg_or_meta_string(
-                lines,
-                label::MODE,
-                &call.arguments,
-                &result.metadata,
-                meta::MODE,
-            );
-            push_meta_value(lines, label::ACTION, &result.metadata, meta::ACTION);
-            push_meta_value(
-                lines,
-                label::CONNECT_URL,
-                &result.metadata,
-                meta::CONNECT_URL,
-            );
-            push_meta_value(
-                lines,
-                label::IGNORE_HTTPS_ERRORS,
-                &result.metadata,
-                meta::IGNORE_HTTPS_ERRORS,
-            );
-            push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
-            push_meta_value(lines, label::TIMED_OUT, &result.metadata, meta::TIMED_OUT);
-            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
-            push_meta_value(
-                lines,
-                label::SCREENSHOT_PATH,
-                &result.metadata,
-                meta::SCREENSHOT_PATH,
-            );
-            push_meta_value(
-                lines,
-                label::CLEANUP_WARNING,
-                &result.metadata,
-                meta::CLEANUP_WARNING,
-            );
         }
         None => append_safe_scalar_arguments(lines, &call.arguments),
     }
@@ -896,30 +837,6 @@ fn push_read_arg_or_meta_string_array(
                 .iter()
                 .filter_map(Value::as_str)
                 .map(sanitize_read_target)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if !values.is_empty() {
-        lines.push(format!("{label}: {}", values.join(", ")));
-    }
-}
-
-fn push_arg_or_meta_string_array(
-    lines: &mut Vec<String>,
-    label: &str,
-    args: &Value,
-    meta: &Value,
-    key: &str,
-) {
-    let values = args
-        .get(key)
-        .or_else(|| meta.get(key))
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(redact_sensitive_text)
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
@@ -1064,9 +981,6 @@ fn tool_label(call: &ToolCall) -> String {
             .or_else(|| string_arg(&call.arguments, arg_key::CMD))
             .map(|command| format!("{} {command}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::Browser) => string_arg(&call.arguments, arg_key::COMMAND)
-            .map(|command| format!("browser {command}"))
-            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::HashEdit | ToolCapability::Write) => {
             string_arg(&call.arguments, arg_key::PATH)
                 .map(|path| format!("{} {path}", call.name))
@@ -1109,26 +1023,8 @@ fn tool_label(call: &ToolCall) -> String {
             .and_then(Value::as_array)
             .map(|tasks| format!("subagents · {}", task_count_label(tasks.len())))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::WebSearch) => {
-            let queries = call
-                .arguments
-                .get(arg_key::QUERIES)
-                .and_then(Value::as_array);
-            let label = match queries {
-                Some(queries) if queries.len() == 1 => queries[0]
-                    .as_str()
-                    .map(redact_sensitive_text)
-                    .map(|query| format!("{} {query}", call.name)),
-                Some(queries) => Some(format!("{} {} queries", call.name, queries.len())),
-                None => None,
-            };
-            label.unwrap_or_else(|| call.name.clone())
-        }
-        Some(ToolCapability::CodeSearch) => string_arg(&call.arguments, arg_key::QUERY)
+        Some(ToolCapability::Web) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::WebExtract) => string_arg(&call.arguments, arg_key::URL)
-            .map(|url| format!("{} {}", call.name, redact_sensitive_text(&url)))
             .unwrap_or_else(|| call.name.clone()),
         None => call.name.clone(),
     }
@@ -1143,9 +1039,7 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
                 | ToolCapability::ViewImage
                 | ToolCapability::Find
                 | ToolCapability::RepoMap
-                | ToolCapability::WebSearch
-                | ToolCapability::CodeSearch
-                | ToolCapability::Browser,
+                | ToolCapability::Web,
         )
     )
 }
@@ -1174,22 +1068,7 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
                 metadata.push((summary_label::BYTES.to_string(), input.len().to_string()));
             }
         }
-        Some(ToolCapability::WebSearch) => {
-            if let Some(query_count) = call
-                .arguments
-                .get(arg_key::QUERIES)
-                .and_then(Value::as_array)
-                .map(|queries| queries.len())
-            {
-                metadata.push((meta::QUERY_COUNT.to_string(), query_count.to_string()));
-            }
-        }
-        Some(ToolCapability::CodeSearch) | Some(ToolCapability::ViewImage) => {}
-        Some(ToolCapability::Browser) => {
-            if let Some(mode) = string_arg(&call.arguments, arg_key::MODE) {
-                metadata.push((meta::MODE.to_string(), mode));
-            }
-        }
+        Some(ToolCapability::Web | ToolCapability::ViewImage) => {}
         Some(ToolCapability::Find) => {
             if let Some(path) = string_arg(&call.arguments, arg_key::PATH) {
                 metadata.push((summary_label::PATH.to_string(), path));
@@ -1453,33 +1332,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 }
             }
         }
-        Some(ToolCapability::WebSearch) => {
-            push_summary_meta(
-                &mut metadata,
-                meta::QUERY_COUNT,
-                &result.metadata,
-                meta::QUERY_COUNT,
-            );
-            push_summary_meta(
-                &mut metadata,
-                meta::RESULTS,
-                &result.metadata,
-                meta::TOTAL_RESULTS,
-            );
-            push_summary_meta(
-                &mut metadata,
-                meta::TRUNCATED,
-                &result.metadata,
-                meta::TRUNCATED,
-            );
-            push_summary_meta(
-                &mut metadata,
-                meta::TIMEOUT,
-                &result.metadata,
-                meta::TIMEOUT,
-            );
-        }
-        Some(ToolCapability::CodeSearch) => {
+        Some(ToolCapability::Web) => {
             push_summary_meta(
                 &mut metadata,
                 meta::RESULTS,
@@ -1499,29 +1352,6 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 meta::TIMEOUT,
             );
         }
-        Some(ToolCapability::Browser) => {
-            push_summary_meta(&mut metadata, meta::ACTION, &result.metadata, meta::ACTION);
-            push_summary_meta(&mut metadata, meta::MODE, &result.metadata, meta::MODE);
-            push_summary_meta(
-                &mut metadata,
-                summary_label::EXIT_CODE,
-                &result.metadata,
-                meta::EXIT_CODE,
-            );
-            push_summary_meta(
-                &mut metadata,
-                summary_label::TIMED_OUT,
-                &result.metadata,
-                meta::TIMED_OUT,
-            );
-            push_summary_meta(
-                &mut metadata,
-                meta::TRUNCATED,
-                &result.metadata,
-                meta::TRUNCATED,
-            );
-        }
-        Some(ToolCapability::WebExtract) => {}
         None => {}
     }
     metadata
@@ -2114,74 +1944,19 @@ mod tests {
     #[test]
     fn search_tool_blocks_show_safe_query_and_result_metadata() {
         let web = format_tool_block(
-            &call(
-                "web_search",
-                json!({"queries":["rust"], "includeContent": true}),
-            ),
+            &call("web", json!({"operation":"search", "query":"rust"})),
             &result(
-                "web_search",
+                "web",
                 true,
                 "# rust\nEXA_API_KEY=sk-webSecret123456",
-                json!({"query_count":1,"total_results":2,"include_content":true,"truncated":false}),
+                json!({"results":2,"truncated":false}),
             ),
         );
         assert!(web.contains("QUERY: rust"));
-        assert!(web.contains("QUERY_COUNT: 1"));
         assert!(web.contains("RESULTS: 2"));
-        assert!(web.contains("INCLUDE_CONTENT: true"));
         assert!(web.contains("TRUNCATED: false"));
         assert!(web.contains("<redacted>"));
         assert!(!web.contains("sk-webSecret"));
-
-        let code = format_tool_block(
-            &call("code_search", json!({"query":"reqwest timeout"})),
-            &result(
-                "code_search",
-                true,
-                "context",
-                json!({"results":3,"truncated":true}),
-            ),
-        );
-        assert!(code.contains("QUERY: reqwest timeout"));
-        assert!(code.contains("RESULTS: 3"));
-        assert!(code.contains("TRUNCATED: true"));
-    }
-
-    #[test]
-    fn browser_tool_block_shows_safe_metadata() {
-        let block = format_tool_block(
-            &call(
-                "browser",
-                json!({"command":"snapshot -i","mode":"connect","connectUrl":"http://user:secret@localhost:9222?token=sk-liveSecret123456"}),
-            ),
-            &result(
-                "browser",
-                false,
-                "dev-browser failed with token=sk-resultSecret123456",
-                json!({
-                    "action":"snapshot",
-                    "mode":"connect",
-                    "connect_url":"http://<redacted>@localhost:9222?<redacted>",
-                    "ignore_https_errors":false,
-                    "exit_code":7,
-                    "timed_out":false,
-                    "truncated":false,
-                    "screenshot_path":"/tmp/screen.png"
-                }),
-            ),
-        );
-
-        assert!(block.contains("COMMAND: snapshot -i"));
-        assert!(block.contains("MODE: connect"));
-        assert!(block.contains("ACTION: snapshot"));
-        assert!(block.contains("CONNECT_URL: http://<redacted>@localhost:9222?<redacted>"));
-        assert!(block.contains("EXIT_CODE: 7"));
-        assert!(block.contains("TIMED_OUT: false"));
-        assert!(block.contains("TRUNCATED: false"));
-        assert!(block.contains("SCREENSHOT_PATH: /tmp/screen.png"));
-        assert!(block.contains("<redacted>"));
-        assert!(!block.contains("sk-liveSecret"));
-        assert!(!block.contains("sk-resultSecret"));
     }
 
     #[test]
@@ -2250,7 +2025,6 @@ fn structured_detail_matrix_preserves_exact_params_metadata_and_output() {
         "view_image",
         "bash",
         "shell",
-        "browser",
         "hash_edit",
         "write",
         "grep",
@@ -2260,8 +2034,7 @@ fn structured_detail_matrix_preserves_exact_params_metadata_and_output() {
         "list_files",
         "repo_map",
         "subagents",
-        "web_search",
-        "code_search",
+        "web",
         "ast_grep",
         "diagnostics",
         "references",

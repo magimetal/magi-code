@@ -207,42 +207,6 @@ pub(super) fn ast_grep_card_state(
     state
 }
 
-pub(super) fn browser_card_state(
-    id: &str,
-    tool_name: &str,
-    status: ActivityStatus,
-    params: serde_json::Value,
-    metadata: serde_json::Value,
-    output: &str,
-) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} browser",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript_activity_links.insert(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: tool_name.into(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: tool_name.into(),
-            label: tool_name.into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
-}
-
 pub(super) fn find_card_state(
     id: &str,
     tool_name: &str,
@@ -348,17 +312,6 @@ pub(super) fn hash_edit_card_state(
         },
     });
     state
-}
-
-pub(super) fn search_card_state(
-    id: &str,
-    tool_name: &str,
-    status: ActivityStatus,
-    params: serde_json::Value,
-    metadata: serde_json::Value,
-    output: &str,
-) -> MissionControlState {
-    grep_card_state(id, tool_name, status, params, metadata, output)
 }
 
 pub(super) fn line_text(line: &Line<'static>) -> String {

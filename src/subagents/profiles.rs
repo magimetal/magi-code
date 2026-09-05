@@ -641,12 +641,12 @@ mod tests {
         write_profile(
             temp.path(),
             "inline-single.md",
-            "---\nname: Inline Single\ndescription: Inline tools\ndisabled_tools: ['browser', 'web_search']\n---\nPrompt body\n",
+            "---\nname: Inline Single\ndescription: Inline tools\ndisabled_tools: ['read', 'web']\n---\nPrompt body\n",
         );
         write_profile(
             temp.path(),
             "inline-double.md",
-            "---\nname: Inline Double\ndescription: Inline tools\ndisabled_tools: [\"browser\", \"web_search\"]\n---\nPrompt body\n",
+            "---\nname: Inline Double\ndescription: Inline tools\ndisabled_tools: [\"read\", \"web\"]\n---\nPrompt body\n",
         );
 
         let discovery = discover_subagent_profiles(temp.path());
@@ -667,7 +667,7 @@ mod tests {
         for id in ["inline-single", "inline-double"] {
             assert_eq!(
                 discovery.profiles[id].disabled_tools,
-                HashSet::from(["browser".to_string(), "web_search".to_string()])
+                HashSet::from(["read".to_string(), "web".to_string()])
             );
         }
     }

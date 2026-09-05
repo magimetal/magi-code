@@ -37,7 +37,7 @@ name: Frontend Developer
 description: Use for focused browser-facing UI implementation, DOM behavior, and accessibility.
 model: openai-codex/gpt-5.5
 reasoning: high
-disabled_tools: ['browser', 'web_search']
+disabled_tools: ['web']
 output_schema:
   type: object
   required: [summary]

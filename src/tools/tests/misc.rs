@@ -11,7 +11,6 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
             contract::tool_name::READ,
             contract::tool_name::VIEW_IMAGE,
             contract::tool_name::BASH,
-            contract::tool_name::BROWSER,
             contract::tool_name::HASH_EDIT,
             contract::tool_name::WRITE,
             contract::tool_name::GREP,
@@ -19,8 +18,7 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
             contract::tool_name::LIST_FILES,
             contract::tool_name::REPO_MAP,
             contract::tool_name::SUBAGENTS,
-            contract::tool_name::WEB_SEARCH,
-            contract::tool_name::CODE_SEARCH,
+            contract::tool_name::WEB,
             contract::tool_name::AST_GREP,
         ]
     );

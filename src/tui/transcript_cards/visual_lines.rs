@@ -2188,15 +2188,12 @@ fn role_label_style(role: TranscriptCardRole, active: bool, theme: MissionContro
         TranscriptCardRole::Bash => theme.accent(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Reasoning => theme.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool
-        | TranscriptCardRole::Browser
         | TranscriptCardRole::HashEdit
         | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
         | TranscriptCardRole::AstGrep
-        | TranscriptCardRole::CodeSearch
-        | TranscriptCardRole::WebSearch
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
         | TranscriptCardRole::RepoMap
@@ -2210,15 +2207,12 @@ fn role_body_style(role: TranscriptCardRole, _active: bool, theme: MissionContro
     match role {
         TranscriptCardRole::UserPrompt | TranscriptCardRole::Bash => theme.transcript_user_body(),
         TranscriptCardRole::Tool
-        | TranscriptCardRole::Browser
         | TranscriptCardRole::HashEdit
         | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
         | TranscriptCardRole::AstGrep
-        | TranscriptCardRole::CodeSearch
-        | TranscriptCardRole::WebSearch
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
         | TranscriptCardRole::RepoMap

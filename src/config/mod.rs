@@ -64,7 +64,7 @@ pub use settings::{
     SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings, SubagentsSettings,
     SubagentsToolSettings, TextVerbosity, ToolOutputCompressionSettings, ToolSettings,
     TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
-    ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
+    ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{

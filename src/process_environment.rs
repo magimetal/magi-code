@@ -16,12 +16,6 @@ pub(crate) enum SubprocessEnvProfile {
     Shell,
     /// The ast-grep executable and its runtime: path, home, temporary directory, and locale.
     AstGrep,
-    /// The `ax` compatibility probe: the same runtime variables as ast-grep.
-    AxProbe,
-    /// The dev-browser executable, including display/session variables for headed operation.
-    Browser,
-    /// Direct `ax` HTML execution: no general ambient variables.
-    WebExtractAx,
     /// LSP servers intentionally receive PATH only.
     Lsp,
     /// MCP stdio servers receive PATH and the portable baseline before configured values.
@@ -53,17 +47,6 @@ const LOCALE_VARIABLES: &[&str] = &[
 ];
 const SHELL_VARIABLES: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"];
 const TOOL_VARIABLES: &[&str] = &["PATH", "HOME", "TMPDIR", "LANG"];
-const BROWSER_VARIABLES: &[&str] = &[
-    "PATH",
-    "HOME",
-    "USER",
-    "TMPDIR",
-    "LANG",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-    "XDG_RUNTIME_DIR",
-    "XAUTHORITY",
-];
 const PATH_ONLY: &[&str] = &["PATH"];
 
 #[cfg(windows)]
@@ -84,19 +67,9 @@ impl SubprocessEnvProfile {
                 locale: LOCALE_VARIABLES,
                 include_windows_startup: true,
             },
-            Self::AstGrep | Self::AxProbe => ProfileRules {
+            Self::AstGrep => ProfileRules {
                 exact: TOOL_VARIABLES,
                 locale: LOCALE_VARIABLES,
-                include_windows_startup: true,
-            },
-            Self::Browser => ProfileRules {
-                exact: BROWSER_VARIABLES,
-                locale: LOCALE_VARIABLES,
-                include_windows_startup: true,
-            },
-            Self::WebExtractAx => ProfileRules {
-                exact: EMPTY,
-                locale: EMPTY,
                 include_windows_startup: true,
             },
             Self::Lsp => ProfileRules {
@@ -216,13 +189,10 @@ mod tests {
             .collect()
     }
 
-    fn all_profiles() -> [SubprocessEnvProfile; 7] {
+    fn all_profiles() -> [SubprocessEnvProfile; 4] {
         [
             SubprocessEnvProfile::Shell,
             SubprocessEnvProfile::AstGrep,
-            SubprocessEnvProfile::AxProbe,
-            SubprocessEnvProfile::Browser,
-            SubprocessEnvProfile::WebExtractAx,
             SubprocessEnvProfile::Lsp,
             SubprocessEnvProfile::McpStdio,
         ]
@@ -233,11 +203,9 @@ mod tests {
         assert!(SubprocessEnvProfile::Shell.allows_ambient(OsStr::new("USER")));
         assert!(SubprocessEnvProfile::Shell.allows_ambient(OsStr::new("SHELL")));
         assert!(!SubprocessEnvProfile::AstGrep.allows_ambient(OsStr::new("USER")));
-        assert!(SubprocessEnvProfile::Browser.allows_ambient(OsStr::new("DISPLAY")));
         assert!(!SubprocessEnvProfile::AstGrep.allows_ambient(OsStr::new("DISPLAY")));
         assert!(SubprocessEnvProfile::AstGrep.allows_ambient(OsStr::new("LC_ALL")));
         assert!(!SubprocessEnvProfile::Lsp.allows_ambient(OsStr::new("HOME")));
-        assert!(!SubprocessEnvProfile::WebExtractAx.allows_ambient(OsStr::new("PATH")));
         assert!(SubprocessEnvProfile::McpStdio.allows_ambient(OsStr::new("PATH")));
     }
 
@@ -264,12 +232,7 @@ mod tests {
 
     #[test]
     fn locale_allowlist_uses_exact_standard_names_and_platform_case_rules() {
-        let locale_profiles = [
-            SubprocessEnvProfile::Shell,
-            SubprocessEnvProfile::AstGrep,
-            SubprocessEnvProfile::AxProbe,
-            SubprocessEnvProfile::Browser,
-        ];
+        let locale_profiles = [SubprocessEnvProfile::Shell, SubprocessEnvProfile::AstGrep];
         for profile in locale_profiles {
             for name in [
                 "LANG",
@@ -340,16 +303,12 @@ mod tests {
             {
                 assert!(SubprocessEnvProfile::Shell.allows_ambient(OsStr::new(name)));
                 assert!(SubprocessEnvProfile::AstGrep.allows_ambient(OsStr::new(name)));
-                assert!(SubprocessEnvProfile::AxProbe.allows_ambient(OsStr::new(name)));
-                assert!(SubprocessEnvProfile::Browser.allows_ambient(OsStr::new(name)));
-                assert!(SubprocessEnvProfile::WebExtractAx.allows_ambient(OsStr::new(name)));
                 assert!(SubprocessEnvProfile::McpStdio.allows_ambient(OsStr::new(name)));
                 assert!(!SubprocessEnvProfile::Lsp.allows_ambient(OsStr::new(name)));
             }
             #[cfg(not(windows))]
             {
                 assert!(!SubprocessEnvProfile::Shell.allows_ambient(OsStr::new(name)));
-                assert!(!SubprocessEnvProfile::WebExtractAx.allows_ambient(OsStr::new(name)));
             }
         }
     }

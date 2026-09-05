@@ -45,6 +45,7 @@ Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned v
 ## What it does
 
 - Reads repository instructions and uses file, search, editing, and shell tools.
+- Researches public pages with `web` search/open/find; network research uses `EXA_API_KEY`.
 - Saves sessions so you can resume work and manage conversation context.
 - Supports skills, custom agent profiles, and parallel subagents.
 - Connects to MCP tools and optional language-server diagnostics.

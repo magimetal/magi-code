@@ -1,10 +1,10 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs,
-        ReadArgs, RepoMapArgs, SubagentsArgs, ViewImageArgs, WebExtractArgs, WebSearchArgs,
+        AstGrepArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs, ReadArgs, RepoMapArgs,
+        SubagentsArgs, ViewImageArgs,
     },
-    web_extract,
+    exa::WebArgs,
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
 use serde_json::{Value, json};
@@ -126,19 +126,6 @@ impl ToolRuntime {
             ToolCapability::Bash => {
                 self.bash(serde_json::from_value(arguments)?, &context.cancellation)
             }
-            ToolCapability::Browser => self.browser(
-                serde_json::from_value::<BrowserArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
-            ToolCapability::WebExtract => {
-                let args = serde_json::from_value::<WebExtractArgs>(arguments)?.validate()?;
-                let ax = self.web_extract.as_deref().ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "web_extract is unavailable: compatible ax executable was not detected; install ax in the supported range >= 0.1.25, < 0.2.0 or configure tools.web_extract.ax_path"
-                    )
-                })?;
-                web_extract::web_extract(args, ax, &context.cancellation)
-            }
             ToolCapability::HashEdit => Ok(self.hash_edit(
                 serde_json::from_value::<HashEditArgs>(arguments)?.validate()?,
                 &context.cancellation,
@@ -169,12 +156,8 @@ impl ToolRuntime {
                     .map(|runner| runner(arguments, context))
                     .ok_or_else(|| anyhow::anyhow!("subagents runtime is not configured"))
             }
-            ToolCapability::WebSearch => self.web_search(
-                serde_json::from_value::<WebSearchArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
-            ToolCapability::CodeSearch => self.code_search(
-                serde_json::from_value::<CodeSearchArgs>(arguments)?.validate()?,
+            ToolCapability::Web => self.web(
+                serde_json::from_value::<WebArgs>(arguments)?,
                 &context.cancellation,
             ),
             ToolCapability::AstGrep => self.ast_grep(
@@ -887,25 +870,14 @@ mod tests {
         assert!(unknown.touched_paths.is_empty());
     }
     #[test]
-    fn unavailable_web_extract_fails_before_fetch_or_execution() {
+    fn removed_research_tools_are_unknown() {
         let temp = tempfile::TempDir::new().unwrap();
-        let mut settings = crate::tools::ToolSettings::default();
-        settings.web_extract.ax_path = Some(temp.path().join("missing-ax"));
-        let runtime = ToolRuntime::new_with_settings(temp.path(), settings).unwrap();
-
-        let result = runtime.dispatch(
-            "web_extract",
-            json!({"url":"https://example.com/article", "operation":"outline"}),
-        );
-
-        assert!(!result.success);
-        assert_eq!(result.tool_name, "web_extract");
-        assert!(
-            result.content.contains("web_extract is unavailable"),
-            "{}",
-            result.content
-        );
-        assert!(!temp.path().join("missing-ax").exists());
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        for name in ["browser", "web_extract", "web_search", "code_search"] {
+            let result = runtime.dispatch(name, json!({}));
+            assert!(!result.success);
+            assert!(result.content.contains("unknown tool"));
+        }
     }
 
     #[test]
