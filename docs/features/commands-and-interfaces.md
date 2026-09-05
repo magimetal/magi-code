@@ -29,7 +29,7 @@ magi-code --app service           # app-service JSONL protocol over stdin/stdout
 
 Use `--print` or a trailing prompt for scripts, pipes, logs, and command substitution. Mission Control requires TTY stdin/stdout and rejects `--print` and positional prompts. Its named `--prompt` flag is TUI-only and rejects whitespace-only text.
 
-`--app service` writes only versioned protocol JSONL to stdout; startup and I/O diagnostics go to stderr. It supports `initialize`, `status`, `capabilities`, `turn.start`, and `turn.cancel`. Turns use the full agent runtime and can create or attach sessions. See [Application service](application-service.md) for protocol details and limits.
+`--app service` writes only versioned protocol JSONL to stdout; startup and I/O diagnostics go to stderr. It supports `initialize`, `status`, `capabilities`, `turn.start`, `turn.cancel`, `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout`. Turns use the full agent runtime and can create or attach sessions; authentication uses the protected shared store without exposing credentials. See [Application service](application-service.md) for protocol details and limits.
 
 `--resume` rejects invalid IDs as usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1), without exposing paths or persisted content. `--continue` resumes the latest eligible session or creates one if none exists. Neither attachment flag can be combined with `--no-session`.
 

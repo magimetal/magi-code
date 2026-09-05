@@ -26,6 +26,8 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 - Fast settings (`fast`) and appearance are global-only. Project mutations must not reintroduce those overrides; consult `settings/persistence.rs` and merge tests.
 - Preserve mutex, cross-process lock, permissions, atomic-replacement, and symlink checks at the storage boundary.
 - Keep Codex refresh coordination in `codex_auth.rs`; provider readiness must distinguish built-in credentials, custom environment references, and explicit no-auth configuration.
+- Service login commits check the provider generation under auth locks; local logout advances that generation even for an absent record. Fresh login must not inherit a prior account's refresh token.
+- Long-lived runtime preparation rereads Anthropic credentials so logout cannot leave a usable startup key cached; environment-backed credentials remain process-owned.
 
 ## Verification landmarks
 

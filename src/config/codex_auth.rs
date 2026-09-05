@@ -210,7 +210,7 @@ fn provider_credential_from_token(token: NormalizedToken) -> ProviderCredential 
     }
 }
 
-fn oauth_record_from_token(
+pub(super) fn oauth_record_from_token(
     token: NormalizedToken,
     previous_refresh: Option<String>,
 ) -> AuthProviderRecord {

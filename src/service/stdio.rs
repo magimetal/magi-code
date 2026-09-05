@@ -119,6 +119,13 @@ fn run_service_loop<W: Write>(
                     }
                 }
             }
+            recv(coordinator.auth_receiver()) -> message => {
+                let message = message.map_err(|_| io::Error::other("service auth channel closed"))?;
+                if let Some(outbound) = coordinator.auth_output(message)
+                    && let Err(error) = write_messages(writer, outbound) {
+                        return shutdown_active(writer, coordinator, Some(error));
+                    }
+            }
             recv(coordinator.worker_receiver()) -> message => {
                 let message = match message {
                     Ok(message) => message,
@@ -746,5 +753,297 @@ mod tests {
 
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn auth_status_and_confirmed_logout_preserve_provider_boundaries() {
+        let temp = TempDir::new().unwrap();
+        let runtime = codex_runtime(&temp);
+        let paths = runtime.config.paths.clone();
+        let mut auth = Auth::default();
+        auth.providers.insert(
+            "openai-codex".into(),
+            AuthProviderRecord::OAuth {
+                access: "synthetic-access-secret".into(),
+                refresh: Some("synthetic-refresh-secret".into()),
+                expires: Some(0),
+                account_id: Some("synthetic-account-secret".into()),
+            },
+        );
+        auth.providers.insert(
+            "anthropic".into(),
+            AuthProviderRecord::ApiKey {
+                key: "synthetic-api-secret".into(),
+            },
+        );
+        write_auth(&paths, &auth).unwrap();
+        let mut coordinator = ServiceCoordinator::new(
+            runtime,
+            ServiceTransportCapabilities::new(vec!["stdio".into()]),
+        );
+        assert_eq!(
+            dispatch_value(&mut coordinator, "before", "auth.status", json!({}), None)["error"]["code"],
+            "not_initialized"
+        );
+        dispatch_value(
+            &mut coordinator,
+            "init",
+            "initialize",
+            json!({"supported_protocol_versions":[1]}),
+            None,
+        );
+        let status = dispatch_value(&mut coordinator, "status", "auth.status", json!({}), None);
+        assert_eq!(status["payload"]["providers"][0]["readiness"], "ready");
+        let encoded = status.to_string();
+        for secret in [
+            "synthetic-access-secret",
+            "synthetic-refresh-secret",
+            "synthetic-account-secret",
+            "synthetic-api-secret",
+            "account_id",
+            "auth.json",
+        ] {
+            assert!(!encoded.contains(secret));
+        }
+        let denied = dispatch_value(
+            &mut coordinator,
+            "deny",
+            "auth.logout",
+            json!({"provider_id":"openai-codex"}),
+            None,
+        );
+        assert_eq!(denied["error"]["code"], "confirmation_required");
+        assert_eq!(crate::config::read_auth(&paths).unwrap(), auth);
+        let removed = dispatch_value(
+            &mut coordinator,
+            "logout",
+            "auth.logout",
+            json!({"provider_id":"openai-codex", "confirmed":true}),
+            None,
+        );
+        assert_eq!(removed["payload"]["removed"], true);
+        let stored = crate::config::read_auth(&paths).unwrap();
+        assert!(!stored.providers.contains_key("openai-codex"));
+        assert_eq!(
+            stored.providers.get("anthropic"),
+            auth.providers.get("anthropic")
+        );
+        assert_eq!(
+            dispatch_value(&mut coordinator, "after", "auth.status", json!({}), None)["payload"]["providers"]
+                [0]["readiness"],
+            "missing"
+        );
+    }
+
+    #[test]
+    fn auth_login_url_callback_failure_and_cancel_are_correlated_and_joined() {
+        let temp = TempDir::new().unwrap();
+        let mut coordinator = coordinator(&temp);
+        dispatch_value(
+            &mut coordinator,
+            "init",
+            "initialize",
+            json!({"supported_protocol_versions":[1]}),
+            None,
+        );
+        for (id, cancel) in [("login-failure", false), ("login-cancel", true)] {
+            let start = dispatch_value(
+                &mut coordinator,
+                id,
+                "auth.login.start",
+                json!({"provider_id":"openai-codex"}),
+                None,
+            );
+            let login_id = start["payload"]["login_id"].as_str().unwrap();
+            assert_eq!(
+                dispatch_value(
+                    &mut coordinator,
+                    "busy",
+                    "auth.login.start",
+                    json!({"provider_id":"openai-codex"}),
+                    None
+                )["error"]["code"],
+                "auth_busy"
+            );
+            assert_eq!(
+                dispatch_value(&mut coordinator, id, "auth.status", json!({}), None)["error"]["code"],
+                "duplicate_request_id"
+            );
+            let mut states = Vec::new();
+            for _ in 0..2 {
+                let message = coordinator
+                    .auth_receiver()
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .unwrap();
+                let output = coordinator.auth_output(message).unwrap();
+                let value = serde_json::to_value(&output.messages()[0]).unwrap();
+                assert_eq!(value["request_id"], id);
+                states.push(value["payload"]["state"].as_str().unwrap().to_string());
+                if value["payload"]["state"] == "authorization_url" {
+                    assert!(
+                        value["payload"]["url"]
+                            .as_str()
+                            .unwrap()
+                            .starts_with("https://auth.openai.com/oauth/authorize?")
+                    );
+                    assert_eq!(value["payload"]["open_browser"], true);
+                }
+            }
+            let result = if cancel {
+                dispatch_value(
+                    &mut coordinator,
+                    "cancel",
+                    "auth.login.cancel",
+                    json!({"login_id":login_id}),
+                    None,
+                )
+            } else {
+                dispatch_value(
+                    &mut coordinator,
+                    "callback",
+                    "auth.login.callback",
+                    json!({"login_id":login_id,"input":"http://localhost:1455/auth/callback?code=secret-code&state=wrong"}),
+                    None,
+                )
+            };
+            assert!(result["error"].is_null());
+            assert!(!result.to_string().contains("secret-code"));
+            loop {
+                let message = coordinator
+                    .auth_receiver()
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .unwrap();
+                let output = coordinator.auth_output(message).unwrap();
+                let value = serde_json::to_value(&output.messages()[0]).unwrap();
+                assert_eq!(value["request_id"], id);
+                assert!(!value.to_string().contains("secret-code"));
+                states.push(value["payload"]["state"].as_str().unwrap().to_string());
+                if value["event"] == "auth.login.terminal" {
+                    assert_eq!(value["payload"]["cleanup_complete"], true);
+                    assert_eq!(
+                        dispatch_value(&mut coordinator, id, "auth.status", json!({}), None)["error"]
+                            ["code"],
+                        "duplicate_request_id"
+                    );
+                    drop(output);
+                    break;
+                }
+            }
+            if cancel {
+                assert_eq!(states, ["authorization_url", "waiting", "cancelled"]);
+            } else {
+                assert_eq!(
+                    states,
+                    [
+                        "authorization_url",
+                        "waiting",
+                        "callback_received",
+                        "callback_failed"
+                    ]
+                );
+            }
+            assert!(
+                dispatch_value(&mut coordinator, id, "auth.status", json!({}), None)["error"]
+                    .is_null()
+            );
+        }
+        assert!(coordinator.shutdown_next().unwrap().is_none());
+    }
+
+    #[test]
+    fn stdio_eof_cancels_auth_worker_and_writes_one_terminal() {
+        let temp = TempDir::new().unwrap();
+        let input = format!(
+            "{}\n{}\n",
+            request(
+                "init",
+                "initialize",
+                json!({"supported_protocol_versions":[1]})
+            ),
+            request(
+                "start",
+                "auth.login.start",
+                json!({"provider_id":"openai-codex"})
+            )
+        );
+        let mut output = Vec::new();
+        run_stdio_with_io(Cursor::new(input), &mut output, coordinator(&temp)).unwrap();
+        let records: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let terminal: Vec<_> = records
+            .iter()
+            .filter(|record| record["event"] == "auth.login.terminal")
+            .collect();
+        assert_eq!(terminal.len(), 1);
+        assert_eq!(terminal[0]["payload"]["state"], "cancelled");
+        assert_eq!(terminal[0]["payload"]["cleanup_complete"], true);
+    }
+
+    #[test]
+    fn auth_status_reports_environment_and_no_auth_without_exposing_values() {
+        let env = crate::test_support::env::env_lock();
+        let _anthropic = env.save("ANTHROPIC_API_KEY");
+        let _custom = env.save("MC_SERVICE_AUTH_TEST_KEY");
+        env.set_var("ANTHROPIC_API_KEY", "synthetic-anthropic-secret");
+        env.set_var("MC_SERVICE_AUTH_TEST_KEY", "synthetic-custom-secret");
+        let temp = TempDir::new().unwrap();
+        let mut runtime = runtime(&temp);
+        let config = &mut Arc::get_mut(&mut runtime).unwrap().config;
+        config.custom_providers.insert(
+            "local".into(),
+            crate::config::make_custom_provider_config("Local", "http://localhost:9999/v1", "")
+                .unwrap(),
+        );
+        config.custom_providers.insert(
+            "remote".into(),
+            crate::config::make_custom_provider_config(
+                "Remote",
+                "https://example.test/v1",
+                "MC_SERVICE_AUTH_TEST_KEY",
+            )
+            .unwrap(),
+        );
+        let paths = config.paths.clone();
+        let mut coordinator = ServiceCoordinator::new(
+            runtime,
+            ServiceTransportCapabilities::new(vec!["stdio".into()]),
+        );
+        dispatch_value(
+            &mut coordinator,
+            "init",
+            "initialize",
+            json!({"supported_protocol_versions":[1]}),
+            None,
+        );
+        let status = dispatch_value(&mut coordinator, "status", "auth.status", json!({}), None);
+        let providers = status["payload"]["providers"].as_array().unwrap();
+        assert_eq!(providers[1]["source"], "environment");
+        assert_eq!(providers[1]["ready"], true);
+        assert_eq!(providers[2]["auth_method"], "none");
+        assert_eq!(providers[2]["ready"], true);
+        assert_eq!(providers[3]["source"], "environment");
+        assert_eq!(providers[3]["ready"], true);
+        for forbidden in [
+            "synthetic-anthropic-secret",
+            "synthetic-custom-secret",
+            "MC_SERVICE_AUTH_TEST_KEY",
+            "http://localhost",
+        ] {
+            assert!(!status.to_string().contains(forbidden));
+        }
+        env.remove_var("MC_SERVICE_AUTH_TEST_KEY");
+        assert_eq!(
+            dispatch_value(&mut coordinator, "missing", "auth.status", json!({}), None)["payload"]
+                ["providers"][3]["readiness"],
+            "missing"
+        );
+        std::fs::create_dir_all(&paths.root).unwrap();
+        std::fs::write(&paths.auth_file, "malformed-synthetic-secret").unwrap();
+        let failed = dispatch_value(&mut coordinator, "failed", "auth.status", json!({}), None);
+        assert_eq!(failed["error"]["code"], "internal_error");
+        assert!(!failed.to_string().contains("malformed-synthetic-secret"));
     }
 }

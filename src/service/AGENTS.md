@@ -2,7 +2,7 @@
 
 ## Overview
 
-Local frontend protocol and streamed turns. The contract is `docs/features/application-service.md` (repository-relative).
+Local frontend protocol, streamed turns, and authentication. The contract is `docs/features/application-service.md` (repository-relative).
 
 ## Where to look
 
@@ -13,6 +13,7 @@ Local frontend protocol and streamed turns. The contract is `docs/features/appli
 | Request routing, worker queue, turn lifecycle | `coordinator.rs` |
 | JSONL framing, output batches, shutdown draining | `stdio.rs` |
 | Session admission, agent workers, assistant sink, terminal persistence | `turns.rs` |
+| Auth status, login worker, confirmed logout | `auth.rs` |
 
 ## Local conventions
 
@@ -23,9 +24,14 @@ Local frontend protocol and streamed turns. The contract is `docs/features/appli
 - Validate accumulated assistant text against the encoded terminal envelope before accepting another delta; do not silently truncate. Terminal `assistant_text` is the authoritative final value.
 - For parseable malformed records, check safe request IDs for duplicates before returning decoder errors. Do not release the original reservation when rejecting a duplicate.
 - Evaluate provider auth readiness on each valid initialized `status` request. Readiness checks must not refresh credentials, write auth, or use the network; read failures use the fixed sanitized error.
+- Auth supports one login worker, a bounded progress queue, and one transient manual callback. Drain auth and turn workers during EOF and output-failure shutdown.
+- Auth status reads current shared credentials without refreshing. Provider configuration remains the startup snapshot.
+- OAuth belongs in `login.rs`; protected auth commits and generation checks belong in `config`. The service only coordinates these boundaries.
+- Authorization URLs are transient progress events. Never echo callback input or forward underlying auth/provider errors; use fixed protocol errors and lifecycle labels.
+- Logout removes local credentials only. It does not unset environment variables or revoke credentials already handed to running turns.
 
 ## Boundaries and verification
 
-- Stdout is protocol JSONL only. EOF cancels active turns and drains workers; after output failure, continue cleanup without further output attempts.
+- Stdout is protocol JSONL only. EOF cancels active turns and login and drains workers; after output failure, continue cleanup without further output attempts.
 - Keep the started turn on the normal agent path. Tool, reasoning, MCP, and diagnostic events are not frontend assistant events.
 - Extend the existing inline tests for framing recovery, batch encoding failure, guard lifetime, cancellation races, and encoded terminal limits when changing these contracts.

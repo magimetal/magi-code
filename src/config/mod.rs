@@ -17,8 +17,8 @@ pub(crate) use auth::Auth;
 #[cfg(test)]
 pub(crate) use auth::write_auth;
 pub(crate) use auth::{
-    AuthProviderRecord, AuthState, ProviderCredential, read_auth, read_auth_store,
-    remove_provider_auth, resolve_provider_credential,
+    AuthProviderRecord, AuthState, ProviderCredential, persist_codex_login_if_current, read_auth,
+    read_auth_store, remove_provider_auth, resolve_provider_credential,
 };
 pub(crate) use auth::{
     CredentialReadiness, classify_provider_auth_record, current_provider_auth_readiness,
@@ -269,6 +269,17 @@ impl EffectiveConfig {
         &self,
         prepare_codex_auth: impl FnOnce(&McPaths) -> anyhow::Result<ProviderCredential>,
     ) -> anyhow::Result<ProviderCredential> {
+        if self.provider_id() == crate::providers::ANTHROPIC_PROVIDER {
+            // Long-lived service configs must not reuse a stored key after logout or replacement.
+            return resolve_provider_credential(
+                self.provider_id(),
+                &read_auth(&self.paths)?,
+                None,
+                &self.custom_providers,
+            )?
+            .ok_or_else(|| self.missing_auth_error().into());
+        }
+
         if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
             return self.require_auth().map_err(Into::into);
         }
@@ -1640,19 +1651,23 @@ mod tests {
     }
 
     #[test]
-    fn remove_provider_auth_missing_provider_is_noop_without_write() {
+    fn remove_missing_provider_invalidates_pending_login_without_changing_credentials() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
         write_auth_fixture(&paths.auth_file, r#"{"api_key":"legacy-key"}"#);
-        let before = fs::metadata(&paths.auth_file).unwrap().modified().unwrap();
+        let before = read_auth_store(&paths).unwrap();
 
         let removal =
             remove_provider_auth(&paths, crate::providers::OPENAI_CODEX_PROVIDER).unwrap();
-        let after = fs::metadata(&paths.auth_file).unwrap().modified().unwrap();
+        let after = read_auth_store(&paths).unwrap();
 
         assert!(!removal.removed);
-        assert_eq!(before, after);
+        assert_eq!(
+            after.provider_generation(crate::providers::OPENAI_CODEX_PROVIDER),
+            before.provider_generation(crate::providers::OPENAI_CODEX_PROVIDER) + 1
+        );
+        assert_eq!(before.auth(), after.auth());
         assert_eq!(
             read_auth(&paths).unwrap().api_key.as_deref(),
             Some("legacy-key")
@@ -1977,6 +1992,45 @@ mod tests {
 
         assert_eq!(config.api_key.as_deref(), Some("anthropic-env-key"));
         assert!(config.auth_state().is_ready());
+    }
+
+    #[test]
+    fn anthropic_runtime_auth_tracks_logout_and_preserves_env_key() {
+        let _env = isolate_env();
+        let env = crate::test_support::env::env_lock();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        write_auth_fixture(
+            &paths.auth_file,
+            r#"{"anthropic":{"type":"api_key","key":"stored-key"}}"#,
+        );
+        let config = EffectiveConfig::load(
+            paths.clone(),
+            CliConfigOverrides {
+                provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+                model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+                ..CliConfigOverrides::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            config.resolve_provider_auth_for_runtime().unwrap(),
+            ProviderCredential::ApiKey {
+                key: "stored-key".into()
+            }
+        );
+
+        remove_provider_auth(&paths, crate::providers::ANTHROPIC_PROVIDER).unwrap();
+        assert!(config.resolve_provider_auth_for_runtime().is_err());
+
+        env.set_var("ANTHROPIC_API_KEY", "env-key");
+        assert_eq!(
+            config.resolve_provider_auth_for_runtime().unwrap(),
+            ProviderCredential::ApiKey {
+                key: "env-key".into()
+            }
+        );
     }
 
     #[test]
