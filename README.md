@@ -45,6 +45,7 @@ Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned v
 ## What it does
 
 - Reads repository instructions and uses file, search, editing, and shell tools.
+- Researches public pages with `web` search/open/find; network research uses `EXA_API_KEY`.
 - Saves sessions so you can resume work and manage conversation context.
 - Supports skills, custom agent profiles, and parallel subagents.
 - Connects to MCP tools and optional language-server diagnostics.
@@ -71,6 +72,8 @@ Magi-code can edit files and run commands. Shell guardrails are **not an OS-leve
 Settings and saved state default to `~/.magi-code`; set `MC_HOME` to use another location. Keep credentials out of `settings.json` and never commit auth files or secrets. See [Security notes](docs/features/security.md) for credential handling and tool limits.
 
 ## Development
+
+Start with [Contributing](CONTRIBUTING.md) for source setup, the folder map, and contributor guidance.
 
 See the [testing guide](docs/features/risk-based-testing.md), [release checklist](docs/release.md), and [architecture decisions](docs/adr/).
 

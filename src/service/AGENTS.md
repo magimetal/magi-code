@@ -12,6 +12,7 @@ Local frontend protocol, durable session attachments/replay, streamed turns, aut
 | Initialization, capabilities, readiness, request guards | `dispatcher.rs` |
 | Request routing, worker queue, turn lifecycle | `coordinator.rs` |
 | JSONL framing, output batches, shutdown draining | `stdio.rs` |
+| Shared runtime resources, startup loading, per-turn settings reload | `runtime.rs` |
 | Session admission, agent workers, assistant sink, terminal persistence | `turns.rs` |
 | Session operations, explicit/implicit attachments, close state | `sessions.rs` |
 | Auth status, login worker, confirmed logout | `auth.rs` |

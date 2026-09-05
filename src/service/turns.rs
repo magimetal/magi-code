@@ -9,25 +9,20 @@ use super::{
         ResponsePayload, ServiceErrorCode, ServiceEvent, ServiceMessage, ServiceRequest,
         ServiceResponse, TurnCancelResult, TurnStartResult, TurnTerminalStatus,
     },
+    runtime::ServiceRuntime,
 };
 use crate::{
     agent::{self, AgentOutputSink},
     cancellation::is_run_canceled,
-    config::{CliConfigOverrides, EffectiveConfig, McPaths, Settings},
-    instructions::{InstructionFile, discover_agents_with_additional_markdown},
-    mcp::manager::McpManager,
     output::OutputEvent,
-    sessions::{Session, SessionEventKind, SessionManager, TurnStatus, TurnStatusPayload},
-    skills::{SkillDiscovery, SkillRoots, discover_skills, filter_enabled_skills},
+    sessions::{Session, SessionEventKind, TurnStatus, TurnStatusPayload},
 };
 use anyhow::Result;
 use crossbeam_channel::Sender;
 use std::{
     collections::HashMap,
-    env,
-    path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -37,72 +32,6 @@ use uuid::Uuid;
 pub(crate) const MAX_ACTIVE_TURNS: usize = 4;
 pub(crate) const INPUT_QUEUE_CAPACITY: usize = 32;
 pub(crate) const TURN_EVENT_QUEUE_CAPACITY: usize = 128;
-
-#[derive(Clone)]
-pub(crate) struct ServiceRuntime {
-    pub(crate) config: EffectiveConfig,
-    pub(crate) settings: Settings,
-    pub(crate) instructions: Vec<InstructionFile>,
-    pub(crate) skills: SkillDiscovery,
-    pub(crate) session_manager: SessionManager,
-    pub(crate) cwd: PathBuf,
-    pub(crate) mcp: Option<Arc<Mutex<McpManager>>>,
-}
-
-impl ServiceRuntime {
-    pub(crate) fn load() -> Result<Self> {
-        let cwd = env::current_dir()?;
-        let paths = McPaths::resolve()?;
-        paths.ensure_runtime_dirs()?;
-        let (config, settings, _, _) = crate::config::load_startup_config_with_settings(
-            paths.clone(),
-            CliConfigOverrides::default(),
-        )?;
-        let instructions = discover_agents_with_additional_markdown(
-            &paths.user_agents,
-            &cwd,
-            &settings.instructions.additional_markdown_paths,
-        )?;
-        let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
-        skill_roots.additional_paths = settings.skills.additional_paths.clone();
-        let discovered_skills = discover_skills(&skill_roots);
-        let disabled_skills = crate::config::disabled_skill_names_from_settings(&settings);
-        let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);
-        let mcp = (!settings.mcp_servers.is_empty()).then(|| {
-            Arc::new(Mutex::new(McpManager::from_settings_with_paths(
-                &settings.mcp_servers,
-                Some(&paths.root),
-            )))
-        });
-        Ok(Self {
-            config,
-            settings,
-            instructions,
-            skills,
-            session_manager: SessionManager::new(paths.sessions.clone()),
-            cwd,
-            mcp,
-        })
-    }
-
-    pub(crate) fn current_provider_auth_ready(&self) -> Result<bool> {
-        self.reloaded()?.config.current_store_provider_auth_ready()
-    }
-
-    fn reloaded(&self) -> Result<Self> {
-        let mut runtime = self.clone();
-        let settings = crate::config::read_settings(&self.config.paths)?;
-        runtime.config = EffectiveConfig::from_loaded_settings(
-            self.config.paths.clone(),
-            CliConfigOverrides::default(),
-            settings.clone(),
-        )?;
-        // Only these frontend-controlled settings change without rebuilding runtime resources.
-        runtime.settings.selected_model = settings.selected_model;
-        runtime.settings.fast = settings.fast;
-        Ok(runtime)
-    }
-}
 
 pub(crate) enum TurnWorkerMessage {
     Configuration(super::dispatcher::ServiceOutbound),
@@ -622,7 +551,10 @@ mod tests {
     };
     use crossbeam_channel::{Receiver, bounded, unbounded};
     use serde_json::{Value, json};
-    use std::collections::{BTreeMap, HashSet};
+    use std::{
+        collections::{BTreeMap, HashSet},
+        sync::Mutex,
+    };
 
     fn service_dispatcher() -> ServiceDispatcher {
         ServiceDispatcher::new(

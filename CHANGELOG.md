@@ -9,11 +9,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Simplified internal request configuration, credential storage, active-session tracking, settings parsing, and session recording without changing runtime behavior.
+- Consolidated web and code search into one Exa-backed `web` tool with search, open, cached find, and domain/date filters. Removed built-in browser and HTML extraction tools and their settings; direct URL reads remain available and skills are unchanged.
 - Removed the `repo_map` built-in tool, its settings, prompts, and display cards; repository discovery remains available through `find`, `grep`, and `ast_grep`.
 - Updated Mission Control selected subagent cards to compare whole-run and latest cache-read coverage while preserving usage across reload.
 - Removed automatic disk context snapshots and the unused cache-directory builder; existing files and in-memory replay/token caches remain untouched.
 ### Added
 
+- Added `ast_grep` outline support for bounded symbol, signature, and member discovery, with filters, source ranges, and incomplete-result reporting.
 - Added automatic prompt focus when typing letters or numbers in another Mission Control pane, preserving the first character and grouped typing without overriding shortcuts or dialogs.
 - Added validated custom-provider inference headers with stable opaque conversation IDs, including OpenCode Go's `x-opencode-session` requirement.
 - Added a live `View Subagent` modal with batch tabs and shared transcript-card visuals.

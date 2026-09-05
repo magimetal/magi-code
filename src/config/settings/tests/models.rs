@@ -174,35 +174,6 @@ fn provider_stream_settings_defaults_parse_validate_and_resolve() {
 }
 
 #[test]
-fn web_extract_ax_path_rejects_blank_and_accepts_relative_paths() {
-    for path in ["", "   ", "\t\n"] {
-        let raw = json!({
-            "tools": {"web_extract": {"ax_path": path}}
-        });
-        let error = parse_validated_settings(&raw.to_string())
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("tools.web_extract.ax_path"), "{error}");
-    }
-
-    for path in ["ax", "./bin/ax", "../bin/ax"] {
-        let raw = json!({
-            "tools": {"web_extract": {"ax_path": path}}
-        });
-        assert!(
-            parse_validated_settings(&raw.to_string()).is_ok(),
-            "{path:?}"
-        );
-    }
-
-    let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
-    assert_eq!(
-        schema.pointer("/$defs/WebExtractToolSettings/properties/ax_path/pattern"),
-        Some(&json!(r"\S"))
-    );
-}
-
-#[test]
 fn fast_settings_parse_default_invalid_and_schema() {
     let absent: Settings = serde_json::from_str("{}").unwrap();
     assert!(!absent.fast.enabled);

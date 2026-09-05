@@ -64,8 +64,7 @@ pub use settings::{
     OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, SelectedModelSettings,
     SessionTitleSettings, Settings, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
     TextVerbosity, ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings,
-    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings,
-    WriteToolSettings,
+    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{

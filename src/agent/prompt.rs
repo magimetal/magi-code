@@ -670,7 +670,8 @@ mod tests {
             "- Prefer line selectors and small focused reads over complete files.\n",
             "- Do not batch several large files in one `read` call.\n",
             "- Review each batch before requesting more, and avoid rereading content already returned.\n",
-            "- Narrow search paths, patterns, context, and result limits before broadening.",
+            "- Narrow search paths, patterns, context, and result limits before broadening.\n",
+            "- Use `web` search/open/find for public research, including programming documentation. Use `read` for direct public URL text. Browser interaction is not built in.",
         );
         let tools_section = prompt.find("<Tools>\n").unwrap();
         assert!(prompt[tools_section..].starts_with(&format!(

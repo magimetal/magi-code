@@ -15,13 +15,11 @@ use super::{
         MAX_MCP_TIMEOUT_SECONDS, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
         McpServersSettings,
     },
-    tools::ToolSettings,
 };
 use crate::config::custom_provider_config::validate_custom_provider_settings;
 
 pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_custom_provider_settings(settings)?;
-    validate_tool_settings(&settings.tools)?;
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
     validate_lsp_settings(&settings.lsp)?;
@@ -30,15 +28,6 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.subagents.validate()?;
     settings.tui.validate()?;
     settings.ttsr.validate()?;
-    Ok(())
-}
-
-fn validate_tool_settings(settings: &ToolSettings) -> anyhow::Result<()> {
-    if let Some(ax_path) = settings.web_extract.ax_path.as_ref()
-        && ax_path.to_string_lossy().trim().is_empty()
-    {
-        anyhow::bail!("tools.web_extract.ax_path must not be blank");
-    }
     Ok(())
 }
 

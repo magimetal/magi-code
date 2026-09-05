@@ -51,14 +51,11 @@ pub(crate) struct TranscriptCardId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TranscriptCardRole {
     UserPrompt,
-    Browser,
     Bash,
     Reasoning,
     Read,
     Grep,
     AstGrep,
-    CodeSearch,
-    WebSearch,
     Find,
     ListFiles,
     Tool,
@@ -384,8 +381,7 @@ fn normalize_projected_card(mut card: TranscriptCard) -> TranscriptCard {
     if card.status == TranscriptCardStatus::Canceled
         && matches!(
             card.role,
-            TranscriptCardRole::Browser
-                | TranscriptCardRole::Bash
+            TranscriptCardRole::Bash
                 | TranscriptCardRole::Read
                 | TranscriptCardRole::Tool
                 | TranscriptCardRole::Write
@@ -393,8 +389,6 @@ fn normalize_projected_card(mut card: TranscriptCard) -> TranscriptCard {
                 | TranscriptCardRole::HashEdit
                 | TranscriptCardRole::Grep
                 | TranscriptCardRole::AstGrep
-                | TranscriptCardRole::CodeSearch
-                | TranscriptCardRole::WebSearch
                 | TranscriptCardRole::Find
                 | TranscriptCardRole::ListFiles
         )

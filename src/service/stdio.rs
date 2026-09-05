@@ -4,7 +4,8 @@ use super::{
     coordinator::{ServiceCoordinator, ServiceWorkerOutput},
     dispatcher::{ServiceOutbound, ServiceTransportCapabilities},
     protocol,
-    turns::{ServiceRuntime, TurnWorkerMessage},
+    runtime::ServiceRuntime,
+    turns::TurnWorkerMessage,
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};

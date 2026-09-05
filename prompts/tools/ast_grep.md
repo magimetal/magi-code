@@ -1,2 +1,2 @@
 **Tool Name**: `ast_grep`
-Search source code by AST structure. Use `grep` for literal text, including comments and string contents. Split mixed requests between both tools.
+Search source code by AST structure (operation search, the default), or inspect symbols before reading source (operation outline). Search requires pattern and supports rewrite previews. Outline omits pattern/rewrite, defaults to items structure and view digest (including internal symbols), and returns bounded complete top-level entries with direct members and 1-based ranges. Narrow outline with name regex, symbol_type, items, view, and pub_members. Check partial/truncated metadata; project configs and custom extractors are disabled. Use grep for literal text, including comments and string contents.

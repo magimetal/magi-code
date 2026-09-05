@@ -2403,24 +2403,21 @@ impl AgentSession {
 }
 
 #[cfg(test)]
-mod web_extract_request_tests {
+mod web_request_tests {
     use super::*;
 
     #[test]
-    fn advertised_tool_names_follow_injected_web_extract_availability_and_disable_state() {
+    fn advertised_web_tool_respects_disable_state() {
         let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_web_extract_executable(crate::tools::ax::AxExecutable {
-                path: temp.path().join("ax-snapshot"),
-                version: "0.1.25".to_string(),
-            });
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
 
         let advertised = advertised_tool_names_for_request(Some(&runtime));
-        assert!(advertised.contains("web_extract"), "{advertised:?}");
-
-        runtime.set_tool_enabled("web_extract", false).unwrap();
+        assert!(advertised.contains("web"), "{advertised:?}");
+        for removed in ["browser", "web_extract", "web_search", "code_search"] {
+            assert!(!advertised.contains(removed));
+        }
+        runtime.set_tool_enabled("web", false).unwrap();
         let advertised = advertised_tool_names_for_request(Some(&runtime));
-        assert!(!advertised.contains("web_extract"), "{advertised:?}");
+        assert!(!advertised.contains("web"), "{advertised:?}");
     }
 }
