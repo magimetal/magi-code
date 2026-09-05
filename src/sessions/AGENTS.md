@@ -2,7 +2,7 @@
 
 ## Scope
 
-Owns durable JSONL events, reads, metadata, retention, scope, and export.
+Owns durable JSONL events, reads, metadata, retention, scope, export, and bounded frontend projections.
 
 ## Where to look
 
@@ -16,6 +16,7 @@ Owns durable JSONL events, reads, metadata, retention, scope, and export.
 | Retention and worktree scope | `prune.rs`, `scope.rs` |
 | Secure storage preparation | `store.rs` |
 | Export archive and destination checks | `export.rs` |
+| Frontend list/replay, durable projection cursors, exclusive writer lease | `frontend.rs` |
 
 ## Local rules
 
@@ -24,6 +25,11 @@ Owns durable JSONL events, reads, metadata, retention, scope, and export.
 - Metadata markers include session id, schema, file length, and modification time. Rebuild stale sidecars from JSONL rather than repairing JSONL from a cache.
 - Read limits count original line bytes. Tolerant diagnostics report line numbers and safe errors, never malformed line contents.
 - Unknown event kinds remain readable. Provider replay selection lives in `../context/replay.rs`; retain terminal partial-text records required by the root manual companion.
+- Frontend replay is an allowlist over existing conversation replay: user/assistant text, terminal status, and a valid compaction summary. Preserve cancelled/failed partial text; omit raw records, tool payloads, and local-only fields. Apply existing text redaction without claiming arbitrary secrets cannot occur in conversation text.
+- Acquire the append/rotation lock for a durable replay snapshot, not the attachment writer lock. Bound the tail read and complete encoded page payload; expose gaps and stale-prefix resync rather than hiding omissions.
+- Projection cursors bind the session and accepted prefix across restarts. Compaction, rewrites, corruption, or a moving window can invalidate them; live service event IDs are unrelated.
+- Frontend listing scans a bounded number of directory entries and fails on scan exhaustion; never paginate an arbitrary filesystem-order subset. Keep metadata reads bounded and report skipped candidates with `incomplete`.
+- The exclusive frontend writer lease is separate from retention protection; service attachment code owns its lifetime. Do not replace it with the shared activation lease.
 - Keep linked-worktree scope normalization in `scope.rs` and retention deletion in `prune.rs`.
 - Title events and metadata are recorded here; provider/background title work belongs to `../session_titles.rs`. Best-effort title/cache failures must not replace required append outcomes.
 - Export has its own cancellation and destination checks; do not bypass them with a direct archive write.

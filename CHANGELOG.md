@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added the versioned, bounded app-service JSONL foundation over `magi-code --app service` for native frontends, with initialization, status, capability discovery, and protocol-only stdout (issue [#469](https://github.com/magimetal/magi-code/issues/469)).
 - Added full-runtime streamed agent turns to the app-service protocol, including fresh or existing sessions, ordered assistant deltas, authoritative terminal text, and cancellation on request or stdio EOF (issue [#464](https://github.com/magimetal/magi-code/issues/464)).
 - Added application-service authentication status, transient Codex OAuth login/callback/cancellation events, and confirmed provider logout, with protected shared storage and stale-login protection (issue [#466](https://github.com/magimetal/magi-code/issues/466)).
+- Added application-service session list/create/open/replay/close operations, bounded durable replay with resumable cursors and gap/resync flags, exclusive attachments, and cancellation-aware close without deleting history (issue [#465](https://github.com/magimetal/magi-code/issues/465)).
 
 ### Fixed
 

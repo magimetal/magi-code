@@ -46,6 +46,8 @@ impl ServiceCoordinator {
 
     pub(crate) fn dispatch_request(&mut self, request: ServiceRequest) -> ServiceOutbound {
         match request.method.as_str() {
+            "session.list" | "session.create" | "session.open" | "session.replay"
+            | "session.close" => self.dispatch_turn_request(request),
             super::protocol::TURN_START_METHOD | super::protocol::TURN_CANCEL_METHOD => {
                 self.dispatch_turn_request(request)
             }
@@ -86,6 +88,11 @@ impl ServiceCoordinator {
         }
 
         match request.method.as_str() {
+            "session.list" | "session.create" | "session.open" | "session.replay"
+            | "session.close" => {
+                self.turns
+                    .dispatch_session(request, guard, self.dispatcher.is_initialized())
+            }
             super::protocol::TURN_START_METHOD => {
                 self.turns
                     .start(request, guard, self.dispatcher.is_initialized())

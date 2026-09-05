@@ -205,6 +205,37 @@ fn session_id_mismatch_diagnostics(session_id: &str, events: &[SessionEvent]) ->
     diagnostics
 }
 
+/// Frontend callers already apply compaction and an event allowlist. Tool records
+/// are response boundaries only: interpreting them could synthesize recovery text.
+pub(crate) fn build_frontend_conversation_from_events(
+    session_id: &str,
+    events: &[SessionEvent],
+) -> Vec<ChatMessage> {
+    let mut builder = ConversationReplayBuilder::default();
+    for event in events.iter().filter(|event| event.session_id == session_id) {
+        match event.kind() {
+            Some(
+                SessionEventKind::UserInput
+                | SessionEventKind::AssistantChunk
+                | SessionEventKind::AssistantOutput,
+            ) if event.payload.get("text").and_then(Value::as_str).is_none() => {}
+            Some(SessionEventKind::ToolCall | SessionEventKind::ToolResult) => {
+                builder.flush_assistant_chunks();
+            }
+            _ => builder.push_event(event),
+        }
+    }
+    builder.finish();
+    builder
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::Message(message) => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
 fn build_conversation_replay_from_events_with_diagnostics(
     session_id: &str,
     events: &[SessionEvent],

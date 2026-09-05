@@ -13,7 +13,7 @@ use std::{
 const INITIALIZE_METHOD: &str = "initialize";
 const STATUS_METHOD: &str = "status";
 const CAPABILITIES_METHOD: &str = "capabilities";
-const OPERATIONS: [&str; 10] = [
+const OPERATIONS: [&str; 15] = [
     INITIALIZE_METHOD,
     STATUS_METHOD,
     CAPABILITIES_METHOD,
@@ -24,6 +24,11 @@ const OPERATIONS: [&str; 10] = [
     "auth.login.callback",
     "auth.login.cancel",
     "auth.logout",
+    "session.list",
+    "session.create",
+    "session.open",
+    "session.replay",
+    "session.close",
 ];
 const EVENTS: [&str; 5] = [
     super::protocol::TURN_STARTED_EVENT,

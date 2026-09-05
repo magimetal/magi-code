@@ -128,11 +128,13 @@ pub(crate) struct ServiceTurnManager {
     worker: TurnWorker,
     active: HashMap<String, ActiveTurn>,
     active_sessions: HashSet<String>,
+    sessions: super::sessions::ServiceSessions,
 }
 
 impl ServiceTurnManager {
     pub(crate) fn new(runtime: Arc<ServiceRuntime>, sender: Sender<TurnWorkerMessage>) -> Self {
         Self {
+            sessions: super::sessions::ServiceSessions::new(Arc::clone(&runtime)),
             runtime,
             sender,
             worker: Arc::new(run_turn_worker),
@@ -148,6 +150,7 @@ impl ServiceTurnManager {
         worker: TurnWorker,
     ) -> Self {
         Self {
+            sessions: super::sessions::ServiceSessions::new(Arc::clone(&runtime)),
             runtime,
             sender,
             worker,
@@ -207,7 +210,10 @@ impl ServiceTurnManager {
             .spawn(move || worker(job))
         {
             Ok(handle) => handle,
-            Err(_) => return guarded_error(identity, guard, ServiceErrorCode::InternalError),
+            Err(_) => {
+                self.sessions.finish_turn(&session_id);
+                return guarded_error(identity, guard, ServiceErrorCode::InternalError);
+            }
         };
 
         self.active_sessions.insert(session_id.clone());
@@ -301,6 +307,7 @@ impl ServiceTurnManager {
             let _ = join_handle.join();
         }
         drop(active.request_id_guard.take());
+        self.sessions.finish_turn(&active.session_id);
     }
 
     pub(crate) fn cancel_all(&self) {
@@ -319,52 +326,65 @@ impl ServiceTurnManager {
                 let _ = join_handle.join();
             }
         }
+        self.sessions.clear();
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         self.active.is_empty()
     }
 
-    fn session_for_request(
-        &self,
-        requested_id: Option<&str>,
-    ) -> std::result::Result<(Session, u64), ServiceErrorCode> {
-        match requested_id {
-            Some(id) => {
-                if self.active_sessions.contains(id) {
-                    return Err(ServiceErrorCode::SessionBusy);
+    pub(crate) fn dispatch_session(
+        &mut self,
+        request: ServiceRequest,
+        guard: RequestIdGuard,
+        initialized: bool,
+    ) -> ServiceOutbound {
+        let identity = super::protocol::RequestIdentity::from_request(&request);
+        if !initialized {
+            return guarded_error(identity, guard, ServiceErrorCode::NotInitialized);
+        }
+        let active = request
+            .session_id
+            .as_ref()
+            .is_some_and(|id| self.active_sessions.contains(id));
+        let payload = match self.sessions.operation(&request, active) {
+            Ok(payload) => payload,
+            Err(code) => return guarded_error(identity, guard, code),
+        };
+        if request.method == "session.close" && active {
+            for turn in self.active.values() {
+                if Some(turn.session_id.as_str()) == request.session_id.as_deref() {
+                    turn.cancellation.store(true, Ordering::SeqCst);
                 }
-                let session = self
-                    .runtime
-                    .session_manager
-                    .open_existing(id)
-                    .map_err(|_| ServiceErrorCode::SessionUnavailable)?
-                    .activate()
-                    .map_err(|_| ServiceErrorCode::SessionUnavailable)?;
-                let replay = session
-                    .read_events_tolerant_bounded(
-                        crate::context::REPLAY_JSONL_MAX_LINES,
-                        crate::context::REPLAY_JSONL_MAX_BYTES,
-                    )
-                    .map_err(|_| ServiceErrorCode::SessionUnavailable)?;
-                if !replay.diagnostics.is_empty() {
-                    return Err(ServiceErrorCode::SessionUnavailable);
-                }
-                let baseline_replay_generation = session.replay_generation();
-                Ok((session, baseline_replay_generation))
-            }
-            None => {
-                let session = self
-                    .runtime
-                    .session_manager
-                    .create()
-                    .map_err(|_| ServiceErrorCode::InternalError)?
-                    .activate()
-                    .map_err(|_| ServiceErrorCode::InternalError)?;
-                let baseline_replay_generation = session.replay_generation();
-                Ok((session, baseline_replay_generation))
             }
         }
+        let response = ServiceResponse::success_with_identity(
+            request.request_id,
+            request.session_id,
+            Some(request.method),
+            ResponsePayload::Session(payload),
+        );
+        ServiceOutbound::guarded(vec![ServiceMessage::response(response)], guard)
+    }
+
+    fn session_for_request(
+        &mut self,
+        requested_id: Option<&str>,
+    ) -> std::result::Result<(Session, u64), ServiceErrorCode> {
+        if requested_id.is_some_and(|id| self.active_sessions.contains(id)) {
+            return Err(ServiceErrorCode::SessionBusy);
+        }
+        let session = self.sessions.for_turn(requested_id)?;
+        let replay = session.read_events_tolerant_bounded(
+            crate::context::REPLAY_JSONL_MAX_LINES,
+            crate::context::REPLAY_JSONL_MAX_BYTES,
+        );
+        if !matches!(replay, Ok(ref replay) if replay.diagnostics.is_empty()) {
+            self.sessions.finish_turn(session.id());
+            return Err(ServiceErrorCode::SessionUnavailable);
+        }
+        let generation = session.replay_generation();
+        Ok((session, generation))
     }
 }
 
@@ -1054,6 +1074,7 @@ mod tests {
         for (first_status, late_status) in [
             (TurnTerminalStatus::Completed, TurnTerminalStatus::Failed),
             (TurnTerminalStatus::Failed, TurnTerminalStatus::Completed),
+            (TurnTerminalStatus::Cancelled, TurnTerminalStatus::Completed),
         ] {
             let temp = TempDir::new().unwrap();
             let (sender, receiver) = bounded(8);
@@ -1112,7 +1133,13 @@ mod tests {
                 dispatcher.begin_request("turn-1").unwrap(),
                 true,
             );
-            let (turn_id, _) = accepted_turn_identity(&started);
+            let (turn_id, session_id) = accepted_turn_identity(&started);
+            let contender = manager
+                .runtime
+                .session_manager
+                .open_existing(&session_id)
+                .unwrap();
+            assert!(contender.try_frontend_writer().unwrap().is_none());
             drop(started);
 
             let delta = receiver.recv().unwrap();
@@ -1161,6 +1188,7 @@ mod tests {
             assert!(manager.handle_worker_message(late_delta).is_none());
             manager.finish_output(&turn_id);
             assert!(manager.is_empty());
+            assert!(contender.try_frontend_writer().unwrap().is_some());
         }
     }
 
@@ -1218,6 +1246,229 @@ mod tests {
             panic!("separator failure emitted a non-delta message");
         };
         assert_eq!(event.payload["text"], segment);
+    }
+
+    #[test]
+    fn session_lifecycle_is_routed_bounded_and_private_across_coordinators() {
+        use super::super::{
+            coordinator::ServiceCoordinator, dispatcher::ServiceTransportCapabilities,
+        };
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let mut first = ServiceCoordinator::new(
+            Arc::clone(&runtime),
+            ServiceTransportCapabilities::new(vec!["test".into()]),
+        );
+        let mut second = ServiceCoordinator::new(
+            Arc::clone(&runtime),
+            ServiceTransportCapabilities::new(vec!["test".into()]),
+        );
+        for coordinator in [&mut first, &mut second] {
+            let rejected =
+                coordinator.dispatch_request(request("early", "session.list", json!({}), None));
+            assert_eq!(error_code(&rejected), ServiceErrorCode::NotInitialized);
+            drop(rejected);
+            let initialized = coordinator.dispatch_request(request(
+                "init",
+                "initialize",
+                json!({"supported_protocol_versions": [1]}),
+                None,
+            ));
+            assert!(response_value(&initialized)["error"].is_null());
+        }
+        let created = response_value(&first.dispatch_request(request(
+            "create",
+            "session.create",
+            json!({}),
+            None,
+        )));
+        let id = created["payload"]["session_id"].as_str().unwrap();
+        assert!(Uuid::parse_str(id).is_ok());
+        let list = response_value(&second.dispatch_request(request(
+            "list",
+            "session.list",
+            json!({"limit": 1}),
+            None,
+        )));
+        assert_eq!(list["payload"]["sessions"][0]["session_id"], id);
+        assert!(
+            !serde_json::to_string(&list)
+                .unwrap()
+                .contains(temp.path().to_str().unwrap())
+        );
+        let conflict =
+            second.dispatch_request(request("open", "session.open", json!({}), Some(id)));
+        assert_eq!(error_code(&conflict), ServiceErrorCode::SessionBusy);
+        drop(conflict);
+        let replay = response_value(&second.dispatch_request(request(
+            "replay",
+            "session.replay",
+            json!({}),
+            Some(id),
+        )));
+        assert_eq!(replay["payload"]["events"], json!([]));
+        for invalid in ["../escape", "/tmp/session", "x/y"] {
+            let error = first.dispatch_request(request(
+                "invalid",
+                "session.open",
+                json!({}),
+                Some(invalid),
+            ));
+            assert_eq!(error_code(&error), ServiceErrorCode::InvalidSessionId);
+        }
+        let error = first.dispatch_request(request(
+            "limit",
+            "session.replay",
+            json!({"limit": 33}),
+            Some(id),
+        ));
+        assert_eq!(error_code(&error), ServiceErrorCode::LimitExceeded);
+        drop(error);
+        let closed = response_value(&first.dispatch_request(request(
+            "close",
+            "session.close",
+            json!({}),
+            Some(id),
+        )));
+        assert_eq!(closed["payload"]["status"], "closed");
+        let again = response_value(&first.dispatch_request(request(
+            "close",
+            "session.close",
+            json!({}),
+            Some(id),
+        )));
+        assert_eq!(again["payload"]["status"], "closed");
+        let opened = response_value(&second.dispatch_request(request(
+            "open",
+            "session.open",
+            json!({}),
+            Some(id),
+        )));
+        assert_eq!(opened["payload"]["status"], "open");
+        assert!(runtime.session_manager.open_existing(id).is_ok());
+        // EOF cleanup also releases idle attachments, not just active-turn leases.
+        assert!(second.shutdown_next().unwrap().is_none());
+        let reopened = response_value(&first.dispatch_request(request(
+            "reopen",
+            "session.open",
+            json!({}),
+            Some(id),
+        )));
+        assert_eq!(reopened["payload"]["status"], "open");
+    }
+
+    #[test]
+    fn session_close_cancels_and_keeps_writer_until_terminal_output_then_replays_partial() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let dispatcher = service_dispatcher();
+        let (sender, receiver) = bounded(8);
+        let (release_sender, release_receiver) = bounded(1);
+        let worker: TurnWorker = Arc::new(move |job| {
+            release_receiver.recv().unwrap();
+            assert!(job.cancellation.load(Ordering::SeqCst));
+            crate::sessions::try_record_session_event(
+                Some(&job.session),
+                &job.runtime.cwd,
+                SessionEventKind::UserInput,
+                json!({"text": "question"}),
+            )
+            .unwrap();
+            record_missing_terminal_status(
+                &job.session,
+                &job.runtime.cwd,
+                job.baseline_replay_generation,
+                TurnStatus::Cancelled,
+                "partial before close",
+            );
+            job.sender
+                .send(TurnWorkerMessage::Terminal {
+                    turn_id: job.turn_id.clone(),
+                    event: ServiceEvent::turn_terminal(
+                        job.request_id,
+                        job.session.id().to_owned(),
+                        job.turn_id,
+                        TurnTerminalStatus::Cancelled,
+                        "partial before close".into(),
+                    ),
+                })
+                .unwrap();
+        });
+        let mut manager = ServiceTurnManager::new_with_worker(Arc::clone(&runtime), sender, worker);
+        let created = manager.dispatch_session(
+            request("create", "session.create", json!({}), None),
+            dispatcher.begin_request("create").unwrap(),
+            true,
+        );
+        let value = response_value(&created);
+        let id = value["payload"]["session_id"].as_str().unwrap();
+        drop(created);
+        let accepted = manager.start(
+            request(
+                "turn",
+                "turn.start",
+                json!({"prompt": "question"}),
+                Some(id),
+            ),
+            dispatcher.begin_request("turn").unwrap(),
+            true,
+        );
+        let (turn_id, _) = accepted_turn_identity(&accepted);
+        drop(accepted);
+        let closed = manager.dispatch_session(
+            request("close", "session.close", json!({}), Some(id)),
+            dispatcher.begin_request("close").unwrap(),
+            true,
+        );
+        assert_eq!(response_value(&closed)["payload"]["status"], "closing");
+        let contender = runtime.session_manager.open_existing(id).unwrap();
+        assert!(contender.try_frontend_writer().unwrap().is_none());
+        release_sender.send(()).unwrap();
+        let (terminal_id, _, terminal) = manager
+            .handle_worker_message(receiver.recv().unwrap())
+            .unwrap();
+        assert!(terminal);
+        assert_eq!(terminal_id, turn_id);
+        assert!(contender.try_frontend_writer().unwrap().is_none());
+        manager.finish_output(&turn_id);
+        assert!(contender.try_frontend_writer().unwrap().is_some());
+        let replay = serde_json::to_value(contender.frontend_replay(None, 32).unwrap()).unwrap();
+        assert_eq!(replay["events"][0]["text"], "question");
+        assert_eq!(replay["events"][1]["text"], "partial before close");
+        assert_eq!(replay["events"][2]["status"], "cancelled");
+    }
+
+    #[test]
+    fn session_attachment_limit_rejects_excess_and_close_restores_capacity() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let mut sessions = super::super::sessions::ServiceSessions::new(runtime);
+        let mut first_id = String::new();
+        for index in 0..16 {
+            let result = sessions
+                .operation(&request("create", "session.create", json!({}), None), false)
+                .unwrap();
+            if index == 0 {
+                first_id = result["session_id"].as_str().unwrap().to_owned();
+            }
+        }
+        assert_eq!(
+            sessions
+                .operation(&request("create", "session.create", json!({}), None), false)
+                .unwrap_err(),
+            ServiceErrorCode::LimitExceeded
+        );
+        sessions
+            .operation(
+                &request("close", "session.close", json!({}), Some(&first_id)),
+                false,
+            )
+            .unwrap();
+        assert!(
+            sessions
+                .operation(&request("create", "session.create", json!({}), None), false)
+                .is_ok()
+        );
     }
 
     trait ServiceMessageExt {

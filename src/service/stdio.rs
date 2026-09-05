@@ -519,6 +519,80 @@ mod tests {
     }
 
     #[test]
+    fn stdio_disconnect_settles_turn_and_next_client_replays_without_session_files() {
+        let temp = TempDir::new().unwrap();
+        let input = format!(
+            "{}\n{}\n",
+            request(
+                "init",
+                "initialize",
+                json!({"supported_protocol_versions": [1]})
+            ),
+            request("turn", "turn.start", json!({"prompt": "offline question"})),
+        );
+        let output = run_stdio_with_io(
+            Cursor::new(input.into_bytes()),
+            Vec::new(),
+            coordinator(&temp),
+        )
+        .unwrap();
+        let messages = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        let accepted = messages
+            .iter()
+            .find(|message| message["method"] == "turn.start")
+            .unwrap();
+        let id = accepted["payload"]["session_id"].as_str().unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| message["event"] == "turn.terminal")
+                .count(),
+            1
+        );
+        // This client only uses the returned opaque ID; it never opens a session file.
+        let mut input = format!(
+            "{}\n{}\n",
+            request(
+                "init",
+                "initialize",
+                json!({"supported_protocol_versions": [1]})
+            ),
+            request("list", "session.list", json!({"limit": 32})),
+        );
+        for method in ["session.open", "session.replay", "session.close"] {
+            let mut value: Value =
+                serde_json::from_str(&request(method, method, json!({}))).unwrap();
+            value["session_id"] = json!(id);
+            input.push_str(&value.to_string());
+            input.push('\n');
+        }
+        let output = run_stdio_with_io(
+            Cursor::new(input.into_bytes()),
+            Vec::new(),
+            coordinator(&temp),
+        )
+        .unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(!text.contains(temp.path().to_str().unwrap()));
+        assert!(!text.contains(".jsonl"));
+        let messages = text
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(messages.len(), 5);
+        assert!(messages.iter().all(|message| message["error"].is_null()));
+        assert_eq!(messages[1]["payload"]["sessions"][0]["session_id"], id);
+        assert_eq!(messages[2]["payload"]["status"], "open");
+        let events = messages[3]["payload"]["events"].as_array().unwrap();
+        assert!(events.iter().any(|event| event["kind"] == "terminal"));
+        assert_eq!(messages[4]["payload"]["status"], "closed");
+    }
+
+    #[test]
     fn service_status_reads_current_auth_for_one_long_lived_runtime() {
         let temp = TempDir::new().unwrap();
         let runtime = codex_runtime(&temp);
