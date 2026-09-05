@@ -14,6 +14,7 @@
 | Frontend protocol, adapters, streamed turn coordination | `service/` |
 | Session-title provider/background orchestration | `session_titles.rs` |
 | Durable title recording | `sessions/` |
+| Session-summary observation, provider work, and separate checkpoint log | `summarizer.rs`, `summarizer/`; display only: `tui/state/summary.rs` |
 | Offline measurement facade and implementation | `tool_output_measurement.rs`, `tool_output_measurement/` |
 | Shared cancellation and lexical paths | `cancellation.rs`, `path_utils.rs` |
 | Display events versus display projection | `output/`, `rendering/`, `tui/` |

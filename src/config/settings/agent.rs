@@ -293,3 +293,47 @@ impl SessionTitleSettings {
         }))
     }
 }
+
+/// Independent session summarizer options; omitted selection fields inherit at runtime.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct SummarizerSettings {
+    /// Enable the summarizer automatically for each session.
+    #[serde(default)]
+    pub auto_start: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<crate::thinking::ThinkingLevel>,
+    /// Replace the built-in summarizer system prompt, rather than append to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+}
+
+impl SummarizerSettings {
+    pub(crate) fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        for (field, value) in [("provider", &self.provider), ("model", &self.model)] {
+            if let Some(value) = value {
+                super::tools::validate_model_identifier(
+                    &format!("agent.summarizer.{field}"),
+                    value,
+                )?;
+            }
+        }
+        if self
+            .prompt
+            .as_deref()
+            .is_some_and(|prompt| prompt.trim().is_empty())
+        {
+            anyhow::bail!(
+                "agent.summarizer.prompt must not be blank; omit it to use the built-in prompt"
+            );
+        }
+        Ok(())
+    }
+}

@@ -65,8 +65,9 @@ pub use settings::{
     McpServerConfig, McpServersSettings, McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings,
     OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, SelectedModelSettings,
     SessionTitleSettings, Settings, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
-    TextVerbosity, ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings,
-    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
+    SummarizerSettings, TextVerbosity, ToolOutputCompressionSettings, ToolSettings,
+    TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{

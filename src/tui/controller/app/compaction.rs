@@ -32,6 +32,7 @@ impl MissionControlApp {
         self.state.auth_state = config.auth_state();
         self.state.config = Some(config.clone());
         self.config = config;
+        self.summarizer.refresh_config(&self.config, &self.settings);
         ui_state.provider_ready = self.state.auth_state.is_ready();
         true
     }

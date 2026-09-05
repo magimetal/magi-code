@@ -280,12 +280,24 @@ impl InputCommand {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DisplayCommand {
     Batch(Vec<DisplayCommand>),
-    ClearStandaloneCtrl { suppress_release: bool },
-    StandaloneCtrl { kind: KeyEventKind, now: Instant },
+    ClearStandaloneCtrl {
+        suppress_release: bool,
+    },
+    StandaloneCtrl {
+        kind: KeyEventKind,
+        now: Instant,
+    },
     Focus(FocusCommand),
     Prompt(PromptCommand),
     Activity(ActivityCommand),
     Scroll(ScrollCommand),
+    ToggleSummary,
+    ScrollSummary {
+        down: bool,
+        rows: u16,
+        width: u16,
+        height: u16,
+    },
     Modal(ModalCommand),
     Mouse(MouseCommand),
     SetPrimaryAgent(Option<String>),
@@ -557,6 +569,7 @@ pub(crate) struct KeyViewports {
     pub(crate) transcript: Option<TranscriptViewport>,
     pub(crate) activity_tree: Option<ActivityTreeViewport>,
     pub(crate) detail: Option<DetailViewport>,
+    pub(crate) summary: Option<Rect>,
     pub(crate) system_prompt: Option<SystemPromptViewport>,
     pub(crate) rewind_modal: Option<SystemPromptViewport>,
     pub(crate) usage_modal: Option<SystemPromptViewport>,
@@ -804,6 +817,7 @@ fn classify_key_inner_at(
             transcript_viewport,
             activity_tree_viewport,
             detail_viewport,
+            viewports.summary.unwrap_or(Rect::new(0, 0, 40, 10)),
         );
         return prepend_non_standalone_clear(key, command);
     }
@@ -943,6 +957,7 @@ fn classify_keybinding_action(
     transcript_viewport: TranscriptViewport,
     activity_tree_viewport: ActivityTreeViewport,
     detail_viewport: DetailViewport,
+    summary_viewport: Rect,
 ) -> InputCommand {
     let display = |command: DisplayCommand, refresh_autocomplete: bool| {
         if refresh_autocomplete {
@@ -953,6 +968,26 @@ fn classify_keybinding_action(
     };
     let has_activity = state.visible_node_count() != 0;
     match action {
+        KeyCommand::ToggleSummary => InputCommand::display(DisplayCommand::ToggleSummary),
+        KeyCommand::ScrollSummaryUp
+        | KeyCommand::ScrollSummaryDown
+        | KeyCommand::PageSummaryUp
+        | KeyCommand::PageSummaryDown => InputCommand::display(DisplayCommand::ScrollSummary {
+            down: matches!(
+                action,
+                KeyCommand::ScrollSummaryDown | KeyCommand::PageSummaryDown
+            ),
+            rows: if matches!(
+                action,
+                KeyCommand::PageSummaryUp | KeyCommand::PageSummaryDown
+            ) {
+                summary_viewport.height.max(1)
+            } else {
+                1
+            },
+            width: summary_viewport.width,
+            height: summary_viewport.height,
+        }),
         KeyCommand::SubmitPrompt => {
             let prompt = state.prompt_plain_text();
             let action = if is_quit_prompt(&prompt) {

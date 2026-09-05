@@ -40,6 +40,7 @@ const LEGACY_ROOT_KEYS: &[&str] = &[
     "context",
     "session_titles",
     "compaction",
+    "summarizer",
     "tools",
     "subagents",
     "models",
@@ -110,6 +111,12 @@ struct AgentSettingsSchema {
     #[serde(default, skip_serializing_if = "CompactionSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     compaction: CompactionSettings,
+    #[serde(
+        default,
+        skip_serializing_if = "super::agent::SummarizerSettings::is_default"
+    )]
+    #[schemars(!skip_serializing_if)]
+    summarizer: super::agent::SummarizerSettings,
     #[serde(
         default,
         skip_serializing_if = "AgentSubagentsSettingsSchema::is_default"
@@ -391,6 +398,7 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
             fast: settings.fast.clone(),
             context: settings.context.clone(),
             compaction: settings.compaction.clone(),
+            summarizer: settings.summarizer.clone(),
             subagents: AgentSubagentsSettingsSchema {
                 settings: settings.subagents.clone(),
                 execution: settings.tools.subagents.clone(),
@@ -549,6 +557,7 @@ fn migrate_to_v2(value: Value) -> anyhow::Result<Value> {
     copy_group_if_present(&mut agent, "fast", source, "fast");
     copy_group_if_present(&mut agent, "context", source, "context");
     copy_group_if_present(&mut agent, "compaction", source, "compaction");
+    copy_group_if_present(&mut agent, "summarizer", source, "summarizer");
     copy_group_if_present(&mut agent, "reminders", source, "ttsr");
     copy_group_if_present(&mut agent, "subagents", source, "subagents");
     if !agent.is_empty() {
@@ -831,6 +840,7 @@ fn settings_from_normalized_value(value: &Value) -> anyhow::Result<Settings> {
         context: agent.context,
         session_titles: sessions.titles,
         compaction: agent.compaction,
+        summarizer: agent.summarizer,
         tools,
         subagents: agent.subagents.settings,
         models: providers.catalog,

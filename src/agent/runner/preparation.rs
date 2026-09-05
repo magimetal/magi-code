@@ -382,6 +382,7 @@ fn prepare_with_codex_auth<'config>(
         sessions_root: options
             .session
             .and_then(|active| active.path().parent().map(std::path::Path::to_path_buf)),
+        parent_session_id: None,
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,
@@ -397,6 +398,7 @@ fn prepare_with_codex_auth<'config>(
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
+        config.parent_session_id = context.hook_context.session_id;
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_subagents(arguments, config)

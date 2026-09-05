@@ -114,6 +114,7 @@ pub struct SubagentRunConfig {
     pub profiles: BTreeMap<String, profiles::SubagentProfile>,
     pub subagent_profiles_prompt: Option<String>,
     pub sessions_root: Option<PathBuf>,
+    pub parent_session_id: Option<String>,
     pub depth: usize,
     pub parent_activity_id: Option<ActivityId>,
     pub activity_sender: Option<ActivitySender>,

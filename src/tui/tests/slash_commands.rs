@@ -7,6 +7,30 @@ use crate::tui::input::submit_command::{
 };
 
 #[test]
+fn summary_commands_remain_local_during_primary_run() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    app.active_run = true;
+    let mut ui_state = state::MissionControlState::default();
+    for command in ["/summarize-start", "/summarize-stop"] {
+        assert!(!tui_submit_command(command, &app.commands).requires_idle());
+        assert!(!app.submit(command.into(), &mut ui_state, &receiver, test_area()));
+        assert!(ui_state.is_summary_focused());
+        assert!(app.active_run);
+        assert_eq!(app.steering.pending_count(), 0);
+        assert!(receiver.try_recv().is_err());
+    }
+    app.submit(
+        "/summarize-start unexpected".into(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
+    assert!(ui_state.status.starts_with("usage:"));
+}
+
+#[test]
 fn slash_command_recognizers_use_command_token_after_trim() {
     assert_eq!(slash_command_token("/new"), Some("/new"));
     assert_eq!(slash_command_token("  /new please  "), Some("/new"));

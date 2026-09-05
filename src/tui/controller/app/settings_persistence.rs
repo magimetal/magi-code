@@ -245,6 +245,7 @@ impl MissionControlApp {
                     },
                     SettingsChange::Thinking(level) => {
                         self.config.thinking_level = *level;
+                        self.summarizer.refresh_config(&self.config, &self.settings);
                         if let Some(config) = &mut self.state.config {
                             config.thinking_level = *level;
                         }

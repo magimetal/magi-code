@@ -208,6 +208,9 @@ pub fn handle_builtin(
             }
             anyhow::bail!("/sessions is only available in Mission Control TUI")
         }
+        BuiltInCommand::SummarizeStart | BuiltInCommand::SummarizeStop => {
+            anyhow::bail!("summary controls are only available in Mission Control TUI")
+        }
         BuiltInCommand::Quit => Ok("bye".to_string()),
         BuiltInCommand::Theme => {
             anyhow::bail!("/theme is only available in Mission Control TUI")

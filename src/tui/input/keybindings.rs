@@ -45,6 +45,11 @@ pub(crate) enum KeyCommand {
     SelectAllPrompt,
     CycleThinkingLevel,
     OpenSetModel,
+    ToggleSummary,
+    ScrollSummaryUp,
+    ScrollSummaryDown,
+    PageSummaryUp,
+    PageSummaryDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,6 +88,41 @@ pub(crate) struct KeyBinding {
 }
 
 const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
+    KeyBinding {
+        action: KeyCommand::ToggleSummary,
+        context: KeyContext::Summary,
+        key: KeyPattern::new(KeyCode::Enter, KeyModifiers::NONE),
+        label: "Enter",
+        description: "start/stop summary",
+    },
+    KeyBinding {
+        action: KeyCommand::ScrollSummaryUp,
+        context: KeyContext::Summary,
+        key: KeyPattern::new(KeyCode::Up, KeyModifiers::NONE),
+        label: "Up",
+        description: "scroll summary up",
+    },
+    KeyBinding {
+        action: KeyCommand::ScrollSummaryDown,
+        context: KeyContext::Summary,
+        key: KeyPattern::new(KeyCode::Down, KeyModifiers::NONE),
+        label: "Down",
+        description: "scroll summary down",
+    },
+    KeyBinding {
+        action: KeyCommand::PageSummaryUp,
+        context: KeyContext::Summary,
+        key: KeyPattern::new(KeyCode::PageUp, KeyModifiers::NONE),
+        label: "PgUp",
+        description: "page summary up",
+    },
+    KeyBinding {
+        action: KeyCommand::PageSummaryDown,
+        context: KeyContext::Summary,
+        key: KeyPattern::new(KeyCode::PageDown, KeyModifiers::NONE),
+        label: "PgDn",
+        description: "page summary down",
+    },
     KeyBinding {
         action: KeyCommand::ToggleHelp,
         context: KeyContext::Global,
