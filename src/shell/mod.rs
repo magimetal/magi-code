@@ -550,7 +550,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths,
         }
@@ -564,7 +563,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: Some(crate::config::ProviderCredential::OAuth {
                 access: "access".into(),
                 account_id: Some("acct".into()),
@@ -582,7 +580,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: Some("stored-test-key".to_string()),
             auth: Some(crate::config::ProviderCredential::ApiKey {
                 key: "stored-test-key".to_string(),
             }),
@@ -706,7 +703,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: paths.clone(),
         };
@@ -757,7 +753,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: paths.clone(),
         };
@@ -814,7 +809,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: paths.clone(),
         };
@@ -944,32 +938,11 @@ mod tests {
             } if provider == crate::providers::ANTHROPIC_PROVIDER && key == "environment-test-key"
         ));
         let config = state.config.as_ref().unwrap();
-        assert_eq!(config.api_key.as_deref(), Some("environment-test-key"));
         assert!(matches!(
             config.auth,
             Some(crate::config::ProviderCredential::ApiKey { ref key })
                 if key == "environment-test-key"
         ));
-    }
-
-    #[test]
-    fn logout_codex_preserves_legacy_api_key_surface() {
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        write_codex_auth(&paths);
-        let mut state = ready_codex_state(&temp, &paths);
-        state.config.as_mut().unwrap().api_key = Some("legacy-test-key".to_string());
-
-        handle_builtin(
-            BuiltInCommand::Logout,
-            Some(crate::providers::OPENAI_CODEX_PROVIDER),
-            &mut state,
-        )
-        .unwrap();
-
-        let config = state.config.as_ref().unwrap();
-        assert!(config.auth.is_none());
-        assert_eq!(config.api_key.as_deref(), Some("legacy-test-key"));
     }
 
     #[test]
@@ -983,7 +956,6 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths,
         };

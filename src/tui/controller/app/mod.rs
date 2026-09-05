@@ -1883,7 +1883,6 @@ pub(super) mod tests {
                     file_autocomplete_respects_gitignore: true,
                     custom_providers: std::collections::BTreeMap::new(),
                     thinking_level: crate::thinking::ThinkingLevel::Default,
-                    api_key: None,
                     auth: None,
                     paths: test_paths(temp.path()),
                 },

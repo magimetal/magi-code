@@ -160,7 +160,7 @@ fn prepare_with_codex_auth<'config>(
                 selection.provider,
                 error.category().as_str()
             );
-            let _ = crate::sessions::try_record_session_event(
+            let _ = crate::sessions::record_session_event(
                 options.session,
                 options.cwd,
                 crate::sessions::SessionEventKind::Diagnostic,
@@ -296,7 +296,7 @@ fn prepare_with_codex_auth<'config>(
         Ok(None) => None,
         Err(message) => {
             let sanitized = crate::output::redact_sensitive_text(&message);
-            if let Err(persistence_error) = crate::sessions::try_record_session_event(
+            if let Err(persistence_error) = crate::sessions::record_session_event(
                 options.session,
                 options.cwd,
                 crate::sessions::SessionEventKind::Diagnostic,

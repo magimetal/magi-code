@@ -59,19 +59,20 @@ fn appearance_settings_are_global_and_project_values_are_ignored() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"appearance":{"theme":"dark","reduced_motion":true},"future_global":true}"#,
+        r#"{"appearance":{"theme":"dark","reduced_motion":true},"sessions":{"retention_days":7},"future_global":true}"#,
     )
     .unwrap();
     fs::write(
         &local_settings,
-        r#"{"appearance":{"theme":"project","reduced_motion":false},"no_color":true}"#,
+        r#"{"appearance":{"theme":"project","reduced_motion":false},"sessions":{"retention_days":14},"no_color":true}"#,
     )
     .unwrap();
 
-    let (loaded, _) = read_settings_document_with_session_settings(&paths).unwrap();
+    let (loaded, sessions) = read_settings_document_with_session_settings(&paths).unwrap();
     assert_eq!(loaded.appearance.theme, "dark");
     assert!(loaded.appearance.reduced_motion);
     assert_eq!(loaded.settings.no_color, Some(true));
+    assert_eq!(sessions.retention_days, 14);
 }
 
 #[test]

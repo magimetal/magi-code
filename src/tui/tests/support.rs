@@ -197,7 +197,6 @@ pub(super) fn test_app_with_active_session(
                 file_autocomplete_respects_gitignore: true,
                 custom_providers: std::collections::BTreeMap::new(),
                 thinking_level: crate::thinking::ThinkingLevel::Default,
-                api_key: None,
                 auth: None,
                 paths: test_paths(temp.path()),
             },
@@ -269,7 +268,6 @@ pub(super) fn ready_anthropic_app(
     };
     app.config.provider = Some(crate::providers::ANTHROPIC_PROVIDER.to_string());
     app.config.model = Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string());
-    app.config.api_key = Some("stored-test-key".to_string());
     app.config.auth = Some(credential.clone());
     app.state.config = Some(app.config.clone());
     app.state.auth_state = crate::config::AuthState::Ready {

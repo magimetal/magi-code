@@ -156,7 +156,6 @@ fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {
     };
     app.config.provider = Some(provider.clone());
     app.config.model = Some(model.clone());
-    app.config.api_key = Some("old-key".to_string());
     app.config.auth = Some(old_credential.clone());
     app.state.config = Some(app.config.clone());
     app.state.model = model.clone();
@@ -175,7 +174,6 @@ fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {
         key: "new-key".to_string(),
     };
     let mut refreshed_config = app.config.clone();
-    refreshed_config.api_key = Some("new-key".to_string());
     refreshed_config.auth = Some(new_credential);
     let changed = app.apply_compaction_runtime_refresh(
         &mut ui_state,

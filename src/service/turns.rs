@@ -20,7 +20,7 @@ use crate::{
 use anyhow::Result;
 use crossbeam_channel::Sender;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -71,7 +71,6 @@ pub(crate) struct ServiceTurnManager {
     sender: Sender<TurnWorkerMessage>,
     worker: TurnWorker,
     active: HashMap<String, ActiveTurn>,
-    active_sessions: HashSet<String>,
     sessions: super::sessions::ServiceSessions,
 }
 
@@ -83,7 +82,6 @@ impl ServiceTurnManager {
             sender,
             worker: Arc::new(run_turn_worker),
             active: HashMap::new(),
-            active_sessions: HashSet::new(),
         }
     }
 
@@ -99,7 +97,6 @@ impl ServiceTurnManager {
             sender,
             worker,
             active: HashMap::new(),
-            active_sessions: HashSet::new(),
         }
     }
 
@@ -132,7 +129,7 @@ impl ServiceTurnManager {
                 Err(code) => return guarded_error(identity, guard, code),
             };
         let session_id = session.id().to_string();
-        if self.active_sessions.contains(&session_id) {
+        if self.session_is_active(&session_id) {
             return guarded_error(identity, guard, ServiceErrorCode::SessionBusy);
         }
 
@@ -160,7 +157,6 @@ impl ServiceTurnManager {
             }
         };
 
-        self.active_sessions.insert(session_id.clone());
         self.active.insert(
             turn_id.clone(),
             ActiveTurn {
@@ -247,7 +243,6 @@ impl ServiceTurnManager {
         let Some(mut active) = self.active.remove(turn_id) else {
             return;
         };
-        self.active_sessions.remove(&active.session_id);
         if let Some(join_handle) = active.join_handle.take() {
             let _ = join_handle.join();
         }
@@ -263,7 +258,6 @@ impl ServiceTurnManager {
 
     pub(crate) fn join_all(&mut self) {
         let active = std::mem::take(&mut self.active);
-        self.active_sessions.clear();
         for (_, mut active) in active {
             active.cancellation.store(true, Ordering::SeqCst);
             drop(active.request_id_guard.take());
@@ -276,6 +270,12 @@ impl ServiceTurnManager {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.active.is_empty()
+    }
+
+    fn session_is_active(&self, session_id: &str) -> bool {
+        self.active
+            .values()
+            .any(|turn| turn.session_id == session_id)
     }
 
     pub(crate) fn dispatch_session(
@@ -291,7 +291,7 @@ impl ServiceTurnManager {
         let active = request
             .session_id
             .as_ref()
-            .is_some_and(|id| self.active_sessions.contains(id));
+            .is_some_and(|id| self.session_is_active(id));
         let payload = match self.sessions.operation(&request, active) {
             Ok(payload) => payload,
             Err(code) => return guarded_error(identity, guard, code),
@@ -316,7 +316,7 @@ impl ServiceTurnManager {
         &mut self,
         requested_id: Option<&str>,
     ) -> std::result::Result<(Session, u64), ServiceErrorCode> {
-        if requested_id.is_some_and(|id| self.active_sessions.contains(id)) {
+        if requested_id.is_some_and(|id| self.session_is_active(id)) {
             return Err(ServiceErrorCode::SessionBusy);
         }
         let session = self.sessions.for_turn(requested_id)?;
@@ -551,7 +551,10 @@ mod tests {
     };
     use crossbeam_channel::{Receiver, bounded, unbounded};
     use serde_json::{Value, json};
-    use std::{collections::BTreeMap, sync::Mutex};
+    use std::{
+        collections::{BTreeMap, HashSet},
+        sync::Mutex,
+    };
 
     fn service_dispatcher() -> ServiceDispatcher {
         ServiceDispatcher::new(
@@ -668,7 +671,6 @@ mod tests {
                 file_autocomplete_respects_gitignore: true,
                 custom_providers: BTreeMap::new(),
                 thinking_level: crate::thinking::ThinkingLevel::Default,
-                api_key: None,
                 auth: Some(ProviderCredential::NoAuth),
                 paths: paths.clone(),
             },
@@ -927,6 +929,12 @@ mod tests {
         assert_eq!(terminal_event.payload["status"], "completed");
         assert_eq!(terminal_event.payload["assistant_text"], "answer");
         assert!(is_terminal);
+        let session_id = terminal_event.session_id.as_deref().unwrap();
+        assert!(matches!(
+            manager.session_for_request(Some(session_id)),
+            Err(ServiceErrorCode::SessionBusy)
+        ));
+        let session_id = session_id.to_owned();
 
         let terminal_outbound =
             ServiceOutbound::unguarded(vec![ServiceMessage::Event(terminal_event)]);
@@ -942,6 +950,7 @@ mod tests {
         manager.finish_output(&turn_id);
         assert!(manager.is_empty());
         assert!(dispatcher.begin_request("request-1").is_ok());
+        assert!(manager.session_for_request(Some(&session_id)).is_ok());
     }
 
     #[test]
@@ -1341,7 +1350,7 @@ mod tests {
         let worker: TurnWorker = Arc::new(move |job| {
             release_receiver.recv().unwrap();
             assert!(job.cancellation.load(Ordering::SeqCst));
-            crate::sessions::try_record_session_event(
+            crate::sessions::record_session_event(
                 Some(&job.session),
                 &job.runtime.cwd,
                 SessionEventKind::UserInput,

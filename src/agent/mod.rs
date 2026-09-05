@@ -2322,7 +2322,42 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tool_configuration: &ToolRequestConfiguration,
     ) -> ProviderRequest {
-        let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
+        self.configure_request(
+            ProviderRequest::from_conversation(self.model.clone(), conversation),
+            semantic_progress_timeout,
+            prompt_cache_key,
+            tool_configuration,
+        )
+    }
+
+    fn request_from_shared_conversation(
+        &self,
+        base_conversation: Arc<[ProviderConversationItem]>,
+        turn_items: &[ProviderConversationItem],
+        semantic_progress_timeout: Option<Duration>,
+        prompt_cache_key: Option<&str>,
+        tool_configuration: &ToolRequestConfiguration,
+    ) -> ProviderRequest {
+        self.configure_request(
+            ProviderRequest::from_shared_conversation(
+                self.model.clone(),
+                base_conversation,
+                turn_items,
+            ),
+            semantic_progress_timeout,
+            prompt_cache_key,
+            tool_configuration,
+        )
+    }
+
+    fn configure_request(
+        &self,
+        request: ProviderRequest,
+        semantic_progress_timeout: Option<Duration>,
+        prompt_cache_key: Option<&str>,
+        tool_configuration: &ToolRequestConfiguration,
+    ) -> ProviderRequest {
+        let mut request = request
             .with_thinking_level(self.thinking_level)
             .with_text_verbosity(self.text_verbosity)
             .with_default_reasoning_summary(self.send_default_reasoning_summary)
@@ -2335,40 +2370,6 @@ impl AgentSession {
                     .collect(),
             )
             .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
-        if let Some(prompt_cache_key) = prompt_cache_key {
-            request = request.with_prompt_cache_key(prompt_cache_key);
-        }
-        match semantic_progress_timeout {
-            Some(timeout) => request.with_semantic_progress_timeout(timeout),
-            None => request,
-        }
-    }
-
-    fn request_from_shared_conversation(
-        &self,
-        base_conversation: Arc<[ProviderConversationItem]>,
-        turn_items: &[ProviderConversationItem],
-        semantic_progress_timeout: Option<Duration>,
-        prompt_cache_key: Option<&str>,
-        tool_configuration: &ToolRequestConfiguration,
-    ) -> ProviderRequest {
-        let mut request = ProviderRequest::from_shared_conversation(
-            self.model.clone(),
-            base_conversation,
-            turn_items,
-        )
-        .with_thinking_level(self.thinking_level)
-        .with_text_verbosity(self.text_verbosity)
-        .with_default_reasoning_summary(self.send_default_reasoning_summary)
-        .with_subagents_tool_enabled(tool_configuration.subagents_tool_enabled)
-        .with_disabled_tool_names(
-            tool_configuration
-                .disabled_tool_names
-                .iter()
-                .cloned()
-                .collect(),
-        )
-        .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
         }

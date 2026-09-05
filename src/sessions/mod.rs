@@ -27,7 +27,6 @@ pub(crate) use read::{BoundedReadError, SessionReadDiagnostic};
 pub(crate) use write::try_record_session_event_batch;
 pub(crate) use write::{
     SESSION_TITLE_MAX_CHARS, record_session_event, record_session_title, sanitize_session_title,
-    try_record_session_event,
 };
 
 pub(crate) use event::{SessionEventKind, TurnStatus, TurnStatusPayload};

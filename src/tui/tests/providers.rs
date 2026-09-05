@@ -231,17 +231,12 @@ fn logout_anthropic_keeps_environment_auth_in_all_tui_configs() {
         Some(crate::config::ProviderCredential::ApiKey { ref key })
             if key == "environment-test-key"
     ));
-    assert_eq!(app.config.api_key.as_deref(), Some("environment-test-key"));
     let state_config = app.state.config.as_ref().unwrap();
     assert!(matches!(
         state_config.auth,
         Some(crate::config::ProviderCredential::ApiKey { ref key })
             if key == "environment-test-key"
     ));
-    assert_eq!(
-        state_config.api_key.as_deref(),
-        Some("environment-test-key")
-    );
 }
 
 #[test]
@@ -271,10 +266,8 @@ fn logout_anthropic_without_environment_auth_marks_all_tui_state_missing() {
     assert!(!ui_state.provider_ready);
     assert!(!app.state.auth_state.is_ready());
     assert!(app.config.auth.is_none());
-    assert!(app.config.api_key.is_none());
     let state_config = app.state.config.as_ref().unwrap();
     assert!(state_config.auth.is_none());
-    assert!(state_config.api_key.is_none());
 }
 
 #[test]

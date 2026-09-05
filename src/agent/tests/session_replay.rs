@@ -1929,7 +1929,6 @@ fn bash_mode_runner_emits_transient_tool_events_without_auth_or_session_persiste
         file_autocomplete_respects_gitignore: true,
         custom_providers: std::collections::BTreeMap::new(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        api_key: None,
         auth: None,
         paths,
     };
@@ -2006,7 +2005,6 @@ fn bash_mode_runner_failure_stays_transient_to_session() {
         file_autocomplete_respects_gitignore: true,
         custom_providers: std::collections::BTreeMap::new(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        api_key: None,
         auth: None,
         paths,
     };
@@ -2091,7 +2089,6 @@ fn bash_mode_hook_diagnostic_stays_transient_to_session() {
         file_autocomplete_respects_gitignore: true,
         custom_providers: std::collections::BTreeMap::new(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        api_key: None,
         auth: None,
         paths,
     };
@@ -2148,7 +2145,6 @@ fn bash_mode_initial_cancellation_reports_cancelled_without_running() {
         file_autocomplete_respects_gitignore: true,
         custom_providers: std::collections::BTreeMap::new(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        api_key: None,
         auth: None,
         paths: crate::config::McPaths::from_root(temp.path().join("mc")),
     };
@@ -2195,7 +2191,6 @@ fn bash_mode_cancellation_during_tool_is_cancelled() {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
             auth: None,
             paths: crate::config::McPaths::from_root(temp.path().join("mc")),
         };
@@ -2249,7 +2244,6 @@ fn bash_mode_parse_failure_reports_blocked_without_running() {
         file_autocomplete_respects_gitignore: true,
         custom_providers: std::collections::BTreeMap::new(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        api_key: None,
         auth: None,
         paths: crate::config::McPaths::from_root(temp.path().join("mc")),
     };
@@ -2294,7 +2288,6 @@ fn bash_mode_output_setup_failure_reports_blocked_without_running() {
         file_autocomplete_respects_gitignore: true,
         custom_providers: std::collections::BTreeMap::new(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        api_key: None,
         auth: None,
         paths: crate::config::McPaths::from_root(temp.path().join("mc")),
     };
@@ -2483,7 +2476,6 @@ fn bash_mode_subagent_invocation_is_silent_to_herdr() {
         file_autocomplete_respects_gitignore: true,
         custom_providers: std::collections::BTreeMap::new(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        api_key: None,
         auth: None,
         paths: crate::config::McPaths::from_root(temp.path().join("mc")),
     };

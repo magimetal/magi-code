@@ -6,8 +6,8 @@ use crate::{
         provider_from_selection_with_settings_for_workload,
     },
     sessions::{
-        SESSION_TITLE_MAX_CHARS, Session, SessionEventKind, record_session_title,
-        session_title_metadata, try_record_session_event,
+        SESSION_TITLE_MAX_CHARS, Session, SessionEventKind, record_session_event,
+        record_session_title, session_title_metadata,
     },
 };
 use std::{
@@ -138,7 +138,7 @@ fn title_context(job: &SessionTitleJob) -> &str {
 
 fn record_title_generation_diagnostic(job: &SessionTitleJob, reason: &str, message: &str) {
     let sanitized = sanitize_title_diagnostic(message);
-    let _ = try_record_session_event(
+    let _ = record_session_event(
         Some(&job.session),
         &job.cwd,
         SessionEventKind::Diagnostic,
