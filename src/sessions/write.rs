@@ -764,7 +764,7 @@ fn sync_session_parent_dir(parent: &Path) -> std::io::Result<()> {
 
 static SESSION_APPEND_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
 
-fn session_append_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
+pub(super) fn session_append_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
     let key = normalize_session_append_lock_path(path);
     let registry = SESSION_APPEND_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut locks = registry
@@ -804,7 +804,7 @@ impl Session {
             .map_err(anyhow::Error::new)
     }
 
-    fn append_owned_batch(
+    pub(super) fn append_owned_batch(
         &self,
         mut events: Vec<SessionEvent>,
     ) -> Result<SessionAppendOutcome, SessionAppendError> {

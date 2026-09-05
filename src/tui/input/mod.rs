@@ -4,6 +4,7 @@ mod keybindings;
 mod modal;
 pub(in crate::tui) mod mouse;
 pub(in crate::tui) mod submit_command;
+pub(crate) use keybindings::REWIND_MODE_HELP;
 
 use self::keybindings::{
     KeyCommand, KeyContext, action_for_key, help_text as keybindings_help_text,
@@ -479,6 +480,7 @@ pub(crate) enum ModalCommand {
         down: bool,
         viewport: SystemPromptViewport,
     },
+    CycleRewindMode,
     CloseRewind,
     CloseLogoutConfirmation,
     CloseLogoutPicker,

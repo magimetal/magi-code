@@ -877,6 +877,9 @@ fn classify_rewind_modal_key(
         }))
     };
     match (key.code, key.modifiers) {
+        (super::keybindings::REWIND_MODE_KEY, KeyModifiers::NONE) => {
+            display(super::ModalCommand::CycleRewindMode)
+        }
         (KeyCode::Enter, KeyModifiers::NONE) => {
             if state.modals.rewind_modal.as_ref().is_some_and(|modal| {
                 (modal.plan.is_some() && !modal.dry_run) || !modal.plans.is_empty()

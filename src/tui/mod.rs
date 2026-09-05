@@ -157,6 +157,11 @@ pub(crate) enum TuiRewindWorkerResult {
         plan: crate::checkpoints::RestorePlan,
         text: String,
         dry_run: bool,
+        mode: crate::checkpoints::RewindMode,
+    },
+    Forked {
+        session_id: String,
+        text: String,
     },
     Execution {
         execution: crate::checkpoints::RewindExecution,

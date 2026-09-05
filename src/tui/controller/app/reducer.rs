@@ -324,8 +324,8 @@ impl MissionControlApp {
                 }
             }
             input::InputAction::ConfirmRewind => {
-                if let Some(plan) = ui_state.take_rewind_plan() {
-                    self.start_rewind_execution(plan, ui_state);
+                if let Some((plan, mode)) = ui_state.take_rewind_plan() {
+                    self.start_rewind_execution(plan, mode, ui_state);
                 }
             }
             input::InputAction::CancelRewind => {

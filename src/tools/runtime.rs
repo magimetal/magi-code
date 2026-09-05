@@ -363,7 +363,8 @@ impl ToolRuntime {
             view_image_text_verbosity: self.view_image_text_verbosity,
             view_image_codex_text_verbosity: self.view_image_codex_text_verbosity,
             session_manager: Arc::clone(&self.session_manager),
-            checkpoint_context: Arc::clone(&self.checkpoint_context),
+            // Each agent run sets its own session and turn before capturing mutations.
+            checkpoint_context: Arc::new(Mutex::new(None)),
             hashline_absolute_paths: self.hashline_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
             grep_absolute_paths: self.grep_absolute_paths,

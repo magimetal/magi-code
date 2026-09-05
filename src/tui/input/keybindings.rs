@@ -2,6 +2,9 @@ use crate::tui::state::RightColumnTab;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::LazyLock;
 
+pub(crate) const REWIND_MODE_KEY: KeyCode = KeyCode::Tab;
+pub(crate) const REWIND_MODE_HELP: &str = "[Tab] mode";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum KeyCommand {
     SubmitPrompt,
