@@ -23,6 +23,8 @@ Configuration owns `MC_HOME` resolution, global/project settings, protected auth
 - Resolve paths before reads. Global and project settings merge at the settings-storage boundary; `openai_codex.fast_mode` is global-only.
 - Preserve unknown top-level fields during mutations. Settings and auth writes use mutexes, cross-process locks, atomic replacement, permissions, and symlink rejection.
 - Provider readiness remains explicit: Codex OAuth, Anthropic API key, configured custom env var, or custom no-auth mode.
+- Service login commits check the provider generation under auth locks; local logout advances that generation even for an absent record. Fresh login must not inherit a prior account's refresh token.
+- Long-lived runtime preparation rereads Anthropic credentials so logout cannot leave a usable startup key cached; environment-backed credentials remain process-owned.
 
 ## Boundaries
 

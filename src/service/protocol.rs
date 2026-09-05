@@ -73,6 +73,7 @@ pub(crate) enum ResponsePayload {
     Capabilities(CapabilitiesResult),
     TurnStart(TurnStartResult),
     TurnCancel(TurnCancelResult),
+    Auth(serde_json::Value),
 }
 
 #[derive(Debug, Serialize)]
@@ -163,7 +164,7 @@ pub(crate) struct ServiceEvent {
 }
 
 impl ServiceEvent {
-    fn new(
+    pub(crate) fn new(
         request_id: String,
         session_id: Option<String>,
         event: &'static str,
@@ -259,6 +260,10 @@ pub(crate) enum ServiceErrorCode {
     SessionBusy,
     SessionUnavailable,
     UnknownTurn,
+    AuthBusy,
+    UnknownLogin,
+    ProviderUnavailable,
+    ConfirmationRequired,
     InternalError,
 }
 
@@ -280,6 +285,10 @@ impl ServiceErrorCode {
             Self::SessionBusy => "session already has an active turn",
             Self::SessionUnavailable => "session is unavailable",
             Self::UnknownTurn => "turn is unknown or already terminal",
+            Self::AuthBusy => "authentication operation is already running",
+            Self::UnknownLogin => "login is unknown or already terminal",
+            Self::ProviderUnavailable => "provider does not support this operation",
+            Self::ConfirmationRequired => "logout requires explicit confirmation",
             Self::InternalError => "application service failed to handle the request",
         }
     }

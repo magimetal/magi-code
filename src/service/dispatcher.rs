@@ -13,17 +13,24 @@ use std::{
 const INITIALIZE_METHOD: &str = "initialize";
 const STATUS_METHOD: &str = "status";
 const CAPABILITIES_METHOD: &str = "capabilities";
-const OPERATIONS: [&str; 5] = [
+const OPERATIONS: [&str; 10] = [
     INITIALIZE_METHOD,
     STATUS_METHOD,
     CAPABILITIES_METHOD,
     super::protocol::TURN_START_METHOD,
     super::protocol::TURN_CANCEL_METHOD,
+    "auth.status",
+    "auth.login.start",
+    "auth.login.callback",
+    "auth.login.cancel",
+    "auth.logout",
 ];
-const EVENTS: [&str; 3] = [
+const EVENTS: [&str; 5] = [
     super::protocol::TURN_STARTED_EVENT,
     super::protocol::ASSISTANT_DELTA_EVENT,
     super::protocol::TURN_TERMINAL_EVENT,
+    "auth.login.progress",
+    "auth.login.terminal",
 ];
 
 #[derive(Debug, Clone)]

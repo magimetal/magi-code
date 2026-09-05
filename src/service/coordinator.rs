@@ -18,6 +18,7 @@ pub(crate) struct ServiceCoordinator {
     dispatcher: ServiceDispatcher,
     turns: ServiceTurnManager,
     turn_receiver: Receiver<TurnWorkerMessage>,
+    auth: super::auth::ServiceAuthManager,
 }
 
 pub(crate) struct ServiceWorkerOutput {
@@ -37,6 +38,7 @@ impl ServiceCoordinator {
                 ServiceSnapshot::new(move || readiness_runtime.current_provider_auth_ready()),
                 transport_capabilities,
             ),
+            auth: super::auth::ServiceAuthManager::new(Arc::clone(&runtime)),
             turns: ServiceTurnManager::new(runtime, turn_sender),
             turn_receiver,
         }
@@ -47,6 +49,11 @@ impl ServiceCoordinator {
             super::protocol::TURN_START_METHOD | super::protocol::TURN_CANCEL_METHOD => {
                 self.dispatch_turn_request(request)
             }
+            "auth.status"
+            | "auth.login.start"
+            | "auth.login.callback"
+            | "auth.login.cancel"
+            | "auth.logout" => self.dispatch_turn_request(request),
             _ => self.dispatcher.dispatch(request),
         }
     }
@@ -87,8 +94,21 @@ impl ServiceCoordinator {
                 self.turns
                     .cancel(request, guard, self.dispatcher.is_initialized())
             }
-            _ => unreachable!("dispatch_turn_request only accepts turn operations"),
+            _ => self
+                .auth
+                .dispatch(request, guard, self.dispatcher.is_initialized()),
         }
+    }
+
+    pub(crate) fn auth_receiver(&self) -> &Receiver<super::auth::AuthWorkerMessage> {
+        &self.auth.receiver
+    }
+
+    pub(crate) fn auth_output(
+        &mut self,
+        message: super::auth::AuthWorkerMessage,
+    ) -> Option<ServiceOutbound> {
+        self.auth.output(message)
     }
 
     pub(crate) fn worker_receiver(&self) -> &Receiver<TurnWorkerMessage> {
@@ -112,6 +132,7 @@ impl ServiceCoordinator {
 
     pub(crate) fn cancel_all(&self) {
         self.turns.cancel_all();
+        self.auth.cancel_all();
     }
 
     /// Request cancellation and return the next worker output needed to drain shutdown.
@@ -120,11 +141,17 @@ impl ServiceCoordinator {
     /// returned output alive until it has been written, then call `finish_worker_output` for a
     /// terminal output.
     pub(crate) fn shutdown_next(&mut self) -> Result<Option<ServiceWorkerOutput>, RecvError> {
-        self.turns.cancel_all();
-        while !self.turns.is_empty() {
-            let message = self.turn_receiver.recv()?;
-            if let Some(output) = self.worker_output(message) {
-                return Ok(Some(output));
+        self.cancel_all();
+        while !self.turns.is_empty() || self.auth.is_active() {
+            crossbeam_channel::select! {
+                recv(self.turn_receiver) -> message => {
+                    if let Some(output) = self.worker_output(message?) { return Ok(Some(output)); }
+                }
+                recv(self.auth.receiver) -> message => {
+                    if let Some(outbound) = self.auth.output(message?) {
+                        return Ok(Some(ServiceWorkerOutput { outbound, terminal_turn_id: None }));
+                    }
+                }
             }
         }
         self.turns.join_all();

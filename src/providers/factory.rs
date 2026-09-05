@@ -544,6 +544,14 @@ mod tests {
             }),
             paths: McPaths::from_root(temp.path().join("mc")),
         };
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            ANTHROPIC_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::ApiKey {
+                key: "anthropic-key".to_string(),
+            },
+        );
+        crate::config::write_auth(&config.paths, &auth).unwrap();
         let selection = ProviderSelection::from_config(&config).unwrap();
 
         let _provider = provider_from_selection_with_settings(

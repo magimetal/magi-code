@@ -1,3 +1,4 @@
+mod auth;
 mod coordinator;
 mod dispatcher;
 mod protocol;
