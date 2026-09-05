@@ -233,8 +233,7 @@ fn prepare_with_codex_auth<'config>(
         .with_text_verbosity(settings.text_verbosity_for(&selection.provider))
         .with_thinking_levels(thinking_levels)
         .with_default_reasoning_summary(send_default_reasoning_summary)
-        .with_context_budget(context_budget.clone())
-        .with_context_cache_dir(config.paths.cache.clone());
+        .with_context_budget(context_budget.clone());
     let agent = AgentSession::new_with_prompt_dir_and_subagents(
         model.clone(),
         Some(&config.paths.prompts),

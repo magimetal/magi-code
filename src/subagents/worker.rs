@@ -261,7 +261,8 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             auto_compaction_state: &mut auto_compaction_state,
         });
         match run_result {
-            Ok(output) => {
+            Ok(mut output) => {
+                output.total_tokens = child_sink.usage_by_request.totals.total();
                 if let Some(schema) = &output_schema {
                     match validate_schema_bound_output(schema, &output.text) {
                         Ok(structured_output) => {
@@ -288,7 +289,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                         }
                         Err(errors) => {
                             child_sink.finish_assistant(ActivityStatus::Failed);
-                            let result = failed_result_with_session_and_usage(
+                            let mut result = failed_result_with_session_and_usage(
                                 id,
                                 task,
                                 cwd,
@@ -297,6 +298,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                                 schema_validation_exhausted_error(&errors),
                                 child_sink.usage_metrics(),
                             );
+                            result.total_tokens = child_sink.usage_by_request.totals.total();
                             finisher.finish(config, task_activity_id, ActivityStatus::Failed);
                             return result;
                         }
@@ -353,7 +355,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 } else {
                     error
                 };
-                return finish_failed_subagent(FailedSubagentInput {
+                let mut result = finish_failed_subagent(FailedSubagentInput {
                     config,
                     task_activity_id,
                     id,
@@ -365,6 +367,8 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     partial_output,
                     usage: child_sink.usage_metrics(),
                 });
+                result.total_tokens = child_sink.usage_by_request.totals.total();
+                return result;
             }
         }
     }
@@ -706,15 +710,20 @@ fn compact_child_session(
         threshold,
     })?;
     run.sink.output_event(OutputEvent::CompactionStarted)?;
-    match crate::compaction::compact_session(crate::compaction::CompactSessionJob {
-        active_config: compaction.active_config.clone(),
-        settings: compaction.settings.clone(),
-        session: session.clone(),
-        cwd: run.cwd.to_path_buf(),
-        cancellation: run.cancellation.clone(),
-        custom_instructions: None,
-        additional_instructions: Some(additional_instructions),
-    }) {
+    let sequence = crate::agent::next_request_sequence(&run.request_sequence);
+    let mut usage = crate::agent::provider_stream::CompactionUsage::default();
+    match crate::compaction::compact_session_observed(
+        crate::compaction::CompactSessionJob {
+            active_config: compaction.active_config.clone(),
+            settings: compaction.settings.clone(),
+            session: session.clone(),
+            cwd: run.cwd.to_path_buf(),
+            cancellation: run.cancellation.clone(),
+            custom_instructions: None,
+            additional_instructions: Some(additional_instructions),
+        },
+        &mut |provider, event| usage.observe(provider, event, sequence, &mut Some(run.sink)),
+    ) {
         Ok(Some(result)) => Ok((result.summary, result.rotation_warning)),
         Ok(None) => {
             let message = format!(

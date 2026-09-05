@@ -5,7 +5,7 @@ use crate::{
         load_config_with_settings, load_effective_provider_selection,
         load_startup_config_with_settings, read_settings, write_settings,
     },
-    context::{ContextBudget, ContextCache, ContextCacheEntry},
+    context::ContextBudget,
     providers::{
         ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection,
         build_chat_completion_tools_json, chat_completion_tools_json,
@@ -187,31 +187,6 @@ fn profile_issue_379_repeated_setup_paths() {
         }
     });
 
-    let cache = ContextCache::new(paths.cache.join("context"));
-    let key = ContextCache::key(
-        "openai-codex",
-        "gpt-5.5",
-        "system",
-        &[ChatMessage::user("large message")],
-        &[],
-    );
-    cache
-        .write(&ContextCacheEntry {
-            key: key.clone(),
-            token_estimate: 1_000_000,
-            messages: vec![ChatMessage::user("line\n\"quoted\"".repeat(128 * 1024))],
-            input_material: "input\n\"quoted\"".repeat(128 * 1024),
-        })
-        .unwrap();
-    let cache_repetitions = repetitions.min(25);
-    let cache_baseline =
-        Measurement::run("large_context_cache_full_read", cache_repetitions, || {
-            black_box(cache.read(&key).unwrap());
-        });
-    let cache_probe = Measurement::run("large_context_cache_hit_probe", cache_repetitions, || {
-        black_box(cache.contains_valid_entry(&key).unwrap());
-    });
-
     black_box(chat_completion_tools_json(true));
     let tools_baseline = Measurement::run("chat_tools_rebuild_and_reshape", repetitions, || {
         black_box(build_chat_completion_tools_json(true));
@@ -250,8 +225,6 @@ fn profile_issue_379_repeated_setup_paths() {
         interactive_reused,
         override_baseline,
         override_reused,
-        cache_baseline,
-        cache_probe,
         tools_baseline,
         tools_cached,
     ] {

@@ -29,12 +29,24 @@ pub(crate) fn provider_visible_tool_output(
     let Some(rule) = classify_bash_command(command) else {
         return result.content.clone();
     };
-    let stdout = metadata_string(&result.metadata, meta::STDOUT)
-        .map(str::to_string)
-        .unwrap_or_else(|| fallback_section(&result.content, "stdout:\n", "\nstderr:\n"));
-    let stderr = metadata_string(&result.metadata, meta::STDERR)
-        .map(str::to_string)
-        .unwrap_or_else(|| fallback_section(&result.content, "stderr:\n", ""));
+    let framed_streams = result
+        .content
+        .strip_prefix("stdout:\n")
+        .and_then(|body| body.split_once("\nstderr:\n"));
+    let Some(stdout) = metadata_string(&result.metadata, meta::STDOUT)
+        .or_else(|| framed_streams.map(|(stdout, _)| stdout))
+    else {
+        return result.content.clone();
+    };
+    let Some(stderr) = metadata_string(&result.metadata, meta::STDERR)
+        .or_else(|| framed_streams.map(|(_, stderr)| stderr))
+    else {
+        return result.content.clone();
+    };
+    // Dispatch failures can carry diagnostics only in content, even with empty streams.
+    if stdout.is_empty() && stderr.is_empty() && !result.success {
+        return result.content.clone();
+    }
     if matches!(
         rule,
         BashCompressionRule::GitStatus | BashCompressionRule::GitDiff | BashCompressionRule::GitLog
@@ -44,16 +56,16 @@ pub(crate) fn provider_visible_tool_output(
     }
 
     let summary = match rule {
-        BashCompressionRule::GitStatus => compress_git_status(&stdout),
-        BashCompressionRule::GitDiff => compress_git_diff(&stdout),
-        BashCompressionRule::GitLog => compress_git_log(&stdout),
-        BashCompressionRule::CargoCheck => compress_cargo_check(result, &stdout, &stderr),
-        BashCompressionRule::CargoTest => compress_cargo_test(result, &stdout, &stderr),
+        BashCompressionRule::GitStatus => compress_git_status(stdout),
+        BashCompressionRule::GitDiff => compress_git_diff(stdout),
+        BashCompressionRule::GitLog => compress_git_log(stdout),
+        BashCompressionRule::CargoCheck => compress_cargo_check(result, stdout, stderr),
+        BashCompressionRule::CargoTest => compress_cargo_test(result, stdout, stderr),
     };
     if summary.trim().is_empty() {
         return result.content.clone();
     }
-    format!(
+    let candidate = format!(
         "[tool_output_compression]\ntool: {}\nrule: {}\ncommand: {}\nsuccess: {}\nexit_code: {}\nraw_stdout_bytes: {}\nraw_stderr_bytes: {}\nstdout_truncated: {}\nstderr_truncated: {}\ncompression: curated\n\n{}",
         call.name,
         rule.id(),
@@ -65,7 +77,12 @@ pub(crate) fn provider_visible_tool_output(
         metadata_bool(&result.metadata, meta::STDOUT_TRUNCATED),
         metadata_bool(&result.metadata, meta::STDERR_TRUNCATED),
         summary
-    )
+    );
+    if has_net_token_savings(&result.content, &candidate) {
+        candidate
+    } else {
+        result.content.clone()
+    }
 }
 fn classify_bash_command(command: &str) -> Option<BashCompressionRule> {
     if command.contains('|')
@@ -705,17 +722,20 @@ fn exit_code_text(metadata: &Value) -> String {
         .unwrap_or_else(|| "null".to_string())
 }
 
-fn fallback_section(content: &str, prefix: &str, suffix: &str) -> String {
-    let Some(start) = content.find(prefix).map(|index| index + prefix.len()) else {
-        return String::new();
-    };
-    if suffix.is_empty() {
-        return content[start..].to_string();
-    }
-    content[start..]
-        .find(suffix)
-        .map(|end| content[start..start + end].to_string())
-        .unwrap_or_else(|| content[start..].to_string())
+fn has_net_token_savings(raw: &str, candidate: &str) -> bool {
+    // The active model is not available at this boundary. Require improvement with
+    // both embedded tokenizers; count the complete header, not just the summary.
+    ["gpt-4o", "gpt-4"].into_iter().all(|model| {
+        let count = |text| {
+            crate::context::project_text_tokens(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                model,
+                text,
+            )
+            .tokens
+        };
+        count(candidate) < count(raw)
+    })
 }
 
 #[cfg(test)]
@@ -766,8 +786,131 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_errors_without_complete_streams_pass_through() {
+        for tool_name in ["bash", "shell"] {
+            for command in [
+                "git status --short",
+                "git diff",
+                "git log --oneline",
+                "cargo check",
+                "cargo test",
+            ] {
+                for metadata in [
+                    json!({}),
+                    json!({"stdout": ""}),
+                    json!({"stderr": ""}),
+                    json!({"stdout": null, "stderr": false}),
+                    json!({"stdout": "", "stderr": ""}),
+                ] {
+                    let result = ToolResult {
+                        content: "failed to spawn command: permission denied\n".repeat(100),
+                        metadata,
+                        ..bash_result("", "", false, None)
+                    };
+                    assert_passthrough_result_for_tool(tool_name, command, &result);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_results_pass_through_including_header_cost() {
+        for (command, stdout, stderr) in [
+            ("git status --short", " M src/lib.rs\n", ""),
+            ("git diff", "", ""),
+            ("git log --oneline", "abc123 subject\n", ""),
+            ("cargo check", "", "Finished `dev` profile\n"),
+            ("cargo test", "test result: ok. 1 passed\n", ""),
+        ] {
+            let result = bash_result(stdout, stderr, true, Some(0));
+            for tool_name in ["bash", "shell"] {
+                assert_passthrough_result_for_tool(tool_name, command, &result);
+            }
+        }
+    }
+
+    #[test]
+    fn long_command_header_can_outweigh_patch_savings() {
+        let result = bash_result(&large_patch(), "", true, Some(0));
+        assert!(
+            provider_visible_tool_output(&bash_call("git diff"), &result, &enabled())
+                .starts_with("[tool_output_compression]")
+        );
+        let command = format!("git diff -- {}", "src/file.rs ".repeat(1000));
+        assert_passthrough_result_for_tool("bash", &command, &result);
+    }
+
+    #[test]
+    fn incomplete_content_framing_passes_through() {
+        let patch = large_patch();
+        for content in [
+            format!("stdout:\n{patch}"),
+            format!("stderr:\n{patch}"),
+            format!("dispatch error\nstdout:\n{patch}\nstderr:\n"),
+        ] {
+            let result = ToolResult {
+                content,
+                metadata: json!({}),
+                ..bash_result("", "", false, None)
+            };
+            assert_passthrough_result_for_tool("bash", "git diff", &result);
+        }
+    }
+
+    #[test]
+    fn token_gate_rejects_ties_and_byte_only_savings() {
+        assert!(!has_net_token_savings("same text", "same text"));
+        let raw = "                                                                ".repeat(100);
+        let candidate = "x!".repeat(100);
+        assert!(candidate.len() < raw.len());
+        assert!(!has_net_token_savings(&raw, &candidate));
+    }
+
+    #[test]
+    fn framed_stream_fallback_matches_metadata_with_net_token_savings() {
+        let stdout = large_patch();
+        let result = bash_result(&stdout, "", false, Some(1));
+        let mut fallback = result.clone();
+        fallback.metadata.as_object_mut().unwrap().remove("stdout");
+        fallback.metadata.as_object_mut().unwrap().remove("stderr");
+        let call = bash_call("git diff --exit-code");
+        let output = provider_visible_tool_output(&call, &result, &enabled());
+        assert!(output.starts_with("[tool_output_compression]"));
+        assert_eq!(
+            output,
+            provider_visible_tool_output(&call, &fallback, &enabled())
+        );
+        assert!(output.contains(&format!("raw_stdout_bytes: {}", stdout.len())));
+        assert!(output.contains("raw_stderr_bytes: 0"));
+        assert!(output.contains("success: false\nexit_code: 1"));
+        for model in ["gpt-4o", "gpt-4"] {
+            let count = |text| {
+                crate::context::project_text_tokens(
+                    crate::providers::OPENAI_CODEX_PROVIDER,
+                    model,
+                    text,
+                )
+                .tokens
+            };
+            assert!(count(&output) < count(&result.content));
+        }
+    }
+
+    fn large_patch() -> String {
+        format!(
+            "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1,100 +1,100 @@\n{}",
+            "-old value\n+new value\n".repeat(100)
+        )
+    }
+
+    fn large_status() -> String {
+        (0..100)
+            .map(|index| format!(" M src/file_{index}.rs\n"))
+            .collect()
+    }
+    #[test]
     fn disabled_passthrough_returns_exact_content() {
-        let result = bash_result("M README.md\n", "", true, Some(0));
+        let result = bash_result(&large_status(), "", true, Some(0));
         let output = provider_visible_tool_output(
             &bash_call("git status --short"),
             &result,
@@ -779,7 +922,7 @@ mod tests {
     #[test]
     fn compressed_provider_output_does_not_change_local_structured_detail() {
         let call = bash_call("git status --short");
-        let result = bash_result("M src/lib.rs\n?? new.txt\n", "", true, Some(0));
+        let result = bash_result(&large_status(), "", true, Some(0));
         let provider_output = provider_visible_tool_output(&call, &result, &enabled());
         let detail = crate::tool_display::tool_activity_detail(
             &call,
@@ -852,7 +995,7 @@ mod tests {
         call.name = "shell".to_string();
         let output = provider_visible_tool_output(
             &call,
-            &bash_result(" M src/lib.rs\n", "", true, Some(0)),
+            &bash_result(&large_status(), "", true, Some(0)),
             &enabled(),
         );
 
@@ -863,7 +1006,10 @@ mod tests {
     #[test]
     fn git_status_short_summary_counts_files() {
         let result = bash_result(
-            "## main...origin/main [ahead 1]\n M src/lib.rs\n?? notes.md\n",
+            &format!(
+                "## main...origin/main [ahead 1]\n?? notes.md\n{}",
+                large_status()
+            ),
             "",
             true,
             Some(0),
@@ -874,7 +1020,7 @@ mod tests {
             &enabled(),
         );
         assert!(output.contains("rule: bash.git_status"));
-        assert!(output.contains("changed_files: 2"));
+        assert!(output.contains("changed_files: 101"));
         assert!(output.contains("untracked_files: 1"));
         assert!(output.contains("branch: ## main...origin/main [ahead 1]"));
     }
@@ -901,8 +1047,8 @@ mod tests {
             "git status --porcelain=v1",
             "git status -sb",
         ] {
-            let output = assert_rule(command, " M src/lib.rs\n", "", "bash.git_status");
-            assert!(output.contains("changed_files: 1"), "{command}: {output}");
+            let output = assert_rule(command, &large_status(), "", "bash.git_status");
+            assert!(output.contains("changed_files: 100"), "{command}: {output}");
         }
     }
 
@@ -934,8 +1080,8 @@ mod tests {
 
     #[test]
     fn git_diff_nonzero_exit_with_validated_patch_still_compresses() {
-        let stdout = "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n";
-        let result = bash_result(stdout, "", false, Some(1));
+        let stdout = large_patch();
+        let result = bash_result(&stdout, "", false, Some(1));
         let output =
             provider_visible_tool_output(&bash_call("git diff --exit-code"), &result, &enabled());
 
@@ -948,17 +1094,17 @@ mod tests {
 
     #[test]
     fn git_diff_summary_counts_files_hunks_and_lines() {
-        let stdout = "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1 +1,2 @@\n-old\n+new\n+more\n";
+        let stdout = large_patch();
         let output = provider_visible_tool_output(
             &bash_call("git diff -- src/lib.rs"),
-            &bash_result(stdout, "", true, Some(0)),
+            &bash_result(&stdout, "", true, Some(0)),
             &enabled(),
         );
         assert!(output.contains("rule: bash.git_diff"));
         assert!(output.contains("files_touched: 1"));
         assert!(output.contains("hunks: 1"));
-        assert!(output.contains("insertions: 2"));
-        assert!(output.contains("deletions: 1"));
+        assert!(output.contains("insertions: 100"));
+        assert!(output.contains("deletions: 100"));
     }
     #[test]
     fn git_diff_unsupported_output_shapes_passthrough_exactly() {
@@ -996,18 +1142,18 @@ mod tests {
     }
 
     #[test]
-    fn git_diff_empty_supported_output_is_compressed() {
-        let output = assert_rule("git diff", "", "", "bash.git_diff");
-        assert!(output.contains("files_touched: 0"));
-        assert!(output.contains("hunks: 0"));
+    fn git_diff_empty_supported_output_passes_through() {
+        let result = bash_result("", "", true, Some(0));
+        assert_passthrough_result_for_tool("bash", "git diff", &result);
     }
 
     #[test]
     fn cargo_check_summary_includes_diagnostics() {
         let stderr = "error[E0425]: cannot find value `x` in this scope\nwarning: unused import: `Foo`\nerror: could not compile `demo`\n";
+        let stderr = format!("{}{stderr}", "    Checking dependency v0.1.0\n".repeat(100));
         let output = provider_visible_tool_output(
             &bash_call("cargo check --all-targets"),
-            &bash_result("", stderr, false, Some(101)),
+            &bash_result("", &stderr, false, Some(101)),
             &enabled(),
         );
         assert!(output.contains("rule: bash.cargo_check"));
@@ -1020,9 +1166,10 @@ mod tests {
     #[test]
     fn cargo_test_summary_includes_failures() {
         let stdout = "test tests::fails ... FAILED\ntest result: FAILED. 0 passed; 1 failed\nfailures:\n---- tests::fails stdout ----\nthread 'tests::fails' panicked at src/lib.rs:1:1\n";
+        let stdout = format!("{}{stdout}", "test tests::passes ... ok\n".repeat(100));
         let output = provider_visible_tool_output(
             &bash_call("cargo test tool_output_compression"),
-            &bash_result(stdout, "", false, Some(101)),
+            &bash_result(&stdout, "", false, Some(101)),
             &enabled(),
         );
         assert!(output.contains("rule: bash.cargo_test"));
@@ -1147,7 +1294,12 @@ mod tests {
             } else {
                 "bash.cargo_check"
             };
-            assert_rule(command, "Finished `dev` profile\n", "", rule);
+            assert_rule(
+                command,
+                &"    Checking dependency v0.1.0\n".repeat(100),
+                "",
+                rule,
+            );
         }
     }
 
@@ -1193,7 +1345,11 @@ mod tests {
         ];
         for tool_name in ["bash", "shell"] {
             for (command, rule, stdout, stderr) in cases {
-                assert_rule_for_tool(tool_name, command, stdout, stderr, rule);
+                let stdout = format!(
+                    "{}{stdout}",
+                    "    Compiling dependency v0.1.0\n".repeat(100)
+                );
+                assert_rule_for_tool(tool_name, command, &stdout, stderr, rule);
             }
         }
     }
@@ -1323,7 +1479,7 @@ mod tests {
 
     #[test]
     fn git_cwd_diff_prefix_orders_are_supported_for_bash_and_shell() {
-        let patch = "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let patch = large_patch();
         for tool_name in ["bash", "shell"] {
             for command in [
                 "git -C ./repo diff",
@@ -1334,7 +1490,7 @@ mod tests {
                 "git -C ./repo diff -p",
                 "git -C ./repo diff --patch",
             ] {
-                assert_rule_for_tool(tool_name, command, patch, "", "bash.git_diff");
+                assert_rule_for_tool(tool_name, command, &patch, "", "bash.git_diff");
             }
         }
     }
@@ -1360,7 +1516,7 @@ mod tests {
     }
     #[test]
     fn git_diff_pathspec_delimiter_scopes_option_validation_for_bash_and_shell() {
-        let patch = "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let patch = large_patch();
         let compressible = [
             "git diff -- --name-only",
             "git diff -- --no-pager",
@@ -1383,7 +1539,7 @@ mod tests {
         ];
         for tool_name in ["bash", "shell"] {
             for command in compressible {
-                assert_rule_for_tool(tool_name, command, patch, "", "bash.git_diff");
+                assert_rule_for_tool(tool_name, command, &patch, "", "bash.git_diff");
             }
             for command in passthrough {
                 assert_passthrough_for_tool(tool_name, command);
@@ -1423,18 +1579,15 @@ mod tests {
     }
 
     #[test]
-    fn git_cwd_diff_empty_output_is_compressed() {
+    fn git_cwd_diff_empty_output_passes_through() {
         for tool_name in ["bash", "shell"] {
             for command in [
                 "git -C ./repo diff",
                 "git -C ./repo --no-pager diff",
                 "git --no-pager -C ./repo diff",
             ] {
-                let output = assert_rule_for_tool(tool_name, command, "", "", "bash.git_diff");
-                assert!(
-                    output.contains("files_touched: 0"),
-                    "{tool_name}: {command}"
-                );
+                let result = bash_result("", "", true, Some(0));
+                assert_passthrough_result_for_tool(tool_name, command, &result);
             }
         }
     }
@@ -1444,12 +1597,7 @@ mod tests {
         for tool_name in ["bash", "shell"] {
             let mut call = bash_call("git -C ./repo diff --exit-code");
             call.name = tool_name.to_string();
-            let result = bash_result(
-                "diff --git a/a b/a\n@@ -1 +1 @@\n-a\n+b\n",
-                "",
-                false,
-                Some(1),
-            );
+            let result = bash_result(&large_patch(), "", false, Some(1));
             let output = provider_visible_tool_output(&call, &result, &enabled());
             assert!(
                 output.contains("rule: bash.git_diff"),
@@ -1513,12 +1661,12 @@ mod tests {
 
     #[test]
     fn git_cwd_diff_preserves_pipeline_operator_and_redirect_rules() {
-        let patch = "diff --git a/a b/a\n@@ -1 +1 @@\n-a\n+b\n";
+        let patch = large_patch();
         for tool_name in ["bash", "shell"] {
             assert_rule_for_tool(
                 tool_name,
                 "git -C ./repo diff 2>&1",
-                patch,
+                &patch,
                 "",
                 "bash.git_diff",
             );
@@ -1534,7 +1682,7 @@ mod tests {
             ] {
                 let mut call = bash_call(command);
                 call.name = tool_name.to_string();
-                let result = bash_result(patch, "", true, Some(0));
+                let result = bash_result(&patch, "", true, Some(0));
                 let output = provider_visible_tool_output(&call, &result, &enabled());
                 assert_eq!(output, result.content, "{tool_name}: {command}");
             }
@@ -1543,15 +1691,10 @@ mod tests {
 
     #[test]
     fn git_no_pager_status_and_diff_classify_like_base_commands() {
-        assert_rule(
-            "git --no-pager diff",
-            "diff --git a/a b/a\n@@ -1 +1 @@\n-a\n+b\n",
-            "",
-            "bash.git_diff",
-        );
+        assert_rule("git --no-pager diff", &large_patch(), "", "bash.git_diff");
         assert_rule(
             "git --no-pager status --short",
-            " M src/lib.rs\n",
+            &large_status(),
             "",
             "bash.git_status",
         );
@@ -1560,12 +1703,12 @@ mod tests {
 
     #[test]
     fn git_log_oneline_summary_counts_and_caps_subjects() {
-        let stdout = (1..=20)
+        let stdout = (1..=100)
             .map(|index| format!("abc{index:02} subject {index}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let output = assert_rule("git log --oneline -20", &stdout, "", "bash.git_log");
-        assert!(output.contains("commits: 20"));
+        let output = assert_rule("git log --oneline -100", &stdout, "", "bash.git_log");
+        assert!(output.contains("commits: 100"));
         assert!(output.contains("subjects:"));
         assert!(output.contains("- abc01 subject 1"));
         assert!(output.contains("- abc15 subject 15"));
@@ -1573,8 +1716,8 @@ mod tests {
         assert_passthrough("git log --pretty=oneline");
         assert_passthrough("git log -5");
         assert_rule(
-            "git --no-pager log --oneline -20",
-            "abc123 subject\n",
+            "git --no-pager log --oneline -100",
+            &stdout,
             "",
             "bash.git_log",
         );
@@ -1608,14 +1751,20 @@ mod tests {
     fn safe_fd_redirects_are_stripped_before_classification() {
         assert_rule(
             "cargo test --lib 2>&1",
-            "test result: ok. 1 passed\n",
+            &format!(
+                "{}test result: ok. 100 passed\n",
+                "test tests::passes ... ok\n".repeat(100)
+            ),
             "",
             "bash.cargo_test",
         );
         assert_rule(
             "cargo check 1>&2",
             "",
-            "Finished `dev` profile\n",
+            &format!(
+                "{}Finished `dev` profile\n",
+                "    Checking dependency v0.1.0\n".repeat(100)
+            ),
             "bash.cargo_check",
         );
         assert_passthrough("cargo test < input.txt");

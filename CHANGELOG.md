@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Updated Mission Control selected subagent cards to compare whole-run and latest cache-read coverage while preserving usage across reload.
+- Removed automatic disk context snapshots and the unused cache-directory builder; existing files and in-memory replay/token caches remain untouched.
 ### Added
 
 - Added validated custom-provider inference headers with stable opaque conversation IDs, including OpenCode Go's `x-opencode-session` requirement.
@@ -19,6 +20,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Preserved tool dispatch errors during output compression and kept original output unless the complete summary saves tokens under both embedded tokenizers.
+- Kept missing provider usage distinct from reported zero and recognized Chat Completions reasoning-token details.
+- Included reported retry and automatic-compaction usage in main-agent and subagent token totals.
 - Preserved each child subagent's complete original task payload in provider-only automatic compaction scope, excluding unrelated tasks.
 - Kept request IDs reserved until correlated response/event batches are successfully written; oversized outbound messages now fail closed without an uncorrelated fallback.
 - Refreshed app-service `status` provider-auth readiness from current shared auth on every valid request, including login/logout transitions, with a correlated sanitized error when the store cannot be read (issue [#475](https://github.com/magimetal/magi-code/issues/475)).

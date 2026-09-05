@@ -1,11 +1,11 @@
+#[cfg(test)]
 mod cache;
 mod replay;
 mod replay_cache;
 mod tokens;
 
 #[cfg(test)]
-pub(crate) use cache::FileFingerprint;
-pub(crate) use cache::{ContextCache, ContextCacheEntry, conversation_cache_material};
+pub(crate) use cache::conversation_cache_material;
 #[cfg(test)]
 pub(crate) use replay::{
     ConversationReplay, REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT, build_conversation_replay,

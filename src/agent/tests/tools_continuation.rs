@@ -2048,8 +2048,12 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
 #[test]
 fn tool_output_compression_changes_provider_output_only() {
     let temp = tempfile::TempDir::new().unwrap();
-    std::fs::write(temp.path().join("before.txt"), "before\n").unwrap();
-    std::fs::write(temp.path().join("after.txt"), "RAW_PROVIDER_POISON\n").unwrap();
+    std::fs::write(temp.path().join("before.txt"), "before\n".repeat(100)).unwrap();
+    std::fs::write(
+        temp.path().join("after.txt"),
+        "RAW_PROVIDER_POISON\n".repeat(100),
+    )
+    .unwrap();
     let provider = ScriptedProvider::new(vec![
         vec![bash_call(
             "call_diff",

@@ -639,6 +639,90 @@ fn streaming_preserves_usage_accounting() {
 }
 
 #[test]
+fn streaming_output_only_usage_waits_for_known_input_before_publication() {
+    for input in [None, Some(0), Some(12)] {
+        let mut events = vec![ProviderEvent::UsageObserved(
+            crate::providers::UsageObservation {
+                usage: Usage {
+                    output: 7,
+                    ..Usage::default()
+                },
+                presence: crate::providers::UsagePresence {
+                    output: true,
+                    ..Default::default()
+                },
+            },
+        )];
+        if let Some(input) = input {
+            events.push(ProviderEvent::UsageObserved(
+                crate::providers::UsageObservation {
+                    usage: Usage {
+                        input,
+                        ..Usage::default()
+                    },
+                    presence: crate::providers::UsagePresence {
+                        input: true,
+                        ..Default::default()
+                    },
+                },
+            ));
+        }
+        events.push(done());
+        let provider = ScriptedProvider::new(vec![events]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "count",
+                None,
+                None,
+                Path::new("."),
+                Some(&mut sink),
+            )
+            .unwrap();
+        assert_eq!(output.usage.unwrap().output, 7);
+        let provider_context: Vec<_> = sink
+            .outputs
+            .iter()
+            .filter_map(|event| match event {
+                OutputEvent::ContextUsage {
+                    current_tokens,
+                    source:
+                        crate::output::ContextUsageSource::ProviderPartial
+                        | crate::output::ContextUsageSource::ProviderExact,
+                    ..
+                } => Some(*current_tokens),
+                _ => None,
+            })
+            .collect();
+        let snapshots: Vec<_> = sink
+            .outputs
+            .iter()
+            .filter_map(|event| match event {
+                OutputEvent::UsageSnapshot {
+                    usage, final_usage, ..
+                } => Some((usage, *final_usage)),
+                _ => None,
+            })
+            .collect();
+        if let Some(input) = input {
+            assert_eq!(provider_context, vec![input as usize, input as usize]);
+            assert_eq!(snapshots.len(), 2);
+            assert!(!snapshots[0].1);
+            assert!(snapshots[1].1);
+            for (usage, _) in snapshots {
+                assert_eq!(usage.effective_input, input);
+                assert_eq!(usage.output, 7);
+            }
+        } else {
+            assert!(provider_context.is_empty());
+            assert!(snapshots.is_empty());
+        }
+    }
+}
+
+#[test]
 fn streaming_finalizes_split_anthropic_usage_with_cache_tokens() {
     let provider = ScriptedProvider::new(vec![vec![
         ProviderEvent::UsageObserved(crate::providers::UsageObservation {

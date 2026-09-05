@@ -11,7 +11,7 @@ Projects session history into provider conversations and estimates request budge
 | Context types and event visibility | `mod.rs` |
 | Turn reconstruction and compaction cutoff | `replay.rs` |
 | Session replay reuse | `replay_cache.rs` |
-| Derived context fingerprints and disk entries | `cache.rs` |
+| Test-only conversation material for replay checks | `cache.rs` |
 | Token projection | `tokens.rs` |
 | Behavioral coverage | `tests/replay.rs`, `tests/replay_cache.rs`, `tests/cache.rs`, `tests/tokens.rs` |
 
@@ -21,5 +21,5 @@ Projects session history into provider conversations and estimates request budge
 - Reconstruct ordered turns and matched tool calls/results, not a flat list of persisted event payloads.
 - Preserve cancelled/failed assistant text through terminal status; the root manual companion defines this replay requirement.
 - `ConversationReplayCache` tracks session identity, replay generation, file stamps, and a content digest. Do not reduce validity checks to file size alone.
-- Disk context entries in `cache.rs` and the in-memory replay cache are different caches; neither may become durable session truth.
+- In-memory replay reuse must not become durable session truth. `cache.rs` is test-only; normal runs do not read or write disk conversation snapshots, and existing snapshots stay untouched.
 - Keep request budget estimates distinct from observed provider usage. Changes to projection must be checked against agent request construction as well as local token tests.

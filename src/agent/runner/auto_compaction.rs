@@ -73,8 +73,8 @@ pub(super) fn run(
                     })?;
                     sink.output_event(OutputEvent::CompactionStarted)?;
                 }
-                let compaction =
-                    crate::compaction::compact_session(crate::compaction::CompactSessionJob {
+                let compaction = compact_accounted(
+                    crate::compaction::CompactSessionJob {
                         active_config: config.clone(),
                         settings: settings.clone(),
                         session: session.clone(),
@@ -82,7 +82,11 @@ pub(super) fn run(
                         cancellation: cancellation.clone(),
                         custom_instructions: None,
                         additional_instructions: None,
-                    });
+                    },
+                    &mut combined,
+                    &request_sequence,
+                    &mut options.output_sink,
+                );
                 let summary = match compaction {
                     Ok(Some(result)) => {
                         super::emit_compaction_fast_observation(
@@ -390,15 +394,20 @@ pub(super) fn run(
             sink.output_event(OutputEvent::CompactionStarted)?;
         }
 
-        let compaction = crate::compaction::compact_session(crate::compaction::CompactSessionJob {
-            active_config: config.clone(),
-            settings: settings.clone(),
-            session: session.clone(),
-            cwd: options.cwd.to_path_buf(),
-            cancellation: cancellation.clone(),
-            custom_instructions: None,
-            additional_instructions: None,
-        });
+        let compaction = compact_accounted(
+            crate::compaction::CompactSessionJob {
+                active_config: config.clone(),
+                settings: settings.clone(),
+                session: session.clone(),
+                cwd: options.cwd.to_path_buf(),
+                cancellation: cancellation.clone(),
+                custom_instructions: None,
+                additional_instructions: None,
+            },
+            &mut combined,
+            &request_sequence,
+            &mut options.output_sink,
+        );
         let result = match compaction {
             Ok(Some(result)) => result,
             Ok(None) => {
@@ -550,4 +559,21 @@ pub(super) fn run(
             }
         }
     }
+}
+
+fn compact_accounted(
+    job: crate::compaction::CompactSessionJob,
+    output: &mut AgentRunOutput,
+    sequence: &AtomicU64,
+    sink: &mut Option<&mut dyn crate::agent::AgentOutputSink>,
+) -> Result<Option<crate::compaction::CompactionResult>> {
+    let sequence = crate::agent::next_request_sequence(sequence);
+    let mut usage = crate::agent::provider_stream::CompactionUsage::default();
+    let result = crate::compaction::compact_session_observed(job, &mut |provider, event| {
+        usage.observe(provider, event, sequence, sink)
+    });
+    if let Some(total) = usage.total {
+        output.total_tokens = Some(output.total_tokens.unwrap_or(0).saturating_add(total));
+    }
+    result
 }

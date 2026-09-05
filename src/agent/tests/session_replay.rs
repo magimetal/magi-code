@@ -279,6 +279,48 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
 }
 
 #[test]
+fn provider_stream_auto_continue_totals_include_failed_request_usage() {
+    struct ReportedUsageProvider(AutoContinueProvider);
+    impl Provider for ReportedUsageProvider {
+        fn stream_cancellable(
+            &self,
+            request: ProviderRequest,
+            cancellation: &AgentCancellation,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            on_event(ProviderEvent::Usage(Usage {
+                input: 40,
+                output: 2,
+                total: 123,
+                ..Usage::default()
+            }))?;
+            self.0.stream_cancellable(request, cancellation, on_event)
+        }
+    }
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ReportedUsageProvider(AutoContinueProvider::new(vec![
+        AutoContinueStep::TextThenEligibleTimeout("partial "),
+        AutoContinueStep::TextThenDone("done"),
+    ]));
+    let output = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "recover",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(output.text, "partial done");
+    assert!(output.recovered_incomplete_stream);
+    assert_eq!(output.total_tokens, Some(246));
+    assert_eq!(provider.0.requests().len(), 2);
+}
+
+#[test]
 fn provider_stream_auto_continue_recovers_once_without_failed_status() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

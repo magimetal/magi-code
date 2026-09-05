@@ -1,6 +1,6 @@
 mod prompt;
 pub(crate) mod prompt_injections;
-mod provider_stream;
+pub(crate) mod provider_stream;
 pub(crate) mod recovery;
 pub(crate) mod runner;
 mod session_persistence;
@@ -34,17 +34,16 @@ use self::{
         ToolLifecycleRun, record_provider_context_item, run_message_phase_hooks, run_tool_lifecycle,
     },
     turn_state::AgentTurnState,
-    util::{AssistantChunkBatch, normalize_agent_identifier, safe_error_message},
+    util::{AssistantChunkBatch, normalize_agent_identifier},
 };
 #[cfg(test)]
-use crate::context::build_conversation_replay;
+use crate::context::{build_conversation_replay, conversation_cache_material};
 use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
     config::TextVerbosity,
     context::{
-        ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount, ConversationReplayCache,
-        conversation_cache_material, project_provider_conversation_items_tokens,
-        project_provider_request_input_tokens,
+        ContextBudget, ContextTokenCount, ConversationReplayCache,
+        project_provider_conversation_items_tokens, project_provider_request_input_tokens,
     },
     herdr::{HerdrReporter, HerdrTurnReporter},
     hex::lower_hex,
@@ -57,9 +56,7 @@ use crate::{
     providers::{
         ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
     },
-    sessions::{
-        Session, SessionEventKind, SessionReadDiagnostic, TurnStatus, try_record_session_event,
-    },
+    sessions::{Session, SessionEventKind, SessionReadDiagnostic, TurnStatus},
     skills::SkillDiscovery,
     tool_display::format_tool_block,
     tools::{ToolResult, ToolRuntime},
@@ -68,7 +65,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -129,6 +126,10 @@ pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
 pub trait AgentOutputSink {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
+    /// Reports the latest known token total for one provider request.
+    fn request_token_total(&mut self, _sequence: u64, _total: u64) -> anyhow::Result<()> {
+        Ok(())
+    }
     fn activity_event(&mut self, _event: ActivityEvent) -> anyhow::Result<()> {
         Ok(())
     }
@@ -204,7 +205,6 @@ pub struct AgentSession {
     text_verbosity: Option<TextVerbosity>,
     thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     send_default_reasoning_summary: bool,
-    context_cache_dir: Option<PathBuf>,
     replay_cache: Arc<Mutex<ConversationReplayCache>>,
 }
 
@@ -219,7 +219,6 @@ impl Clone for AgentSession {
             text_verbosity: self.text_verbosity,
             thinking_levels: self.thinking_levels.clone(),
             send_default_reasoning_summary: self.send_default_reasoning_summary,
-            context_cache_dir: self.context_cache_dir.clone(),
             // Cloned agents can run concurrently for unrelated child sessions. Keep each cache
             // bounded and independent rather than serializing or thrashing across children.
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
@@ -237,7 +236,6 @@ impl PartialEq for AgentSession {
             && self.text_verbosity == other.text_verbosity
             && self.thinking_levels == other.thinking_levels
             && self.send_default_reasoning_summary == other.send_default_reasoning_summary
-            && self.context_cache_dir == other.context_cache_dir
     }
 }
 
@@ -252,7 +250,6 @@ pub(crate) struct AgentSessionConfig {
     text_verbosity: Option<TextVerbosity>,
     thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     send_default_reasoning_summary: bool,
-    context_cache_dir: Option<PathBuf>,
 }
 
 impl AgentSessionConfig {
@@ -265,7 +262,6 @@ impl AgentSessionConfig {
             text_verbosity: None,
             thinking_levels: crate::thinking::default_thinking_levels(),
             send_default_reasoning_summary: false,
-            context_cache_dir: None,
         }
     }
 
@@ -275,11 +271,6 @@ impl AgentSessionConfig {
 
     pub(crate) fn with_context_budget(mut self, budget: ContextBudget) -> Self {
         self.context_budget = budget;
-        self
-    }
-
-    pub(crate) fn with_context_cache_dir(mut self, cache_dir: PathBuf) -> Self {
-        self.context_cache_dir = Some(cache_dir);
         self
     }
 
@@ -473,8 +464,6 @@ struct PreparedInitialRun<'run> {
     base_conversation: Arc<[ProviderConversationItem]>,
     prompt_cache_key: Option<String>,
     conversation_id: Option<String>,
-    initial_request: ProviderRequest,
-    initial_context_projection: Option<ContextTokenCount>,
     request_projection_cache: RequestTokenProjectionCache,
     session_persistence: SessionPersistence<'run>,
     tool_request_configuration: ToolRequestConfiguration,
@@ -497,7 +486,7 @@ struct PrintTurnState<'run> {
     title_guard: TitleGenerationGuard,
 }
 
-fn next_request_sequence(owner: &AtomicU64) -> u64 {
+pub(crate) fn next_request_sequence(owner: &AtomicU64) -> u64 {
     owner
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             Some(current.saturating_add(1))
@@ -884,25 +873,18 @@ impl AgentSession {
             text_verbosity: config.text_verbosity,
             thinking_levels: config.thinking_levels,
             send_default_reasoning_summary: config.send_default_reasoning_summary,
-            context_cache_dir: config.context_cache_dir,
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
         }
     }
 
     pub(crate) fn with_config(mut self, config: AgentSessionConfig) -> Self {
         self.model = config.model;
-        self.context_cache_dir = None;
-        let mut agent = self
-            .with_provider_id(config.provider_id)
+        self.with_provider_id(config.provider_id)
             .with_thinking_level(config.thinking_level)
             .with_text_verbosity(config.text_verbosity)
             .with_thinking_levels(config.thinking_levels)
             .with_default_reasoning_summary(config.send_default_reasoning_summary)
-            .with_context_budget(config.context_budget);
-        if let Some(cache_dir) = config.context_cache_dir {
-            agent = agent.with_context_cache_dir(cache_dir);
-        }
-        agent
+            .with_context_budget(config.context_budget)
     }
 
     pub(crate) fn system_prompt(&self) -> &str {
@@ -937,11 +919,6 @@ impl AgentSession {
 
     pub fn with_context_budget(mut self, budget: ContextBudget) -> Self {
         self.context_budget = budget;
-        self
-    }
-
-    pub fn with_context_cache_dir(mut self, cache_dir: PathBuf) -> Self {
-        self.context_cache_dir = Some(cache_dir);
         self
     }
 
@@ -1193,7 +1170,7 @@ impl AgentSession {
         let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let request_tools = tool_request_configuration(run.tools);
         let mut prepared = self.prepare_initial_run(&run, request_tools)?;
-        self.record_initial_user_input_and_cache(&mut prepared, &mut run)?;
+        self.record_initial_user_input(&mut prepared, &mut run)?;
         let mut tool_execution_expectation = ToolExecutionExpectation::from_request(
             run.prompt,
             run.tools.is_some(),
@@ -1567,23 +1544,18 @@ impl AgentSession {
         }
         let request_projection_cache =
             RequestTokenProjectionCache::new_for_request(&self.provider_id, &initial_request);
-        let initial_context_projection = (self.context_budget.enabled
-            || self.context_cache_dir.is_some())
-        .then(|| {
+        if self.context_budget.enabled {
             self.ensure_request_context_fits(
                 request_projection_cache.initial_projection(),
                 ContextBudgetPhase::Initial,
-            )
-        })
-        .transpose()?;
+            )?;
+        }
         Ok(PreparedInitialRun {
             provider_prompt,
             initial_conversation,
             base_conversation,
             prompt_cache_key,
             conversation_id,
-            initial_request,
-            initial_context_projection,
             request_projection_cache,
             session_persistence: SessionPersistence::new(run.session, run.cwd),
             tool_request_configuration: tool_configuration,
@@ -1623,23 +1595,11 @@ impl AgentSession {
         })?
     }
 
-    fn record_initial_user_input_and_cache(
+    fn record_initial_user_input(
         &self,
         prepared: &mut PreparedInitialRun<'_>,
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<()> {
-        if let Some(initial_context_projection) = prepared.initial_context_projection
-            && let Err(error) = self.record_context_cache(
-                &prepared.initial_request,
-                initial_context_projection.tokens,
-                run.session,
-                run.cwd,
-            )
-        {
-            prepared
-                .session_persistence
-                .warn_once(&mut run.output_sink, &error)?;
-        }
         prepared
             .session_persistence
             .record_required(
@@ -2438,43 +2398,6 @@ impl AgentSession {
             self.context_budget.reserve_tokens,
         )
         .into())
-    }
-    fn record_context_cache(
-        &self,
-        request: &ProviderRequest,
-        token_estimate: usize,
-        session: Option<&Session>,
-        cwd: &Path,
-    ) -> anyhow::Result<()> {
-        let Some(cache_dir) = &self.context_cache_dir else {
-            return Ok(());
-        };
-        let cache = ContextCache::new(cache_dir.clone());
-        let input_material = conversation_cache_material(
-            &self.provider_id,
-            &self.model,
-            &self.system_prompt,
-            request.conversation_items().as_ref(),
-        );
-        let key = ContextCache::key_for_material(&input_material, &[]);
-        let (status, error) = match cache.contains_valid_entry(&key) {
-            Ok(true) => ("hit", None),
-            Ok(false) => match cache.write(&ContextCacheEntry {
-                key: key.clone(),
-                token_estimate,
-                messages: request.messages(),
-                input_material,
-            }) {
-                Ok(()) => ("miss_write", None),
-                Err(error) => ("write_error", Some(safe_error_message(&error))),
-            },
-            Err(error) => ("read_error", Some(safe_error_message(&error))),
-        };
-        let mut payload = json!({"status": status, "key": key, "token_estimate": token_estimate});
-        if let Some(error) = error {
-            payload["error"] = json!(error);
-        }
-        try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload).map(|_| ())
     }
 }
 

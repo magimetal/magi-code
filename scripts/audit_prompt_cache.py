@@ -553,6 +553,9 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
     if local_context_evidence:
         status, severity, evidence, matched = "PASS", "info", "ContextCache is present only in local record_context_cache/session event path", "ContextCache"
         line = agent.line_for("record_context_cache", context_line)
+    elif not context_fn and "ContextCache" not in agent.code:
+        status, severity, evidence, matched = "N/A", "info", "no automatic local ContextCache recorder found in agent source; local snapshots are not provider prompt-cache evidence", None
+        line = 1
     else:
         status, severity, evidence, matched = "WARN", "warning", "local ContextCache separation evidence not found", None
         line = context_line
@@ -699,13 +702,7 @@ fn build_initial_conversation(&self, prompt: &str, session: Option<&Session>) ->
             "conversation.push(ProviderConversationItem::Message(ChatMessage::system(self.system_prompt.clone())));\n    conversation.extend(replay.items);\n    conversation.push(ProviderConversationItem::Message(ChatMessage::user(prompt.to_string())));",
             "conversation.push(ProviderConversationItem::Message(ChatMessage::user(prompt.to_string())));\n    conversation.push(ProviderConversationItem::Message(ChatMessage::system(self.system_prompt.clone())));\n    conversation.extend(replay.items);",
         )
-    context = """
-fn record_context_cache(&self, request: &ProviderRequest, session: Option<&Session>, cwd: &Path) -> anyhow::Result<()> {
-    let cache = ContextCache::new(PathBuf::new());
-    try_record_session_event(session, cwd, SessionEventKind::ContextCache, json!({"status":"hit"}))
-}
-"""
-    (root / "src/agent/mod.rs").write_text(conversation + context, encoding="utf-8")
+    (root / "src/agent/mod.rs").write_text(conversation, encoding="utf-8")
     ephem = "let _now = SystemTime::now();" if ephemeral else ""
     (root / "src/agent/prompt.rs").write_text(
         f"""
@@ -779,7 +776,7 @@ def run_self_test() -> None:
         good_result = audit(good.resolve(), strict=False)
         assert good_result["overall_status"] == "WARN", good_result
         assert sum(item["status"] == "WARN" for item in good_result["findings"]) == 1, good_result
-        assert all(item["status"] in {"PASS", "WARN"} for item in good_result["findings"]), good_result
+        assert all(item["status"] in {"PASS", "WARN", "N/A"} for item in good_result["findings"]), good_result
         statuses = {item["id"]: item["status"] for item in good_result["findings"]}  # type: ignore[index]
         assert statuses["stable_prefix.system_first"] == "PASS", statuses
         assert statuses["stable_prefix.user_after_replay"] == "PASS", statuses
@@ -795,6 +792,21 @@ def run_self_test() -> None:
         assert findings["usage.cache_write"]["line"] == 6, findings["usage.cache_write"]
         assert statuses["usage.cached_tokens.chat"] == "PASS", statuses
         assert statuses["codex.cache_scope"] == "WARN", statuses
+        assert statuses["context_cache.separation"] == "N/A", statuses
+
+        agent_path = good / "src/agent/mod.rs"
+        conversation = agent_path.read_text(encoding="utf-8")
+        agent_path.write_text(conversation + """
+fn record_context_cache() {
+    let cache = ContextCache::new(PathBuf::new());
+    try_record_session_event(session, cwd, SessionEventKind::ContextCache, json!({"status":"hit"}));
+}
+""", encoding="utf-8")
+        statuses = {item["id"]: item["status"] for item in audit(good.resolve(), strict=False)["findings"]}
+        assert statuses["context_cache.separation"] == "PASS", statuses
+        agent_path.write_text(conversation + "fn record_context_cache() {}", encoding="utf-8")
+        statuses = {item["id"]: item["status"] for item in audit(good.resolve(), strict=False)["findings"]}
+        assert statuses["context_cache.separation"] == "WARN", statuses
 
         bad_user = Path(temp_dir) / "bad_user"
         write_fixture_repo(bad_user, user_first=True)

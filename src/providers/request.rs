@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
-use std::{borrow::Cow, collections::HashSet, sync::Arc, time::Duration};
+#[cfg(test)]
+use std::borrow::Cow;
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSelection {
@@ -149,6 +151,7 @@ impl ProviderConversation {
         }
     }
 
+    #[cfg(test)]
     fn to_cow(&self) -> Cow<'_, [ProviderConversationItem]> {
         match self {
             Self::Owned(items) => Cow::Borrowed(items.as_slice()),
@@ -231,6 +234,7 @@ impl ProviderRequest {
         )
     }
 
+    #[cfg(test)]
     pub fn conversation_items(&self) -> Cow<'_, [ProviderConversationItem]> {
         self.conversation_items.to_cow()
     }
@@ -261,6 +265,7 @@ impl ProviderRequest {
         request
     }
 
+    #[cfg(test)]
     pub(crate) fn messages(&self) -> Vec<ChatMessage> {
         self.conversation_items_iter()
             .filter_map(|item| match item {
