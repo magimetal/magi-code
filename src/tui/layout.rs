@@ -16,7 +16,6 @@ pub(crate) enum TuiPane {
     Summary,
     RightColumnRail,
     Prompt,
-    Status,
     Help,
 }
 
@@ -28,7 +27,6 @@ pub(crate) struct TuiLayout {
     pub(super) summary: Option<Rect>,
     pub(super) right_column_rail: Option<Rect>,
     pub(super) prompt: Rect,
-    pub(super) status: Rect,
     pub(super) help: Option<Rect>,
 }
 
@@ -44,7 +42,6 @@ impl TuiLayout {
             (TuiPane::Summary, self.summary),
             (TuiPane::RightColumnRail, self.right_column_rail),
             (TuiPane::Prompt, Some(self.prompt)),
-            (TuiPane::Status, Some(self.status)),
         ]
         .into_iter()
         .find_map(|(pane, area)| {
@@ -61,7 +58,6 @@ impl TuiLayout {
             TuiPane::Summary => self.summary,
             TuiPane::RightColumnRail => self.right_column_rail,
             TuiPane::Prompt => Some(self.prompt),
-            TuiPane::Status => Some(self.status),
             TuiPane::Help => self.help,
         }
     }
@@ -156,11 +152,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
     let prompt_height = prompt_content_rows.saturating_add(2);
     let root = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(8),
-            Constraint::Length(prompt_height),
-            Constraint::Length(1),
-        ])
+        .constraints([Constraint::Min(8), Constraint::Length(prompt_height)])
         .split(area);
     let (transcript, activity_tree, detail, summary, right_column_rail) =
         if state.activity_column_visible() {
@@ -200,7 +192,6 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
         summary,
         right_column_rail,
         prompt: root[1],
-        status: root[2],
         help: state.show_help.then_some(centered_rect(70, 60, area)),
     }
 }
@@ -229,6 +220,33 @@ fn contains(area: Rect, column: u16, row: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_reaches_bottom_and_panels_use_all_remaining_rows() {
+        let area = Rect::new(3, 2, 100, 30);
+        let mut state = MissionControlState::default();
+        for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
+            state.right_column_tab = tab;
+            let layout = layout_for(area, &state);
+            assert_eq!(layout.prompt.bottom(), area.bottom());
+            assert_eq!(layout.transcript.bottom(), layout.prompt.y);
+            assert_eq!(layout.transcript.height, area.height - layout.prompt.height);
+            assert_eq!(
+                layout.pane_at(area.x, area.bottom() - 1),
+                Some(TuiPane::Prompt)
+            );
+            let right_bottom = layout.summary.or(layout.detail).expect("right panel");
+            assert_eq!(right_bottom.bottom(), layout.prompt.y);
+            assert_eq!(
+                layout.right_column_rail.expect("rail").bottom(),
+                layout.prompt.y
+            );
+        }
+        state.toggle_activity_column();
+        let layout = layout_for(area, &state);
+        assert_eq!(layout.prompt.bottom(), area.bottom());
+        assert_eq!(layout.transcript.bottom(), layout.prompt.y);
+    }
 
     #[test]
     fn centered_rect_centers_overlay_within_area() {

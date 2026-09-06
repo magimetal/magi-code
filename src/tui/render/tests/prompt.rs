@@ -37,7 +37,7 @@ fn render_skill_autocomplete_popup_title_and_rows() {
 }
 
 #[test]
-fn render_prompt_shows_compact_provider_model_and_reasoning_on_bottom_right_border() {
+fn render_prompt_shows_provider_model_and_reasoning_beside_agent_on_top_border() {
     let mut state = MissionControlState {
         provider: "openai-codex".to_string(),
         model: "gpt-5.5".to_string(),
@@ -53,15 +53,16 @@ fn render_prompt_shows_compact_provider_model_and_reasoning_on_bottom_right_bord
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let metadata = find_text(
-        buffer,
-        "[Alt-M] openai-codex/gpt-5.5 [Alt-T] (High) • Fast: Off",
-    )
-    .unwrap();
+    let metadata = find_text(buffer, "[Alt-M] openai-codex/gpt-5.5 [Alt-T] (High)").unwrap();
     let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
 
-    assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
-    assert!(find_text(buffer, "[Alt-T]").is_some());
+    assert_eq!(metadata.1, layout.prompt.y);
+    let agent = find_text(buffer, "[Shift-Tab] Agent: None").unwrap();
+    assert_eq!(agent.1, metadata.1);
+    assert!(agent.0 > metadata.0);
+    assert!(find_text(buffer, "Fast:").is_none());
+    let version = find_text(buffer, &format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))).unwrap();
+    assert_eq!(version.1, layout.prompt.bottom() - 1);
 }
 
 #[test]
@@ -87,7 +88,7 @@ fn render_prompt_shows_alt_m_hint_when_idle() {
     );
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
     let hint = find_text(buffer, "[Alt-M]").unwrap();
-    assert_eq!(hint.1, layout.prompt.y + layout.prompt.height - 1);
+    assert_eq!(hint.1, layout.prompt.y);
 }
 
 #[test]
@@ -115,7 +116,7 @@ fn render_prompt_hides_alt_m_hint_while_running() {
 }
 
 #[test]
-fn render_prompt_context_metadata_precedes_provider_and_stays_out_of_transcript() {
+fn render_prompt_context_metadata_stays_on_footer_and_out_of_transcript() {
     let state = MissionControlState {
         provider: "openai-codex".to_string(),
         model: "gpt-5.5".to_string(),
@@ -129,18 +130,22 @@ fn render_prompt_context_metadata_precedes_provider_and_stays_out_of_transcript(
         }),
         ..Default::default()
     };
-    let area = Rect::new(0, 0, 120, 20);
+    let area = Rect::new(0, 0, 160, 20);
     let mut terminal = ratatui::Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
 
     let buffer = terminal.backend().buffer();
     let layout = layout_for(area, &state);
-    let context = find_text_in_area(buffer, layout.prompt, "5%/ 272k").expect("context");
+    let context = find_text_in_area(
+        buffer,
+        layout.prompt,
+        "Current Context: 5% [..........] 272k",
+    )
+    .expect("context");
     let provider = find_text_in_area(buffer, layout.prompt, "[Alt-M]").expect("provider hint");
     assert_eq!(context.1, layout.prompt.y + layout.prompt.height - 1);
-    assert_eq!(provider.1, context.1);
-    assert!(context.0 < provider.0);
-    assert!(!rendered_text_in_area(buffer, layout.transcript).contains("5%/ 272k"));
+    assert_eq!(provider.1, layout.prompt.y);
+    assert!(!rendered_text_in_area(buffer, layout.transcript).contains("Current Context:"));
 }
 
 #[test]

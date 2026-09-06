@@ -144,7 +144,6 @@ pub(crate) fn mouse_scroll_batch(
         render::TuiPane::RightColumnRail => return None,
         render::TuiPane::Prompt => return None,
         render::TuiPane::Help => MouseScrollTarget::Help,
-        render::TuiPane::Status => return None,
     };
     Some(MouseScrollBatch {
         target,

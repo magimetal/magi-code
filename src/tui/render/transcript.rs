@@ -55,6 +55,17 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             toggle_area,
         );
     }
+    let workspace_y = title_area.y.saturating_add(1);
+    if workspace_y < area.bottom() {
+        frame.render_widget(
+            Paragraph::new(Line::styled(
+                format!(" {}", super::header::workspace_text(state)),
+                theme.muted(false),
+            ))
+            .style(theme.pane()),
+            Rect::new(title_area.x, workspace_y, title_area.width, 1),
+        );
+    }
     // Projection uses reverse tail distance; widget state uses top-origin offset
     // within bounded projection. Keep these authorities separate.
     state
@@ -109,6 +120,32 @@ mod tests {
     use crate::tui::render::test_support::find_text;
     use crate::tui::transcript_projection::visual_line_with_selection_for_test;
     use ratatui::backend::TestBackend;
+
+    #[test]
+    fn workspace_header_sits_below_session_with_blank_row_before_content() {
+        let state = MissionControlState {
+            footer_session: "session-a".into(),
+            footer_cwd: "/repo".into(),
+            footer_git_branch: Some("main".into()),
+            transcript: vec!["transcript body".to_string()].into(),
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 80, 12);
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let session = find_text(buffer, "Session: session-a").unwrap();
+        let workspace = find_text(buffer, "Cwd: /repo • Branch: main").unwrap();
+        assert_eq!(workspace, (session.0, session.1 + 1));
+        assert_eq!(Some(buffer[workspace].fg), state.theme.muted(false).fg);
+        for x in area.x..area.right() {
+            assert_eq!(buffer[(x, workspace.1 + 1)].symbol(), " ");
+        }
+        let body = find_text(buffer, "transcript body").unwrap();
+        assert!(body.1 > workspace.1 + 1);
+    }
 
     #[test]
     fn draw_transcript_renders_read_with_stacked_background_bands() {
@@ -202,7 +239,7 @@ mod tests {
         crate::tui::transcript_cards::reset_project_entry_count_for_test();
 
         terminal
-            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 6), &state))
+            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 7), &state))
             .unwrap();
 
         let projected = crate::tui::transcript_cards::project_entry_count_for_test();
@@ -326,7 +363,7 @@ mod tests {
                 .transcript
                 .push_back(format!("session: entry {index}"));
         }
-        let area = Rect::new(0, 0, 80, 6);
+        let area = Rect::new(0, 0, 80, 7);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
         let visible_visual = crate::tui::transcript_cards::visible_scrollback_visual_lines(
             &state,
@@ -714,7 +751,7 @@ mod tests {
         state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
             text: "hello compact selection".to_string(),
         });
-        let area = Rect::new(0, 0, 36, 8);
+        let area = Rect::new(0, 0, 36, 9);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
         let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
         let body_line = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
@@ -1107,7 +1144,7 @@ mod tests {
 
     #[test]
     fn transcript_scrollbar_thumb_tracks_windowed_scroll_position() {
-        let area = Rect::new(0, 0, 80, 20);
+        let area = Rect::new(0, 0, 80, 21);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
         let scrollbar_x = text_area.x + text_area.width - 1;
         let thumb_top = |state: &mut MissionControlState, offset| {

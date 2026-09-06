@@ -1,4 +1,3 @@
-use super::prompt_metadata_title_with_theme;
 use crate::tui::{
     state::MissionControlState,
     usage_format::{USAGE_SEPARATOR, compact_tokens, usage_metric_spans},
@@ -22,19 +21,9 @@ pub(super) fn draw_prompt_footer(frame: &mut Frame<'_>, area: Rect, state: &Miss
     }
     let available = usize::from(area.width - 2);
     let full_left = footer_text(state, true);
-    let full_right = prompt_metadata_title_with_theme(state, state.theme);
-    let full_footer_fits = full_left.width() + full_right.width() < available;
-    let right = if full_footer_fits {
-        full_right
-    } else {
-        compact_model_metadata(state)
-    };
-    // Independent rectangles prevent Ratatui's opposing block titles from colliding.
-    let right_width = if full_footer_fits {
-        right.width()
-    } else {
-        right.width().min(available / 2)
-    };
+    let right = super::super::header::version_title(state);
+    // Independent rectangles prevent opposing border labels from colliding.
+    let right_width = right.width().min(available / 2);
     let left_width = available.saturating_sub(right_width + usize::from(right_width > 0));
     let left = if full_left.width() <= left_width {
         full_left
@@ -57,43 +46,6 @@ pub(super) fn draw_prompt_footer(frame: &mut Frame<'_>, area: Rect, state: &Miss
     );
 }
 
-fn compact_model_metadata(state: &MissionControlState) -> Line<'static> {
-    let muted = state.theme.muted(state.is_prompt_focused());
-    if !state.provider_ready {
-        return Line::styled(" /login ", muted);
-    }
-    let model = if state.model.trim().is_empty() {
-        &state.provider
-    } else {
-        &state.model
-    };
-    if model.trim().is_empty() {
-        return Line::default();
-    }
-    let mut spans = vec![Span::styled(" ", muted)];
-    if state.running_prompt.is_none() {
-        spans.push(super::hotkey_span_with_theme(state.theme, "[Alt-M]"));
-        spans.push(Span::styled(" ", muted));
-    }
-    if state.fast_mode_rainbow_active() {
-        spans.extend(super::fast_mode_rainbow_spans(
-            model.trim(),
-            state.fast_mode_rainbow_phase,
-            muted,
-            state.theme,
-        ));
-    } else {
-        let style = if state.fast_mode_effective {
-            state.theme.fast_mode_label(state.color_enabled)
-        } else {
-            muted
-        };
-        spans.push(Span::styled(model.trim().to_string(), style));
-    }
-    spans.push(Span::styled(" ", muted));
-    Line::from(spans)
-}
-
 fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
     let auto = &state.auto_compaction;
     let policy = state
@@ -102,7 +54,7 @@ fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
     let auto_label = auto_compaction_label(auto, state.context_usage.map(|usage| usage.max_tokens));
     let usage = state.context_usage;
     let context = usage.map_or_else(
-        || format!("{:>4}/{:>5}", "—%", "—"),
+        || "—%".to_string(),
         |usage| context_usage_label(usage.current_tokens, usage.max_tokens),
     );
     let muted = state.theme.muted(state.is_prompt_focused());
@@ -119,7 +71,9 @@ fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
         }
         spans.push(field);
     }
-    spans.push(Span::styled(" · ", muted));
+    spans.push(Span::styled(" • Current Context: ", muted));
+    spans.push(Span::styled(context, muted.fg(state.theme.text_status())));
+    spans.push(Span::styled(" ", muted));
     if show_bar {
         let bar = context_bar(
             usage.map_or(0, |usage| usage.current_tokens),
@@ -129,8 +83,12 @@ fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
         spans.push(Span::styled(bar, muted.fg(state.theme.text_accent())));
         spans.push(Span::styled(" ", muted));
     }
-    spans.push(Span::styled(context, muted.fg(state.theme.text_status())));
-    spans.push(Span::styled(" · ", muted));
+    let total = usage.map_or_else(
+        || "—".to_string(),
+        |usage| compact_tokens(usage.max_tokens as u64),
+    );
+    spans.push(Span::styled(total, muted.fg(state.theme.text_status())));
+    spans.push(Span::styled(" • ", muted));
     spans.push(Span::styled(
         auto_label,
         muted.fg(state.theme.text_command()),
@@ -162,7 +120,7 @@ fn auto_compaction_label(
             None => return "Auto off".to_string(),
         },
     };
-    format!("Auto at {threshold}")
+    format!("Compact at {threshold}")
 }
 
 fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {
@@ -171,11 +129,7 @@ fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {
     } else {
         ((current_tokens as u128 * 100 / max_tokens as u128).min(999)).to_string()
     };
-    format!(
-        "{:>4}/{:>5}",
-        format!("{percent}%"),
-        compact_tokens(max_tokens as u64)
-    )
+    format!("{percent}%")
 }
 
 fn context_bar(current_tokens: usize, max_tokens: usize, threshold: Option<usize>) -> String {
@@ -202,7 +156,7 @@ fn context_bar(current_tokens: usize, max_tokens: usize, threshold: Option<usize
     bar
 }
 
-fn truncate_line(line: Line<'static>, width: usize) -> Line<'static> {
+pub(super) fn truncate_line(line: Line<'static>, width: usize) -> Line<'static> {
     if line.width() <= width {
         return line;
     }
@@ -265,29 +219,33 @@ mod tests {
     }
 
     #[test]
-    fn wide_footer_places_usage_and_full_context_left_of_model_metadata() {
+    fn wide_footer_places_usage_and_full_context_left_of_version() {
         let row = footer_row(160, &footer_state());
         assert!(
-            row.contains(" Session:     0(in)│    0(out)│   —(cache) · [######..|.]  62%/ 200k · Auto at 80% "),
+            row.contains(" Session:     0(in)│    0(out)│   —(cache) • Current Context: 62% [######..|.] 200k • Compact at 80% "),
             "{row}"
         );
         assert!(
-            row.contains(" [Alt-M] provider/model [Alt-T] (default) • Fast: Off "),
+            row.contains(&format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))),
             "{row}"
         );
-        assert!(row.find("Auto at 80%").unwrap() < row.find("[Alt-M]").unwrap());
+        assert!(row.find("Compact at 80%").unwrap() < row.find("MAGI-CODE").unwrap());
+        assert!(!row.contains("[Alt-M]"));
         assert!(!row.contains("Prompt [Alt-P]"));
     }
 
     #[test]
-    fn narrow_footer_reserves_model_space_and_clips_without_overlap() {
+    fn narrow_footer_reserves_version_space_and_clips_without_overlap() {
         let state = footer_state();
         let row = footer_row(80, &state);
         assert!(
-            row.contains("Session:     0(in)│    0(out)│   —(cache) ·  62%/ 200k"),
+            row.contains("Session:     0(in)│    0(out)│   —(cache) • Current Contex…"),
             "{row}"
         );
-        assert!(row.ends_with(" [Alt-M] model ┘"), "{row}");
+        assert!(
+            row.ends_with(&format!("MAGI-CODE v{}┘", env!("CARGO_PKG_VERSION"))),
+            "{row}"
+        );
         for width in [0, 1, 2, 3, 12, 20, 40, 60] {
             let row = footer_row(width, &state);
             assert_eq!(row.width(), usize::from(width));
@@ -297,7 +255,10 @@ mod tests {
         }
         let row = footer_row(40, &state);
         assert!(row.contains('…'), "{row}");
-        assert!(row.ends_with(" [Alt-M] model ┘"), "{row}");
+        assert!(
+            row.ends_with(&format!("MAGI-CODE v{}┘", env!("CARGO_PKG_VERSION"))),
+            "{row}"
+        );
     }
 
     #[test]
@@ -313,9 +274,12 @@ mod tests {
     #[test]
     fn usage_fields_keep_their_width_across_updates() {
         let mut state = footer_state();
-        let known_width = footer_text(&state, true).width();
         state.context_usage = None;
-        assert_eq!(footer_text(&state, true).width(), known_width);
+        assert!(
+            footer_text(&state, true)
+                .to_string()
+                .contains("Current Context: —% [..........] —")
+        );
         for tokens in [0, 999, 1_000, 999_499, 999_999, 1_000_000, u64::MAX] {
             let usage = NormalizedUsageSnapshot {
                 effective_input: tokens,
@@ -364,11 +328,11 @@ mod tests {
         assert_eq!(context_bar(160_000, 200_000, Some(160_000)), "[########|.]");
         assert_eq!(context_bar(180_000, 200_000, Some(160_000)), "[########|.]");
         assert_eq!(context_bar(240_000, 200_000, Some(160_000)), "[########|#]");
-        assert_eq!(context_usage_label(240_000, 200_000), "120%/ 200k");
+        assert_eq!(context_usage_label(240_000, 200_000), "120%");
         assert_eq!(context_bar(0, 200_000, Some(200_000)), "[.........|]");
         assert_eq!(context_bar(0, 200_000, Some(0)), "[|.........]");
         assert_eq!(context_bar(0, 0, Some(0)), "[..........]");
-        assert_eq!(context_usage_label(0, 0), "  —%/    0");
+        assert_eq!(context_usage_label(0, 0), "—%");
     }
 
     #[test]
@@ -377,19 +341,19 @@ mod tests {
         state.auto_compaction.threshold_tokens = Some(100_000);
         let text = footer_text(&state, true).to_string();
         assert!(
-            text.contains("[#####|....]  62%/ 200k · Auto at 100k tokens"),
+            text.contains("Current Context: 62% [#####|....] 200k • Compact at 100k tokens"),
             "{text}"
         );
         state.auto_compaction.threshold_tokens = Some(180_000);
         let text = footer_text(&state, true).to_string();
         assert!(
-            text.contains("[######..|.]  62%/ 200k · Auto at 80%"),
+            text.contains("Current Context: 62% [######..|.] 200k • Compact at 80%"),
             "{text}"
         );
         state.auto_compaction.enabled = false;
         let text = footer_text(&state, true).to_string();
         assert!(
-            text.contains("[######....]  62%/ 200k · Auto off"),
+            text.contains("Current Context: 62% [######....] 200k • Auto off"),
             "{text}"
         );
         let auto = crate::config::AutoCompactionSettings {
@@ -398,7 +362,7 @@ mod tests {
             threshold_tokens: Some(501),
             ..Default::default()
         };
-        assert_eq!(auto_compaction_label(&auto, Some(1001)), "Auto at 50%");
+        assert_eq!(auto_compaction_label(&auto, Some(1001)), "Compact at 50%");
     }
 
     #[test]

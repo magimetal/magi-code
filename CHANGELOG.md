@@ -20,6 +20,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Moved working directory and branch beneath the transcript session heading, combined model and agent controls on the prompt's top border, and moved the version to its bottom border. Removed the separate footer row and Fast label, and clarified current context and compaction labels.
 - Reduced Mission Control scrolling and selection work with cached history positions, borrowed transcript lines, and reuse of completed streaming lines while preserving whole-input sanitization.
 - Scoped subagent-popup caches to the selected task, bounded retained card content, and rendered only visible rows.
 - Inset subagent feed backgrounds by two cells on each side so recent actions sit within the card body, including empty feed rows.
