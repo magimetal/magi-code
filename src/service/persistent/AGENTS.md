@@ -16,6 +16,7 @@
 - Claim reserves generation space for revocation. Never wrap counters. Worker sequence limits reserve terminal space within the session's remaining live range.
 - Consume worker output independently of client delivery. Drop only activity; disconnect slow clients on reliable-output overflow.
 - Retain the writer lease through persistence and worker exit. Only join finished turn workers during normal progress; cleanup must not block unrelated sessions.
+- Persistent claims acquire `Session::try_daemon_writer()` so read-only session lists can identify daemon ownership. The writer lease, not that hint, controls admission. Unowned terminal actors detach only after worker settlement; idle controlled actors keep their lease.
 - Persistent sinks ask the normal agent runner to join title-writing workers, even on cancellation. Do not restore print-mode detachment for exclusive-writer turns.
 - Publish terminal and settle its operation before delivery. Preserve failed persistence and authoritative accepted text in retained outcomes/snapshots.
 - Capture turn settings off the command loop in the single bounded preparation slot; exclude overlapping settings writes. Before commit, revalidate deadline, connection, grant, session, and operation. Keep provider definitions and startup resources fixed.

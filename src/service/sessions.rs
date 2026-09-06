@@ -10,6 +10,12 @@ use std::{collections::HashMap, sync::Arc};
 pub(super) const MAX_ATTACHMENTS: usize = 16;
 use crate::sessions::FRONTEND_PAGE_LIMIT as MAX_PAGE_ITEMS;
 
+enum AttachmentKind {
+    ImplicitTurn,
+    ExplicitOpen,
+    DaemonClaim,
+}
+
 struct Attachment {
     session: Session,
     _writer: SessionWriterLease,
@@ -43,10 +49,15 @@ impl ServiceSessions {
     }
 
     pub(super) fn for_turn(&mut self, id: Option<&str>) -> Result<Session, ServiceErrorCode> {
-        self.attach(id, false)
+        self.attach(id, AttachmentKind::ImplicitTurn)
     }
 
-    fn attach(&mut self, id: Option<&str>, explicit: bool) -> Result<Session, ServiceErrorCode> {
+    fn attach(
+        &mut self,
+        id: Option<&str>,
+        kind: AttachmentKind,
+    ) -> Result<Session, ServiceErrorCode> {
+        let explicit = !matches!(kind, AttachmentKind::ImplicitTurn);
         if let Some(id) = id {
             validate_id(id)?;
             if let Some(attachment) = self.attachments.get_mut(id) {
@@ -65,10 +76,14 @@ impl ServiceSessions {
             None => self.runtime.session_manager.create(),
         }
         .map_err(|_| ServiceErrorCode::SessionUnavailable)?;
-        let writer = session
-            .try_frontend_writer()
-            .map_err(|_| ServiceErrorCode::SessionUnavailable)?
-            .ok_or(ServiceErrorCode::SessionBusy)?;
+        let writer = match kind {
+            AttachmentKind::DaemonClaim => session.try_daemon_writer(),
+            AttachmentKind::ImplicitTurn | AttachmentKind::ExplicitOpen => {
+                session.try_frontend_writer()
+            }
+        }
+        .map_err(|_| ServiceErrorCode::SessionUnavailable)?
+        .ok_or(ServiceErrorCode::SessionBusy)?;
         let session = session
             .activate()
             .map_err(|_| ServiceErrorCode::SessionBusy)?;
@@ -130,13 +145,13 @@ impl ServiceSessions {
                 if request.session_id.is_some() {
                     return Err(ServiceErrorCode::InvalidPayload);
                 }
-                let session = self.attach(None, true)?;
+                let session = self.attach(None, AttachmentKind::ExplicitOpen)?;
                 Ok(json!({"session_id": session.id(), "status": "open"}))
             }
             "session.open" => {
                 empty_params(&request.payload)?;
                 let id = request_id(request)?;
-                let session = self.attach(Some(id), true)?;
+                let session = self.attach(Some(id), AttachmentKind::ExplicitOpen)?;
                 Ok(json!({"session_id": session.id(), "status": "open"}))
             }
             "session.replay" => {
@@ -184,7 +199,7 @@ impl ServiceSessions {
 
     pub(super) fn claim(&mut self, id: &str) -> Result<(), ServiceErrorCode> {
         let already_attached = self.attachments.contains_key(id);
-        let session = self.attach(Some(id), true)?;
+        let session = self.attach(Some(id), AttachmentKind::DaemonClaim)?;
         if !already_attached {
             let replay = session.read_events_tolerant_bounded(
                 crate::context::REPLAY_JSONL_MAX_LINES,

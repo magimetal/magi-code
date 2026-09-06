@@ -102,7 +102,7 @@ impl Session {
         let prompt = prompt_text(&events[index])?.to_owned();
         let cwd = events[index].cwd.clone();
         events.truncate(index);
-        let fork = manager.create()?;
+        let fork = manager.create()?.admit_standalone_writer()?;
         for event in &mut events {
             event.session_id = fork.id().to_owned();
         }

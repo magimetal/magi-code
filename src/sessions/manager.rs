@@ -85,6 +85,8 @@ pub struct Session {
     pub(in crate::sessions) metadata_cache: Arc<Mutex<Option<SessionMetadataRecord>>>,
     replay_state: Arc<SessionReplayState>,
     active_lease: Arc<Mutex<Option<Arc<ActiveLeaseSlot>>>>,
+    // Shared only by clones of this admitted standalone owner, never by independent opens.
+    standalone_writer: Option<Arc<super::SessionWriterLease>>,
 }
 
 struct SessionReplayState {
@@ -118,6 +120,7 @@ impl Clone for Session {
             metadata_cache: Arc::clone(&self.metadata_cache),
             replay_state: Arc::clone(&self.replay_state),
             active_lease: Arc::clone(&self.active_lease),
+            standalone_writer: self.standalone_writer.clone(),
         }
     }
 }
@@ -139,7 +142,18 @@ impl Session {
             metadata_cache: Arc::new(Mutex::new(None)),
             replay_state,
             active_lease: Arc::new(Mutex::new(None)),
+            standalone_writer: None,
         }
+    }
+
+    pub(crate) fn admit_standalone_writer(mut self) -> anyhow::Result<Self> {
+        if self.standalone_writer.is_none() {
+            let writer = self.try_frontend_writer()?.ok_or_else(|| {
+                anyhow::anyhow!("session is busy: another frontend owns the writer")
+            })?;
+            self.standalone_writer = Some(Arc::new(writer));
+        }
+        self.activate()
     }
 
     pub(crate) fn activate(self) -> anyhow::Result<Self> {

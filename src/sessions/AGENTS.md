@@ -31,7 +31,7 @@ Owns durable JSONL events, reads, metadata, retention, scope, export, and bounde
 - Acquire the append/rotation lock for a durable replay snapshot, not the attachment writer lock. Bound the tail read and complete encoded page payload; expose gaps and stale-prefix resync rather than hiding omissions.
 - Projection cursors bind the session and accepted prefix across restarts. Compaction, rewrites, corruption, or a moving window can invalidate them; live service event IDs are unrelated.
 - Frontend listing scans a bounded number of directory entries and fails on scan exhaustion; never paginate an arbitrary filesystem-order subset. Keep metadata reads bounded and report skipped candidates with `incomplete`.
-- The exclusive frontend writer lease is separate from retention protection; service attachment code owns its lifetime. Do not replace it with the shared activation lease.
+- The exclusive frontend writer lease is separate from retention protection. Service attachments own their lease; standalone admission stores it in `Session` clones through worker cleanup. Acquire writer, then activation, then append locks; nested standalone work reuses admission. `frontend/ownership.rs` supplies bounded advisory hints only, never admission authority. Pruning removes ownership sidecars after successful session deletion.
 - Keep linked-worktree scope normalization in `scope.rs` and retention deletion in `prune.rs`.
 - Title events and metadata are recorded here; provider/background title work belongs to `../session_titles.rs`. Best-effort title/cache failures must not replace required append outcomes.
 - Export has its own cancellation and destination checks; do not bypass them with a direct archive write.
