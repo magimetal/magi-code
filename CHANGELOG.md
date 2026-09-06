@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Inset subagent feed backgrounds by two cells on each side so recent actions sit within the card body, including empty feed rows.
 - Made subagent tabs and their matching headings more prominent, moved intent above bordered token/cache rows, and gave recent actions a distinct background. Removed Follow Live; task selection now stays on the chosen tab.
 - Typing `/` now focuses the Mission Control prompt and inserts the character, just like typing a letter or number, including during rapid typing.
 - Added one cell of horizontal padding on each side of user messages and made other transcript-card headers three rows tall with content in the middle row. User messages remain headerless.

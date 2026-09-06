@@ -1440,7 +1440,6 @@ fn append_subagent_card_body_lines(
         push_subagent_card_row(lines, Vec::new(), width, body_style);
     }
 
-    let activity_style = body_style.bg(theme.surface_background());
     let mut activity_rows = selected
         .into_iter()
         .flat_map(|selected| &selected.live_tail)
@@ -1460,10 +1459,10 @@ fn append_subagent_card_body_lines(
     }
     let activity_row_count = activity_rows.len().min(state.subagent_card_rows());
     for row in activity_rows.into_iter().take(state.subagent_card_rows()) {
-        push_subagent_card_row(lines, vec![row], width, activity_style);
+        push_subagent_feed_row(lines, Some(row), width, body_style, theme);
     }
     for _ in activity_row_count..state.subagent_card_rows() {
-        push_subagent_card_row(lines, Vec::new(), width, activity_style);
+        push_subagent_feed_row(lines, None, width, body_style, theme);
     }
     push_subagent_card_row(lines, Vec::new(), width, body_style);
 
@@ -1794,6 +1793,46 @@ const SUBAGENT_CARD_CONTENT_INDENT: usize = 2;
 
 fn subagent_card_content_width(width: u16) -> usize {
     body_wrap_width(width).saturating_sub(SUBAGENT_CARD_CONTENT_INDENT)
+}
+
+fn push_subagent_feed_row(
+    lines: &mut Vec<TranscriptVisualLine>,
+    segment: Option<SubagentCardSegment>,
+    width: u16,
+    body_style: Style,
+    theme: MissionControlTheme,
+) {
+    let gutter = usize::from(width).min(4) / 2;
+    let inner_width = width.saturating_sub((gutter * 2) as u16);
+    let activity_style = body_style.bg(theme.surface_background());
+    let mut spans = Vec::new();
+    if inner_width > 0 {
+        spans.push(Span::styled(" ", activity_style));
+    }
+    if let Some(segment) = segment {
+        spans.push(Span::styled(
+            truncate_to_display_width(&segment.text, usize::from(inner_width.saturating_sub(1))),
+            segment.style,
+        ));
+    }
+    let copy_offset = horizontal_padding(width).0.min(gutter);
+    let copy_text = format!("{}{}", " ".repeat(gutter - copy_offset), spans_text(&spans));
+    let mut line = padded_body_line(spans, inner_width, activity_style, (0, 0));
+    line.spans
+        .insert(0, Span::styled(" ".repeat(gutter), body_style));
+    line.spans
+        .push(Span::styled(" ".repeat(gutter), body_style));
+    lines.push(TranscriptVisualLine {
+        line,
+        copy_text,
+        copy_byte_range: None,
+        copyable: true,
+        copy_continuation: false,
+        visual_copy_column_offset: display_width_to_u16(copy_offset),
+        visual_copy_byte_boundaries: Vec::new(),
+        status_indicators: Vec::new(),
+        hit_regions: Vec::new(),
+    });
 }
 
 fn push_subagent_card_row(
