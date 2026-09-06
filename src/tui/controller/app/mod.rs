@@ -1158,11 +1158,12 @@ impl MissionControlApp {
         let mut pending_input_events: VecDeque<TerminalInputEvent> = VecDeque::new();
         let mut last_prompt_cursor_blink = Instant::now();
         let mut last_footer_git_branch_refresh = Instant::now();
-        let mut last_fast_mode_rainbow = if state.fast_mode_rainbow_active() {
-            Some(Instant::now())
-        } else {
-            None
-        };
+        let mut last_fast_mode_rainbow =
+            if state.fast_mode_rainbow_active() || state.welcome_animation_active() {
+                Some(Instant::now())
+            } else {
+                None
+            };
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut drain_budget_state = DrainLoopBudgetState::default();
         let mut input_priority_turn = false;

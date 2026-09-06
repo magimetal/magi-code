@@ -326,6 +326,8 @@ pub(crate) struct MissionControlState {
     pub(crate) fast_mode_effective: bool,
     pub(crate) color_enabled: bool,
     pub(crate) fast_mode_rainbow_phase: usize,
+    // Display-only clock for the empty-transcript welcome screen.
+    pub(crate) welcome_animation_phase: usize,
     pub(crate) activity_motion: activity_motion::ActivityMotion,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) activity_follow_tail: bool,
@@ -623,6 +625,10 @@ impl MissionControlState {
     pub(crate) fn clear_fast_observations(&mut self) {
         self.fast_observations.clear();
         self.fast_warning_keys.clear();
+    }
+
+    pub(crate) fn welcome_animation_active(&self) -> bool {
+        self.transcript.is_empty() && self.color_enabled && !self.reduced_motion
     }
 
     pub(crate) fn fast_mode_rainbow_active(&self) -> bool {

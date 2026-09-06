@@ -232,7 +232,7 @@ fn prompt_metadata_title_with_theme(
     Line::from(spans)
 }
 
-fn fast_mode_rainbow_spans(
+pub(super) fn fast_mode_rainbow_spans(
     label: &str,
     phase: usize,
     muted: Style,
