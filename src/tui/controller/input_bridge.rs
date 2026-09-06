@@ -115,6 +115,14 @@ fn is_burst_start_key(key: crossterm::event::KeyEvent) -> bool {
     is_burst_key(key) && key.code != crossterm::event::KeyCode::Tab
 }
 
+fn is_text_key_release(mut key: crossterm::event::KeyEvent) -> bool {
+    if key.kind != crossterm::event::KeyEventKind::Release {
+        return false;
+    }
+    key.kind = crossterm::event::KeyEventKind::Press;
+    is_burst_key(key)
+}
+
 fn send_event(
     sender: &crossbeam_channel::Sender<TerminalInputEvent>,
     mut event: TerminalInputEvent,
@@ -244,6 +252,10 @@ fn run_input_reader<R>(
                                     .expect("is_burst_key checked the next key"),
                             );
                         }
+                        // Crossterm 0.29 forwards Windows key-up records. They must neither
+                        // split pasted text nor count as another character confirming a burst.
+                        // Keep shortcut/modifier releases on the normal event path.
+                        crossterm::event::Event::Key(key) if is_text_key_release(key) => {}
                         other => {
                             pending = Some(other);
                             break;
@@ -790,6 +802,82 @@ mod tests {
             "reader continued accumulating after shutdown"
         );
         assert!(receiver.try_recv().is_err());
+    }
+
+    fn key_release(event: Event) -> Event {
+        let Event::Key(mut key) = event else {
+            panic!("expected a key event");
+        };
+        key.kind = KeyEventKind::Release;
+        Event::Key(key)
+    }
+
+    #[test]
+    fn windows_press_release_paste_keeps_multiline_text_in_one_burst() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let mut steps = VecDeque::new();
+        for event in [
+            key_event('a'),
+            key_event('é'),
+            enter_event(),
+            tab_event(),
+            key_event('b'),
+            enter_event(),
+        ] {
+            steps.push_back(Ok(Some(event.clone())));
+            steps.push_back(Ok(Some(key_release(event))));
+        }
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![TerminalInputEvent::KeyBurst("aé\n\tb\n".to_owned())]
+        );
+    }
+
+    #[test]
+    fn text_key_releases_do_not_confirm_a_burst_across_idle_gaps() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let mut steps = VecDeque::new();
+        for event in [key_event('a'), enter_event()] {
+            steps.push_back(Ok(Some(event.clone())));
+            steps.push_back(Ok(Some(key_release(event))));
+            steps.push_back(Ok(None));
+        }
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![
+                TerminalInputEvent::Event(key_event('a')),
+                TerminalInputEvent::Event(enter_event()),
+            ]
+        );
+    }
+
+    #[test]
+    fn shortcuts_still_split_press_release_paste_bursts() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let shortcut = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        let steps = VecDeque::from([
+            Ok(Some(key_event('a'))),
+            Ok(Some(key_release(key_event('a')))),
+            Ok(Some(shortcut.clone())),
+            Ok(Some(key_release(shortcut.clone()))),
+            Ok(Some(key_event('b'))),
+            Ok(Some(key_release(key_event('b')))),
+        ]);
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![
+                TerminalInputEvent::Event(key_event('a')),
+                TerminalInputEvent::Event(shortcut.clone()),
+                TerminalInputEvent::Event(key_release(shortcut)),
+                TerminalInputEvent::Event(key_event('b')),
+            ]
+        );
     }
 
     #[test]
