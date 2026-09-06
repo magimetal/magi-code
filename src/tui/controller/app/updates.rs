@@ -95,8 +95,13 @@ impl MissionControlApp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{StartupReadiness, tests::test_app};
+    use super::super::{
+        StartupReadiness,
+        actions::{ActionContext, AppControlFlow},
+        tests::test_app,
+    };
     use super::*;
+    use crate::tui::input;
 
     #[test]
     fn update_handoff_resumes_exact_session_without_replaying_initial_prompt() {
@@ -119,12 +124,22 @@ mod tests {
             key: "unused-test-credential".into(),
         });
         let mut state = state::MissionControlState::default();
-        // Test the same submit route used by keyboard input, not an updater on the host.
-        assert!(app.submit(
-            "/update".into(),
-            &mut state,
-            &receiver,
-            ratatui::layout::Rect::new(0, 0, 80, 24)
+        let mut candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = ActionContext {
+            receiver: &receiver,
+            autocomplete_candidates: &mut candidates,
+            clipboard: &mut clipboard,
+            last_area: ratatui::layout::Rect::new(0, 0, 80, 24),
+        };
+        // Exercise the controller exit signal, not just acceptance by submit.
+        assert!(matches!(
+            app.apply_input_action(
+                input::InputAction::Submit("/update".into()),
+                &mut state,
+                &mut context,
+            ),
+            AppControlFlow::Exit
         ));
         app.cleanup_after_run().unwrap();
         let restart = app.finish_update_handoff().unwrap().unwrap();
@@ -165,11 +180,32 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.startup_readiness = StartupReadiness::Ready;
         let mut state = state::MissionControlState::default();
-        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
-        assert!(!app.submit("/update now".into(), &mut state, &receiver, area));
+        let mut candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = ActionContext {
+            receiver: &receiver,
+            autocomplete_candidates: &mut candidates,
+            clipboard: &mut clipboard,
+            last_area: ratatui::layout::Rect::new(0, 0, 80, 24),
+        };
+        assert!(matches!(
+            app.apply_input_action(
+                input::InputAction::Submit("/update now".into()),
+                &mut state,
+                &mut context,
+            ),
+            AppControlFlow::Continue
+        ));
         assert_eq!(state.status, "usage: /update (no arguments)");
         app.active_run = true;
-        assert!(!app.submit("/update".into(), &mut state, &receiver, area));
+        assert!(matches!(
+            app.apply_input_action(
+                input::InputAction::Submit("/update".into()),
+                &mut state,
+                &mut context,
+            ),
+            AppControlFlow::Continue
+        ));
         assert!(app.update_restart.is_none());
     }
 }

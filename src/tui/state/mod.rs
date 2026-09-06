@@ -328,6 +328,8 @@ pub(crate) struct MissionControlState {
     pub(crate) fast_mode_rainbow_phase: usize,
     // Display-only clock for the empty-transcript welcome screen.
     pub(crate) welcome_animation_phase: usize,
+    // Display-only update notice; never part of session history.
+    pub(crate) available_update_version: Option<String>,
     pub(crate) activity_motion: activity_motion::ActivityMotion,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) activity_follow_tail: bool,

@@ -4,7 +4,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Clear, Paragraph},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
 const LOGO: [&str; 5] = [
@@ -36,7 +36,33 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     }
     let theme = state.theme;
     let width = area.width.saturating_sub(2).clamp(1, 76);
-    let compact = width < 44 || area.height < 26;
+    let update_lines = state.available_update_version.as_ref().map(|version| {
+        vec![
+            Line::styled(
+                format!("magi-code {version} is available."),
+                theme.muted(false),
+            ),
+            Line::from(vec![
+                Span::styled(
+                    "/update",
+                    Style::default()
+                        .fg(theme.text_command())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" to install and reopen this session.", theme.muted(false)),
+            ]),
+        ]
+    });
+    let update_height = update_lines.as_ref().map_or(0, |lines| {
+        let inner_width = usize::from(width.saturating_sub(2).max(1));
+        let rows: usize = lines
+            .iter()
+            .map(|line| line.width().div_ceil(inner_width))
+            .sum();
+        u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(3)
+    });
+    let welcome_height = area.height.saturating_sub(update_height);
+    let compact = width < 44 || welcome_height < 26;
     let accent = Style::default().fg(theme.text_accent());
     let command = Style::default()
         .fg(theme.text_command())
@@ -85,14 +111,22 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
             }
         }
     }
+    if update_lines.is_some() {
+        // On short panes, keep the invitation and update visible before extra help.
+        lines.truncate(usize::from(welcome_height.saturating_sub(2)));
+    }
     lines.push(Line::default());
     lines.push(Line::styled("Type a prompt below to begin.", theme.muted(false)).centered());
     let height = u16::try_from(lines.len())
         .unwrap_or(u16::MAX)
-        .min(area.height);
+        .min(welcome_height);
     let content = Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
+        area.y
+            + area
+                .height
+                .saturating_sub(height.saturating_add(update_height))
+                / 2,
         width,
         height,
     );
@@ -102,6 +136,31 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     // Keep a quiet, opaque reading area over the moving background.
     frame.render_widget(Clear, content);
     frame.render_widget(Paragraph::new(lines).style(theme.pane()), content);
+    if let Some(lines) = update_lines {
+        let notice = Rect::new(
+            content.x,
+            content.bottom().saturating_add(1).min(area.bottom()),
+            width,
+            update_height.saturating_sub(1).min(
+                area.bottom()
+                    .saturating_sub(content.bottom().saturating_add(1)),
+            ),
+        );
+        frame.render_widget(Clear, notice);
+        frame.render_widget(
+            Paragraph::new(lines)
+                .style(theme.pane())
+                .centered()
+                .wrap(Wrap { trim: true })
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .border_style(accent),
+                ),
+            notice,
+        );
+    }
 }
 
 fn logo_line(text: &str, state: &MissionControlState) -> Line<'static> {
@@ -185,6 +244,35 @@ mod tests {
             assert_eq!(buffer[position].fg, state.theme.text_command());
         }
         assert!(find_text(buffer, "Transcript will appear here").is_none());
+    }
+
+    #[test]
+    fn update_notice_is_below_welcome_and_not_in_conversation() {
+        let mut state = MissionControlState {
+            available_update_version: Some("99.0.0".into()),
+            ..Default::default()
+        };
+        for (width, height) in [(100, 40), (80, 30), (40, 28)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| draw_welcome(frame, frame.area(), &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let prompt = find_text(buffer, "Type a prompt below to begin.").unwrap();
+            let notice = find_text(buffer, "magi-code 99.0.0 is available.").unwrap();
+            assert!(notice.1 > prompt.1);
+            assert_eq!(
+                buffer[(notice.0, notice.1 - 1)].fg,
+                state.theme.text_accent()
+            );
+        }
+        assert!(state.transcript.is_empty());
+        state.transcript = vec!["Conversation content".to_string()].into();
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        terminal
+            .draw(|frame| draw_transcript(frame, frame.area(), &state))
+            .unwrap();
+        assert!(find_text(terminal.backend().buffer(), "99.0.0").is_none());
     }
 
     #[test]
