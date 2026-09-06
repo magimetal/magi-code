@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Moved direct URL fetching from `read` to `web open`, removing the Exa key requirement for opening pages while retaining cached references.
 - Removed the `web find` operation and its `offset` argument. Codex search returns cited summaries and does not support domain or date filters.
+- Reduced welcome-screen redraw work by caching text and logo frames, skipping hidden rain cells, and combining animation-only draws with queued input without changing the animation's appearance or speed.
 
 ### Fixed
 
