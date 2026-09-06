@@ -186,7 +186,6 @@ pub(crate) struct ScrollViewStates {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SubagentCardSelection {
     pub(crate) task_id: Option<ActivityId>,
-    pub(crate) follow_live: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,20 +394,6 @@ impl MissionControlState {
             batch_id,
             SubagentCardSelection {
                 task_id: Some(task_id),
-                follow_live: false,
-            },
-        );
-        self.invalidate_transcript_cache();
-    }
-    pub(crate) fn follow_subagent_card_live(&mut self, batch_id: ActivityId) {
-        let selection = self.subagent_card_selection.get(&batch_id);
-        let task_id = selection.and_then(|selection| selection.task_id.clone());
-        let follow_live = !selection.is_some_and(|selection| selection.follow_live);
-        self.subagent_card_selection.insert(
-            batch_id,
-            SubagentCardSelection {
-                task_id,
-                follow_live,
             },
         );
         self.invalidate_transcript_cache();
@@ -422,10 +407,7 @@ impl MissionControlState {
         self.subagent_card_selection
             .get(batch_id)
             .cloned()
-            .unwrap_or(SubagentCardSelection {
-                task_id: None,
-                follow_live: false,
-            })
+            .unwrap_or_default()
     }
 
     #[cfg(test)]

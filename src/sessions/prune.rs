@@ -163,10 +163,10 @@ fn validated_history_path(root: &Path, id: &str) -> Option<PathBuf> {
     Some(history)
 }
 
-fn remove_metadata_sidecar(root: &Path, id: &str) -> io::Result<()> {
+fn remove_session_sidecar(root: &Path, id: &str, extension: &str) -> io::Result<()> {
     validate_session_id(id.to_string())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let path = root.join(format!("{id}.metadata.json"));
+    let path = root.join(format!("{id}.{extension}"));
     match validate_existing_file(&path) {
         Ok(Some(_)) => fs::remove_file(path),
         Ok(None) => Ok(()),
@@ -336,8 +336,11 @@ impl SessionManager {
                 log_auto_prune_failure();
                 continue;
             }
-            if remove_metadata_sidecar(&root, &id).is_err() {
-                log_auto_prune_failure();
+            // Keep deletion protection held until both sidecars are removed.
+            for extension in ["metadata.json", "writer-owner"] {
+                if remove_session_sidecar(&root, &id, extension).is_err() {
+                    log_auto_prune_failure();
+                }
             }
             if let Some(history) = validated_history_path(&root, &id)
                 && fs::remove_dir_all(history).is_err()
@@ -398,7 +401,7 @@ impl SessionManager {
             )) else {
                 continue;
             };
-            if remove_metadata_sidecar(root, &id).is_err() {
+            if remove_session_sidecar(root, &id, "metadata.json").is_err() {
                 log_auto_prune_failure();
             }
         }
@@ -648,12 +651,17 @@ impl SessionManager {
                             format!("failed to prune archived session history: {error}"),
                         );
                     }
-                    if let Err(error) = remove_metadata_sidecar(&self.root, &id) {
-                        push_session_diagnostic(
-                            &mut report.diagnostics,
-                            Some(id.clone()),
-                            format!("failed to prune session metadata sidecar: {error}"),
-                        );
+                    // Keep deletion protection held until both sidecars are removed.
+                    for (extension, label) in
+                        [("metadata.json", "metadata"), ("writer-owner", "ownership")]
+                    {
+                        if let Err(error) = remove_session_sidecar(&self.root, &id, extension) {
+                            push_session_diagnostic(
+                                &mut report.diagnostics,
+                                Some(id.clone()),
+                                format!("failed to prune session {label} sidecar: {error}"),
+                            );
+                        }
                     }
                     if let Some(parent) = self.root.parent() {
                         let store =
@@ -805,6 +813,44 @@ mod tests {
     }
 
     #[test]
+    fn prune_removes_owner_marker_only_after_successful_session_deletion() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
+        let old = manager.open("old-session").unwrap();
+        let active = manager.open("active-session").unwrap();
+        let failed = manager.open("failed-session").unwrap();
+        for session in [&old, &active, &failed] {
+            append_event_at(session, temp.path(), 2025, 12, 1);
+            drop(session.try_daemon_writer().unwrap().unwrap());
+            assert!(session.path().with_extension("writer-owner").exists());
+        }
+        let active_lease = CrossProcessFileLock::try_acquire(&active_lease_target(active.path()))
+            .unwrap()
+            .unwrap();
+        let report = manager
+            .prune_sessions_for_test(now, 30, None, |path| {
+                if path == failed.path() {
+                    return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+                }
+                assert!(path.with_extension("writer-owner").exists());
+                fs::remove_file(path)
+            })
+            .unwrap();
+
+        assert_eq!(report.deleted_ids, vec![old.id()]);
+        assert_eq!(report.failed_ids, vec![failed.id()]);
+        assert_eq!(report.skipped_active_id.as_deref(), Some(active.id()));
+        assert!(!old.path().exists());
+        assert!(!old.path().with_extension("writer-owner").exists());
+        for session in [&active, &failed] {
+            assert!(session.path().exists());
+            assert!(session.path().with_extension("writer-owner").exists());
+        }
+        drop(active_lease);
+    }
+
+    #[test]
     fn prune_sessions_deletes_only_old_inactive_top_level_jsonl() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
@@ -854,17 +900,23 @@ mod tests {
         active
             .append(&event_at(&active, temp.path(), 2025, 1, 1))
             .unwrap();
+        drop(active.try_daemon_writer().unwrap().unwrap());
+        let owner_path = active.path().with_extension("writer-owner");
+        assert!(owner_path.exists());
         let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
 
         manager.auto_prune_sessions_for_test(now, 30, None);
 
         assert!(active.path().exists());
         assert!(metadata_path_for_session(&active).exists());
+        assert!(owner_path.exists());
 
         let path = active.path().to_path_buf();
         drop(active);
         manager.auto_prune_sessions_for_test(now, 30, None);
         assert!(!path.exists());
+        assert!(!path.with_extension("metadata.json").exists());
+        assert!(!owner_path.exists());
     }
 
     #[test]
@@ -1015,6 +1067,8 @@ mod tests {
                     json!({"name":"read"}),
                 ))
                 .unwrap();
+            drop(session.try_daemon_writer().unwrap().unwrap());
+            assert!(session.path().with_extension("writer-owner").exists());
             session.release_active_lease_for_test();
         }
         crate::sessions::store::secure_test_session_root(&root);
@@ -1033,11 +1087,14 @@ mod tests {
 
         assert!(!old.path().exists());
         assert!(!metadata_path_for_session(&old).exists());
+        assert!(!old.path().with_extension("writer-owner").exists());
         assert!(!history.exists());
         assert!(fresh.path().exists());
         assert!(metadata_path_for_session(&fresh).exists());
+        assert!(fresh.path().with_extension("writer-owner").exists());
         assert!(locked.path().exists());
         assert!(metadata_path_for_session(&locked).exists());
+        assert!(locked.path().with_extension("writer-owner").exists());
     }
 
     #[test]

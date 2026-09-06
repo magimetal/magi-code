@@ -5,6 +5,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs};
 
+mod ownership;
 pub(crate) const FRONTEND_PAGE_LIMIT: usize = 32;
 pub(crate) const PAGE_BYTES: usize = 16 * 1024;
 const TEXT_BYTES: usize = 2048;
@@ -26,12 +27,11 @@ impl std::error::Error for FrontendSnapshotBusy {}
 
 impl Session {
     pub(crate) fn try_frontend_writer(&self) -> anyhow::Result<Option<SessionWriterLease>> {
-        let root = self
-            .path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("missing root"))?;
-        super::store::prepare_session_root(root)?;
-        CrossProcessFileLock::try_acquire(&self.path.with_extension("writer"))
+        self.acquire_frontend_writer(false)
+    }
+
+    pub(crate) fn try_daemon_writer(&self) -> anyhow::Result<Option<SessionWriterLease>> {
+        self.acquire_frontend_writer(true)
     }
 }
 
@@ -40,6 +40,7 @@ pub(crate) struct FrontendSessionSummary {
     session_id: String,
     title: Option<String>,
     updated_at: String,
+    ownership_hint: ownership::SessionOwnershipHint,
 }
 
 #[derive(Serialize)]
@@ -100,6 +101,7 @@ impl SessionManager {
                 .and_then(super::metadata::frontend_session_metadata_summary);
             match summary {
                 Ok(summary) => sessions.push(FrontendSessionSummary {
+                    ownership_hint: summary.session.frontend_ownership_hint(),
                     session_id: summary.session.id().to_owned(),
                     title: summary.latest_title.and_then(|title| {
                         super::sanitize_session_title(&redact_sensitive_text(&title))
@@ -761,6 +763,9 @@ mod tests {
             let session = SessionManager::new(root.into())
                 .open("writer-test")
                 .unwrap();
+            if std::env::var(MODE).unwrap() == "conflict" {
+                assert_eq!(session.frontend_ownership_hint().label(), "daemon-owned");
+            }
             let lease = session.try_frontend_writer().unwrap();
             if std::env::var(MODE).unwrap() == "conflict" {
                 assert!(lease.is_none());
@@ -775,7 +780,7 @@ mod tests {
         let session = SessionManager::new(root.clone())
             .open("writer-test")
             .unwrap();
-        let owner = session.try_frontend_writer().unwrap().unwrap();
+        let owner = session.try_daemon_writer().unwrap().unwrap();
         let child = |mode: &str| {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "sessions::frontend::tests::writer_conflict_and_dead_owner_recovery_cross_process", "--quiet"])

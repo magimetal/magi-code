@@ -56,7 +56,6 @@ pub(super) fn subagent_children(
                         last_known_latest_cache_percent: node.last_known_latest_cache_percent,
                         live_tail,
                         activity_id: Some(child_id.clone()),
-                        update_sequence: node.update_sequence,
                     })
                 })
                 .collect::<Vec<_>>()
@@ -91,7 +90,6 @@ pub(super) fn subagent_children(
                     last_known_latest_cache_percent: None,
                     live_tail: Vec::new(),
                     activity_id: None,
-                    update_sequence: 0,
                 })
                 .collect()
         })
@@ -316,23 +314,13 @@ pub(super) fn subagent_card_summary_from_children(
     let selection = batch_id.and_then(|id| state.subagent_card_selection.get(id));
     let selected = batch_id.and_then(|batch_id| {
         let pinned = selection
-            .filter(|selection| !selection.follow_live)
             .and_then(|selection| selection.task_id.as_ref())
             .and_then(|task_id| {
                 children
                     .iter()
                     .find(|child| child.activity_id.as_ref() == Some(task_id))
             });
-        let candidate = if selection.is_some_and(|selection| selection.follow_live) {
-            children
-                .iter()
-                .filter(|child| child.status == TranscriptCardStatus::Running)
-                .max_by_key(|child| child.update_sequence)
-                .or_else(|| children.iter().max_by_key(|child| child.update_sequence))
-        } else {
-            children.first()
-        };
-        pinned.or(candidate).and_then(|child| {
+        pinned.or_else(|| children.first()).and_then(|child| {
             child
                 .activity_id
                 .clone()
@@ -348,7 +336,6 @@ pub(super) fn subagent_card_summary_from_children(
         selected_task_id: selected
             .as_ref()
             .map(|id| id.as_str().rsplit('/').next().unwrap_or("").to_string()),
-        follow_live: selection.is_some_and(|selection| selection.follow_live),
         batch_id: batch_id.cloned(),
     }
 }

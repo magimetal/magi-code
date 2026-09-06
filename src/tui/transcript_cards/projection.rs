@@ -119,7 +119,6 @@ pub(crate) struct TranscriptCardChild {
     pub(crate) last_known_latest_cache_percent: Option<u64>,
     pub(crate) live_tail: Vec<String>,
     pub(crate) activity_id: Option<ActivityId>,
-    pub(crate) update_sequence: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,7 +128,6 @@ pub(crate) struct SubagentCardSummary {
     pub(crate) failed: usize,
     pub(crate) running: usize,
     pub(crate) selected_task_id: Option<String>,
-    pub(crate) follow_live: bool,
     pub(crate) batch_id: Option<ActivityId>,
 }
 

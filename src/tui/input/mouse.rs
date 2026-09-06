@@ -483,9 +483,6 @@ pub(crate) fn classify_mouse_event(
                         batch_id,
                         task_id,
                     } => input::MouseCommand::PinSubagentCard { batch_id, task_id },
-                    crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id } => {
-                        input::MouseCommand::FollowSubagentCard { batch_id }
-                    }
                     crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript {
                         batch_id,
                         task_id,

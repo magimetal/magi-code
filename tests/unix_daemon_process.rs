@@ -287,6 +287,61 @@ fn independent_clients_create_sessions_and_release_correlation_after_delivery() 
 }
 
 #[test]
+fn idle_socket_controller_holds_lease_until_disconnect() {
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut first, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let (mut second, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let first_context = protocol_request(&mut first, &Value::Null, "initialize", None);
+    let second_context = protocol_request(&mut second, &Value::Null, "initialize", None);
+    let created = protocol_request(&mut first, &first_context, "session.create", Some("create"));
+    let session = &created["payload"]["session_id"];
+    let claim = |stream: &mut BufReader<UnixStream>, client: &Value| {
+        writeln!(
+            stream.get_mut(),
+            "{}",
+            json!({
+                "protocol_version":2,"kind":"request","request_id":"claim",
+                "instance_id":client["instance_id"],"connection_id":client["connection_id"],
+                "session_id":session,"operation_id":uuid::Uuid::new_v4().to_string(),
+                "control":null,"method":"session.claim","payload":{}
+            })
+        )
+        .unwrap();
+        read_record(stream)
+    };
+    let claimed = claim(&mut first, &first_context);
+    assert!(claimed["error"].is_null(), "{claimed}");
+    assert_eq!(claimed["payload"]["snapshot"]["phase"], "idle");
+    let listed = protocol_request(&mut second, &second_context, "session.list", None);
+    assert_eq!(
+        listed["payload"]["sessions"][0]["ownership_hint"],
+        "daemon-owned"
+    );
+    let blocked = claim(&mut second, &second_context);
+    assert_eq!(blocked["error"]["code"], "session_controlled", "{blocked}");
+    drop(first);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let handed_off = claim(&mut second, &second_context);
+        if handed_off["error"].is_null() {
+            assert_eq!(handed_off["payload"]["snapshot"]["phase"], "idle");
+            break;
+        }
+        assert_eq!(
+            handed_off["error"]["code"], "session_controlled",
+            "{handed_off}"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "lease was not released"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 #[ignore = "subprocess helper, invoked by frontend_process_death_does_not_stop_daemon"]
 fn frontend_process_helper() {
     let context: Value =

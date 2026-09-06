@@ -207,7 +207,11 @@ fn classify_prompt_key_burst_event(
 ) -> Option<input::InputCommand> {
     match event {
         TerminalInputEvent::KeyBurst(text) => {
-            if let Some(first) = text.chars().next().filter(|ch| ch.is_alphanumeric()) {
+            if let Some(first) = text
+                .chars()
+                .next()
+                .filter(|ch| input::char_autofocuses_prompt(*ch))
+            {
                 // Let ordinary typing decide focus and modal ownership, but insert the
                 // entire burst together so no characters or undo grouping are lost.
                 let command = input::classify_key_with_all_viewports(
@@ -1826,7 +1830,7 @@ pub(super) mod tests {
             state::TuiFocusPane::ActivityDetail,
             state::TuiFocusPane::Summary,
         ] {
-            for text in ["Hello, world!", "7 + 2", "界é\t\nrest"] {
+            for text in ["Hello, world!", "7 + 2", "界é\t\nrest", "/n"] {
                 let mut state = state::MissionControlState {
                     focus_pane,
                     show_help: true,
@@ -1864,7 +1868,7 @@ pub(super) mod tests {
         }
         assert_eq!(
             input::classify_paste_with_all_viewports(
-                "Hello",
+                "/n",
                 &state,
                 viewports::paste_viewports(test_area(), &state),
                 &[],
@@ -1873,7 +1877,7 @@ pub(super) mod tests {
         );
         state.open_rewind_modal("rewind".to_string(), None, false);
         assert!(!apply_prompt_key_burst_event(
-            TerminalInputEvent::KeyBurst("Hello".to_string()),
+            TerminalInputEvent::KeyBurst("/n".to_string()),
             &mut state,
             test_area(),
             &[],
