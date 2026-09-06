@@ -241,19 +241,38 @@ fn configured_walk(
     sorted: bool,
     deadline: Option<Instant>,
 ) -> anyhow::Result<(ignore::Walk, P4Matcher)> {
-    let skip_dirs = options
-        .skip_dirs
-        .iter()
-        .map(|name| (*name).to_string())
-        .collect::<HashSet<_>>();
     let p4_matcher = P4Matcher::from_root(options.root, environment)?;
-    let p4_filter = p4_matcher.clone();
-    let p4_root = options.root.to_path_buf();
-    let mut builder = WalkBuilder::new(options.root);
-    builder.standard_filters(true).current_dir(options.root);
+    let mut builder = workspace_walk_builder(
+        options.root,
+        options.skip_dirs,
+        deadline,
+        Some(&p4_matcher),
+        false,
+    );
     if sorted {
         builder.sort_by_file_path(|a, b| a.cmp(b));
     }
+    Ok((builder.build(), p4_matcher))
+}
+
+fn workspace_walk_builder(
+    root: &Path,
+    skip_dirs: &[&str],
+    deadline: Option<Instant>,
+    p4_matcher: Option<&P4Matcher>,
+    ordinary_paths_only: bool,
+) -> WalkBuilder {
+    let skip_dirs = skip_dirs
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect::<HashSet<_>>();
+    let p4_filter = p4_matcher.cloned();
+    let p4_root = root.to_path_buf();
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .standard_filters(p4_matcher.is_some())
+        .current_dir(root)
+        .follow_links(false);
     builder.filter_entry(move |entry| {
         // Yield an expired entry so the outer loop can stop, rather than
         // rejecting entries and making next() scan the remaining siblings.
@@ -263,11 +282,91 @@ fn configured_walk(
         }
         let is_dir = entry.file_type().is_some_and(|x| x.is_dir());
         let name = entry.file_name().to_string_lossy();
+        if name == ".git" || (is_dir && skip_dirs.contains(name.as_ref())) {
+            return false;
+        }
+        if entry.path() == p4_root {
+            return true;
+        }
         !(is_dir
-            && (skip_dirs.contains(name.as_ref())
-                || (entry.path() != p4_root && p4_filter.should_prune(entry.path()))))
+            && ((ordinary_paths_only && name.starts_with('.'))
+                || p4_filter
+                    .as_ref()
+                    .is_some_and(|matcher| matcher.should_prune(entry.path()))))
     });
-    Ok((builder.build(), p4_matcher))
+    builder
+}
+
+/// Collect ordinary paths first so hidden trees cannot consume their budget.
+pub(crate) fn autocomplete_file_paths(
+    root: &Path,
+    respect_ignore_files: bool,
+    max_candidates: usize,
+    max_visited_entries: usize,
+) -> anyhow::Result<Vec<PathBuf>> {
+    autocomplete_file_paths_with_environment(
+        root,
+        respect_ignore_files,
+        max_candidates,
+        max_visited_entries,
+        &P4Environment::process(),
+    )
+}
+
+fn autocomplete_file_paths_with_environment(
+    root: &Path,
+    respect_ignore_files: bool,
+    max_candidates: usize,
+    max_visited_entries: usize,
+    environment: &P4Environment,
+) -> anyhow::Result<Vec<PathBuf>> {
+    let p4_matcher = respect_ignore_files
+        .then(|| P4Matcher::from_root(root, environment))
+        .transpose()?;
+    let mut paths = Vec::new();
+    let mut visited = 0;
+    for ordinary_paths_only in [true, false] {
+        if paths.len() >= max_candidates || visited >= max_visited_entries {
+            break;
+        }
+        let mut builder =
+            workspace_walk_builder(root, &[], None, p4_matcher.as_ref(), ordinary_paths_only);
+        builder
+            .hidden(false)
+            .require_git(false)
+            .sort_by_file_path(|left, right| left.cmp(right));
+        for entry in builder.build().take(max_visited_entries - visited) {
+            visited += 1;
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_some_and(|ty| ty.is_file()) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(relative) = path.strip_prefix(root) else {
+                continue;
+            };
+            let in_dotfolder = relative.parent().is_some_and(|parent| {
+                parent
+                    .components()
+                    .any(|component| component.as_os_str().to_string_lossy().starts_with('.'))
+            });
+            if in_dotfolder == ordinary_paths_only
+                || p4_matcher
+                    .as_ref()
+                    .is_some_and(|matcher| matcher.is_ignored(path, false))
+            {
+                continue;
+            }
+            paths.push(path.to_path_buf());
+            if paths.len() >= max_candidates {
+                break;
+            }
+        }
+        if let Some(error) = p4_matcher.as_ref().and_then(|matcher| matcher.take_error()) {
+            return Err(error);
+        }
+    }
+    Ok(paths)
 }
 #[cfg(test)]
 mod tests {
@@ -281,6 +380,34 @@ mod tests {
             .collect::<Vec<_>>();
         names.sort();
         names
+    }
+
+    #[test]
+    fn autocomplete_file_paths_apply_configured_perforce_rules_and_negations() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("generated")).unwrap();
+        fs::write(
+            temp.path().join("custom.ignore"),
+            "generated/\n!generated/keep.rs\n",
+        )
+        .unwrap();
+        fs::write(temp.path().join("generated/drop.rs"), "generated").unwrap();
+        fs::write(temp.path().join("generated/keep.rs"), "kept").unwrap();
+        let environment = P4Environment::with_vars([("P4IGNORE".into(), "custom.ignore".into())]);
+        let collect = |respect_ignores| {
+            autocomplete_file_paths_with_environment(
+                temp.path(),
+                respect_ignores,
+                100,
+                100,
+                &environment,
+            )
+            .unwrap()
+        };
+        let filtered = names(&collect(true));
+        assert!(filtered.contains(&"keep.rs".to_string()));
+        assert!(!filtered.contains(&"drop.rs".to_string()));
+        assert!(names(&collect(false)).contains(&"drop.rs".to_string()));
     }
 
     #[test]

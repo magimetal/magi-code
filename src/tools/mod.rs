@@ -40,6 +40,7 @@ pub(crate) use hash_edit::{
 };
 pub use result::{ToolResult, ToolResultDisplay};
 pub use runtime::ToolRuntime;
+pub(crate) use workspace::autocomplete_file_paths;
 
 #[cfg(test)]
 mod tests;

@@ -251,7 +251,7 @@ pub(crate) fn recompute(
         .map(|candidate| (candidate.kind, candidate.name.as_str()));
     let matches = match active.kind {
         AutocompleteKind::SlashCommand => slash_matches(query, candidates),
-        AutocompleteKind::FileTag => fuzzy_matches(query, candidates, AutocompleteKind::FileTag),
+        AutocompleteKind::FileTag => file_matches(query, candidates),
         AutocompleteKind::SkillTag => fuzzy_matches(query, candidates, AutocompleteKind::SkillTag),
         AutocompleteKind::ContextInjection => context_injection_matches(query, candidates),
     };
@@ -300,6 +300,84 @@ fn context_injection_matches(
         .take(MAX_AUTOCOMPLETE_MATCHES)
         .cloned()
         .collect()
+}
+
+fn file_matches(query: &str, candidates: &[AutocompleteCandidate]) -> Vec<AutocompleteCandidate> {
+    let query = query.to_ascii_lowercase();
+    let mut scored: Vec<_> = candidates
+        .iter()
+        .filter(|candidate| candidate.kind == AutocompleteKind::FileTag)
+        .filter_map(|candidate| {
+            let path = candidate.name.to_ascii_lowercase();
+            file_query_score(&query, &path).map(|score| (score, candidate))
+        })
+        .collect();
+    scored.sort_by(|(left_score, left), (right_score, right)| {
+        left_score
+            .cmp(right_score)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    scored
+        .into_iter()
+        .take(MAX_AUTOCOMPLETE_MATCHES)
+        .map(|(_, candidate)| candidate.clone())
+        .collect()
+}
+
+fn file_path_visible(query: &str, path: &str) -> bool {
+    let mut component_start = 0;
+    for (directory_end, _) in path.match_indices('/') {
+        let directory = &path[component_start..directory_end];
+        if directory == ".git" {
+            return false;
+        }
+        if directory.starts_with('.') {
+            // Require the actual parent path and a named dotfolder prefix, not just a dot
+            // elsewhere in the query. Each hidden ancestor must be targeted separately.
+            let Some(target) = query.strip_prefix(&path[..component_start]) else {
+                return false;
+            };
+            let (component, has_child) = target
+                .split_once('/')
+                .map_or((target, false), |(component, _)| (component, true));
+            if component.len() <= 1
+                || !component.starts_with('.')
+                || !directory.starts_with(component)
+                || (has_child && component != directory)
+            {
+                return false;
+            }
+        }
+        component_start = directory_end + 1;
+    }
+    true
+}
+
+fn file_query_score(query: &str, path: &str) -> Option<(u8, usize, usize)> {
+    if !file_path_visible(query, path) {
+        return None;
+    }
+    if query.is_empty() {
+        return Some((0, 0, 0));
+    }
+    let basename = path.rsplit('/').next().unwrap_or(path);
+    let path_match = path.find(query);
+    if query.contains('/') {
+        if let Some(index) = path_match {
+            return Some((0, index, path.len()));
+        }
+    } else {
+        if basename == query {
+            return Some((0, 0, path.len()));
+        }
+        if basename.starts_with(query) {
+            return Some((1, basename.len(), path.len()));
+        }
+        if let Some(index) = path_match {
+            return Some((2, index, path.len()));
+        }
+    }
+    fuzzy_score(query, path).map(|score| (3, score, path.len()))
 }
 
 fn fuzzy_matches(
@@ -542,6 +620,98 @@ mod tests {
             AutocompleteCandidate::file_tag("src/rust-dev.md"),
             AutocompleteCandidate::slash_command("skills", "manage skills"),
         ]
+    }
+
+    fn suggested_files(input: &str, paths: &[&str]) -> Vec<String> {
+        let candidates: Vec<_> = paths
+            .iter()
+            .map(|path| AutocompleteCandidate::file_tag(*path))
+            .collect();
+        let mut autocomplete = None;
+        recompute(input, input.len(), &mut autocomplete, &None, &candidates);
+        autocomplete.map_or_else(Vec::new, |state| {
+            state
+                .candidates
+                .into_iter()
+                .map(|candidate| candidate.name)
+                .collect()
+        })
+    }
+
+    #[test]
+    fn file_suggestions_hide_dotfolder_descendants_but_keep_root_dotfiles() {
+        let paths = [
+            ".agents/auth.md",
+            ".github/auth.yml",
+            ".git/config",
+            "app/.config/auth.json",
+            ".gitignore",
+            "auth.rs",
+            "src/auth.rs",
+        ];
+        assert_eq!(
+            suggested_files("@", &paths),
+            [".gitignore", "auth.rs", "src/auth.rs"]
+        );
+        assert_eq!(suggested_files("@auth", &paths), ["auth.rs", "src/auth.rs"]);
+        assert_eq!(suggested_files("@.gitignore", &paths), [".gitignore"]);
+        assert_eq!(
+            suggested_files("@auth.", &paths),
+            ["auth.rs", "src/auth.rs"]
+        );
+    }
+
+    #[test]
+    fn file_suggestions_allow_explicit_partial_and_nested_dotfolders_only() {
+        let paths = [
+            ".github/workflows/auth.yml",
+            ".agents/auth.md",
+            ".other/auth.yml",
+            "app/.config/auth.json",
+            "other/.config/auth.json",
+            ".github/.private/auth.yml",
+            ".git/config",
+            "app/.git/config",
+        ];
+        for query in ["@.gith", "@.github/", "@.github/workflows/auth"] {
+            assert_eq!(
+                suggested_files(query, &paths),
+                [".github/workflows/auth.yml"]
+            );
+        }
+        assert_eq!(suggested_files("@.agents/", &paths), [".agents/auth.md"]);
+        for query in ["@app/.conf", "@app/.config/auth"] {
+            assert_eq!(suggested_files(query, &paths), ["app/.config/auth.json"]);
+        }
+        assert_eq!(
+            suggested_files("@.github/.priv", &paths),
+            [".github/.private/auth.yml"]
+        );
+        for query in ["@.", "@auth.yml", "@app/.git/", "@.git/", "@app/.con/auth"] {
+            assert!(suggested_files(query, &paths).is_empty(), "{query}");
+        }
+    }
+
+    #[test]
+    fn file_suggestions_rank_basename_tiers_before_path_and_fuzzy_matches() {
+        let deep_exact = format!("{}auth", "nested/".repeat(100));
+        let long_prefix = format!("src/auth{}", "x".repeat(600));
+        let long_path = format!("auth/{}config", "nested/".repeat(100));
+        let paths = ["a_u_t_h", &long_path, &long_prefix, &deep_exact];
+        assert_eq!(
+            suggested_files("@AUTH", &paths),
+            [&deep_exact, &long_prefix, &long_path, "a_u_t_h"]
+        );
+    }
+
+    #[test]
+    fn file_suggestions_with_slashes_prioritize_contiguous_paths() {
+        let long_path = format!("app/auth/{}", "x".repeat(600));
+        let paths = ["app/a_u_t_h", "other/app/auth.rs", &long_path];
+        assert_eq!(
+            suggested_files("@app/auth", &paths),
+            [&long_path, "other/app/auth.rs", "app/a_u_t_h"]
+        );
     }
 
     #[test]
