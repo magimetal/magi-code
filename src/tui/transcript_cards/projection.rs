@@ -94,7 +94,7 @@ pub(crate) struct TranscriptCard {
     pub(crate) title: String,
     pub(crate) metadata: Vec<String>,
     pub(crate) body: String,
-    pub(crate) assistant_lines: Vec<DisplayLine>,
+    pub(crate) body_lines: Vec<DisplayLine>,
     pub(crate) children: Vec<TranscriptCardChild>,
     pub(crate) subagent_card: Option<SubagentCardSummary>,
 }
@@ -260,7 +260,7 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             title: "Transcript".to_string(),
             metadata: Vec::new(),
             body: "Transcript will appear here. Type a prompt below.".to_string(),
-            assistant_lines: Vec::new(),
+            body_lines: Vec::new(),
             children: Vec::new(),
             subagent_card: None,
         }];
@@ -364,7 +364,7 @@ fn basic_card(
         title: title.into(),
         metadata: Vec::new(),
         body,
-        assistant_lines: Vec::new(),
+        body_lines: Vec::new(),
         children: Vec::new(),
         subagent_card: None,
     }
@@ -406,7 +406,7 @@ fn assistant_card(
     plain_first_final: bool,
 ) -> TranscriptCard {
     let body = transcript::sanitize_preview(body.trim_end_matches('\n'));
-    let assistant_lines = render(
+    let body_lines = render(
         &body,
         if streaming || plain_first_final {
             RenderInputKind::Plain
@@ -429,7 +429,7 @@ fn assistant_card(
         },
         metadata: Vec::new(),
         body,
-        assistant_lines,
+        body_lines,
         children: Vec::new(),
         subagent_card: None,
     }
