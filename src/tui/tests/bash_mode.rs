@@ -61,5 +61,7 @@ fn bang_prompt_submit_starts_bash_worker_without_provider_auth() {
             .all(|line| !line.contains("provider not configured"))
     );
     let events = session.read_events().unwrap();
-    assert!(events.is_empty(), "events: {events:?}");
+    assert_eq!(events.len(), 1, "events: {events:?}");
+    assert_eq!(events[0].kind(), Some(SessionEventKind::SessionActiveTime));
+    assert!(!ui_state.session_active_time.is_active());
 }

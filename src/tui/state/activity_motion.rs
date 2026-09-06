@@ -143,6 +143,15 @@ impl MissionControlState {
         });
         frame
             .into_iter()
+            .chain(self.nodes.values().filter_map(|node| {
+                let display = &node.subagent_display;
+                display
+                    .started
+                    .filter(|_| !display.finished)
+                    .map(|started| {
+                        started + Duration::from_secs(display.elapsed.as_secs().saturating_add(1))
+                    })
+            }))
             .chain(self.activity_motion.completion_until)
             .chain(
                 self.activity_motion
@@ -155,7 +164,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn tick_activity_motion(&mut self, now: Instant) -> bool {
-        let mut changed = false;
+        let mut changed = self.tick_subagent_elapsed(now);
         let previous_count = self.activity_motion.completed_cards.len();
         self.activity_motion
             .completed_cards

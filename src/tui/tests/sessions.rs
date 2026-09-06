@@ -304,7 +304,11 @@ fn selected_session_is_used_for_next_provider_run() {
     assert_eq!(app.state.active_session_id(), Some(target.id()));
     assert_eq!(active.read_events().unwrap().len(), active_before);
     let target_events = target.read_events().unwrap();
-    assert_eq!(target_events.len(), target_before + 1);
+    assert_eq!(target_events.len(), target_before + 2);
+    assert_eq!(target_events[target_before].event_type, "diagnostic");
     assert_eq!(target_events.last().unwrap().session_id, target.id());
-    assert_eq!(target_events.last().unwrap().event_type, "diagnostic");
+    assert_eq!(
+        target_events.last().unwrap().kind(),
+        Some(SessionEventKind::SessionActiveTime)
+    );
 }

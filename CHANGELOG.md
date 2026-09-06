@@ -11,6 +11,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
 - Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
 - Added Codex-backed `web` search using the active `openai-codex` model and existing login; other providers continue to use Exa.
+- Added context usage and elapsed time to subagent cards, plus session active time in the prompt footer; completed session intervals are restored on resume, and idle time and overlapping children are not counted twice.
 
 ### Changed
 

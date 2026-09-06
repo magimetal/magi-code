@@ -23,6 +23,8 @@ pub(crate) fn hydrate_session_history(
     events: &[SessionEvent],
     injected_content_settings: &InjectedContentSettings,
 ) {
+    ui_state.session_active_time =
+        crate::sessions::active_time::SessionActiveTime::from_events(events);
     if let Some(event) = events.first() {
         ui_state.session_files.session_id = Some(event.session_id.clone());
         ui_state.session_files.cwd = event.cwd.clone();
@@ -245,7 +247,7 @@ pub(crate) fn hydrate_session_history(
                         if let Some(activity_event) =
                             reasoning_group.append_identity_event(activity_id, None, text)
                         {
-                            ui_state.apply_activity_event(activity_event);
+                            ui_state.apply_historical_activity_event(activity_event);
                         }
                         ui_state.apply_output_event_at(
                             &OutputEvent::ThinkingSummaryCompleteIdentified {
@@ -263,7 +265,7 @@ pub(crate) fn hydrate_session_history(
                             None,
                             text,
                         ) {
-                            ui_state.apply_activity_event(activity_event);
+                            ui_state.apply_historical_activity_event(activity_event);
                         }
                         ui_state.apply_output_event_at(
                             &OutputEvent::ThinkingSummaryCompleteIdentified {
@@ -293,7 +295,7 @@ pub(crate) fn hydrate_session_history(
                     tool_activity_ids.insert(call.id.clone(), activity_id.clone());
                     tool_calls.insert(call.id.clone(), call.clone());
                 }
-                ui_state.apply_activity_event(ActivityEvent::Started {
+                ui_state.apply_historical_activity_event(ActivityEvent::Started {
                     id: activity_id.clone(),
                     parent_id: None,
                     kind: ActivityKind::Tool,
@@ -392,7 +394,7 @@ pub(crate) fn hydrate_session_history(
                             if call.name == tool_name::SUBAGENTS {
                                 finish_outstanding_subagent_tasks(&mut *ui_state, id, status);
                             }
-                            ui_state.apply_activity_event(ActivityEvent::Finished {
+                            ui_state.apply_historical_activity_event(ActivityEvent::Finished {
                                 id: id.clone(),
                                 status,
                                 metadata: None,
@@ -725,14 +727,14 @@ fn hydrate_provider_context_injection_activity(
     } else {
         ActivityStatus::Failed
     };
-    ui_state.apply_activity_event(ActivityEvent::Started {
+    ui_state.apply_historical_activity_event(ActivityEvent::Started {
         id: id.clone(),
         parent_id,
         kind: ActivityKind::ProviderContextInjection,
         status: ActivityStatus::Running,
         metadata: metadata.clone(),
     });
-    ui_state.apply_activity_event(ActivityEvent::Finished {
+    ui_state.apply_historical_activity_event(ActivityEvent::Finished {
         id,
         status,
         metadata: Some(metadata),
@@ -874,7 +876,7 @@ fn hydrate_subagent_tool_call(
     };
     for (index, task) in arguments.tasks.iter().enumerate() {
         let task_id = format!("g{}", index + 1);
-        ui_state.apply_activity_event(ActivityEvent::Started {
+        ui_state.apply_historical_activity_event(ActivityEvent::Started {
             id: ActivityId::new(format!("{}/{}", parent_id.as_str(), task_id)),
             parent_id: Some(parent_id.clone()),
             kind: ActivityKind::SubagentTask,
@@ -900,7 +902,7 @@ fn hydrate_subagent_tool_result(
                 continue;
             };
             if !ui_state.nodes.contains_key(&task_activity_id) {
-                ui_state.apply_activity_event(ActivityEvent::Started {
+                ui_state.apply_historical_activity_event(ActivityEvent::Started {
                     id: task_activity_id,
                     parent_id: Some(parent_id.clone()),
                     kind: ActivityKind::SubagentTask,
@@ -957,7 +959,7 @@ fn ensure_hydrated_subagent_parent(
     if ui_state.nodes.contains_key(parent_id) {
         return;
     }
-    ui_state.apply_activity_event(ActivityEvent::Started {
+    ui_state.apply_historical_activity_event(ActivityEvent::Started {
         id: parent_id.clone(),
         parent_id: None,
         kind: ActivityKind::Tool,
@@ -998,7 +1000,7 @@ fn finish_outstanding_subagent_tasks(
             )
         });
         if outstanding {
-            ui_state.apply_activity_event(ActivityEvent::Finished {
+            ui_state.apply_historical_activity_event(ActivityEvent::Finished {
                 id,
                 status,
                 metadata: None,
@@ -1030,7 +1032,7 @@ fn finish_hydrated_subagent_task(
                         final_usage,
                     });
             }
-            ui_state.apply_activity_event(ActivityEvent::UsageSnapshot {
+            ui_state.apply_historical_activity_event(ActivityEvent::UsageSnapshot {
                 id: id.clone(),
                 usage,
                 request_sequence,
@@ -1039,14 +1041,14 @@ fn finish_hydrated_subagent_task(
         } else if !ui_state.session_usage.has_recorded_activity(id.as_str()) {
             ui_state.session_usage.incomplete = true;
         }
-        ui_state.apply_activity_event(ActivityEvent::FinalPreview {
+        ui_state.apply_historical_activity_event(ActivityEvent::FinalPreview {
             id: id.clone(),
             preview: subagent_result_preview(result),
             metadata: None,
             status: Some(status),
         });
     }
-    ui_state.apply_activity_event(ActivityEvent::Finished {
+    ui_state.apply_historical_activity_event(ActivityEvent::Finished {
         id,
         status,
         metadata: None,
@@ -1211,14 +1213,14 @@ fn hydrate_subdir_instruction_load_event(
             ("bytes".to_string(), bytes.to_string()),
         ],
     };
-    ui_state.apply_activity_event(ActivityEvent::Started {
+    ui_state.apply_historical_activity_event(ActivityEvent::Started {
         id: id.clone(),
         parent_id: parent_activity_id.map(ActivityId::new),
         kind: ActivityKind::ProviderContextInjection,
         status: ActivityStatus::Running,
         metadata: metadata.clone(),
     });
-    ui_state.apply_activity_event(ActivityEvent::Finished {
+    ui_state.apply_historical_activity_event(ActivityEvent::Finished {
         id,
         status: ActivityStatus::Success,
         metadata: Some(metadata),
@@ -1254,7 +1256,7 @@ fn hydrate_hook_lifecycle_event(
     match status {
         "started" => {
             started_hooks.insert(id.clone());
-            ui_state.apply_activity_event(ActivityEvent::Started {
+            ui_state.apply_historical_activity_event(ActivityEvent::Started {
                 id,
                 parent_id,
                 kind: ActivityKind::Hook,
@@ -1264,7 +1266,7 @@ fn hydrate_hook_lifecycle_event(
         }
         "success" | "failed" | "blocked" | "ignored" => {
             if !started_hooks.contains(&id) {
-                ui_state.apply_activity_event(ActivityEvent::Started {
+                ui_state.apply_historical_activity_event(ActivityEvent::Started {
                     id: id.clone(),
                     parent_id,
                     kind: ActivityKind::Hook,
@@ -1273,7 +1275,7 @@ fn hydrate_hook_lifecycle_event(
                 });
                 started_hooks.insert(id.clone());
             }
-            ui_state.apply_activity_event(ActivityEvent::Finished {
+            ui_state.apply_historical_activity_event(ActivityEvent::Finished {
                 id,
                 status: if status == "success" {
                     ActivityStatus::Success
@@ -2679,6 +2681,14 @@ mod tests {
         assert_eq!(ui_state.nodes[&g2].status, ActivityStatus::Failed);
         assert_eq!(ui_state.nodes[&g2].preview, "child failed");
         assert!(ui_state.nodes[&g1].metadata.detail.is_none());
+        assert!(
+            !ui_state.tick_subagent_elapsed(
+                std::time::Instant::now() + std::time::Duration::from_secs(60)
+            )
+        );
+        for child in [&g1, &g2] {
+            assert!(ui_state.nodes[child].subagent_display.started.is_none());
+        }
 
         let card = &crate::tui::transcript_cards::project_cards(&ui_state)[0];
         assert_eq!(
@@ -2810,6 +2820,18 @@ mod tests {
                 event("turn_status", serde_json::json!({"status": turn_status})),
             ];
             let mut ui_state = state::MissionControlState::default();
+            hydrate_session_history(
+                &mut ui_state,
+                &events[..1],
+                &InjectedContentSettings::default(),
+            );
+            assert!(!ui_state.tick_subagent_elapsed(
+                std::time::Instant::now() + std::time::Duration::from_secs(60)
+            ));
+            for task_id in ["g1", "g2"] {
+                let child = ActivityId::new(format!("call_subagents/{task_id}"));
+                assert!(ui_state.nodes[&child].subagent_display.started.is_none());
+            }
 
             hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 

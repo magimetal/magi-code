@@ -525,7 +525,7 @@ fn subagent_cache_fallback_survives_waiting_and_unknown_usage_without_changing_t
             usage_row
                 .copy_text
                 .trim_end_matches([' ', '│'])
-                .ends_with(&format!(
+                .contains(&format!(
                     "Cache {}%(total)| {}%(latest)",
                     expected.0, expected.1
                 )),
@@ -640,7 +640,7 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
         .expect("usage row");
     assert_eq!(
         usage.copy_text.trim_matches([' ', '│']),
-        "Tks 18k(in)| 3k(out) • Cache 43%(total)| 99%(latest)"
+        "Tks 18k(in)| 3k(out) • Cache 43%(total)| 99%(latest) • Ctx —"
     );
     assert!(usage.hit_regions.is_empty());
     for (text, color) in [
@@ -704,7 +704,7 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
         .expect("g2 usage row");
     assert_eq!(
         g2_usage.copy_text.trim_matches([' ', '│']),
-        "Tks 0(in)| 0(out) • Cache —(total)| —(latest)"
+        "Tks 0(in)| 0(out) • Cache —(total)| —(latest) • Ctx — • Elapsed: —"
     );
 }
 
@@ -757,7 +757,7 @@ fn subagent_usage_unknown_cache_uses_one_row_and_survives_finish() {
     assert_eq!(usage_rows.len(), 1);
     assert_eq!(
         usage_rows[0].copy_text.trim_matches([' ', '│']),
-        "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest)"
+        "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest) • Ctx — • Elapsed: 0s"
     );
     assert!(usage_rows[0].hit_regions.is_empty());
 
@@ -773,7 +773,9 @@ fn subagent_usage_unknown_cache_uses_one_row_and_survives_finish() {
                 18..=27 => "Tks 1M(in)",
                 28..=44 => "Tks 1M(in)| 12k(out)",
                 45..=55 => "Tks 1M(in)| 12k(out) • Cache —(total)",
-                56.. => "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest)",
+                56..=63 => "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest)",
+                64..=77 => "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest) • Ctx —",
+                78.. => "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest) • Ctx — • Elapsed: 0s",
                 _ => unreachable!(),
             };
             assert_eq!(
@@ -835,6 +837,132 @@ fn subagent_usage_unknown_cache_uses_one_row_and_survives_finish() {
         .expect("max cache row");
     assert_eq!(
         max_cache.copy_text.trim_matches([' ', '│']),
-        "Tks 18E(in)| 18E(out) • Cache —(total)| —(latest)"
+        "Tks 18E(in)| 18E(out) • Cache —(total)| —(latest) • Ctx — • Elapsed: 0s"
     );
+}
+
+#[test]
+fn subagent_elapsed_only_metrics_are_visible_while_preparing_and_after_failure() {
+    use std::time::{Duration, Instant};
+    let mut state = linked_tool_state(
+        "early-batch",
+        "subagents",
+        "subagents • 1 task",
+        ActivityStatus::Running,
+        vec![],
+        "",
+    );
+    let parent = ActivityId::new("early-batch");
+    let task = parent.child("g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: task.clone(),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 • preparing"),
+    });
+    state.nodes.get_mut(&task).unwrap().subagent_display.started =
+        Some(Instant::now() - Duration::from_secs(7));
+    state.tick_subagent_elapsed(Instant::now());
+    for status in [ActivityStatus::Running, ActivityStatus::Failed] {
+        if status == ActivityStatus::Failed {
+            state.apply_activity_event(ActivityEvent::Finished {
+                id: task.clone(),
+                status,
+                metadata: None,
+            });
+        }
+        let text = visual_lines(&state, 160)
+            .iter()
+            .map(|line| line.copy_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("Tks —(in)| —(out)"), "{text}");
+        assert!(text.contains("Ctx — • Elapsed: 7s"), "{text}");
+    }
+}
+
+#[test]
+fn subagent_context_and_elapsed_follow_selected_task_and_freeze_at_completion() {
+    use crate::output::ContextUsageSource;
+    use std::time::{Duration, Instant};
+    let mut state = linked_tool_state(
+        "clock-batch",
+        "subagents",
+        "subagents • 2 tasks",
+        ActivityStatus::Running,
+        vec![],
+        "",
+    );
+    state.reduced_motion = true;
+    let parent = ActivityId::new("clock-batch");
+    let task = parent.child("g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: task.clone(),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Queued,
+        metadata: ActivityMetadata::new("g1 • inspect"),
+    });
+    let now = Instant::now();
+    assert!(!state.tick_subagent_elapsed(now + Duration::from_secs(30)));
+    assert!(state.nodes[&task].subagent_display.started.is_none());
+    state.apply_activity_event(ActivityEvent::Started {
+        id: task.clone(),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 • inspect"),
+    });
+    for (tokens, sequence) in [(27_200, 2), (200_000, 1)] {
+        state.apply_activity_event(ActivityEvent::UsageUpdate {
+            id: task.clone(),
+            current_tokens: tokens,
+            max_tokens: 272_000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: sequence,
+        });
+    }
+    state.nodes.get_mut(&task).unwrap().subagent_display.started =
+        Some(now - Duration::from_secs(107));
+    assert!(state.tick_activity_motion(now));
+    let text = visual_lines(&state, 160)
+        .iter()
+        .map(|line| line.copy_text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("(latest) • Ctx 10%/272k • Elapsed: 1m47s"),
+        "{text}"
+    );
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: task.clone(),
+        status: ActivityStatus::Success,
+        metadata: None,
+    });
+    let completed = visual_lines(&state, 160);
+    assert!(!state.tick_subagent_elapsed(now + Duration::from_secs(500)));
+    assert_eq!(visual_lines(&state, 160), completed);
+    assert!(state.nodes[&task].subagent_display.finished);
+}
+
+#[test]
+fn subagent_elapsed_stops_for_every_terminal_status_without_restarting() {
+    use std::time::{Duration, Instant};
+    for status in [
+        ActivityStatus::Success,
+        ActivityStatus::Failed,
+        ActivityStatus::Canceled,
+    ] {
+        let mut display = crate::tui::activity::SubagentDisplayState::default();
+        let start = Instant::now();
+        display.observe_status(ActivityStatus::Queued, start);
+        display.observe_status(ActivityStatus::Running, start + Duration::from_secs(40));
+        display.observe_status(ActivityStatus::Running, start + Duration::from_secs(50));
+        display.observe_status(status, start + Duration::from_secs(147));
+        display.observe_status(ActivityStatus::Running, start + Duration::from_secs(200));
+        assert_eq!(display.elapsed, Duration::from_secs(107));
+        assert!(display.finished);
+    }
 }

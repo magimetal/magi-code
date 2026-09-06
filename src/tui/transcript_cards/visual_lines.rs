@@ -1641,9 +1641,17 @@ fn append_subagent_card_body_lines(
 
     push_subagent_box_edge(lines, width, body_style, theme, true);
     if let Some(selected) = selected
-        && let Some(usage) = selected.usage
+        && (selected.usage.is_some()
+            || selected.subagent_display.context.is_some()
+            || selected.subagent_display.started.is_some())
     {
-        let row = format_subagent_usage(usage, selected, width, body_style, theme);
+        let row = format_subagent_usage(
+            selected.usage.unwrap_or_default(),
+            selected,
+            width,
+            body_style,
+            theme,
+        );
         if !row.is_empty() {
             push_subagent_box_row(lines, row, width, body_style, body_style, theme);
         }
@@ -1801,15 +1809,46 @@ fn format_subagent_usage(
         percent.map_or_else(|| "—".to_string(), |percent| format!("{percent}%"))
     };
     let cache_style = style.fg(theme.activity_status_color(crate::output::ActivityStatus::Success));
+    let context = child.subagent_display.context.map_or_else(
+        || "—".to_string(),
+        |context| {
+            let percent = context
+                .current_tokens
+                .saturating_mul(100)
+                .checked_div(context.max_tokens)
+                .map_or_else(|| "—".to_string(), |percent| format!("{percent}%"));
+            format!("{percent}/{}", compact_tokens(context.max_tokens as u64))
+        },
+    );
+    let elapsed = child.subagent_display.started.map_or_else(
+        || "—".to_string(),
+        |_| {
+            let seconds = child.subagent_display.elapsed.as_secs();
+            if seconds >= 3600 {
+                format!("{}h{}m{}s", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            } else if seconds >= 60 {
+                format!("{}m{}s", seconds / 60, seconds % 60)
+            } else {
+                format!("{seconds}s")
+            }
+        },
+    );
+    let tokens = |value| {
+        if child.usage.is_some() {
+            compact_tokens(value)
+        } else {
+            "—".to_string()
+        }
+    };
     let fields = [
         (
             "Tks ",
-            format!("{}(in)", compact_tokens(usage.whole_run.effective_input)),
+            format!("{}(in)", tokens(usage.whole_run.effective_input)),
             style.fg(theme.transcript_user_color()),
         ),
         (
             "| ",
-            format!("{}(out)", compact_tokens(usage.whole_run.output)),
+            format!("{}(out)", tokens(usage.whole_run.output)),
             style.fg(theme.text_accent()),
         ),
         (
@@ -1818,6 +1857,8 @@ fn format_subagent_usage(
             cache_style,
         ),
         ("| ", format!("{}(latest)", cache(latest)), cache_style),
+        (" • Ctx ", context, style),
+        (" • Elapsed: ", elapsed, style),
     ];
     let mut remaining = subagent_card_content_width(width).saturating_sub(4);
     let mut segments = Vec::new();

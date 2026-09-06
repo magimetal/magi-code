@@ -909,6 +909,7 @@ impl MissionControlState {
                     own_update_sequence: 0,
                     preview: String::new(),
                     preview_truncated: false,
+                    subagent_display: Default::default(),
                     usage: None,
                     last_known_cache_percent: None,
                     last_known_latest_cache_percent: None,
