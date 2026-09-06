@@ -521,17 +521,17 @@ fn read_issue_and_pr_schemes_use_mock_gh_and_selectors() {
 }
 
 #[test]
-fn read_url_scheme_reuses_url_fetch_validation_without_network_for_unsafe_url() {
+fn read_rejects_http_urls_and_recommends_web_open() {
     let (_temp, runtime) = runtime();
-
-    let result = runtime.dispatch("read", json!({"path":"http://127.0.0.1/"}));
-
-    assert!(!result.success);
-    assert!(
-        result.content.contains("unsafe IP address"),
-        "{}",
-        result.content
-    );
+    for url in ["http://127.0.0.1/", "https://example.com/page"] {
+        let result = runtime.dispatch("read", json!({"paths":[url]}));
+        assert!(!result.success);
+        assert!(
+            result.content.contains("use web open"),
+            "{}",
+            result.content
+        );
+    }
 }
 
 #[cfg(unix)]

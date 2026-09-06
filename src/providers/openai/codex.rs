@@ -25,6 +25,8 @@ use super::{
     headers::{codex_model_catalog_headers, codex_sse_headers_with_routing_hint},
 };
 
+mod web_search;
+
 type CodexAuthRefresh =
     dyn Fn(&AgentCancellation) -> anyhow::Result<CodexRefreshedAuth> + Send + Sync;
 
@@ -92,6 +94,22 @@ impl<T> OpenAiCodexProvider<T> {
     ) -> Self {
         self.auth_refresh = Some(Arc::new(refresh));
         self
+    }
+
+    pub(crate) fn with_store_auth_refresh(self, paths: crate::config::McPaths) -> Self {
+        self.with_auth_refresh(move |cancellation| {
+            cancellation.check()?;
+            let crate::config::ProviderCredential::OAuth { access, account_id } =
+                crate::config::force_refresh_codex_credential_from_store(&paths)?
+            else {
+                unreachable!("Codex refresh returns OAuth credentials")
+            };
+            cancellation.check()?;
+            Ok(CodexRefreshedAuth {
+                access_token: access,
+                account_id,
+            })
+        })
     }
 
     pub fn build_http_request(&self, request: &ProviderRequest) -> anyhow::Result<HttpRequest> {
