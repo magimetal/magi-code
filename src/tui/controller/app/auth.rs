@@ -123,6 +123,10 @@ impl MissionControlApp {
     ) {
         match crate::commands::runtime::remove_logout_target(&self.config.paths, provider_id) {
             Ok(removal) => {
+                if provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
+                    self.codex_quota.invalidate();
+                    ui_state.codex_quota_label = None;
+                }
                 if removal.removed() {
                     crate::commands::runtime::reconcile_runtime_after_logout(
                         &mut self.state,
@@ -161,6 +165,8 @@ impl MissionControlApp {
                 ui_state.status = crate::login::anthropic_api_key_setup_guidance().to_string();
             }
             crate::providers::OPENAI_CODEX_PROVIDER => {
+                self.codex_quota.invalidate();
+                ui_state.codex_quota_label = None;
                 ui_state.start_connect_oauth(provider_id.to_string());
                 self.start_openai_codex_login_worker(ui_state);
             }

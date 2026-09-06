@@ -2568,13 +2568,11 @@ mod tests {
         assert!(state.usage_modal_visible());
         assert!(state.modals.usage_modal.as_ref().unwrap().loading);
 
-        assert!(state.set_usage_modal_result(crate::tui::usage::UsageLoadResult::MissingCli));
+        let error = crate::tui::usage::UsageLoadResult::Error("request timed out".to_string());
+        assert!(state.set_usage_modal_result(error.clone()));
         let modal = state.modals.usage_modal.as_ref().unwrap();
         assert!(!modal.loading);
-        assert_eq!(
-            modal.result,
-            Some(crate::tui::usage::UsageLoadResult::MissingCli)
-        );
+        assert_eq!(modal.result, Some(error));
 
         assert!(state.close_usage_modal());
         assert!(!state.usage_modal_visible());

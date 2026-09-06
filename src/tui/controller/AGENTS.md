@@ -17,6 +17,7 @@
 | Settings writes and saved-state refresh | `app/settings_persistence.rs` |
 | Session picker listing and pruning workers | `app/session_maintenance.rs` |
 | Idle Cargo-update restart capture | `app/updates.rs`; shared updater and four-hour check owner: `../../updates.rs` |
+| Codex quota worker shared by prompt border and `/usage` | `app/codex_quota.rs` |
 
 ## Local conventions
 
@@ -35,3 +36,4 @@
 - Session maintenance applies results only to the captured session generation and never reopens a closed picker. Keep pruning separate from active prompts/session switches, and preserve its report if the following listing fails.
 - Modal scope changes retain global/project separation and refresh derived disabled settings. Keep status/error text bounded and sanitized.
 - Update checks own at most one timeout-bounded worker and retain results outside the event queue. `/update` returns an idle restart request; never run Cargo inside the terminal loop or retain a session lease in restart data.
+- Codex quota refresh owns one join-result worker, including stored-auth checks. Quota HTTP is activity-gated at five minutes; `/usage` shares pending work. Match results to the final request's account, not token revisions; account switches, logout, explicit UI invalidation, and failures must not leave a stale indicator.

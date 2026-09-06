@@ -11,6 +11,7 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 | Validate selection and construct providers | `factory.rs` |
 | Conversation and request types | `request.rs` |
 | Codex and compatible endpoints | `openai/codex.rs`, `openai/compatible.rs` |
+| Live Codex account quota for `/usage` | `codex_usage.rs` |
 | Request bodies, headers, model discovery | `openai/bodies.rs`, `openai/headers.rs`, `openai/catalog.rs` |
 | Anthropic Messages and parser | `anthropic.rs`, `anthropic/stream.rs` |
 | Attempts, cancellation, semantic timeout | `openai_stream.rs` |
@@ -28,6 +29,7 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 - Preserve call ids, partial arguments, response-item order, and terminal events. Keep SSE-event and argument buffers bounded; retry decisions belong above parsers.
 - Distinguish transport byte-idle failures from semantic-progress failures; use the configured request timeout rather than assuming one timeout for all workloads.
 - Keep catalog and wire diagnostics redacted. Terminal streaming-redaction boundaries belong to output renderers, not these parsers.
+- Quota reads use magi-code's stored Codex OAuth, bounded direct HTTP, and one auth refresh on 401. Never substitute cached quota after a failed request.
 
 ## Verification landmarks
 

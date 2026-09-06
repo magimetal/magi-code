@@ -180,6 +180,21 @@ fn apply_output_event_to_state(
     event: OutputEvent,
     result: &mut DrainResult,
 ) {
+    if matches!(
+        event,
+        OutputEvent::UserPrompt { .. }
+            | OutputEvent::AutomaticUserPrompt { .. }
+            | OutputEvent::AssistantDelta { .. }
+            | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ThinkingSummaryDelta { .. }
+            | OutputEvent::ThinkingSummaryComplete { .. }
+            | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
+            | OutputEvent::ToolStarted { .. }
+            | OutputEvent::ToolResult { .. }
+            | OutputEvent::UsageSnapshot { .. }
+    ) {
+        state.last_agent_activity = Some(Instant::now());
+    }
     state.observe_live_tool_result_completion(&event, Instant::now());
     state.apply_output_event(&event);
     result.changed = true;
@@ -190,6 +205,7 @@ pub(crate) fn apply_activity_event_to_state(
     event: ActivityEvent,
     result: &mut DrainResult,
 ) {
+    state.last_agent_activity = Some(Instant::now());
     state.observe_live_card_completion(&event, std::time::Instant::now());
     state.apply_activity_event(event);
     result.changed = true;
@@ -284,7 +300,6 @@ pub(crate) fn apply_control_event_to_state(
                     "no provider usage data available"
                 }
                 crate::tui::usage::UsageLoadResult::Loaded(_) => "provider usage loaded",
-                crate::tui::usage::UsageLoadResult::MissingCli => "quota-axi is not installed",
                 crate::tui::usage::UsageLoadResult::Error(_) => "failed to load provider usage",
             };
             state.set_usage_modal_result(usage_result.clone());

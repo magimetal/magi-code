@@ -193,11 +193,14 @@ fn prompt_metadata_title_with_theme(
     });
     let show_login = !state.provider_ready;
 
-    if !show_login && model_metadata.is_none() {
+    if !show_login && model_metadata.is_none() && state.codex_quota_label.is_none() {
         return Line::default();
     }
 
     let mut spans = vec![Span::styled(" ", muted)];
+    if let Some(label) = &state.codex_quota_label {
+        spans.push(Span::styled(format!("{label} • "), muted));
+    }
     if show_login {
         spans.push(Span::styled("Use /login to add a provider", muted));
     } else if let Some(model_metadata) = model_metadata {

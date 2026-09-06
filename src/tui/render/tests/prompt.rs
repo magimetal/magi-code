@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn codex_quota_precedes_model_on_prompt_top_border_at_bounded_widths() {
+    let state = MissionControlState {
+        provider: "anthropic".into(),
+        model: "claude".into(),
+        provider_ready: true,
+        codex_quota_label: Some("Codex 72/100%(w)".into()),
+        ..Default::default()
+    };
+    for width in [1, 12, 40, 80, 160] {
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        if width == 160 {
+            let text = find_text(
+                buffer,
+                "Codex 72/100%(w) • [Alt-M] anthropic/claude [Alt-T]",
+            )
+            .unwrap();
+            let layout = layout_for(Rect::new(0, 0, width, 20), &state);
+            assert_eq!(text.1, layout.prompt.y);
+            assert!(text.0 > layout.prompt.x);
+        }
+    }
+}
+
+#[test]
 fn render_skill_autocomplete_popup_title_and_rows() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,

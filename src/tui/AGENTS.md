@@ -18,6 +18,7 @@ Mission Control is the default conversation interface. It connects blocking work
 | Pane and modal drawing | `render/`, `layout.rs` |
 | Session picker reads and history hydration | `sessions/` |
 | Worker usage recording and session totals | `session_usage.rs`, `../sessions/usage.rs` |
+| `/usage` and activity-gated Codex prompt quota | `usage.rs`, `controller/app/codex_quota.rs`, `../providers/codex_usage.rs` |
 | Card formatting, wrapping, copy coordinates | `transcript_cards/` |
 | Selection-aware visible transcript | `transcript_projection.rs` |
 | Bounded transcript store, typed entries, sanitizing, and caches | `transcript.rs` |

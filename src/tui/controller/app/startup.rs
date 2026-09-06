@@ -353,6 +353,7 @@ impl MissionControlApp {
         errors.extend(self.settings_persistence.cleanup());
         errors.extend(self.session_maintenance.cleanup());
         errors.extend(self.system_prompt.cleanup());
+        errors.extend(self.codex_quota.cleanup());
         if let Some(worker) = self.footer_git_branch_worker.take() {
             let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
             while !worker.is_finished() && Instant::now() < deadline {
