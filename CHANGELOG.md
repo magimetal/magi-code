@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Moved direct URL fetching from `read` to `web open`, removing the Exa key requirement for opening pages while retaining cached references.
 - Removed the `web find` operation and its `offset` argument. Codex search returns cited summaries and does not support domain or date filters.
+- Moved update notices out of the transcript into a themed box below the welcome screen's prompt invitation.
 
 ### Fixed
 
@@ -23,6 +24,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Render Markdown tables in cards with aligned columns, bold headers, cell wrapping, and a vertical fallback for narrow cards.
 - Disabled MCP GET/SSE redirects so notification requests cannot forward configured headers or session identifiers to redirected destinations; added regression coverage.
 - Replaced `/usage`'s quota-axi dependency and Claude Code quota integration with direct Codex API requests using magi-code's login, bounded requests, and no stale-data fallback.
+- Fixed `/update` to close idle Mission Control automatically before installation and session relaunch, without requiring a manual quit.
 
 ### Documentation
 

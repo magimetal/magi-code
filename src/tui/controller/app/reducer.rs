@@ -185,7 +185,12 @@ impl MissionControlApp {
         }
         match action {
             input::InputAction::Submit(prompt) => {
-                self.submit(prompt, ui_state, context.receiver, context.last_area);
+                if self.submit(prompt, ui_state, context.receiver, context.last_area)
+                    && self.update_restart.is_some()
+                {
+                    // Restore the terminal and clean up workers before running Cargo.
+                    return AppControlFlow::Exit;
+                }
             }
             input::InputAction::PreviewTheme(id) => self.preview_theme(&id, ui_state),
             input::InputAction::ConfirmTheme => self.save_theme(ui_state),
