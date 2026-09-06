@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use ratatui::{
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
 };
 #[cfg(test)]
