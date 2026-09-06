@@ -44,6 +44,8 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [CPU hotspot profiling](cpu-hotspot-profiling.md): collect and compare CPU measurements.
 - [Memory usage profiling](memory-usage-profiling.md): collect and compare memory measurements.
 - [Repeated setup benchmarks](repeated-setup-benchmarks.md): measure startup and repeated setup work.
+- [Application performance baseline (6 September 2026)](performance-baseline-2026-09-06.md): measured CPU, memory, and terminal-output latency, with website-ready data and limits.
+- [Mixed-card and massive-session measurements](performance-mixed-sessions-2026-09-06.md): real-session replay, mixed tools, 30,000-node stress tests, and loading limits.
 - [Historical records](../archive/index.md): past benchmarks and release acceptance evidence.
 
 ## Editing these docs

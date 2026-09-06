@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
+
 ### Fixed
 
 - Render Markdown tables in cards with aligned columns, bold headers, cell wrapping, and a vertical fallback for narrow cards.
@@ -15,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Updated the application-service guide with persistent Unix v2 launch, reconnect, control, and ownership behavior; clarified stdio v1 cancellation, persistence failures, errors, and turn limits.
 - Corrected feature documentation for settings, replay limits, tool safety, hooks, retries, direct shell commands, provider logout, daemon versions, and color behavior; repaired benchmark commands, artifact guidance, and feature index coverage.
+- Recorded release-build CPU, memory, input-to-terminal-output, and mixed-session rendering baselines with website-ready JSON, loading costs, and measurement limits.
 
 ## [0.77.1] - 2026-09-06
 

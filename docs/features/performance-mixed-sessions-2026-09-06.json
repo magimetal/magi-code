@@ -1,0 +1,168 @@
+{
+  "schema_version": 1,
+  "measured_on": "2026-09-06",
+  "product_version": "0.77.1",
+  "production_commit": "24bb42229a796284ba94b256d2b5b8022231defc",
+  "production_behavior_changed": false,
+  "environment": {
+    "cpu": "Apple M5 Pro",
+    "memory_gib": 64,
+    "os": "Darwin 27.0.0 arm64",
+    "rustc": "1.98.0",
+    "profile": "release",
+    "terminal_cells": [120, 36],
+    "system_load_controlled": false
+  },
+  "stored_graph_inventory": {
+    "not_a_loaded_ui_measurement": true,
+    "files": 1942,
+    "bytes": 1382677840,
+    "physical_jsonl_lines": 535396,
+    "referenced_session_ids_including_parent": 1851,
+    "missing_referenced_current_files": 322,
+    "archive_files": 413,
+    "parent_archive_files": 110,
+    "distinct_tool_call_ids_scoped_by_session": 86698,
+    "parent_distinct_tool_call_ids_across_generations": 12838,
+    "current_parent_bytes": 1772859,
+    "current_parent_tool_calls": 156,
+    "parse_errors": 0,
+    "files_changed_during_individual_reads": 0,
+    "atomic_graph_snapshot": false
+  },
+  "application_measurements": [
+    {
+      "scenario": "private_current_parent_copy",
+      "runs": [3, 4, 5],
+      "observation_seconds_per_run_approximate": 30,
+      "rss_end_mib_by_run": [31.03125, 31.078125, 31.515625],
+      "cpu_percent_one_core_range_rounded": [0.232, 0.295],
+      "single_key_to_prompt_output_ms": {
+        "trials": 90,
+        "median": 0.610729,
+        "p95_nearest_rank": 7.545208,
+        "maximum": 18.581,
+        "missing_updates": 0
+      },
+      "loaded_nodes_from_separate_unmodified_parent_profile": {
+        "Tool": 156,
+        "Assistant": 154,
+        "SubagentTask": 122,
+        "total": 432,
+        "retained_transcript_entries": 381
+      },
+      "hydration": {
+        "builds": 9,
+        "aggregate_milliseconds": 580,
+        "mean_milliseconds_rounded": 64.44,
+        "excludes_disk_read_and_json_parsing": true
+      }
+    },
+    {
+      "scenario": "synthetic_mixed_3000_tool_calls",
+      "runs": [1, 2, 3],
+      "observation_seconds_per_run_approximate": 30,
+      "tool_calls": 3000,
+      "events_including_load_sentinel": 6902,
+      "rss_end_mib_by_run": [67.5, 62.0, 67.578125],
+      "cpu_percent_one_core_range_rounded": [0.231, 0.264],
+      "single_key_to_prompt_output_ms": {
+        "trials": 90,
+        "median": 0.49574949999999995,
+        "p95_nearest_rank": 0.956,
+        "maximum": 1.081875,
+        "missing_updates": 0
+      }
+    },
+    {
+      "scenario": "synthetic_mixed_8000_tool_calls",
+      "runs": [1, 2, 3],
+      "observation_seconds_per_run_approximate": 30,
+      "tool_calls": 8000,
+      "events_including_load_sentinel": 18402,
+      "rss_end_mib_by_run": [120.4375, 122.109375, 121.109375],
+      "cpu_percent_one_core_range_rounded": [0.199, 0.264],
+      "single_key_to_prompt_output_ms": {
+        "trials": 90,
+        "median": 0.5028954999999999,
+        "p95_nearest_rank": 0.761041,
+        "maximum": 0.976334,
+        "missing_updates": 0
+      },
+      "loaded_nodes": {
+        "Tool": 8000,
+        "Assistant": 800,
+        "SubagentTask": 2400,
+        "total": 11200,
+        "retained_transcript_entries": 500
+      },
+      "hydration": {
+        "builds": 3,
+        "aggregate_milliseconds": 35000,
+        "mean_seconds_rounded": 11.67,
+        "excludes_disk_read_and_json_parsing": true
+      }
+    }
+  ],
+  "disk_load_boundary": {
+    "synthetic_tool_calls": 30000,
+    "events": 69002,
+    "fixture_bytes": 53622473,
+    "loaded": false,
+    "limit_and_20000_ui_markers_observed": true,
+    "configured_line_limit": 20000,
+    "configured_byte_limit": 16777216,
+    "performance_claim": null
+  },
+  "massive_in_memory_render": {
+    "bypasses_disk_loader": true,
+    "profile_invocations": 2,
+    "frames_per_scenario_per_invocation": 30,
+    "warmup_frames_excluded": 1,
+    "nodes": {
+      "Tool": 5780,
+      "Assistant": 4580,
+      "Compaction": 4580,
+      "Diagnostic": 4580,
+      "Hook": 4580,
+      "ProviderContextInjection": 4580,
+      "SubagentBatch": 120,
+      "SubagentTask": 1200,
+      "total": 30000
+    },
+    "retained_transcript_entries": 500,
+    "state_setup": {
+      "builds": 6,
+      "aggregate_milliseconds_by_invocation": [184411, 184689],
+      "mean_seconds_per_build_rounded": 61.52
+    },
+    "draw_metric": "controlled_draw_ms_first_draw_after_mutation",
+    "steady": {
+      "run_p50_range_ms": [0.243, 0.244],
+      "run_p95_range_ms": [0.279, 0.282],
+      "maximum_ms": 0.298
+    },
+    "scroll_and_selected_detail": {
+      "run_p50_range_ms": [0.279, 0.281],
+      "run_p95_range_ms": [5.653, 6.277],
+      "maximum_ms": 7.03
+    },
+    "subagent_popup": {
+      "run_p50_range_ms": [0.358, 0.36],
+      "run_p95_range_ms": [0.372, 0.421],
+      "maximum_ms": 0.442
+    }
+  },
+  "limitations": [
+    "Stored graph size is not restored or simultaneously visible activity count.",
+    "Archived generations and child activity trees are not loaded by the current session switch.",
+    "All tool and subagent operations are replayed or synthetic; none execute during benchmarks.",
+    "PTY timing excludes physical keyboard and Ghostty paint; TestBackend excludes terminal output entirely.",
+    "Selected-detail profiles cycle activity kinds, not every individual tool renderer.",
+    "RSS is one-second-sampled application memory, not peak allocations or leak evidence.",
+    "Private-session keyboard outliers are retained; their cause was not isolated.",
+    "Massive-state setup is synthetic event application, not a 30000-activity disk-load result.",
+    "The restored private-session subagent popup profile was skipped because no accepted SubagentBatch nodes were present."
+  ],
+  "methodology_document": "performance-mixed-sessions-2026-09-06.md"
+}
