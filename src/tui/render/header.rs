@@ -2,7 +2,9 @@ use super::{
     overlay_block_with_theme, render_overlay_fill_with_theme,
     render_scroll_view_persistent_with_theme,
 };
-use crate::tui::{PADDED_INLINE_SEPARATOR, input, state::MissionControlState};
+#[cfg(any(test, debug_assertions))]
+use crate::tui::PADDED_INLINE_SEPARATOR;
+use crate::tui::{input, state::MissionControlState};
 use ratatui::{
     Frame,
     layout::Rect,

@@ -35,7 +35,7 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         return;
     }
     let theme = state.theme;
-    let width = area.width.saturating_sub(2).max(1).min(76);
+    let width = area.width.saturating_sub(2).clamp(1, 76);
     let compact = width < 44 || area.height < 26;
     let accent = Style::default().fg(theme.text_accent());
     let command = Style::default()
