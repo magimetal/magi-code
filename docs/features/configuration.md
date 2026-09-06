@@ -343,7 +343,8 @@ It reports protocol states `idle|working|blocked`, app-lifetime outcomes `ready|
 
 ## Interface settings
 
-- `interface.tui.autocomplete.respects_gitignore` defaults true. Mission Control `@filename` stays cwd-scoped and bounded, includes nonignored dotfiles, and excludes `.gitignore` matches. False includes ignored candidates without changing file permissions or attaching contents.
+- `interface.tui.autocomplete.respects_gitignore` defaults true. Despite its name, it applies the recursive tools' `.ignore`, Git (including global ignores and `.git/info/exclude`), and Perforce ignore rules. `.gitignore` also applies outside Git repositories. Mission Control `@filename` stays cwd-scoped, does not follow symlinks, and always excludes `.git` entries and their contents. Collection visits ordinary paths (including root dotfiles) before dotfolder contents, sharing limits of 2,000 candidates and 10,000 visited entries across both passes. Hidden candidates remain available for explicit matching if the budget permits. False disables ignore-file filtering, not `.git` exclusion, and does not change file permissions or attach contents.
+- General file suggestions hide dotfolder contents; type a path such as `@.github/` or `@app/.config/` to target them. Root dotfiles remain discoverable. Filename-only queries rank exact filenames, filename prefixes, path matches, then loose fuzzy matches; queries containing `/` favor matching paths. Bare `@` uses alphabetical order among visible candidates.
 - `interface.tui.subagent_card_rows` defaults `16`, range `1..=50`, for the fixed activity area in live child cards.
 - `interface.appearance` is global-only.
 - TachyonFX effects and `tui.effects` were removed by issue #128 / ADR-0040. Leftover nested values have no active user-facing behavior; there is no supported effects setting.

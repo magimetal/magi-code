@@ -77,89 +77,23 @@ fn tui_file_autocomplete_candidates_with_limits(
     let Ok(root) = cwd.canonicalize() else {
         return Vec::new();
     };
-    let mut paths = if respect_gitignore {
-        gitignore_respecting_file_autocomplete_paths(&root, max_candidates, max_visited_entries)
-    } else {
-        unfiltered_file_autocomplete_paths(&root, max_candidates, max_visited_entries)
-    };
+    let mut paths = crate::tools::autocomplete_file_paths(
+        &root,
+        respect_gitignore,
+        max_candidates,
+        max_visited_entries,
+    )
+    .unwrap_or_default()
+    .iter()
+    .filter_map(|path| path.strip_prefix(&root).ok())
+    .map(slash_normalized_relative_path)
+    .collect::<Vec<_>>();
     paths.sort();
     paths.dedup();
     paths
         .into_iter()
         .map(state::AutocompleteCandidate::file_tag)
         .collect()
-}
-
-fn unfiltered_file_autocomplete_paths(
-    root: &Path,
-    max_candidates: usize,
-    max_visited_entries: usize,
-) -> Vec<String> {
-    let mut paths = Vec::new();
-    for entry in walkdir::WalkDir::new(root)
-        .follow_links(false)
-        .sort_by_file_name()
-        .into_iter()
-        .take(max_visited_entries)
-        .filter_map(Result::ok)
-    {
-        collect_file_autocomplete_path(root, entry.path(), entry.file_type().is_file(), &mut paths);
-        if paths.len() >= max_candidates {
-            break;
-        }
-    }
-    paths
-}
-
-fn gitignore_respecting_file_autocomplete_paths(
-    root: &Path,
-    max_candidates: usize,
-    max_visited_entries: usize,
-) -> Vec<String> {
-    let mut builder = ignore::WalkBuilder::new(root);
-    builder
-        .follow_links(false)
-        .hidden(false)
-        .ignore(false)
-        .git_ignore(true)
-        .require_git(false)
-        .git_global(false)
-        .git_exclude(false)
-        .sort_by_file_name(|left, right| left.cmp(right));
-
-    let mut paths = Vec::new();
-    for entry in builder
-        .build()
-        .take(max_visited_entries)
-        .filter_map(Result::ok)
-    {
-        let is_file = entry
-            .file_type()
-            .is_some_and(|file_type| file_type.is_file());
-        collect_file_autocomplete_path(root, entry.path(), is_file, &mut paths);
-        if paths.len() >= max_candidates {
-            break;
-        }
-    }
-    paths
-}
-
-fn collect_file_autocomplete_path(
-    root: &Path,
-    path: &Path,
-    is_file: bool,
-    paths: &mut Vec<String>,
-) {
-    if !is_file || path.is_absolute() != root.is_absolute() {
-        return;
-    }
-    let Ok(relative) = path.strip_prefix(root) else {
-        return;
-    };
-    let normalized = slash_normalized_relative_path(relative);
-    if !normalized.is_empty() {
-        paths.push(normalized);
-    }
 }
 
 fn slash_normalized_relative_path(path: &Path) -> String {
@@ -425,6 +359,89 @@ mod tests {
 
         assert!(names.contains(&"debug.log"));
         assert!(names.contains(&"target/generated.rs"));
+    }
+
+    #[test]
+    fn tui_file_autocomplete_excludes_git_internals_under_both_ignore_policies() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for directory in [".git/objects", "nested/.git/objects", "src"] {
+            fs::create_dir_all(temp.path().join(directory)).unwrap();
+        }
+        for file in [
+            ".git/objects/data",
+            "nested/.git/objects/data",
+            "src/main.rs",
+        ] {
+            fs::write(temp.path().join(file), "contents").unwrap();
+        }
+        for respect_ignores in [true, false] {
+            let candidates = tui_file_autocomplete_candidates(temp.path(), respect_ignores);
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].name, "src/main.rs");
+        }
+        fs::remove_dir_all(temp.path().join(".git")).unwrap();
+        fs::write(temp.path().join(".git"), "gitdir: elsewhere").unwrap();
+        assert!(
+            tui_file_autocomplete_candidates(temp.path(), false)
+                .iter()
+                .all(|candidate| candidate.name != ".git")
+        );
+    }
+
+    #[test]
+    fn tui_file_autocomplete_prioritizes_ordinary_trees_before_both_limits() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for directory in [".cache", "app/.cache", "src"] {
+            fs::create_dir_all(temp.path().join(directory)).unwrap();
+        }
+        for index in 0..20 {
+            fs::write(temp.path().join(format!(".cache/{index}.rs")), "cache").unwrap();
+            fs::write(temp.path().join(format!("app/.cache/{index}.rs")), "cache").unwrap();
+        }
+        fs::write(temp.path().join("src/main.rs"), "source").unwrap();
+        for respect_ignores in [true, false] {
+            for (max_candidates, max_visited) in [(1, 100), (100, 4)] {
+                let candidates = tui_file_autocomplete_candidates_with_limits(
+                    temp.path(),
+                    respect_ignores,
+                    max_candidates,
+                    max_visited,
+                );
+                assert_eq!(candidates.len(), 1);
+                assert_eq!(candidates[0].name, "src/main.rs");
+            }
+        }
+    }
+
+    #[test]
+    fn tui_file_autocomplete_uses_ignore_and_git_exclude_rules() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join(".git/info")).unwrap();
+        fs::write(temp.path().join(".ignore"), "ignored.rs\n").unwrap();
+        fs::write(temp.path().join(".git/info/exclude"), "excluded.rs\n").unwrap();
+        for file in ["ignored.rs", "excluded.rs", ".env", "main.rs"] {
+            fs::write(temp.path().join(file), "contents").unwrap();
+        }
+        let filtered = tui_file_autocomplete_candidates(temp.path(), true);
+        let names = filtered
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(names.contains(&".env"));
+        assert!(names.contains(&"main.rs"));
+        assert!(!names.contains(&"ignored.rs"));
+        assert!(!names.contains(&"excluded.rs"));
+        let unfiltered = tui_file_autocomplete_candidates(temp.path(), false);
+        assert!(
+            unfiltered
+                .iter()
+                .any(|candidate| candidate.name == "ignored.rs")
+        );
+        assert!(
+            unfiltered
+                .iter()
+                .any(|candidate| candidate.name == "excluded.rs")
+        );
     }
 
     #[test]
