@@ -26,6 +26,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Drafted RFC-0003 for session-scoped client tools and skills, including execution, authorization, source capture, retention, negotiation and acceptance-test approval gates; implementation remains unapproved.
 - Updated the application-service guide with persistent Unix v2 launch, reconnect, control, and ownership behavior; clarified stdio v1 cancellation, persistence failures, errors, and turn limits.
 - Corrected feature documentation for settings, replay limits, tool safety, hooks, retries, direct shell commands, provider logout, daemon versions, and color behavior; repaired benchmark commands, artifact guidance, and feature index coverage.
 - Recorded release-build CPU, memory, input-to-terminal-output, and mixed-session rendering baselines with website-ready JSON, loading costs, and measurement limits.
