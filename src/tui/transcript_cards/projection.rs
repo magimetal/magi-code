@@ -114,6 +114,7 @@ pub(crate) struct TranscriptCardChild {
     pub(crate) identity: Option<String>,
     pub(crate) agent: Option<String>,
     pub(crate) model_line: Option<String>,
+    pub(crate) subagent_display: crate::tui::activity::SubagentDisplayState,
     pub(crate) usage: Option<crate::output::NormalizedUsageAggregate>,
     pub(crate) last_known_cache_percent: Option<u64>,
     pub(crate) last_known_latest_cache_percent: Option<u64>,

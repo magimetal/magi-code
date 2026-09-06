@@ -306,6 +306,8 @@ pub(crate) struct MissionControlState {
     pub(crate) active_thinking_transcript_index: Option<usize>,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) session_usage: super::session_usage::SessionUsageLedger,
+    pub(crate) session_active_time: crate::sessions::active_time::SessionActiveTime,
+    pub(crate) displayed_session_active_seconds: u64,
     // Display-only fallback while session usage is incomplete or cache data is unknown.
     pub(crate) last_known_session_cache_percent: Option<u64>,
     // Display-only configured policy; usage totals are tracked independently.

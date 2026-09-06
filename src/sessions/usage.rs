@@ -145,6 +145,7 @@ pub(super) fn checkpoint_usage(
     let mut ledger = SessionUsageLedger::default();
     let mut primary_usage_since_output = false;
     let mut active_run = None;
+    let mut session_active_ms = 0;
     let mut line = Vec::new();
     for index in 0..=super::read::MAX_METADATA_VISIT_LINES {
         line.clear();
@@ -159,6 +160,9 @@ pub(super) fn checkpoint_usage(
             ledger.incomplete = true;
             continue;
         };
+        if let Some(millis) = super::active_time::active_time_millis(&event) {
+            session_active_ms = session_active_ms.max(millis);
+        }
         match event.kind() {
             Some(super::SessionEventKind::Compaction) => {
                 if let Some(value) = event.payload.get("session_usage") {
@@ -236,7 +240,7 @@ pub(super) fn checkpoint_usage(
         }
     }
     Ok(
-        serde_json::json!({"session_usage": ledger, "primary_usage_since_output": primary_usage_since_output}),
+        serde_json::json!({"session_usage": ledger, "primary_usage_since_output": primary_usage_since_output, "session_active_ms": session_active_ms}),
     )
 }
 

@@ -478,11 +478,17 @@ impl MissionControlApp {
         let worker_steering = steering.clone();
         self.steering = steering.clone();
         let thread_steering = steering.clone();
+        let session_active_time = ui_state.session_active_time.clone();
         let handle = thread::spawn(move || {
             #[cfg(test)]
             if let Some(gate) = worker_start_gate {
                 gate.wait();
             }
+            let timing_error_sender = sender.clone();
+            let _active_time =
+                session_active_time.start(session.clone(), cwd.clone(), move |message| {
+                    let _ = send_tui_event(&timing_error_sender, TuiEvent::Error(message));
+                });
 
             let auth_state = if is_bash_mode || worker_cancel.load(Ordering::SeqCst) {
                 auth_snapshot

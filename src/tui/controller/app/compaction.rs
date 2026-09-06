@@ -88,7 +88,13 @@ impl MissionControlApp {
         ui_state.last_run_finished_worker_id = None;
         let worker_cancel = Arc::clone(&cancel);
         let worker_outcome = Arc::clone(&outcome);
+        let session_active_time = ui_state.session_active_time.clone();
         let handle = thread::spawn(move || {
+            let timing_error_sender = sender.clone();
+            let _active_time =
+                session_active_time.start(Some(session.clone()), cwd.clone(), move |message| {
+                    let _ = send_tui_event(&timing_error_sender, TuiEvent::Error(message));
+                });
             let activity_metadata = compaction_activity_metadata(
                 "compaction",
                 &activity_session_id,

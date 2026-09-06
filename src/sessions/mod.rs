@@ -2,6 +2,7 @@
 //! latest-session title helper. Storage, events, diagnostics, pruning, metadata, and mutation
 //! helpers remain crate-private implementation details.
 
+pub(crate) mod active_time;
 mod event;
 mod export;
 mod frontend;

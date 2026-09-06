@@ -64,7 +64,14 @@ fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
         muted,
         state.theme,
     );
-    let mut spans = vec![Span::styled(" Session: ", muted)];
+    let elapsed = state
+        .session_active_time
+        .elapsed(std::time::Instant::now())
+        .as_secs();
+    let mut spans = vec![Span::styled(
+        format!(" Session: {}m{:02}s • ", elapsed / 60, elapsed % 60),
+        muted,
+    )];
     for (index, field) in session.into_iter().enumerate() {
         if index > 0 {
             spans.push(Span::styled(USAGE_SEPARATOR, muted));
@@ -219,10 +226,24 @@ mod tests {
     }
 
     #[test]
+    fn footer_displays_resumed_active_time_before_tokens() {
+        let mut state = footer_state();
+        let event = crate::sessions::SessionEvent::new_kind(
+            crate::sessions::SessionEventKind::SessionActiveTime,
+            "test".to_string(),
+            std::path::PathBuf::from("."),
+            serde_json::json!({"session_active_ms": 858_999}),
+        );
+        state.session_active_time =
+            crate::sessions::active_time::SessionActiveTime::from_events(&[event]);
+        assert!(footer_row(160, &state).contains("Session: 14m18s •    0(in)"));
+    }
+
+    #[test]
     fn wide_footer_places_usage_and_full_context_left_of_version() {
         let row = footer_row(160, &footer_state());
         assert!(
-            row.contains(" Session:    0(in)│   0(out)│   —(cache) • Current Ctx: 62% [######..|.] 200k • Compact at 80% "),
+            row.contains(" Session: 0m00s •    0(in)│   0(out)│   —(cache) • Current Ctx: 62% [######..|.] 200k • Compact at 80% "),
             "{row}"
         );
         assert!(
@@ -239,7 +260,7 @@ mod tests {
         let state = footer_state();
         let row = footer_row(80, &state);
         assert!(
-            row.contains("Session:    0(in)│   0(out)│   —(cache) • Current Ctx: 62%…"),
+            row.contains("Session: 0m00s •    0(in)│   0(out)│   —(cache)") && row.contains('…'),
             "{row}"
         );
         assert!(

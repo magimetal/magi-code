@@ -1270,10 +1270,20 @@ impl MissionControlApp {
             let rainbow_advanced =
                 tick_fast_mode_rainbow(&mut state, &mut last_fast_mode_rainbow, now);
             let activity_advanced = state.tick_activity_motion(now);
+            let elapsed_seconds = state.session_active_time.elapsed(now).as_secs();
+            let session_time_advanced = elapsed_seconds != state.displayed_session_active_seconds;
+            if session_time_advanced {
+                state.displayed_session_active_seconds = elapsed_seconds;
+                redraw_intent.request_immediate();
+            }
             if rainbow_advanced || activity_advanced {
                 redraw_intent.request_immediate();
             }
-            if post_drain.skip_loop && !rainbow_advanced && !activity_advanced {
+            if post_drain.skip_loop
+                && !rainbow_advanced
+                && !activity_advanced
+                && !session_time_advanced
+            {
                 continue;
             }
             if now.duration_since(last_footer_git_branch_refresh)
