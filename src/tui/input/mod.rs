@@ -826,7 +826,8 @@ fn classify_key_inner_at(
     }
 
     if !state.is_prompt_focused()
-        && let Some(ch) = printable_char_for_text_input(key).filter(|ch| ch.is_alphanumeric())
+        && let Some(ch) =
+            printable_char_for_text_input(key).filter(|ch| char_autofocuses_prompt(*ch))
     {
         return prepend_non_standalone_clear(
             key,
@@ -887,6 +888,10 @@ fn is_standalone_ctrl_key(key: KeyEvent) -> bool {
 
 fn shifted_enter_modifiers(modifiers: KeyModifiers) -> bool {
     modifiers.contains(KeyModifiers::SHIFT)
+}
+
+pub(super) fn char_autofocuses_prompt(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '/'
 }
 
 pub(super) fn printable_char_for_text_input(key: KeyEvent) -> Option<char> {

@@ -2,7 +2,7 @@ use super::super::*;
 use super::support::*;
 
 #[test]
-fn alphanumeric_typing_focuses_prompt_and_keeps_first_character() {
+fn alphanumeric_and_slash_typing_focuses_prompt_and_keeps_first_character() {
     for pane in [
         TuiFocusPane::Transcript,
         TuiFocusPane::ActivityTree,
@@ -12,6 +12,7 @@ fn alphanumeric_typing_focuses_prompt_and_keeps_first_character() {
         for (event, expected) in [
             (key(KeyCode::Char('a')), "ax!"),
             (key(KeyCode::Char('7')), "7x!"),
+            (key(KeyCode::Char('/')), "/x!"),
             (modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT), "Ax!"),
             (key(KeyCode::Char('é')), "éx!"),
             (
@@ -33,10 +34,13 @@ fn alphanumeric_typing_focuses_prompt_and_keeps_first_character() {
 }
 
 #[test]
-fn non_alphanumeric_keys_do_not_autofocus_prompt() {
+fn unrelated_keys_do_not_autofocus_prompt() {
     for event in [
         key(KeyCode::Char(' ')),
-        key(KeyCode::Char('/')),
+        key(KeyCode::Char('!')),
+        modified_key(KeyCode::Char('/'), KeyModifiers::CONTROL),
+        modified_key(KeyCode::Char('/'), KeyModifiers::ALT),
+        key_with_kind(KeyCode::Char('/'), KeyEventKind::Release),
         modified_key(KeyCode::Char('1'), KeyModifiers::SHIFT),
         modified_key(KeyCode::Char('x'), KeyModifiers::CONTROL),
         modified_key(KeyCode::Char('x'), KeyModifiers::ALT),
