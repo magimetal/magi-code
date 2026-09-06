@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-09-06
+
 ### Added
 
 - Added a theme-aware empty-session welcome screen with MAGI CODE glyphs, a rabbit, common shortcuts and commands, and a compact layout for smaller panes.
@@ -18,8 +20,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added a blank line below the welcome tagline and renamed its headings to “Useful hotkeys” and “Useful Commands”.
 - Enhanced the welcome screen with a shimmering MAGI CODE logo, theme-colored background rain, and separate Hotkeys and Commands headings. Animations respect reduced-motion and color settings.
 
+### Fixed
+
+- Resolved Windows unused-code and import warnings by removing unused helpers and limiting Unix-only code to Unix builds.
+
 ### Documentation
 
+- Documented Cargo update requirements, session restart behavior, platform limits, and recovery steps.
 - Updated backend readiness with passing local macOS checks and [CI run 34008178878](https://github.com/magimetal/magi-code/actions/runs/34008178878) blocked before jobs started by billing/spending limits. Distinguished missing OS/security evidence from separate packaging/Companion gates (issue #505).
 
 ## [0.76.0] - 2026-09-05
@@ -61,7 +68,6 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
-- Resolved Windows unused-code and import warnings by removing unused helpers and limiting Unix-only code to Unix builds.
 - Prevented stale transcript scroll positions when appending removes older entries from a full history.
 - Made Mission Control share the service's exclusive session writer lease across startup, switching, and rewind. Busy switches preserve the current session; bounded advisory ownership labels and daemon handoff tests cover safe release after cleanup (issue #504).
 - Kept each subagent's last known whole-run and latest cache percentages visible while waiting for new usage.
@@ -72,8 +78,6 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
-- Documented Cargo update requirements, session restart behavior, platform limits, and recovery steps.
-- Specified the proposed persistent-service v2 ownership, reconnect, bounded outcome lookup and wire contract, with synthetic consumer vectors (issue #501). Runtime and stdio behavior are unchanged.
 - Documented persistent-service v2 ownership, reconnect, bounded outcome lookup, and the wire contract, with synthetic consumer vectors (issue #501). The Unix daemon uses v2; stdio remains v1.
 - Defined application-service protocol evolution, bounded optional output decoding, client preflight, and the Companion integration handoff without changing runtime behavior.
 - Documented embedded AST language support, work limits, and cancellation behavior.

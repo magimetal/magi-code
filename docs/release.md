@@ -163,4 +163,4 @@ Immutable-tag source fallback:
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked magi-code
 ```
 
-`magi-code` has no self-update command. Do not present `main` as a normal install target.
+Cargo registry installations support `magi-code --update` and idle Mission Control `/update`; source/Git installations require manual reinstall. Do not present `main` as a normal install target.
