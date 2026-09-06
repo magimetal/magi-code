@@ -601,6 +601,8 @@ fn duplicate_session_headers_render_as_one_transcript_card() {
 fn render_body_starts_with_transcript_title_strip() {
     let state = MissionControlState {
         footer_session: "session-a".to_string(),
+        footer_cwd: "/repo".to_string(),
+        footer_git_branch: Some("main".to_string()),
         transcript: vec!["transcript body".to_string()].into(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
@@ -622,13 +624,16 @@ fn render_body_starts_with_transcript_title_strip() {
         "transcript top padding row is not blank"
     );
     assert_eq!(session.1, layout.transcript.y + 1);
+    let workspace = find_text(buffer, "Cwd: /repo • Branch: main").unwrap();
+    assert_eq!(workspace, (session.0, session.1 + 1));
+    assert_eq!(Some(buffer[workspace].fg), state.theme.muted(false).fg);
     let lower_padding_row = (layout.transcript.x..layout.transcript.x + layout.transcript.width)
-        .map(|x| buffer[(x, layout.transcript.y + 2)].symbol())
+        .map(|x| buffer[(x, layout.transcript.y + 3)].symbol())
         .collect::<String>();
     assert_eq!(
         lower_padding_row,
         " ".repeat(layout.transcript.width as usize),
-        "row below the session title is not blank"
+        "row below the workspace header is not blank"
     );
     assert!(find_text(buffer, "Transcript ").is_none());
     assert!(find_text(buffer, "MAGI-CODE").is_some());
@@ -648,7 +653,7 @@ fn render_body_starts_with_transcript_title_strip() {
     );
     assert_eq!(text_area.x, layout.transcript.x + 1);
     assert_eq!(text_area.width, layout.transcript.width - 2);
-    assert_eq!(text_area.y, layout.transcript.y + 3);
+    assert_eq!(text_area.y, layout.transcript.y + 4);
     assert_eq!(
         text_area.y + text_area.height,
         layout.transcript.y + layout.transcript.height
@@ -656,9 +661,9 @@ fn render_body_starts_with_transcript_title_strip() {
 }
 
 #[test]
-fn transcript_geometry_preserves_padding_around_session_row() {
+fn transcript_geometry_reserves_workspace_row_and_blank_separator() {
     let area = Rect::new(10, 20, 8, 0);
-    for height in 0..=4 {
+    for height in 0..=6 {
         let area = Rect { height, ..area };
         let title = transcript_title_area_for_pane(area);
         let text = transcript_text_area_for_pane(area);
@@ -674,12 +679,7 @@ fn transcript_geometry_preserves_padding_around_session_row() {
         );
         assert_eq!(
             text,
-            match height {
-                0 | 1 => Rect::new(11, 20, 6, 0),
-                2 => Rect::new(11, 21, 6, 1),
-                3 => Rect::new(11, 23, 6, 0),
-                _ => Rect::new(11, 23, 6, height - 3),
-            }
+            Rect::new(11, 20 + height.min(4), 6, height.saturating_sub(4))
         );
     }
 }

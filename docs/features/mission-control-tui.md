@@ -66,9 +66,9 @@ The right column is visible by default. Its far-right rail, when space allows, s
 
 Normal `Tab` cycles Prompt, Transcript, and Activity Tree, or Prompt, Transcript, Summary, and Session files when Summary is selected, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
 
-The prompt border shows running/cancel status and Bash Mode upper-left, with agent selection upper-right. Lower-left shows `Session:  123k(in)│  18k(out)│ 76%(cache) · [######..|.]  62%/ 200k · Auto at 80%`. Token counts and percentages use fixed-width fields and theme colors; unknown context reserves the same space, including the bar. Session totals include primary and subagent activity and persist across resume and compaction. Cache share is total cached input divided by total input. While usage is incomplete, the display retains this session's last known cache percentage; `—` appears only before a known value. There is no partial indicator. Older history cannot recover usage that was never recorded.
+The prompt border shows running/cancel status and Bash Mode upper-left, with provider/model/thinking controls and agent selection upper-right. Lower-left shows `Session:  123k(in)│  18k(out)│ 76%(cache) • Current Context: 62% [######..|.] 200k • Compact at 80%`. Session usage fields have fixed widths and theme colors; unknown context shows `—% [..........] —`. Session totals include primary and subagent activity and persist across resume and compaction. Cache share is total cached input divided by total input. While usage is incomplete, the display retains this session's last known cache percentage; `—` appears only before a known value. There is no partial indicator. Older history cannot recover usage that was never recorded.
 
-The bar shows the primary agent's current context against its full window; `|` marks the configured auto-compaction threshold. This is not an exact countdown: compaction checks projected next-request input. Disabled compaction shows `Auto off`. Lower-right retains provider/model/thinking metadata and idle `[Alt-M]`, or a login fallback. Narrow layouts omit the bar before clipping text. Context refreshes with estimates; model/session switches hide it until recalculated. The application footer shows `Cwd: <cwd> • Branch: <branch>` left when available and `MAGI-CODE vX.Y.Z` right.
+The bar shows the primary agent's current context against its full window; `|` marks the configured auto-compaction threshold. This is not an exact countdown: compaction checks projected next-request input. Disabled compaction shows `Auto off`. Provider controls show idle `[Alt-M]`, or a login fallback. Narrow layouts omit the bar before clipping text. Context refreshes with estimates; model/session switches hide it until recalculated. The prompt's lower-right border shows `MAGI-CODE vX.Y.Z`. The transcript header shows `Cwd: <cwd> • Branch: <branch>` when available.
 
 Transcript cards have full-width role headers and status marks. The title is inset at the top, with one blank row before content when space permits. A visual scrollbar replaces textual position labels. Tool cards show bounded, sanitized summaries tailored to browser, bash, read, grep/AST grep, web/code search, find, list-files, write, `hash_edit`, and `view_image`. Write/edit cards update in place from running to success/cancelled/failed. Successful `hash_edit` shows at most four changed diff lines, marked as a limited preview.
 
@@ -105,18 +105,7 @@ Provider-injection visibility uses separate `automation.hooks.injected_content` 
 
 An unacknowledged persistence-worker failure with no event blocks retry until restart. A delivered failure clears when its matching event is handled.
 
-With provider/model metadata available, the persistent `Fast: <state>` marker shows:
-
-| State | Meaning |
-| --- | --- |
-| `Off` | Disabled. |
-| `Unavailable` | Enabled, but the provider/model has no Fast capability. |
-| `WillRequest` | An eligible Fast request will be sent. |
-| `Confirmed` | The provider returned the requested tier. |
-| `Different (tier "<reported-tier>")` | It reported another tier. |
-| `Unconfirmed` | It reported no processing tier. |
-
-Eligibility follows Codex catalog/fallback rules or explicit custom-provider `fast_mode` metadata; see [Configuration](configuration.md). It applies to eligible primary turns, subagents, and blocking compaction, not title requests. Color terminals may animate only provider/model text right-to-left in rainbow colors about every 83 ms. The text marker remains the accessibility cue without color. Thinking, context, separators, spaces, and hotkeys keep normal styles. `Alt-M` is hidden during a run while animation stays paced.
+Fast mode highlights the provider/model label instead of showing a separate `Fast:` marker. Use `/fast status` to inspect its state. Eligibility follows Codex catalog/fallback rules or explicit custom-provider `fast_mode` metadata; see [Configuration](configuration.md). It applies to eligible primary turns, subagents, and blocking compaction, not title requests. Color terminals may animate only provider/model text right-to-left in rainbow colors about every 83 ms. Without color, bold and underline mark the label. Thinking, context, separators, spaces, and hotkeys keep normal styles. `Alt-M` is hidden during a run while animation stays paced.
 
 ### Switch or export a session
 

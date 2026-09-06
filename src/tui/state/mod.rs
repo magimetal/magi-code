@@ -253,20 +253,6 @@ impl FastDisplayState {
             Some(crate::fast::FastOutcome::NotRequested) | None => Self::WillRequest,
         }
     }
-
-    pub(crate) fn label(&self) -> String {
-        match self {
-            Self::Off => "Off".to_string(),
-            Self::Unavailable => "Unavailable".to_string(),
-            Self::WillRequest => "WillRequest".to_string(),
-            Self::Confirmed => "Confirmed".to_string(),
-            Self::Different(service_tier) => format!(
-                "Different (tier \"{}\")",
-                crate::fast::display_service_tier(service_tier)
-            ),
-            Self::Unconfirmed => "Unconfirmed".to_string(),
-        }
-    }
 }
 
 #[derive(Debug, Default)]

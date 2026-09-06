@@ -24,19 +24,34 @@ use footer::draw_prompt_footer;
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
     let is_bash_mode = state.prompt_starts_with_bang();
-    let agent_title = prompt_agent_title(state, theme);
+    let mut controls = prompt_metadata_title_with_theme(state, theme);
+    let agent = prompt_agent_title(state, theme);
+    if !controls.spans.is_empty() {
+        controls.spans.pop();
+        controls
+            .spans
+            .push(Span::styled(" •", theme.muted(state.is_prompt_focused())));
+    }
+    controls.spans.extend(agent.spans);
     let available = usize::from(area.width.saturating_sub(2));
-    let show_agent = available >= agent_title.width() + 30;
-    let status_width = available.saturating_sub(if show_agent {
-        agent_title.width() + 1
+    let minimum_status_width = if state.running_prompt_cancelable()
+        || !state.status.is_empty()
+        || state.pending_steering_count > 0
+        || is_bash_mode
+    {
+        30
     } else {
         0
-    });
+    };
+    let controls_width = available.saturating_sub(minimum_status_width);
+    let controls = footer::truncate_line(controls, controls_width);
+    let status_width =
+        available.saturating_sub(controls.width() + usize::from(controls.width() > 0));
     let mut block = prompt_block(theme, state.is_prompt_focused(), is_bash_mode).title(
         prompt_status_title(state, is_bash_mode, theme, status_width),
     );
-    if show_agent {
-        block = block.title(agent_title.alignment(Alignment::Right));
+    if controls.width() > 0 {
+        block = block.title(controls.alignment(Alignment::Right));
     }
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -212,23 +227,6 @@ fn prompt_metadata_title_with_theme(
             format!(" ({})", state.thinking_label()),
             muted,
         ));
-        let fast_display_state =
-            state.fast_display_state(state.fast_mode_enabled, &state.fast_mode_request_state);
-        spans.push(Span::styled(PADDED_INLINE_SEPARATOR, muted));
-        let fast_state_is_inactive = matches!(
-            &fast_display_state,
-            crate::tui::state::FastDisplayState::Off
-                | crate::tui::state::FastDisplayState::Unavailable
-        );
-        let fast_style = if rainbow_active || fast_state_is_inactive {
-            muted
-        } else {
-            theme.fast_mode_label(state.color_enabled)
-        };
-        spans.push(Span::styled(
-            format!("Fast: {}", fast_display_state.label()),
-            fast_style,
-        ));
     }
     spans.push(Span::styled(" ", muted));
     Line::from(spans)
@@ -401,6 +399,54 @@ mod tests {
         })
     }
 
+    #[test]
+    fn narrow_prompt_preserves_cancel_and_shimmer_without_border_overlap() {
+        let mut state = rainbow_state(0);
+        state.start_running_prompt("inspect".into());
+        state.status = "working on a long task".into();
+        for width in [9, 20, 32, 40, 60, 80, 120] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 6)).unwrap();
+            terminal
+                .draw(|frame| draw_prompt(frame, frame.area(), &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let row = (0..width)
+                .map(|x| buffer[(x, 0)].symbol())
+                .collect::<String>();
+            assert!(row.starts_with('┌') && row.ends_with('┐'), "{width}: {row}");
+            assert!(row.contains("[Alt-C]"), "{width}: {row}");
+            assert!(!row.contains("[Alt-M]") && !row.contains("Fast:"), "{row}");
+            if width >= 60 {
+                let byte = row.find("openai-codex/gpt-5.5").expect("model fits");
+                let x = row[..byte].width() as u16;
+                assert_eq!(buffer[(x, 0)].fg, state.theme.fast_mode_rainbow_color(0));
+                state.fast_mode_rainbow_phase = 1;
+                terminal
+                    .draw(|frame| draw_prompt(frame, frame.area(), &state))
+                    .unwrap();
+                assert_eq!(
+                    terminal.backend().buffer()[(x, 0)].fg,
+                    state.theme.fast_mode_rainbow_color(1)
+                );
+                state.fast_mode_rainbow_phase = 0;
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_prompt_keeps_queued_steering_visible_before_model_controls() {
+        let mut state = rainbow_state(0);
+        state.pending_steering_count = 3;
+        let mut terminal = Terminal::new(TestBackend::new(60, 6)).unwrap();
+        terminal
+            .draw(|frame| draw_prompt(frame, frame.area(), &state))
+            .unwrap();
+        assert!(contains_text(
+            terminal.backend().buffer(),
+            "3 steering queued"
+        ));
+    }
+
     fn metadata_text(state: &MissionControlState) -> String {
         prompt_metadata_title(state)
             .spans
@@ -487,7 +533,7 @@ mod tests {
         assert!(!contains_text(&buffer, "Bash Mode"));
     }
     #[test]
-    fn prompt_metadata_provider_only_output_shows_fast_state() {
+    fn prompt_metadata_shows_provider_without_fast_label() {
         let state = MissionControlState {
             provider: "openai-codex".to_string(),
             model: "gpt-5.5".to_string(),
@@ -497,7 +543,7 @@ mod tests {
 
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] openai-codex/gpt-5.5 [Alt-T] (default) • Fast: Off "
+            " [Alt-M] openai-codex/gpt-5.5 [Alt-T] (default) "
         );
     }
 
@@ -525,7 +571,8 @@ mod tests {
 
         let text = metadata_text(&state);
         assert!(!text.contains("[Alt-M]"));
-        assert!(text.contains("openai-codex/gpt-5.5 [Alt-T] (default) • Fast: WillRequest"));
+        assert!(text.contains("openai-codex/gpt-5.5 [Alt-T] (default)"));
+        assert!(!text.contains("Fast:"));
         assert!(state.fast_mode_rainbow_active());
     }
 
@@ -552,7 +599,7 @@ mod tests {
         let separator = title
             .spans
             .iter()
-            .find(|span| span.content.as_ref() == PADDED_INLINE_SEPARATOR)
+            .find(|span| span.content.as_ref() == " ")
             .expect("metadata separator");
         assert_eq!(separator.style, muted);
     }
@@ -606,14 +653,14 @@ mod tests {
         );
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] e\u{301}/👩‍💻 [Alt-T] (default) • Fast: WillRequest "
+            " [Alt-M] e\u{301}/👩‍💻 [Alt-T] (default) "
         );
         let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
         assert_eq!(
             title
                 .spans
                 .iter()
-                .find(|span| span.content.as_ref() == PADDED_INLINE_SEPARATOR)
+                .find(|span| span.content.as_ref() == " ")
                 .expect("metadata separator")
                 .style,
             muted
@@ -626,7 +673,7 @@ mod tests {
         state.context_usage = Some(context_usage(3_000, 100_000));
         let title = prompt_metadata_title(&state);
         let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
-        for content in [PADDED_INLINE_SEPARATOR, " (default)"] {
+        for content in [" ", " (default)"] {
             assert_eq!(
                 title
                     .spans
@@ -675,7 +722,7 @@ mod tests {
         assert!(label.style.add_modifier.contains(Modifier::UNDERLINED));
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] openai-codex/gpt-5.5 [Alt-T] (default) • Fast: WillRequest "
+            " [Alt-M] openai-codex/gpt-5.5 [Alt-T] (default) "
         );
     }
 

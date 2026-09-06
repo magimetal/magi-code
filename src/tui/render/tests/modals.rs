@@ -474,9 +474,9 @@ fn render_prompt_prompts_login_when_provider_is_not_ready() {
     let metadata = find_text(buffer, "/login").unwrap();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
-    assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
-    assert!(metadata.0 > layout.prompt.x + layout.prompt.width / 2);
-    assert!(find_text(buffer, "openai-codex • gpt-5.5").is_none());
+    assert_eq!(metadata.1, layout.prompt.y);
+    assert!(metadata.0 > layout.prompt.x);
+    assert!(find_text(buffer, "openai-codex/gpt-5.5").is_none());
 }
 
 #[test]
@@ -504,7 +504,7 @@ fn render_logout_confirmation_shows_provider_and_keyboard_controls() {
     assert!(rendered.contains("Remove local auth for OpenAI Codex (openai-codex)?"));
     assert!(rendered.contains("[Enter] remove local auth"));
     assert!(rendered.contains("[Esc] cancel"));
-    assert!(rendered.contains("[Alt-M] gpt-5.5"));
+    assert!(rendered.contains("[Alt-M] openai-codex/gpt-5.5"));
 }
 
 #[test]

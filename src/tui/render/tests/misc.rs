@@ -286,7 +286,7 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert_eq!(prompt_title.1, layout.prompt.y + layout.prompt.height - 1);
     assert!(prompt.contains(" Recent action/status "));
     assert!(
-        prompt.contains(" [Alt-M] provider/model [Alt-T] (default) • Fast: Off "),
+        prompt.contains(" [Alt-M] provider/model [Alt-T] (default) • [Shift-Tab] Agent: None "),
         "{prompt}"
     );
 }
