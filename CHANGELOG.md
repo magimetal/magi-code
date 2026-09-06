@@ -10,6 +10,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
 - Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
+- Added Codex-backed `web` search using the active `openai-codex` model and existing login; other providers continue to use Exa.
+
+### Changed
+
+- Moved direct URL fetching from `read` to `web open`, removing the Exa key requirement for opening pages while retaining cached references.
+- Removed the `web find` operation and its `offset` argument. Codex search returns cited summaries and does not support domain or date filters.
 
 ### Fixed
 

@@ -103,7 +103,7 @@ impl ToolCapability {
                         "minItems": 1,
                         "maxItems": FILE_READ_MAX_FILES,
                         "items": {"type": "string", "minLength": 1},
-                        "description": "Ordered targets: local files, public http(s) URLs, skill://<name>[/relative-reference], session://<id>, issue://<number>, or pr://<number>. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector. Selectors override offset and limit. Raw disables hashline formatting only. Use web for public research."
+                        "description": "Ordered targets: local files, skill://<name>[/relative-reference], session://<id>, issue://<number>, or pr://<number>. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector. Selectors override offset and limit. Raw disables hashline formatting only. Use web open for HTTP(S) URLs."
                     },
                     (arg_key::OFFSET): {"type": "integer", "minimum": 1, "description": "Legacy 1-based starting line for local files without selectors; defaults to 1."},
                     (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES, "description": "Legacy line count per local file without selectors; defaults to 400, maximum 2000."}
@@ -263,14 +263,13 @@ impl ToolCapability {
             Self::Web => json!({
                 "type": "object",
                 "properties": {
-                    "operation": {"type":"string", "enum":["search","open","find"]},
-                    "query": {"type":["string","null"], "minLength":1,"maxLength":512,"description":"Required for search/find. Find is a case-sensitive literal search of cached text."},
-                    "domainFilter": {"type":["array","null"], "maxItems":super::exa::MAX_DOMAINS, "items":{"type":"string","minLength":1,"maxLength":super::exa::MAX_DOMAIN_CHARS + 1}, "description":"Search only. Bare ASCII domains; prefix '-' to exclude. Domain portion at most 253 characters, labels at most 63. No schemes, paths, ports or whitespace."},
-                    "recencyFilter": {"type":["string","null"], "enum":["day","week","month","year",null], "description":"Search only. Publication-date window: past 1, 7, 30 or 365 days, measured from the current UTC date; not crawl freshness."},
+                    "operation": {"type":"string", "enum":["search","open"]},
+                    "query": {"type":["string","null"], "minLength":1,"maxLength":512,"description":"Required for search. Omit for open."},
+                    "domainFilter": {"type":["array","null"], "maxItems":super::exa::MAX_DOMAINS, "items":{"type":"string","minLength":1,"maxLength":super::exa::MAX_DOMAIN_CHARS + 1}, "description":"Exa search only; rejected for active openai-codex. Bare ASCII domains; prefix '-' to exclude. Domain portion at most 253 characters, labels at most 63. No schemes, paths, ports or whitespace."},
+                    "recencyFilter": {"type":["string","null"], "enum":["day","week","month","year",null], "description":"Exa search only; rejected for active openai-codex. Publication-date window: past 1, 7, 30 or 365 days, measured from the current UTC date; not crawl freshness."},
                     "url": {"type":["string","null"], "minLength":1,"maxLength":2048,"description":"Public HTTP(S) URL for open; no credentials or private networks."},
-                    "reference": {"type":["string","null"], "minLength":1,"maxLength":80,"description":"Stable web reference from a prior result; required for find, alternative to URL for cache-only open."},
-                    "limit": {"type":["integer","null"], "minimum":1,"maximum":10,"description":"Search results or find passages; default 5. Omit for open."},
-                    "offset": {"type":["integer","null"], "minimum":0,"maximum":40000,"description":"Find matches to skip; default 0. Omit for search/open."}
+                    "reference": {"type":["string","null"], "minLength":1,"maxLength":80,"description":"Stable web reference from a prior result; alternative to URL for cache-only open."},
+                    "limit": {"type":["integer","null"], "minimum":1,"maximum":10,"description":"Search results; default 5. Codex search treats this as a source-count target, not a guaranteed count. Omit for open."}
                 },
                 "required": ["operation"],
                 "additionalProperties": false,

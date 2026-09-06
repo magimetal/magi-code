@@ -24,6 +24,7 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 
 - The agent preparation path selects the provider; the factory validates and builds it. The shared `Provider` trait is defined in `openai/mod.rs` despite its family-specific location.
 - Keep Codex OAuth/account headers, Anthropic API-key headers, and custom env/no-auth headers separate. Keep Chat Completions and Responses body builders distinct.
+- `openai/codex/web_search.rs` adapts native web-search requests over the existing Codex transport/auth-refresh path. Bound raw SSE, require `response.completed`, preserve citation annotations, and label synthesis separately from source-page content; no experimental search endpoint or Exa fallback.
 - Apply the root manual companion's Codex replay sanitization in `openai/bodies.rs`; retain function-call and function-output items.
 - Parsed text, reasoning, tool, usage, or completion events determine semantic progress. Receiving bytes or Fast service-tier metadata alone does not.
 - Preserve call ids, partial arguments, response-item order, and terminal events. Keep SSE-event and argument buffers bounded; retry decisions belong above parsers.

@@ -11,7 +11,6 @@ use super::{
         normalize::normalize_for_snapshot_storage,
     },
     read_selector::{LineSelector, ReadSelector, split_selector_suffix},
-    url_fetch::{UrlFetchInput, fetch_url},
 };
 use crate::{
     cancellation::AgentCancellation,
@@ -451,7 +450,7 @@ impl ToolRuntime {
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ReadText> {
         if target.starts_with("http://") || target.starts_with("https://") {
-            return self.read_url(target, cancellation);
+            anyhow::bail!("read does not support HTTP(S) URLs; use web open with url instead");
         }
         if let Some(resource) = target.strip_prefix("skill://") {
             if resource.is_empty() {
@@ -558,35 +557,6 @@ impl ToolRuntime {
             content,
             metadata,
             truncated: false,
-        })
-    }
-
-    fn read_url(&self, url: &str, cancellation: &AgentCancellation) -> anyhow::Result<ReadText> {
-        let result = fetch_url(
-            UrlFetchInput {
-                url: url.to_string(),
-                max_tokens: None,
-            }
-            .validate()?,
-            cancellation,
-        )?;
-        if !result.success {
-            anyhow::bail!(result.content);
-        }
-        let mut metadata = Map::new();
-        if let Some(object) = result.metadata.as_object() {
-            metadata.extend(object.clone());
-        }
-        Ok(ReadText {
-            source: url.to_string(),
-            kind: "url",
-            content: result.content,
-            truncated: result
-                .metadata
-                .get(meta::TRUNCATED)
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            metadata,
         })
     }
 

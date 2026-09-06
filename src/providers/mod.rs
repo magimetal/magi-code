@@ -23,9 +23,11 @@ pub(crate) use factory::{
     provider_from_selection_with_settings_for_workload_with_resolved_auth,
     supported_custom_provider,
 };
+#[cfg(test)]
+pub(crate) use openai::CodexRefreshedAuth;
 pub(crate) use openai::{
-    CODEX_MODEL_CATALOG_CLIENT_VERSION, CodexRefreshedAuth, codex_account_id_for,
-    codex_sse_headers_with_routing_hint, normalize_codex_model,
+    CODEX_MODEL_CATALOG_CLIENT_VERSION, codex_account_id_for, codex_sse_headers_with_routing_hint,
+    normalize_codex_model,
 };
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 #[cfg(test)]

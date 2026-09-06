@@ -255,13 +255,13 @@ For image inspection, configure a vision model and optional byte limit:
 
 ### Web research
 
-`web` search and URL open require the process environment credential below. Cached open/find do not need a credential. There is no ax/dev-browser dependency or web extraction setting.
+With active `openai-codex`, `web` search uses the active model and existing Codex OAuth; no Exa key is needed. Other providers' search requires the process environment credential below. URL open fetches directly without credentials or an Exa key; cached open also needs no credential. Codex search rejects domain/date filters and returns synthesis with citations, not cached pages. There is no ax/dev-browser dependency or web extraction setting.
 
 ```sh
 EXA_API_KEY="<EXA_API_KEY>" magi-code --prompt "Use web to research current Rust release notes, cite sources."
 ```
 
-Use `EXA_API_KEY` only for `web`. Never put it in settings, auth records, sessions, hooks, fixtures, or prompts. Web research does not reuse other provider keys or OAuth and never falls back to MCP.
+Use `EXA_API_KEY` only for Exa-backed `web` operations. Never put it in settings, auth records, sessions, hooks, fixtures, or prompts. Codex OAuth is sent only to the Codex backend, never Exa. Web research never silently falls back between backends or to MCP.
 
 ### MCP servers
 
@@ -392,7 +392,7 @@ Existing `~/.mc` migrates on first launch only if `MC_HOME` is unset and `~/.mag
 | `ANTHROPIC_API_KEY` | Anthropic credential, before its saved API-key record. |
 | Custom `api_key_env_var` name | Secret custom-provider value read only at runtime. |
 | MCP `{env:VAR_NAME}` reference | Runtime HTTP header value; settings store only the reference. |
-| `EXA_API_KEY` | Secret process credential for web search and URL open. |
+| `EXA_API_KEY` | Secret process credential for non-Codex web search. URL open needs no API key. |
 | `HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH` | Optional local Herdr reporting. |
 
 Codex durable credentials use provider-keyed OAuth records, not API keys:
