@@ -358,6 +358,8 @@ pub(crate) struct MissionControlState {
     pub(crate) toast: Option<ToastState>,
     pub(crate) pending_model_catalog_request_id: Option<u64>,
     pub(crate) pending_usage_request_id: Option<u64>,
+    pub(crate) codex_quota_label: Option<String>,
+    pub(crate) last_agent_activity: Option<std::time::Instant>,
     pub(crate) pending_startup_critical_request_id: Option<u64>,
     pub(crate) pending_startup_decorative_request_id: Option<u64>,
     pub(crate) startup_prompt_queued: bool,

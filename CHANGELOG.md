@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
+- Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
 - Added Codex-backed `web` search using the active `openai-codex` model and existing login; other providers continue to use Exa.
 
 ### Changed
@@ -21,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Improved `@` file suggestions with filename-first ranking, explicit dotfolder targeting, shared tool ignore rules, and ordinary-file collection before dotfolder contents; always exclude `.git` internals.
 - Render Markdown tables in cards with aligned columns, bold headers, cell wrapping, and a vertical fallback for narrow cards.
 - Disabled MCP GET/SSE redirects so notification requests cannot forward configured headers or session identifiers to redirected destinations; added regression coverage.
+- Replaced `/usage`'s quota-axi dependency and Claude Code quota integration with direct Codex API requests using magi-code's login, bounded requests, and no stale-data fallback.
 
 ### Documentation
 

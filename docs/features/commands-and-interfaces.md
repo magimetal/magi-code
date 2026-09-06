@@ -80,7 +80,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/setmodel <provider>/<model-name>` | Validate against a discovered/cached catalog, switch provider/model, and persist settings. |
 | `/setmodel` | Open the model picker, also available with `Alt-M` while idle. |
 | `/models` | Enable/disable models in Mission Control. |
-| `/usage` | Show provider quota in Mission Control using `quota-axi --json`. |
+| `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
 | `/sessions` | Open the Mission Control session list and preview. |
 | `/skills`, `/tools`, `/subagents` | Enable/disable discovered items in Mission Control. |
 | `/mcp` | Toggle configured MCP servers; changes apply on the next launch, not `/new`. |
@@ -124,7 +124,7 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 `/mcp` lists each configured server's name, stdio/http type, and enabled checkbox. `Up`/`Down` selects, `Enter` saves `capabilities.mcp.<name>.enabled`, and `Esc` closes. It does not reconnect live managers.
 
-`/usage` runs `quota-axi --json` off the UI thread and reads schema v2. It shows percentage-remaining gauges and omits providers without displayable windows. If missing, it shows `npm install -g quota-axi`. `Esc`/`q` closes; arrows, `PgUp`/`PgDn`, `Home`, and `End` scroll. Session-switcher controls are in the [TUI guide](mission-control-tui.md#switch-or-export-a-session).
+`/usage` fetches Codex quota directly from `https://chatgpt.com/backend-api/wham/usage` off the UI thread using magi-code's stored Codex OAuth login. Each invocation requests fresh data; failures show an error rather than cached quota. It shows percentage-remaining gauges and reset times for the returned usage windows. No external CLI or Claude Code integration is used. Run `/login openai-codex` if authentication is missing or invalid. `Esc`/`q` closes; arrows, `PgUp`/`PgDn`, `Home`, and `End` scroll. Session-switcher controls are in the [TUI guide](mission-control-tui.md#switch-or-export-a-session).
 
 ### Available tools
 
