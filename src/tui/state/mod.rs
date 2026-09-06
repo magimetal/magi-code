@@ -183,6 +183,21 @@ pub(crate) struct ScrollViewStates {
     pub(crate) theme_modal: RefCell<tui_scrollview::ScrollViewState>,
 }
 
+/// One welcome layout and its current logo; never part of session history.
+#[derive(Debug)]
+pub(crate) struct WelcomeRenderCache {
+    pub(crate) key: (MissionControlTheme, u16, u16),
+    pub(crate) update_version: Option<String>,
+    pub(crate) update_notice: Option<ratatui::widgets::Paragraph<'static>>,
+    pub(crate) update_height: u16,
+    pub(crate) compact: bool,
+    pub(crate) logo_phase: Option<usize>,
+    pub(crate) logo: ratatui::widgets::Paragraph<'static>,
+    pub(crate) body: ratatui::widgets::Paragraph<'static>,
+    pub(crate) height: u16,
+    pub(crate) logo_height: u16,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SubagentCardSelection {
     pub(crate) task_id: Option<ActivityId>,
@@ -330,6 +345,9 @@ pub(crate) struct MissionControlState {
     pub(crate) fast_mode_rainbow_phase: usize,
     // Display-only clock for the empty-transcript welcome screen.
     pub(crate) welcome_animation_phase: usize,
+    pub(crate) welcome_render_cache: RefCell<Option<WelcomeRenderCache>>,
+    // Display-only update notice; never part of session history.
+    pub(crate) available_update_version: Option<String>,
     pub(crate) activity_motion: activity_motion::ActivityMotion,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) activity_follow_tail: bool,

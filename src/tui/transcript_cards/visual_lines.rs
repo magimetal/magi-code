@@ -841,15 +841,20 @@ fn append_wide_card_lines(
     let title = card_header_title(card);
     let status = display_status_mark(card);
     let display_width = usize::from(width);
+    let timestamp_trailing_width = usize::from(display_width > 1);
     let timestamp_text = timestamp
         .as_deref()
-        .map(|timestamp| truncate_to_display_width(timestamp, display_width))
+        .map(|timestamp| {
+            truncate_to_display_width(timestamp, display_width - timestamp_trailing_width)
+        })
         .filter(|timestamp| !timestamp.is_empty());
     let timestamp_width = timestamp_text
         .as_deref()
         .map(UnicodeWidthStr::width)
         .unwrap_or(0);
-    let timestamp_start = display_width.saturating_sub(timestamp_width);
+    let timestamp_start = display_width
+        .saturating_sub(timestamp_width)
+        .saturating_sub(timestamp_trailing_width);
     let prefix_limit = if timestamp_width == 0 {
         display_width
     } else {
@@ -915,6 +920,10 @@ fn append_wide_card_lines(
         header_spans.push(Span::styled(
             timestamp_text.expect("timestamp width implies timestamp text"),
             timestamp_header_style(card.role, active, theme),
+        ));
+        header_spans.push(Span::styled(
+            " ".repeat(timestamp_trailing_width),
+            Style::default().bg(header_background),
         ));
     } else {
         header_spans = pad_full_width_spans(header_spans, width);
