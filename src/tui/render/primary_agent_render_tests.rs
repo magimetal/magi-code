@@ -32,7 +32,7 @@ fn render_prompt_places_agent_alone_on_top_right_border() {
     let buffer = terminal.backend().buffer();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
     let agent = find_text(buffer, "[Shift-Tab] Agent: None").expect("agent title");
-    let prompt = find_text(buffer, "Session:     0(in)").expect("session usage footer");
+    let prompt = find_text(buffer, "Session:    0(in)").expect("session usage footer");
 
     assert_eq!(agent.1, layout.prompt.y);
     assert!(agent.0 > layout.prompt.x + layout.prompt.width / 2);
@@ -66,7 +66,7 @@ fn render_prompt_agent_label_uses_muted_non_bold_style() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let prompt = find_text(buffer, "Session:     0(in)").unwrap();
+    let prompt = find_text(buffer, "Session:    0(in)").unwrap();
     let agent = find_text(buffer, "[Shift-Tab]").unwrap();
 
     assert_eq!(

@@ -55,15 +55,15 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             toggle_area,
         );
     }
-    let workspace_y = title_area.y.saturating_add(1);
-    if workspace_y < area.bottom() {
+    let branch_y = title_area.y.saturating_add(1);
+    if branch_y < area.bottom() {
         frame.render_widget(
             Paragraph::new(Line::styled(
-                format!(" {}", super::header::workspace_text(state)),
+                format!(" {}", super::header::branch_text(state)),
                 theme.muted(false),
             ))
             .style(theme.pane()),
-            Rect::new(title_area.x, workspace_y, title_area.width, 1),
+            Rect::new(title_area.x, branch_y, title_area.width, 1),
         );
     }
     // Projection uses reverse tail distance; widget state uses top-origin offset
@@ -122,7 +122,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     #[test]
-    fn workspace_header_sits_below_session_with_blank_row_before_content() {
+    fn branch_header_sits_below_session_with_blank_row_before_content() {
         let state = MissionControlState {
             footer_session: "session-a".into(),
             footer_cwd: "/repo".into(),
@@ -137,14 +137,16 @@ mod tests {
             .unwrap();
         let buffer = terminal.backend().buffer();
         let session = find_text(buffer, "Session: session-a").unwrap();
-        let workspace = find_text(buffer, "Cwd: /repo • Branch: main").unwrap();
-        assert_eq!(workspace, (session.0, session.1 + 1));
-        assert_eq!(Some(buffer[workspace].fg), state.theme.muted(false).fg);
+        let branch = find_text(buffer, "Branch: main").unwrap();
+        assert!(find_text(buffer, "Cwd:").is_none());
+        assert!(find_text(buffer, "/repo").is_none());
+        assert_eq!(branch, (session.0, session.1 + 1));
+        assert_eq!(Some(buffer[branch].fg), state.theme.muted(false).fg);
         for x in area.x..area.right() {
-            assert_eq!(buffer[(x, workspace.1 + 1)].symbol(), " ");
+            assert_eq!(buffer[(x, branch.1 + 1)].symbol(), " ");
         }
         let body = find_text(buffer, "transcript body").unwrap();
-        assert!(body.1 > workspace.1 + 1);
+        assert!(body.1 > branch.1 + 1);
     }
 
     #[test]

@@ -71,7 +71,7 @@ fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
         }
         spans.push(field);
     }
-    spans.push(Span::styled(" • Current Context: ", muted));
+    spans.push(Span::styled(" • Current Ctx: ", muted));
     spans.push(Span::styled(context, muted.fg(state.theme.text_status())));
     spans.push(Span::styled(" ", muted));
     if show_bar {
@@ -222,7 +222,7 @@ mod tests {
     fn wide_footer_places_usage_and_full_context_left_of_version() {
         let row = footer_row(160, &footer_state());
         assert!(
-            row.contains(" Session:     0(in)│    0(out)│   —(cache) • Current Context: 62% [######..|.] 200k • Compact at 80% "),
+            row.contains(" Session:    0(in)│   0(out)│   —(cache) • Current Ctx: 62% [######..|.] 200k • Compact at 80% "),
             "{row}"
         );
         assert!(
@@ -239,7 +239,7 @@ mod tests {
         let state = footer_state();
         let row = footer_row(80, &state);
         assert!(
-            row.contains("Session:     0(in)│    0(out)│   —(cache) • Current Contex…"),
+            row.contains("Session:    0(in)│   0(out)│   —(cache) • Current Ctx: 62%…"),
             "{row}"
         );
         assert!(
@@ -278,9 +278,26 @@ mod tests {
         assert!(
             footer_text(&state, true)
                 .to_string()
-                .contains("Current Context: —% [..........] —")
+                .contains("Current Ctx: —% [..........] —")
         );
-        for tokens in [0, 999, 1_000, 999_499, 999_999, 1_000_000, u64::MAX] {
+        for tokens in [
+            0,
+            9,
+            99,
+            999,
+            1_000,
+            9_000,
+            99_000,
+            999_499,
+            999_999,
+            1_000_000,
+            99_000_000,
+            999_000_000,
+            9_000_000_000,
+            99_000_000_000,
+            999_000_000_000,
+            u64::MAX,
+        ] {
             let usage = NormalizedUsageSnapshot {
                 effective_input: tokens,
                 output: tokens,
@@ -289,7 +306,7 @@ mod tests {
             };
             for cache in [None, Some(0), Some(76), Some(100)] {
                 let label = session_usage_fields(usage, cache).join("│");
-                assert_eq!(label.width(), 32, "{label}");
+                assert_eq!(label.width(), 30, "{label}");
                 assert!(!label.contains("partial"));
             }
         }
@@ -341,19 +358,19 @@ mod tests {
         state.auto_compaction.threshold_tokens = Some(100_000);
         let text = footer_text(&state, true).to_string();
         assert!(
-            text.contains("Current Context: 62% [#####|....] 200k • Compact at 100k tokens"),
+            text.contains("Current Ctx: 62% [#####|....] 200k • Compact at 100k tokens"),
             "{text}"
         );
         state.auto_compaction.threshold_tokens = Some(180_000);
         let text = footer_text(&state, true).to_string();
         assert!(
-            text.contains("Current Context: 62% [######..|.] 200k • Compact at 80%"),
+            text.contains("Current Ctx: 62% [######..|.] 200k • Compact at 80%"),
             "{text}"
         );
         state.auto_compaction.enabled = false;
         let text = footer_text(&state, true).to_string();
         assert!(
-            text.contains("Current Context: 62% [######....] 200k • Auto off"),
+            text.contains("Current Ctx: 62% [######....] 200k • Auto off"),
             "{text}"
         );
         let auto = crate::config::AutoCompactionSettings {

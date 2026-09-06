@@ -10,18 +10,13 @@ use ratatui::{
     widgets::{Clear, Paragraph, Wrap},
 };
 
-pub(super) fn workspace_text(state: &MissionControlState) -> String {
-    let mut text = format!("Cwd: {}", state.footer_cwd);
-    if let Some(branch) = state
+pub(super) fn branch_text(state: &MissionControlState) -> String {
+    state
         .footer_git_branch
         .as_deref()
         .filter(|branch| !branch.is_empty())
-    {
-        text.push_str(PADDED_INLINE_SEPARATOR);
-        text.push_str("Branch: ");
-        text.push_str(branch);
-    }
-    text
+        .map(|branch| format!("Branch: {branch}"))
+        .unwrap_or_default()
 }
 
 fn footer_right_text(_state: &MissionControlState) -> String {
@@ -72,14 +67,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn workspace_header_omits_missing_or_empty_branch() {
+    fn branch_header_omits_directory() {
+        let state = MissionControlState {
+            footer_cwd: "/repo".to_string(),
+            footer_git_branch: Some("main".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(branch_text(&state), "Branch: main");
+    }
+
+    #[test]
+    fn branch_header_is_empty_for_missing_or_empty_branch() {
         for branch in [None, Some(String::new())] {
             let state = MissionControlState {
                 footer_cwd: "/repo".to_string(),
                 footer_git_branch: branch,
                 ..Default::default()
             };
-            assert_eq!(workspace_text(&state), "Cwd: /repo");
+            assert_eq!(branch_text(&state), "");
         }
     }
 

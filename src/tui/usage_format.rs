@@ -24,8 +24,8 @@ pub(super) fn usage_fields(
     cache_percent: Option<u64>,
 ) -> [String; 3] {
     [
-        format!("{:>5}(in)", compact_tokens(usage.effective_input)),
-        format!("{:>5}(out)", compact_tokens(usage.output)),
+        format!("{:>4}(in)", compact_tokens(usage.effective_input)),
+        format!("{:>4}(out)", compact_tokens(usage.output)),
         cache_percent_field(cache_percent),
     ]
 }
