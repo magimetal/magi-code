@@ -40,7 +40,7 @@ python3 scripts/profile_cpu.py --self-test
 
 ## Mission Control render pipeline
 
-Default render profiling is credential-free and uses Ratatui `TestBackend`; it does not enter raw mode, alternate screen, provider transport, network, or real stdout ANSI output. Baseline results live in [`docs/features/cpu-benchmark-history.md`](cpu-benchmark-history.md#render-pipeline-history).
+Default render profiling is credential-free and uses Ratatui `TestBackend`; it does not enter raw mode, alternate screen, provider transport, network, or real stdout ANSI output. Historical baseline results live in [`docs/archive/cpu-benchmark-history.md`](../archive/cpu-benchmark-history.md#render-pipeline-history).
 
 Run full harness through Python wrapper:
 
@@ -91,8 +91,8 @@ Metrics:
 | --- | --- | --- |
 | `terminal_draw_ms` | end-to-end `Terminal::draw` wall time in default `TestBackend` mode | closest process-side total draw number for baseline tables |
 | `controlled_draw_ms` | phase-instrumented manual frame path wall time | use when comparing `render_draw_ms`, `diff_ms`, backend draw, write, and flush phases |
-| `render_draw_ms` | Mission Control `render::draw` CPU time | current bottleneck; baseline shows 71-82% of p50 frame time |
-| `diff_ms` | Ratatui buffer diff duration | not current bottleneck; baseline stays 0.049-0.111 ms |
+| `render_draw_ms` | Mission Control `render::draw` CPU time | historical baseline bottleneck: 71-82% of p50 frame time; rerun to assess current cost |
+| `diff_ms` | Ratatui buffer diff duration | not the historical baseline bottleneck: 0.049-0.111 ms |
 | `diff_cells` | changed-cell count emitted by Ratatui diff | high values can raise terminal output, but baseline resize still diffed 7995 cells in 0.111 ms p50 |
 | `changed_cell_ratio` | changed cells divided by terminal area | resize/modal first frames should be high; steady idle should be near zero |
 | `backend_draw_ms` | backend `draw` call duration inside controlled path | zero/near-zero for `TestBackend`; useful for crossterm modes |
@@ -114,7 +114,7 @@ Interpretation rules:
 | scenario | harness | exercises |
 | --- | --- | --- |
 | startup_discovery | `profile_cpu_startup_discovery` | `src/config`, `src/instructions`, `src/skills`, `src/sessions`, `src/model_catalog` local cache reads |
-| provider_sse_parser | `profile_cpu_sse_parser` | `src/providers/stream.rs::StreamParser` using Responses and Chat Completions SSE fixtures |
+| provider_sse_parser | `profile_cpu_sse_parser` | `src/providers/stream/mod.rs::StreamParser` using Responses and Chat Completions SSE fixtures |
 | rendering_heavy_transcript | `profile_cpu_rendering_heavy_transcript` | `src/tui/state`, `src/tui/render/transcript.rs`, `src/rendering/markup.rs`, `src/rendering/highlight.rs` |
 | tui_render_pipeline | `profile_tui_render_pipeline` | full Mission Control `Terminal::draw`, controlled `render::draw`, Ratatui diff, TestBackend/crossterm byte and flush accounting |
 | tui_streaming_simulation | `profile_cpu_tui_streaming_simulation` | assistant deltas, activity events, transcript/activity caches |
@@ -179,7 +179,7 @@ perf script | stackcollapse-perf.pl > target/profiling/issue-48/tui-streaming.fo
 flamegraph.pl target/profiling/issue-48/tui-streaming.folded > target/profiling/issue-48/tui-streaming.svg
 ```
 
-## Issue #48 baseline
+## Issue #48 historical baseline
 
 Machine baseline from `target/profiling/issue-48/profile-results.json` generated on 2026-05-31T07:32:23Z. macOS stack samples were collected with `/usr/bin/sample` for all synthetic harness scenarios plus idle TUI under a non-interactive `/usr/bin/script` PTY. The Linux profiler was not run on this Darwin host.
 
@@ -194,6 +194,8 @@ Machine baseline from `target/profiling/issue-48/profile-results.json` generated
 
 ## Hotspot report
 
+Historical findings from the Issue #48 baseline above. Source paths, symbols, and priorities reflect that run, not a current bottleneck assessment.
+
 | scenario | source file | function/symbol | metric type | metric value | profiler artifact | impact | confidence | follow-up priority |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | idle Mission Control TUI | `src/tui/mod.rs` + crossterm event path | `MissionControlApp::run` / `crossterm::event::poll` / `kevent` | macOS `sample` stack + `ps` CPU | 6832/6853 samples blocked in `kevent`; 0.4% -> 0.1% CPU around 8 s sample | `target/profiling/issue-48/idle-tui-pty.sample.txt`; `target/profiling/issue-48/idle-tui-pty-summary.json` | idle loop appears mostly blocked on terminal events under PTY; low idle CPU on this machine | High for PTY evidence; physical-terminal wakeups still optional confirmation | P2 |
@@ -204,7 +206,7 @@ Machine baseline from `target/profiling/issue-48/profile-results.json` generated
 | startup_discovery | `src/sessions/mod.rs` + `src/skills/mod.rs` | `SessionManager::list` / `discover_skills` / `discover_agents` | macOS `sample` stack | 5750 samples in `SessionManager::list`; 303 + 301 in `discover_skills`; 83 + 79 in `discover_agents` | `target/profiling/issue-48/startup_discovery.sample.txt` | startup scales with local session count first, then skill/instruction discovery | High | P2 |
 | tool_timeout_cleanup | `src/tools/process.rs` | `terminate_child_tree_and_wait` / `poll_process_group_exit` / `signal_process_group` | macOS `sample` stack | 4525 samples in `terminate_child_tree_and_wait`; 3772 in `poll_process_group_exit`; 693 in `signal_process_group` | `target/profiling/issue-48/tool_timeout_cleanup.sample.txt` | timeout cleanup cost dominated by sleep/process polling and subprocess probes | High | P3 |
 
-## CPU-reduction priority order
+## Historical CPU-reduction priority order
 
 1. P1: reduce repeated transcript markdown/render projection in heavy transcript and streaming paths. Expected user impact: smoother long-answer TUI and lower redraw CPU.
 2. P1: reduce activity visible-node clone/rebuild churn in streaming paths. Expected user impact: lower CPU during tool-heavy runs.

@@ -1,8 +1,10 @@
-# Release archive
+# Documentation archive
 
-These records preserve earlier release plans and procedures, not current instructions or proof of publication.
+These records preserve past measurements, acceptance results and release procedures. They are not current instructions or proof of readiness or publication.
 
 - [Historical version records and prior guide](releases.md)
 - [First crates.io publication runbook](first-publication.md)
+- [CPU benchmark history](cpu-benchmark-history.md)
+- [Persistent backend acceptance for #505](persistent-backend-acceptance-505.md)
 
 For new releases, use the [current release procedure](../release.md).

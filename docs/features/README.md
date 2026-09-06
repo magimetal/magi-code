@@ -38,13 +38,13 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [Session replay reuse](session-replay-reuse.md): reuse replay data across requests.
 - [Risk-based testing](risk-based-testing.md): test commands, coverage priorities, and CI checks.
 - [Persistent service core](persistent-service-core.md): in-process adapter lifecycle, ownership, bounded queues, and recovery after disconnects.
-- [Persistent backend release evidence](persistent-backend-readiness.md): macOS/Linux lifecycle suites, fixture revisions, and unavailable readiness gates.
+- [Persistent backend release checks](persistent-backend-readiness.md): macOS/Linux lifecycle suites and required release evidence.
 - [Duplicate detection](duplicate-detection.md): find repeated code and documentation.
 - [Prompt-cache audit scripts](prompt-cache-audit-scripts.md): static checks and optional live cache checks.
-- [CPU hotspot profiling](cpu-hotspot-profiling.md) and [benchmark history](cpu-benchmark-history.md).
-- [Memory usage profiling](memory-usage-profiling.md) and [benchmark history](memory-benchmark-history.md).
+- [CPU hotspot profiling](cpu-hotspot-profiling.md): collect and compare CPU measurements.
+- [Memory usage profiling](memory-usage-profiling.md): collect and compare memory measurements.
 - [Repeated setup benchmarks](repeated-setup-benchmarks.md): measure startup and repeated setup work.
-- [File and content-search benchmarks](fff-benchmarks.md): measure search performance and interpret results.
+- [Historical records](../archive/index.md): past benchmarks and release acceptance evidence.
 
 ## Editing these docs
 

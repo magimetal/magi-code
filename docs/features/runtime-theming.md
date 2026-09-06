@@ -184,8 +184,8 @@ In Mission Control, `/theme` opens the picker. Type to search, use the arrows to
 
 ## Motion and output
 
-`interface.no_color` disables color codes and color values. In human rich output, Opaline modifier-only SGR (such as bold) may remain where a style modifier applies. Plain and machine formats remain unstyled and ANSI-free.
+`interface.no_color` disables colors. Mission Control retains style modifiers such as bold where they apply.
 
-Rich output applies semantic roles to headers, assistant and thinking bodies, tool bodies, metadata, diagnostic levels, Markdown, syntax, and diffs. ANSI is lowered to truecolor, 256-color, or 16-color according to the detected depth. Plain and machine formats are unstyled and ANSI-free. Theme data is display-only and never enters sessions, provider requests, tool arguments/results, or protocol output.
+Mission Control applies semantic roles to headers, assistant and thinking bodies, tool bodies, metadata, diagnostic levels, Markdown, syntax, and diffs. Colors are lowered to truecolor, 256-color, or 16-color according to the detected depth. Theme data is display-only and never enters sessions, provider requests, tool arguments/results, or protocol output.
 
 The PRD remains Active and pending final acceptance verification; implementation behavior is documented here: `docs/prd/0079-full-runtime-theming-custom-themes-and-reduced-motion.md`.

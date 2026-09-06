@@ -8,7 +8,7 @@
 - Keep `settings.json` non-secret. Use environment references for sensitive MCP HTTP headers and store MCP OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`.
 - Use provider-keyed auth: Codex requires OAuth; Anthropic uses `ANTHROPIC_API_KEY` or the `anthropic` API-key record. OpenAI keys are not substitutes for either.
 - Prefer environment variables for short-lived tests and private `auth.json` for longer-lived use. On Unix, it must be owner-only (`0600` or stricter); CLI writes use `0600` and reject symlinked auth files before parsing.
-- Provider credentials authenticate assistant transport only, never Cargo, Git, or GitHub. Cargo installation uses Cargo's own authentication and is not performed by magi-code.
+- Provider credentials authenticate assistant transport only, never Cargo, Git, or GitHub. The magi-code updater invokes `cargo install`; Cargo uses its own authentication.
 - `web` reads `EXA_API_KEY` only from the process environment, not settings/auth files or other provider keys.
 - Set `MC_HOME` to isolate test config/state; otherwise files live under `~/.magi-code`. To inspect broad legacy session permissions, run `magi-code sessions repair-permissions --dry-run`. The repair never follows links or recurses and fails closed on unsafe layouts. See [Troubleshooting](troubleshooting.md#session-context-and-skill-problems).
 

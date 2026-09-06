@@ -1,8 +1,8 @@
-# CPU Benchmark History
+# CPU benchmark history
 
-This history tracks CPU profiling runs for issue #48 follow-up and regression checks. The workflow is in [`docs/features/cpu-hotspot-profiling.md`](cpu-hotspot-profiling.md).
+Archived measurements from issue #48 and render-pipeline profiling. These results describe the recorded runs, not the current checkout. Use the [CPU profiling guide](../features/cpu-hotspot-profiling.md) for current instructions.
 
-## Regenerate
+## Recorded workflow
 
 ```sh
 python3 scripts/profile_cpu.py --repo . --all --min-seconds 3
@@ -24,9 +24,9 @@ The default run is offline and credential-free: it uses a temporary `MC_HOME`, s
 | --- | --- | --- | --- | --- |
 | Issue #48 baseline | 2026-05-31T07:32:23Z | unknown | `docs/features/cpu-hotspot-profiling.md` | First captured machine baseline. |
 | Pre-optimization regression | 2026-06-10T04:45:47Z | `3bc35b10` | handoff values; prior `target/profiling/issue-48/profile-results.json` overwritten by latest run | Regression snapshot before CPU work. |
-| Current post-optimization | 2026-06-10T05:14:58.035329+00:00 | `3bc35b10d0f0c93d56609f71ce11192df4f84e43` | `target/profiling/issue-48/profile-results.json`; `target/profiling/issue-48/profile-summary.md` | Latest local artifact in this checkout. |
+| Post-optimization snapshot | 2026-06-10T05:14:58.035329+00:00 | `3bc35b10d0f0c93d56609f71ce11192df4f84e43` | `target/profiling/issue-48/profile-results.json`; `target/profiling/issue-48/profile-summary.md` | Recorded local artifact; not evidence for later revisions. |
 
-Platform for all rows: Darwin 25.5.0 arm64, Rust release profile. Current artifact uses `rustc 1.95.0 (59807616e 2026-04-14)`.
+Platform for all rows: Darwin 25.5.0 arm64, Rust release profile. The post-optimization artifact used `rustc 1.95.0 (59807616e 2026-04-14)`.
 
 ## Scenario history
 
@@ -36,25 +36,25 @@ Higher `iterations/sec` means better throughput for the same scenario. Compare r
 | --- | --- | ---: | ---: | ---: | --- | ---: |
 | startup_discovery | Issue #48 baseline | 3000 | 4401 | 1467.0 | discovered_items | 563618466 |
 | startup_discovery | Pre-optimization regression | 3021 | 1663 | 550.5 | discovered_items | 212973758 |
-| startup_discovery | Current post-optimization | 3000 | 2643 | 881.0 | discovered_items | 338478438 |
+| startup_discovery | Post-optimization snapshot | 3000 | 2643 | 881.0 | discovered_items | 338478438 |
 | provider_sse_parser | Issue #48 baseline | 3000 | 102104 | 34034.7 | events_parsed | 1735768 |
 | provider_sse_parser | Pre-optimization regression | 3012 | 4253 | 1412.0 | events_parsed | 72301 |
-| provider_sse_parser | Current post-optimization | 3000 | 69873 | 23291.0 | events_parsed | 1187841 |
+| provider_sse_parser | Post-optimization snapshot | 3000 | 69873 | 23291.0 | events_parsed | 1187841 |
 | rendering_heavy_transcript | Issue #48 baseline | 3001 | 263 | 87.6 | rendered_units | 956268 |
 | rendering_heavy_transcript | Pre-optimization regression | 3334 | 25 | 7.5 | rendered_units | 103900 |
-| rendering_heavy_transcript | Current post-optimization | 3001 | 156 | 52.0 | rendered_units | 648336 |
+| rendering_heavy_transcript | Post-optimization snapshot | 3001 | 156 | 52.0 | rendered_units | 648336 |
 | tui_streaming_simulation | Issue #48 baseline | 3000 | 1059 | 353.0 | state_units | 277458 |
 | tui_streaming_simulation | Pre-optimization regression | 3013 | 153 | 50.8 | state_units | 41616 |
-| tui_streaming_simulation | Current post-optimization | 3001 | 728 | 242.6 | state_units | 198016 |
+| tui_streaming_simulation | Post-optimization snapshot | 3001 | 728 | 242.6 | state_units | 198016 |
 | tool_timeout_cleanup | Issue #48 baseline | 3020 | 127 | 42.1 | cleanup_units | 254 |
 | tool_timeout_cleanup | Pre-optimization regression | 3024 | 90 | 29.8 | cleanup_units | 161 |
-| tool_timeout_cleanup | Current post-optimization | 3011 | 138 | 45.8 | cleanup_units | 276 |
+| tool_timeout_cleanup | Post-optimization snapshot | 3011 | 138 | 45.8 | cleanup_units | 276 |
 
-## Current deltas
+## Recorded deltas
 
 Deltas use `iterations/sec` because scenario metric units differ.
 
-| scenario | current vs pre-optimization | current vs Issue #48 baseline |
+| scenario | post-optimization vs pre-optimization | post-optimization vs Issue #48 baseline |
 | --- | ---: | ---: |
 | startup_discovery | +60% | -40% |
 | provider_sse_parser | +1549% | -32% |
@@ -79,7 +79,7 @@ Source: reported full render-pipeline harness run via `python3 scripts/profile_c
 | modal_open | 1167 | 0.319 | 0.052 | 0 (first frame 1532) | 0.375 |
 | resize 160x50 | 1669 | 0.426 | 0.111 | 7995 | 0.599 |
 
-Findings:
+Findings from this recorded baseline:
 
 - Render CPU dominates every scenario: `render_draw_ms` accounts for roughly 71-82% of p50 frame time.
 - Ratatui diff is not the bottleneck: p50 diff stays at 0.049-0.111 ms, including resize with 7995 changed cells.
@@ -97,7 +97,7 @@ Findings:
 | modal_open | Full 5-second baseline | test | included in 8170 | 1167 | 0.319 | 0.052 | 0; first frame 1532 | 0.375 | 0 |
 | resize 160x50 | Full 5-second baseline | test | included in 8170 | 1669 | 0.426 | 0.111 | 7995 | 0.599 | 0 |
 
-## Update rules
+## Original recording rules
 
 1. Run the command above on the same machine and profile when possible.
 2. Copy `generated_at`, commit, platform, Rust version, and per-scenario rows from `profile-results.json`.

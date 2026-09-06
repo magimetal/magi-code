@@ -69,7 +69,7 @@ Unit normalization: Darwin reports `ru_maxrss` in bytes; Linux reports KiB. The 
 python3 scripts/profile_memory.py --repo . --all --iterations 1
 ```
 
-3. Copy rows from `target/profiling/memory/profile-results.json` into [`memory-benchmark-history.md`](memory-benchmark-history.md).
+3. Save measured rows from `target/profiling/memory/profile-results.json` with the run timestamp, commit, platform, Rust version and profile in your comparison record. Preserve earlier measurements; mark missing values `unknown` rather than inferring them. Keep raw artifacts out of Git.
 4. Investigate a >5% peak RSS increase versus the previous comparable run; it is not a CI gate.
 5. Use `profile-summary.md` for quick review and scenario logs for harness output.
 

@@ -3,7 +3,7 @@
 - **Status:** Superseded by ADR-0062
 - **Date:** 2026-06-14
 - **Decision Maker:** Magi Metal
-- **Related:** [ADR-0034](0034-accept-deterministic-ffgrep-contract-for-future-fff-backend.md); [ADR-0062](0062-native-bounded-ranked-grep.md); [Tools and safety model](../features/tools-and-safety.md); [FFF benchmarks](../features/fff-benchmarks.md)
+- **Related:** [ADR-0034](0034-accept-deterministic-ffgrep-contract-for-future-fff-backend.md); [ADR-0062](0062-native-bounded-ranked-grep.md); [Tools and safety model](../features/tools-and-safety.md)
 - **Supersedes:** ADR-0034
 
 > Historical decision. ADR-0062 defines the current native bounded `grep`/`ffgrep` contract and supersedes this ADR for content-search behavior.

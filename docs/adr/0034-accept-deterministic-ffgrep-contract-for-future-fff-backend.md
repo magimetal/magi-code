@@ -3,7 +3,7 @@
 - **Status:** Superseded by ADR-0038
 - **Date:** 2026-06-09
 - **Decision Maker:** Magi Metal
-- **Related:** [FFF benchmarks](../features/fff-benchmarks.md); [FFF-backed ffgrep backend prototype plan](../plans/fff-ffgrep-backend-prototype-plan.md); [FFF integration plan](../plans/fff-integration-plan.md); [`src/tools/grep.rs`](../../src/tools/grep.rs); [`src/tools/fff.rs`](../../src/tools/fff.rs)
+- **Related:** [FFF-backed ffgrep backend prototype plan](../plans/fff-ffgrep-backend-prototype-plan.md); [FFF integration plan](../plans/fff-integration-plan.md); [`src/tools/grep.rs`](../../src/tools/grep.rs); [`src/tools/fff.rs`](../../src/tools/fff.rs)
 - **Supersedes:** None
 - **Superseded by:** ADR-0038
 

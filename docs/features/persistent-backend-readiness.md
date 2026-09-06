@@ -1,22 +1,15 @@
 # Persistent backend release evidence
 
-Scope: [#505](https://github.com/magimetal/magi-code/issues/505), under
-[parent #500](https://github.com/magimetal/magi-code/issues/500).
-Release readiness is not established. The coordinator, Unix adapter and
-writer exclusion exist; adding CI does not establish a macOS/Linux pass or frontend completion.
-This supplements the [normal release procedure](../release.md); it does not replace it.
+Use this guide to collect evidence for each release candidate. It supplements,
+not replaces, the [normal release procedure](../release.md); it does not declare
+any candidate ready. Past results and issue context are recorded separately in
+the [#505 acceptance archive](../archive/persistent-backend-acceptance-505.md).
 
 ## Evidence matrix
 
 The [CI lifecycle-evidence job](../../.github/workflows/ci.yml) runs the same
 partitions on `ubuntu-latest` and `macos-latest`, using Rust 1.88.0, isolated test
 stores and synthetic workers. No live provider credentials are required.
-Local macOS verification passed `cargo test --quiet`, `cargo check --quiet`,
-`cargo fmt --check`, and `cargo clippy --all-targets --all-features -- -D warnings`.
-[CI run 34008178878](https://github.com/magimetal/magi-code/actions/runs/34008178878)
-did not start its jobs because of the billing/spending limit, so there is no CI pass or OS
-artifact. Linux execution is excluded from this acceptance scope by the user;
-local results do not establish Linux or packaged-launch support.
 
 | Contract / race | Exact suite and evidence boundary |
 | --- | --- |
@@ -33,20 +26,20 @@ local results do not establish Linux or packaged-launch support.
 | Stdio v1 regression and consumer decoding | `service::` plus `cargo test --locked --quiet --test service_conformance`; [v1 fixture contract](../../tests/fixtures/application_service/README.md). The consumer suite is not a v2 adapter test. |
 | V2 claim-before/after-terminal, uncertain outcomes, duplicate intent, stale grants, auth/settings expectations | `python3 tests/fixtures/application_service/persistent_v2/check_vectors.py`; [schema-2 vectors](../../tests/fixtures/application_service/persistent_v2/README.md). Structure and narrow consumer projection only; no server execution or Swift compatibility claim. |
 
-### Acceptance checklist
+### Candidate acceptance checklist
 
-- [x] Local process/coordinator acceptance tests above pass on macOS.
-- [x] Full suite, build, formatting and Clippy pass for the combined changes.
-- [ ] Successful CI artifacts for the exact candidate; linked run never started.
-- [ ] Privileged distinct-user security setup and supported-launch/resource evidence below.
-- [ ] Linux OS evidence before claiming Linux readiness; excluded from this local acceptance scope.
+Complete this checklist anew for the exact candidate; no prior result carries forward.
 
-### Fixture revision and artifacts
+- [ ] Record the candidate commit and run the normal release checks.
+- [ ] Review successful lifecycle CI artifacts for each claimed platform.
+- [ ] Collect distinct-user security and supported-launch/resource evidence below.
+- [ ] Require Linux OS evidence before claiming Linux readiness.
+- [ ] Record separate packaging and frontend evidence for any such release claims.
 
-Baseline fixture revisions (wire, fixture schema and package versions are distinct):
+### Fixture identity and artifacts
 
-- V1/schema 1: commit `066483319b762e166a8e4defced56650e9186ef3`.
-- V2/schema 2: commit `62577fdacc91b6d52be4ef447ed8ef0ef16d67ea`.
+Wire, fixture schema and package versions are distinct. Record the candidate's
+fixture Git blob IDs rather than relying on historical baseline revisions.
 
 Each platform uploads `lifecycle-evidence-<runner>-<commit>-<attempt>` for 30 days:
 `identity.txt` records the tested commit, runner/kernel, Rust/Cargo versions and
@@ -71,20 +64,19 @@ refuse, not kill or start a parallel version. Rollback uses the same procedure.
 Disconnect is not Stop; uncertain acceptance requires lookup/reconciliation,
 never automatic prompt replay.
 
-## Unavailable release gates
+## Release evidence requirements
 
-| Gate | Evidence still required |
+| Gate | Required evidence and limits |
 | --- | --- |
-| OS lifecycle artifacts | Successful artifacts for the exact release candidate remain missing. Focused local macOS passes are not CI artifacts; Linux execution is user-excluded here and remains required before claiming Linux readiness. |
-| Cross-UID rejection | Controlled distinct-user test requires privileged setup on each claimed platform; same-user socket tests are insufficient. Not established by this local run. |
+| OS lifecycle artifacts | Successful artifacts for the exact release candidate on each claimed platform. Local macOS passes do not replace CI artifacts or establish Linux readiness. |
+| Cross-UID rejection | Controlled distinct-user test requires privileged setup on each claimed platform; same-user socket tests are insufficient. |
 | Resource/lifetime deployment checks | Memory/thread/descriptor bounds under sustained reconnect and slow-client load, plus the intended supported launcher policy. Existing queue and descriptor tests are narrower. Forced session/cgroup teardown, logout and reboot are unsupported contexts, not promised survival gates; `setsid()` cannot escape cgroup teardown. |
 | Trusted distribution and activation (separate packaging gate) | Actual signed/notarized macOS helper and Linux release digest/installation checks, Finder/GUI environment/auth behavior, and packaged upgrade/rollback. Local staged-executable tests are not packaging evidence; these signed/live frontend checks do not block backend API publication. |
-| Companion v2 integration | [Companion #12](https://github.com/magimetal/magi-companion/issues/12) and [#13](https://github.com/magimetal/magi-companion/issues/13): production decoding, complete-event/bound preflight, reconnect/Stop/uncertainty UX, and helper integration evidence. Rust vectors do not complete these follow-ups. |
+| Companion v2 integration | Production decoding, complete-event/bound preflight, reconnect/Stop/uncertainty UX, and helper integration evidence. Rust vectors do not establish frontend integration; historical issue links are in the [acceptance archive](../archive/persistent-backend-acceptance-505.md#issue-context). |
 | Physical Mission Control / frontend behavior | Actual terminal and GUI handoff validation; synthetic backend tests cannot establish frontend completion. |
 
 Backend readiness requires the backend lifecycle, security and supported-launch
 evidence above. Companion integration and signed/live frontend gates are separate:
 they do not block backend API publication or a tested backend-ready milestone.
-Parent #500 remains open until both backend and Companion gates are complete.
 Logout, reboot, execution continuation after crash or forced session/cgroup kill,
 and live writer takeover remain outside the supported contract.
