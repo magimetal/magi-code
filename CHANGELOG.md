@@ -9,11 +9,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added macOS/Linux lifecycle CI partitions with per-platform logs, test outcomes and fixture identities for persistent-backend release review (issue #505).
-- Added process regressions for crash recovery with unknown operation outcomes, busy daemon reuse, incompatible stop refusal, and stalled handshake expiry (issue #505).
+- Added local acceptance regressions for active-turn crash without replay, staged activation, uninitialized connection expiry, claim sequencing, synthetic login-commit cleanup, standalone writer admission, production persistence-failure reporting and automatic idle admission ordering (issue #505).
 
 ### Documentation
 
-- Added a backend readiness evidence matrix, launch/upgrade links and explicit unavailable release gates; clarified implemented Unix transport status without claiming platform passes or Companion completion (issue #505).
+- Updated backend readiness with passing local macOS checks and [CI run 34008178878](https://github.com/magimetal/magi-code/actions/runs/34008178878) blocked before jobs started by billing/spending limits. Distinguished missing OS/security evidence from separate packaging/Companion gates (issue #505).
 
 ## [0.76.0] - 2026-09-05
 

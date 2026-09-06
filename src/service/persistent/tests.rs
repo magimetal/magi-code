@@ -2,6 +2,8 @@
 mod admission_tests;
 #[path = "auth_tests.rs"]
 mod auth_tests;
+#[path = "handoff_tests.rs"]
+mod handoff_tests;
 
 use super::*;
 use crate::service::{
@@ -18,8 +20,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
 fn runtime(temp: &TempDir) -> Arc<ServiceRuntime> {
-    let paths =
-        McPaths::from_root_and_project_dir(temp.path().join("state"), temp.path().to_owned());
+    runtime_at_path(temp.path())
+}
+
+fn runtime_at_path(root: &std::path::Path) -> Arc<ServiceRuntime> {
+    let paths = McPaths::from_root_and_project_dir(root.join("state"), root.to_owned());
     paths.ensure_runtime_dirs().unwrap();
     Arc::new(ServiceRuntime {
         config: EffectiveConfig {
@@ -36,7 +41,7 @@ fn runtime(temp: &TempDir) -> Arc<ServiceRuntime> {
         instructions: vec![],
         skills: SkillDiscovery::default(),
         session_manager: SessionManager::new(paths.sessions),
-        cwd: temp.path().to_owned(),
+        cwd: root.to_owned(),
         mcp: None,
     })
 }
@@ -229,19 +234,15 @@ fn install_tool_worker(
 impl PersistentService {
     /// Socket tests use the real coordinator with an offline, explicitly gated worker.
     pub(crate) fn synthetic_socket_fixture(
-        temp: &TempDir,
+        root: &std::path::Path,
         release: Receiver<()>,
         cleanup_wait: Receiver<()>,
+        calls: Arc<AtomicUsize>,
     ) -> Self {
-        std::fs::write(temp.path().join("evidence.txt"), "synthetic evidence").unwrap();
-        let mut coordinator = Coordinator::new(runtime(temp)).unwrap();
+        std::fs::write(root.join("evidence.txt"), "synthetic evidence").unwrap();
+        let mut coordinator = Coordinator::new(runtime_at_path(root)).unwrap();
         coordinator.unix_transport = true;
-        install_tool_worker(
-            &mut coordinator,
-            release,
-            Arc::new(AtomicUsize::new(0)),
-            cleanup_wait,
-        );
+        install_tool_worker(&mut coordinator, release, calls, cleanup_wait);
         Self::spawn(coordinator).unwrap()
     }
 }

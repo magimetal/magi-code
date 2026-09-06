@@ -583,3 +583,128 @@ fn stalled_handshake_expires_without_blocking_other_clients() {
     assert_eq!(before["instance_id"], after["instance_id"]);
     protocol_request(&mut client, &before, "session.active", None);
 }
+
+fn stop_when_idle(context: &Value) {
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let (_, reply) = hello(socket, context, env!("CARGO_PKG_VERSION"), "stop");
+        if reply["status"] == "stopped" {
+            break;
+        }
+        assert_eq!(reply["status"], "busy", "{reply}");
+        assert!(std::time::Instant::now() < deadline, "daemon remained busy");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    while socket.exists() {
+        assert!(std::time::Instant::now() < deadline, "daemon did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(socket.with_extension("lock").exists());
+}
+
+#[test]
+fn staged_executable_activates_only_after_explicit_idle_stop() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = Fixture::new();
+    let original = fs::metadata(&fixture.executable).unwrap();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut client, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let before = protocol_request(&mut client, &Value::Null, "initialize", None);
+
+    let stage = fixture.executable.parent().unwrap().join("staged");
+    fs::create_dir(&stage).unwrap();
+    let staged_binary = stage.join("magi-code");
+    fs::copy(&fixture.executable, &staged_binary).unwrap();
+    fs::set_permissions(&staged_binary, fs::Permissions::from_mode(0o555)).unwrap();
+    // An immutable launcher records actual activation, not merely a new instance ID.
+    let launcher = stage.join("launch");
+    let activated = stage.join("activated");
+    fs::write(
+        &launcher,
+        "#!/bin/sh\nprintf activated > \"$TEST_STAGED_MARKER\"\nexec \"$TEST_STAGED_BINARY\" \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o555)).unwrap();
+    let launch_staged = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_magi-code"));
+        command
+            .env_clear()
+            .env("HOME", fixture.temp.path())
+            .env("MC_HOME", &fixture.root)
+            .args(["daemon", "start-or-connect", "--workspace"])
+            .arg(&fixture.workspace)
+            .arg("--state-root")
+            .arg(&fixture.root)
+            .arg("--executable")
+            .arg(&launcher)
+            .env("TEST_STAGED_MARKER", &activated)
+            .env("TEST_STAGED_BINARY", &staged_binary);
+        parse_success(command.output().unwrap())
+    };
+    assert_eq!(launch_staged()["socket"], context["socket"]);
+    assert!(!activated.exists(), "staging restarted the busy daemon");
+    assert_eq!(
+        hello(socket, &context, env!("CARGO_PKG_VERSION"), "stop").1["status"],
+        "busy"
+    );
+    let (mut other, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let reused = protocol_request(&mut other, &Value::Null, "initialize", None);
+    assert_eq!(before["instance_id"], reused["instance_id"]);
+    protocol_request(&mut client, &before, "session.active", None);
+    let unchanged = fs::metadata(&fixture.executable).unwrap();
+    assert_eq!(original.ino(), unchanged.ino());
+    assert_eq!(original.len(), unchanged.len());
+    assert_eq!(original.modified().unwrap(), unchanged.modified().unwrap());
+    assert_eq!(unchanged.permissions().mode() & 0o777, 0o555);
+
+    drop(other);
+    drop(client);
+    stop_when_idle(&context);
+    assert!(!activated.exists());
+    let restarted = launch_staged();
+    assert_eq!(fs::read_to_string(&activated).unwrap(), "activated");
+    assert_eq!(restarted["socket"], context["socket"]);
+    let (mut client, _) = hello(socket, &restarted, env!("CARGO_PKG_VERSION"), "connect");
+    let after = protocol_request(&mut client, &Value::Null, "initialize", None);
+    assert_ne!(before["instance_id"], after["instance_id"]);
+    protocol_request(&mut client, &after, "session.active", None);
+}
+
+#[test]
+fn uninitialized_socket_blocks_idle_stop_only_until_admission_expires() {
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut client, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    // A rejected service request acknowledges admission without initializing it.
+    writeln!(
+        client.get_mut(),
+        "{}",
+        json!({"protocol_version":2,"kind":"request","request_id":"before-init",
+            "instance_id":null,"connection_id":null,"session_id":null,
+            "operation_id":null,"control":null,"method":"session.active","payload":{}})
+    )
+    .unwrap();
+    let reply = read_record(&mut client);
+    assert_eq!(reply["error"]["code"], "not_initialized", "{reply}");
+    assert_eq!(
+        hello(socket, &context, env!("CARGO_PKG_VERSION"), "stop").1["status"],
+        "busy"
+    );
+    // Wait on bounded socket I/O rather than sleeping through the five-second grace.
+    let mut byte = [0];
+    match client.read(&mut byte) {
+        Ok(0) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        result => panic!("uninitialized socket was not disconnected: {result:?}"),
+    }
+    assert_eq!(
+        fixture.run("status", &fixture.workspace, &fixture.root)["status"],
+        "ready"
+    );
+    // Keep the client handle alive: server expiry, not client drop, must release admission.
+    stop_when_idle(&context);
+}

@@ -11,20 +11,35 @@ This supplements, not replaces, the [normal release procedure](../release.md).
 The [CI lifecycle-evidence job](../../.github/workflows/ci.yml) runs the same
 partitions on `ubuntu-latest` and `macos-latest`, using Rust 1.88.0, isolated test
 stores and synthetic workers. No live provider credentials are required.
-Local macOS verification passed `cargo test --quiet`, including nine process tests
-and the synthetic survival tests. CI run links for this change remain **pending**;
+Local macOS verification passed `cargo test --quiet`, `cargo check --quiet`,
+`cargo fmt --check`, and `cargo clippy --all-targets --all-features -- -D warnings`.
+[CI run 34008178878](https://github.com/magimetal/magi-code/actions/runs/34008178878)
+did not start its jobs because of the billing/spending limit: **no CI pass or OS
+artifacts**. Linux execution is excluded from this acceptance scope by the user;
 local results do not establish Linux or packaged-launch support.
 
 | Contract / race | Exact suite and evidence boundary |
 | --- | --- |
 | Frontend death after acceptance; busy stop; reconnect completion | `cargo test --locked --quiet --lib service::` includes [`accepted_synthetic_turn_survives_frontend_process_death_and_rejects_busy_stop`](../../src/service/unix/survival_tests.rs). Real processes, synthetic work; not cgroup teardown evidence. |
 | Singleton launch, aliases/root isolation, unsafe/stale endpoints, version refusal, controller disconnect, descriptor exhaustion | `cargo test --locked --quiet --test unix_daemon_process`; [process suite](../../tests/unix_daemon_process.rs), including `aliases_long_paths_roots_and_concurrent_launchers`, `idle_socket_controller_holds_lease_until_disconnect`, and `descriptor_exhaustion_preserves_existing_client_and_recovers_accepts`. |
-| Crash recovery, busy reuse, stalled handshakes | The process suite verifies completed session creation survives a crash without duplication, old operation lookup returns unknown, busy reuse retains the instance, and stalled handshakes expire. Active-turn crash interruption remains unverified by these additions. |
-| Standalone writer handoff and CLI regressions | `cargo test --locked --quiet --lib sessions::` and `cargo test --locked --quiet --test cli_smoke`, alongside the socket controller lease test. These do not prove physical-terminal behavior. |
+| Crash recovery, busy reuse, stalled handshakes | The process suite covers completed session creation, unknown old operations, busy reuse and handshake expiry. `service::` adds [`daemon_crash_does_not_replay_an_accepted_active_turn_after_restart`](../../src/service/unix/survival_tests.rs): kill during blocked synthetic provider work, release the writer lease, restart with unknown outcome and unchanged durable history, without replay. No execution continuation after crash is claimed. |
+| Staged activation and uninitialized connections | The process suite adds `staged_executable_activates_only_after_explicit_idle_stop` and `uninitialized_socket_blocks_idle_stop_only_until_admission_expires`. Test binaries and local sockets, not signed-package upgrade or GUI-launch evidence. |
+| Standalone writer handoff and CLI regressions | `cargo test --locked --quiet --lib sessions::` and `cargo test --locked --quiet --test cli_smoke`, plus [`standalone_writer_waits_for_daemon_cleanup_and_control_release`](../../src/service/persistent/handoff_tests.rs) under `service::`: writer admission waits through cleanup/control ownership while another session remains independent. Not physical-terminal evidence. |
 | Zero-client execution, cleanup-held lease, late claim, stale Stop, independent sessions, persistence failure, lost acceptance/outcome retention | `service::` includes [persistent tests](../../src/service/persistent/tests.rs): `zero_clients_execute_tools_once_and_hold_lease_through_cleanup_and_late_claim`, `stale_grants_do_not_start_or_cancel_after_disconnect_and_sessions_are_independent`, `bounded_outcomes_expire_without_reexecution_or_secret_retention`, and `persistence_failure_and_cleanup_panic_release_only_after_worker_exit`. Synthetic coordinator schedules do not prove every process race. |
 | Disconnect while settings/auth locks are held; preparation fencing; cancellation cleanup | `service::` includes [admission tests](../../src/service/persistent/admission_tests.rs) and [auth tests](../../src/service/persistent/auth_tests.rs). Idle-stop/admission ordering is covered by `queued_stop_rejects_later_admissions` in [entrypoint tests](../../src/service/persistent/entrypoint.rs). |
+| Claim sequence and committed login handoff | `service::` includes [`handoff_tests`](../../src/service/persistent/handoff_tests.rs): `claim_snapshot_and_terminal_delivery_cover_both_sequence_boundaries` and `committed_login_survives_initiating_disconnect_and_lookup_reports_cleanup`. Login uses the production exchange/commit/completion helper with a fake exchange, pauses after durable commit, and verifies credentials survive disconnect. No live OAuth request is made. |
+| Production persistence-failure projection | `service::` includes [`persistence_failure_projects_failed_terminal_with_authoritative_assistant_text`](../../src/service/turns.rs): force a real terminal append failure and check failed status, persistence error, accepted text and sequence through the production terminal helper. Not a live provider turn. |
+| Automatic idle expiry | `service::` includes [`entrypoint` tests](../../src/service/persistent/entrypoint.rs): `automatic_idle_expiry_prioritizes_queued_admission`, `automatic_idle_expiry_rejects_admission_after_exit`, and `automatic_idle_expiry_waits_for_disconnected_accepted_settings_write`. Controlled idle clock and blocked local settings write, not OS suspend/logout evidence. |
 | Stdio v1 regression and consumer decoding | `service::` plus `cargo test --locked --quiet --test service_conformance`; [v1 fixture contract](../../tests/fixtures/application_service/README.md). The consumer suite is not a v2 adapter test. |
 | V2 claim-before/after-terminal, uncertain outcomes, duplicate intent, stale grants, auth/settings expectations | `python3 tests/fixtures/application_service/persistent_v2/check_vectors.py`; [schema-2 vectors](../../tests/fixtures/application_service/persistent_v2/README.md). Structure and narrow consumer projection only; no server execution or Swift compatibility claim. |
+
+### Acceptance checklist
+
+- [x] Local process/coordinator acceptance tests above pass on macOS.
+- [x] Full suite, build, formatting and Clippy pass for the combined changes.
+- [ ] Successful CI artifacts for the exact candidate; linked run never started.
+- [ ] Privileged distinct-user security setup and supported-launch/resource evidence below.
+- [ ] Linux OS evidence before claiming Linux readiness; excluded from this local acceptance scope.
 
 ### Fixture revision and artifacts
 
@@ -60,10 +75,10 @@ never automatic prompt replay.
 
 | Gate | Evidence still required |
 | --- | --- |
-| macOS and Linux lifecycle results | Successful artifacts for the exact release candidate on both runners; this document does not assert either passed. |
-| Cross-UID rejection | Controlled distinct-user test on each platform; same-user socket tests are insufficient. |
-| Resource/lifetime deployment checks | Memory/thread/descriptor bounds under sustained reconnect and slow-client load, plus the intended Linux launcher/cgroup policy. Existing queue and descriptor tests are narrower; `setsid()` cannot escape cgroup teardown. |
-| Trusted distribution and activation | Actual signed/notarized macOS helper and Linux release digest/installation checks, Finder/GUI environment/auth behavior, and staged upgrade/rollback against the packaged helper. CI test builds are not packaging evidence. |
+| OS lifecycle artifacts | Successful artifacts for the exact release candidate remain missing. Focused local macOS passes are not CI artifacts; Linux execution is user-excluded here and remains required before claiming Linux readiness. |
+| Cross-UID rejection | Controlled distinct-user test requires privileged setup on each claimed platform; same-user socket tests are insufficient. Not established by this local run. |
+| Resource/lifetime deployment checks | Memory/thread/descriptor bounds under sustained reconnect and slow-client load, plus the intended supported launcher policy. Existing queue and descriptor tests are narrower. Forced session/cgroup teardown, logout and reboot are unsupported contexts, not promised survival gates; `setsid()` cannot escape cgroup teardown. |
+| Trusted distribution and activation (separate packaging gate) | Actual signed/notarized macOS helper and Linux release digest/installation checks, Finder/GUI environment/auth behavior, and packaged upgrade/rollback. Local staged-executable tests are not packaging evidence; these signed/live frontend checks do not block backend API publication. |
 | Companion v2 integration | [Companion #12](https://github.com/magimetal/magi-companion/issues/12) and [#13](https://github.com/magimetal/magi-companion/issues/13): production decoding, complete-event/bound preflight, reconnect/Stop/uncertainty UX, and helper integration evidence. Rust vectors do not complete these follow-ups. |
 | Physical Mission Control / frontend behavior | Actual terminal and GUI handoff validation; synthetic backend tests cannot establish frontend completion. |
 
