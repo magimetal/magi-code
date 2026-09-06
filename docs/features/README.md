@@ -37,6 +37,7 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [Prompt construction](prompt-construction.md): how instructions and context become provider requests.
 - [Session replay reuse](session-replay-reuse.md): reuse replay data across requests.
 - [Risk-based testing](risk-based-testing.md): test commands, coverage priorities, and CI checks.
+- [Persistent service core](persistent-service-core.md): in-process adapter lifecycle, ownership, bounded queues, and recovery after disconnects.
 - [Persistent backend release evidence](persistent-backend-readiness.md): macOS/Linux lifecycle suites, fixture revisions, and unavailable readiness gates.
 - [Duplicate detection](duplicate-detection.md): find repeated code and documentation.
 - [Prompt-cache audit scripts](prompt-cache-audit-scripts.md): static checks and optional live cache checks.

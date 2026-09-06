@@ -8,7 +8,7 @@ Mission Control can turn recent session activity into short progress entries in 
 - Click **Start** or **Stop**; `Enter` toggles it while the Summary pane is focused.
 - Use `/summarize-start` or `/summarize-stop` from the prompt.
 
-The pane shows **Running** during a provider request, **Waiting** while enabled between requests, and **Stopped** when disabled. Stopping keeps existing entries. The enabled state and progress are saved per session and restored when you resume it. Only the selected session is observed by this Mission Control instance.
+The pane shows **Running** during a provider request, **Waiting** while enabled between requests, and **Stopped** when disabled. Stopping keeps existing entries. The enabled state and progress are saved per session and restored when you resume it. This Mission Control instance observes only the selected session.
 
 ## Session files and scrolling
 

@@ -24,16 +24,17 @@ MCP names must be `mcp__<server>__<tool>`, at most 64 UTF-8 bytes total. Both co
 
 `web` sends public research queries and validated public URLs to Exa. It rejects URL credentials and resolved private addresses, bounds responses, and redacts results. Exa controls page fetching; unlike direct `read`, this does not pin Exa's DNS or redirect behavior. Cached open/find make no network requests. The removed browser/ax bridges no longer run subprocesses.
 
+`ast_grep` uses embedded native parsing, not a subprocess or external CLI, so it has no child-process environment profile.
+
 ## Subprocess environment boundaries
 
-The profiled child processes below use explicit deny-by-default environment profiles rather than inheriting all ambient variables. Credential-shaped ambient variables are excluded from every profile. The ambient user shell is the intentional exception.
+The child processes below use explicit deny-by-default environment profiles instead of inheriting all ambient variables. Every profile excludes credential-shaped ambient variables. The ambient user shell is the intentional exception.
 
 | Workload | Environment and invocation |
 | --- | --- |
 | Ambient user shell (`bash` / `shell`) | On Unix, inherits the full ambient environment and invokes `/bin/bash -lc`. On Windows, it uses PowerShell (`pwsh`, then `powershell.exe`) with `-NoProfile -NonInteractive -Command`. It has no OS-level sandbox. |
 | Sanitized hooks | On Unix, invokes `/bin/bash --noprofile --norc -c`. On Windows, it uses PowerShell (`pwsh`, then `powershell.exe`) with `-NoProfile -NonInteractive -Command`. Both use the Shell profile: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, and the exact locale list below, plus the Windows startup baseline on Windows. |
-| Ast-grep | `PATH`, `HOME`, `TMPDIR`, `LANG`, the exact locale list below, plus the Windows startup baseline on Windows. |
 | LSP | `PATH` only. |
 | MCP stdio | `PATH` plus the Windows startup baseline on Windows, then the explicit configured MCP `env` overlay. |
 
-For Shell and Ast-grep, the locale entries are exactly `LC_CTYPE`, `LC_NUMERIC`, `LC_TIME`, `LC_COLLATE`, `LC_MONETARY`, `LC_MESSAGES`, `LC_PAPER`, `LC_NAME`, `LC_ADDRESS`, `LC_TELEPHONE`, `LC_MEASUREMENT`, `LC_IDENTIFICATION`, and `LC_ALL`; no other `LC_*` variables are included. The Windows startup baseline is exactly `ComSpec`, `PATHEXT`, `SystemRoot`, and `WINDIR`, where the profile includes it. These are environment controls, not OS-level sandboxing.
+For the Shell profile, the locale entries are exactly `LC_CTYPE`, `LC_NUMERIC`, `LC_TIME`, `LC_COLLATE`, `LC_MONETARY`, `LC_MESSAGES`, `LC_PAPER`, `LC_NAME`, `LC_ADDRESS`, `LC_TELEPHONE`, `LC_MEASUREMENT`, `LC_IDENTIFICATION`, and `LC_ALL`; no other `LC_*` variables are included. The Windows startup baseline is exactly `ComSpec`, `PATHEXT`, `SystemRoot`, and `WINDIR`, where the profile includes it. These are environment controls, not OS-level sandboxing.

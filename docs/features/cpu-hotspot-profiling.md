@@ -14,15 +14,16 @@ Maintainer workflow for issue #48 / PRD-0056. Default path is credential-free an
 python3 scripts/profile_cpu.py --repo . --all --min-seconds 3
 ```
 
-Artifacts:
+Automatic wrapper artifacts:
 
 ```text
 target/profiling/issue-48/profile-results.json
 target/profiling/issue-48/profile-summary.md
 target/profiling/issue-48/<scenario>.log
-target/profiling/issue-48/<scenario>.sample.txt
-target/profiling/issue-48/idle-tui-pty.sample.txt
+target/profiling/issue-48/tui-render-pipeline.json
 ```
+
+The wrapper does not collect `.sample.txt` files or idle PTY samples. Collect those separately using the manual [macOS sampling](#macos-sampling) workflow.
 
 Run one scenario:
 
@@ -47,10 +48,10 @@ Run full harness through Python wrapper:
 python3 scripts/profile_cpu.py --repo . --scenario tui_render_pipeline --min-seconds 5
 ```
 
-Run all render-pipeline scenarios directly:
+Run all render-pipeline scenarios once through the exact aggregate test (a partial filter also selects six individual tests):
 
 ```sh
-cargo test --release profile_tui_render_pipeline -- --ignored --nocapture
+cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
 ```
 
 Run one scenario directly:
@@ -64,7 +65,7 @@ cargo test --release profile_tui_render_pipeline_resize -- --ignored --nocapture
 cargo test --release profile_tui_render_pipeline_modal -- --ignored --nocapture
 ```
 
-Artifact:
+Direct Cargo runs print results to stdout; they do not write a JSON artifact. The Python wrapper writes:
 
 ```text
 target/profiling/issue-48/tui-render-pipeline.json
@@ -73,9 +74,9 @@ target/profiling/issue-48/tui-render-pipeline.json
 Backend modes are selected by `PROFILE_TUI_RENDER_BACKEND`:
 
 ```sh
-PROFILE_TUI_RENDER_BACKEND=test cargo test --release profile_tui_render_pipeline -- --ignored --nocapture
-PROFILE_TUI_RENDER_BACKEND=crossterm-sink cargo test --release profile_tui_render_pipeline -- --ignored --nocapture
-PROFILE_TUI_RENDER_BACKEND=crossterm-real cargo test --release profile_tui_render_pipeline -- --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=test cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=crossterm-sink cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=crossterm-real cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
 ```
 
 | backend mode | purpose | caveat |
@@ -162,7 +163,7 @@ Idle rules: do not submit a prompt, do not run `/login`, do not configure provid
 
 ## Linux perf parity
 
-Linux commands are documented parity unless a Linux host is named in baseline notes:
+The Linux commands provide an equivalent workflow; they have not been run unless a Linux host is named in the baseline notes:
 
 ```sh
 PROFILE_CPU_MIN_SECONDS=20 PROFILE_CPU_ITERATIONS=1 \
@@ -180,7 +181,7 @@ flamegraph.pl target/profiling/issue-48/tui-streaming.folded > target/profiling/
 
 ## Issue #48 baseline
 
-Machine baseline from `target/profiling/issue-48/profile-results.json` generated on 2026-05-31T07:32:23Z. macOS stack samples were collected with `/usr/bin/sample` for all synthetic harness scenarios plus idle TUI under a non-interactive `/usr/bin/script` PTY. Linux profiler execution was not run on this Darwin host.
+Machine baseline from `target/profiling/issue-48/profile-results.json` generated on 2026-05-31T07:32:23Z. macOS stack samples were collected with `/usr/bin/sample` for all synthetic harness scenarios plus idle TUI under a non-interactive `/usr/bin/script` PTY. The Linux profiler was not run on this Darwin host.
 
 | scenario | date/time | machine/OS/arch | Rust version/profile | command | duration/iterations | primary metric | result | artifact path | notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -213,7 +214,7 @@ Machine baseline from `target/profiling/issue-48/profile-results.json` generated
 
 ## Before/after comparison method
 
-1. Use same machine, same branch base, same Rust profile, same terminal size for TUI checks.
+1. Use the same machine, branch base, and Rust profile, and the same terminal size for TUI checks.
 2. Run:
 
 ```sh
@@ -221,7 +222,7 @@ python3 scripts/profile_cpu.py --repo . --all --min-seconds 10
 cargo test --release profile_cpu -- --ignored --nocapture
 ```
 
-3. For changed area, add platform profiler:
+3. Profile the changed area with a platform profiler:
 
 ```sh
 sample <pid> 10 -file target/profiling/issue-48/<scenario>.sample.txt
@@ -235,4 +236,4 @@ perf record -F 99 -g -- cargo test --release <scenario> -- --ignored --nocapture
 
 ## Optional live-provider profiling
 
-Live provider profiling is non-default. Skip it unless credentials and network are intentionally available. Do not store provider captures, bearer-style headers, provider secret strings, account identifiers, authorization codes, or secret payloads in fixtures or artifacts.
+Live provider profiling is not part of the default workflow. Skip it unless credentials and network are intentionally available. Do not store provider captures, bearer-style headers, provider secret strings, account identifiers, authorization codes, or secret payloads in fixtures or artifacts.

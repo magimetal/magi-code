@@ -4,7 +4,7 @@
 
 ## Purpose
 
-The application service is the conversation interface for frontend clients. Terminal users launch Mission Control with `magi-code`. Two service interfaces are implemented:
+The application service is the conversation interface for frontend clients. Terminal users launch Mission Control with `magi-code`. Two service interfaces are available:
 
 | Interface | Launch | Wire version | Frontend disconnect |
 | --- | --- | --- | --- |
@@ -184,7 +184,7 @@ Examples (all acceptance cases remain subject to bounds and correlation):
 
 ### Protocol version versus package version
 
-`protocol_version` is the wire contract selection; `server_version` is a package release identifier, not a substitute for negotiation. A package change alone neither proves nor disproves client support. Fixture schema versions are separate again.
+`protocol_version` selects the wire contract; `server_version` identifies the package release and does not replace negotiation. A package change alone neither proves nor disproves client support. Fixture schema versions are also separate.
 
 Within a supported protocol profile, bounded optional output members, additional unused operations, and additional limit keys may be added without a version bump when existing required meanings remain intact. Known fields cannot be removed, renamed, made newly required, retyped, given different units/meaning, or have null/default semantics changed as an optional extension. New semantic enum values require a defined fallback or a negotiated profile that understands them. New event names require complete-set preflight; a client unable to handle them must refuse mutations even when the numeric version is unchanged. This permits a coordinated v1 addition, not universal acceptance by old clients.
 
@@ -348,7 +348,7 @@ All session requests require initialization and reject unknown payload fields. I
 | `session.replay` | Required | `{"after":null,"limit":32}` | Replay page below |
 | `session.close` | Required | `{}` | `{"session_id":"<id>","status":"closed"}` or `status:"closing"` |
 
-`after` and `limit` are optional. The default limit is 32; valid limits are 1–32. Continuation strings are at most 128 bytes. `session.open` attaches an existing session; resume by sending `turn.start` with that ID. Create records the new session durably, even before its first user turn.
+`after` and `limit` are optional. The default limit is 32; valid limits are 1 to 32. Continuation strings are at most 128 bytes. `session.open` attaches an existing session; resume by sending `turn.start` with that ID. Create records the new session durably, even before its first user turn.
 
 #### Listing
 
@@ -527,9 +527,9 @@ Cancellation targets `payload.turn_id`; omit the outer `session_id`. The success
 
 Every started turn produces exactly one `turn.terminal` event, with one of these statuses:
 
-- `completed` — the full turn completed;
-- `cancelled` — explicit cancellation or stdio EOF stopped the turn; or
-- `failed` — the runtime could not complete the turn for another reason.
+- `completed`: the full turn completed;
+- `cancelled`: explicit cancellation or stdio EOF stopped the turn; or
+- `failed`: the runtime could not complete the turn for another reason.
 
 The terminal payload always includes the authoritative assembled assistant text:
 
@@ -645,13 +645,13 @@ This section's contract is stdio v1 only; it has no persistent socket or reconne
 
 The reusable consumer scenarios live in [`tests/fixtures/application_service/`](../../tests/fixtures/application_service/); its [README](../../tests/fixtures/application_service/README.md) defines fixture schema version, scenario IDs, expected outcomes, and opaque-ID binding. [`tests/service_conformance.rs`](../../tests/service_conformance.rs) is the reference harness. Keep fixture-schema, wire-protocol, and package versions distinct. Independent consumers, including Swift, should use the JSONL and expected behavioral outcomes without importing Rust implementation types.
 
-Run the credential-free focused gate from the repository root:
+Run the focused check from the repository root; it requires no credentials:
 
 ```sh
 cargo test --quiet --test service_conformance
 ```
 
-Use the fixture README to distinguish tests driving the service from synthetic server streams testing client consumption. Only synthetic data, isolated temporary state, and injected/local fake dependencies belong in this gate; no user stores, credentials, or live provider/OAuth requests. Passing synthetic decoder scenarios alone is not evidence of runtime lifecycle behavior or signed-helper packaging.
+Use the fixture README to distinguish tests driving the service from synthetic server streams testing client consumption. These checks must use only synthetic data, isolated temporary state, and injected/local fake dependencies, never user stores, credentials, or live provider/OAuth requests. Passing synthetic decoder scenarios alone is not evidence of runtime lifecycle behavior or signed-helper packaging.
 
 [Companion #9](https://github.com/magimetal/magi-companion/issues/9) owns the Swift adapter and helper integration. Its handoff is:
 

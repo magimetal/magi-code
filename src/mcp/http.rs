@@ -508,7 +508,11 @@ impl HttpConnection {
                     return;
                 }
             };
-            let client = match reqwest::Client::builder().connect_timeout(timeout).build() {
+            let client = match reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(timeout)
+                .build()
+            {
                 Ok(client) => client,
                 Err(error) => {
                     record_unavailable(&unavailable, sanitize_reqwest_error(error).to_string());
@@ -1658,6 +1662,69 @@ mod tests {
         );
         assert_eq!(error, "MCP request timed out after 1s");
         assert!(!error.contains(&server.url), "{error}");
+    }
+
+    #[test]
+    fn http_get_sse_redirect_does_not_contact_second_origin() {
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MCP_GET_REDIRECT_SECRET", "get-redirect-test-secret");
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let target_url = format!("http://{}/mcp", target.local_addr().unwrap());
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        origin.set_nonblocking(true).unwrap();
+        let config = McpHttpServerConfig {
+            url: format!("http://{}/mcp", origin.local_addr().unwrap()),
+            headers: BTreeMap::from([(
+                "X-Api-Key".to_string(),
+                "{env:MCP_GET_REDIRECT_SECRET}".to_string(),
+            )]),
+            oauth: None,
+            enabled: true,
+            timeout: Some(1),
+        };
+        let client = HttpConnection::connect(&config).unwrap();
+        *client.session_id.lock().unwrap() = Some("get-redirect-test-session".to_string());
+        client.start_notification_stream();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut stream = loop {
+            match origin.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "GET origin received no request");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("GET origin accept failed: {error}"),
+            }
+        };
+        let request = read_http_request(&mut stream).to_ascii_lowercase();
+        assert!(request.starts_with("get /mcp http/1.1\r\n"));
+        assert!(request.contains("accept: text/event-stream, application/json\r\n"));
+        assert!(request.contains("x-api-key: get-redirect-test-secret\r\n"));
+        assert!(request.contains("mcp-session-id: get-redirect-test-session\r\n"));
+        write_response_with_headers(
+            &mut stream,
+            "307 Temporary Redirect",
+            "text/plain",
+            "redirect",
+            &[&format!("Location: {target_url}")],
+        );
+        drop(stream);
+
+        let get_thread = client.get_thread.lock().unwrap();
+        let get_thread = get_thread.as_ref().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !get_thread.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            matches!(target.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+            "GET/SSE redirect contacted the second origin"
+        );
+        assert!(get_thread.is_finished());
+        let unavailable = client.notification_stream_unavailable.lock().unwrap();
+        assert!(unavailable.as_ref().unwrap().contains("status 307"));
     }
 
     #[test]

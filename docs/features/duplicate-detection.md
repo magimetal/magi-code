@@ -1,6 +1,6 @@
 # Duplicate detection
 
-`cargo-dupes` and `jscpd` are maintainer checks for duplicate code. They overlap but catch different shapes.
+`cargo-dupes` and `jscpd` are maintainer checks for duplicate code. They overlap but detect different kinds of duplication.
 
 - `cargo-dupes`: Rust AST duplicate detector. Finds exact and near duplicate Rust code units with structural similarity.
 - `jscpd`: token/text duplicate detector. Scans Rust plus Markdown/JSON/TOML repo docs and config through `.jscpd.json`.
@@ -67,4 +67,4 @@ Generated `jscpd` JSON reports go under `target/duplicate-reports/jscpd/`; do no
 
 ## Policy
 
-Fix duplicates over ignore. Add excludes or ignore fingerprints only when duplicate code is generated, vendored, or intentionally repeated for safety/readability, and document reason in review. Do not ignore actionable source areas to make thresholds pass.
+Prefer fixing duplicates to ignoring them. Add excludes or ignore fingerprints only when duplicate code is generated, vendored, or intentionally repeated for safety or readability, and document the reason in review. Do not ignore actionable source areas to make thresholds pass.
