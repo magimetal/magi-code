@@ -163,10 +163,9 @@ impl ToolRuntime {
                     .map(|runner| runner(arguments, context))
                     .ok_or_else(|| anyhow::anyhow!("subagents runtime is not configured"))
             }
-            ToolCapability::Web => self.web(
-                serde_json::from_value::<WebArgs>(arguments)?,
-                &context.cancellation,
-            ),
+            ToolCapability::Web => {
+                self.web_for_context(serde_json::from_value::<WebArgs>(arguments)?, &context)
+            }
             ToolCapability::AstGrep => self.ast_grep(
                 serde_json::from_value::<AstGrepArgs>(arguments)?.validate()?,
                 &context.cancellation,

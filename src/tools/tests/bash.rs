@@ -136,7 +136,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     let read_description = read["description"].as_str().unwrap();
     assert_eq!(
         read_description,
-        "**Tool Name**: `read`\nRead ordered local, URL, or internal text resources. Prefer focused local-file reads: provide `offset` and `limit`, or use a line selector, instead of reading an entire file. For local files without a selector, omitting `limit` reads up to 400 lines. Use public unauthenticated URLs when text, Markdown, or JSON is enough; this tool does not run JavaScript or support interaction. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices.",
+        "**Tool Name**: `read`\nRead ordered local or internal text resources. Prefer focused local-file reads: provide `offset` and `limit`, or use a line selector, instead of reading an entire file. For local files without a selector, omitting `limit` reads up to 400 lines. Use web open for HTTP(S) URLs. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices.",
     );
     assert_eq!(
         read_description

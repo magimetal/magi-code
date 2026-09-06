@@ -128,6 +128,6 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 ### Available tools
 
-Built-ins include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `bash`/`shell`, `view_image`, `subagents`, `web`, and `ast_grep`. `web` provides search/open/find for public research. `ffgrep` and `fffind` are dispatch aliases; `parallel_subagents` is only a legacy settings-key alias, not a callable tool.
+Built-ins include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `bash`/`shell`, `view_image`, `subagents`, `web`, and `ast_grep`. `web` provides search/open for public research. `ffgrep` and `fffind` are dispatch aliases; `parallel_subagents` is only a legacy settings-key alias, not a callable tool.
 
 Optional LSP diagnostics accompany successful edits. See [Tools and safety](tools-and-safety.md) and [LSP diagnostics](lsp-diagnostics.md).

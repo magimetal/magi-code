@@ -44,7 +44,6 @@ impl RecencyFilter {
 pub(super) enum Operation {
     Search,
     Open,
-    Find,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,7 +54,6 @@ pub(super) struct WebArgs {
     pub url: Option<String>,
     pub reference: Option<String>,
     pub limit: Option<usize>,
-    pub offset: Option<usize>,
     #[serde(rename = "domainFilter")]
     pub domain_filter: Option<Vec<String>>,
     #[serde(rename = "recencyFilter")]
@@ -90,10 +88,6 @@ impl WebArgs {
             self.limit.is_none_or(|n| (1..=10).contains(&n)),
             "limit must be between 1 and 10"
         );
-        anyhow::ensure!(
-            self.offset.is_none_or(|n| n <= PAGE_MAX_BYTES),
-            "offset exceeds 40000"
-        );
         if let Some(domains) = &mut self.domain_filter {
             anyhow::ensure!(
                 domains.len() <= MAX_DOMAINS,
@@ -107,26 +101,18 @@ impl WebArgs {
         anyhow::ensure!(
             self.operation == Operation::Search
                 || (self.domain_filter.is_none() && self.recency_filter.is_none()),
-            "domainFilter and recencyFilter are search-only; omit them for open/find"
+            "domainFilter and recencyFilter are search-only; omit them for open"
         );
         match self.operation {
             Operation::Search => anyhow::ensure!(
-                self.query.is_some()
-                    && self.url.is_none()
-                    && self.reference.is_none()
-                    && self.offset.is_none(),
-                "search requires query; url, reference and offset must be omitted"
+                self.query.is_some() && self.url.is_none() && self.reference.is_none(),
+                "search requires query; url and reference must be omitted"
             ),
             Operation::Open => anyhow::ensure!(
                 self.query.is_none()
                     && (self.url.is_some() != self.reference.is_some())
-                    && self.limit.is_none()
-                    && self.offset.is_none(),
-                "open requires exactly one of url or reference; query, limit and offset must be omitted"
-            ),
-            Operation::Find => anyhow::ensure!(
-                self.query.is_some() && self.reference.is_some() && self.url.is_none(),
-                "find requires query and reference; url must be omitted"
+                    && self.limit.is_none(),
+                "open requires exactly one of url or reference; query and limit must be omitted"
             ),
         }
         Ok(self)
@@ -170,8 +156,18 @@ pub(super) struct WebCache {
 
 impl WebCache {
     fn insert(&mut self, url: String, title: String, text: String) -> Page {
+        self.insert_with_truncation(url, title, text, false)
+    }
+
+    fn insert_with_truncation(
+        &mut self,
+        url: String,
+        title: String,
+        text: String,
+        truncated: bool,
+    ) -> Page {
         let text = redact_sensitive_text(&text);
-        let truncated = text.len() > PAGE_MAX_BYTES;
+        let truncated = truncated || text.len() > PAGE_MAX_BYTES;
         let text = clip(&text, PAGE_MAX_BYTES).to_owned();
         let title = clip(&redact_sensitive_text(&title), 512).to_owned();
         let mut digest = Sha256::new();
@@ -224,6 +220,57 @@ struct SearchResult {
 }
 
 impl ToolRuntime {
+    pub(super) fn web_for_context(
+        &self,
+        args: WebArgs,
+        context: &crate::output::ToolDispatchContext,
+    ) -> anyhow::Result<ToolResult> {
+        let args = args.validate()?;
+        context.cancellation.check()?;
+        if args.operation != Operation::Search
+            || context.hook_context.provider_id.as_deref()
+                != Some(crate::providers::OPENAI_CODEX_PROVIDER)
+        {
+            return self.web(args, &context.cancellation);
+        }
+        anyhow::ensure!(
+            args.domain_filter.is_none() && args.recency_filter.is_none(),
+            "Codex web search does not support domainFilter or recencyFilter; omit them. No Exa fallback is performed."
+        );
+        let model = context
+            .hook_context
+            .model_id
+            .as_deref()
+            .filter(|model| !model.trim().is_empty())
+            .ok_or_else(|| anyhow::anyhow!("Codex web search requires the active model"))?;
+        let paths = self.view_image_paths.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("Codex web search requires configured credential paths")
+        })?;
+        let crate::config::ProviderCredential::OAuth { access, account_id } =
+            crate::config::codex_credential_from_store(paths)?
+        else {
+            anyhow::bail!("Codex web search requires OAuth credentials")
+        };
+        let provider = crate::providers::OpenAiCodexProvider::new(
+            model,
+            access,
+            account_id,
+            crate::providers::ReqwestHttpTransport,
+        )
+        .with_store_auth_refresh(paths.clone());
+        let output = provider.web_search(
+            args.query.as_deref().unwrap_or_default(),
+            args.limit.unwrap_or(5),
+            &context.cancellation,
+        )?;
+        let content = serde_json::to_string_pretty(&output)?;
+        Ok(result(
+            true,
+            content,
+            json!({"provider":"openai-codex", "kind":"search_synthesis", "cached":false}),
+        ))
+    }
+
     pub(super) fn web(
         &self,
         args: WebArgs,
@@ -237,28 +284,29 @@ impl ToolRuntime {
                 .lock()
                 .map_err(|_| anyhow::anyhow!("web cache lock poisoned"))?
                 .get(reference)?;
-            return Ok(if args.operation == Operation::Find {
-                find_page(
-                    &page,
-                    args.query.as_deref().unwrap_or_default(),
-                    args.limit.unwrap_or(5),
-                    args.offset.unwrap_or(0),
-                )
-            } else {
-                page_result(&page)
-            });
+            return Ok(page_result(&page));
+        }
+        if let Some(url) = &args.url {
+            validate_url(url, cancellation)?;
+            let fetched = url_fetch::fetch_url(
+                url_fetch::UrlFetchInput {
+                    url: url.clone(),
+                    max_tokens: None,
+                }
+                .validate()?,
+                cancellation,
+            )?;
+            cancellation.check()?;
+            return self.cache_fetched_page(url.clone(), fetched);
         }
         let key = std::env::var("EXA_API_KEY")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "EXA_API_KEY is required for web search/open; set it in the process environment"
+                    "EXA_API_KEY is required for web search; set it in the process environment"
                 )
             })?;
-        if let Some(url) = &args.url {
-            validate_url(url, cancellation)?;
-        }
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(20))
@@ -282,38 +330,32 @@ impl ToolRuntime {
         key: &str,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
-        let (endpoint, body) = match args.operation {
-            Operation::Search => {
-                let mut body = json!({"query": args.query, "type": "auto", "numResults": args.limit.unwrap_or(5), "contents": {"text": {"maxCharacters": 10000}}});
-                let mut include_domains = Vec::new();
-                let mut exclude_domains = Vec::new();
-                for domain in args.domain_filter.as_deref().unwrap_or_default() {
-                    if let Some(excluded) = domain.strip_prefix('-') {
-                        exclude_domains.push(excluded);
-                    } else {
-                        include_domains.push(domain.as_str());
-                    }
-                }
-                if !include_domains.is_empty() {
-                    body["includeDomains"] = json!(include_domains);
-                }
-                if !exclude_domains.is_empty() {
-                    body["excludeDomains"] = json!(exclude_domains);
-                }
-                if let Some(recency) = args.recency_filter {
-                    body["startPublishedDate"] = json!(recency.start_date());
-                }
-                ("search", body)
+        anyhow::ensure!(
+            args.operation == Operation::Search,
+            "Exa only supports search"
+        );
+        let mut body = json!({"query": args.query, "type": "auto", "numResults": args.limit.unwrap_or(5), "contents": {"text": {"maxCharacters": 10000}}});
+        let mut include_domains = Vec::new();
+        let mut exclude_domains = Vec::new();
+        for domain in args.domain_filter.as_deref().unwrap_or_default() {
+            if let Some(excluded) = domain.strip_prefix('-') {
+                exclude_domains.push(excluded);
+            } else {
+                include_domains.push(domain.as_str());
             }
-            Operation::Open => (
-                "contents",
-                json!({"urls": [args.url], "text": {"maxCharacters": 10000}}),
-            ),
-            Operation::Find => unreachable!("find is cache-only"),
-        };
+        }
+        if !include_domains.is_empty() {
+            body["includeDomains"] = json!(include_domains);
+        }
+        if !exclude_domains.is_empty() {
+            body["excludeDomains"] = json!(exclude_domains);
+        }
+        if let Some(recency) = args.recency_filter {
+            body["startPublishedDate"] = json!(recency.start_date());
+        }
         cancellation.check()?;
         let response = client
-            .post(format!("{base}/{endpoint}"))
+            .post(format!("{base}/search"))
             .header("x-api-key", key)
             .json(&body)
             .send();
@@ -356,11 +398,7 @@ impl ToolRuntime {
         let response: Response = serde_json::from_slice(&bytes)
             .map_err(|_| anyhow::anyhow!("EXA returned malformed JSON"))?;
         let mut pages = Vec::new();
-        let max_results = if args.operation == Operation::Open {
-            1
-        } else {
-            args.limit.unwrap_or(5)
-        };
+        let max_results = args.limit.unwrap_or(5);
         let mut omitted = response.results.len().saturating_sub(max_results);
         for source in response.results.into_iter().take(max_results) {
             cancellation.check()?;
@@ -381,15 +419,6 @@ impl ToolRuntime {
             pages.push(page);
         }
         cancellation.check()?;
-        if args.operation == Operation::Open {
-            return Ok(pages.first().map(page_result).unwrap_or_else(|| {
-                result(
-                    false,
-                    "EXA returned no usable public page content".into(),
-                    json!({"omitted": omitted}),
-                )
-            }));
-        }
         let mut content = String::new();
         for page in &pages {
             content.push_str(&format!(
@@ -408,6 +437,34 @@ impl ToolRuntime {
             content,
             json!({"results": pages.len(), "omitted": omitted, "truncated": pages.iter().any(|page| page.truncated || page.text.len() > 1200), "scope": "bounded Exa page text; open a reference to inspect cached text"}),
         ))
+    }
+    fn cache_fetched_page(
+        &self,
+        url: String,
+        fetched: url_fetch::UrlFetchOutput,
+    ) -> anyhow::Result<ToolResult> {
+        if !fetched.success {
+            let mut metadata = fetched.metadata;
+            metadata["provider"] = json!("direct");
+            return Ok(result(false, fetched.content, metadata));
+        }
+        let page = self
+            .web_cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("web cache lock poisoned"))?
+            .insert_with_truncation(
+                url,
+                fetched.metadata["title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                fetched.content,
+                fetched.metadata["truncated"].as_bool().unwrap_or(false),
+            );
+        let mut output = page_result(&page);
+        output.metadata["provider"] = json!("direct");
+        output.metadata["cache"] = json!(false);
+        Ok(output)
     }
 }
 
@@ -449,38 +506,7 @@ fn page_result(page: &Page) -> ToolResult {
             "[{}] {}\nURL: {}\n\n{}",
             page.reference, page.title, page.url, page.text
         ),
-        json!({"reference": page.reference, "url": page.url, "cache": true, "truncated": page.truncated, "scope": "bounded Exa page text, not necessarily the complete page"}),
-    )
-}
-
-fn find_page(page: &Page, query: &str, limit: usize, offset: usize) -> ToolResult {
-    let matches: Vec<_> = page
-        .text
-        .match_indices(query)
-        .skip(offset)
-        .take(limit + 1)
-        .collect();
-    let more = matches.len() > limit;
-    let mut passages = Vec::new();
-    for (start, matched) in matches.iter().take(limit) {
-        let mut left = start.saturating_sub(180);
-        while !page.text.is_char_boundary(left) {
-            left += 1;
-        }
-        let end = (*start + matched.len() + 180).min(page.text.len());
-        let passage = clip(&page.text[left..], end - left);
-        passages.push(format!("[{}] byte {}: {}", page.reference, start, passage));
-    }
-    let count = passages.len();
-    let content = if count == 0 {
-        "No matches in cached text (the cached page may be incomplete).".into()
-    } else {
-        passages.join("\n\n")
-    };
-    result(
-        true,
-        content,
-        json!({"reference": page.reference, "matches": count, "has_more": more, "next_offset": if more { Some(offset + count) } else { None }, "cache": true, "scope": "case-sensitive literal search of cached text only"}),
+        json!({"provider": "web-cache", "reference": page.reference, "url": page.url, "cache": true, "truncated": page.truncated, "scope": "bounded page text, not necessarily the complete page"}),
     )
 }
 
@@ -494,7 +520,9 @@ fn clip(text: &str, max: usize) -> &str {
 
 fn result(success: bool, content: String, mut metadata: Value) -> ToolResult {
     let content = redact_sensitive_text(&content);
-    metadata["provider"] = json!("exa");
+    if metadata.get("provider").is_none() {
+        metadata["provider"] = json!("exa");
+    }
     if content.len() > OUTPUT_MAX_BYTES {
         metadata["truncated"] = json!(true);
     }
@@ -511,6 +539,79 @@ fn result(success: bool, content: String, mut metadata: Value) -> ToolResult {
 mod tests {
     use super::*;
     use std::{io::Write, net::TcpListener, thread};
+
+    #[test]
+    fn active_provider_routes_search_without_silent_fallback() {
+        let env = crate::test_support::env::env_lock();
+        env.remove_var("EXA_API_KEY");
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let mut context = crate::output::ToolDispatchContext::new(None, None);
+        context.hook_context.model_id = Some("active-model".into());
+        let args =
+            || serde_json::from_value(json!({"operation":"search", "query":"question"})).unwrap();
+        context.hook_context.provider_id = Some("anthropic".into());
+        assert!(
+            runtime
+                .web_for_context(args(), &context)
+                .unwrap_err()
+                .to_string()
+                .contains("EXA_API_KEY")
+        );
+        context.hook_context.provider_id = Some("openai-codex".into());
+        assert!(
+            runtime
+                .web_for_context(args(), &context)
+                .unwrap_err()
+                .to_string()
+                .contains("credential paths")
+        );
+        for filter in [
+            json!({"domainFilter":["example.com"]}),
+            json!({"recencyFilter":"day"}),
+        ] {
+            let mut args = json!({"operation":"search", "query":"question"});
+            args.as_object_mut()
+                .unwrap()
+                .extend(filter.as_object().unwrap().clone());
+            assert!(
+                runtime
+                    .web_for_context(serde_json::from_value(args).unwrap(), &context)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("does not support")
+            );
+        }
+        let open =
+            serde_json::from_value(json!({"operation":"open", "url":"http://127.0.0.1"})).unwrap();
+        assert!(
+            runtime
+                .web_for_context(open, &context)
+                .unwrap_err()
+                .to_string()
+                .contains("unsafe IP address")
+        );
+        assert!(runtime.web_cache.lock().unwrap().pages.is_empty());
+    }
+
+    #[test]
+    fn codex_context_keeps_cached_open_local() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let page = runtime.web_cache.lock().unwrap().insert(
+            "https://example.com".into(),
+            "Title".into(),
+            "needle in source".into(),
+        );
+        let mut context = crate::output::ToolDispatchContext::new(None, None);
+        context.hook_context.provider_id = Some("openai-codex".into());
+        let args = json!({"operation":"open", "reference":page.reference});
+        let result = runtime
+            .web_for_context(serde_json::from_value(args).unwrap(), &context)
+            .unwrap();
+        assert!(result.success);
+        assert!(result.content.contains("needle"));
+    }
 
     #[test]
     fn search_filters_validate_bounds_and_reject_other_operations_and_aliases() {
@@ -586,7 +687,7 @@ mod tests {
         }
         for base in [
             json!({"operation":"open","url":"https://example.com"}),
-            json!({"operation":"find","reference":"web:test","query":"docs"}),
+            json!({"operation":"open","reference":"web:test"}),
         ] {
             for (key, value) in [("domainFilter", json!([])), ("recencyFilter", json!("day"))] {
                 let mut args = base.clone();
@@ -692,11 +793,8 @@ mod tests {
         });
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let value = if operation == "search" {
-            json!({"operation":"search", "query":"Rust docs", "limit":2, "domainFilter":[" example.com ", "-old.example.com"], "recencyFilter":"week"})
-        } else {
-            json!({"operation":"open", "url":"https://1.1.1.1/page"})
-        };
+        assert_eq!(operation, "search");
+        let value = json!({"operation":"search", "query":"Rust docs", "limit":2, "domainFilter":[" example.com ", "-old.example.com"], "recencyFilter":"week"});
         let args = serde_json::from_value::<WebArgs>(value)
             .unwrap()
             .validate()
@@ -725,49 +823,30 @@ mod tests {
     }
 
     #[test]
-    fn exa_endpoints_return_references_and_reuse_cached_content() {
+    fn exa_search_returns_references_and_reuses_cached_content() {
         let body = json!({"results":[{"url":"https://1.1.1.1/page", "title":"Docs", "text":"Rust docs: cached needle"}]}).to_string();
-        for operation in ["search", "open"] {
-            let (outcome, request, runtime) = mock_call(operation, http_response("200 OK", &body));
-            let result = outcome.unwrap();
-            assert!(result.success, "{}", result.content);
-            let endpoint = if operation == "search" {
-                "search"
-            } else {
-                "contents"
-            };
-            assert!(request.starts_with(&format!("POST /{endpoint} HTTP/1.1")));
-            assert!(request.contains("x-api-key: test-key"));
-            let body: Value =
-                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-            if operation == "search" {
-                assert_eq!(body["query"], "Rust docs");
-                assert_eq!(body["numResults"], 2);
-                assert_eq!(body["contents"]["text"]["maxCharacters"], 10000);
-                assert_eq!(body["includeDomains"], json!(["example.com"]));
-                assert_eq!(body["excludeDomains"], json!(["old.example.com"]));
-                let date = chrono::NaiveDate::parse_from_str(
-                    body["startPublishedDate"].as_str().unwrap(),
-                    "%Y-%m-%d",
-                )
-                .unwrap();
-                assert!((7..=8).contains(&(Utc::now().date_naive() - date).num_days()));
-            } else {
-                assert_eq!(body["urls"], json!(["https://1.1.1.1/page"]));
-                assert_eq!(body["text"]["maxCharacters"], 10000);
-                for key in ["includeDomains", "excludeDomains", "startPublishedDate"] {
-                    assert!(body.get(key).is_none());
-                }
-            }
-            let reference = runtime.web_cache.lock().unwrap().pages[0].reference.clone();
-            assert!(result.content.contains(&reference));
-            let found = runtime.dispatch(
-                "web",
-                json!({"operation":"find", "reference":reference, "query":"needle"}),
-            );
-            assert!(found.success);
-            assert_eq!(found.metadata["matches"], 1);
-        }
+        let (outcome, request, runtime) = mock_call("search", http_response("200 OK", &body));
+        let result = outcome.unwrap();
+        assert!(result.success, "{}", result.content);
+        assert!(request.starts_with("POST /search HTTP/1.1"));
+        assert!(request.contains("x-api-key: test-key"));
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["query"], "Rust docs");
+        assert_eq!(body["numResults"], 2);
+        assert_eq!(body["contents"]["text"]["maxCharacters"], 10000);
+        assert_eq!(body["includeDomains"], json!(["example.com"]));
+        assert_eq!(body["excludeDomains"], json!(["old.example.com"]));
+        let date = chrono::NaiveDate::parse_from_str(
+            body["startPublishedDate"].as_str().unwrap(),
+            "%Y-%m-%d",
+        )
+        .unwrap();
+        assert!((7..=8).contains(&(Utc::now().date_naive() - date).num_days()));
+        let reference = runtime.web_cache.lock().unwrap().pages[0].reference.clone();
+        assert!(result.content.contains(&reference));
+        let opened = runtime.dispatch("web", json!({"operation":"open", "reference":reference}));
+        assert!(opened.success);
+        assert!(opened.content.contains("needle"));
     }
 
     #[test]
@@ -780,14 +859,14 @@ mod tests {
             assert!(!result.content.contains("secret provider body"));
             assert_eq!(result.metadata["rate_limited"], status.starts_with("429"));
         }
-        let (outcome, _, _) = mock_call("open", http_response("200 OK", "not-json"));
+        let (outcome, _, _) = mock_call("search", http_response("200 OK", "not-json"));
         assert!(outcome.unwrap_err().to_string().contains("malformed JSON"));
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
             RESPONSE_MAX_BYTES + 1
         );
         assert!(
-            mock_call("open", response)
+            mock_call("search", response)
                 .0
                 .unwrap_err()
                 .to_string()
@@ -795,19 +874,54 @@ mod tests {
         );
         let body = json!({"results":[{"url":"http://127.0.0.1/private", "text":"private marker"}]})
             .to_string();
-        let (outcome, _, runtime) = mock_call("open", http_response("200 OK", &body));
+        let (outcome, _, runtime) = mock_call("search", http_response("200 OK", &body));
         let result = outcome.unwrap();
-        assert!(!result.success);
+        assert!(result.success);
         assert!(!result.content.contains("private marker"));
         assert!(runtime.web_cache.lock().unwrap().pages.is_empty());
-        let (outcome, _, _) = mock_call(
-            "open",
-            http_response(
-                "200 OK",
-                r#"{"results":[],"statuses":[{"status":"error"}]}"#,
-            ),
+        assert!(result.content.contains("No usable public results"));
+    }
+
+    #[test]
+    fn direct_page_cache_preserves_text_and_truncation_without_exa_credentials() {
+        let env = crate::test_support::env::env_lock();
+        env.remove_var("EXA_API_KEY");
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let output = runtime
+            .cache_fetched_page(
+                "https://example.com/page".into(),
+                url_fetch::UrlFetchOutput {
+                    success: true,
+                    content: "# Readable page\n\nBounded text".into(),
+                    metadata: json!({"title":"Page", "truncated":true}),
+                },
+            )
+            .unwrap();
+        assert_eq!(output.metadata["provider"], "direct");
+        assert_eq!(output.metadata["cache"], false);
+        assert_eq!(output.metadata["truncated"], true);
+        let opened = runtime.clone().dispatch(
+            "web",
+            json!({"operation":"open", "reference":output.metadata["reference"]}),
         );
-        assert!(!outcome.unwrap().success);
+        assert!(opened.success);
+        assert_eq!(opened.content, output.content);
+        assert_eq!(opened.metadata["truncated"], true);
+        assert_eq!(opened.metadata["provider"], "web-cache");
+        let failed = runtime
+            .cache_fetched_page(
+                "https://example.com/error".into(),
+                url_fetch::UrlFetchOutput {
+                    success: false,
+                    content: "HTTP error".into(),
+                    metadata: json!({"status":500}),
+                },
+            )
+            .unwrap();
+        assert!(!failed.success);
+        assert_eq!(failed.metadata["provider"], "direct");
+        assert_eq!(runtime.web_cache.lock().unwrap().pages.len(), 1);
     }
 
     #[test]
@@ -837,19 +951,13 @@ mod tests {
     }
 
     #[test]
-    fn cached_find_paginates_unicode_and_misses_explicitly() {
+    fn cached_pages_reuse_references_and_report_misses() {
         let mut cache = WebCache::default();
         let page = cache.insert(
             "https://example.com".into(),
             "title".into(),
             "é needle one\nneedle two".into(),
         );
-        let first = find_page(&page, "needle", 1, 0);
-        assert!(first.content.contains("needle one"));
-        assert_eq!(first.metadata["next_offset"], 1);
-        let second = find_page(&page, "needle", 1, 1);
-        assert_eq!(second.metadata["has_more"], false);
-        assert_eq!(find_page(&page, "absent", 5, 0).metadata["matches"], 0);
         assert!(
             cache
                 .get("unknown")
@@ -894,9 +1002,23 @@ mod tests {
     }
 
     #[test]
+    fn removed_find_operation_and_offset_are_rejected() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        for args in [
+            json!({"operation":"find", "reference":"web:test", "query":"needle"}),
+            json!({"operation":"search", "query":"docs", "offset":0}),
+            json!({"operation":"open", "reference":"web:test", "offset":null}),
+        ] {
+            let result = runtime.dispatch("web", args);
+            assert!(!result.success, "{}", result.content);
+            assert!(result.content.contains("unknown"), "{}", result.content);
+        }
+    }
+
+    #[test]
     fn operation_validation_rejects_mixed_arguments() {
         for value in [
-            json!({"operation":"find", "query":"x", "url":"https://example.com"}),
             json!({"operation":"open","url":"https://example.com","reference":"x"}),
             json!({"operation":"search","query":" ","limit":0}),
         ] {
@@ -939,15 +1061,9 @@ mod tests {
         let page = runtime.web_cache.lock().unwrap().insert(
             "https://example.com".into(),
             "title".into(),
-            "find this cached text".into(),
+            "this cached text".into(),
         );
         let cloned = runtime.clone();
-        let found = cloned.dispatch(
-            "web",
-            json!({"operation":"find","reference":page.reference,"query":"cached"}),
-        );
-        assert!(found.success, "{}", found.content);
-        assert_eq!(found.metadata["matches"], 1);
         assert!(
             cloned
                 .dispatch(

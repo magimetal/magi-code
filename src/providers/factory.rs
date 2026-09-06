@@ -1,7 +1,6 @@
 use super::{
-    ANTHROPIC_PROVIDER, AnthropicProvider, CodexRefreshedAuth, OPENAI_CODEX_PROVIDER,
-    OpenAiCodexProvider, OpenAiCompatibleProvider, Provider, ProviderSelection,
-    ReqwestHttpTransport,
+    ANTHROPIC_PROVIDER, AnthropicProvider, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider,
+    OpenAiCompatibleProvider, Provider, ProviderSelection, ReqwestHttpTransport,
 };
 use crate::{
     config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
@@ -154,19 +153,7 @@ fn provider_from_selection_with_settings_for_workload_with_auth(
                     ReqwestHttpTransport,
                 )
                 .with_service_tier(fast.service_tier().map(str::to_string))
-                .with_auth_refresh(move |cancellation| {
-                    cancellation.check()?;
-                    let ProviderCredential::OAuth { access, account_id } =
-                        crate::config::force_refresh_codex_credential_from_store(&paths)?
-                    else {
-                        unreachable!("openai-codex forced refresh returns OAuth credentials")
-                    };
-                    cancellation.check()?;
-                    Ok(CodexRefreshedAuth {
-                        access_token: access,
-                        account_id,
-                    })
-                }),
+                .with_store_auth_refresh(paths),
             ))
         }
         (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(

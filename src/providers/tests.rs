@@ -1013,9 +1013,10 @@ fn assert_tool_schema_contract(tools: &Value) {
     let web = tools.iter().find(|tool| tool["name"] == "web").unwrap();
     assert_eq!(
         web["parameters"]["properties"]["operation"]["enum"],
-        json!(["search", "open", "find"])
+        json!(["search", "open"])
     );
     assert_eq!(web["parameters"]["x-outputMaxBytes"], 48 * 1024);
+    assert!(web["parameters"]["properties"].get("offset").is_none());
     // Only search requires pattern; outline rejects it.
     let ast_grep = tools
         .iter()
