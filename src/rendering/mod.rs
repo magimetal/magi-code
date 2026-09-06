@@ -13,6 +13,22 @@ pub(crate) enum RenderInputKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DisplayLine {
     pub(crate) spans: Vec<DisplaySpan>,
+    pub(crate) table: Option<DisplayTable>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DisplayTable {
+    pub(crate) alignments: Vec<TableAlignment>,
+    // The first row is the header. Cells retain their inline display roles.
+    pub(crate) rows: Vec<Vec<Vec<DisplaySpan>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableAlignment {
+    None,
+    Left,
+    Center,
+    Right,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,12 +69,14 @@ impl DisplayLine {
     pub(crate) fn plain<T: Into<String>>(text: T) -> Self {
         Self {
             spans: vec![DisplaySpan::new(text, DisplayRole::Plain)],
+            table: None,
         }
     }
 
     pub(crate) fn from_span<T: Into<String>>(text: T, role: DisplayRole) -> Self {
         Self {
             spans: vec![DisplaySpan::new(text, role)],
+            table: None,
         }
     }
 

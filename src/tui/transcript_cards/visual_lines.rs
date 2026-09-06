@@ -1,3 +1,5 @@
+mod tables;
+
 use super::{
     TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
@@ -1005,6 +1007,18 @@ fn append_display_body_line(
 ) {
     #[cfg(test)]
     BODY_LINES_FORMATTED.with(|count| count.set(count.get() + 1));
+    if let Some(table) = &line.table {
+        let available = body_wrap_width(width);
+        let indent = available.saturating_sub(1).min(2);
+        for mut row in tables::layout_table(table, available - indent, theme, card.role) {
+            row.insert(
+                0,
+                AssistantVisualSpan::styled(" ".repeat(indent), body_style, None),
+            );
+            push_wide_assistant_spans(lines, card, row, true, width, body_style);
+        }
+        return;
+    }
     let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
     let assistant = card.role == TranscriptCardRole::Assistant;
     if assistant {
@@ -1047,6 +1061,7 @@ fn append_cached_streaming_body(
         || card.body.len() > transcript::MAX_STREAMING_CACHE_BYTES
         || !card.children.is_empty()
         || card.id.entry_index == usize::MAX
+        || card.body_lines.iter().any(|line| line.table.is_some())
     {
         return false;
     }

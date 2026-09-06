@@ -386,6 +386,7 @@ fn field_line(label: impl AsRef<str>, value: impl AsRef<str>) -> DisplayLine {
             DisplaySpan::new(": ", DisplayRole::Punctuation),
             DisplaySpan::new(value.as_ref(), DisplayRole::Plain),
         ],
+        table: None,
     }
 }
 

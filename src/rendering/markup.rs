@@ -16,6 +16,7 @@ struct MarkdownRenderer {
     code: String,
     table_alignments: Vec<Alignment>,
     table_row: Vec<Vec<DisplaySpan>>,
+    table_rows: Vec<Vec<Vec<DisplaySpan>>>,
     link_url_stack: Vec<String>,
 }
 
@@ -31,6 +32,7 @@ impl MarkdownRenderer {
             code: String::new(),
             table_alignments: Vec::new(),
             table_row: Vec::new(),
+            table_rows: Vec::new(),
             link_url_stack: Vec::new(),
         }
     }
@@ -106,24 +108,27 @@ impl MarkdownRenderer {
                 self.table_row.clear();
             }
             Event::End(TagEnd::Table) => {
-                flush_current(&mut self.lines, &mut self.current);
-                self.table_alignments.clear();
-                self.table_row.clear();
+                let table = super::DisplayTable {
+                    alignments: std::mem::take(&mut self.table_alignments)
+                        .into_iter()
+                        .map(|alignment| match alignment {
+                            Alignment::None => super::TableAlignment::None,
+                            Alignment::Left => super::TableAlignment::Left,
+                            Alignment::Center => super::TableAlignment::Center,
+                            Alignment::Right => super::TableAlignment::Right,
+                        })
+                        .collect(),
+                    rows: std::mem::take(&mut self.table_rows),
+                };
+                self.lines.push(table_display_line(table));
                 push_blank_if_needed(&mut self.lines);
             }
             Event::Start(Tag::TableHead | Tag::TableRow) => {
                 flush_current(&mut self.lines, &mut self.current);
                 self.table_row.clear();
             }
-            Event::End(TagEnd::TableHead) => {
-                flush_current(&mut self.lines, &mut self.current);
-                let column_count = self.table_row.len().max(self.table_alignments.len());
-                push_table_row(&mut self.lines, std::mem::take(&mut self.table_row));
-                push_table_separator(&mut self.lines, &self.table_alignments, column_count);
-            }
-            Event::End(TagEnd::TableRow) => {
-                flush_current(&mut self.lines, &mut self.current);
-                push_table_row(&mut self.lines, std::mem::take(&mut self.table_row));
+            Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
+                self.table_rows.push(std::mem::take(&mut self.table_row));
             }
             Event::Start(Tag::TableCell) => {
                 self.current.clear();
@@ -361,7 +366,7 @@ fn add_code_gutter(lines: Vec<DisplayLine>) -> Vec<DisplayLine> {
             let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
             spans.push(DisplaySpan::new("│ ", DisplayRole::CodeBlockGutter));
             spans.extend(line.spans);
-            DisplayLine { spans }
+            DisplayLine { spans, table: None }
         })
         .collect()
 }
@@ -432,40 +437,42 @@ fn is_closing_fence(line: &str, opener_char: char, opener_len: usize) -> bool {
     after.is_empty()
 }
 
-fn push_table_row(lines: &mut Vec<DisplayLine>, cells: Vec<Vec<DisplaySpan>>) {
+fn table_display_line(table: super::DisplayTable) -> DisplayLine {
     let mut spans = Vec::new();
-    spans.push(DisplaySpan::new("|", DisplayRole::Plain));
-    for cell in cells {
-        spans.push(DisplaySpan::new(" ", DisplayRole::Plain));
-        spans.extend(cell);
-        spans.push(DisplaySpan::new(" |", DisplayRole::Plain));
+    for (index, cells) in table.rows.iter().enumerate() {
+        if index > 0 {
+            spans.push(DisplaySpan::new("\n", DisplayRole::Plain));
+        }
+        spans.push(DisplaySpan::new("|", DisplayRole::Plain));
+        for cell in cells {
+            spans.push(DisplaySpan::new(" ", DisplayRole::Plain));
+            spans.extend(cell.iter().cloned());
+            spans.push(DisplaySpan::new(" |", DisplayRole::Plain));
+        }
+        if index == 0 {
+            spans.push(DisplaySpan::new("\n|", DisplayRole::Plain));
+            for alignment in &table.alignments {
+                let marker = match alignment {
+                    super::TableAlignment::None => " --- |",
+                    super::TableAlignment::Left => " :--- |",
+                    super::TableAlignment::Center => " :---: |",
+                    super::TableAlignment::Right => " ---: |",
+                };
+                spans.push(DisplaySpan::new(marker, DisplayRole::Plain));
+            }
+        }
     }
-    lines.push(DisplayLine { spans });
-}
-
-fn push_table_separator(
-    lines: &mut Vec<DisplayLine>,
-    alignments: &[Alignment],
-    column_count: usize,
-) {
-    let cells = (0..column_count)
-        .map(|index| {
-            let marker = match alignments.get(index).copied().unwrap_or(Alignment::None) {
-                Alignment::None => "---",
-                Alignment::Left => ":---",
-                Alignment::Center => ":---:",
-                Alignment::Right => "---:",
-            };
-            vec![DisplaySpan::new(marker, DisplayRole::Plain)]
-        })
-        .collect();
-    push_table_row(lines, cells);
+    DisplayLine {
+        spans,
+        table: Some(table),
+    }
 }
 
 fn flush_current(lines: &mut Vec<DisplayLine>, current: &mut Vec<DisplaySpan>) {
     if !current.is_empty() {
         lines.push(DisplayLine {
             spans: std::mem::take(current),
+            table: None,
         });
     }
 }
@@ -494,6 +501,41 @@ fn trim_trailing_blank(lines: &mut Vec<DisplayLine>) {
 mod tests {
     use super::*;
     use crate::rendering::plain_projection;
+
+    #[test]
+    fn tables_preserve_empty_cells_escaped_pipes_and_separate_blocks() {
+        let lines = render_markdown(
+            "Before\n\n| A | B |\n| :--- | ---: |\n| a\\|b | |\n\nBetween\n\n| C |\n| --- |\n| `code` |\n\nAfter",
+        );
+        let tables: Vec<_> = lines
+            .iter()
+            .filter_map(|line| line.table.as_ref())
+            .collect();
+        assert_eq!(tables.len(), 2);
+        assert_eq!(
+            tables[0].alignments,
+            [
+                super::super::TableAlignment::Left,
+                super::super::TableAlignment::Right
+            ]
+        );
+        assert_eq!(
+            tables[0].rows[1][0]
+                .iter()
+                .map(|span| span.text.as_str())
+                .collect::<String>(),
+            "a|b"
+        );
+        assert!(tables[0].rows[1][1].is_empty());
+        assert_eq!(
+            tables[1].rows[1][0],
+            [DisplaySpan::new("code", DisplayRole::InlineCode)]
+        );
+        let projection = plain_projection(&lines);
+        assert!(projection.starts_with("Before\n"));
+        assert!(projection.contains("\nBetween\n"));
+        assert!(projection.ends_with("\nAfter"));
+    }
 
     #[test]
     fn renders_headings_lists_blockquotes_and_inline_code() {
