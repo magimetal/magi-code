@@ -65,6 +65,29 @@ lock. Shutdown keeps that lock until listener, adapters, and core have finished.
 A stuck cleanup is not permission to delete a lock, force-stop work, or start a
 parallel version.
 
+## Mission Control ownership and handoff
+
+Standalone Mission Control and service attachments use the same per-session
+exclusive writer lease. Startup, resume, new sessions, switching, and rewind
+forks acquire it before writable replay, activation, or append. The order is
+writer lease, shared retention/activation lease, then short-lived append locks.
+Nested standalone operations reuse the admitted session; its worker clones keep
+the writer lease until persistence and cleanup finish. Independent sessions in
+the same workspace do not contend on this lease.
+
+A busy or failed switch leaves the previous session and draft usable. There is
+no forced unlock or live takeover. Idle controlled daemon sessions stay locked;
+unowned sessions release automatically only after persistence, worker exit/join,
+and terminal settlement. Cleanup delays continue to block standalone admission.
+
+Picker and service-list ownership hints are advisory: `daemon-owned`, `busy`,
+`unowned`, or `unknown`. Reads are capped at 256 bytes per evidence file and 128
+picker entries (remaining entries show `unknown`). Missing lock evidence means
+observed `unowned`; stale or invalid evidence means `unknown`. The daemon marker
+contains only a version and lock-token digest, not process, workspace, or user
+data. Painting a list never acquires a writer lease. Even a fresh hint may race
+with ownership changes: final exclusive acquisition alone decides admission.
+
 ## Trusted installation and activation
 
 Companion and Linux installers must stage a verified executable in a new,

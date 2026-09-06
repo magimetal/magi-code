@@ -132,6 +132,7 @@ fn run_with_herdr_lifecycle<T>(
 fn prepare_session_for_launch(
     session: crate::sessions::Session,
 ) -> AppResult<crate::sessions::Session> {
+    let session = runtime(session.admit_standalone_writer())?;
     let replay = session
         .read_events_tolerant_bounded(
             crate::context::REPLAY_JSONL_MAX_LINES,
@@ -425,7 +426,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         let id = crate::sessions::validate_session_id(id).map_err(AppError::usage)?;
         let session = manager
             .open_existing(id)
-            .and_then(crate::sessions::Session::activate)
+            .and_then(crate::sessions::Session::admit_standalone_writer)
             .map_err(|_| {
                 AppError::runtime(anyhow::anyhow!(
                     "cannot resume session: session is missing, unreadable, unsafe, or active elsewhere; use --continue or start a new session"
@@ -438,11 +439,15 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     } else if args.continue_session {
         match manager.most_recent() {
             Ok(Some(session)) => (
-                Some(prepare_session_for_launch(runtime(session.activate())?)?),
+                Some(prepare_session_for_launch(runtime(
+                    session.admit_standalone_writer(),
+                )?)?),
                 Some(HerdrSessionStartSource::Resume),
             ),
             Ok(None) => (
-                Some(runtime(runtime(manager.create())?.activate())?),
+                Some(runtime(
+                    runtime(manager.create())?.admit_standalone_writer(),
+                )?),
                 Some(HerdrSessionStartSource::Startup),
             ),
             Err(_) => {
@@ -453,7 +458,9 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         }
     } else {
         (
-            Some(runtime(runtime(manager.create())?.activate())?),
+            Some(runtime(
+                runtime(manager.create())?.admit_standalone_writer(),
+            )?),
             Some(HerdrSessionStartSource::Startup),
         )
     };
@@ -566,6 +573,44 @@ mod tests {
                 .to_string()
                 .contains("history contains unreadable events")
         );
+    }
+
+    #[test]
+    fn standalone_resume_rejects_busy_session_before_replay() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let writer = session.try_frontend_writer().unwrap().unwrap();
+        std::fs::write(session.path(), "not-json\n").unwrap();
+        crate::sessions::secure_test_session_root(session.path().parent().unwrap());
+        let original = std::fs::read(session.path()).unwrap();
+        let error =
+            prepare_session_for_launch(manager.open_existing(session.id()).unwrap()).unwrap_err();
+        assert!(error.to_string().contains("session is busy"));
+        assert_eq!(std::fs::read(session.path()).unwrap(), original);
+        drop(writer);
+        assert!(
+            prepare_session_for_launch(manager.open_existing(session.id()).unwrap())
+                .unwrap_err()
+                .to_string()
+                .contains("history contains unreadable events")
+        );
+        assert!(session.try_frontend_writer().unwrap().is_some());
+    }
+
+    #[test]
+    fn standalone_writer_survives_owner_drop_until_worker_cleanup() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap().admit_standalone_writer().unwrap();
+        let contender = manager.open(session.id()).unwrap();
+        let worker_session = session.clone();
+        drop(session);
+        assert!(contender.try_frontend_writer().unwrap().is_none());
+        assert!(contender.clone().admit_standalone_writer().is_err());
+        let worker_session = worker_session.admit_standalone_writer().unwrap();
+        drop(worker_session);
+        assert!(contender.try_frontend_writer().unwrap().is_some());
     }
 
     #[test]

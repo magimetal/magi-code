@@ -40,6 +40,10 @@ pub(crate) fn preserve_critical_tui_events(
     }
 }
 
+// Bound extra ownership reads independently of the existing metadata list. Older rows
+// remain selectable with an unknown hint; hints never gate switching.
+const SESSION_PICKER_OWNERSHIP_HINT_LIMIT: usize = 128;
+
 pub(crate) fn session_picker_rows(
     manager: &SessionManager,
     active_session_id: Option<&str>,
@@ -51,10 +55,20 @@ pub(crate) fn session_picker_rows(
     Ok(sessions
         .into_iter()
         .filter(|summary| summary.session_path.as_deref() == Some(current_session_path.as_path()))
-        .map(|summary| {
+        .enumerate()
+        .map(|(index, summary)| {
             let id = summary.session.id().to_string();
+            let ownership_hint = if index < SESSION_PICKER_OWNERSHIP_HINT_LIMIT {
+                summary.session.frontend_ownership_hint().label()
+            } else {
+                "unknown"
+            };
             state::SessionPickerRow {
-                label: session_title_label(summary.session.id(), summary.latest_title.as_deref()),
+                label: format!(
+                    "{} [{}]",
+                    session_title_label(summary.session.id(), summary.latest_title.as_deref()),
+                    ownership_hint,
+                ),
                 is_current: active_session_id == Some(id.as_str()),
                 preview: None,
                 id,
@@ -442,9 +456,35 @@ fn load_session_switch(
         anyhow::bail!("session no longer exists: {}", short_session_id(session_id));
     };
     let latest_title = target_summary.latest_title.clone();
-    let session = manager.open(session_id)?.activate()?;
+    let session = manager
+        .open_existing(session_id)?
+        .admit_standalone_writer()?;
+    load_admitted_session_switch(session, config, latest_title)
+}
+
+pub(crate) fn load_admitted_session_switch(
+    session: Session,
+    config: Option<&crate::config::EffectiveConfig>,
+    latest_title: Option<String>,
+) -> anyhow::Result<SessionSwitchLoad> {
+    let session = session.admit_standalone_writer()?;
+    let status = format!("switched session: {}", short_session_id(session.id()));
     let tolerant = session
         .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
+    let latest_title = latest_title.or_else(|| {
+        tolerant
+            .events
+            .iter()
+            .rev()
+            .filter(|event| event.kind() == Some(SessionEventKind::SessionTitle))
+            .find_map(|event| {
+                event
+                    .payload
+                    .get("title")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(crate::sessions::sanitize_session_title)
+            })
+    });
     let injected_content_settings = config
         .and_then(|config| crate::config::read_settings(&config.paths).ok())
         .map(|settings| settings.hooks.injected_content)
@@ -459,7 +499,7 @@ fn load_session_switch(
             .into_iter()
             .map(|diagnostic| diagnostic.message)
             .collect(),
-        status: format!("switched session: {}", short_session_id(session_id)),
+        status,
     })
 }
 
@@ -486,7 +526,10 @@ pub(crate) fn execute_switch_session_command(
             short_session_id(session_id)
         ));
     }
-    let session = shell_state.session_manager.open(session_id)?.activate()?;
+    let session = shell_state
+        .session_manager
+        .open_existing(session_id)?
+        .admit_standalone_writer()?;
     let tolerant = session
         .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
     let events = tolerant.events;
@@ -785,6 +828,31 @@ mod tests {
     }
 
     #[test]
+    fn session_picker_ownership_reads_stop_at_budget_without_hiding_rows() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        for index in 0..=SESSION_PICKER_OWNERSHIP_HINT_LIMIT {
+            let session = manager.open(format!("hint-{index:03}")).unwrap();
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    "diagnostic",
+                    session.id().to_owned(),
+                    temp.path().to_owned(),
+                    serde_json::json!({}),
+                ))
+                .unwrap();
+        }
+        let rows = session_picker_rows(&manager, None, temp.path()).unwrap();
+        assert_eq!(rows.len(), SESSION_PICKER_OWNERSHIP_HINT_LIMIT + 1);
+        assert!(
+            rows[..SESSION_PICKER_OWNERSHIP_HINT_LIMIT]
+                .iter()
+                .all(|row| row.label.ends_with("[unowned]"))
+        );
+        assert!(rows.last().unwrap().label.ends_with("[unknown]"));
+    }
+
+    #[test]
     fn session_picker_rows_are_newest_first_and_mark_active() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
@@ -809,6 +877,7 @@ mod tests {
             chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 0, 0, 0).unwrap();
         new.append(&new_event).unwrap();
 
+        let _daemon = new.try_daemon_writer().unwrap().unwrap();
         let rows = session_picker_rows(&manager, Some(old.id()), temp.path()).unwrap();
 
         assert_eq!(
@@ -817,6 +886,9 @@ mod tests {
         );
         assert!(!rows[0].is_current);
         assert!(rows[1].is_current);
+        assert!(rows[0].label.ends_with("[daemon-owned]"));
+        assert!(rows[1].label.ends_with("[unowned]"));
+        assert!(new.try_frontend_writer().unwrap().is_none());
     }
 
     #[test]
@@ -1104,6 +1176,57 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn busy_switch_preserves_active_session_draft_history_and_writer() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.create().unwrap().admit_standalone_writer().unwrap();
+        let target = manager.create().unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "user_input",
+                target.id().to_owned(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text": "target history"}),
+            ))
+            .unwrap();
+        let target_writer = target.try_frontend_writer().unwrap().unwrap();
+        let original = fs::read(target.path()).unwrap();
+        let error = start_session_switch_load(&manager, None, target.id()).unwrap_err();
+        assert!(error.contains("session is busy"));
+        let mut shell = ShellState::new(
+            manager,
+            Some(active.clone()),
+            temp.path().to_path_buf(),
+            "test-model".into(),
+            crate::config::AuthState::Missing {
+                provider: "openai".into(),
+            },
+        );
+        let mut ui = state::MissionControlState::default();
+        ui.set_prompt_text("unsent draft", 12);
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let error = execute_switch_session_command(
+            &mut shell,
+            &mut ui,
+            target.id(),
+            &receiver,
+            &mut VecDeque::new(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("session is busy"));
+        assert_eq!(shell.active_session_id(), Some(active.id()));
+        assert_eq!(ui.prompt_plain_text(), "unsent draft");
+        assert!(!ui.transcript.contains("target history"));
+        assert_eq!(fs::read(target.path()).unwrap(), original);
+        assert!(active.try_frontend_writer().unwrap().is_none());
+        drop(target_writer);
+        let loaded = start_session_switch_load(&shell.session_manager, None, target.id()).unwrap();
+        assert!(target.try_frontend_writer().unwrap().is_none());
+        drop(loaded);
+        assert!(target.try_frontend_writer().unwrap().is_some());
     }
 
     #[test]

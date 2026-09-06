@@ -162,6 +162,7 @@ pub(crate) enum TuiRewindWorkerResult {
     },
     Forked {
         session_id: String,
+        session: Session,
         text: String,
     },
     Execution {

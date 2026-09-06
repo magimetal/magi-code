@@ -35,6 +35,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Made Mission Control share the service's exclusive session writer lease across startup, switching, and rewind. Busy switches preserve the current session; bounded advisory ownership labels and daemon handoff tests cover safe release after cleanup (issue #504).
 - Kept each subagent's last known whole-run and latest cache percentages visible while waiting for new usage.
 - Kept keyboard focus when selecting Activity with `Alt-1` or its rail label, except when moving out of the now-hidden Summary pane.
 - Fixed subagents overwriting the parent session's checkpoint destination and corrected file-checkpoint attribution after mid-response prompts.

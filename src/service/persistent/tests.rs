@@ -228,12 +228,14 @@ fn install_tool_worker(
 
 impl PersistentService {
     /// Socket tests use the real coordinator with an offline, explicitly gated worker.
-    pub(crate) fn synthetic_socket_fixture(temp: &TempDir, release: Receiver<()>) -> Self {
+    pub(crate) fn synthetic_socket_fixture(
+        temp: &TempDir,
+        release: Receiver<()>,
+        cleanup_wait: Receiver<()>,
+    ) -> Self {
         std::fs::write(temp.path().join("evidence.txt"), "synthetic evidence").unwrap();
         let mut coordinator = Coordinator::new(runtime(temp)).unwrap();
         coordinator.unix_transport = true;
-        let (cleanup, cleanup_wait) = bounded(1);
-        cleanup.send(()).unwrap();
         install_tool_worker(
             &mut coordinator,
             release,
@@ -621,11 +623,12 @@ fn accepted_settings_commit_survives_disconnect_and_next_capture_reads_it() {
 }
 
 #[test]
-fn terminal_persistence_failure_is_retained_without_claiming_saved_success() {
+fn persistence_failure_and_cleanup_panic_release_only_after_worker_exit() {
     let temp = TempDir::new().unwrap();
     let runtime = runtime(&temp);
     let mut coordinator = Coordinator::new(Arc::clone(&runtime)).unwrap();
     let (release, wait) = bounded(1);
+    let (cleanup, cleanup_wait) = bounded(1);
     coordinator.execution.set_turn_worker(Arc::new(move |job| {
         wait.recv().unwrap();
         // A failed append is real filesystem failure, not an invented successful terminal.
@@ -659,6 +662,8 @@ fn terminal_persistence_failure_is_retained_without_claiming_saved_success() {
                 event,
             })
             .unwrap();
+        cleanup_wait.recv().unwrap();
+        panic!("synthetic cleanup failure after terminal persistence failed");
     }));
     let connection = connect(&mut coordinator);
     let session = create(&mut coordinator, &connection);
@@ -676,6 +681,20 @@ fn terminal_persistence_failure_is_retained_without_claiming_saved_success() {
     invoke(&mut coordinator, &connection, start);
     coordinator.disconnect(&connection);
     release.send(()).unwrap();
+    run_until(&mut coordinator, |state| {
+        state.actors[&session].phase == "cleaning"
+    });
+    assert!(disk.try_frontend_writer().unwrap().is_none());
+    assert_eq!(
+        coordinator.operations.lookup(
+            &coordinator.instance,
+            &coordinator.instance,
+            "failed-persistence",
+        )["state"],
+        "accepted",
+        "failed persistence must still wait for worker cleanup"
+    );
+    cleanup.send(()).unwrap();
     run_until(&mut coordinator, |state| state.actors.is_empty());
     let terminal = &coordinator.terminals[&session].payload;
     assert_eq!(terminal["assistant_text"], "unsaved accepted text");
