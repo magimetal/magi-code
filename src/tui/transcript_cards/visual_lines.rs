@@ -941,20 +941,31 @@ fn append_card_body_lines(
             body_style,
         );
     }
-    if card.role == TranscriptCardRole::Assistant {
-        for line in &card.assistant_lines {
+    if !card.body_lines.is_empty() {
+        for line in &card.body_lines {
             let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
-            spans.push(AssistantVisualSpan::styled(
-                "  ",
-                theme.pane().bg(card_body_background(card.role, theme)),
-                None,
-            ));
-            spans.extend(line.spans.iter().cloned().map(|span| {
+            let assistant = card.role == TranscriptCardRole::Assistant;
+            if assistant {
+                spans.push(AssistantVisualSpan::styled(
+                    "  ",
+                    theme.pane().bg(card_body_background(card.role, theme)),
+                    None,
+                ));
+            }
+            spans.extend(line.spans.iter().enumerate().map(|(index, span)| {
                 AssistantVisualSpan::styled(
-                    span.text,
-                    theme
-                        .display_role(span.role)
-                        .bg(card_body_background(card.role, theme)),
+                    if !assistant && index == 0 {
+                        format!("  {}", span.text)
+                    } else {
+                        span.text.clone()
+                    },
+                    if span.role == DisplayRole::Plain && !assistant {
+                        body_style
+                    } else {
+                        theme
+                            .display_role(span.role)
+                            .bg(card_body_background(card.role, theme))
+                    },
                     Some(span.role),
                 )
             }));

@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Added theme-aware coloring to read, write, hash-edit, and grep transcript cards for paths, counts, search patterns, and changed lines, without changing card text or copying.
 - Unified subagent-card usage formatting with the prompt border, including compact counts, aligned labels, separators, and colors.
 - Added spacing above the Session files tree and Summary tab spinner, and theme colors for read, written, and edited files and their legend.
 - Included Summary and Session files in normal Tab navigation, removed the `f` pane switch, and kept prompt focus when selecting Summary.
