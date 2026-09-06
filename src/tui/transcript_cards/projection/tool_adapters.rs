@@ -1,5 +1,6 @@
 use super::subagent_aggregation;
 use super::*;
+use crate::rendering::{DisplayRole, DisplaySpan};
 
 fn write_card(
     state: &MissionControlState,
@@ -53,6 +54,7 @@ fn write_card(
         TranscriptCardStatus::Canceled => "Write • canceled".to_string(),
         _ => "Write".to_string(),
     };
+    let path_lines = usize::from(!path.is_empty());
     let body = match status {
         TranscriptCardStatus::Canceled => [path.as_str(), "Canceled before completion"]
             .into_iter()
@@ -69,6 +71,20 @@ fn write_card(
         }
         _ => path,
     };
+    let body_lines = body
+        .lines()
+        .enumerate()
+        .map(|(index, line)| {
+            DisplayLine::from_span(
+                line,
+                if index < path_lines {
+                    DisplayRole::InlineCode
+                } else {
+                    DisplayRole::Plain
+                },
+            )
+        })
+        .collect();
     TranscriptCard {
         id,
         role: TranscriptCardRole::Write,
@@ -76,7 +92,7 @@ fn write_card(
         title,
         metadata: Vec::new(),
         body,
-        assistant_lines: Vec::new(),
+        body_lines,
         children: Vec::new(),
         subagent_card: None,
     }
@@ -173,7 +189,7 @@ fn view_image_card(
         title: title.to_string(),
         metadata: card_metadata,
         body: response,
-        assistant_lines: Vec::new(),
+        body_lines: Vec::new(),
         children: Vec::new(),
         subagent_card: None,
     }
@@ -253,6 +269,7 @@ fn hash_edit_card(
     let removed = hash_edit_metadata_usize(metadata, "removed").unwrap_or(0);
     let stale = outcome == Some("stale_tag") || error_kind == Some("stale_tag");
     let partial = outcome == Some("partial");
+    let mut diff_preview_start = None;
     let (title, lines) = if status == TranscriptCardStatus::Running {
         let operations = detail
             .and_then(|detail| detail.params.get("input"))
@@ -334,6 +351,7 @@ fn hash_edit_card(
             && (added > 0 || removed > 0)
             && let Some(diff) = detail.and_then(|detail| detail.applied_diff.as_deref())
         {
+            diff_preview_start = Some(rows.len());
             rows.extend(hash_edit_diff_preview(
                 diff,
                 metadata
@@ -345,6 +363,22 @@ fn hash_edit_card(
         debug_assert!(total == 0 || !rows.is_empty());
         (title, rows)
     };
+    let body_lines = lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let role = if diff_preview_start.is_some_and(|start| index >= start) {
+                match line.as_bytes().first() {
+                    Some(b'+') => DisplayRole::DiffInserted,
+                    Some(b'-') => DisplayRole::DiffRemoved,
+                    _ => DisplayRole::Plain,
+                }
+            } else {
+                DisplayRole::Plain
+            };
+            DisplayLine::from_span(line, role)
+        })
+        .collect();
     TranscriptCard {
         id,
         role: TranscriptCardRole::HashEdit,
@@ -352,7 +386,7 @@ fn hash_edit_card(
         title,
         metadata: Vec::new(),
         body: lines.join("\n"),
-        assistant_lines: Vec::new(),
+        body_lines,
         children: Vec::new(),
         subagent_card: None,
     }
@@ -591,14 +625,16 @@ fn read_card(
             format!("{target}\n{} lines", read_line_count(detail))
         }
     };
+    let card_body = sanitize_display_controls(&card_body);
+    let body_lines = read_body_lines(&card_body, &targets, status, multi);
     TranscriptCard {
         id,
         role: TranscriptCardRole::Read,
         status,
         title,
         metadata: Vec::new(),
-        body: sanitize_display_controls(&card_body),
-        assistant_lines: Vec::new(),
+        body: card_body,
+        body_lines,
         children: Vec::new(),
         subagent_card: None,
     }
@@ -790,7 +826,7 @@ fn bash_card(
         title,
         metadata: Vec::new(),
         body: body_lines.join("\n"),
-        assistant_lines: Vec::new(),
+        body_lines: Vec::new(),
         children: Vec::new(),
         subagent_card: None,
     }
@@ -916,8 +952,11 @@ fn grep_card(
     if let Some(patterns) = grep_patterns(detail) {
         lines.push(grep_quoted_patterns(&patterns));
     }
+    let scope_index = lines.len();
     let scope = grep_param(detail, "path").unwrap_or(".");
     lines.push(format!("in {}", sanitized_single_line(scope)));
+    let preview_start = lines.len();
+    let mut preview_end = preview_start;
     match status {
         TranscriptCardStatus::Running => {}
         TranscriptCardStatus::Success => {
@@ -925,6 +964,7 @@ fn grep_card(
                 && !preview.is_empty()
             {
                 lines.extend(preview.lines().map(str::to_string));
+                preview_end = lines.len();
             }
             if truncated {
                 lines.extend(grep_truncation_messages(detail));
@@ -940,6 +980,21 @@ fn grep_card(
         TranscriptCardStatus::Canceled => lines.push("canceled".to_string()),
         TranscriptCardStatus::None => {}
     }
+    let body_lines = lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            if index == scope_index {
+                split_role_line(line, 3, DisplayRole::Plain, DisplayRole::InlineCode)
+            } else if index < scope_index {
+                DisplayLine::from_span(line, DisplayRole::String)
+            } else if (preview_start..preview_end).contains(&index) {
+                grep_match_line(line)
+            } else {
+                DisplayLine::plain(line)
+            }
+        })
+        .collect();
     TranscriptCard {
         id,
         role: TranscriptCardRole::Grep,
@@ -947,7 +1002,7 @@ fn grep_card(
         title,
         metadata: Vec::new(),
         body: lines.join("\n"),
-        assistant_lines: Vec::new(),
+        body_lines,
         children: Vec::new(),
         subagent_card: None,
     }
@@ -1243,7 +1298,7 @@ fn ast_grep_card(
         title,
         metadata: Vec::new(),
         body: lines.join("\n"),
-        assistant_lines: Vec::new(),
+        body_lines: Vec::new(),
         children: Vec::new(),
         subagent_card: None,
     }
@@ -1379,7 +1434,7 @@ fn list_files_card(
         title,
         metadata: Vec::new(),
         body: lines.join("\n"),
-        assistant_lines: Vec::new(),
+        body_lines: Vec::new(),
         children: Vec::new(),
         subagent_card: None,
     }
@@ -1483,7 +1538,7 @@ fn find_card(
         title,
         metadata: Vec::new(),
         body: lines.join("\n"),
-        assistant_lines: Vec::new(),
+        body_lines: Vec::new(),
         children: Vec::new(),
         subagent_card: None,
     }
@@ -1673,8 +1728,103 @@ fn generic_tool_card(
         title: transcript::sanitize_preview(&title),
         metadata,
         body: preview,
-        assistant_lines: Vec::new(),
+        body_lines: Vec::new(),
         children,
         subagent_card,
     }
+}
+
+// These spans describe already-sanitized adapter text, not source previews.
+fn split_role_line(
+    text: &str,
+    split: usize,
+    prefix: DisplayRole,
+    suffix: DisplayRole,
+) -> DisplayLine {
+    tool_display_line(vec![
+        DisplaySpan::new(&text[..split], prefix),
+        DisplaySpan::new(&text[split..], suffix),
+    ])
+}
+
+fn read_body_lines(
+    body: &str,
+    targets: &[String],
+    status: TranscriptCardStatus,
+    multi: bool,
+) -> Vec<DisplayLine> {
+    body.lines()
+        .enumerate()
+        .map(|(index, line)| {
+            let bare_target_row = index == 0
+                || (matches!(
+                    status,
+                    TranscriptCardStatus::Running | TranscriptCardStatus::Canceled
+                ) && index < targets.len());
+            if bare_target_row && targets.iter().any(|target| target == line) {
+                return DisplayLine::from_span(line, DisplayRole::InlineCode);
+            }
+            if multi
+                && let Some((marker, target)) = line.split_once(' ')
+                && matches!(marker, "✓" | "△" | "✗")
+                && targets.iter().any(|expected| expected == target)
+            {
+                return split_role_line(
+                    line,
+                    marker.len() + 1,
+                    DisplayRole::ListMarker,
+                    DisplayRole::InlineCode,
+                );
+            }
+            if !multi
+                && index == 1
+                && status == TranscriptCardStatus::Success
+                && let Some(count) = line.strip_suffix(" lines")
+            {
+                return split_role_line(line, count.len(), DisplayRole::Number, DisplayRole::Plain);
+            }
+            DisplayLine::plain(line)
+        })
+        .collect()
+}
+
+fn grep_match_line(line: &str) -> DisplayLine {
+    // Only recognize a path:number: prefix; source text stays literal, including Markdown.
+    for (path_end, _) in line.match_indices(':') {
+        let after_path = &line[path_end + 1..];
+        let Some((number, _)) = after_path.split_once(':') else {
+            continue;
+        };
+        if path_end == 0 || number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let source_start = path_end + number.len() + 2;
+        return tool_display_line(vec![
+            DisplaySpan::new(&line[..path_end], DisplayRole::InlineCode),
+            DisplaySpan::new(":", DisplayRole::Punctuation),
+            DisplaySpan::new(number, DisplayRole::Number),
+            DisplaySpan::new(":", DisplayRole::Punctuation),
+            DisplaySpan::new(&line[source_start..], DisplayRole::Plain),
+        ]);
+    }
+    DisplayLine::plain(line)
+}
+
+fn tool_display_line(spans: Vec<DisplaySpan>) -> DisplayLine {
+    use unicode_segmentation::UnicodeSegmentation;
+    let line = DisplayLine { spans };
+    let text = line.plain_text();
+    let mut boundary = 0;
+    for span in line.spans.iter().take(line.spans.len().saturating_sub(1)) {
+        boundary += span.text.len();
+        if boundary != text.len()
+            && !text
+                .grapheme_indices(true)
+                .any(|(index, _)| index == boundary)
+        {
+            // Keep combining sequences intact rather than splitting them between styles.
+            return DisplayLine::plain(text);
+        }
+    }
+    line
 }

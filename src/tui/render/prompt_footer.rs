@@ -1,5 +1,12 @@
 use super::prompt_metadata_title_with_theme;
-use crate::{output::NormalizedUsageSnapshot, tui::state::MissionControlState};
+use crate::tui::{
+    state::MissionControlState,
+    usage_format::{USAGE_SEPARATOR, compact_tokens, usage_metric_spans},
+};
+#[cfg(test)]
+use crate::{
+    output::NormalizedUsageSnapshot, tui::usage_format::usage_fields as session_usage_fields,
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -88,7 +95,6 @@ fn compact_model_metadata(state: &MissionControlState) -> Line<'static> {
 }
 
 fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
-    let session = session_usage_fields(state.session_usage_totals(), state.session_cache_percent());
     let auto = &state.auto_compaction;
     let policy = state
         .context_usage
@@ -100,19 +106,18 @@ fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
         |usage| context_usage_label(usage.current_tokens, usage.max_tokens),
     );
     let muted = state.theme.muted(state.is_prompt_focused());
-    let colors = [
-        state.theme.transcript_user_color(),
-        state.theme.text_accent(),
-        state
-            .theme
-            .activity_status_color(crate::output::ActivityStatus::Success),
-    ];
+    let session = usage_metric_spans(
+        state.session_usage_totals(),
+        state.session_cache_percent(),
+        muted,
+        state.theme,
+    );
     let mut spans = vec![Span::styled(" Session: ", muted)];
     for (index, field) in session.into_iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled("│", muted));
+            spans.push(Span::styled(USAGE_SEPARATOR, muted));
         }
-        spans.push(Span::styled(field, muted.fg(colors[index])));
+        spans.push(field);
     }
     spans.push(Span::styled(" · ", muted));
     if show_bar {
@@ -158,36 +163,6 @@ fn auto_compaction_label(
         },
     };
     format!("Auto at {threshold}")
-}
-
-fn session_usage_fields(usage: NormalizedUsageSnapshot, cache_percent: Option<u64>) -> [String; 3] {
-    let cache = cache_percent.map_or_else(|| "—".to_string(), |percent| format!("{percent}%"));
-    [
-        format!("{:>5}(in)", compact_tokens(usage.effective_input)),
-        format!("{:>5}(out)", compact_tokens(usage.output)),
-        format!("{cache:>4}(cache)"),
-    ]
-}
-
-fn compact_tokens(tokens: u64) -> String {
-    for (scale, suffix) in [
-        (1_000_u64, ""),
-        (1_000_000, "k"),
-        (1_000_000_000, "M"),
-        (1_000_000_000_000, "G"),
-        (1_000_000_000_000_000, "T"),
-        (1_000_000_000_000_000_000, "P"),
-    ] {
-        let divisor = scale / 1_000;
-        let rounded = (u128::from(tokens) + u128::from(divisor / 2)) / u128::from(divisor);
-        if rounded < 1_000 {
-            return format!("{rounded}{suffix}");
-        }
-    }
-    format!(
-        "{}E",
-        (u128::from(tokens) + 500_000_000_000_000_000) / 1_000_000_000_000_000_000
-    )
 }
 
 fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {

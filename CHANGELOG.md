@@ -20,6 +20,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Added one cell of horizontal padding on each side of user messages and made other transcript-card headers three rows tall with content in the middle row. User messages remain headerless.
+- Added theme-aware coloring to read, write, hash-edit, and grep transcript cards for paths, counts, search patterns, and changed lines, without changing card text or copying.
+- Unified subagent-card usage formatting with the prompt border, including compact counts, aligned labels, separators, and colors.
 - Added spacing above the Session files tree and Summary tab spinner, and theme colors for read, written, and edited files and their legend.
 - Included Summary and Session files in normal Tab navigation, removed the `f` pane switch, and kept prompt focus when selecting Summary.
 - Matched subagent-card input, output, and cache-read colors to the prompt border while preserving labels, counts, and narrow-width layout.
@@ -31,6 +33,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Kept each subagent's last known whole-run and latest cache percentages visible while waiting for new usage.
 - Kept keyboard focus when selecting Activity with `Alt-1` or its rail label, except when moving out of the now-hidden Summary pane.
 - Fixed subagents overwriting the parent session's checkpoint destination and corrected file-checkpoint attribution after mid-response prompts.
 - Corrected Activity Detail scrollbar positioning and page-key scrolling; enabled Usage mouse-wheel scrolling and consistent wheel handling over scrollbar columns.

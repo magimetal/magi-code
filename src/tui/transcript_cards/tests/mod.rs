@@ -29,6 +29,7 @@ mod subagent_interaction;
 mod subagent_tail;
 mod subagents;
 mod timestamps;
+mod tool_coloring;
 mod transcript;
 mod view_image;
 mod wrapping_copy;

@@ -41,7 +41,7 @@ fn streaming_assistant_renders_markdown_as_plain_text() {
 
     let cards = project_cards(&state);
     assert_eq!(cards[0].status, TranscriptCardStatus::Running);
-    let text = plain_projection(&cards[0].assistant_lines);
+    let text = plain_projection(&cards[0].body_lines);
     assert!(text.contains("**bold**"), "{text}");
 }
 
@@ -56,12 +56,12 @@ fn completed_assistant_projects_plain_first_then_rich_without_changing_body() {
     let first = project_cards(&state);
     assert_eq!(first[0].status, TranscriptCardStatus::Success);
     assert_eq!(first[0].body, "**bold**");
-    assert_eq!(plain_projection(&first[0].assistant_lines), "**bold**");
+    assert_eq!(plain_projection(&first[0].body_lines), "**bold**");
     state.finish_final_assistant_plain_first_paint();
 
     let second = project_cards(&state);
     assert_eq!(second[0].body, "**bold**");
-    assert_eq!(plain_projection(&second[0].assistant_lines), "bold");
+    assert_eq!(plain_projection(&second[0].body_lines), "bold");
 }
 
 #[test]
@@ -94,12 +94,12 @@ fn completed_assistant_plain_first_waits_while_transcript_selection_active() {
     state.begin_final_assistant_plain_first_paint();
     let first = project_cards(&state);
     assert_eq!(first[0].body, "**bold**");
-    assert_eq!(plain_projection(&first[0].assistant_lines), "**bold**");
+    assert_eq!(plain_projection(&first[0].body_lines), "**bold**");
     state.finish_final_assistant_plain_first_paint();
 
     let second = project_cards(&state);
     assert_eq!(second[0].body, "**bold**");
-    assert_eq!(plain_projection(&second[0].assistant_lines), "bold");
+    assert_eq!(plain_projection(&second[0].body_lines), "bold");
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn completed_assistant_renders_markdown_projection() {
 
     let cards = project_cards(&state);
     assert_eq!(cards[0].status, TranscriptCardStatus::Success);
-    let text = plain_projection(&cards[0].assistant_lines);
+    let text = plain_projection(&cards[0].body_lines);
     assert_eq!(text, "bold");
 }
 
