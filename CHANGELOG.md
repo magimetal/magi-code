@@ -15,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Added a blank line below the welcome tagline and renamed its headings to “Useful hotkeys” and “Useful Commands”.
 - Enhanced the welcome screen with a shimmering MAGI CODE logo, theme-colored background rain, and separate Hotkeys and Commands headings. Animations respect reduced-motion and color settings.
 
 ### Documentation

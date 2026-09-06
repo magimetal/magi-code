@@ -52,6 +52,7 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
                 Line::styled(row, accent).centered()
             });
         }
+        lines.push(Line::default());
         for row in [r"(\_/)", r"( •_•)", r"/ >_ "] {
             lines.push(Line::styled(row, theme.muted(false)).centered());
         }
@@ -62,7 +63,11 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
             if index == 4 {
                 lines.push(Line::default());
             }
-            let heading = if index == 0 { "Hotkeys" } else { "Commands" };
+            let heading = if index == 0 {
+                "Useful hotkeys"
+            } else {
+                "Useful Commands"
+            };
             lines.push(Line::styled(heading, accent.add_modifier(Modifier::BOLD)));
         }
         let full = Line::from(vec![
@@ -161,10 +166,14 @@ mod tests {
             .draw(|frame| draw_welcome(frame, frame.area(), &state))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "Follow the white rabbit, but take your time.").is_some());
-        assert!(find_text(buffer, r"(\_/)").is_some());
-        let hotkeys = find_text(buffer, "Hotkeys").unwrap();
-        let commands = find_text(buffer, "Commands").unwrap();
+        let tagline = find_text(buffer, "Follow the white rabbit, but take your time.").unwrap();
+        let rabbit = find_text(buffer, r"(\_/)").unwrap();
+        assert_eq!(rabbit.1, tagline.1 + 2);
+        for x in tagline.0..tagline.0 + 42 {
+            assert_eq!(buffer[(x, tagline.1 + 1)].symbol(), " ");
+        }
+        let hotkeys = find_text(buffer, "Useful hotkeys").unwrap();
+        let commands = find_text(buffer, "Useful Commands").unwrap();
         let last_hotkey = find_text(buffer, "[Alt-1/2]").unwrap();
         assert!(hotkeys.1 < last_hotkey.1);
         assert_eq!(commands.1, last_hotkey.1 + 2);
