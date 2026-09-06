@@ -381,6 +381,7 @@ impl MissionControlState {
                 status,
                 metadata,
             } => {
+                self.invalidate_subagent_viewer_tabs();
                 let new_node = !self.nodes.contains_key(&id);
                 invalidate_visible_nodes |= new_node;
                 invalidate_selected_detail |=
@@ -948,6 +949,9 @@ impl MissionControlState {
     }
 
     fn detach(&mut self, id: &ActivityId, parent: Option<&ActivityId>) {
+        // Invalidate the old ancestry before removing the link. The event's
+        // final update will mark the new ancestry after reparenting.
+        self.mark_activity_updated(id);
         self.roots.retain(|root| root != id);
         if let Some(parent) = parent
             && let Some(children) = self.children.get_mut(parent)

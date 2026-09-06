@@ -1,3 +1,5 @@
+mod scroll;
+
 use crate::{
     config::{McPaths, read_settings},
     instructions::discover_agents_with_additional_markdown,
@@ -2350,6 +2352,7 @@ struct CountingWriterStats {
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 struct RenderFrameStats {
+    apply: Duration,
     render_draw: Duration,
     diff: Duration,
     diff_cells: u64,
@@ -2373,6 +2376,8 @@ struct RenderScenarioSummary {
     warmup_frames: usize,
     elapsed_ms: f64,
     frames_per_sec: f64,
+    /// Synthetic state mutation only; excludes input queue and loop scheduling.
+    apply_ms: DurationMetricStats,
     terminal_draw_ms: Option<DurationMetricStats>,
     controlled_draw_ms: DurationMetricStats,
     render_draw_ms: DurationMetricStats,
@@ -2604,6 +2609,7 @@ fn controlled_render_frame<B: Backend>(
     *previous = current;
     terminal.swap_buffers();
     Ok(RenderFrameStats {
+        apply: Duration::ZERO,
         render_draw,
         diff,
         diff_cells,
@@ -2652,6 +2658,7 @@ fn render_scenario_summary(
         warmup_frames,
         elapsed_ms: round_millis(elapsed.as_secs_f64() * 1000.0),
         frames_per_sec: round_millis(measured.len() as f64 / elapsed.as_secs_f64().max(0.001)),
+        apply_ms: render_duration_stats(measured.iter().map(|frame| frame.apply)),
         terminal_draw_ms: (!terminal_values.is_empty())
             .then(|| render_duration_stats(terminal_values.into_iter())),
         controlled_draw_ms: render_duration_stats(
@@ -2835,10 +2842,13 @@ fn run_test_backend_render_scenario(
     let mut stats = Vec::with_capacity(frames + warmup_frames);
     let started = Instant::now();
     for frame_index in 0..frames + warmup_frames {
+        let apply_started = Instant::now();
         mutate(&mut state, frame_index, area);
+        let apply = apply_started.elapsed();
         let mut frame_stats =
             controlled_render_frame(&mut controlled_terminal, &mut previous, &state)
                 .expect("controlled test backend frame");
+        frame_stats.apply = apply;
         let terminal_started = Instant::now();
         terminal_draw_terminal
             .draw(|frame| crate::tui::render::draw(frame, &state))
@@ -2886,11 +2896,13 @@ fn run_crossterm_render_scenario(
     let mut stats = Vec::with_capacity(frames + warmup_frames);
     let started = Instant::now();
     for frame_index in 0..frames + warmup_frames {
+        let apply_started = Instant::now();
         mutate(&mut state, frame_index, area);
-        stats.push(
-            controlled_render_frame(&mut terminal, &mut previous, &state)
-                .expect("controlled crossterm frame"),
-        );
+        let apply = apply_started.elapsed();
+        let mut frame_stats = controlled_render_frame(&mut terminal, &mut previous, &state)
+            .expect("controlled crossterm frame");
+        frame_stats.apply = apply;
+        stats.push(frame_stats);
     }
     let summary = render_scenario_summary(
         scenario,

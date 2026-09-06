@@ -1568,6 +1568,16 @@ impl MissionControlApp {
                             .map(input::InputCommand::display)
                             .unwrap_or(input::InputCommand::None);
                     let prompt_revision_before = state.prompt_content_revision();
+                    #[cfg(any(test, debug_assertions))]
+                    let scroll_measurement = (scroll_only && state.perf.enabled()).then(|| {
+                        (
+                            Instant::now(),
+                            input_events
+                                .receiver
+                                .len()
+                                .saturating_add(pending_input_events.len()),
+                        )
+                    });
                     let mut action_context = actions::ActionContext {
                         receiver: &receiver,
                         autocomplete_candidates: &mut autocomplete_candidates,
@@ -1584,6 +1594,10 @@ impl MissionControlApp {
                         break;
                     }
                     if result.changed {
+                        #[cfg(any(test, debug_assertions))]
+                        if let Some((started, backlog)) = scroll_measurement {
+                            state.perf.record_scroll_applied(started, backlog);
+                        }
                         if scroll_only {
                             redraw_intent.request_scroll();
                         } else {

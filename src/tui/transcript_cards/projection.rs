@@ -19,14 +19,18 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod span_cache;
+#[cfg(test)]
+mod streaming_tests;
 mod subagent_aggregation;
 mod tool_adapters;
 
 #[cfg(test)]
-pub(crate) use span_cache::cached_card_ptr_for_test;
+pub(crate) use span_cache::project_card_spans_reverse;
 pub(crate) use span_cache::{
-    ProjectedTranscriptCard, project_card_spans, project_card_spans_reverse,
+    ProjectedTranscriptCard, project_card_spans, project_card_spans_reverse_from,
 };
+#[cfg(test)]
+pub(crate) use span_cache::{cached_card_ptr_for_test, take_project_span_visits_for_test};
 
 #[cfg(test)]
 thread_local! {
@@ -154,6 +158,7 @@ pub(crate) fn project_activity_card(
                         ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing
                     ),
                     false,
+                    None,
                 )
             }
         }
@@ -311,6 +316,7 @@ fn project_entry(
             active_assistant,
             !state.transcript_selection_active()
                 && state.final_assistant_plain_first_marker(entry_index) == 1,
+            Some(state),
         ),
         TranscriptEntryKind::Tool => tool_adapters::project_tool_card(state, id, link, body),
         TranscriptEntryKind::Error => basic_card(id, TranscriptCardRole::Error, "Error", body),
@@ -404,16 +410,21 @@ fn assistant_card(
     body: &str,
     streaming: bool,
     plain_first_final: bool,
+    state: Option<&MissionControlState>,
 ) -> TranscriptCard {
     let body = transcript::sanitize_preview(body.trim_end_matches('\n'));
-    let body_lines = render(
-        &body,
-        if streaming || plain_first_final {
-            RenderInputKind::Plain
-        } else {
-            RenderInputKind::Markdown
-        },
-    );
+    let body_lines = state
+        .and_then(|state| streaming_assistant_body_lines(state, id.entry_index, &body, streaming))
+        .unwrap_or_else(|| {
+            render(
+                &body,
+                if streaming || plain_first_final {
+                    RenderInputKind::Plain
+                } else {
+                    RenderInputKind::Markdown
+                },
+            )
+        });
     TranscriptCard {
         id,
         role: TranscriptCardRole::Assistant,
@@ -433,6 +444,46 @@ fn assistant_card(
         children: Vec::new(),
         subagent_card: None,
     }
+}
+
+fn streaming_assistant_body_lines(
+    state: &MissionControlState,
+    entry_index: usize,
+    body: &str,
+    streaming: bool,
+) -> Option<Vec<DisplayLine>> {
+    let entry_index = state
+        .transcript_absolute_index(entry_index)
+        .unwrap_or(entry_index);
+    let mut cache = state.transcript_cache.borrow_mut();
+    if !streaming || body.len() > transcript::MAX_STREAMING_CACHE_BYTES {
+        if cache
+            .streaming
+            .as_ref()
+            .is_some_and(|cached| cached.entry_index == entry_index)
+        {
+            cache.streaming = None;
+        }
+        return None;
+    }
+    let cached = cache.streaming.get_or_insert_with(Default::default);
+    // Sanitization/redaction can change earlier lines after an append (including
+    // across newlines). Compare sanitized text, never assume a raw append is safe.
+    if cached.entry_index != entry_index || !body.starts_with(&cached.completed_prefix) {
+        *cached = transcript::CachedStreamingTranscript {
+            entry_index,
+            ..Default::default()
+        };
+    }
+    let completed_end = body.rfind('\n').map_or(0, |index| index + 1);
+    let added = &body[cached.completed_prefix.len()..completed_end];
+    cached
+        .completed_lines
+        .extend(added.split_terminator('\n').map(DisplayLine::plain));
+    cached.completed_prefix.push_str(added);
+    let mut lines = cached.completed_lines.clone();
+    lines.extend(render(&body[completed_end..], RenderInputKind::Plain));
+    Some(lines)
 }
 
 fn is_bash_mode_response_card(

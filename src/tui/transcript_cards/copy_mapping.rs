@@ -1,6 +1,6 @@
 #[cfg(test)]
 use super::CARD_LAYOUT_MIN_WIDTH;
-use super::visual_lines::{TranscriptVisualLine, visual_line_rows, visual_lines};
+use super::visual_lines::{TranscriptVisualLine, visit_visual_lines};
 use crate::tui::{state::MissionControlState, transcript};
 
 fn copy_position_for_visual_cell(
@@ -20,18 +20,15 @@ fn copy_position_for_visual_cell(
             .min(line.copy_text.len());
         return Some(crate::tui::selection::TextPosition::new(byte, row, column));
     }
-    let aligned_copy_text = if column_offset == 0 {
-        line.copy_text.clone()
-    } else {
-        format!("{}{}", " ".repeat(column_offset), line.copy_text)
-    };
-    let position =
-        transcript::text_position_for_visual_cell(&aligned_copy_text, row, column, wrap_width)?;
+    let position = transcript::text_position_for_visual_cell_with_leading_columns(
+        &line.copy_text,
+        column_offset,
+        row,
+        column,
+        wrap_width,
+    )?;
     Some(crate::tui::selection::TextPosition::new(
-        position
-            .byte
-            .saturating_sub(column_offset)
-            .min(line.copy_text.len()),
+        position.byte.min(line.copy_text.len()),
         row,
         column,
     ))
@@ -43,11 +40,10 @@ pub(crate) fn text_position_for_visual_cell(
     column: usize,
     wrap_width: u16,
 ) -> Option<crate::tui::selection::TextPosition> {
-    let lines = visual_lines(state, wrap_width);
     let mut current_row = 0usize;
     let mut byte_base = 0usize;
     let mut copy_line_seen = false;
-    for line in &lines {
+    visit_visual_lines(state, wrap_width, |line, rows| {
         if line.copyable && !line.copy_continuation && copy_line_seen {
             byte_base = byte_base.saturating_add(1);
         }
@@ -55,28 +51,33 @@ pub(crate) fn text_position_for_visual_cell(
             copy_line_seen = true;
         }
 
-        let rows = visual_line_rows(line, wrap_width);
         let next_row = current_row.saturating_add(rows);
         if visual_row < next_row {
             if !line.copyable {
-                return Some(crate::tui::selection::TextPosition::new(
+                return Some(Some(crate::tui::selection::TextPosition::new(
                     byte_base, visual_row, column,
-                ));
+                )));
             }
             let row_in_line = visual_row.saturating_sub(current_row);
-            let position = copy_position_for_visual_cell(line, row_in_line, column, wrap_width)?;
-            return Some(crate::tui::selection::TextPosition::new(
-                byte_base.saturating_add(position.byte),
-                visual_row,
-                column,
-            ));
+            return Some(
+                copy_position_for_visual_cell(line, row_in_line, column, wrap_width).map(
+                    |position| {
+                        crate::tui::selection::TextPosition::new(
+                            byte_base.saturating_add(position.byte),
+                            visual_row,
+                            column,
+                        )
+                    },
+                ),
+            );
         }
         current_row = next_row;
         if line.copyable {
             byte_base = byte_base.saturating_add(line.copy_text.len());
         }
-    }
-    None
+        None
+    })
+    .flatten()
 }
 
 #[cfg(test)]
@@ -87,10 +88,10 @@ pub(crate) fn visual_text(state: &MissionControlState) -> String {
 pub(crate) fn visual_text_for_width(state: &MissionControlState, wrap_width: u16) -> String {
     let mut text = String::new();
     let mut copy_line_seen = false;
-    for line in visual_lines(state, wrap_width)
-        .into_iter()
-        .filter(|line| line.copyable)
-    {
+    visit_visual_lines(state, wrap_width, |line, _| {
+        if !line.copyable {
+            return None::<()>;
+        }
         if !line.copy_continuation {
             if copy_line_seen {
                 text.push('\n');
@@ -98,6 +99,7 @@ pub(crate) fn visual_text_for_width(state: &MissionControlState, wrap_width: u16
             copy_line_seen = true;
         }
         text.push_str(&line.copy_text);
-    }
+        None
+    });
     text
 }

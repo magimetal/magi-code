@@ -1,9 +1,18 @@
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    static PROJECT_SPAN_VISITS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_project_span_visits_for_test() -> usize {
+    PROJECT_SPAN_VISITS.with(|count| count.replace(0))
+}
+
 pub(crate) struct ProjectedTranscriptCard {
     pub(crate) card: Arc<TranscriptCard>,
     pub(crate) first_entry_index: usize,
-    pub(crate) end_entry_index: usize,
     pub(crate) content_marker: u64,
 }
 
@@ -12,6 +21,8 @@ fn project_card_span(
     first: usize,
     end: usize,
 ) -> ProjectedTranscriptCard {
+    #[cfg(test)]
+    PROJECT_SPAN_VISITS.with(|count| count.set(count.get() + 1));
     let first_entry = state.transcript.get(first).expect("transcript entry");
     let mut content_marker = transcript_card_content_marker(state, first, first_entry);
     if first_entry.kind().is_thinking() && end > first + 1 {
@@ -24,7 +35,6 @@ fn project_card_span(
     ProjectedTranscriptCard {
         card,
         first_entry_index: first,
-        end_entry_index: end,
         content_marker,
     }
 }
@@ -63,10 +73,17 @@ pub(crate) fn project_card_spans(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn project_card_spans_reverse(
     state: &MissionControlState,
 ) -> impl Iterator<Item = ProjectedTranscriptCard> + '_ {
-    let mut end = state.transcript.len();
+    project_card_spans_reverse_from(state, state.transcript.len())
+}
+
+pub(crate) fn project_card_spans_reverse_from(
+    state: &MissionControlState,
+    mut end: usize,
+) -> impl Iterator<Item = ProjectedTranscriptCard> + '_ {
     std::iter::from_fn(move || {
         if end == 0 {
             return None;

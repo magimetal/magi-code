@@ -177,7 +177,6 @@ pub(crate) struct ScrollViewStates {
     pub(crate) mcp_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) tools_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) subagents_modal: RefCell<tui_scrollview::ScrollViewState>,
-    pub(crate) subagent_viewer: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) models_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) rewind_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) usage_modal: RefCell<tui_scrollview::ScrollViewState>,
