@@ -1610,14 +1610,20 @@ fn append_subagent_card_body_lines(
             body_style,
         );
         push_subagent_card_row(lines, Vec::new(), width, body_style);
-        if let Some(usage) = selected.usage {
-            append_subagent_usage_box(lines, selected, usage, width, body_style, theme);
-        }
     } else {
         push_subagent_card_row(lines, Vec::new(), width, body_style);
         push_subagent_card_row(lines, Vec::new(), width, body_style);
     }
 
+    push_subagent_box_edge(lines, width, body_style, theme, true);
+    if let Some(selected) = selected
+        && let Some(usage) = selected.usage
+    {
+        let row = format_subagent_usage(usage, selected, width, body_style, theme);
+        if !row.is_empty() {
+            push_subagent_box_row(lines, row, width, body_style, body_style, theme);
+        }
+    }
     let mut activity_rows = selected
         .into_iter()
         .flat_map(|selected| &selected.live_tail)
@@ -1642,6 +1648,7 @@ fn append_subagent_card_body_lines(
     for _ in activity_row_count..state.subagent_card_rows() {
         push_subagent_feed_row(lines, None, width, body_style, theme);
     }
+    push_subagent_box_edge(lines, width, body_style, theme, false);
     push_subagent_card_row(lines, Vec::new(), width, body_style);
 
     let open = "[View Subagent ↗]";
@@ -1670,56 +1677,77 @@ fn append_subagent_card_body_lines(
     }
 }
 
-fn append_subagent_usage_box(
+fn push_subagent_box_edge(
     lines: &mut Vec<TranscriptVisualLine>,
-    child: &TranscriptCardChild,
-    usage: crate::output::NormalizedUsageAggregate,
     width: u16,
     body_style: Style,
     theme: MissionControlTheme,
+    top: bool,
 ) {
     let available = subagent_card_content_width(width);
     if available < 4 {
         return;
     }
-    let border_style = body_style.fg(theme.border_alternate());
-    let usage_style = body_style.fg(theme.text_muted());
-    let rows = format_subagent_usage(usage, child, width.saturating_sub(4), usage_style, theme);
-    if rows.is_empty() {
+    let edge = "─".repeat(available - 2);
+    let text = if top {
+        format!("╭{edge}╮")
+    } else {
+        format!("╰{edge}╯")
+    };
+    push_subagent_card_row(
+        lines,
+        vec![SubagentCardSegment::plain(
+            text,
+            body_style.fg(theme.border_alternate()),
+        )],
+        width,
+        body_style,
+    );
+}
+
+fn push_subagent_box_row(
+    lines: &mut Vec<TranscriptVisualLine>,
+    row: Vec<SubagentCardSegment>,
+    width: u16,
+    body_style: Style,
+    row_style: Style,
+    theme: MissionControlTheme,
+) {
+    let available = subagent_card_content_width(width);
+    if available < 4 {
+        push_subagent_card_row(lines, Vec::new(), width, body_style);
         return;
     }
-    let edge = "─".repeat(available - 2);
-    push_subagent_card_row(
-        lines,
-        vec![SubagentCardSegment::plain(
-            format!("╭{edge}╮"),
-            border_style,
-        )],
-        width,
-        body_style,
-    );
-    for row in rows {
-        let used = row
-            .iter()
-            .map(|segment| UnicodeWidthStr::width(segment.text.as_str()))
-            .sum::<usize>();
-        let mut segments = vec![SubagentCardSegment::plain("│ ", border_style)];
-        segments.extend(row);
-        segments.push(SubagentCardSegment::plain(
-            format!("{} │", " ".repeat(available.saturating_sub(used + 4))),
-            border_style,
-        ));
-        push_subagent_card_row(lines, segments, width, body_style);
+    let border_style = body_style.fg(theme.border_alternate());
+    let mut segments = vec![
+        SubagentCardSegment::plain("│", border_style),
+        SubagentCardSegment::plain(" ", row_style),
+    ];
+    let mut remaining = available - 4;
+    for segment in row {
+        let text = truncate_to_display_width(&segment.text, remaining);
+        remaining = remaining.saturating_sub(UnicodeWidthStr::width(text.as_str()));
+        segments.push(SubagentCardSegment::plain(text, segment.style));
     }
-    push_subagent_card_row(
-        lines,
-        vec![SubagentCardSegment::plain(
-            format!("╰{edge}╯"),
-            border_style,
-        )],
-        width,
-        body_style,
-    );
+    segments.push(SubagentCardSegment::plain(
+        " ".repeat(remaining + 1),
+        row_style,
+    ));
+    segments.push(SubagentCardSegment::plain("│", border_style));
+    push_subagent_card_row(lines, segments, width, body_style);
+    // Card padding uses the body background; shade only the box interior.
+    if let Some(line) = lines.last_mut() {
+        let interior_start = horizontal_padding(width).0 + SUBAGENT_CARD_CONTENT_INDENT + 1;
+        let interior_end = interior_start + available - 2;
+        let mut column = 0;
+        for span in &mut line.line.spans {
+            let end = column + span.width();
+            if column >= interior_start && end <= interior_end {
+                span.style.bg = row_style.bg;
+            }
+            column = end;
+        }
+    }
 }
 
 fn subagent_card_status_style(status: TranscriptCardStatus, theme: MissionControlTheme) -> Style {
@@ -1737,52 +1765,51 @@ fn format_subagent_usage(
     width: u16,
     style: Style,
     theme: MissionControlTheme,
-) -> Vec<Vec<SubagentCardSegment>> {
-    use crate::tui::{
-        activity::cache_read_percent,
-        usage_format::{cache_percent_field, usage_metric_spans},
-    };
+) -> Vec<SubagentCardSegment> {
+    use crate::tui::{activity::cache_read_percent, usage_format::compact_tokens};
 
     let whole_run = cache_read_percent(usage.whole_run).or(child.last_known_cache_percent);
     let latest = usage
         .latest
         .and_then(cache_read_percent)
         .or(child.last_known_latest_cache_percent);
-    let fields = usage_metric_spans(usage.whole_run, whole_run, style, theme);
-    let latest_field = Span::styled(cache_percent_field(latest), fields[2].style);
-    [
-        subagent_usage_row("Usage       ", fields, width, style),
-        subagent_usage_row("Latest      ", [latest_field], width, style),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-fn subagent_usage_row(
-    label: &str,
-    fields: impl IntoIterator<Item = Span<'static>>,
-    width: u16,
-    style: Style,
-) -> Option<Vec<SubagentCardSegment>> {
-    use crate::tui::usage_format::USAGE_SEPARATOR;
-
-    let available = subagent_card_content_width(width);
-    let mut used = UnicodeWidthStr::width(label);
-    let mut segments = vec![SubagentCardSegment::plain(label, style)];
-    for (index, field) in fields.into_iter().enumerate() {
-        let separator_width = usize::from(index > 0);
-        let field_width = field.width();
-        if used + separator_width + field_width > available {
+    let cache = |percent: Option<u64>| {
+        percent.map_or_else(|| "—".to_string(), |percent| format!("{percent}%"))
+    };
+    let cache_style = style.fg(theme.activity_status_color(crate::output::ActivityStatus::Success));
+    let fields = [
+        (
+            "Tks ",
+            format!("{}(in)", compact_tokens(usage.whole_run.effective_input)),
+            style.fg(theme.transcript_user_color()),
+        ),
+        (
+            "| ",
+            format!("{}(out)", compact_tokens(usage.whole_run.output)),
+            style.fg(theme.text_accent()),
+        ),
+        (
+            " • Cache ",
+            format!("{}(total)", cache(whole_run)),
+            cache_style,
+        ),
+        ("| ", format!("{}(latest)", cache(latest)), cache_style),
+    ];
+    let mut remaining = subagent_card_content_width(width).saturating_sub(4);
+    let mut segments = Vec::new();
+    for (label, value, field_style) in fields {
+        let used = UnicodeWidthStr::width(label) + UnicodeWidthStr::width(value.as_str());
+        if used > remaining {
             break;
         }
-        if index > 0 {
-            segments.push(SubagentCardSegment::plain(USAGE_SEPARATOR, style));
-        }
-        segments.push(SubagentCardSegment::plain(field.content, field.style));
-        used += separator_width + field_width;
+        segments.push(SubagentCardSegment::plain(
+            label,
+            style.fg(theme.text_muted()),
+        ));
+        segments.push(SubagentCardSegment::plain(value, field_style));
+        remaining -= used;
     }
-    (segments.len() > 1).then_some(segments)
+    segments
 }
 
 fn subagent_card_status_glyph(status: TranscriptCardStatus) -> &'static str {
@@ -1980,37 +2007,14 @@ fn push_subagent_feed_row(
     body_style: Style,
     theme: MissionControlTheme,
 ) {
-    let gutter = usize::from(width).min(4) / 2;
-    let inner_width = width.saturating_sub((gutter * 2) as u16);
-    let activity_style = body_style.bg(theme.surface_background());
-    let mut spans = Vec::new();
-    if inner_width > 0 {
-        spans.push(Span::styled(" ", activity_style));
-    }
-    if let Some(segment) = segment {
-        spans.push(Span::styled(
-            truncate_to_display_width(&segment.text, usize::from(inner_width.saturating_sub(1))),
-            segment.style,
-        ));
-    }
-    let copy_offset = horizontal_padding(width).0.min(gutter);
-    let copy_text = format!("{}{}", " ".repeat(gutter - copy_offset), spans_text(&spans));
-    let mut line = padded_body_line(spans, inner_width, activity_style, (0, 0));
-    line.spans
-        .insert(0, Span::styled(" ".repeat(gutter), body_style));
-    line.spans
-        .push(Span::styled(" ".repeat(gutter), body_style));
-    lines.push(TranscriptVisualLine {
-        line,
-        copy_text,
-        copy_byte_range: None,
-        copyable: true,
-        copy_continuation: false,
-        visual_copy_column_offset: display_width_to_u16(copy_offset),
-        visual_copy_byte_boundaries: Vec::new(),
-        status_indicators: Vec::new(),
-        hit_regions: Vec::new(),
-    });
+    push_subagent_box_row(
+        lines,
+        segment.into_iter().collect(),
+        width,
+        body_style,
+        body_style.bg(theme.surface_background()),
+        theme,
+    );
 }
 
 fn push_subagent_card_row(

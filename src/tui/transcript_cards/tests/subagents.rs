@@ -519,24 +519,18 @@ fn subagent_cache_fallback_survives_waiting_and_unknown_usage_without_changing_t
         let lines = visual_lines(&state, 80);
         let usage_row = lines
             .iter()
-            .find(|line| line.copy_text.starts_with("  │ Usage"))
-            .unwrap();
-        let latest_row = lines
-            .iter()
-            .find(|line| line.copy_text.starts_with("  │ Latest"))
+            .find(|line| line.copy_text.starts_with("  │ Tks"))
             .unwrap();
         assert!(
             usage_row
                 .copy_text
                 .trim_end_matches([' ', '│'])
-                .ends_with(&format!("{:>4}(cache)", format!("{}%", expected.0))),
+                .ends_with(&format!(
+                    "Cache {}%(total)| {}%(latest)",
+                    expected.0, expected.1
+                )),
             "step {sequence}: {}",
             usage_row.copy_text
-        );
-        assert_eq!(
-            latest_row.copy_text.trim_matches([' ', '│']),
-            format!("Latest      {:>4}(cache)", format!("{}%", expected.1)),
-            "step {sequence}"
         );
         let intent_row = lines
             .iter()
@@ -550,16 +544,32 @@ fn subagent_cache_fallback_survives_waiting_and_unknown_usage_without_changing_t
                 .starts_with('╭')
         );
         assert!(
-            lines[intent_row + 5]
+            lines[intent_row + 4 + state.subagent_card_rows()]
                 .copy_text
                 .trim_start()
                 .starts_with('╰')
         );
-        let feed_spans = &lines[intent_row + 6].line.spans;
+        let feed = &lines[intent_row + 4..intent_row + 4 + state.subagent_card_rows()];
         let body_background = lines[intent_row].line.spans[0].style.bg;
-        assert_eq!(feed_spans[0].style.bg, body_background);
-        assert_eq!(feed_spans.last().unwrap().style.bg, body_background);
-        assert_ne!(feed_spans[1].style.bg, body_background);
+        for row in feed {
+            assert!(row.copy_text.starts_with("  │ "));
+            assert!(row.copy_text.ends_with('│'));
+            assert!(row.hit_regions.is_empty());
+            let borders = row
+                .line
+                .spans
+                .iter()
+                .filter(|span| span.content == "│")
+                .collect::<Vec<_>>();
+            assert_eq!(borders.len(), 2);
+            assert!(borders.iter().all(|span| span.style.bg == body_background));
+            assert!(
+                row.line
+                    .spans
+                    .iter()
+                    .any(|span| span.style.bg == Some(state.theme.surface_background()))
+            );
+        }
         let untouched = cards[0]
             .children
             .iter()
@@ -626,37 +636,26 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
     let lines = visual_lines(&state, 80);
     let usage = lines
         .iter()
-        .find(|line| line.copy_text.starts_with("  │ Usage"))
+        .find(|line| line.copy_text.starts_with("  │ Tks"))
         .expect("usage row");
     assert_eq!(
         usage.copy_text.trim_matches([' ', '│']),
-        "Usage         18k(in)│   3k(out)│ 43%(cache)"
+        "Tks 18k(in)| 3k(out) • Cache 43%(total)| 99%(latest)"
     );
     assert!(usage.hit_regions.is_empty());
-    let cache = lines
-        .iter()
-        .find(|line| line.copy_text.starts_with("  │ Latest"))
-        .expect("cache row");
-    assert_eq!(
-        cache.copy_text.trim_matches([' ', '│']),
-        "Latest       99%(cache)"
-    );
-    assert!(cache.hit_regions.is_empty());
-    for (row, text, color) in [
-        (usage, "  18k(in)", state.theme.transcript_user_color()),
-        (usage, "   3k(out)", state.theme.text_accent()),
+    for (text, color) in [
+        ("18k(in)", state.theme.transcript_user_color()),
+        ("3k(out)", state.theme.text_accent()),
         (
-            usage,
-            " 43%(cache)",
+            "43%(total)",
             state.theme.activity_status_color(ActivityStatus::Success),
         ),
         (
-            cache,
-            " 99%(cache)",
+            "99%(latest)",
             state.theme.activity_status_color(ActivityStatus::Success),
         ),
     ] {
-        let span = row
+        let span = usage
             .line
             .spans
             .iter()
@@ -668,11 +667,11 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
         .line
         .spans
         .iter()
-        .filter(|span| span.content == "│")
+        .filter(|span| span.content == "| ")
         .collect::<Vec<_>>();
     assert_eq!(separators.len(), 2);
     for separator in separators {
-        assert_eq!(separator.style.fg, state.theme.muted(false).fg);
+        assert_eq!(separator.style.fg, Some(state.theme.text_muted()));
     }
 
     state.pin_subagent_card_task(parent.clone(), parent.child("g2"));
@@ -701,24 +700,16 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
     let g2_lines = visual_lines(&state, 80);
     let g2_usage = g2_lines
         .iter()
-        .find(|line| line.copy_text.starts_with("  │ Usage"))
+        .find(|line| line.copy_text.starts_with("  │ Tks"))
         .expect("g2 usage row");
     assert_eq!(
         g2_usage.copy_text.trim_matches([' ', '│']),
-        "Usage           0(in)│    0(out)│   —(cache)"
-    );
-    let g2_cache = g2_lines
-        .iter()
-        .find(|line| line.copy_text.starts_with("  │ Latest"))
-        .expect("g2 cache row");
-    assert_eq!(
-        g2_cache.copy_text.trim_matches([' ', '│']),
-        "Latest         —(cache)"
+        "Tks 0(in)| 0(out) • Cache —(total)| —(latest)"
     );
 }
 
 #[test]
-fn subagent_usage_unknown_cache_uses_separate_rows_and_survives_finish() {
+fn subagent_usage_unknown_cache_uses_one_row_and_survives_finish() {
     let mut state = linked_tool_state(
         "usage-unknown",
         "subagents",
@@ -761,42 +752,28 @@ fn subagent_usage_unknown_cache_uses_separate_rows_and_survives_finish() {
     let wide_lines = visual_lines(&state, 80);
     let usage_rows = wide_lines
         .iter()
-        .filter(|line| line.copy_text.starts_with("  │ Usage"))
+        .filter(|line| line.copy_text.starts_with("  │ Tks"))
         .collect::<Vec<_>>();
     assert_eq!(usage_rows.len(), 1);
     assert_eq!(
         usage_rows[0].copy_text.trim_matches([' ', '│']),
-        "Usage          1M(in)│  12k(out)│   —(cache)"
+        "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest)"
     );
     assert!(usage_rows[0].hit_regions.is_empty());
-    let cache_rows = wide_lines
-        .iter()
-        .filter(|line| line.copy_text.starts_with("  │ Latest"))
-        .collect::<Vec<_>>();
-    assert_eq!(cache_rows.len(), 1);
-    assert_eq!(
-        cache_rows[0].copy_text.trim_matches([' ', '│']),
-        "Latest         —(cache)"
-    );
-    assert!(cache_rows[0].hit_regions.is_empty());
 
-    for width in [
-        1, 2, 12, 17, 18, 24, 25, 26, 27, 29, 30, 35, 36, 39, 40, 47, 48, 80,
-    ] {
+    for width in 1..=80 {
         let lines = visual_lines(&state, width);
         let usage_rows = lines
             .iter()
-            .filter(|line| line.copy_text.contains("Usage"))
+            .filter(|line| line.copy_text.contains("Tks"))
             .collect::<Vec<_>>();
-        assert_eq!(usage_rows.len(), usize::from(width >= 29), "width {width}");
-        for row in &usage_rows {
-            assert!(row.hit_regions.is_empty());
-        }
+        assert_eq!(usage_rows.len(), usize::from(width >= 18), "width {width}");
         if let Some(row) = usage_rows.first() {
             let expected = match width {
-                29..=39 => "Usage          1M(in)",
-                40..=51 => "Usage          1M(in)│  12k(out)",
-                52.. => "Usage          1M(in)│  12k(out)│   —(cache)",
+                18..=27 => "Tks 1M(in)",
+                28..=44 => "Tks 1M(in)| 12k(out)",
+                45..=55 => "Tks 1M(in)| 12k(out) • Cache —(total)",
+                56.. => "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest)",
                 _ => unreachable!(),
             };
             assert_eq!(
@@ -804,37 +781,25 @@ fn subagent_usage_unknown_cache_uses_separate_rows_and_survives_finish() {
                 expected,
                 "width {width}"
             );
-        }
-        let cache_rows = lines
-            .iter()
-            .filter(|line| line.copy_text.contains("Latest"))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            cache_rows.len(),
-            usize::from(width >= 31),
-            "cache width {width}"
-        );
-        for row in &cache_rows {
-            let expected = match width {
-                31.. => "Latest         —(cache)",
-                _ => unreachable!(),
-            };
-            assert_eq!(
-                row.copy_text.trim_matches([' ', '│']),
-                expected,
-                "cache width {width}"
-            );
             assert!(row.hit_regions.is_empty());
         }
+        for row in lines
+            .iter()
+            .filter(|line| line.copy_text.starts_with("  │"))
+        {
+            assert!(
+                row.copy_text.ends_with('│'),
+                "width {width}: {}",
+                row.copy_text
+            );
+            assert!(
+                row.line.width() <= usize::from(width),
+                "width {width}: {}",
+                row.copy_text
+            );
+        }
+        assert!(!lines.iter().any(|line| line.copy_text.contains("Latest")));
     }
-    let narrow = visual_lines(&state, 29)
-        .into_iter()
-        .find(|line| line.copy_text.contains("Usage"))
-        .expect("usage row at width 29");
-    assert_eq!(
-        narrow.copy_text.trim_matches([' ', '│']),
-        "Usage          1M(in)"
-    );
     assert!(
         !project_cards(&state)[0].children[0]
             .usage
@@ -866,10 +831,10 @@ fn subagent_usage_unknown_cache_uses_separate_rows_and_survives_finish() {
     });
     let max_cache = visual_lines(&state, 80)
         .into_iter()
-        .find(|line| line.copy_text.starts_with("  │ Latest"))
+        .find(|line| line.copy_text.starts_with("  │ Tks"))
         .expect("max cache row");
     assert_eq!(
         max_cache.copy_text.trim_matches([' ', '│']),
-        "Latest         —(cache)"
+        "Tks 18E(in)| 18E(out) • Cache —(total)| —(latest)"
     );
 }

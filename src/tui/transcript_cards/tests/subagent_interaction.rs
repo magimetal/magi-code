@@ -143,7 +143,7 @@ fn subagent_card_rows_setting_limits_projected_tail_and_activity_section() {
         .iter()
         .position(|line| line.copy_text.contains("[View Subagent ↗]"))
         .expect("view subagent controls row");
-    assert_eq!(controls_row, activity_rows[1] + 2, "{lines:?}");
+    assert_eq!(controls_row, activity_rows[1] + 3, "{lines:?}");
 }
 
 #[test]
@@ -329,11 +329,16 @@ fn subagent_card_tail_is_five_newest_activities_in_ascending_order() {
         assert!(row.contains(&format!("activity {expected}")), "{tail:?}");
     }
 
-    for width in [12, 24, 48] {
+    for width in [12, 16, 24, 48] {
         let lines = visual_lines(&state, width);
         let activity_rows = lines
             .iter()
-            .filter(|line| line.copy_text.trim_start().starts_with("tool •"))
+            .filter(|line| {
+                line.line.spans.iter().any(|span| {
+                    span.style.bg == Some(state.theme.surface_background())
+                        && span.content.starts_with("too")
+                })
+            })
             .collect::<Vec<_>>();
         assert_eq!(activity_rows.len(), 5, "width {width}: {lines:?}");
         assert!(
@@ -354,7 +359,7 @@ fn subagent_card_tail_is_five_newest_activities_in_ascending_order() {
     assert!(
         lines
             .iter()
-            .any(|line| line.copy_text.starts_with("  tool •"))
+            .any(|line| line.copy_text.starts_with("  │ tool •"))
     );
 }
 
@@ -431,7 +436,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
 
     let mut empty = MissionControlState::default();
     append_subagent_card_batch(&mut empty, "fixed-empty", &[ActivityStatus::Running]);
-    assert_eq!(control_distance(&empty), 19);
+    assert_eq!(control_distance(&empty), 21);
     assert!(
         visual_lines(&zero, 80)
             .iter()
@@ -446,7 +451,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
         "single-assistant",
         "one activity",
     );
-    assert_eq!(control_distance(&one), 19);
+    assert_eq!(control_distance(&one), 21);
 
     let mut sixteen = MissionControlState::default();
     append_subagent_card_batch(&mut sixteen, "fixed-sixteen", &[ActivityStatus::Running]);
@@ -460,7 +465,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
             &format!("file-{index}.rs"),
         );
     }
-    assert_eq!(control_distance(&sixteen), 19);
+    assert_eq!(control_distance(&sixteen), 21);
 
     let lines = visual_lines(&sixteen, 80);
     let controls = lines

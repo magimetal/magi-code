@@ -694,7 +694,6 @@ fn viewer_card_storage_bytes(lines: &Vec<TranscriptVisualLine>) -> usize {
                 | TranscriptHitTarget::OpenTranscript { batch_id, task_id } => {
                     batch_id.as_str().len() + task_id.as_str().len()
                 }
-                TranscriptHitTarget::FollowLive { batch_id } => batch_id.as_str().len(),
             };
         }
         bytes += line

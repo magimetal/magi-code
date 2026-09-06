@@ -20,6 +20,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Combined subagent token and cache readouts into one compact row and moved the shaded live activity feed inside the same border.
 - Reduced Mission Control scrolling and selection work with cached history positions, borrowed transcript lines, and reuse of completed streaming lines while preserving whole-input sanitization.
 - Scoped subagent-popup caches to the selected task, bounded retained card content, and rendered only visible rows.
 - Inset subagent feed backgrounds by two cells on each side so recent actions sit within the card body, including empty feed rows.
