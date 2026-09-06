@@ -6,12 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-09-05
+
 ### Added
 
+- Added durable session-wide primary and subagent usage totals that survive resume and compaction, plus a compaction-threshold display.
 - Added debug scroll-to-draw measurements and synthetic transcript and subagent-popup scrolling profiles.
 - Added private macOS/Linux Unix daemon commands with canonical workspace/state identity, bounded authenticated connections, lifetime locking, safe idle stop, and an immutable executable launch contract (issue #503).
 - Added prompt-based session rewind with conversation-only, files-only, and combined modes. Conversation rewind opens a new session before the selected prompt, preserves the original history, and restores the prompt for editing.
-- Added the transport-independent persistent service core: turns survive frontend disconnect, control claims are fenced, reconnect snapshots and operation lookup are bounded, and session leases remain held through persistence and cleanup (issue #502). Stdio retains cancel-and-drain behavior; socket integration remains separate.
+- Added the persistent service core and Unix daemon protocol v2: turns survive frontend disconnect, control claims are fenced, reconnect snapshots and operation lookup are bounded, and session leases remain held through persistence and cleanup (issues #502 and #503). Stdio remains protocol v1 with cancel-and-drain behavior.
 - Added a spinner above the Summary tab label that animates while the summary agent runs and stays muted and still when idle, with reduced-motion support.
 - Added a moving prompt scanner, active-card dot spinners, and brief success highlights in Mission Control, with reduced-motion support and no changes to saved history or copied text.
 - Added a Session files folder tree below the Summary log in a 40/60 split, with read/write/edit labels, independent scrolling, and bounded display of recorded file-tool activity.
@@ -52,7 +55,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
-- Specified the proposed persistent-service v2 ownership, reconnect, bounded outcome lookup and wire contract, with synthetic consumer vectors (issue #501). Runtime and stdio behavior are unchanged.
+- Documented persistent-service v2 ownership, reconnect, bounded outcome lookup, and the wire contract, with synthetic consumer vectors (issue #501). The Unix daemon uses v2; stdio remains v1.
 - Defined application-service protocol evolution, bounded optional output decoding, client preflight, and the Companion integration handoff without changing runtime behavior.
 - Documented embedded AST language support, work limits, and cancellation behavior.
 - Documented summarizer settings, controls, storage, provider costs, and Mission Control-only support.

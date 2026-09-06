@@ -8,7 +8,7 @@ work belongs to the service, not the connection.
 
 ```sh
 magi-code daemon start-or-connect --workspace /absolute/project \
-  --state-root /absolute/shared/MC_HOME --executable /trusted/versions/0.75.0/magi-code
+  --state-root /absolute/shared/MC_HOME --executable /trusted/versions/0.76.0/magi-code
 magi-code daemon status --workspace /absolute/project --state-root /absolute/shared/MC_HOME
 magi-code daemon stop --workspace /absolute/project --state-root /absolute/shared/MC_HOME
 magi-code daemon foreground --workspace /absolute/project --state-root /absolute/shared/MC_HOME
@@ -37,7 +37,7 @@ not an isolation boundary.
 Before sending protocol v2, send one JSON line (maximum 4096 bytes):
 
 ```json
-{"version":"0.75.0","workspace":"/canonical/project","state_root":"/canonical/state","action":"connect"}
+{"version":"0.76.0","workspace":"/canonical/project","state_root":"/canonical/state","action":"connect"}
 ```
 
 The reply echoes `version`, `workspace`, `state_root`, and has `status` of
