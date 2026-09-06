@@ -359,7 +359,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
 
     prompt::draw_prompt(frame, layout.prompt, state);
     prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);
-    header::draw_status(frame, layout.status, state);
 
     if let Some(help) = layout.help {
         header::draw_help(frame, help, state);
@@ -793,11 +792,8 @@ pub(crate) fn transcript_title_area_for_pane(area: Rect) -> Rect {
 
 pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
     let surface = transcript_surface(area);
-    let (y_offset, height) = match surface.height {
-        0 | 1 => (0, 0),
-        2 => (1, 1),
-        height => (3, height.saturating_sub(3)),
-    };
+    let y_offset = surface.height.min(4);
+    let height = surface.height.saturating_sub(y_offset);
     Rect::new(
         surface.x,
         surface.y.saturating_add(y_offset),
@@ -807,9 +803,6 @@ pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
 }
 
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
-    if matches!(pane, TuiPane::Status) {
-        return area;
-    }
     if matches!(pane, TuiPane::Transcript) {
         return transcript_text_area_for_pane(area);
     }
@@ -819,7 +812,7 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
             pane_text_area(block_inner)
         }
         TuiPane::Help => overlay_text_area(block_inner),
-        TuiPane::Transcript | TuiPane::RightColumnRail | TuiPane::Status => area,
+        TuiPane::Transcript | TuiPane::RightColumnRail => area,
     }
 }
 

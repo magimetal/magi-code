@@ -706,12 +706,6 @@ impl MissionControlTheme {
         self.dim(false)
     }
 
-    pub(crate) fn status_line(self) -> Style {
-        Style::new()
-            .fg(self.text_status())
-            .bg(self.surface_background())
-    }
-
     pub(crate) fn status(self, status: ActivityStatus, selected: bool, active: bool) -> Style {
         let background = if selected && active {
             self.surface_selection()
