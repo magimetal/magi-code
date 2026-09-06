@@ -338,11 +338,7 @@ fn card_shell_is_consistent_across_widths() {
 
     for width in [20, CARD_LAYOUT_MIN_WIDTH, 80] {
         let lines = visual_lines(&state, width);
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.copy_text.starts_with("User: "))
-        );
+        assert!(lines.iter().any(|line| line.copy_text.starts_with("User:")));
         assert!(lines.iter().all(|line| {
             let text = line_text(&line.line);
             UnicodeWidthStr::width(text.as_str()) == usize::from(width)
@@ -350,7 +346,7 @@ fn card_shell_is_consistent_across_widths() {
         }));
         let body = lines
             .iter()
-            .find(|line| line.copy_text.starts_with("User: "))
+            .find(|line| line.copy_text.starts_with("User:"))
             .unwrap();
         assert!(
             body.line
@@ -387,7 +383,7 @@ fn top_level_card_content_uses_consistent_horizontal_padding() {
         "STATUS: success",
     );
 
-    for width in [20, CARD_LAYOUT_MIN_WIDTH, 80] {
+    for width in [22, CARD_LAYOUT_MIN_WIDTH, 80] {
         for (state, marker) in [
             (&user, "User: u"),
             (&assistant, "answer"),
@@ -399,7 +395,7 @@ fn top_level_card_content_uses_consistent_horizontal_padding() {
                 .map(|line| line_text(&line.line))
                 .find(|line| line.contains(marker))
                 .unwrap_or_else(|| panic!("missing {marker:?} at width {width}"));
-            let expected_column = if std::ptr::eq(state, &user) { 12 } else { 3 };
+            let expected_column = if std::ptr::eq(state, &user) { 13 } else { 3 };
             assert_eq!(rendered.find(marker), Some(expected_column), "{rendered:?}");
             assert_eq!(
                 UnicodeWidthStr::width(rendered.as_str()),
@@ -407,6 +403,12 @@ fn top_level_card_content_uses_consistent_horizontal_padding() {
                 "{rendered:?}"
             );
             assert!(rendered.ends_with(' '), "{rendered:?}");
+            if std::ptr::eq(state, &user) {
+                assert!(
+                    rendered.starts_with("  ") && rendered.ends_with("  "),
+                    "{rendered:?}"
+                );
+            }
         }
     }
 

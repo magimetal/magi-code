@@ -172,7 +172,7 @@ fn render_transcript_markdown_code_and_boundaries() {
         }),
     });
 
-    let backend = TestBackend::new(100, 30);
+    let backend = TestBackend::new(100, 40);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();

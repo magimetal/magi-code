@@ -1982,28 +1982,28 @@ fn transcript_mouse_hit_testing_uses_word_wrap_for_spaces_and_long_words() {
     };
     let visual = state.transcript_visual_text();
 
-    assert_eq!(state.transcript_visual_rows(8), 10);
+    assert_eq!(state.transcript_visual_rows(8), 12);
     assert_eq!(
         state
-            .transcript_text_position_for_cell(2, 1, 10, 8)
+            .transcript_text_position_for_cell(4, 1, 12, 8)
             .map(|position| position.byte),
         Some(visual.find("alpha").unwrap().saturating_sub(2))
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(2, 3, 10, 8)
+            .transcript_text_position_for_cell(4, 3, 12, 8)
             .map(|position| position.byte),
         visual.find("alpha")
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(3, 1, 10, 8)
+            .transcript_text_position_for_cell(5, 1, 12, 8)
             .map(|position| position.byte),
         Some(visual.find("alpha").unwrap() + 4)
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(6, 1, 10, 8)
+            .transcript_text_position_for_cell(8, 1, 12, 8)
             .map(|position| position.byte),
         Some(visual.find("supercalifragilistic").unwrap() + 11)
     );

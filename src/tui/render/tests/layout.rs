@@ -717,7 +717,7 @@ fn render_transcript_tints_non_assistant_body_text_by_role() {
         ..Default::default()
     };
 
-    let backend = TestBackend::new(100, 30);
+    let backend = TestBackend::new(100, 45);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();

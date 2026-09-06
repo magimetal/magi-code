@@ -849,6 +849,7 @@ fn append_wide_card_lines(
     } else {
         header_spans = pad_full_width_spans(header_spans, width);
     }
+    push_styled_blank(lines, width, header_background);
     lines.push(TranscriptVisualLine {
         status_indicators: if status_visible
             && matches!(
@@ -875,6 +876,7 @@ fn append_wide_card_lines(
         visual_copy_byte_boundaries: Vec::new(),
         hit_regions: Vec::new(),
     });
+    push_styled_blank(lines, width, header_background);
     push_body_blank(lines, card, width, theme);
     append_card_body_lines(lines, state, card, active, body_style, width);
     push_body_blank(lines, card, width, theme);
@@ -885,11 +887,15 @@ fn push_body_blank(
     width: u16,
     theme: MissionControlTheme,
 ) {
+    push_styled_blank(lines, width, card_body_background(card.role, theme));
+}
+
+fn push_styled_blank(lines: &mut Vec<TranscriptVisualLine>, width: u16, background: Color) {
     lines.push(TranscriptVisualLine {
         status_indicators: Vec::new(),
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
-            Style::default().bg(card_body_background(card.role, theme)),
+            Style::default().bg(background),
         )),
         copy_text: String::new(),
         copy_byte_range: None,
@@ -903,6 +909,10 @@ fn push_body_blank(
 
 fn horizontal_padding(width: u16) -> (usize, usize) {
     if width >= 3 { (1, 1) } else { (0, 0) }
+}
+
+fn user_prompt_horizontal_padding(width: u16) -> usize {
+    usize::from(width.saturating_sub(1) / 2).min(2)
 }
 fn body_wrap_width(width: u16) -> usize {
     let (left, right) = horizontal_padding(width);
@@ -1032,7 +1042,9 @@ fn append_user_prompt_lines(
             spans.push(UserPromptVisualSpan::styled(body_line, body_style, true));
         }
 
-        let wrapped = wrap_user_prompt_spans_to_width(spans, body_wrap_width(width));
+        let padding = user_prompt_horizontal_padding(width);
+        let wrap_width = usize::from(width).saturating_sub(2 * padding).max(1);
+        let wrapped = wrap_user_prompt_spans_to_width(spans, wrap_width);
         let mut copy_line_seen = false;
         for row in wrapped {
             let row_has_copy = row.iter().any(|span| span.copyable);
@@ -1181,10 +1193,10 @@ fn push_user_prompt_row(
     }
 
     let copyable = copy_column.is_some() || force_copyable;
-    let left = horizontal_padding(width).0;
+    let left = user_prompt_horizontal_padding(width);
     lines.push(TranscriptVisualLine {
         status_indicators: Vec::new(),
-        line: wide_body_line(spans, width, body_style),
+        line: padded_body_line(spans, width, body_style, (left, left)),
         copy_text,
         copy_byte_range: None,
         copyable,
@@ -1993,16 +2005,24 @@ fn display_width_to_u16(width: usize) -> u16 {
 }
 
 fn wide_body_line(
+    content_spans: Vec<Span<'static>>,
+    width: u16,
+    body_style: Style,
+) -> Line<'static> {
+    padded_body_line(content_spans, width, body_style, horizontal_padding(width))
+}
+
+fn padded_body_line(
     mut content_spans: Vec<Span<'static>>,
     width: u16,
     body_style: Style,
+    (left, right): (usize, usize),
 ) -> Line<'static> {
     for span in &mut content_spans {
         span.style = span
             .style
             .bg(body_style.bg.unwrap_or(ratatui::style::Color::Reset));
     }
-    let (left, right) = horizontal_padding(width);
     let content_width = spans_display_width(&content_spans);
     let available = usize::from(width)
         .saturating_sub(left)

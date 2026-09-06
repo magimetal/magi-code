@@ -62,7 +62,7 @@ fn bash_tool_card_header_and_body_use_dedicated_projection() {
     );
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
-    let wide_header = line_text(&wide_lines[0].line);
+    let wide_header = line_text(&wide_lines[1].line);
     assert!(wide_header.starts_with(" ✓ Bash • exit 0"), "{wide_header}");
     assert!(!wide_header.contains("cargo check"), "{wide_header}");
 
@@ -94,7 +94,7 @@ fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
     assert_eq!(subagent_card.failed, 0);
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
-    let wide_header = line_text(&wide_lines[0].line);
+    let wide_header = line_text(&wide_lines[1].line);
     assert!(wide_header.contains("Subagents"), "{wide_header}");
     assert!(wide_header.contains("0/2 settled"), "{wide_header}");
     // Raw tool-output noise stays out of the card.
