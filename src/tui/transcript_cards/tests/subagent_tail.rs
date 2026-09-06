@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn subagent_feed_background_has_two_cell_card_body_gutters() {
+fn subagent_feed_background_stays_inside_shared_border() {
     use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
     let mut state = MissionControlState {
@@ -25,12 +25,15 @@ fn subagent_feed_background_has_two_cell_card_body_gutters() {
             .expect("populated feed row");
         for (index, line) in lines[feed_start..feed_start + 3].iter().enumerate() {
             assert_eq!(line.line.width(), usize::from(width));
-            assert_eq!(line.copy_text.trim().is_empty(), index > 0);
+            assert_eq!(
+                line.copy_text.trim_matches([' ', '│']).is_empty(),
+                index > 0
+            );
             let area = Rect::new(0, 0, width, 1);
             let mut buffer = Buffer::empty(area);
             line.line.clone().render(area, &mut buffer);
             for x in 0..width {
-                let expected = if x < 2 || x >= width - 2 {
+                let expected = if x < 4 || x >= width - 2 {
                     theme.surface_panel()
                 } else {
                     theme.surface_background()
@@ -41,7 +44,21 @@ fn subagent_feed_background_has_two_cell_card_body_gutters() {
                     "width={width} row={index} x={x}"
                 );
             }
+            assert_eq!(buffer[(3, 0)].symbol(), "│");
+            assert_eq!(buffer[(width - 2, 0)].symbol(), "│");
         }
+        assert!(
+            lines[feed_start - 1]
+                .copy_text
+                .trim_start()
+                .starts_with('╭')
+        );
+        assert!(
+            lines[feed_start + 3]
+                .copy_text
+                .trim_start()
+                .starts_with('╰')
+        );
         for line in [&lines[feed_start - 1], &lines[feed_start + 3]] {
             assert!(
                 line.line
