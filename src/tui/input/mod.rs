@@ -536,9 +536,6 @@ pub(crate) enum MouseCommand {
         batch_id: crate::output::ActivityId,
         task_id: crate::output::ActivityId,
     },
-    FollowSubagentCard {
-        batch_id: crate::output::ActivityId,
-    },
     OpenSubagentViewer {
         batch_id: crate::output::ActivityId,
         task_id: crate::output::ActivityId,

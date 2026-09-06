@@ -82,9 +82,9 @@ There is no separate Git list/diff pane. Generic diffs remain in activity detail
 
 #### Follow subagents
 
-Live subagent cards show aggregate settled/running/failed/waiting counts, clickable task chips, selected intent, recent activity, `[Follow live]`, and `[View Subagent ↗]`. `interface.tui.subagent_card_rows` controls recent activity rows: default `16`, range `1` to `50`.
+Live subagent cards show aggregate settled/running/failed/waiting counts, clickable task chips, selected intent, recent activity, and `[View Subagent ↗]`. `interface.tui.subagent_card_rows` controls recent activity rows: default `16`, range `1` to `50`.
 
-Chips prefer configured agent names, falling back to task identity. The selection also shows identity and resolved provider/model/reasoning when available. Selecting a chip pins it; Follow live selects the most recently updated task, and turning it off restores the pinned task. View Subagent opens a live, display-only viewer for that task and its batch siblings, with tabs and bounded timeline scrolling. Closing leaves the underlying selection/scroll unchanged. Stalled tasks suppress late start events after terminal failure. None of these controls changes provider or session data.
+Chips prefer configured agent names, falling back to task identity. The selection also shows identity and resolved provider/model/reasoning when available. The first task is selected initially; selecting a chip keeps that task selected until another chip is chosen. Activity updates do not switch tasks. View Subagent opens a live, display-only viewer for that task and its batch siblings, with tabs and bounded timeline scrolling. Closing leaves the underlying selection/scroll unchanged. Stalled tasks suppress late start events after terminal failure. None of these controls changes provider or session data.
 
 #### Show hooks and injected context
 

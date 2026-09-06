@@ -869,11 +869,6 @@ fn apply_mouse_command(
             ui_state.pin_subagent_card_task(batch_id, task_id);
             DisplayApplyResult::changed(true)
         }
-        input::MouseCommand::FollowSubagentCard { batch_id } => {
-            ui_state.clear_selection();
-            ui_state.follow_subagent_card_live(batch_id);
-            DisplayApplyResult::changed(true)
-        }
         input::MouseCommand::SelectSubagentViewerTab { visible_index } => {
             DisplayApplyResult::changed(ui_state.select_subagent_viewer_tab(visible_index))
         }
