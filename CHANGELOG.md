@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added debug scroll-to-draw measurements and synthetic transcript and subagent-popup scrolling profiles.
 - Added private macOS/Linux Unix daemon commands with canonical workspace/state identity, bounded authenticated connections, lifetime locking, safe idle stop, and an immutable executable launch contract (issue #503).
 - Added prompt-based session rewind with conversation-only, files-only, and combined modes. Conversation rewind opens a new session before the selected prompt, preserves the original history, and restores the prompt for editing.
 - Added the transport-independent persistent service core: turns survive frontend disconnect, control claims are fenced, reconnect snapshots and operation lookup are bounded, and session leases remain held through persistence and cleanup (issue #502). Stdio retains cancel-and-drain behavior; socket integration remains separate.
@@ -19,6 +20,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Reduced Mission Control scrolling and selection work with cached history positions, borrowed transcript lines, and reuse of completed streaming lines while preserving whole-input sanitization.
+- Scoped subagent-popup caches to the selected task, bounded retained card content, and rendered only visible rows.
 - Added one cell of horizontal padding on each side of user messages and made other transcript-card headers three rows tall with content in the middle row. User messages remain headerless.
 - Added theme-aware coloring to read, write, hash-edit, and grep transcript cards for paths, counts, search patterns, and changed lines, without changing card text or copying.
 - Unified subagent-card usage formatting with the prompt border, including compact counts, aligned labels, separators, and colors.
@@ -33,6 +36,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Prevented stale transcript scroll positions when appending removes older entries from a full history.
 - Kept each subagent's last known whole-run and latest cache percentages visible while waiting for new usage.
 - Kept keyboard focus when selecting Activity with `Alt-1` or its rail label, except when moving out of the now-hidden Summary pane.
 - Fixed subagents overwriting the parent session's checkpoint destination and corrected file-checkpoint attribution after mid-response prompts.

@@ -2,7 +2,7 @@ use super::{
     TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
         ProjectedTranscriptCard, TranscriptCard, TranscriptCardChild, TranscriptCardRole,
-        TranscriptCardStatus, project_card_spans, project_card_spans_reverse, project_cards,
+        TranscriptCardStatus, project_card_spans, project_card_spans_reverse_from, project_cards,
     },
 };
 use crate::{
@@ -29,6 +29,12 @@ use unicode_width::UnicodeWidthStr;
 thread_local! {
     static VISUAL_BLOCK_REBUILDS: Cell<usize> = const { Cell::new(0) };
     static VISUAL_ROW_MEASUREMENTS: Cell<usize> = const { Cell::new(0) };
+    static BODY_LINES_FORMATTED: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_body_lines_formatted_for_test() -> usize {
+    BODY_LINES_FORMATTED.with(|count| count.replace(0))
 }
 
 #[cfg(test)]
@@ -87,7 +93,7 @@ pub(crate) struct TranscriptHitRegion {
     pub(crate) target: TranscriptHitTarget,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TranscriptVisualLine {
     pub(crate) line: Line<'static>,
     pub(crate) copy_text: String,
@@ -98,6 +104,31 @@ pub(crate) struct TranscriptVisualLine {
     pub(crate) visual_copy_column_offset: u16,
     pub(crate) visual_copy_byte_boundaries: Vec<usize>,
     pub(crate) status_indicators: Vec<(u16, Option<crate::output::ActivityId>)>,
+}
+
+pub(super) fn visit_visual_lines<T>(
+    state: &MissionControlState,
+    width: u16,
+    mut visit: impl FnMut(&TranscriptVisualLine, usize) -> Option<T>,
+) -> Option<T> {
+    let width = width.max(1);
+    if state.transcript.is_empty() {
+        return visual_lines(state, width)
+            .iter()
+            .find_map(|line| visit(line, visual_line_rows(line, width)));
+    }
+    for span in project_card_spans(state) {
+        let block = cached_card_visual_block(state, &span, width);
+        for (line, &rows) in block.lines.iter().zip(&block.line_rows) {
+            if let Some(result) = visit(line, rows) {
+                return Some(result);
+            }
+        }
+    }
+    visit(
+        &transcript_bottom_padding_visual_line(width, state.theme),
+        1,
+    )
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
@@ -370,26 +401,66 @@ pub(crate) fn visible_scrollback_visual_lines(
         return visible_visual_lines_windowed(state, width, 0, visible_rows as u16);
     }
 
-    let mut blocks = Vec::new();
-    // Bottom padding belongs to the viewport, not to the shared cached block.
-    let mut collected_rows = 1usize;
-    let mut consumed_source_rows = 0usize;
-    let mut reached_start = false;
-    for span in project_card_spans_reverse(state) {
-        let entry_index = span.first_entry_index;
-        consumed_source_rows =
-            consumed_source_rows.saturating_add(span.end_entry_index.saturating_sub(entry_index));
-        let block = cached_card_visual_block(state, &span, width);
-        collected_rows = collected_rows.saturating_add(block.rows);
-        blocks.push(block);
-        if entry_index == 0 {
-            reached_start = true;
-            break;
+    let mut index = {
+        let mut cache = state.transcript_cache.borrow_mut();
+        let cached_index = cache.history_indices.remove(&width).filter(|index| {
+            index.generation == state.transcript_visual_generation()
+                && index.source_start == state.transcript_absolute_index(0)
+                && index.source_len == state.transcript.len()
+                && index.theme_revision == state.theme_revision()
+                && index.active == state.is_transcript_focused()
+                && index.subagent_card_rows == state.subagent_card_rows()
+        });
+        if cached_index.is_none() {
+            // Exact heights from a previous source range are no longer exact.
+            cache.scrollbar_rows.remove(&width);
         }
-        if collected_rows >= target_rows {
-            break;
+        cached_index.unwrap_or_else(|| transcript::CachedTranscriptHistoryIndex {
+            generation: state.transcript_visual_generation(),
+            source_start: state.transcript_absolute_index(0),
+            source_len: state.transcript.len(),
+            theme_revision: state.theme_revision(),
+            active: state.is_transcript_focused(),
+            subagent_card_rows: state.subagent_card_rows(),
+            next_entry: state.transcript.len(),
+            ..Default::default()
+        })
+    };
+    let mut collected_rows = index.cumulative_rows.last().copied().unwrap_or(1);
+    if collected_rows < target_rows {
+        for span in project_card_spans_reverse_from(state, index.next_entry) {
+            let block = cached_card_visual_block(state, &span, width);
+            collected_rows = collected_rows.saturating_add(block.rows);
+            index.next_entry = span.first_entry_index;
+            index.blocks.push(block);
+            index.cumulative_rows.push(collected_rows);
+            if collected_rows >= target_rows {
+                break;
+            }
         }
     }
+    let reached_start = index.next_entry == 0;
+    let consumed_source_rows = state.transcript.len().saturating_sub(index.next_entry);
+    let scrollback_rows = scrollback_rows.min(collected_rows.saturating_sub(visible_rows));
+    let start = index
+        .cumulative_rows
+        .partition_point(|&rows| rows <= scrollback_rows);
+    let end = index
+        .cumulative_rows
+        .partition_point(|&rows| rows < target_rows)
+        .saturating_add(1)
+        .min(index.blocks.len());
+    let window_rows = if end == 0 {
+        1
+    } else {
+        index.cumulative_rows[end - 1]
+    };
+    let blocks = index.blocks[start..end].to_vec();
+    state
+        .transcript_cache
+        .borrow_mut()
+        .history_indices
+        .insert(width, index);
     let estimated_total_rows = if reached_start {
         collected_rows
     } else {
@@ -425,7 +496,7 @@ pub(crate) fn visible_scrollback_visual_lines(
     let position = total_rows
         .saturating_sub(viewport_length)
         .saturating_sub(scrollback_rows);
-    let visible_start = collected_rows
+    let visible_start = window_rows
         .saturating_sub(visible_rows)
         .saturating_sub(scrollback_rows);
     let mut visible = visible_visual_lines_from_cached_blocks(
@@ -927,6 +998,136 @@ fn body_line_copy_offset(width: u16, extra: u16) -> u16 {
     display_width_to_u16(left.saturating_add(usize::from(extra)))
 }
 
+fn append_display_body_line(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    line: &crate::rendering::DisplayLine,
+    theme: MissionControlTheme,
+    body_style: Style,
+    width: u16,
+) {
+    #[cfg(test)]
+    BODY_LINES_FORMATTED.with(|count| count.set(count.get() + 1));
+    let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
+    let assistant = card.role == TranscriptCardRole::Assistant;
+    if assistant {
+        spans.push(AssistantVisualSpan::styled(
+            "  ",
+            theme.pane().bg(card_body_background(card.role, theme)),
+            None,
+        ));
+    }
+    spans.extend(line.spans.iter().enumerate().map(|(index, span)| {
+        AssistantVisualSpan::styled(
+            if !assistant && index == 0 {
+                format!("  {}", span.text)
+            } else {
+                span.text.clone()
+            },
+            if span.role == DisplayRole::Plain && !assistant {
+                body_style
+            } else {
+                theme
+                    .display_role(span.role)
+                    .bg(card_body_background(card.role, theme))
+            },
+            Some(span.role),
+        )
+    }));
+    push_wide_assistant_spans(lines, card, spans, true, width, body_style);
+}
+
+fn append_cached_streaming_body(
+    lines: &mut Vec<TranscriptVisualLine>,
+    state: &MissionControlState,
+    card: &TranscriptCard,
+    active: bool,
+    body_style: Style,
+    width: u16,
+) -> bool {
+    if card.role != TranscriptCardRole::Assistant
+        || card.status != TranscriptCardStatus::Running
+        || card.body.len() > transcript::MAX_STREAMING_CACHE_BYTES
+        || !card.children.is_empty()
+        || card.id.entry_index == usize::MAX
+    {
+        return false;
+    }
+    let entry_index = state
+        .transcript_absolute_index(card.id.entry_index)
+        .unwrap_or(card.id.entry_index);
+    let mut retained = {
+        let mut cache = state.transcript_cache.borrow_mut();
+        cache.touch_visual_width(width);
+        let Some(streaming) = cache
+            .streaming
+            .as_mut()
+            .filter(|cached| cached.entry_index == entry_index)
+        else {
+            return false;
+        };
+        // Bound retained padded rows as well as source bytes. Very wide or
+        // newline-heavy bodies use the normal uncached body formatter.
+        if card
+            .body
+            .len()
+            .saturating_add(card.body_lines.len().saturating_mul(usize::from(width)))
+            > transcript::MAX_STREAMING_CACHE_BYTES
+        {
+            streaming.visual_lines.remove(&width);
+            return false;
+        }
+        streaming.visual_lines.remove(&width)
+    }
+    .filter(|cached| {
+        cached.theme_revision == state.theme_revision()
+            && cached.active == active
+            && card.body.starts_with(&cached.completed_prefix)
+    })
+    .unwrap_or_else(|| transcript::CachedStreamingVisualLines {
+        completed_prefix: String::new(),
+        theme_revision: state.theme_revision(),
+        active,
+        lines: Vec::new(),
+    });
+    let previous_lines = retained
+        .completed_prefix
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count();
+    let completed_end = card.body.rfind('\n').map_or(0, |index| index + 1);
+    let completed_lines = card.body[..completed_end]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count();
+    for line in &card.body_lines[previous_lines..completed_lines] {
+        append_display_body_line(
+            &mut retained.lines,
+            card,
+            line,
+            state.theme,
+            body_style,
+            width,
+        );
+    }
+    retained
+        .completed_prefix
+        .push_str(&card.body[retained.completed_prefix.len()..completed_end]);
+    lines.extend(retained.lines.iter().cloned());
+    for line in &card.body_lines[completed_lines..] {
+        append_display_body_line(lines, card, line, state.theme, body_style, width);
+    }
+    state
+        .transcript_cache
+        .borrow_mut()
+        .streaming
+        .as_mut()
+        .expect("streaming projection")
+        .visual_lines
+        .insert(width, retained);
+    true
+}
+
 fn append_card_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
     state: &MissionControlState,
@@ -951,35 +1152,12 @@ fn append_card_body_lines(
             body_style,
         );
     }
+    if append_cached_streaming_body(lines, state, card, active, body_style, width) {
+        return;
+    }
     if !card.body_lines.is_empty() {
         for line in &card.body_lines {
-            let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
-            let assistant = card.role == TranscriptCardRole::Assistant;
-            if assistant {
-                spans.push(AssistantVisualSpan::styled(
-                    "  ",
-                    theme.pane().bg(card_body_background(card.role, theme)),
-                    None,
-                ));
-            }
-            spans.extend(line.spans.iter().enumerate().map(|(index, span)| {
-                AssistantVisualSpan::styled(
-                    if !assistant && index == 0 {
-                        format!("  {}", span.text)
-                    } else {
-                        span.text.clone()
-                    },
-                    if span.role == DisplayRole::Plain && !assistant {
-                        body_style
-                    } else {
-                        theme
-                            .display_role(span.role)
-                            .bg(card_body_background(card.role, theme))
-                    },
-                    Some(span.role),
-                )
-            }));
-            push_wide_assistant_spans(lines, card, spans, true, width, body_style);
+            append_display_body_line(lines, card, line, theme, body_style, width);
         }
     } else {
         for body_line in card.body.lines() {

@@ -457,3 +457,238 @@ fn transcript_width_cache_evicts_oldest_width_from_every_cache() {
         [true; 4]
     );
 }
+
+#[test]
+fn history_index_seeks_cached_heights_without_revisiting_newer_cards() {
+    use super::super::projection::take_project_span_visits_for_test;
+    let mut state = MissionControlState::default();
+    for index in 0..120 {
+        state.transcript.push_back(format!(
+            "assistant: row {index} café 界\n{}",
+            "detail ".repeat(index % 7)
+        ));
+    }
+    let width = 28;
+    let viewport_rows = 7;
+    take_project_span_visits_for_test();
+    let _ = visible_scrollback_visual_lines(&state, width, viewport_rows, 200);
+    assert!(take_project_span_visits_for_test() > 0);
+    for scrollback in [200, 180, 190, 0] {
+        let _ = visible_scrollback_visual_lines(&state, width, viewport_rows, scrollback);
+        assert_eq!(
+            take_project_span_visits_for_test(),
+            0,
+            "cached history seek revisited cards"
+        );
+    }
+    // Compare indexed windows with the full projection, including overscroll.
+    let full = visual_lines(&state, width);
+    let total: usize = full.iter().map(|line| visual_line_rows(line, width)).sum();
+    for scrollback in (0..total).step_by(11).chain([usize::MAX, 0, 200]) {
+        let start = total
+            .saturating_sub(usize::from(viewport_rows))
+            .saturating_sub(scrollback);
+        let expected = super::super::visual_lines::visible_visual_lines_windowed(
+            &state,
+            width,
+            start,
+            viewport_rows,
+        );
+        let actual = visible_scrollback_visual_lines(&state, width, viewport_rows, scrollback);
+        assert_eq!(actual.scroll_offset, expected.scroll_offset);
+        assert_eq!(
+            actual
+                .lines
+                .iter()
+                .map(|line| &line.line)
+                .collect::<Vec<_>>(),
+            expected
+                .lines
+                .iter()
+                .map(|line| &line.line)
+                .collect::<Vec<_>>(),
+            "scrollback {scrollback}"
+        );
+    }
+}
+
+fn assert_history_windows_match_forward_projection(state: &MissionControlState) {
+    // A separate store keeps the forward oracle from refreshing the indexed caches.
+    let forward_state = MissionControlState {
+        transcript: state.transcript.clone(),
+        ..MissionControlState::default()
+    };
+    for width in [18, 41] {
+        let full = visual_lines(&forward_state, width);
+        let total: usize = full.iter().map(|line| visual_line_rows(line, width)).sum();
+        for viewport_rows in [1, 7] {
+            for scrollback in [
+                0,
+                1,
+                7,
+                total / 2,
+                total.saturating_sub(7),
+                total.saturating_sub(1),
+                usize::MAX,
+                0,
+            ] {
+                let start = total
+                    .saturating_sub(usize::from(viewport_rows))
+                    .saturating_sub(scrollback);
+                let actual =
+                    visible_scrollback_visual_lines(state, width, viewport_rows, scrollback);
+                let mut row = 0;
+                let mut expected_offset = 0;
+                let mut expected = Vec::new();
+                for line in &full {
+                    let next = row + visual_line_rows(line, width);
+                    if next > start && row < start + usize::from(viewport_rows) {
+                        if expected.is_empty() {
+                            expected_offset = start.saturating_sub(row);
+                        }
+                        expected.push(line);
+                    }
+                    row = next;
+                }
+                // Reverse windows intentionally omit absolute copy byte ranges.
+                let snapshot = |line: &TranscriptVisualLine| {
+                    (
+                        line.line.clone(),
+                        line.copy_text.clone(),
+                        line.copyable,
+                        line.copy_continuation,
+                    )
+                };
+                assert_eq!(
+                    actual.lines.iter().map(snapshot).collect::<Vec<_>>(),
+                    expected.into_iter().map(snapshot).collect::<Vec<_>>(),
+                    "width {width}, viewport {viewport_rows}, scrollback {scrollback}"
+                );
+                assert_eq!(actual.scroll_offset, expected_offset);
+                if scrollback == usize::MAX {
+                    assert_eq!(
+                        actual.scrollbar.content_length,
+                        total.saturating_sub(usize::from(viewport_rows)) + 1
+                    );
+                    assert_eq!(actual.scrollbar.position, 0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn history_index_refreshes_group_boundaries_after_identified_update_and_append() {
+    let mut state = MissionControlState::default();
+    let summary = |id: &str, text: &str| OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: text.into(),
+        item_id: Some(id.into()),
+        turn_id: Some("turn".into()),
+    };
+    state
+        .transcript
+        .push_back("user: inspect grouping".to_string());
+    state.apply_output_event(&summary("first", "first café 界"));
+    state.apply_output_event(&summary("second", "second"));
+    assert_history_windows_match_forward_projection(&state);
+
+    // Update a non-leading member after both width indexes have been populated.
+    state.apply_output_event(&summary("second", &"revised café 界 ".repeat(12)));
+    assert_eq!(
+        project_cards(&state)[1].body,
+        format!("first café 界\n\n{}", "revised café 界 ".repeat(12))
+    );
+    assert_history_windows_match_forward_projection(&state);
+
+    state.apply_output_event(&summary("third", "third member\nwith another row"));
+    assert_history_windows_match_forward_projection(&state);
+
+    // A different card ends the group; later reasoning must remain separate.
+    state
+        .transcript
+        .push_back("assistant: group boundary".to_string());
+    state.apply_output_event(&summary("fourth", "separate reasoning"));
+    assert_eq!(project_cards(&state).len(), 4);
+    assert_history_windows_match_forward_projection(&state);
+}
+
+#[test]
+fn history_index_refreshes_after_direct_append_and_tail_removal() {
+    let mut state = MissionControlState::default();
+    state
+        .transcript
+        .push_back("user: initial question".to_string());
+    assert_history_windows_match_forward_projection(&state);
+    state
+        .transcript
+        .push_back("assistant: appended answer".to_string());
+    assert_history_windows_match_forward_projection(&state);
+    state.transcript.pop_back();
+    assert_history_windows_match_forward_projection(&state);
+}
+
+#[test]
+fn history_index_refreshes_when_front_pruning_splits_a_reasoning_group() {
+    let mut state = MissionControlState::default();
+    for (id, text) in [
+        ("first", "pruned member"),
+        ("second", "retained café 界"),
+        ("third", "retained third"),
+    ] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: text.into(),
+            item_id: Some(id.into()),
+            turn_id: Some("turn".into()),
+        });
+    }
+    state
+        .transcript
+        .extend((0..497).map(|index| format!("session: row {index}")));
+    assert_eq!(state.transcript.len(), 500);
+    assert_history_windows_match_forward_projection(&state);
+
+    // The bounded append removes only the first member of the cached group.
+    state
+        .transcript
+        .push_back("assistant: appended after pruning".to_string());
+    assert_eq!(state.transcript.len(), 500);
+    assert!(
+        state
+            .transcript
+            .front()
+            .unwrap()
+            .contains("retained café 界")
+    );
+    assert_history_windows_match_forward_projection(&state);
+    assert_eq!(
+        project_cards(&state)[0].body,
+        "retained café 界\n\nretained third"
+    );
+}
+
+#[test]
+fn selection_pointer_only_projects_blocks_before_the_pointer() {
+    let mut state = MissionControlState::default();
+    for index in 0..100 {
+        state
+            .transcript
+            .push_back(format!("assistant: row {index} café 界"));
+    }
+    reset_project_entry_count_for_test();
+    let position = text_position_for_visual_cell(&state, 0, 0, 24).unwrap();
+    assert_eq!(position.byte, 0);
+    assert_eq!(project_entry_count_for_test(), 1);
+    assert!(state.transcript_cache.borrow().visual_lines.is_empty());
+    // Copy boundaries still agree with the annotated full projection.
+    let full = visual_lines(&state, 24);
+    let mut row = 0;
+    for line in full {
+        if let Some((start, end)) = line.copy_byte_range {
+            let left = text_position_for_visual_cell(&state, row, 0, 24).unwrap();
+            let right = text_position_for_visual_cell(&state, row, 24, 24).unwrap();
+            assert_eq!(left.byte, start);
+            assert_eq!(right.byte, end);
+        }
+        row += visual_line_rows(&line, 24);
+    }
+}

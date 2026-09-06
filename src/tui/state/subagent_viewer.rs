@@ -8,12 +8,13 @@ use crate::{
 };
 use std::cell::Ref;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SubagentViewerTimelineKey {
     task_id: ActivityId,
-    activity_revision: u64,
+    activity_revision: Option<u64>,
     theme_revision: u64,
     width: u16,
 }
@@ -23,11 +24,67 @@ pub(crate) struct SubagentViewerTimelineCache {
     key: Option<SubagentViewerTimelineKey>,
     pub(crate) lines: Vec<TranscriptVisualLine>,
     pub(crate) rows: usize,
+    row_offsets: Vec<usize>,
+    tabs_key: Option<(ActivityId, usize)>,
+    tabs: Vec<ActivityId>,
+    cards: HashMap<ActivityId, CachedViewerCard>,
+    node_count: usize,
+}
+
+impl SubagentViewerTimelineCache {
+    // Skip whole off-screen logical lines before handing wrapping to Ratatui.
+    // Only the first visible line may need a partial wrapped-row scroll.
+    pub(crate) fn visible_line_range(
+        &self,
+        offset: usize,
+        height: u16,
+    ) -> (std::ops::Range<usize>, u16) {
+        let start = self
+            .row_offsets
+            .partition_point(|row| *row <= offset)
+            .saturating_sub(1);
+        let end = self
+            .row_offsets
+            .partition_point(|row| *row < offset.saturating_add(usize::from(height)));
+        let skipped_rows = offset.saturating_sub(self.row_offsets.get(start).copied().unwrap_or(0));
+        (
+            start.min(self.lines.len())..end.min(self.lines.len()),
+            skipped_rows.min(u16::MAX as usize) as u16,
+        )
+    }
+}
+
+#[derive(Debug)]
+struct CachedViewerCard {
+    revision: u64,
+    theme_revision: u64,
+    width: u16,
+    prepend_blank: bool,
+    lines: Rc<Vec<TranscriptVisualLine>>,
+    original_line_count: usize,
 }
 
 pub(crate) const MAX_SUBAGENT_VIEWER_TIMELINE_LINES: usize = 256;
 const MAX_SUBAGENT_VIEWER_ACTIVITY_NODES: usize = 128;
 const MAX_SUBAGENT_VIEWER_LINE_BYTES: usize = 2 * 1024;
+const MAX_SUBAGENT_VIEWER_CARD_BYTES: usize = 512 * 1024;
+
+#[derive(Clone)]
+struct ViewerCardBlock {
+    lines: Rc<Vec<TranscriptVisualLine>>,
+    original_line_count: usize,
+}
+
+impl From<Vec<TranscriptVisualLine>> for ViewerCardBlock {
+    fn from(lines: Vec<TranscriptVisualLine>) -> Self {
+        let original_line_count = lines.len();
+        let (lines, _) = retain_oversized_activity_block(lines, MAX_SUBAGENT_VIEWER_TIMELINE_LINES);
+        Self {
+            lines: Rc::new(lines),
+            original_line_count,
+        }
+    }
+}
 
 impl Default for SubagentViewerTabState {
     fn default() -> Self {
@@ -39,6 +96,10 @@ impl Default for SubagentViewerTabState {
 }
 
 impl MissionControlState {
+    pub(super) fn invalidate_subagent_viewer_tabs(&mut self) {
+        self.subagent_viewer_timeline_cache.get_mut().tabs_key = None;
+    }
+
     pub(crate) fn cached_subagent_viewer_timeline(
         &self,
         task_id: &ActivityId,
@@ -47,25 +108,37 @@ impl MissionControlState {
         let width = width.max(1);
         let key = SubagentViewerTimelineKey {
             task_id: task_id.clone(),
-            activity_revision: self.activity_update_sequence,
+            activity_revision: self.nodes.get(task_id).map(|node| node.update_sequence),
             theme_revision: self.theme_revision(),
             width,
         };
         let refresh = {
-            let cache = self.subagent_viewer_timeline_cache.borrow();
-            cache.key.as_ref() != Some(&key)
+            let mut cache = self.subagent_viewer_timeline_cache.borrow_mut();
+            // Activity removals can also arrive through graph replacement,
+            // without an event that advances an ancestor's revision.
+            let removed_nodes = self.nodes.len() < cache.node_count;
+            cache.node_count = self.nodes.len();
+            if removed_nodes {
+                cache.cards.clear();
+            }
+            cache.key.as_ref() != Some(&key) || removed_nodes
         };
         if refresh {
             let lines = subagent_viewer_visual_lines(self, task_id, width);
-            let rows = lines
+            let mut rows = 0usize;
+            let row_offsets = lines
                 .iter()
-                .map(|line| crate::tui::transcript_cards::visual_line_rows(line, width))
-                .sum::<usize>()
-                .max(1);
+                .map(|line| {
+                    let start = rows;
+                    rows += crate::tui::transcript_cards::visual_line_rows(line, width);
+                    start
+                })
+                .collect();
             let mut cache = self.subagent_viewer_timeline_cache.borrow_mut();
+            cache.row_offsets = row_offsets;
             cache.key = Some(key);
             cache.lines = lines;
-            cache.rows = rows;
+            cache.rows = rows.max(1);
         }
         Ref::map(self.subagent_viewer_timeline_cache.borrow(), |cache| cache)
     }
@@ -78,22 +151,7 @@ impl MissionControlState {
         let Some(viewer) = self.modals.subagent_viewer.as_ref() else {
             return Vec::new();
         };
-        let mut tabs = self.subagent_viewer_tabs_for_batch(&viewer.batch_id);
-
-        // Keep the projection usable when a test or a partially delivered
-        // activity graph has the parent link but not its children index.
-        if !tabs.contains(&viewer.selected_task_id)
-            && self
-                .nodes
-                .get(&viewer.selected_task_id)
-                .is_some_and(|node| {
-                    node.kind == ActivityKind::SubagentTask
-                        && node.parent_id.as_ref() == Some(&viewer.batch_id)
-                })
-        {
-            tabs.push(viewer.selected_task_id.clone());
-        }
-        tabs
+        self.subagent_viewer_tabs_for_batch(&viewer.batch_id)
     }
 
     pub(crate) fn open_subagent_viewer(
@@ -104,6 +162,9 @@ impl MissionControlState {
         if self.subagent_batch_for_task(&task_id).as_ref() != Some(&batch_id) {
             return false;
         }
+        // A reopened viewer may belong to a new session with reused activity
+        // IDs and revision numbers. Never carry those projections across opens.
+        *self.subagent_viewer_timeline_cache.get_mut() = Default::default();
         let tabs = self.subagent_viewer_tabs_for_batch(&batch_id);
         let Some(selected_task_id) = tabs
             .iter()
@@ -341,6 +402,16 @@ impl MissionControlState {
     }
 
     fn subagent_viewer_tabs_for_batch(&self, batch_id: &ActivityId) -> Vec<ActivityId> {
+        let key = (batch_id.clone(), self.nodes.len());
+        if self
+            .subagent_viewer_timeline_cache
+            .borrow()
+            .tabs_key
+            .as_ref()
+            == Some(&key)
+        {
+            return self.subagent_viewer_timeline_cache.borrow().tabs.clone();
+        }
         let mut seen = HashSet::new();
         let mut tabs = self
             .children
@@ -348,9 +419,10 @@ impl MissionControlState {
             .into_iter()
             .flatten()
             .filter(|child_id| {
-                self.nodes
-                    .get(*child_id)
-                    .is_some_and(|node| node.kind == ActivityKind::SubagentTask)
+                self.nodes.get(*child_id).is_some_and(|node| {
+                    node.kind == ActivityKind::SubagentTask
+                        && node.parent_id.as_ref() == Some(batch_id)
+                })
             })
             .filter(|child_id| seen.insert((*child_id).clone()))
             .cloned()
@@ -367,6 +439,9 @@ impl MissionControlState {
             .collect::<Vec<_>>();
         fallback.sort();
         tabs.extend(fallback);
+        let mut cache = self.subagent_viewer_timeline_cache.borrow_mut();
+        cache.tabs_key = Some(key);
+        cache.tabs = tabs.clone();
         tabs
     }
     pub(crate) fn subagent_viewer_tab_label(
@@ -416,40 +491,91 @@ pub(crate) fn subagent_viewer_visual_lines(
 
     let (activity_ids, omitted_nodes) = subagent_viewer_activity_ids_with_omitted(state, task_id);
     let mut blocks = Vec::with_capacity(activity_ids.len().saturating_add(1));
-    blocks.push(crate::tui::transcript_cards::activity_card_visual_lines(
-        state, task, width, false,
-    ));
+    let mut retained = HashSet::from([task_id.clone()]);
+    retained.extend(activity_ids.iter().cloned());
+    blocks.push(cached_activity_card_lines(state, task, width, false));
     for activity_id in activity_ids {
         let Some(node) = state.nodes.get(&activity_id) else {
             continue;
         };
-        blocks.push(crate::tui::transcript_cards::activity_card_visual_lines(
-            state, node, width, true,
-        ));
+        blocks.push(cached_activity_card_lines(state, node, width, true));
     }
 
+    // Retain only the bounded selected subtree, not every task ever visited.
+    state
+        .subagent_viewer_timeline_cache
+        .borrow_mut()
+        .cards
+        .retain(|id, _| retained.contains(id));
     retain_viewer_blocks(state, width, blocks, omitted_nodes)
+}
+
+fn cached_activity_card_lines(
+    state: &MissionControlState,
+    node: &crate::tui::activity::ActivityNode,
+    width: u16,
+    prepend_blank: bool,
+) -> ViewerCardBlock {
+    let mut cache = state.subagent_viewer_timeline_cache.borrow_mut();
+    if let Some(card) = cache.cards.get(&node.id)
+        && card.revision == node.update_sequence
+        && card.theme_revision == state.theme_revision()
+        && card.width == width
+        && card.prepend_blank == prepend_blank
+    {
+        return ViewerCardBlock {
+            lines: Rc::clone(&card.lines),
+            original_line_count: card.original_line_count,
+        };
+    }
+    let block = ViewerCardBlock::from(crate::tui::transcript_cards::activity_card_visual_lines(
+        state,
+        node,
+        width,
+        prepend_blank,
+    ));
+    // Extremely wide lines still render unchanged, but must not remain cached.
+    cache.cards.remove(&node.id);
+    if viewer_card_storage_bytes(&block.lines) <= MAX_SUBAGENT_VIEWER_CARD_BYTES {
+        cache.cards.insert(
+            node.id.clone(),
+            CachedViewerCard {
+                revision: node.update_sequence,
+                theme_revision: state.theme_revision(),
+                width,
+                prepend_blank,
+                lines: Rc::clone(&block.lines),
+                original_line_count: block.original_line_count,
+            },
+        );
+    }
+    block
 }
 
 fn retain_viewer_blocks(
     state: &MissionControlState,
     width: u16,
-    mut blocks: Vec<Vec<TranscriptVisualLine>>,
+    mut blocks: Vec<ViewerCardBlock>,
     omitted_nodes: usize,
 ) -> Vec<TranscriptVisualLine> {
-    let total_lines = blocks.iter().map(Vec::len).sum::<usize>();
+    let total_lines = blocks
+        .iter()
+        .map(|block| block.original_line_count)
+        .sum::<usize>();
     if omitted_nodes == 0 && total_lines <= MAX_SUBAGENT_VIEWER_TIMELINE_LINES {
-        return blocks.into_iter().flatten().collect();
+        return blocks
+            .iter()
+            .flat_map(|block| block.lines.iter().cloned())
+            .collect();
     }
 
-    let mut root = blocks.remove(0);
+    let root = blocks.remove(0);
     let mut dropped_nodes = omitted_nodes;
     let mut dropped_lines = 0usize;
 
     // Keep the selected task visible, but reserve a line for the omission notice.
     let root_capacity = MAX_SUBAGENT_VIEWER_TIMELINE_LINES.saturating_sub(1);
-    let (bounded_root, root_omitted_lines) = retain_oversized_activity_block(root, root_capacity);
-    root = bounded_root;
+    let (mut root, root_omitted_lines) = retain_cached_activity_block(&root, root_capacity);
     dropped_lines = dropped_lines.saturating_add(root_omitted_lines);
 
     // Keep descendant cards atomic. The newest card uses the actual space left
@@ -461,14 +587,19 @@ fn retain_viewer_blocks(
     let mut reverse_blocks = blocks.into_iter().rev();
     let mut newest = true;
     while let Some(block) = reverse_blocks.next() {
-        let original_len = block.len();
+        let original_len = block.original_line_count;
+        let fits = newest || block.lines.len() <= remaining;
         let max_lines = if newest {
             remaining
         } else {
             MAX_SUBAGENT_VIEWER_TIMELINE_LINES
         };
         newest = false;
-        let (block, omitted_lines) = retain_oversized_activity_block(block, max_lines);
+        let (block, omitted_lines) = if fits {
+            retain_cached_activity_block(&block, max_lines)
+        } else {
+            (Vec::new(), original_len)
+        };
         if block.len() <= remaining && (!block.is_empty() || original_len == 0) {
             remaining = remaining.saturating_sub(block.len());
             dropped_lines = dropped_lines.saturating_add(omitted_lines);
@@ -482,7 +613,7 @@ fn retain_viewer_blocks(
         dropped_lines = dropped_lines.saturating_add(original_len);
         for older_block in reverse_blocks {
             dropped_nodes = dropped_nodes.saturating_add(1);
-            dropped_lines = dropped_lines.saturating_add(older_block.len());
+            dropped_lines = dropped_lines.saturating_add(older_block.original_line_count);
         }
         break;
     }
@@ -506,6 +637,75 @@ fn retain_viewer_blocks(
     retained
 }
 
+fn retain_cached_activity_block(
+    block: &ViewerCardBlock,
+    max_lines: usize,
+) -> (Vec<TranscriptVisualLine>, usize) {
+    let lines = &block.lines;
+    let retained = if lines.len() <= max_lines {
+        lines.as_ref().clone()
+    } else if max_lines == 0 {
+        Vec::new()
+    } else {
+        let prefix_len = activity_card_header_prefix_len(lines);
+        if prefix_len > max_lines {
+            lines
+                .iter()
+                .find(|line| !is_blank_visual_line(line))
+                .cloned()
+                .map_or_else(|| lines[..max_lines].to_vec(), |header| vec![header])
+        } else {
+            let (start, end) = newest_body_range(&lines[prefix_len..], max_lines - prefix_len);
+            lines[..prefix_len]
+                .iter()
+                .chain(&lines[prefix_len + start..prefix_len + end])
+                .cloned()
+                .collect()
+        }
+    };
+    let omitted = block.original_line_count.saturating_sub(retained.len());
+    (retained, omitted)
+}
+
+fn allocated_vector_bytes<T>(values: &Vec<T>) -> usize {
+    values.capacity() * std::mem::size_of::<T>()
+}
+fn viewer_card_storage_bytes(lines: &Vec<TranscriptVisualLine>) -> usize {
+    use crate::tui::transcript_cards::TranscriptHitTarget;
+    let mut bytes = lines.capacity() * std::mem::size_of::<TranscriptVisualLine>();
+    for line in lines {
+        bytes += line.copy_text.capacity()
+            + line.line.spans.capacity() * std::mem::size_of::<ratatui::text::Span<'static>>()
+            + line
+                .line
+                .spans
+                .iter()
+                .map(|span| match &span.content {
+                    std::borrow::Cow::Owned(text) => text.capacity(),
+                    std::borrow::Cow::Borrowed(_) => 0,
+                })
+                .sum::<usize>()
+            + line.visual_copy_byte_boundaries.capacity() * std::mem::size_of::<usize>()
+            + allocated_vector_bytes(&line.hit_regions)
+            + line.status_indicators.capacity() * std::mem::size_of::<(u16, Option<ActivityId>)>();
+        for region in &line.hit_regions {
+            bytes += match &region.target {
+                TranscriptHitTarget::SelectTask { batch_id, task_id }
+                | TranscriptHitTarget::OpenTranscript { batch_id, task_id } => {
+                    batch_id.as_str().len() + task_id.as_str().len()
+                }
+                TranscriptHitTarget::FollowLive { batch_id } => batch_id.as_str().len(),
+            };
+        }
+        bytes += line
+            .status_indicators
+            .iter()
+            .filter_map(|(_, id)| id.as_ref())
+            .map(|id| id.as_str().len())
+            .sum::<usize>();
+    }
+    bytes
+}
 fn retain_oversized_activity_block(
     block: Vec<TranscriptVisualLine>,
     max_lines: usize,
@@ -527,15 +727,18 @@ fn retain_oversized_activity_block(
             .find(|line| !is_blank_visual_line(line))
             .cloned()
             .map_or_else(|| block[..max_lines].to_vec(), |header| vec![header]);
-        return (retained.clone(), block_len.saturating_sub(retained.len()));
+        let omitted = block_len.saturating_sub(retained.len());
+        return (retained, omitted);
     }
 
-    let body = block[prefix_len..].to_vec();
     let body_capacity = max_lines.saturating_sub(prefix_len);
-    let (body_start, body_end) = newest_body_range(&body, body_capacity);
+    let (body_start, body_end) = newest_body_range(&block[prefix_len..], body_capacity);
 
-    let mut retained = block.into_iter().take(prefix_len).collect::<Vec<_>>();
-    retained.extend(body[body_start..body_end].iter().cloned());
+    let mut retained = Vec::with_capacity(max_lines);
+    retained.extend(block.into_iter().enumerate().filter_map(|(index, line)| {
+        (index < prefix_len || (prefix_len + body_start..prefix_len + body_end).contains(&index))
+            .then_some(line)
+    }));
     let omitted = block_len.saturating_sub(retained.len());
     (retained, omitted)
 }
@@ -949,13 +1152,215 @@ mod tests {
     }
 
     #[test]
+    fn viewer_reuses_selected_projection_during_unrelated_activity() {
+        let (mut state, _, tasks) = viewer_state(2);
+        add_diagnostic(
+            &mut state,
+            &tasks[0],
+            "selected-child",
+            "selected preview".into(),
+        );
+        let lines_ptr = state
+            .cached_subagent_viewer_timeline(&tasks[0], 40)
+            .lines
+            .as_ptr();
+        assert_eq!(state.subagent_viewer_tabs(), tasks);
+        let tabs_ptr = state.subagent_viewer_timeline_cache.borrow().tabs.as_ptr();
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: tasks[1].clone(),
+            preview: "other task update".into(),
+        });
+        assert_eq!(state.subagent_viewer_tabs(), tasks);
+        assert_eq!(
+            state.subagent_viewer_timeline_cache.borrow().tabs.as_ptr(),
+            tabs_ptr
+        );
+        let timeline = state.cached_subagent_viewer_timeline(&tasks[0], 40);
+        assert_eq!(timeline.lines.as_ptr(), lines_ptr);
+        assert!(
+            timeline
+                .lines
+                .iter()
+                .any(|line| line_text(line).contains("selected preview"))
+        );
+    }
+
+    #[test]
+    fn viewer_reparenting_and_removal_drop_old_descendants() {
+        let (mut state, _, tasks) = viewer_state(2);
+        add_diagnostic(
+            &mut state,
+            &tasks[0],
+            "moving-child",
+            "moving preview".into(),
+        );
+        assert!(
+            state
+                .cached_subagent_viewer_timeline(&tasks[0], 80)
+                .lines
+                .iter()
+                .any(|line| line_text(line).contains("moving preview"))
+        );
+        add_diagnostic(
+            &mut state,
+            &tasks[1],
+            "moving-child",
+            "moved preview".into(),
+        );
+        assert!(
+            !state
+                .cached_subagent_viewer_timeline(&tasks[0], 80)
+                .lines
+                .iter()
+                .any(|line| line_text(line).contains("moving preview"))
+        );
+        assert!(
+            state
+                .cached_subagent_viewer_timeline(&tasks[1], 80)
+                .lines
+                .iter()
+                .any(|line| line_text(line).contains("moved preview"))
+        );
+        state.nodes.remove(&ActivityId::new("moving-child"));
+        assert!(
+            !state
+                .cached_subagent_viewer_timeline(&tasks[1], 80)
+                .lines
+                .iter()
+                .any(|line| line_text(line).contains("moved preview"))
+        );
+    }
+
+    #[test]
+    fn viewer_reuses_unchanged_cards_when_another_descendant_updates() {
+        let (mut state, _, tasks) = viewer_state(1);
+        add_diagnostic(
+            &mut state,
+            &tasks[0],
+            "stable-child",
+            "stable preview".into(),
+        );
+        add_diagnostic(&mut state, &tasks[0], "live-child", "first preview".into());
+        drop(state.cached_subagent_viewer_timeline(&tasks[0], 80));
+        let stable = ActivityId::new("stable-child");
+        let card_ptr = state.subagent_viewer_timeline_cache.borrow().cards[&stable]
+            .lines
+            .as_ptr();
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: ActivityId::new("live-child"),
+            preview: "new live preview".into(),
+        });
+        assert!(
+            state
+                .cached_subagent_viewer_timeline(&tasks[0], 80)
+                .lines
+                .iter()
+                .any(|line| line_text(line).contains("new live preview"))
+        );
+        assert_eq!(
+            state.subagent_viewer_timeline_cache.borrow().cards[&stable]
+                .lines
+                .as_ptr(),
+            card_ptr
+        );
+    }
+
+    #[test]
+    fn viewer_cached_tabs_follow_reparenting_and_missing_indexes() {
+        let (mut state, batch, tasks) = viewer_state(2);
+        state.children.clear();
+        state.invalidate_subagent_viewer_tabs();
+        assert_eq!(state.subagent_viewer_tabs(), tasks);
+        state.apply_activity_event(ActivityEvent::Started {
+            id: tasks[1].clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("moved task"),
+        });
+        assert_eq!(
+            state.subagent_viewer_tabs_for_batch(&batch),
+            vec![tasks[0].clone()]
+        );
+    }
+
+    #[test]
+    fn viewer_large_cached_card_preserves_visuals_and_exact_omissions() {
+        let (mut state, _batch, tasks) = viewer_state(1);
+        add_diagnostic(&mut state, &tasks[0], "large-card", "initial".into());
+        state
+            .nodes
+            .get_mut(&ActivityId::new("large-card"))
+            .unwrap()
+            .preview = (0..10_000)
+            .map(|index| format!("body line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let node = &state.nodes[&ActivityId::new("large-card")];
+        let full = crate::tui::transcript_cards::activity_card_visual_lines(&state, node, 80, true);
+        let block = cached_activity_card_lines(&state, node, 80, true);
+        assert_eq!(block.original_line_count, full.len());
+        assert_eq!(block.lines.len(), MAX_SUBAGENT_VIEWER_TIMELINE_LINES);
+        assert!(viewer_card_storage_bytes(&block.lines) <= MAX_SUBAGENT_VIEWER_CARD_BYTES);
+        for capacity in [0, 1, 2, 3, 4, 128, 254, 255, 256] {
+            let expected = retain_oversized_activity_block(full.clone(), capacity);
+            assert_eq!(retain_cached_activity_block(&block, capacity), expected);
+        }
+        let cached = cached_activity_card_lines(&state, node, 80, true);
+        assert!(Rc::ptr_eq(&block.lines, &cached.lines));
+        let root = vec![synthetic_line("selected header")];
+        let retained = retain_viewer_blocks(&state, 80, vec![root.into(), block], 0);
+        assert_eq!(retained.len(), MAX_SUBAGENT_VIEWER_TIMELINE_LINES);
+        assert_eq!(
+            line_text(&retained[1]).trim(),
+            viewer_omission_text(0, full.len() - 254)
+        );
+        assert!(
+            retained
+                .iter()
+                .any(|line| line_text(line).contains("body line 9999"))
+        );
+    }
+
+    #[test]
+    fn viewer_does_not_cache_cards_over_byte_budget() {
+        let (mut state, _batch, tasks) = viewer_state(1);
+        add_diagnostic(&mut state, &tasks[0], "wide-card", "wide body".into());
+        state
+            .nodes
+            .get_mut(&ActivityId::new("wide-card"))
+            .unwrap()
+            .preview = (0..200)
+            .map(|_| "x".repeat(4000))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let node = &state.nodes[&ActivityId::new("wide-card")];
+        let block = cached_activity_card_lines(&state, node, u16::MAX, true);
+        assert!(viewer_card_storage_bytes(&block.lines) > MAX_SUBAGENT_VIEWER_CARD_BYTES);
+        assert!(
+            !state
+                .subagent_viewer_timeline_cache
+                .borrow()
+                .cards
+                .contains_key(&node.id)
+        );
+        let expected =
+            crate::tui::transcript_cards::activity_card_visual_lines(&state, node, u16::MAX, true);
+        assert_eq!(*block.lines, expected);
+    }
+
+    #[test]
     fn viewer_retention_keeps_complete_newest_blocks_and_reports_exact_omissions() {
         let state = MissionControlState::default();
         let mut older = vec![synthetic_line("older header")];
         older.extend((0..199).map(|index| synthetic_line(format!("older body {index}"))));
         let mut newest = vec![synthetic_line("newest header")];
         newest.extend((0..99).map(|index| synthetic_line(format!("newest body {index}"))));
-        let blocks = vec![vec![synthetic_line("selected header")], older, newest];
+        let blocks = vec![
+            vec![synthetic_line("selected header")].into(),
+            older.into(),
+            newest.into(),
+        ];
 
         let retained = retain_viewer_blocks(&state, 80, blocks, 0);
         assert!(retained.len() <= MAX_SUBAGENT_VIEWER_TIMELINE_LINES);
@@ -987,7 +1392,11 @@ mod tests {
         let retained = retain_viewer_blocks(
             &state,
             80,
-            vec![vec![synthetic_line("selected header")], older, newest],
+            vec![
+                vec![synthetic_line("selected header")].into(),
+                older.into(),
+                newest.into(),
+            ],
             0,
         );
         assert_eq!(retained.len(), MAX_SUBAGENT_VIEWER_TIMELINE_LINES);

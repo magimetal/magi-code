@@ -48,6 +48,40 @@ pub(crate) struct CachedTranscriptScrollbarRows {
     pub(crate) exact: bool,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct CachedTranscriptHistoryIndex {
+    pub(crate) generation: u64,
+    pub(crate) source_start: Option<usize>,
+    pub(crate) source_len: usize,
+    pub(crate) theme_revision: u64,
+    pub(crate) active: bool,
+    pub(crate) subagent_card_rows: usize,
+    pub(crate) next_entry: usize,
+    // Newest first; cumulative heights allow binary searches from the bottom.
+    pub(crate) blocks: Vec<Arc<CachedTranscriptVisualBlock>>,
+    pub(crate) cumulative_rows: Vec<usize>,
+}
+
+// Only the currently projected streaming assistant is retained, independently of
+// revision-evicted cards. Whole-input sanitization still precedes every reuse.
+#[derive(Debug, Default)]
+pub(crate) struct CachedStreamingTranscript {
+    pub(crate) entry_index: usize,
+    pub(crate) completed_prefix: String,
+    pub(crate) completed_lines: Vec<crate::rendering::DisplayLine>,
+    pub(crate) visual_lines: HashMap<u16, CachedStreamingVisualLines>,
+}
+
+#[derive(Debug)]
+pub(crate) struct CachedStreamingVisualLines {
+    pub(crate) completed_prefix: String,
+    pub(crate) theme_revision: u64,
+    pub(crate) active: bool,
+    pub(crate) lines: Vec<crate::tui::transcript_cards::TranscriptVisualLine>,
+}
+
+pub(crate) const MAX_STREAMING_CACHE_BYTES: usize = 256 * 1024;
+
 const MAX_TRANSCRIPT_WIDTH_CACHES: usize = 4;
 
 #[derive(Debug, Default)]
@@ -59,6 +93,8 @@ pub(crate) struct TranscriptRenderCache {
     pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
     pub(crate) visual_lines: HashMap<u16, CachedTranscriptVisualLines>,
     pub(crate) visual_blocks: HashMap<u16, BTreeMap<usize, Arc<CachedTranscriptVisualBlock>>>,
+    pub(crate) history_indices: HashMap<u16, CachedTranscriptHistoryIndex>,
+    pub(crate) streaming: Option<CachedStreamingTranscript>,
     visual_widths: VecDeque<u16>,
 }
 
@@ -66,12 +102,16 @@ impl TranscriptRenderCache {
     pub(crate) fn clear(&mut self) {
         self.clear_visual_projection();
         self.cards.clear();
+        self.streaming = None;
     }
 
     pub(crate) fn clear_visual_projection(&mut self) {
         self.clear_visual_aggregates();
         self.visual_blocks.clear();
         self.visual_widths.clear();
+        if let Some(streaming) = &mut self.streaming {
+            streaming.visual_lines.clear();
+        }
     }
 
     pub(crate) fn clear_visual_aggregates(&mut self) {
@@ -82,6 +122,7 @@ impl TranscriptRenderCache {
         self.visual_rows.clear();
         self.scrollbar_rows.clear();
         self.visual_lines.clear();
+        self.history_indices.clear();
     }
 
     pub(crate) fn touch_visual_width(&mut self, width: u16) {
@@ -103,6 +144,10 @@ impl TranscriptRenderCache {
             self.scrollbar_rows.remove(&evicted_width);
             self.visual_lines.remove(&evicted_width);
             self.visual_blocks.remove(&evicted_width);
+            self.history_indices.remove(&evicted_width);
+            if let Some(streaming) = &mut self.streaming {
+                streaming.visual_lines.remove(&evicted_width);
+            }
         }
         self.visual_widths.push_back(width);
     }
@@ -141,6 +186,13 @@ impl TranscriptRenderCache {
 
     pub(crate) fn evict_front(&mut self, old_base: usize, drained: usize) {
         self.evict_cards(old_base..old_base.saturating_add(drained));
+        if self
+            .streaming
+            .as_ref()
+            .is_some_and(|streaming| streaming.entry_index < old_base.saturating_add(drained))
+        {
+            self.streaming = None;
+        }
     }
 }
 
