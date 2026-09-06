@@ -30,7 +30,7 @@ Current visible contract:
 FFFIND_BENCH_QUERIES='lib,tools,profile,readme,fff' \
 FFFIND_BENCH_PATHS='src,docs' \
 FFFIND_BENCH_REPETITIONS=30 \
-cargo test fffind_benchmark -- --ignored --nocapture
+cargo test find_benchmark_measures_cold_warm_filtered_and_baseline -- --ignored --nocapture
 ```
 
 ### Focused third-party run
@@ -39,7 +39,7 @@ cargo test fffind_benchmark -- --ignored --nocapture
 FFFIND_BENCH_ROOT=/path/to/third-party-corpus \
 FFFIND_BENCH_PATHS='Lumen,ai-sdk,opencode,zed' \
 FFFIND_BENCH_REPETITIONS=50 \
-cargo test fffind_benchmark -- --ignored --nocapture
+cargo test find_benchmark_measures_cold_warm_filtered_and_baseline -- --ignored --nocapture
 ```
 
 ### Longer stability run
@@ -48,7 +48,7 @@ cargo test fffind_benchmark -- --ignored --nocapture
 FFFIND_BENCH_ROOT=/path/to/large/repo \
 FFFIND_BENCH_REPETITIONS=200 \
 FFFIND_BENCH_CWD_CHURN=10 \
-cargo test fffind_benchmark -- --ignored --nocapture
+cargo test find_benchmark_measures_cold_warm_filtered_and_baseline -- --ignored --nocapture
 ```
 
 ### Latest path results

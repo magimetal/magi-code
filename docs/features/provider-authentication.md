@@ -98,7 +98,7 @@ For a Z.ai Coding Plan model omitted by `/models`:
 
 Use `glm-5.2`, not `zai/glm-5.2`, in `extra_models`. Catalog enrichment requires an exact namespace and model id match, never a label, host, prefix, or base-URL guess. For example, id `openai` uses namespace `openai`; id `custom-openai` needs `models_dev_provider: "openai"` to use that metadata. An explicit namespace always wins.
 
-`/logout <custom-provider-id>` removes local custom-provider metadata. It leaves credentials, sessions, unrelated settings, and other providers untouched.
+`/logout <custom-provider-id>` removes custom-provider metadata only from global settings. Project provider definitions and environment credentials remain, as do sessions, unrelated settings, and other providers.
 
 ## Mission Control login controls
 

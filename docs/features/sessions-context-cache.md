@@ -14,7 +14,7 @@ Use `magi-code --continue` for the latest eligible session, `--resume <SESSION_I
 
 Sessions are JSONL files under `~/.magi-code/sessions`. They record prompts, responses, diagnostics, tool calls/results, context/cache events, rewind events, and subagent summaries. Slash-command errors become diagnostics when a session is active.
 
-Provider requests replay the full ordered conversation until a valid compaction checkpoint exists. User turns, assistant text, provider response items, tool calls, and results stay distinct. Failed/cancelled partial assistant text remains provider-visible history. History is not silently summarized, limited to recent entries, or truncated.
+Provider requests replay the ordered conversation until a valid compaction checkpoint exists. User turns, assistant text, provider response items, tool calls, and results stay distinct. Failed/cancelled partial assistant text remains provider-visible history. Replay is not limited to recent entries, but historical tool outputs over 24,000 characters retain only their first and last 6,000 characters plus omission markers. Failed-turn recovery may use bounded summaries rather than exact structured replay. These replay limits do not rewrite raw durable history.
 
 Local-only events (`hook_diagnostic`, `hook_lifecycle`, `context_cache`, `session_title`, and `diagnostic`) are excluded from provider replay. Hook lifecycle records preserve sanitized start/success/failure history for local audit and TUI replay without rerunning hooks; they also stay out of recent-context helpers, budget accounting, and cache keys.
 

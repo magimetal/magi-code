@@ -124,7 +124,7 @@ python3 scripts/audit_prompt_cache.py --repo . --strict
 python3 scripts/audit_prompt_cache.py --repo . --json
 ```
 
-Observed static audit result is `Overall: WARN` with one unresolved Codex finding; non-strict audit exits `0`, while `--strict` exits `1` by design until authoritative Codex cache-scope evidence exists.
+Observed static audit result is `Overall: FAIL` with one unresolved Codex finding; both normal and strict audits exit `1`. Missing recognized cache-scope evidence is not proof that live Codex caching fails.
 
 ---
 

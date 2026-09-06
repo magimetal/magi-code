@@ -6,12 +6,16 @@ work belongs to the service, not the connection.
 
 ## Commands and identity
 
+Use the trusted installed binary's absolute path for every command (replace the example path):
+
 ```sh
-magi-code daemon start-or-connect --workspace /absolute/project \
-  --state-root /absolute/shared/MC_HOME --executable /trusted/versions/0.76.0/magi-code
-magi-code daemon status --workspace /absolute/project --state-root /absolute/shared/MC_HOME
-magi-code daemon stop --workspace /absolute/project --state-root /absolute/shared/MC_HOME
-magi-code daemon foreground --workspace /absolute/project --state-root /absolute/shared/MC_HOME
+MAGI_CODE=/trusted/versions/INSTALLED_VERSION/magi-code
+"$MAGI_CODE" --version
+"$MAGI_CODE" daemon start-or-connect --workspace /absolute/project \
+  --state-root /absolute/shared/MC_HOME --executable "$MAGI_CODE"
+"$MAGI_CODE" daemon status --workspace /absolute/project --state-root /absolute/shared/MC_HOME
+"$MAGI_CODE" daemon stop --workspace /absolute/project --state-root /absolute/shared/MC_HOME
+"$MAGI_CODE" daemon foreground --workspace /absolute/project --state-root /absolute/shared/MC_HOME
 ```
 
 Workspace is required. Omitted `--state-root` resolves normal `MC_HOME` once.
@@ -34,10 +38,10 @@ closed. Both endpoints authenticate peer effective UID (`getpeereid` on macOS,
 `SO_PEERCRED` on Linux). Root operation is unsupported. This does not isolate
 the daemon from malware running as the same user.
 
-Before sending protocol v2, send one JSON line (maximum 4096 bytes):
+Before sending protocol v2, send one JSON line (maximum 4096 bytes). Use the `version` returned by successful start-or-connect discovery, validated against the trusted installed binary's `--version` output. The placeholder below must be replaced; the handshake requires the exact binary package version, not just a matching protocol version:
 
 ```json
-{"version":"0.76.0","workspace":"/canonical/project","state_root":"/canonical/state","action":"connect"}
+{"version":"<discovered-version>","workspace":"/canonical/project","state_root":"/canonical/state","action":"connect"}
 ```
 
 The reply echoes `version`, `workspace`, `state_root`, and has `status` of

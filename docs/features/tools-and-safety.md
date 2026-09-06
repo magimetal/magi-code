@@ -119,7 +119,7 @@ Rules:
 - `query` is required, trimmed, and limited to 512 characters.
 - `kind` defaults to `files`; `directories` results end with `/` in output, and `mixed` can return both files and directories.
 - `limit` defaults to 50 and is capped at 200; `offset` supports pagination.
-- `path` is optional and must resolve to an existing directory under cwd. Output stays cwd-relative and slash-normalized.
+- `path` is optional and must resolve to an existing directory. Relative paths stay within cwd; absolute paths outside cwd require `capabilities.tools.find.absolute_paths` (default `true`). Output is slash-normalized, cwd-relative for paths within cwd and absolute for outside paths.
 - `find` is read-only, uses the shared workspace walker, and does not replace `grep` content search.
 - Workspace walking honors standard hidden/`.ignore`/Git filters plus Perforce defaults and configuration. It prunes ignored directories before scanning and feeds `find`, `grep`, and directory-mode `ast_grep`; `list_files` intentionally remains a raw shallow listing.
 - Perforce resolution follows `P4CONFIG` → `P4ENVIRO` → process environment → Windows user/system registry. `P4IGNORE` accepts ordered semicolon-separated relative or absolute rule files; unset values use `.p4ignore` followed by `p4ignore.txt`. Non-macOS POSIX systems default `P4ENVIRO` to `$HOME/.p4enviro`; Windows and macOS require it explicitly. `.p4root` is always excluded; `.p4config` and configured `P4CONFIG` filename are excluded when configuration discovery is active. P4 rule/config reads are bounded. macOS `p4 set` preferences are not read directly; expose those values through `P4CONFIG`, `P4ENVIRO`, or process environment.

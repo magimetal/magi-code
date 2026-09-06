@@ -200,7 +200,7 @@ Context metadata availability:
 | `subagent` | `true` only for child subagent runs. |
 | `timestamp` | Hook payload construction time in UTC. |
 
-`affected_paths` is a bounded allowlisted array. `read.path` and `ffgrep.path` use `kind: "read_target"`; `write.path` uses `kind: "write_target"`. `source` names the structured field, currently `request.path`. Unsafe traversal, cwd/root escapes, overlong paths, and symlink-resolved escapes are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
+`affected_paths` is a bounded allowlisted array, not a comprehensive inventory of effects. `read.paths` uses `kind: "read_target"` and `source: "request.paths"`. `grep`/`ffgrep`, `find`/`fffind`, and `list_files` use their `path` field with `kind: "read_target"` and `source: "request.path"`; `write.path` uses `kind: "write_target"` and `source: "request.path"`. Each tool's `capabilities.tools.<tool>.absolute_paths` policy controls absolute paths outside cwd (aliases use the canonical tool's policy). Relative and symlink-resolved escapes forbidden by that policy, overlong paths, and paths that cannot be safely resolved are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
 
 `payload: "redacted"` summarizes or removes sensitive material before the hook sees it:
 

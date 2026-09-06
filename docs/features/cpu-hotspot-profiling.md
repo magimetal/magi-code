@@ -14,15 +14,16 @@ Maintainer workflow for issue #48 / PRD-0056. Default path is credential-free an
 python3 scripts/profile_cpu.py --repo . --all --min-seconds 3
 ```
 
-Artifacts:
+Automatic wrapper artifacts:
 
 ```text
 target/profiling/issue-48/profile-results.json
 target/profiling/issue-48/profile-summary.md
 target/profiling/issue-48/<scenario>.log
-target/profiling/issue-48/<scenario>.sample.txt
-target/profiling/issue-48/idle-tui-pty.sample.txt
+target/profiling/issue-48/tui-render-pipeline.json
 ```
+
+The wrapper does not collect `.sample.txt` files or idle PTY samples. Collect those separately using the manual [macOS sampling](#macos-sampling) workflow.
 
 Run one scenario:
 
@@ -47,10 +48,10 @@ Run full harness through Python wrapper:
 python3 scripts/profile_cpu.py --repo . --scenario tui_render_pipeline --min-seconds 5
 ```
 
-Run all render-pipeline scenarios directly:
+Run all render-pipeline scenarios once through the exact aggregate test (a partial filter also selects six individual tests):
 
 ```sh
-cargo test --release profile_tui_render_pipeline -- --ignored --nocapture
+cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
 ```
 
 Run one scenario directly:
@@ -64,7 +65,7 @@ cargo test --release profile_tui_render_pipeline_resize -- --ignored --nocapture
 cargo test --release profile_tui_render_pipeline_modal -- --ignored --nocapture
 ```
 
-Artifact:
+Direct Cargo runs print results to stdout; they do not write a JSON artifact. The Python wrapper writes:
 
 ```text
 target/profiling/issue-48/tui-render-pipeline.json
@@ -73,9 +74,9 @@ target/profiling/issue-48/tui-render-pipeline.json
 Backend modes are selected by `PROFILE_TUI_RENDER_BACKEND`:
 
 ```sh
-PROFILE_TUI_RENDER_BACKEND=test cargo test --release profile_tui_render_pipeline -- --ignored --nocapture
-PROFILE_TUI_RENDER_BACKEND=crossterm-sink cargo test --release profile_tui_render_pipeline -- --ignored --nocapture
-PROFILE_TUI_RENDER_BACKEND=crossterm-real cargo test --release profile_tui_render_pipeline -- --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=test cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=crossterm-sink cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=crossterm-real cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
 ```
 
 | backend mode | purpose | caveat |

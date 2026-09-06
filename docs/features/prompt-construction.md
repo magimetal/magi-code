@@ -81,7 +81,8 @@ Runtime facts are local and bounded:
 Instruction discovery is intentionally narrow and ordered:
 
 1. user file: `$MC_HOME/AGENTS.md` / `~/.magi-code/AGENTS.md`
-2. repository file: active project root `AGENTS.md`
+2. repository file: active working directory `AGENTS.md`
+3. absolute readable UTF-8 `.md` files in `knowledge.instructions.additional_markdown_paths`, in array order
 
 Discovered files are appended after tool, subagent, and skill sections inside `<Additional-Context-Files>`. Each file uses:
 
