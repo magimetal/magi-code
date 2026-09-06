@@ -92,7 +92,7 @@ Slash commands belong to Mission Control; service clients use protocol requests.
 
 ### Fast mode behavior
 
-`/fast` writes the non-secret global `agent.fast.enabled` setting; invalid arguments print `usage: /fast [on|off|status]`. A run keeps its starting settings snapshot. In Mission Control, writes are idle-only and run off the UI loop; memory changes only after disk success. While a write is pending, another mutation, prompt, or compaction is blocked and input restored. Status, invalid usage, help, and quit remain available during active work.
+`/fast` writes the non-secret global `agent.fast.enabled` setting; invalid arguments print `usage: /fast [on|off|status]`. A run keeps its starting settings snapshot. In Mission Control, writes run only while idle and outside the UI loop; memory changes only after a successful disk write. While a write is pending, another mutation, prompt, or compaction is blocked and its input is restored. Status, invalid usage, help, and quit remain available during active work.
 
 Accepted writes settle during cleanup, with no fixed total wait if filesystem work stalls after lock acquisition. Later work uses the updated snapshot after a successful write. See [Configuration](configuration.md) for eligibility and [Fast mode](mission-control-tui.md#fast-mode) for display states and failure handling.
 

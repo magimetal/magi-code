@@ -6,7 +6,7 @@
 
 LSP diagnostics are an opt-in live feedback loop for coding sessions. After successful `write` or `hash_edit`, magi-code can sync the changed file to a language server, wait briefly for fresh diagnostics, and append a capped `DIAGNOSTICS` block to the same tool result.
 
-This creates a faster edit → instant truth loop for syntax, type, and compiler-style feedback. It complements normal project checks; it does not replace `cargo check`, tests, linters, or repository-specific verification.
+This gives faster, immediate feedback on syntax, types, and compiler-style diagnostics after edits. It complements normal project checks; it does not replace `cargo check`, tests, linters, or repository-specific verification.
 
 ## Enablement and settings
 
@@ -78,7 +78,7 @@ Caps keep provider-visible tool output small and deterministic.
 
 ## Degradation/failure behavior
 
-LSP never changes edit success. Missing binaries, spawn failures, crashes, stale diagnostics, indexing delays, timeouts, unsupported file types, and disabled settings degrade by skipping injection.
+LSP never changes edit success. Missing binaries, spawn failures, crashes, stale diagnostics, indexing delays, timeouts, unsupported file types, and disabled settings cause injection to be skipped.
 
 Server lifecycle behavior:
 
@@ -116,7 +116,7 @@ Stale diagnostics:
 
 - Edit injection requires fresh diagnostics for the synced file version when the server supplies versions.
 - If no block appears, run another edit or use normal project checks.
-- Cached diagnostics are latest-known language-server state, not final build truth.
+- Cached diagnostics are the latest known language-server state, not a final build result.
 
 ## Related docs
 

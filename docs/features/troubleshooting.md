@@ -24,8 +24,8 @@ Paths below use `~/.magi-code` unless `MC_HOME` is set. Errors report the resolv
 ## Session, context, and skill problems
 
 - Resume fails: verify the session id exists under `~/.magi-code/sessions`.
-- Broad session permissions on Unix: run `magi-code sessions repair-permissions --dry-run` to inspect eligibility, then run command interactively or with `--yes`. It resolves `MC_HOME`, repairs only validated existing legacy layout, never recurses or follows links, and fails closed on unsafe layouts; inspect those manually. Default confirmation requires TTYs.
-- Broken skills: validate each `SKILL.md` is readable and located under a supported skill root.
+- Broad session permissions on Unix: run `magi-code sessions repair-permissions --dry-run` to inspect eligibility, then run the command interactively or with `--yes`. It resolves `MC_HOME`, repairs only the validated existing legacy layout, never recurses or follows links, and fails closed on unsafe layouts; inspect those manually. Default confirmation requires TTYs.
+- Broken skills: check that each `SKILL.md` is readable and located under a supported skill root.
 - Unexpected instructions: check both `~/.magi-code/AGENTS.md` and `AGENTS.md` in the directory where you launched `magi-code`.
 
 ## Provider stream timeouts

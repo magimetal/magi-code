@@ -24,7 +24,7 @@ Startup instruction precedence:
 product/system defaults < ~/.magi-code/AGENTS.md < active-working-directory AGENTS.md < knowledge.instructions.additional_markdown_paths[] < current user prompt
 ```
 
-Enable `knowledge.instructions.subdir_discovery: true` to load subdirectory `AGENTS.md` files after path-aware tool touches. It applies to `read`, `view_image`, `hash_edit`, `write`, `list_files`, and explicit-path `grep`, `find`, and `ast_grep`, not bash, browser, web/code search, MCP, skills, or subagents. Discovery walks upward nearest-first within the project root, stops before root `AGENTS.md`, and injects each canonical file once per session as provider-visible transcript/activity context. It is symlink-safe and caps each file at 256 KiB.
+Enable `knowledge.instructions.subdir_discovery: true` to load subdirectory `AGENTS.md` files after tools access paths. It applies to `read`, `view_image`, `hash_edit`, `write`, `list_files`, and explicit-path `grep`, `find`, and `ast_grep`, not bash, browser, web/code search, MCP, skills, or subagents. Discovery walks upward nearest-first within the project root, stops before root `AGENTS.md`, and injects each canonical file once per session as provider-visible transcript/activity context. It is symlink-safe and caps each file at 256 KiB.
 
 ### Keep local prompt sources within limits
 
@@ -56,7 +56,7 @@ Variables are exact and case-sensitive: use `{{has_ripgrep}}`, not `{{ has_ripgr
 
 Tool schema descriptions come from compiled `prompts/tools/<tool>.md`, not runtime `$MC_HOME` files. The normal `<Tools>` prompt supplies guidance without enumerating definitions.
 
-For `/compact`, override `prompts/compact.md` at the same user prompt directory. Keep session history out of it; runtime supplies replay items separately.
+For `/compact`, override `prompts/compact.md` in the same user prompt directory. Keep session history out of it; the runtime supplies replay items separately.
 
 ### Choose a primary agent
 

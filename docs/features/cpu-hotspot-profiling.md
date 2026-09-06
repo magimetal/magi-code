@@ -162,7 +162,7 @@ Idle rules: do not submit a prompt, do not run `/login`, do not configure provid
 
 ## Linux perf parity
 
-Linux commands are documented parity unless a Linux host is named in baseline notes:
+The Linux commands provide an equivalent workflow; they have not been run unless a Linux host is named in the baseline notes:
 
 ```sh
 PROFILE_CPU_MIN_SECONDS=20 PROFILE_CPU_ITERATIONS=1 \
@@ -180,7 +180,7 @@ flamegraph.pl target/profiling/issue-48/tui-streaming.folded > target/profiling/
 
 ## Issue #48 baseline
 
-Machine baseline from `target/profiling/issue-48/profile-results.json` generated on 2026-05-31T07:32:23Z. macOS stack samples were collected with `/usr/bin/sample` for all synthetic harness scenarios plus idle TUI under a non-interactive `/usr/bin/script` PTY. Linux profiler execution was not run on this Darwin host.
+Machine baseline from `target/profiling/issue-48/profile-results.json` generated on 2026-05-31T07:32:23Z. macOS stack samples were collected with `/usr/bin/sample` for all synthetic harness scenarios plus idle TUI under a non-interactive `/usr/bin/script` PTY. The Linux profiler was not run on this Darwin host.
 
 | scenario | date/time | machine/OS/arch | Rust version/profile | command | duration/iterations | primary metric | result | artifact path | notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -213,7 +213,7 @@ Machine baseline from `target/profiling/issue-48/profile-results.json` generated
 
 ## Before/after comparison method
 
-1. Use same machine, same branch base, same Rust profile, same terminal size for TUI checks.
+1. Use the same machine, branch base, and Rust profile, and the same terminal size for TUI checks.
 2. Run:
 
 ```sh
@@ -221,7 +221,7 @@ python3 scripts/profile_cpu.py --repo . --all --min-seconds 10
 cargo test --release profile_cpu -- --ignored --nocapture
 ```
 
-3. For changed area, add platform profiler:
+3. Profile the changed area with a platform profiler:
 
 ```sh
 sample <pid> 10 -file target/profiling/issue-48/<scenario>.sample.txt
@@ -235,4 +235,4 @@ perf record -F 99 -g -- cargo test --release <scenario> -- --ignored --nocapture
 
 ## Optional live-provider profiling
 
-Live provider profiling is non-default. Skip it unless credentials and network are intentionally available. Do not store provider captures, bearer-style headers, provider secret strings, account identifiers, authorization codes, or secret payloads in fixtures or artifacts.
+Live provider profiling is not part of the default workflow. Skip it unless credentials and network are intentionally available. Do not store provider captures, bearer-style headers, provider secret strings, account identifiers, authorization codes, or secret payloads in fixtures or artifacts.

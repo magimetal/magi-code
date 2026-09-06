@@ -47,7 +47,7 @@ Exceptions:
 - Color follows `interface.no_color` > `NO_COLOR` > terminal detection. Unicode and animation settings are separate from color.
 - Codex requires its OAuth record and ignores API keys. Anthropic checks `ANTHROPIC_API_KEY`, then its saved API-key record; it ignores `--api-key`, `MC_API_KEY`, and OpenAI keys. A custom provider with `api_key_env_var` reads only that named variable.
 
-Objects merge recursively; arrays and scalars replace. `capabilities.mcp` and `providers.custom` union by key, with the project value winning for the same key. For example:
+Objects merge recursively; arrays and scalars replace existing values. `capabilities.mcp` and `providers.custom` combine their keys, with the project value winning for the same key. For example:
 
 Global settings:
 
@@ -261,7 +261,7 @@ For image inspection, configure a vision model and optional byte limit:
 EXA_API_KEY="<EXA_API_KEY>" magi-code --prompt "Use web to research current Rust release notes, cite sources."
 ```
 
-`EXA_API_KEY` is for `web`, never settings, auth records, sessions, hooks, fixtures, or prompts. Web research does not reuse other provider keys or OAuth and never falls back to MCP.
+Use `EXA_API_KEY` only for `web`. Never put it in settings, auth records, sessions, hooks, fixtures, or prompts. Web research does not reuse other provider keys or OAuth and never falls back to MCP.
 
 ### MCP servers
 

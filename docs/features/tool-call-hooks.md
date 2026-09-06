@@ -63,7 +63,7 @@ Global settings under `automation.hooks`:
 | `show_in_tui` | boolean | `false` | `true` or `false` | Display-only Mission Control opt-in. Shows matching hook start/success/failure activity rows when hooks are enabled; does not enable hook execution. Does not control provider context injection visibility. |
 | `injected_content.show_in_transcript` | boolean | `false` | `true` or `false` | Display provider context injection rows in Mission Control transcript. Visibility only; does not enable provider context injection. |
 | `injected_content.show_in_activity_tree` | boolean | `false` | `true` or `false` | Display provider context injection rows in Mission Control activity tree under the related tool/message activity when available, or as root rows otherwise. Visibility only; does not enable provider context injection. |
-| `injected_content.style` | string | `"content"` | `"content"`, `"metadata"` | Transcript display style for injected content. `content` shows redacted/truncated injected content when a surface gate is enabled; `metadata` hides injected content and shows only label, status, item count, and byte count. |
+| `injected_content.style` | string | `"content"` | `"content"`, `"metadata"` | Transcript display style for injected content. `content` shows redacted/truncated injected content when the corresponding display setting is enabled; `metadata` hides injected content and shows only label, status, item count, and byte count. |
 | `payload` | string | `"redacted"` | `"redacted"`, `"full"` | Default payload mode for hooks. |
 | `timeout_seconds` | integer | `5` | `1` to `60` | Per-hook process timeout. Timeout is hook failure. |
 | `stdout_max_bytes` | integer | `8192` | `1` to `65536` | Max captured stdout bytes. Exceeding cap is hook failure; output is suppressed in diagnostics. |
@@ -94,7 +94,7 @@ Per-hook fields apply to all four phase arrays:
 
 Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap are moved to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded legacy summaries.
 
-Hooks that exit or stop reading stdin early can cause a `BrokenPipe` while payload writer cleans up. This is normal hook behavior and is ignored for classification; hook exit status, timeout, cleanup warnings, and output limits still determine result. Only non-`BrokenPipe` stdin write or envelope failures are `stdin` failures.
+Hooks that exit or stop reading stdin early can cause a `BrokenPipe` while the payload writer cleans up. This is normal hook behavior and is ignored for classification; hook exit status, timeout, cleanup warnings, and output limits still determine the result. Only non-`BrokenPipe` stdin write or envelope failures are `stdin` failures.
 
 Use `include_tools: ["bash", "write", "hash_edit"]` to select tools, or `exclude_tools: ["read", "grep"]` to skip them. Matching is exact; exclusions win. For a before-only policy gate, set `failure_policy: "block"` on that hook rather than globally.
 
@@ -104,7 +104,7 @@ For each provider-requested built-in tool call:
 
 1. magi-code records the tool call in the session.
 2. Matching `before_tool` hooks run in array order. Each matching hook writes sanitized local-only `hook_lifecycle` `started` and terminal (`success` or `failed`) records when sessions are enabled.
-3. If all before hooks continue, target tool runs.
+3. If all before hooks continue, the target tool runs.
 4. magi-code records the tool result in the session.
 5. Matching `after_tool` hooks run in array order with both request and result payload fields. Each matching hook writes sanitized `hook_lifecycle` records after the tool result. If provider context injection is enabled for a successful after hook, magi-code parses stdout JSON and appends validated user-role context items after the tool result for the next provider request.
 6. Hook warnings are displayed locally and recorded as local-only `hook_diagnostic` session events.
@@ -260,7 +260,7 @@ Successful enabled `after_tool` hooks may print exactly this JSON shape on stdou
 Rules:
 
 - Only `after_tool`, `after_assistant`, and `after_reasoning` can inject. `before_tool` stdout never injects.
-- Hook process must succeed. Non-zero exit, timeout, runner error, stdin error, or output-limit failure injects nothing.
+- The hook process must succeed. Non-zero exit, timeout, runner error, stdin error, or output-limit failure injects nothing.
 - Only `role: "user"` is supported in v1. Injected items become normal provider-visible user messages, ordered after the tool result (for `after_tool`) or after the assistant/reasoning message (for `after_assistant` / `after_reasoning`).
 - Multiple matching after hooks append in config order; multiple `context_items` append in JSON order.
 - `provider_context_max_bytes` counts total UTF-8 content bytes per hook. Default `4096`, max `16384`. Set `stdout_max_bytes` at least as high as expected JSON stdout too; default stdout cap is `8192`, so 16KiB context needs a larger stdout cap or it fails as `hook_failed`/output-limit.

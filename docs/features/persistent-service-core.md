@@ -1,6 +1,6 @@
 # Persistent service core
 
-The library exports `PersistentService`, an in-process adapter boundary for [RFC-0002](../rfc/0002-persistent-service-protocol.md). It loads the normal runtime and runs one coordinator thread. Turns use the existing service turn manager and agent runner—not another execution loop.
+The library exports `PersistentService`, an in-process adapter boundary for [RFC-0002](../rfc/0002-persistent-service-protocol.md). It loads the normal runtime and runs one coordinator thread. Turns use the existing service turn manager and agent runner, not another execution loop.
 
 `PersistentService::start()` is transport-independent and reports no available transports. The separate [Unix daemon adapter](unix-daemon.md) provides socket framing, authenticated endpoints, lifetime locking, launch commands, and write deadlines. `magi-code --app service` still uses version 1 and cancels/drains on EOF.
 
@@ -13,7 +13,7 @@ The library exports `PersistentService`, an in-process adapter boundary for [RFC
 5. Disconnect revokes that connection's grants and requests cancellation of only its login. Accepted turns, logout, settings writes, and catalog refreshes continue.
 6. Dropping the service owner cancels and drains workers before returning. Ordinary zero-client operation does not drop the owner. Idle shutdown requires no connections, admitted work, or lease-held sessions.
 
-A submission timeout is uncertain, not permission to resend. Use `operation.lookup` with the original instance and operation ID, then reconcile snapshots, durable replay, settings, or auth status. Never automatically replay a prompt or callback.
+A submission timeout leaves the outcome uncertain; it does not permit resending. Use `operation.lookup` with the original instance and operation ID, then reconcile snapshots, durable replay, settings, or auth status. Never automatically replay a prompt or callback.
 
 ## Ownership and bounds
 

@@ -66,7 +66,7 @@ Use one operation per call; omit unused fields or set them to null:
 ```
 
 - Search and URL open use fixed Exa `/search` and `/contents` endpoints, with environment-only `EXA_API_KEY` and no MCP fallback. Programming research uses the same search operation.
-- Query: 1–512 characters after trimming. URL: at most 2,048 UTF-8 bytes. Search results/find passages: 1–10, default 5. Find offset counts skipped matches, defaults to 0, and is capped at 40,000.
+- Query: 1 to 512 characters after trimming. URL: at most 2,048 UTF-8 bytes. Search results/find passages: 1 to 10, default 5. Find offset counts skipped matches, defaults to 0, and is capped at 40,000.
 - Search-only filters: `domainFilter` accepts at most 20 bare ASCII domains (253 characters per domain, 63 per label); prefix `-` to exclude. No schemes, ports, paths, whitespace, empty labels, or leading/trailing label hyphens. Entries are trimmed. Includes/excludes map to Exa `includeDomains`/`excludeDomains`. `recencyFilter` accepts only `day`, `week`, `month`, or `year`, mapping to `startPublishedDate` at the current UTC date minus 1, 7, 30, or 365 days. It filters publication dates, not crawl freshness. Filters must be omitted or null for open/find; no aliases or query batches.
 - Only public HTTP(S) URLs are accepted. Credentials and sensitive URL parameters are rejected. Resolved private/local addresses are rejected before submitting URLs to Exa; returned URLs are checked too. Exa performs its own fetching; this is not the direct, DNS-pinned `read` transport.
 - Exa text requests are capped at 10,000 characters per page. Responses are capped at 2 MiB, cached text at 40,000 bytes per page, and tool output at 48 KiB. Connect/request timeouts are 5s/20s; cancellation is checked around network work.
@@ -132,7 +132,7 @@ Rules:
 ```
 
 - `grep` is fully in-process Rust search; it does not spawn `rg` or require search credentials.
-- `patterns` is required in the provider schema, accepts 1–8 exact strings, and uses OR semantics. Runtime/session replay may still use the legacy `pattern` string, but `patterns` and `pattern` cannot be supplied together.
+- `patterns` is required in the provider schema, accepts 1 to 8 exact strings, and uses OR semantics. Runtime/session replay may still use the legacy `pattern` string, but `patterns` and `pattern` cannot be supplied together.
 - Each pattern is matched as a case-sensitive regex after common brace/parenthesis repairs; failed compilation falls back to literal matching. The original pattern bytes are preserved for matching diagnostics and display.
 - Ranked mode is the default: it emits `grouped_v1` path headers, `[def-like]`, `[match]`, and `[import]` primary labels, and deduplicated context rows. Raw mode emits flat deterministic `path:line:content` rows and uses one extra match as a pagination lookahead.
 - `limit` and `offset` apply to primary matching lines; `context` adds at most 20 lines on either side and does not consume the primary limit. Ranked mode keeps at most five primary hits per file and reports omitted hits with `truncated` and `per_file` metadata.
@@ -189,7 +189,7 @@ LSP edit diagnostics are opt-in and workspace-bound. Missing, slow, crashed, sta
 ## Safety boundaries
 
 - Tool calls and effects are represented in the session transcript.
-- Relative paths resolve from active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior. LSP edit-diagnostic injection remains workspace-bound because it has no caller path argument.
+- Relative paths resolve from the active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior. LSP edit-diagnostic injection remains workspace-bound because it has no caller path argument.
 - `bash` / `shell` allows shell expansion by default. Set `capabilities.tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
 - `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
@@ -201,7 +201,7 @@ LSP edit diagnostics are opt-in and workspace-bound. Missing, slow, crashed, sta
 
 ## Token-triggered streaming reminders
 
-TTSR is disabled by default. When `agent.reminders.enabled` is `true`, rules inspect assistant streaming deltas and completed tool-call arguments mid-turn. Regex rules stay dormant until a match; on match, magi-code aborts the current stream, records hidden local `ttsr_injection` JSONL event, injects the configured system reminder, and retries the turn.
+TTSR is disabled by default. When `agent.reminders.enabled` is `true`, rules inspect assistant streaming deltas and completed tool-call arguments mid-turn. Regex rules stay dormant until a match; on a match, magi-code aborts the current stream, records a hidden local `ttsr_injection` JSONL event, injects the configured system reminder, and retries the turn.
 
 Built-in rules cover destructive commands, secret exfiltration, credential routing, cwd widening, and force push patterns when TTSR is enabled. User rules live in `agent.reminders.rules` settings as `{ "pattern": "...", "reminder": "..." }` objects. TTSR is separate from hooks: hooks run at phase boundaries around tool/assistant events, while TTSR can interrupt provider streaming before a tool executes or assistant text completes.
 

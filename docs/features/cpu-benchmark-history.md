@@ -1,6 +1,6 @@
 # CPU Benchmark History
 
-Purpose: track CPU profiling runs over time for issue #48 follow-up and regression checks. Canonical workflow lives in [`docs/features/cpu-hotspot-profiling.md`](cpu-hotspot-profiling.md).
+This history tracks CPU profiling runs for issue #48 follow-up and regression checks. The workflow is in [`docs/features/cpu-hotspot-profiling.md`](cpu-hotspot-profiling.md).
 
 ## Regenerate
 
@@ -16,7 +16,7 @@ target/profiling/issue-48/profile-summary.md
 target/profiling/issue-48/<scenario>.log
 ```
 
-Default run is offline and credential-free: temp `MC_HOME`, synthetic fixtures, no `auth.json`, and credential-looking env stripped from child processes.
+The default run is offline and credential-free: it uses a temporary `MC_HOME`, synthetic fixtures, no `auth.json`, and child processes with credential-looking environment variables removed.
 
 ## Run sources
 
@@ -30,7 +30,7 @@ Platform for all rows: Darwin 25.5.0 arm64, Rust release profile. Current artifa
 
 ## Scenario history
 
-Higher `iterations/sec` means better throughput for same scenario. Compare runs from same machine/profile only.
+Higher `iterations/sec` means better throughput for the same scenario. Compare runs from the same machine and profile only.
 
 | scenario | run | elapsed ms | iterations | iterations/sec | primary metric | metric value |
 | --- | --- | ---: | ---: | ---: | --- | ---: |
@@ -79,7 +79,7 @@ Source: reported full render-pipeline harness run via `python3 scripts/profile_c
 | modal_open | 1167 | 0.319 | 0.052 | 0 (first frame 1532) | 0.375 |
 | resize 160x50 | 1669 | 0.426 | 0.111 | 7995 | 0.599 |
 
-Key findings:
+Findings:
 
 - Render CPU dominates every scenario: `render_draw_ms` accounts for roughly 71-82% of p50 frame time.
 - Ratatui diff is not the bottleneck: p50 diff stays at 0.049-0.111 ms, including resize with 7995 changed cells.
@@ -99,8 +99,8 @@ Key findings:
 
 ## Update rules
 
-1. Run command above on same machine/profile when possible.
+1. Run the command above on the same machine and profile when possible.
 2. Copy `generated_at`, commit, platform, Rust version, and per-scenario rows from `profile-results.json`.
 3. Add new rows; do not overwrite historical rows.
 4. Record missing fields as `unknown`, never inferred.
-5. Treat >5% throughput drop against previous comparable run as investigation trigger.
+5. Investigate any >5% throughput drop against the previous comparable run.

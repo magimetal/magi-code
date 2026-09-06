@@ -26,7 +26,7 @@ MCP names must be `mcp__<server>__<tool>`, at most 64 UTF-8 bytes total. Both co
 
 ## Subprocess environment boundaries
 
-The profiled child processes below use explicit deny-by-default environment profiles rather than inheriting all ambient variables. Credential-shaped ambient variables are excluded from every profile. The ambient user shell is the intentional exception.
+The child processes below use explicit deny-by-default environment profiles instead of inheriting all ambient variables. Every profile excludes credential-shaped ambient variables. The ambient user shell is the intentional exception.
 
 | Workload | Environment and invocation |
 | --- | --- |

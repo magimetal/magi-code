@@ -1,6 +1,6 @@
 # Memory Benchmark History
 
-Purpose: track peak RSS profiling runs over time for regression checks. Canonical workflow lives in [`docs/features/memory-usage-profiling.md`](memory-usage-profiling.md).
+This history tracks peak RSS profiling runs for regression checks. The workflow is in [`docs/features/memory-usage-profiling.md`](memory-usage-profiling.md).
 
 ## Regenerate
 
@@ -16,7 +16,7 @@ target/profiling/memory/profile-summary.md
 target/profiling/memory/<scenario>.log
 ```
 
-Default run is offline and credential-free: temp `MC_HOME`, synthetic fixtures, no `auth.json`, and credential-looking env stripped from child processes.
+The default run is offline and credential-free: it uses a temporary `MC_HOME`, synthetic fixtures, no `auth.json`, and child processes with credential-looking environment variables removed.
 
 ## Run sources
 
@@ -26,7 +26,7 @@ Default run is offline and credential-free: temp `MC_HOME`, synthetic fixtures, 
 
 ## Scenario history
 
-Primary memory metric is peak resident set size. Compare `max RSS MB` from same machine/profile only.
+The primary memory metric is peak resident set size. Compare `max RSS MB` from the same machine and profile only.
 
 | scenario | run | elapsed ms | iterations | max RSS MB | primary metric | metric value |
 | --- | --- | ---: | ---: | ---: | --- | ---: |
@@ -44,11 +44,11 @@ Use `max RSS MB` as main comparison value. For comparable runs:
 delta = (current max RSS MB - previous max RSS MB) / previous max RSS MB
 ```
 
-Treat >5% peak RSS increase versus previous comparable run as investigation trigger, not automatic failure. If previous value is `unknown`, skip delta and collect a fresh baseline.
+Investigate any >5% peak RSS increase versus the previous comparable run; it is not an automatic failure. If the previous value is `unknown`, skip the delta and collect a fresh baseline.
 
 ## Update rules
 
-1. Run command above on same machine/profile when possible.
+1. Run the command above on the same machine and profile when possible.
 2. Copy `generated_at`, commit, platform, Rust version, and per-scenario rows from `profile-results.json`.
 3. Add rows; do not overwrite history.
 4. Record missing fields as `unknown`, never inferred.

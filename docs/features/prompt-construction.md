@@ -18,7 +18,7 @@ Explain how `magi-code` builds provider-visible prompt context: static templates
 
 Empty sections are skipped. Non-empty sections are joined with one blank line and the final prompt ends with `\n`.
 
-Progressive shape:
+Prompt structure:
 
 ```xml
 <SYSTEM>
@@ -91,14 +91,14 @@ raw file content
 </Context>
 ```
 
-Why delimiter matters:
+The delimiters identify injected files:
 
-- `Additional-Context-Files` separates injected file material from static product prompt.
-- `Context File=PATH` preserves source path directly beside raw content.
+- `Additional-Context-Files` separates injected file material from the static product prompt.
+- `Context File=PATH` preserves the source path directly beside the raw content.
 - Raw content remains unescaped, so author `AGENTS.md` as trusted instruction text, not data.
-- Prompt explicitly tells model not to read same files again because content is already injected.
+- The prompt explicitly tells the model not to read the same files again because their content is already injected.
 
-If no files are discovered, prompt contains `No AGENTS.md instruction files were discovered.`
+If no files are discovered, the prompt contains `No AGENTS.md instruction files were discovered.`
 
 ## Tools in prompt vs provider schema
 
@@ -120,7 +120,7 @@ Skill discovery loads `SKILL.md` frontmatter and bodies locally, but the normal 
 - zed-themes
 ```
 
-Full skill content enters context only when model calls `read` on `skill://<name>` or `skill://<name>/<relative-reference>`. This keeps the base prompt compact while advertising available capabilities.
+Full skill content enters context only when the model calls `read` on `skill://<name>` or `skill://<name>/<relative-reference>`. This keeps the base prompt compact while listing available capabilities.
 
 Skill root priority, highest last-write wins:
 
@@ -156,7 +156,7 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 - Override prompt fragments in `$MC_HOME/prompts/<fragment>.md`.
 - Add skills under `$MC_HOME/skills`, configured absolute paths, or repo `.agents/skills`.
 - Add subagent identity profiles under `$MC_HOME/subagents`.
-- Add primary-agent profiles under `$MC_HOME/primary-agents`; selected primary-agent body is appended only to main assistant system prompt, not child subagent prompts.
+- Add primary-agent profiles under `$MC_HOME/primary-agents`; the selected primary-agent body is appended only to the main assistant system prompt, not child subagent prompts.
 
 ## Invariants
 
