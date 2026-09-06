@@ -73,9 +73,6 @@ pub(crate) enum TranscriptHitTarget {
         batch_id: crate::output::ActivityId,
         task_id: crate::output::ActivityId,
     },
-    FollowLive {
-        batch_id: crate::output::ActivityId,
-    },
     OpenTranscript {
         batch_id: crate::output::ActivityId,
         task_id: crate::output::ActivityId,
@@ -1407,7 +1404,7 @@ fn append_subagent_card_body_lines(
                             .map(|model| format!(" · {model}"))
                             .unwrap_or_default(),
                     ),
-                    child_status_style(selected.status, theme),
+                    subagent_card_status_style(selected.status, theme),
                 )
                 .with_status_indicator(
                     selected.status,
@@ -1418,14 +1415,6 @@ fn append_subagent_card_body_lines(
             width,
             body_style,
         );
-        if let Some(usage) = selected.usage {
-            let usage_style = theme
-                .muted(active)
-                .bg(card_body_background(card.role, theme));
-            for usage_line in format_subagent_usage(usage, selected, width, usage_style, theme) {
-                push_subagent_card_row(lines, usage_line, width, body_style);
-            }
-        }
         let intent = if selected.intent.is_empty() {
             selected.label.as_str()
         } else {
@@ -1442,19 +1431,21 @@ fn append_subagent_card_body_lines(
             width,
             body_style,
         );
+        push_subagent_card_row(lines, Vec::new(), width, body_style);
+        if let Some(usage) = selected.usage {
+            append_subagent_usage_box(lines, selected, usage, width, body_style, theme);
+        }
     } else {
         push_subagent_card_row(lines, Vec::new(), width, body_style);
         push_subagent_card_row(lines, Vec::new(), width, body_style);
     }
 
+    let activity_style = body_style.bg(theme.surface_background());
     let mut activity_rows = selected
         .into_iter()
         .flat_map(|selected| &selected.live_tail)
         .map(|tail| {
-            SubagentCardSegment::plain(
-                tail,
-                theme.dim(active).bg(card_body_background(card.role, theme)),
-            )
+            SubagentCardSegment::plain(tail, theme.muted(active).bg(theme.surface_background()))
         })
         .collect::<Vec<_>>();
     if activity_rows.is_empty()
@@ -1464,33 +1455,19 @@ fn append_subagent_card_body_lines(
     {
         activity_rows.push(SubagentCardSegment::plain(
             format!("✗ {body}"),
-            theme
-                .transcript_error_body()
-                .bg(card_body_background(card.role, theme)),
+            theme.transcript_error_body().bg(theme.surface_background()),
         ));
     }
     let activity_row_count = activity_rows.len().min(state.subagent_card_rows());
     for row in activity_rows.into_iter().take(state.subagent_card_rows()) {
-        push_subagent_card_row(lines, vec![row], width, body_style);
+        push_subagent_card_row(lines, vec![row], width, activity_style);
     }
     for _ in activity_row_count..state.subagent_card_rows() {
-        push_subagent_card_row(lines, Vec::new(), width, body_style);
+        push_subagent_card_row(lines, Vec::new(), width, activity_style);
     }
     push_subagent_card_row(lines, Vec::new(), width, body_style);
 
-    let follow = "[Follow live]";
     let open = "[View Subagent ↗]";
-    let available = subagent_card_content_width(width);
-    let controls_width = UnicodeWidthStr::width(follow)
-        .saturating_add(1)
-        .saturating_add(UnicodeWidthStr::width(open));
-    let follow_style = if subagent_card.follow_live {
-        theme
-            .accent(active)
-            .add_modifier(Modifier::BOLD | Modifier::REVERSED)
-    } else {
-        theme.accent(active)
-    };
     let open_target = selected
         .and_then(|selected| selected.activity_id.clone())
         .map(|task_id| {
@@ -1503,39 +1480,78 @@ fn append_subagent_card_body_lines(
                 },
             )
         });
-    if controls_width > available {
+    if let Some(open_target) = open_target {
+        let spacer = " ".repeat(
+            subagent_card_content_width(width).saturating_sub(UnicodeWidthStr::width(open)),
+        );
         push_subagent_card_row(
             lines,
-            vec![SubagentCardSegment::control(
-                follow,
-                follow_style,
-                TranscriptHitTarget::FollowLive {
-                    batch_id: batch_id.clone(),
-                },
-            )],
+            vec![SubagentCardSegment::plain(spacer, body_style), open_target],
             width,
             body_style,
         );
-        if let Some(open_target) = open_target {
-            push_subagent_card_row(lines, vec![open_target], width, body_style);
-        }
-    } else {
-        let spacer = " ".repeat(available.saturating_sub(controls_width));
-        let mut controls = vec![
-            SubagentCardSegment::control(
-                follow,
-                follow_style,
-                TranscriptHitTarget::FollowLive {
-                    batch_id: batch_id.clone(),
-                },
-            ),
-            SubagentCardSegment::plain(spacer, body_style),
-        ];
-        if let Some(open_target) = open_target {
-            controls.push(open_target);
-        }
-        push_subagent_card_row(lines, controls, width, body_style);
     }
+}
+
+fn append_subagent_usage_box(
+    lines: &mut Vec<TranscriptVisualLine>,
+    child: &TranscriptCardChild,
+    usage: crate::output::NormalizedUsageAggregate,
+    width: u16,
+    body_style: Style,
+    theme: MissionControlTheme,
+) {
+    let available = subagent_card_content_width(width);
+    if available < 4 {
+        return;
+    }
+    let border_style = body_style.fg(theme.border_alternate());
+    let usage_style = body_style.fg(theme.text_muted());
+    let rows = format_subagent_usage(usage, child, width.saturating_sub(4), usage_style, theme);
+    if rows.is_empty() {
+        return;
+    }
+    let edge = "─".repeat(available - 2);
+    push_subagent_card_row(
+        lines,
+        vec![SubagentCardSegment::plain(
+            format!("╭{edge}╮"),
+            border_style,
+        )],
+        width,
+        body_style,
+    );
+    for row in rows {
+        let used = row
+            .iter()
+            .map(|segment| UnicodeWidthStr::width(segment.text.as_str()))
+            .sum::<usize>();
+        let mut segments = vec![SubagentCardSegment::plain("│ ", border_style)];
+        segments.extend(row);
+        segments.push(SubagentCardSegment::plain(
+            format!("{} │", " ".repeat(available.saturating_sub(used + 4))),
+            border_style,
+        ));
+        push_subagent_card_row(lines, segments, width, body_style);
+    }
+    push_subagent_card_row(
+        lines,
+        vec![SubagentCardSegment::plain(
+            format!("╰{edge}╯"),
+            border_style,
+        )],
+        width,
+        body_style,
+    );
+}
+
+fn subagent_card_status_style(status: TranscriptCardStatus, theme: MissionControlTheme) -> Style {
+    let style = match status {
+        TranscriptCardStatus::Running => Style::default().fg(theme.text_command()),
+        TranscriptCardStatus::None => Style::default().fg(theme.text_status()),
+        _ => child_status_style(status, theme),
+    };
+    style.add_modifier(Modifier::BOLD)
 }
 
 fn format_subagent_usage(
@@ -1686,7 +1702,7 @@ fn append_subagent_card_roster(
                 segments.push(SubagentCardSegment::plain(" ", body_style));
             }
             let selected = selected_id == Some(child.task_id.as_str());
-            let style = child_status_style(child.status, theme)
+            let style = subagent_card_status_style(child.status, theme)
                 .bg(card_body_background(
                     TranscriptCardRole::SubagentBatch,
                     theme,

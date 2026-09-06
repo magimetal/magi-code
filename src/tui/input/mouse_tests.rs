@@ -1473,81 +1473,6 @@ fn subagent_card_mouse_routes_exact_typed_controls_without_stealing_text_selecti
         state.subagent_card_selection_for(&batch_b),
         state::SubagentCardSelection {
             task_id: Some(task_b.clone()),
-            follow_live: false,
-        }
-    );
-
-    let (column, row) = transcript_target_cell(area, &state, |target| {
-        matches!(
-            target,
-            crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id }
-                if batch_id == &batch_b
-        )
-    });
-    assert!(handle_mouse_event(
-        mouse(
-            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column,
-            row,
-        ),
-        area,
-        &mut state,
-    ));
-    assert!(state.subagent_card_selection_for(&batch_b).follow_live);
-
-    assert_eq!(
-        state.subagent_card_selection_for(&batch_b),
-        state::SubagentCardSelection {
-            task_id: Some(task_b.clone()),
-            follow_live: true,
-        }
-    );
-
-    let (column, row) = transcript_target_cell(area, &state, |target| {
-        matches!(
-            target,
-            crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id }
-                if batch_id == &batch_b
-        )
-    });
-    assert!(handle_mouse_event(
-        mouse(
-            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column,
-            row,
-        ),
-        area,
-        &mut state,
-    ));
-    assert_eq!(
-        state.subagent_card_selection_for(&batch_b),
-        state::SubagentCardSelection {
-            task_id: Some(task_b.clone()),
-            follow_live: false,
-        }
-    );
-
-    let (column, row) = transcript_target_cell(area, &state, |target| {
-        matches!(
-            target,
-            crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id }
-                if batch_id == &batch_b
-        )
-    });
-    assert!(handle_mouse_event(
-        mouse(
-            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column,
-            row,
-        ),
-        area,
-        &mut state,
-    ));
-    assert_eq!(
-        state.subagent_card_selection_for(&batch_b),
-        state::SubagentCardSelection {
-            task_id: Some(task_b.clone()),
-            follow_live: true,
         }
     );
 
@@ -1680,7 +1605,6 @@ fn subagent_card_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
         state.subagent_card_selection_for(&batch),
         state::SubagentCardSelection {
             task_id: Some(task),
-            follow_live: false,
         }
     );
 }

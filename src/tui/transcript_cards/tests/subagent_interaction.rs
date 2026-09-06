@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn subagent_card_follow_uses_newest_updated_active_task_and_pin_stays_stable() {
+fn subagent_card_selection_stays_stable_when_other_tasks_update() {
     let mut state = MissionControlState::default();
     let batch = append_subagent_card_batch(
         &mut state,
@@ -14,13 +14,6 @@ fn subagent_card_follow_uses_newest_updated_active_task_and_pin_stays_stable() {
             .as_ref()
             .and_then(|subagent_card| subagent_card.selected_task_id.as_deref()),
         Some("g1")
-    );
-    assert!(
-        !project_cards(&state)[0]
-            .subagent_card
-            .as_ref()
-            .expect("subagent card summary")
-            .follow_live
     );
 
     state.apply_activity_event(ActivityEvent::Delta {
@@ -50,15 +43,6 @@ fn subagent_card_follow_uses_newest_updated_active_task_and_pin_stays_stable() {
             .as_ref()
             .and_then(|subagent_card| subagent_card.selected_task_id.as_deref()),
         Some("g2")
-    );
-
-    state.follow_subagent_card_live(batch);
-    assert_eq!(
-        project_cards(&state)[0]
-            .subagent_card
-            .as_ref()
-            .and_then(|subagent_card| subagent_card.selected_task_id.as_deref()),
-        Some("g1")
     );
 }
 
@@ -157,8 +141,8 @@ fn subagent_card_rows_setting_limits_projected_tail_and_activity_section() {
     assert_eq!(activity_rows.len(), 2, "{lines:?}");
     let controls_row = lines
         .iter()
-        .position(|line| line.copy_text.contains("[Follow live]"))
-        .expect("follow-live controls row");
+        .position(|line| line.copy_text.contains("[View Subagent ↗]"))
+        .expect("view subagent controls row");
     assert_eq!(controls_row, activity_rows[1] + 2, "{lines:?}");
 }
 
@@ -240,7 +224,7 @@ fn subagent_card_hit_targets_keep_multiple_batches_exact() {
 }
 
 #[test]
-fn subagent_card_selection_keeps_roster_order_and_follow_live_has_active_style() {
+fn subagent_card_selection_keeps_roster_order_and_highlights_selected_tab() {
     let mut state = MissionControlState::default();
     let batch = append_subagent_card_batch(
         &mut state,
@@ -285,31 +269,18 @@ fn subagent_card_selection_keeps_roster_order_and_follow_live_has_active_style()
         .expect("g3 chip");
     assert!(g1.style.add_modifier.contains(Modifier::REVERSED));
     assert!(!g3.style.add_modifier.contains(Modifier::REVERSED));
-    let pinned_follow = pinned
+    assert!(g1.style.add_modifier.contains(Modifier::BOLD));
+    assert!(g3.style.add_modifier.contains(Modifier::BOLD));
+    let heading = pinned
         .iter()
         .flat_map(|line| &line.line.spans)
-        .find(|span| span.content == "[Follow live]")
-        .expect("follow control");
+        .find(|span| span.content.starts_with("● g1 ·"))
+        .expect("selected task heading");
+    assert_eq!(heading.style.fg, g1.style.fg);
     assert!(
-        !pinned_follow
-            .style
-            .add_modifier
-            .contains(Modifier::REVERSED)
-    );
-
-    state.follow_subagent_card_live(batch);
-    let following = visual_lines(&state, 80);
-    assert_eq!(roster_text(&state), initial);
-    let active_follow = following
-        .iter()
-        .flat_map(|line| &line.line.spans)
-        .find(|span| span.content == "[Follow live]")
-        .expect("follow control");
-    assert!(
-        active_follow
-            .style
-            .add_modifier
-            .contains(Modifier::REVERSED)
+        !pinned
+            .iter()
+            .any(|line| line.copy_text.contains("Follow live"))
     );
 }
 
@@ -430,7 +401,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
             .expect("intent row");
         let controls = lines
             .iter()
-            .position(|line| line.copy_text.contains("[Follow live]"))
+            .position(|line| line.copy_text.contains("[View Subagent ↗]"))
             .expect("controls row");
         controls.saturating_sub(intent)
     }
@@ -460,15 +431,11 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
 
     let mut empty = MissionControlState::default();
     append_subagent_card_batch(&mut empty, "fixed-empty", &[ActivityStatus::Running]);
-    assert_eq!(control_distance(&empty), 18);
-    assert_eq!(
-        visual_lines(&zero, 80).len(),
-        visual_lines(&empty, 80).len()
-    );
+    assert_eq!(control_distance(&empty), 19);
     assert!(
         visual_lines(&zero, 80)
             .iter()
-            .any(|line| line.copy_text.contains("[Follow live]"))
+            .all(|line| line.hit_regions.is_empty())
     );
 
     let mut one = MissionControlState::default();
@@ -479,7 +446,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
         "single-assistant",
         "one activity",
     );
-    assert_eq!(control_distance(&one), 18);
+    assert_eq!(control_distance(&one), 19);
 
     let mut sixteen = MissionControlState::default();
     append_subagent_card_batch(&mut sixteen, "fixed-sixteen", &[ActivityStatus::Running]);
@@ -493,12 +460,12 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
             &format!("file-{index}.rs"),
         );
     }
-    assert_eq!(control_distance(&sixteen), 18);
+    assert_eq!(control_distance(&sixteen), 19);
 
     let lines = visual_lines(&sixteen, 80);
     let controls = lines
         .iter()
-        .position(|line| line.copy_text.contains("[Follow live]"))
+        .position(|line| line.copy_text.contains("[View Subagent ↗]"))
         .expect("controls row");
     assert!(lines[controls - 1].copy_text.trim().is_empty());
 }
