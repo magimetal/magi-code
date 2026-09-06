@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.77.1] - 2026-09-06
+
 ### Fixed
 
 - Fixed Windows text-key release events splitting prompt paste detection and allowing pasted newlines to submit messages.
