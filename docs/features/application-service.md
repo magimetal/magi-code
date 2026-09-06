@@ -4,9 +4,16 @@
 
 ## Purpose
 
-`magi-code --app service` is the non-interactive conversation interface for frontend clients; terminal users launch Mission Control with `magi-code`. The service reads normal configuration and provider credentials, then accepts bounded JSONL requests over stdio. It is not a plain-text one-shot prompt command.
+The application service is the conversation interface for frontend clients. Terminal users launch Mission Control with `magi-code`. Two service interfaces are implemented:
 
-Version 1 supports service discovery, durable sessions, streamed agent turns and activity, authentication, and configuration:
+| Interface | Launch | Wire version | Frontend disconnect |
+| --- | --- | --- | --- |
+| Child-process stdio | `magi-code --app service` | `1` | EOF requests cancellation and drains workers before exit. |
+| Private Unix daemon (macOS/Linux) | `magi-code daemon start-or-connect` with the required launch arguments | `2` | Accepted turns continue; clients can reconnect and reclaim control. |
+
+Both use normal configuration and shared provider credentials. Neither is a plain-text one-shot prompt command. The [persistent service overview](#persistent-service-v2) below covers the newer interface; **all subsequent protocol details and JSON examples describe stdio v1 only**. Do not send v1 envelopes to the Unix socket or apply its disconnect behavior to stdio.
+
+Stdio version 1 supports service discovery, durable sessions, streamed agent turns and activity, authentication, and configuration:
 
 - `initialize`, `status`, and `capabilities` describe the service;
 - `session.list`, `session.create`, `session.open`, `session.replay`, and `session.close` manage sessions;
@@ -17,7 +24,18 @@ Version 1 supports service discovery, durable sessions, streamed agent turns and
 
 The stdio service is not a persistent daemon or reconnect transport. Session, turn, login, and replay cursor IDs are opaque values returned by the service; durable replay cursors can be reused by a later service process.
 
-Persistent wire version 2 is specified separately in [RFC-0002](../rfc/0002-persistent-service-protocol.md). The [persistent coordinator](persistent-service-core.md) also serves the [private Unix daemon](unix-daemon.md) on macOS and Linux. This stdio contract is unchanged.
+## Persistent service v2
+
+The [persistent coordinator](persistent-service-core.md) and [private Unix daemon](unix-daemon.md) implement the persistent interface specified in [RFC-0002](../rfc/0002-persistent-service-protocol.md). This is separate from the unchanged stdio v1 contract.
+
+- **Launch and discovery:** `daemon start-or-connect`, `daemon status`, `daemon stop`, and `daemon foreground` use a required workspace and an optional state root. The canonical workspace and state root identify one service. Start-or-connect returns JSON discovery, not a stdio conversation stream; the client opens the socket, completes its identity/version handshake, then initializes v2. Follow the [launch arguments and trusted executable requirements](unix-daemon.md#commands-and-identity).
+- **Session control:** v2 adds `session.active`, `session.claim`, and `session.detach` instead of v1's `session.open` and `session.close`. Claim returns a control grant and session snapshot. Turn start, cancellation, and detach require the current grant and generation. Detach releases control; it does not cancel a turn.
+- **Reconnect:** disconnect revokes that connection's grants and requests cancellation of its login. Accepted turns, logout, settings writes, and catalog refreshes continue. Reconnect uses the new connection identity, a fresh claim, snapshots, and durable `session.replay`; live activity is not replayed. Instance, connection, operation, and control identities are distinct from request IDs and durable replay cursors.
+- **Uncertain acceptance:** use `operation.lookup` with the original instance and operation ID, then reconcile the relevant snapshot, replay, settings, or auth state. Never automatically resend a prompt or callback. Outcome evidence is bounded and expires; an unknown outcome is not permission to repeat work.
+- **Writer ownership:** standalone Mission Control and the daemon share exclusive per-session writer leases. There is no forced takeover. A controlled idle session stays locked; an unowned session releases only after persistence and worker cleanup. Ownership hints are advisory, and independent sessions remain usable. See [ownership and handoff](unix-daemon.md#mission-control-ownership-and-handoff).
+- **Shutdown:** daemon stop refuses connected clients or admitted work. Disconnect is not shutdown; dropping the service owner cancels and drains workers. Persistence does not promise execution continuation after a crash, reboot, logout, or forced process/cgroup termination.
+
+Use the [core lifecycle and bounds](persistent-service-core.md) and [v2 wire specification](../rfc/0002-persistent-service-protocol.md) for implementation details, including admission-time settings capture and terminal persistence reporting. The [backend evidence matrix](persistent-backend-readiness.md) records tests and remaining Linux, cross-user, packaging, and Companion integration gates; implemented functionality does not establish release readiness. [V2/schema-2 consumer vectors](../../tests/fixtures/application_service/persistent_v2/README.md) are separate from the v1 conformance fixtures below.
 
 ## Launch and streams
 
@@ -503,7 +521,7 @@ Send a request identifying an active turn:
 }
 ```
 
-The successful response reports `status: "cancellation_requested"`. The active worker then observes cancellation through provider streaming, tools, continuation, and completion cleanup. A cancel for an unknown or already-terminal turn returns `unknown_turn`.
+Cancellation targets `payload.turn_id`; omit the outer `session_id`. The successful response payload is `{"turn_id":"opaque-turn-1","status":"cancellation_requested"}`, with the target session in the response envelope. The active worker then observes cancellation through provider streaming, tools, continuation, and completion cleanup. A cancel for an unknown or already-terminal turn returns `unknown_turn`.
 
 ## Turn completion and ordering
 
@@ -528,7 +546,7 @@ The terminal payload always includes the authoritative assembled assistant text:
 }
 ```
 
-The service records the terminal outcome through the durable session boundary. Cancelled and failed turns retain the assistant text accepted before the stop, including partial text. Clients must use `assistant_text` as the final value; they must not require reconstructing it only by concatenating deltas.
+The service attempts to record the terminal outcome through the durable session boundary. Cancelled and failed turns retain the assistant text accepted before the stop, including partial text. Clients must use `assistant_text` as the final value; they must not require reconstructing it only by concatenating deltas. If terminal persistence fails, v1 emits `status:"failed"` with accepted text but no persistence-specific field. Replay may not contain that text; terminal delivery alone does not prove durable storage.
 
 For one turn, ordering is:
 
@@ -541,11 +559,11 @@ For one turn, ordering is:
 
 Terminal `activity_dropped` is the authoritative count of activity enqueue failures, including drops after the last delivered progress event. Intentionally excluded runtime event kinds are not counted. `activity_replay_available:false` means these gaps cannot be recovered through replay. `replay_required:true` directs clients to reconcile durable conversation/compaction state through `session.replay`, not reconstruct activity. Terminal closes activity admission, including late child callbacks.
 
-No later event for that turn is emitted after `turn.terminal`. A cancellation response, when present, is a separate correlated response and does not replace the terminal event. If stdin closes, no cancellation response is possible, but the turn still resolves as cancelled before service shutdown when the output stream remains available.
+No later event for that turn is emitted after `turn.terminal`. A cancellation response, when present, is a separate correlated response and does not replace the terminal event. If stdin closes, EOF itself produces no cancellation response. The service requests cancellation and drains active workers, delivering terminal events while output remains available. Completion may win the cancellation race, and failures may still report `failed`; EOF does not guarantee `cancelled`.
 
 ## Errors and validation
 
-Errors use stable codes and short fixed messages. Request data is never included in an error message.
+Errors use an object with required string fields `code` and `message`, for example `{"code":"invalid_payload","message":"operation payload is invalid"}`. Codes are stable; messages are short, fixed, and bounded by `max_error_message_bytes`. Request data is never included in an error message.
 
 | Code | Meaning |
 | --- | --- |
@@ -607,6 +625,8 @@ These are the current implementation's limits, returned in `initialize.payload.l
 | `max_session_list_scan_entries` | `20000` | Directory entries examined per list request. |
 | `max_catalog_page_items` | `32` | Maximum/default provider or model catalog page item count. |
 
+Stdio also permits at most four active turns across sessions, with one active turn per session. Additional starts at the process-wide cap return `too_many_active_turns`. This cap is not included in the advertised limits map.
+
 Request limits are checked before dispatch. Oversized input and assistant output are rejected rather than silently truncated; activity summaries use explicit truncation flags and activity queue overflow is reported through sequence gaps and the terminal counter. Session projections use explicit paging, text parts, and gap/resync flags. The service uses bounded input, turn-event, and provider-cleanup workers; cancellation cleanup has a bounded join grace period and a wall-clock limit for abandoned provider reads.
 
 Limit evolution does not disable bounds checking. Validate required keys, positive integer values, units, and consistency between initialization's two limit objects; accept bounded new limit keys without counting known keys. `activity.max_summary_bytes` is a separate feature bound, not a seventeenth general limit. The eight-entry negotiation limit applies only to the two initialization input lists, not operation/event discovery arrays.
@@ -619,7 +639,7 @@ New keys and changed values are acceptable only when these checks still succeed 
 
 The client should depend only on this wire contract. It must not read `MC_HOME`, settings, auth files, session JSONL, provider payloads, or private runtime files to infer service state. Later service operations may provide other sanitized projections through this protocol.
 
-The dispatcher is transport-neutral: the composition/adapter boundary injects advertised transport names, and stdio framing is the current adapter. Persistent sockets, reconnect transport, destructive session operations, client tools, approvals, steering, MCP server lifecycle, and frontend UI integration remain unsupported.
+This section's contract is stdio v1 only; it has no persistent socket or reconnect transport. Those are implemented separately in [persistent v2](#persistent-service-v2). Destructive session operations, client tools, approvals, steering, and MCP server lifecycle remain unsupported. Frontend UI integration is a separate consumer responsibility, not established by backend tests.
 
 ## Conformance and Companion handoff (#497)
 
