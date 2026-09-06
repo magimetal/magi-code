@@ -420,6 +420,135 @@ fn subagent_card_handles_no_separator_label_shape() {
 }
 
 #[test]
+fn subagent_cache_fallback_survives_waiting_and_unknown_usage_without_changing_totals() {
+    use crate::output::{NormalizedUsageAggregate, NormalizedUsageSnapshot};
+
+    let mut state = linked_tool_state(
+        "cache-fallback",
+        "subagents",
+        "subagents • 2 tasks",
+        ActivityStatus::Running,
+        vec![("tasks".into(), "2".into())],
+        "",
+    );
+    let parent = ActivityId::new("cache-fallback");
+    for task in ["g1", "g2"] {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.child(task),
+            parent_id: Some(parent.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(format!("{task} • inspect")),
+        });
+    }
+    let known = NormalizedUsageSnapshot {
+        effective_input: 300,
+        output: 20,
+        cache_read: 200,
+        cache_known: true,
+    };
+    let latest = NormalizedUsageSnapshot {
+        cache_read: 100,
+        ..known
+    };
+    let unknown = NormalizedUsageSnapshot {
+        cache_known: false,
+        ..known
+    };
+    let zero = NormalizedUsageSnapshot {
+        cache_read: 0,
+        ..known
+    };
+    let invalid = NormalizedUsageSnapshot {
+        cache_read: 301,
+        ..known
+    };
+    let empty = NormalizedUsageSnapshot {
+        effective_input: 0,
+        ..zero
+    };
+    for (sequence, (whole_run, latest, expected)) in [
+        (known, Some(latest), (66, 33)),
+        (known, None, (66, 33)), // Waiting for the next request.
+        (unknown, Some(unknown), (66, 33)),
+        (invalid, Some(empty), (66, 33)),
+        (zero, Some(known), (0, 66)), // Whole-run and latest update independently.
+        (known, Some(zero), (66, 0)),
+        (unknown, None, (66, 0)), // A known zero remains a valid fallback.
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let usage = NormalizedUsageAggregate {
+            whole_run,
+            latest,
+            latest_request_sequence: Some(sequence as u64 + 1),
+            latest_final: false,
+        };
+        state.apply_activity_event(ActivityEvent::UsageSnapshot {
+            id: parent.child("g1"),
+            usage,
+            request_sequence: sequence as u64 + 1,
+            final_usage: false,
+        });
+        // A repeated start must retain usage and its display-only fallback.
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.child("g1"),
+            parent_id: Some(parent.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 • inspect"),
+        });
+        let cards = project_cards(&state);
+        let child = cards[0]
+            .children
+            .iter()
+            .find(|child| child.task_id == "g1")
+            .unwrap();
+        assert_eq!(child.usage, Some(usage), "step {sequence}");
+        assert_eq!(
+            child.last_known_cache_percent,
+            Some(expected.0),
+            "step {sequence}"
+        );
+        assert_eq!(
+            child.last_known_latest_cache_percent,
+            Some(expected.1),
+            "step {sequence}"
+        );
+        let lines = visual_lines(&state, 80);
+        let usage_row = lines
+            .iter()
+            .find(|line| line.copy_text.starts_with("  Usage"))
+            .unwrap();
+        let latest_row = lines
+            .iter()
+            .find(|line| line.copy_text.starts_with("  Latest"))
+            .unwrap();
+        assert!(
+            usage_row
+                .copy_text
+                .ends_with(&format!("{:>4}(cache)", format!("{}%", expected.0))),
+            "step {sequence}: {}",
+            usage_row.copy_text
+        );
+        assert_eq!(
+            latest_row.copy_text.trim(),
+            format!("Latest      {:>4}(cache)", format!("{}%", expected.1)),
+            "step {sequence}"
+        );
+        let untouched = cards[0]
+            .children
+            .iter()
+            .find(|child| child.task_id == "g2")
+            .unwrap();
+        assert_eq!(untouched.usage, None);
+        assert_eq!(untouched.last_known_cache_percent, None);
+        assert_eq!(untouched.last_known_latest_cache_percent, None);
+    }
+}
+
+#[test]
 fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
     let mut state = linked_tool_state(
         "usage-batch",
@@ -476,28 +605,28 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
         .iter()
         .find(|line| line.copy_text.starts_with("  Usage"))
         .expect("usage row");
-    assert_eq!(usage.copy_text.trim(), "Usage       18.4k in · 3.2k out");
+    assert_eq!(
+        usage.copy_text.trim(),
+        "Usage         18k(in)│   3k(out)│ 43%(cache)"
+    );
     assert!(usage.hit_regions.is_empty());
     let cache = lines
         .iter()
-        .find(|line| line.copy_text.starts_with("  Cache read"))
+        .find(|line| line.copy_text.starts_with("  Latest"))
         .expect("cache row");
-    assert_eq!(
-        cache.copy_text.trim(),
-        "Cache read  43% whole run · 99% latest"
-    );
+    assert_eq!(cache.copy_text.trim(), "Latest       99%(cache)");
     assert!(cache.hit_regions.is_empty());
     for (row, text, color) in [
-        (usage, "18.4k in", state.theme.transcript_user_color()),
-        (usage, "3.2k out", state.theme.text_accent()),
+        (usage, "  18k(in)", state.theme.transcript_user_color()),
+        (usage, "   3k(out)", state.theme.text_accent()),
         (
-            cache,
-            "43% whole run",
+            usage,
+            " 43%(cache)",
             state.theme.activity_status_color(ActivityStatus::Success),
         ),
         (
             cache,
-            "99% latest",
+            " 99%(cache)",
             state.theme.activity_status_color(ActivityStatus::Success),
         ),
     ] {
@@ -509,13 +638,14 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
             .expect("colored token field");
         assert_eq!(span.style.fg, Some(color));
     }
-    for row in [usage, cache] {
-        let separator = row
-            .line
-            .spans
-            .iter()
-            .find(|span| span.content == " · ")
-            .expect("muted separator");
+    let separators = usage
+        .line
+        .spans
+        .iter()
+        .filter(|span| span.content == "│")
+        .collect::<Vec<_>>();
+    assert_eq!(separators.len(), 2);
+    for separator in separators {
         assert_eq!(separator.style.fg, state.theme.muted(false).fg);
     }
 
@@ -523,7 +653,7 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
     assert!(
         !visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
             .iter()
-            .any(|line| line.copy_text.contains("18.4k in"))
+            .any(|line| line.copy_text.contains("18k(in)"))
     );
 
     state.apply_activity_event(ActivityEvent::UsageSnapshot {
@@ -547,15 +677,15 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
         .iter()
         .find(|line| line.copy_text.starts_with("  Usage"))
         .expect("g2 usage row");
-    assert_eq!(g2_usage.copy_text.trim(), "Usage       0 in · 0 out");
+    assert_eq!(
+        g2_usage.copy_text.trim(),
+        "Usage           0(in)│    0(out)│   —(cache)"
+    );
     let g2_cache = g2_lines
         .iter()
-        .find(|line| line.copy_text.starts_with("  Cache read"))
+        .find(|line| line.copy_text.starts_with("  Latest"))
         .expect("g2 cache row");
-    assert_eq!(
-        g2_cache.copy_text.trim(),
-        "Cache read  — whole run · — latest"
-    );
+    assert_eq!(g2_cache.copy_text.trim(), "Latest         —(cache)");
 }
 
 #[test]
@@ -607,41 +737,41 @@ fn subagent_usage_unknown_cache_uses_separate_rows_and_survives_finish() {
     assert_eq!(usage_rows.len(), 1);
     assert_eq!(
         usage_rows[0].copy_text.trim(),
-        "Usage       1.2m in · 12.3k out"
+        "Usage          1M(in)│  12k(out)│   —(cache)"
     );
     assert!(usage_rows[0].hit_regions.is_empty());
     let cache_rows = wide_lines
         .iter()
-        .filter(|line| line.copy_text.starts_with("  Cache read"))
+        .filter(|line| line.copy_text.starts_with("  Latest"))
         .collect::<Vec<_>>();
     assert_eq!(cache_rows.len(), 1);
-    assert_eq!(
-        cache_rows[0].copy_text.trim(),
-        "Cache read  — whole run · — latest"
-    );
+    assert_eq!(cache_rows[0].copy_text.trim(), "Latest         —(cache)");
     assert!(cache_rows[0].hit_regions.is_empty());
 
-    for width in [1, 2, 12, 17, 18, 24, 29, 30, 39, 40, 48, 80] {
+    for width in [
+        1, 2, 12, 17, 18, 24, 25, 26, 27, 29, 30, 35, 36, 39, 40, 47, 48, 80,
+    ] {
         let lines = visual_lines(&state, width);
         let usage_rows = lines
             .iter()
             .filter(|line| line.copy_text.contains("Usage"))
             .collect::<Vec<_>>();
-        assert_eq!(usage_rows.len(), usize::from(width >= 23), "width {width}");
+        assert_eq!(usage_rows.len(), usize::from(width >= 25), "width {width}");
         for row in &usage_rows {
             assert!(row.hit_regions.is_empty());
         }
         if let Some(row) = usage_rows.first() {
             let expected = match width {
-                23..=34 => "Usage       1.2m in",
-                35.. => "Usage       1.2m in · 12.3k out",
+                25..=35 => "Usage          1M(in)",
+                36..=47 => "Usage          1M(in)│  12k(out)",
+                48.. => "Usage          1M(in)│  12k(out)│   —(cache)",
                 _ => unreachable!(),
             };
             assert_eq!(row.copy_text.trim(), expected, "width {width}");
         }
         let cache_rows = lines
             .iter()
-            .filter(|line| line.copy_text.contains("Cache read"))
+            .filter(|line| line.copy_text.contains("Latest"))
             .collect::<Vec<_>>();
         assert_eq!(
             cache_rows.len(),
@@ -650,19 +780,18 @@ fn subagent_usage_unknown_cache_uses_separate_rows_and_survives_finish() {
         );
         for row in &cache_rows {
             let expected = match width {
-                27..=37 => "Cache read  — whole run",
-                38.. => "Cache read  — whole run · — latest",
+                27.. => "Latest         —(cache)",
                 _ => unreachable!(),
             };
             assert_eq!(row.copy_text.trim(), expected, "cache width {width}");
             assert!(row.hit_regions.is_empty());
         }
     }
-    let narrow = visual_lines(&state, 24)
+    let narrow = visual_lines(&state, 25)
         .into_iter()
         .find(|line| line.copy_text.contains("Usage"))
-        .expect("usage row at width 24");
-    assert_eq!(narrow.copy_text.trim(), "Usage       1.2m in");
+        .expect("usage row at width 25");
+    assert_eq!(narrow.copy_text.trim(), "Usage          1M(in)");
     assert!(
         !project_cards(&state)[0].children[0]
             .usage
@@ -694,10 +823,7 @@ fn subagent_usage_unknown_cache_uses_separate_rows_and_survives_finish() {
     });
     let max_cache = visual_lines(&state, 80)
         .into_iter()
-        .find(|line| line.copy_text.starts_with("  Cache read"))
+        .find(|line| line.copy_text.starts_with("  Latest"))
         .expect("max cache row");
-    assert_eq!(
-        max_cache.copy_text.trim(),
-        "Cache read  — whole run · — latest"
-    );
+    assert_eq!(max_cache.copy_text.trim(), "Latest         —(cache)");
 }

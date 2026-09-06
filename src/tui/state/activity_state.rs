@@ -460,6 +460,14 @@ impl MissionControlState {
                             None
                         },
                         usage: self.nodes.get(&id).and_then(|n| n.usage),
+                        last_known_cache_percent: self
+                            .nodes
+                            .get(&id)
+                            .and_then(|n| n.last_known_cache_percent),
+                        last_known_latest_cache_percent: self
+                            .nodes
+                            .get(&id)
+                            .and_then(|n| n.last_known_latest_cache_percent),
                     },
                 );
                 invalidate_visible_nodes |= self.reattach_waiting_children(&id);
@@ -500,6 +508,8 @@ impl MissionControlState {
                             tool_detail: None,
                             hash_edit_tree_summary: None,
                             usage: None,
+                            last_known_cache_percent: None,
+                            last_known_latest_cache_percent: None,
                         },
                     );
                 }
@@ -526,6 +536,12 @@ impl MissionControlState {
             }
             ActivityEvent::UsageSnapshot { id, usage, .. } => {
                 if let Some(node) = self.nodes.get_mut(&id) {
+                    if let Some(percent) = activity::cache_read_percent(usage.whole_run) {
+                        node.last_known_cache_percent = Some(percent);
+                    }
+                    if let Some(percent) = usage.latest.and_then(activity::cache_read_percent) {
+                        node.last_known_latest_cache_percent = Some(percent);
+                    }
                     node.usage = Some(usage);
                 }
             }
@@ -559,6 +575,8 @@ impl MissionControlState {
                             tool_detail: Some(detail),
                             hash_edit_tree_summary,
                             usage: None,
+                            last_known_cache_percent: None,
+                            last_known_latest_cache_percent: None,
                         },
                     );
                 } else if let Some(node) = self.nodes.get_mut(&id)
@@ -629,6 +647,8 @@ impl MissionControlState {
                             preview: String::new(),
                             preview_truncated: false,
                             usage: None,
+                            last_known_cache_percent: None,
+                            last_known_latest_cache_percent: None,
                             tool_detail: None,
                             hash_edit_tree_summary: None,
                         },
