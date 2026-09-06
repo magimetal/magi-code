@@ -388,10 +388,28 @@ fn service_codex_login_with_exchange(
         Err(_) => return "callback_failed",
     };
     progress("callback_accepted", None);
+    complete_service_codex_login(
+        paths,
+        generation,
+        cancel,
+        || exchange(&attempt.verifier, &code),
+        || {},
+    )
+}
+
+/// Shared exchange/commit boundary. The observer allows tests to pause after the
+/// durable commit but before success is returned to the service worker.
+pub(crate) fn complete_service_codex_login(
+    paths: &McPaths,
+    generation: u64,
+    cancel: &AtomicBool,
+    exchange: impl FnOnce() -> anyhow::Result<config::NormalizedToken>,
+    after_commit: impl FnOnce(),
+) -> &'static str {
     if cancel.load(Ordering::Relaxed) {
         return "cancelled";
     }
-    let token = match exchange(&attempt.verifier, &code) {
+    let token = match exchange() {
         Ok(token) => token,
         Err(_) if cancel.load(Ordering::Relaxed) => return "cancelled",
         Err(_) => return "exchange_failed",
@@ -400,7 +418,10 @@ fn service_codex_login_with_exchange(
         return "cancelled";
     }
     match config::persist_codex_login_if_current(paths, generation, token, cancel) {
-        Ok(true) => "exchange_succeeded",
+        Ok(true) => {
+            after_commit();
+            "exchange_succeeded"
+        }
         Ok(false) if cancel.load(Ordering::Relaxed) => "cancelled",
         Ok(false) => "auth_changed",
         Err(_) => "storage_failed",
