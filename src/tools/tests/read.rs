@@ -1,5 +1,6 @@
 use super::*;
 use crate::skills::{SkillDiscovery, load_skill_descriptor};
+#[cfg(unix)]
 use crate::tools::github_resource::set_test_gh_command;
 use std::collections::BTreeMap;
 

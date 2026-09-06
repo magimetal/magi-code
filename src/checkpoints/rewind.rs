@@ -663,6 +663,8 @@ fn create_rewind_temp_file(
     parent: &CapDir,
     target_mode: Option<u32>,
 ) -> anyhow::Result<(OsString, CapFile)> {
+    #[cfg(not(unix))]
+    let _ = target_mode;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -696,8 +698,6 @@ fn prepare_rewind_temp_file(
     target_mode: Option<u32>,
     inject_write_failure: bool,
 ) -> Result<(OsString, String), &'static str> {
-    #[cfg(not(unix))]
-    let _ = target_mode;
     let (name, mut file) =
         create_rewind_temp_file(parent, target_mode).map_err(|_| "write failed")?;
     let expected_hash = sha256_hex(bytes);
@@ -1115,7 +1115,7 @@ fn execute_plan_with_failure(
     execute_plan_internal(store, plan, cwd, Some(phase))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn execute_plan_with_parent_hook(
     store: &CheckpointStore,
     plan: &RestorePlan,
@@ -1695,6 +1695,7 @@ mod tests {
         assert!(!text.contains("id_rsa"), "leaked id_rsa: {text}");
     }
 
+    #[cfg(unix)]
     fn all_operation_plan(
         relative_path: impl Into<PathBuf>,
         pre: SnapshotBlobRef,

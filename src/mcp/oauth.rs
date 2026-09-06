@@ -331,6 +331,7 @@ mod tests {
         assert!(read_token(temp.path(), "my-server_1").unwrap().is_some());
     }
 
+    #[cfg(unix)]
     #[test]
     fn token_read_rejects_symlinked_token_file() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -338,19 +339,16 @@ mod tests {
         write_token(temp.path(), "remote", &token).unwrap();
         let real_path = token_file_path(temp.path(), "remote").unwrap();
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::symlink;
-            let link_path = token_file_path(temp.path(), "linked").unwrap();
-            fs::create_dir_all(link_path.parent().unwrap()).unwrap();
-            symlink(&real_path, &link_path).unwrap();
-            let err = read_token(temp.path(), "linked").unwrap_err().to_string();
-            assert!(
-                err.contains("symlink") || err.contains("regular private file"),
-                "{err}"
-            );
-            assert!(!err.contains("fake-access-token"), "{err}");
-        }
+        use std::os::unix::fs::symlink;
+        let link_path = token_file_path(temp.path(), "linked").unwrap();
+        fs::create_dir_all(link_path.parent().unwrap()).unwrap();
+        symlink(&real_path, &link_path).unwrap();
+        let err = read_token(temp.path(), "linked").unwrap_err().to_string();
+        assert!(
+            err.contains("symlink") || err.contains("regular private file"),
+            "{err}"
+        );
+        assert!(!err.contains("fake-access-token"), "{err}");
     }
 
     #[test]

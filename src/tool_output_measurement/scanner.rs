@@ -708,16 +708,17 @@ fn scan_file_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use cap_fs_ext::DirExt;
-    use cap_std::{
-        ambient_authority,
-        fs::{Dir as CapDir, File as CapFile},
-    };
+    use cap_std::fs::File as CapFile;
+    #[cfg(unix)]
+    use cap_std::{ambient_authority, fs::Dir as CapDir};
     use serde_json::json;
+    #[cfg(unix)]
+    use std::{ffi::OsStr, io::Read};
     use std::{
-        ffi::OsStr,
         fs::{self, OpenOptions},
-        io::{BufReader, Cursor, Read},
+        io::{BufReader, Cursor},
         path::Path,
         time::{Duration, SystemTime},
     };

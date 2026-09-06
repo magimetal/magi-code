@@ -1,6 +1,5 @@
 use super::support::*;
 
-#[cfg(unix)]
 #[test]
 fn inherited_subagent_hook_payload_uses_child_metadata() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -68,7 +67,6 @@ fn inherited_subagent_hook_payload_uses_child_metadata() {
     assert_eq!(payload["affected_paths"][0]["path"], "child.txt");
 }
 
-#[cfg(unix)]
 #[test]
 fn inherited_hooks_run_child_write_with_child_cwd_and_session_only() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -140,7 +138,6 @@ fn inherited_hooks_run_child_write_with_child_cwd_and_session_only() {
     assert!(!parent_result_content.contains("child-cwd-capture"));
 }
 
-#[cfg(unix)]
 #[test]
 fn absent_inherited_hooks_leave_child_session_without_hook_records() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -173,7 +170,6 @@ fn absent_inherited_hooks_leave_child_session_without_hook_records() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn inherited_hook_failure_policies_preserve_local_records_and_parent_safety() {
     for (policy, target_runs, failed) in [
@@ -273,7 +269,6 @@ fn inherited_hook_failure_policies_preserve_local_records_and_parent_safety() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn inherited_hook_activity_is_local_only_and_respects_visibility_setting() {
     for show_in_tui in [true, false] {

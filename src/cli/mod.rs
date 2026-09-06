@@ -161,9 +161,12 @@ pub enum AppMode {
     name = "magi-code",
     about = "Coding agent with Mission Control",
     version,
-    after_long_help = "Mission Control slash commands: /help, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
+    after_long_help = "Mission Control slash commands: /help, /update, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
 )]
 pub struct CliArgs {
+    #[arg(long, help = "Update this Cargo installation from crates.io")]
+    pub update: bool,
+
     #[arg(
         long,
         value_enum,
@@ -355,6 +358,10 @@ pub enum McpCommand {
 }
 
 pub fn run(args: CliArgs) -> AppResult<()> {
+    if args.update {
+        validation::validate_update_launch(&args)?;
+        return runtime(crate::updates::run_update().map(|_| ()));
+    }
     validate_app_launch(&args)?;
     if args.app.is_some() {
         return runtime(crate::service::run_stdio());
@@ -490,7 +497,10 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             herdr_reporter,
         })
     });
-    mode_result.map_err(AppError::runtime)
+    if let Some(restart) = mode_result.map_err(AppError::runtime)? {
+        runtime(crate::updates::update_and_restart(restart))?;
+    }
+    Ok(())
 }
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {

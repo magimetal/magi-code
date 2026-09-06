@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added Cargo-based `--update` and `/update`, with startup and four-hour update notices, custom installation roots, Windows executable relocation, and exact-session restart after an idle TUI update.
 - Added macOS/Linux lifecycle CI partitions with per-platform logs, test outcomes and fixture identities for persistent-backend release review (issue #505).
 - Added local acceptance regressions for active-turn crash without replay, staged activation, uninitialized connection expiry, claim sequencing, synthetic login-commit cleanup, standalone writer admission, production persistence-failure reporting and automatic idle admission ordering (issue #505).
 
@@ -54,6 +55,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Resolved Windows unused-code and import warnings by removing unused helpers and limiting Unix-only code to Unix builds.
 - Prevented stale transcript scroll positions when appending removes older entries from a full history.
 - Made Mission Control share the service's exclusive session writer lease across startup, switching, and rewind. Busy switches preserve the current session; bounded advisory ownership labels and daemon handoff tests cover safe release after cleanup (issue #504).
 - Kept each subagent's last known whole-run and latest cache percentages visible while waiting for new usage.
@@ -64,6 +66,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Documented Cargo update requirements, session restart behavior, platform limits, and recovery steps.
+- Specified the proposed persistent-service v2 ownership, reconnect, bounded outcome lookup and wire contract, with synthetic consumer vectors (issue #501). Runtime and stdio behavior are unchanged.
 - Documented persistent-service v2 ownership, reconnect, bounded outcome lookup, and the wire contract, with synthetic consumer vectors (issue #501). The Unix daemon uses v2; stdio remains v1.
 - Defined application-service protocol evolution, bounded optional output decoding, client preflight, and the Companion integration handoff without changing runtime behavior.
 - Documented embedded AST language support, work limits, and cancellation behavior.

@@ -383,9 +383,10 @@ fn read_one_frame(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> McpResult<u
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::process::Command;
     use std::{
         io::Cursor,
-        process::Command,
         thread,
         time::{Duration, Instant},
     };

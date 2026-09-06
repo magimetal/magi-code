@@ -1,28 +1,38 @@
+#[cfg(unix)]
+use super::{HOOK_MAX_STDIN_BYTES, HookLifecycleStatus, cleanup_payload_ref_path};
 use super::{
-    HOOK_MAX_STDIN_BYTES, HOOK_SCHEMA, HOOK_SCHEMA_VERSION, HookAction, HookContextInjectionRecord,
+    HOOK_SCHEMA, HOOK_SCHEMA_VERSION, HookAction, HookContextInjectionRecord,
     HookContextInjectionRecordInput, HookContextInjectionStatus, HookDiagnostic,
-    HookFailureCategory, HookLifecycleStatus, HookPathPolicies, HookPhase, HookRuntime,
-    MAX_AFFECTED_PATHS, affected_paths_for_call, build_payload, cleanup_payload_ref_path,
-    hook_activity_metadata, parse_provider_context_stdout, payload_ref_root,
+    HookFailureCategory, HookPathPolicies, HookPhase, HookRuntime, MAX_AFFECTED_PATHS,
+    affected_paths_for_call, build_payload, hook_activity_metadata, parse_provider_context_stdout,
+    payload_ref_root,
 };
 use crate::providers::{ChatMessage, ProviderConversationItem, ToolCall};
+use crate::tools::ToolSettings;
+#[cfg(unix)]
 use crate::tools::{
-    ToolResult, ToolResultDisplay, ToolSettings,
+    ToolResult, ToolResultDisplay,
     process::{recv_pipe_reader_with_timeout, spawn_blocking_test_pipe_reader},
 };
+#[cfg(unix)]
 use crate::{
     cancellation::AgentCancellation,
+    output::{ActivityEvent, ActivityKind, ActivitySender, HookContextMetadata, InvocationMode},
+};
+use crate::{
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
-    output::{
-        ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,
-        HookContextMetadata, InvocationMode, ToolDispatchContext,
-    },
+    output::{ActivityId, ActivityStatus, ToolDispatchContext},
 };
 use serde_json::{Value, json};
-use std::io::{self, Read};
+use std::io;
 use std::{
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Component, Path},
+};
+#[cfg(unix)]
+use std::{
+    io::Read,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -63,6 +73,7 @@ fn affected_paths_from_args(
     .unwrap()
 }
 
+#[cfg(unix)]
 fn collect_activity_context() -> (
     ToolDispatchContext,
     Arc<std::sync::Mutex<Vec<ActivityEvent>>>,
@@ -78,10 +89,12 @@ fn collect_activity_context() -> (
     )
 }
 
+#[cfg(unix)]
 fn hook_event_count(events: &Arc<std::sync::Mutex<Vec<ActivityEvent>>>) -> usize {
     events.lock().unwrap().len()
 }
 
+#[cfg(unix)]
 fn result() -> ToolResult {
     ToolResult {
         tool_name: "read".to_string(),
@@ -92,6 +105,7 @@ fn result() -> ToolResult {
     }
 }
 
+#[cfg(unix)]
 fn write_stdout_hook(temp: &tempfile::TempDir, stdout: &str) {
     fs::write(temp.path().join("hook.out"), stdout).unwrap();
 }
@@ -1692,6 +1706,7 @@ fn visible_failed_hook_emits_failed_activity_with_category_and_policy() {
 
 // --- after_assistant / after_reasoning phase tests ---
 
+#[cfg(unix)]
 fn message_hook_settings(
     phase: &str,
     command: &str,

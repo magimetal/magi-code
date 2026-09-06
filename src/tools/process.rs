@@ -1,7 +1,7 @@
 use crate::cancellation::AgentCancellation;
 use std::{
     io::{self, Read},
-    process::{Child, Command, ExitStatus},
+    process::{Child, ExitStatus},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -11,8 +11,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
+use std::process::Command;
+
 const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
+#[cfg(unix)]
 const PROCESS_TABLE_PROBE_INTERVAL: Duration = Duration::from_millis(100);
+#[cfg(unix)]
 const TERM_GRACE: Duration = Duration::from_millis(50);
 const KILL_GRACE: Duration = Duration::from_millis(1000);
 pub(crate) const PIPE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
@@ -478,7 +483,7 @@ fn spawn_bounded_reader(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn spawn_blocking_test_pipe_reader(
     pipe: impl Read + Send + 'static,
     max_bytes: usize,

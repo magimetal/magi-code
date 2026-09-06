@@ -472,7 +472,7 @@ impl HookRuntime {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl HookRuntime {
     pub(super) fn write_payload_ref_for_test(
         &self,

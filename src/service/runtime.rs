@@ -33,6 +33,7 @@ impl ServiceRuntime {
     }
 
     /// Load adapter-owned paths without consulting cwd or MC_HOME for their values.
+    #[cfg(any(unix, test))]
     pub(super) fn load_unix(workspace: PathBuf, state_root: PathBuf) -> Result<Self> {
         anyhow::ensure!(
             workspace.is_absolute() && state_root.is_absolute(),

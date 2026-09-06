@@ -2,11 +2,13 @@ use super::{Coordinator, ServiceRuntime};
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Sender, bounded};
 use std::{
-    path::PathBuf,
     sync::Arc,
     thread,
     time::{Duration, Instant},
 };
+
+#[cfg(any(unix, test))]
+use std::path::PathBuf;
 
 /// Transport-independent persistent service. This does not listen on a socket or select v2
 /// for stdio. A local adapter owns framing, write deadlines, and explicit disconnects.
@@ -18,12 +20,19 @@ pub struct PersistentService {
 }
 
 enum Action {
+    #[cfg(any(unix, test))]
     StopIfIdle,
     Connect,
-    Submit { connection: String, record: Vec<u8> },
+    Submit {
+        connection: String,
+        record: Vec<u8>,
+    },
     Disconnect(String),
     Next(String),
-    Written { connection: String, request: String },
+    Written {
+        connection: String,
+        request: String,
+    },
 }
 struct Command {
     action: Action,
@@ -39,6 +48,7 @@ impl PersistentService {
     }
 
     /// Start the Unix adapter with explicit absolute workspace and state paths.
+    #[cfg(any(unix, test))]
     pub(crate) fn start_unix(workspace: PathBuf, state_root: PathBuf) -> Result<Self> {
         let start = || {
             let runtime = ServiceRuntime::load_unix(workspace, state_root)?;
@@ -51,10 +61,12 @@ impl PersistentService {
 
     /// Stop only if all earlier admissions and worker cleanup have completed.
     /// Commands behind a successful stop are rejected, never accepted then cancelled.
+    #[cfg(any(unix, test))]
     pub(crate) fn stop_if_idle(&self) -> Result<bool> {
         self.call(Action::StopIfIdle).map(|reply| reply.is_some())
     }
 
+    #[cfg(any(unix, test))]
     pub(crate) fn is_finished(&self) -> bool {
         self.worker
             .as_ref()
@@ -91,7 +103,10 @@ impl PersistentService {
                     }
                     match receiver.recv_timeout(Duration::from_millis(5)) {
                         Ok(command) => {
+                            #[cfg(any(unix, test))]
                             let stopping = matches!(command.action, Action::StopIfIdle);
+                            #[cfg(not(any(unix, test)))]
+                            let stopping = false;
                             let result = if Instant::now() >= command.deadline {
                                 Err(anyhow!(super::Code::RequestTimeout.message()))
                             } else {
@@ -213,6 +228,7 @@ fn execute(
 ) -> Result<Option<String>> {
     let protocol_error = |code: super::Code| anyhow!(code.message());
     match action {
+        #[cfg(any(unix, test))]
         Action::StopIfIdle => Ok(coordinator.is_idle().then(|| "stopped".to_owned())),
         Action::Connect => coordinator
             .connect(Instant::now())

@@ -231,6 +231,7 @@ fn install_tool_worker(
     }));
 }
 
+#[cfg(unix)]
 impl PersistentService {
     /// Socket tests use the real coordinator with an offline, explicitly gated worker.
     pub(crate) fn synthetic_socket_fixture(

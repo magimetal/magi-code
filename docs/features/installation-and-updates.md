@@ -43,15 +43,32 @@ magi-code --prompt "Summarize this repository."
 
 For non-interactive frontend clients, use `magi-code --app service` and the [JSONL protocol](application-service.md). Plain one-shot output and positional prompts are not supported.
 
-## Update manually
+## Update with Cargo
 
-Choose a published version and reinstall it:
+Mission Control checks crates.io after its first frame and every four hours while open. A newer stable, non-yanked version produces a local notice with `/update`. Checks run on one background worker with a 15-second timeout and bounded response size. Offline or failed checks do not block startup; a version is announced once per launch. Nothing installs automatically.
+
+```sh
+magi-code --update
+```
+
+Or enter `/update` in an idle Mission Control session. It rejects arguments and active work, restores the terminal, finishes cleanup, releases the session writer, and runs the same updater. Cargo progress appears in the normal terminal. After success (including already up to date), magi-code reopens the **exact session ID**, not the most recent session. It preserves cwd, `MC_HOME`, selected provider/model, provider-keyed auth, and an explicit theme override; it never replays `--prompt`. Without session persistence, it restarts with `--no-session`.
+
+A never-used session gets a local creation marker so its ID can be resumed. Existing conversation history is not rewritten. The handoff checks for any remaining writer for up to 15 seconds; if background cleanup still holds it, no update starts.
+
+`--update` is a standalone maintenance route: no TTY, provider login, configuration initialization, or session is required. It cannot be combined with other launch options or subcommands. Failed checks, compilation, replacement, or restart return an error, not a success notice. If a TUI update fails, reopen with `magi-code --resume <SESSION_ID>`.
+
+The updater uses Cargo's locked release build, staging, replacement, and install records. It targets the installation root containing the running executable, including custom `cargo install --root` locations, and retains the recorded target triple. It does not edit `.crates.toml` or `.crates2.json`, fetch GitHub binaries, read Cargo credentials, or use provider credentials to install. Cargo's user-level configuration and registry authentication still apply. Cargo gets one hour to finish; Ctrl-C cancels the build and attempts process-tree cleanup.
+
+Linux and macOS use Cargo's staged rename. On Windows, the updater first relocates the running image and puts an **identical old-version copy** at its original path, releasing the file lock so Cargo can replace it. Cleanup uses Windows PowerShell at an absolute OS-reported system path, without profiles or repository executable search. It retries deletion for up to two hours; blocked cleanup can leave `.magi-code-relocated-*` recovery directories beside the executable. Windows PowerShell must be available. A failed relocation attempts to restore the original path and retains recovery files. Cancellation always attempts bounded direct Cargo termination even if tree cleanup fails; errors may require manually stopping remaining build processes. Close other magi-code processes before updating on Windows. Do not run another installer against the same root during an update.
+
+The automatic updater refuses missing, inconsistent, ambiguous, source/Git, renamed, or custom-feature installations rather than guessing their ownership. These require a manual reinstall using their original source and options. For a standard crates.io installation:
 
 ```sh
 cargo install magi-code --version X.Y.Z --locked --force
+# Add --root /your/custom/root if needed.
 ```
 
-Publication and updates are manual. There is no self-update command. Cargo uses its own authentication; magi-code neither accesses Cargo credentials nor uses provider credentials for installation.
+Rust/Cargo, a working native build toolchain, network access, and permission to write the installation root are required. A newer release can require a newer Rust toolchain. Release publication remains manual; no binary-release workflow is used.
 
 ## Build or install from source
 

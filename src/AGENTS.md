@@ -9,6 +9,7 @@
 | Change | Owner |
 | --- | --- |
 | Command selection and launch validation | `cli/`, `commands/` |
+| Cargo updates, version checks, process bounds and restart | `updates.rs`, `updates/`; idle TUI handoff: `tui/controller/app/updates.rs` |
 | Provider selection for a turn | `agent/runner/preparation.rs` |
 | Provider validation and construction | `providers/factory.rs` |
 | Frontend protocol, adapters, streamed turn coordination | `service/` |

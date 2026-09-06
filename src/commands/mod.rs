@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltInCommand {
     Help,
+    Update,
     Login,
     Logout,
     Compact,
@@ -51,8 +52,9 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Help,
+        Self::Update,
         Self::Login,
         Self::Logout,
         Self::Compact,
@@ -80,6 +82,7 @@ impl BuiltInCommand {
     pub fn name(self) -> &'static str {
         match self {
             Self::Help => "help",
+            Self::Update => "update",
             Self::Login => "login",
             Self::Logout => "logout",
             Self::Compact => "compact",
@@ -109,6 +112,7 @@ impl BuiltInCommand {
     pub fn description(self) -> &'static str {
         match self {
             Self::Help => "open Mission Control help",
+            Self::Update => "update with Cargo and reopen this idle session",
             Self::Login => "connect OpenAI Codex or configure a custom provider",
             Self::Logout => "remove provider auth or custom provider metadata",
             Self::Compact => "summarize earlier session turns into a replay boundary",
@@ -358,6 +362,7 @@ mod tests {
                 "system-prompt",
                 "theme",
                 "tools",
+                "update",
                 "usage"
             ]
         );

@@ -8,11 +8,12 @@ pub(super) use super::{
     activity::hook_activity_metadata,
     payload::{
         HOOK_SCHEMA, HOOK_SCHEMA_VERSION, MAX_AFFECTED_PATHS, affected_paths_for_call,
-        build_payload, cleanup_payload_ref_path, parse_provider_context_stdout, payload_ref_root,
+        build_payload, parse_provider_context_stdout, payload_ref_root,
     },
-    records::HookLifecycleStatus,
 };
 use super::{activity::*, payload::*};
+#[cfg(all(test, unix))]
+pub(super) use super::{payload::cleanup_payload_ref_path, records::HookLifecycleStatus};
 use crate::{
     config::{HookDefinition, HookFailurePolicy, HookSettings, InjectedContentSettings},
     output::{ToolDispatchContext, redact_sensitive_text},

@@ -61,6 +61,7 @@ impl CrossProcessFileLock {
         }
     }
 
+    #[cfg(unix)]
     pub(crate) fn acquire_until_cancellable<F>(
         target: &Path,
         deadline: Instant,
@@ -642,6 +643,7 @@ fn atomic_write_with_permissions_and_parent_sync(
     fs::create_dir_all(parent)?;
     let temp = temp_path(path);
     let mut temp_guard = TempFileCleanupGuard::new(temp.clone());
+    #[cfg(unix)]
     let target_mode = unix_target_mode(path, unix_mode)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true).truncate(true);
@@ -693,6 +695,7 @@ pub(crate) fn atomic_write_no_clobber_with_permissions(
 
     let temp = temp_path(path);
     let mut temp_guard = TempFileCleanupGuard::new(temp.clone());
+    #[cfg(unix)]
     let target_mode = unix_mode;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true).truncate(true);
@@ -885,11 +888,6 @@ fn unix_target_mode(path: &Path, unix_mode: Option<u32>) -> anyhow::Result<Optio
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
-}
-
-#[cfg(not(unix))]
-fn unix_target_mode(_path: &Path, unix_mode: Option<u32>) -> anyhow::Result<Option<u32>> {
-    Ok(unix_mode)
 }
 
 struct TempFileCleanupGuard {

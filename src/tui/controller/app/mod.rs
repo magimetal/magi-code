@@ -644,6 +644,8 @@ impl MissionControlApp {
     }
 }
 pub(crate) struct MissionControlApp {
+    update_checks: crate::updates::UpdateChecks,
+    pub(crate) update_restart: Option<crate::updates::RestartContext>,
     pub(crate) config: EffectiveConfig,
     pub(crate) settings: crate::config::Settings,
     summarizer: crate::summarizer::SummarizerRuntime,
@@ -750,6 +752,7 @@ mod rewind;
 mod startup;
 mod submit;
 mod theme;
+mod updates;
 mod workers;
 use startup::{PendingStartupPrompt, draw_initial_frame, initial_prompt_text_and_cursor};
 
@@ -785,6 +788,8 @@ impl MissionControlApp {
         .with_config(config.config.clone())
         .with_herdr_reporter(herdr_reporter);
         Self {
+            update_checks: crate::updates::UpdateChecks::default(),
+            update_restart: None,
             summarizer: crate::summarizer::SummarizerRuntime::new(
                 config.config.clone(),
                 config.settings.clone(),
@@ -1162,6 +1167,13 @@ impl MissionControlApp {
         let mut drain_budget_state = DrainLoopBudgetState::default();
         let mut input_priority_turn = false;
         loop {
+            if let Some(version) = self.update_checks.poll(Instant::now()) {
+                state.apply_output_event(&OutputEvent::Diagnostic {
+                    level: "info".into(),
+                    message: format!("magi-code {version} is available. Run /update to install with Cargo and reopen this idle session."),
+                });
+                redraw_intent.request_immediate();
+            }
             self.sync_startup_prompt_signal(&mut state);
             if drain_budget_state.input_paint_barrier_pending() {
                 draw_frame(

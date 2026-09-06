@@ -211,6 +211,7 @@ impl MissionControlApp {
             ui_state.commit_prompt_submission();
         }
         match command {
+            TuiSubmitCommand::Update(arg) => return self.request_update(arg, ui_state),
             TuiSubmitCommand::Summarize { .. } => return false,
             TuiSubmitCommand::Fast(command) => {
                 self.handle_fast_mode_command(command, ui_state);

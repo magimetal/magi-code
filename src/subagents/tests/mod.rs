@@ -1,5 +1,6 @@
 mod activity;
 mod cwd;
+#[cfg(unix)]
 mod hooks;
 mod identity;
 mod nested;
