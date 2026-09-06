@@ -120,7 +120,7 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(rendered.contains("Activity Tree"));
     assert!(!rendered.contains("hide right column"));
     assert!(rendered.contains("Selected Activity Detail"));
-    assert!(rendered.contains("Session:     0(in)"));
+    assert!(rendered.contains("Session:    0(in)"));
     assert!(!rendered.contains("Prompt [Alt-P]"));
 
     state.show_help = true;
@@ -624,7 +624,7 @@ fn render_body_starts_with_transcript_title_strip() {
         "transcript top padding row is not blank"
     );
     assert_eq!(session.1, layout.transcript.y + 1);
-    let workspace = find_text(buffer, "Cwd: /repo • Branch: main").unwrap();
+    let workspace = find_text(buffer, "Branch: main").unwrap();
     assert_eq!(workspace, (session.0, session.1 + 1));
     assert_eq!(Some(buffer[workspace].fg), state.theme.muted(false).fg);
     let lower_padding_row = (layout.transcript.x..layout.transcript.x + layout.transcript.width)

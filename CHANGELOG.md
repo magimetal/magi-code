@@ -20,6 +20,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Reduced input/output token fields to four cells without changing cache spacing, shortened the prompt label to `Current Ctx`, and removed the working directory from the transcript header while keeping the branch.
 - Combined subagent token and cache readouts into one compact row and moved the shaded live activity feed inside the same border.
 - Moved working directory and branch beneath the transcript session heading, combined model and agent controls on the prompt's top border, and moved the version to its bottom border. Removed the separate footer row and Fast label, and clarified current context and compaction labels.
 - Reduced Mission Control scrolling and selection work with cached history positions, borrowed transcript lines, and reuse of completed streaming lines while preserving whole-input sanitization.
