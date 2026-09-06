@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added a theme-aware empty-session welcome screen with MAGI CODE glyphs, a rabbit, common shortcuts and commands, and a compact layout for smaller panes.
 - Added Cargo-based `--update` and `/update`, with startup and four-hour update notices, custom installation roots, Windows executable relocation, and exact-session restart after an idle TUI update.
 - Added macOS/Linux lifecycle CI partitions with per-platform logs, test outcomes and fixture identities for persistent-backend release review (issue #505).
 - Added local acceptance regressions for active-turn crash without replay, staged activation, uninitialized connection expiry, claim sequencing, synthetic login-commit cleanup, standalone writer admission, production persistence-failure reporting and automatic idle admission ordering (issue #505).

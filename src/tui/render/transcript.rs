@@ -1,3 +1,5 @@
+mod welcome;
+
 use super::{
     hotkey_line_with_theme, render_scroll_view_persistent_with_metrics_and_theme,
     transcript_scroll_view_content_width,
@@ -23,13 +25,6 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     frame.render_widget(Block::default().style(theme.pane()), area);
     let title_area = super::transcript_title_area_for_pane(area);
     let text_area = super::transcript_text_area_for_pane(area);
-    let visible_rows = text_area.height;
-    let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
-    let visible = crate::tui::transcript_projection::visible_transcript_lines(
-        state,
-        wrap_width,
-        visible_rows,
-    );
     if title_area.width > 0 && title_area.height > 0 {
         let toggle_width = u16::try_from(PANEL_TOGGLE_LABEL.len())
             .unwrap_or(u16::MAX)
@@ -66,6 +61,15 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             Rect::new(title_area.x, branch_y, title_area.width, 1),
         );
     }
+    if state.transcript.is_empty() {
+        welcome::draw_welcome(frame, text_area, theme);
+        return;
+    }
+    let visible = crate::tui::transcript_projection::visible_transcript_lines(
+        state,
+        transcript_scroll_view_content_width(text_area).max(1),
+        text_area.height,
+    );
     // Projection uses reverse tail distance; widget state uses top-origin offset
     // within bounded projection. Keep these authorities separate.
     state
