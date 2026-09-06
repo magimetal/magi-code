@@ -94,10 +94,21 @@ pub(crate) struct ActivityNode {
     pub(crate) hash_edit_tree_summary: Option<HashEditActivityTreeSummary>,
     pub(crate) metadata: ActivityMetadata,
     pub(crate) usage: Option<crate::output::NormalizedUsageAggregate>,
+    /// Display-only fallback; never changes the reported usage.
+    pub(crate) last_known_cache_percent: Option<u64>,
+    pub(crate) last_known_latest_cache_percent: Option<u64>,
     pub(crate) transcript_tool_name: Option<String>,
     pub(crate) transcript_subagent: Option<super::transcript::TranscriptSubagentSummary>,
     pub(crate) transcript_reasoning: Option<ActivityReasoningSummary>,
     pub(crate) transcript_bash_command: Option<String>,
+}
+
+pub(crate) fn cache_read_percent(usage: crate::output::NormalizedUsageSnapshot) -> Option<u64> {
+    if !usage.cache_known || usage.effective_input == 0 || usage.cache_read > usage.effective_input
+    {
+        return None;
+    }
+    Some((u128::from(usage.cache_read) * 100 / u128::from(usage.effective_input)) as u64)
 }
 
 impl ActivityNode {
@@ -1069,6 +1080,8 @@ mod tests {
             preview: String::new(),
             preview_truncated: false,
             usage: None,
+            last_known_cache_percent: None,
+            last_known_latest_cache_percent: None,
             tool_detail: Some(crate::output::ToolActivityDetail {
                 tool_name: tool_name.into(),
                 label: "read 1 file".into(),
