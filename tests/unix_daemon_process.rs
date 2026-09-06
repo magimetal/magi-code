@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::{
         fs::{PermissionsExt, symlink},
         net::{UnixListener, UnixStream},
@@ -232,10 +232,35 @@ fn protocol_request(
     method: &str,
     operation: Option<&str>,
 ) -> Value {
-    writeln!(stream.get_mut(), "{}", json!({"protocol_version":2,"kind":"request","request_id":"same-id",
+    protocol_request_with_payload(
+        stream,
+        context,
+        method,
+        operation,
+        if method == "initialize" {
+            json!({"supported_protocol_versions":[2]})
+        } else {
+            json!({})
+        },
+    )
+}
+
+fn protocol_request_with_payload(
+    stream: &mut BufReader<UnixStream>,
+    context: &Value,
+    method: &str,
+    operation: Option<&str>,
+    payload: Value,
+) -> Value {
+    writeln!(
+        stream.get_mut(),
+        "{}",
+        json!({"protocol_version":2,"kind":"request","request_id":"same-id",
         "instance_id":context["instance_id"],"connection_id":context["connection_id"],
         "session_id":null,"operation_id":operation,"control":null,"method":method,
-        "payload": if method == "initialize" { json!({"supported_protocol_versions":[2]}) } else { json!({}) }})).unwrap();
+        "payload":payload})
+    )
+    .unwrap();
     loop {
         let response = read_record(stream);
         if response["kind"] == "response" {
@@ -422,4 +447,139 @@ fn descriptor_exhaustion_preserves_existing_client_and_recovers_accepts() {
     let after = protocol_request(&mut reconnected, &Value::Null, "initialize", None);
     assert_eq!(initialized["instance_id"], after["instance_id"]);
     protocol_request(&mut client, &initialized, "status", None);
+}
+
+struct TestChild(std::process::Child);
+impl Drop for TestChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn crashed_daemon_recovers_durable_sessions_without_replaying_operations() {
+    let fixture = Fixture::new();
+    let mut daemon = TestChild(
+        fixture
+            .command("foreground", &fixture.workspace, &fixture.root)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let context = loop {
+        let output = fixture
+            .command("status", &fixture.workspace, &fixture.root)
+            .output()
+            .unwrap();
+        if output.status.success() {
+            break parse_success(output);
+        }
+        assert!(
+            daemon.0.try_wait().unwrap().is_none(),
+            "daemon exited before readiness"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "daemon did not become ready"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut client, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let before = protocol_request(&mut client, &Value::Null, "initialize", None);
+    let created = protocol_request(
+        &mut client,
+        &before,
+        "session.create",
+        Some("durable-create"),
+    );
+    let session = created["payload"]["session_id"].clone();
+    assert!(session.is_string());
+    let lookup =
+        json!({"target_instance_id":before["instance_id"],"operation_id":"durable-create"});
+    let completed = protocol_request_with_payload(
+        &mut client,
+        &before,
+        "operation.lookup",
+        None,
+        lookup.clone(),
+    );
+    assert_eq!(completed["payload"]["state"], "terminal");
+
+    daemon.0.kill().unwrap();
+    assert!(!daemon.0.wait().unwrap().success());
+    drop(client);
+    assert!(
+        socket.exists(),
+        "crash must leave a stale endpoint to recover"
+    );
+    let restarted = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    assert_eq!(restarted["socket"], context["socket"]);
+    let (mut client, _) = hello(socket, &restarted, env!("CARGO_PKG_VERSION"), "connect");
+    let after = protocol_request(&mut client, &Value::Null, "initialize", None);
+    assert_ne!(before["instance_id"], after["instance_id"]);
+    let outcome =
+        protocol_request_with_payload(&mut client, &after, "operation.lookup", None, lookup);
+    assert_eq!(outcome["payload"]["state"], "unknown");
+    let active = protocol_request(&mut client, &after, "session.active", None);
+    assert_eq!(active["payload"]["sessions"], json!([]));
+    let listed = protocol_request(&mut client, &after, "session.list", None);
+    let sessions = listed["payload"]["sessions"].as_array().unwrap();
+    assert_eq!(
+        sessions.len(),
+        1,
+        "recovery must not repeat session creation"
+    );
+    assert_eq!(sessions[0]["session_id"], session);
+}
+
+#[test]
+fn busy_daemon_is_reused_and_incompatible_stop_cannot_replace_it() {
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut client, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let before = protocol_request(&mut client, &Value::Null, "initialize", None);
+    // Initialization acknowledges admission; no sleep is needed to establish busy state.
+    assert_eq!(
+        hello(socket, &context, env!("CARGO_PKG_VERSION"), "stop").1["status"],
+        "busy"
+    );
+    let reused = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    assert_eq!(reused["socket"], context["socket"]);
+    assert_eq!(
+        hello(socket, &context, "incompatible-upgrade", "stop").1["status"],
+        "incompatible"
+    );
+    let (mut other, _) = hello(socket, &reused, env!("CARGO_PKG_VERSION"), "connect");
+    let after = protocol_request(&mut other, &Value::Null, "initialize", None);
+    assert_eq!(before["instance_id"], after["instance_id"]);
+    protocol_request(&mut client, &before, "session.create", Some("still-usable"));
+}
+
+#[test]
+fn stalled_handshake_expires_without_blocking_other_clients() {
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut client, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let before = protocol_request(&mut client, &Value::Null, "initialize", None);
+    let mut stalled = UnixStream::connect(socket).unwrap();
+    stalled
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    stalled.write_all(b"{\"version\":").unwrap();
+    protocol_request(&mut client, &before, "session.create", Some("during-stall"));
+    let mut byte = [0];
+    match stalled.read(&mut byte) {
+        Ok(0) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        result => panic!("stalled handshake was not disconnected: {result:?}"),
+    }
+    let (mut reconnected, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    let after = protocol_request(&mut reconnected, &Value::Null, "initialize", None);
+    assert_eq!(before["instance_id"], after["instance_id"]);
+    protocol_request(&mut client, &before, "session.active", None);
 }

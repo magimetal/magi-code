@@ -34,3 +34,6 @@ Credential status, readiness checks, and logout share one bounded worker slot; o
 `cargo test --quiet --lib service::` exercises synthetic tool execution across disconnect, zero-client cleanup, late claim, explicit Stop after reclaim, independent sessions, lost acceptance, outcome retention/capacity, queue overflow, persistence failure, scoped login cancellation, settings completion, and unchanged stdio behavior. Tests use temporary stores and synthetic workers/providers.
 
 Core tests alone do not establish socket permissions, singleton launch races, physical-terminal behavior, OS survival, signed-helper packaging, or consumer preflight compatibility. See the [Unix adapter verification limits](unix-daemon.md#verification-limits) for process tests and remaining platform gates.
+
+The [backend release evidence matrix](persistent-backend-readiness.md) maps CI
+partitions to lifecycle races and records the remaining platform/consumer gates.

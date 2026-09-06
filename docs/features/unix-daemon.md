@@ -148,6 +148,8 @@ consecutive JSONL records, and recovery under file-descriptor exhaustion.
 `src/service/unix/survival_tests.rs` uses test-only synthetic workers and real
 processes: it kills the submitting frontend, verifies busy-stop refusal after
 disconnect, then reconnects and checks committed completion and idle shutdown.
-These checks passed on macOS. Linux execution, cross-UID rejection, and
-deployment-specific cgroup survival remain unverified. Terminal parent death
-is not evidence of survival under Linux cgroup teardown.
+Earlier documentation reported macOS checks passing, but no run artifact for the
+current release candidate is linked here. See the [release evidence matrix](persistent-backend-readiness.md)
+for macOS/Linux CI suites, fixture revisions and unavailable gates. Cross-UID
+rejection and deployment-specific cgroup survival remain unverified. Terminal
+parent death is not evidence of survival under Linux cgroup teardown.

@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added macOS/Linux lifecycle CI partitions with per-platform logs, test outcomes and fixture identities for persistent-backend release review (issue #505).
+- Added process regressions for crash recovery with unknown operation outcomes, busy daemon reuse, incompatible stop refusal, and stalled handshake expiry (issue #505).
+
+### Documentation
+
+- Added a backend readiness evidence matrix, launch/upgrade links and explicit unavailable release gates; clarified implemented Unix transport status without claiming platform passes or Companion completion (issue #505).
+
 ## [0.76.0] - 2026-09-05
 
 ### Added
