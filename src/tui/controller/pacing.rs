@@ -1,5 +1,6 @@
 use super::*;
 
+// Shared by the fast-mode rainbow and welcome animation; neither owns another timer.
 pub(crate) const FAST_MODE_RAINBOW_FRAME_INTERVAL: Duration = Duration::from_millis(83);
 
 const SCROLL_COALESCE_MAX_EVENTS: usize = 128;
@@ -28,7 +29,7 @@ pub(crate) fn next_ui_timer_timeout(
     if let Some(toast) = &state.toast {
         next_due = next_due.min(toast.expires_at());
     }
-    if state.fast_mode_rainbow_active() {
+    if state.fast_mode_rainbow_active() || state.welcome_animation_active() {
         let next_rainbow_due = last_fast_mode_rainbow
             .map(|last| last + FAST_MODE_RAINBOW_FRAME_INTERVAL)
             .unwrap_or_else(|| now + FAST_MODE_RAINBOW_FRAME_INTERVAL);
@@ -45,7 +46,7 @@ pub(crate) fn tick_fast_mode_rainbow(
     last_fast_mode_rainbow: &mut Option<Instant>,
     now: Instant,
 ) -> bool {
-    if !state.fast_mode_rainbow_active() {
+    if !state.fast_mode_rainbow_active() && !state.welcome_animation_active() {
         *last_fast_mode_rainbow = None;
         return false;
     }
@@ -61,7 +62,12 @@ pub(crate) fn tick_fast_mode_rainbow(
     // Re-anchor to the observed tick time so a delayed frame advances once,
     // rather than catching up with a burst of phase changes.
     *last_fast_mode_rainbow = Some(now);
-    state.advance_fast_mode_rainbow_phase()
+    let rainbow_advanced = state.advance_fast_mode_rainbow_phase();
+    let welcome_advanced = state.welcome_animation_active();
+    if welcome_advanced {
+        state.welcome_animation_phase = state.welcome_animation_phase.wrapping_add(1);
+    }
+    rainbow_advanced || welcome_advanced
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -513,7 +519,7 @@ mod tests {
     }
 
     fn rainbow_state() -> state::MissionControlState {
-        state::MissionControlState {
+        let mut state = state::MissionControlState {
             provider: "openai-codex".to_string(),
             model: "gpt-5.5".to_string(),
             provider_ready: true,
@@ -522,11 +528,94 @@ mod tests {
             fast_mode_effective: true,
             focus_pane: state::TuiFocusPane::ActivityTree,
             ..Default::default()
-        }
+        };
+        state.transcript.push_back("User: hello");
+        state
     }
 
     fn timeout(state: &state::MissionControlState, now: Instant) -> Duration {
         next_ui_timer_timeout(state, now, now, Some(now), now).unwrap()
+    }
+
+    fn welcome_state() -> state::MissionControlState {
+        state::MissionControlState {
+            color_enabled: true,
+            focus_pane: state::TuiFocusPane::ActivityTree,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn welcome_animation_ticks_without_fast_mode_and_wraps_once_after_delay() {
+        let start = Instant::now();
+        let mut state = welcome_state();
+        let mut anchor = None;
+        assert_eq!(state.welcome_animation_phase, 0);
+        assert_eq!(timeout(&state, start), FAST_MODE_RAINBOW_FRAME_INTERVAL);
+        assert!(!tick_fast_mode_rainbow(&mut state, &mut anchor, start));
+        assert!(!tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            start + Duration::from_millis(82),
+        ));
+        assert!(tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            start + Duration::from_millis(83),
+        ));
+        assert_eq!(state.welcome_animation_phase, 1);
+        assert_eq!(state.fast_mode_rainbow_phase, 0);
+
+        state.welcome_animation_phase = usize::MAX;
+        let delayed = start + Duration::from_secs(10);
+        assert!(tick_fast_mode_rainbow(&mut state, &mut anchor, delayed));
+        assert_eq!(state.welcome_animation_phase, 0);
+        assert_eq!(anchor, Some(delayed));
+        assert!(!tick_fast_mode_rainbow(&mut state, &mut anchor, delayed));
+    }
+
+    #[test]
+    fn welcome_animation_stops_with_transcript_reduced_motion_or_no_color() {
+        let start = Instant::now();
+        for disable in [
+            |state: &mut state::MissionControlState| {
+                state.transcript.push_back("User: hi");
+            },
+            |state: &mut state::MissionControlState| state.reduced_motion = true,
+            |state: &mut state::MissionControlState| state.color_enabled = false,
+        ] {
+            let mut state = welcome_state();
+            let mut anchor = Some(start);
+            assert!(tick_fast_mode_rainbow(
+                &mut state,
+                &mut anchor,
+                start + FAST_MODE_RAINBOW_FRAME_INTERVAL,
+            ));
+            disable(&mut state);
+            let stopped = start + Duration::from_secs(1);
+            assert_eq!(timeout(&state, stopped), FOOTER_GIT_BRANCH_REFRESH_INTERVAL);
+            assert!(!tick_fast_mode_rainbow(&mut state, &mut anchor, stopped));
+            assert_eq!(anchor, None);
+            assert_eq!(state.welcome_animation_phase, 1);
+        }
+    }
+
+    #[test]
+    fn shared_animation_tick_advances_both_active_phases() {
+        let start = Instant::now();
+        let mut state = welcome_state();
+        state.fast_mode_enabled = true;
+        state.fast_mode_effective = true;
+        state.provider_ready = true;
+        state.model = "gpt-5.5".into();
+        let mut anchor = Some(start);
+        assert!(tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            start + FAST_MODE_RAINBOW_FRAME_INTERVAL,
+        ));
+        assert_eq!(state.welcome_animation_phase, 1);
+        assert_eq!(state.fast_mode_rainbow_phase, 1);
     }
 
     #[test]

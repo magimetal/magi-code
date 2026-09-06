@@ -62,7 +62,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         );
     }
     if state.transcript.is_empty() {
-        welcome::draw_welcome(frame, text_area, theme);
+        welcome::draw_welcome(frame, text_area, state);
         return;
     }
     let visible = crate::tui::transcript_projection::visible_transcript_lines(
