@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use ratatui::{
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
 };
 #[cfg(test)]
@@ -1399,7 +1399,7 @@ fn append_subagent_card_body_lines(
             let usage_style = theme
                 .muted(active)
                 .bg(card_body_background(card.role, theme));
-            for usage_line in format_subagent_usage(usage, width, usage_style, theme) {
+            for usage_line in format_subagent_usage(usage, selected, width, usage_style, theme) {
                 push_subagent_card_row(lines, usage_line, width, body_style);
             }
         }
@@ -1517,98 +1517,56 @@ fn append_subagent_card_body_lines(
 
 fn format_subagent_usage(
     usage: crate::output::NormalizedUsageAggregate,
+    child: &TranscriptCardChild,
     width: u16,
     style: Style,
     theme: MissionControlTheme,
 ) -> Vec<Vec<SubagentCardSegment>> {
-    let input = compact_token_count(usage.whole_run.effective_input);
-    let output = compact_token_count(usage.whole_run.output);
-    let Some(usage_line) = subagent_usage_row(
-        "Usage       ",
-        format!("{input} in"),
-        format!("{output} out"),
-        [theme.transcript_user_color(), theme.text_accent()],
-        width,
-        style,
-    ) else {
-        return Vec::new();
+    use crate::tui::{
+        activity::cache_read_percent,
+        usage_format::{cache_percent_field, usage_metric_spans},
     };
-    let mut lines = vec![usage_line];
-    let whole_run = cache_read_percent_text(usage.whole_run);
+
+    let whole_run = cache_read_percent(usage.whole_run).or(child.last_known_cache_percent);
     let latest = usage
         .latest
-        .map(cache_read_percent_text)
-        .unwrap_or_else(|| "—".to_string());
-    let cache_color = theme.activity_status_color(crate::output::ActivityStatus::Success);
-    if let Some(cache_line) = subagent_usage_row(
-        "Cache read  ",
-        format!("{whole_run} whole run"),
-        format!("{latest} latest"),
-        [cache_color; 2],
-        width,
-        style,
-    ) {
-        lines.push(cache_line);
-    }
-    lines
+        .and_then(cache_read_percent)
+        .or(child.last_known_latest_cache_percent);
+    let fields = usage_metric_spans(usage.whole_run, whole_run, style, theme);
+    let latest_field = Span::styled(cache_percent_field(latest), fields[2].style);
+    [
+        subagent_usage_row("Usage       ", fields, width, style),
+        subagent_usage_row("Latest      ", [latest_field], width, style),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn subagent_usage_row(
     label: &str,
-    first: String,
-    second: String,
-    colors: [Color; 2],
+    fields: impl IntoIterator<Item = Span<'static>>,
     width: u16,
     style: Style,
 ) -> Option<Vec<SubagentCardSegment>> {
+    use crate::tui::usage_format::USAGE_SEPARATOR;
+
     let available = subagent_card_content_width(width);
-    let first_width = UnicodeWidthStr::width(label) + UnicodeWidthStr::width(first.as_str());
-    if first_width > available {
-        return None;
-    }
-    let mut segments = vec![
-        SubagentCardSegment::plain(label, style),
-        SubagentCardSegment::plain(first, style.fg(colors[0])),
-    ];
-    if first_width + 3 + UnicodeWidthStr::width(second.as_str()) <= available {
-        segments.push(SubagentCardSegment::plain(" · ", style));
-        segments.push(SubagentCardSegment::plain(second, style.fg(colors[1])));
-    }
-    Some(segments)
-}
-
-fn cache_read_percent_text(usage: crate::output::NormalizedUsageSnapshot) -> String {
-    cache_read_percent(usage)
-        .map(|percent| format!("{percent}%"))
-        .unwrap_or_else(|| "—".to_string())
-}
-
-fn cache_read_percent(usage: crate::output::NormalizedUsageSnapshot) -> Option<u128> {
-    if !usage.cache_known || usage.effective_input == 0 || usage.cache_read > usage.effective_input
-    {
-        return None;
-    }
-    let denominator = u128::from(usage.effective_input);
-    u128::from(usage.cache_read)
-        .checked_mul(100)
-        .and_then(|value| value.checked_add(denominator / 2))
-        .and_then(|value| value.checked_div(denominator))
-}
-
-fn compact_token_count(count: u64) -> String {
-    const UNITS: [(u64, &str); 3] = [(1_000_000_000, "b"), (1_000_000, "m"), (1_000, "k")];
-    for (unit, suffix) in UNITS {
-        if count >= unit {
-            let whole = count / unit;
-            let remainder = (count % unit) * 10 / unit;
-            return if remainder == 0 {
-                format!("{whole}{suffix}")
-            } else {
-                format!("{whole}.{remainder}{suffix}")
-            };
+    let mut used = UnicodeWidthStr::width(label);
+    let mut segments = vec![SubagentCardSegment::plain(label, style)];
+    for (index, field) in fields.into_iter().enumerate() {
+        let separator_width = usize::from(index > 0);
+        let field_width = field.width();
+        if used + separator_width + field_width > available {
+            break;
         }
+        if index > 0 {
+            segments.push(SubagentCardSegment::plain(USAGE_SEPARATOR, style));
+        }
+        segments.push(SubagentCardSegment::plain(field.content, field.style));
+        used += separator_width + field_width;
     }
-    count.to_string()
+    (segments.len() > 1).then_some(segments)
 }
 
 fn subagent_card_status_glyph(status: TranscriptCardStatus) -> &'static str {

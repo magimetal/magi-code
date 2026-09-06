@@ -910,6 +910,8 @@ impl MissionControlState {
                     preview: String::new(),
                     preview_truncated: false,
                     usage: None,
+                    last_known_cache_percent: None,
+                    last_known_latest_cache_percent: None,
                     tool_detail: None,
                     hash_edit_tree_summary: None,
                 },
