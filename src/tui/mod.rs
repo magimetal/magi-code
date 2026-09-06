@@ -564,3 +564,14 @@ use controller::*;
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn hydrate_profile_session_events(
+    events: &[crate::sessions::SessionEvent],
+) -> state::MissionControlState {
+    let snapshot =
+        sessions::commands::hydrate_session_history_snapshot(events, &Default::default());
+    let mut state = state::MissionControlState::default();
+    sessions::commands::apply_session_hydration_snapshot(&mut state, snapshot);
+    state
+}
