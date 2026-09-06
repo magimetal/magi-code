@@ -1192,10 +1192,7 @@ impl MissionControlApp {
         let mut input_priority_turn = false;
         loop {
             if let Some(version) = self.update_checks.poll(Instant::now()) {
-                state.apply_output_event(&OutputEvent::Diagnostic {
-                    level: "info".into(),
-                    message: format!("magi-code {version} is available. Run /update to install with Cargo and reopen this idle session."),
-                });
+                state.available_update_version = Some(version.to_string());
                 redraw_intent.request_immediate();
             }
             self.sync_startup_prompt_signal(&mut state);
