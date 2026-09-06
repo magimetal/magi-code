@@ -120,7 +120,13 @@ fn synthetic_process_child() {
         "daemon" => {
             let runtime = tempfile::TempDir::new().unwrap();
             let (release, wait) = crossbeam_channel::bounded(1);
-            let service = Arc::new(PersistentService::synthetic_socket_fixture(&runtime, wait));
+            let (cleanup, cleanup_wait) = crossbeam_channel::bounded(1);
+            let service = Arc::new(PersistentService::synthetic_socket_fixture(
+                &runtime,
+                wait,
+                cleanup_wait,
+            ));
+            fs::write(root.join("runtime"), runtime.path().to_str().unwrap()).unwrap();
             let _lock = lock_identity(&identity).unwrap();
             let listener = UnixListener::bind(&identity.socket).unwrap();
             fs::set_permissions(&identity.socket, fs::Permissions::from_mode(0o600)).unwrap();
@@ -128,12 +134,17 @@ fn synthetic_process_child() {
             fs::write(root.join("ready"), "").unwrap();
             let mut clients = Vec::new();
             let mut released = false;
+            let mut cleaned = false;
             let deadline = Instant::now() + Duration::from_secs(30);
             while !service.is_finished() {
                 assert!(Instant::now() < deadline, "daemon fixture timed out");
                 if !released && root.join("release").exists() {
                     release.send(()).unwrap();
                     released = true;
+                }
+                if !cleaned && root.join("cleanup").exists() {
+                    cleanup.send(()).unwrap();
+                    cleaned = true;
                 }
                 match listener.accept() {
                     Ok((stream, _)) => {
@@ -223,6 +234,33 @@ fn accepted_synthetic_turn_survives_frontend_process_death_and_rejects_busy_stop
 
     let mut reconnected = Frontend::connect(&identity);
     assert_eq!(reconnected.instance, accepted["instance"]);
+    let runtime = PathBuf::from(fs::read_to_string(root.path().join("runtime")).unwrap());
+    let sessions = crate::sessions::SessionManager::new(runtime.join("state/sessions"));
+    let session = sessions
+        .open_existing(accepted["session"].as_str().unwrap())
+        .unwrap();
+    wait_until(|| {
+        let replay = match session.frontend_replay(None, 32) {
+            Ok(replay) => replay,
+            Err(error) if error.is::<crate::sessions::FrontendSnapshotBusy>() => return false,
+            Err(error) => panic!("replay failed: {error}"),
+        };
+        serde_json::to_value(replay)
+            .unwrap()
+            .to_string()
+            .contains("after tool")
+    });
+    assert!(session.try_frontend_writer().unwrap().is_none());
+    let pending = reconnected.call(
+        "operation.lookup",
+        Value::Null,
+        Value::Null,
+        Value::Null,
+        json!({"target_instance_id":accepted["instance"],"operation_id":"surviving-turn"}),
+    );
+    assert_eq!(pending["state"], "accepted", "cleanup still owns the lease");
+    assert_eq!(request(&identity, "stop").unwrap().status, "busy");
+    fs::write(root.path().join("cleanup"), "").unwrap();
     let mut outcome = Value::Null;
     wait_until(|| {
         outcome = reconnected.call(
@@ -235,6 +273,7 @@ fn accepted_synthetic_turn_survives_frontend_process_death_and_rejects_busy_stop
         outcome["state"] == "terminal"
     });
     assert_eq!(outcome["result"]["persistence"], "committed");
+    assert!(session.try_frontend_writer().unwrap().is_some());
     let claimed = reconnected.call(
         "session.claim",
         accepted["session"].clone(),
@@ -249,6 +288,10 @@ fn accepted_synthetic_turn_survives_frontend_process_death_and_rejects_busy_stop
         "before tool\n\nafter tool"
     );
     assert!(daemon.0.try_wait().unwrap().is_none());
+    assert!(
+        session.try_frontend_writer().unwrap().is_none(),
+        "an idle controller must exclude a standalone writer"
+    );
     drop(reconnected);
     wait_until(|| request(&identity, "stop").unwrap().status == "stopped");
     wait_until(|| daemon.0.try_wait().unwrap().is_some());

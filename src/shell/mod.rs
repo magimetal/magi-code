@@ -136,7 +136,7 @@ pub fn handle_builtin(
         BuiltInCommand::Export => handle_export_builtin(arg, state),
         BuiltInCommand::Rewind => handle_rewind_builtin_noninteractive(arg, state),
         BuiltInCommand::New => {
-            let session = state.session_manager.create()?.activate()?;
+            let session = state.session_manager.create()?.admit_standalone_writer()?;
             let session_id = session.id().to_string();
             state.current_session = Some(session);
             state.clear_fast_observations();

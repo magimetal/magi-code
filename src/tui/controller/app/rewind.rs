@@ -58,6 +58,7 @@ fn execute_conversation_rewind(
     })?;
     Ok(TuiRewindWorkerResult::Forked {
         session_id: fork.id().to_owned(),
+        session: fork,
         text,
     })
 }
@@ -470,8 +471,16 @@ impl MissionControlApp {
                     ui_state.status = status;
                     ui_state.open_rewind_modal(text.clone(), None, true);
                 }
-                Ok(TuiRewindWorkerResult::Forked { session_id, text }) => {
-                    self.start_session_switch_worker(session_id.clone(), ui_state);
+                Ok(TuiRewindWorkerResult::Forked {
+                    session_id,
+                    session,
+                    text,
+                }) => {
+                    self.start_session_switch_worker_with_admission(
+                        session_id.clone(),
+                        Some(session.clone()),
+                        ui_state,
+                    );
                     ui_state.status = text.clone();
                 }
                 Err(error) => {
@@ -781,6 +790,15 @@ mod mode_tests {
             ] {
                 record_session_event(Some(&source), temp.path(), kind, json!({"text": text}))
                     .unwrap();
+                if kind == SessionEventKind::AssistantOutput {
+                    record_session_event(
+                        Some(&source),
+                        temp.path(),
+                        SessionEventKind::SessionTitle,
+                        json!({"title": text}),
+                    )
+                    .unwrap();
+                }
             }
             let original = std::fs::read(source.path()).unwrap();
             let file = temp.path().join("notes.txt");
@@ -816,11 +834,23 @@ mod mode_tests {
             )
             .unwrap()
             .unwrap();
-            let active_id = match result {
-                TuiRewindWorkerResult::Forked { session_id, .. } => {
+            let (active_id, admitted_session) = match result {
+                TuiRewindWorkerResult::Forked {
+                    session_id,
+                    session,
+                    ..
+                } => {
                     assert_ne!(mode, RewindMode::Files);
                     assert_eq!(std::fs::read(source.path()).unwrap(), original);
-                    session_id
+                    assert!(
+                        manager
+                            .open_existing(&session_id)
+                            .unwrap()
+                            .try_frontend_writer()
+                            .unwrap()
+                            .is_none()
+                    );
+                    (session_id, Some(session))
                 }
                 TuiRewindWorkerResult::Execution {
                     session_record_error,
@@ -828,7 +858,7 @@ mod mode_tests {
                 } => {
                     assert_eq!(mode, RewindMode::Files);
                     assert!(session_record_error.is_none());
-                    source.id().to_owned()
+                    (source.id().to_owned(), None)
                 }
                 _ => panic!("expected completed rewind"),
             };
@@ -860,7 +890,20 @@ mod mode_tests {
                     "before"
                 }
             );
-            let loaded = start_session_switch_load(&manager, None, &active_id).unwrap();
+            let loaded = match admitted_session {
+                Some(session) => crate::tui::sessions::commands::load_admitted_session_switch(
+                    session, None, None,
+                )
+                .unwrap(),
+                None => start_session_switch_load(&manager, None, &active_id).unwrap(),
+            };
+            let expected_title = if mode == RewindMode::Files {
+                "discarded answer"
+            } else {
+                "kept answer"
+            };
+            assert_eq!(loaded.latest_title.as_deref(), Some(expected_title));
+            assert!(resumed.try_frontend_writer().unwrap().is_none());
             assert_eq!(
                 loaded.snapshot.rewind_prompt.as_deref(),
                 if mode == RewindMode::Files {
@@ -870,6 +913,13 @@ mod mode_tests {
                 }
             );
             let mut display = state::MissionControlState::default();
+            crate::tui::sessions::commands::apply_footer_context(
+                &mut display,
+                Some(&loaded.session),
+                loaded.latest_title.as_deref(),
+                temp.path(),
+            );
+            assert!(display.footer_session.starts_with(expected_title));
             apply_session_hydration_snapshot(&mut display, loaded.snapshot.clone());
             assert_eq!(
                 display.prompt_plain_text(),
@@ -883,18 +933,22 @@ mod mode_tests {
             apply_session_hydration_snapshot(&mut display, loaded.snapshot);
             assert_eq!(display.prompt_plain_text(), "existing draft");
             record_session_event(
-                Some(&resumed),
+                Some(&loaded.session),
                 temp.path(),
                 SessionEventKind::UserInput,
                 json!({"text": "edited replacement"}),
             )
             .unwrap();
             assert!(
-                start_session_switch_load(&manager, None, &active_id)
-                    .unwrap()
-                    .snapshot
-                    .rewind_prompt
-                    .is_none()
+                crate::tui::sessions::commands::load_admitted_session_switch(
+                    loaded.session,
+                    None,
+                    None
+                )
+                .unwrap()
+                .snapshot
+                .rewind_prompt
+                .is_none()
             );
             let replay = crate::context::build_conversation_replay(Some(
                 &manager.open_existing(&active_id).unwrap(),

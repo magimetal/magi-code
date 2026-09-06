@@ -11,6 +11,15 @@ impl MissionControlApp {
         session_id: String,
         ui_state: &mut state::MissionControlState,
     ) {
+        self.start_session_switch_worker_with_admission(session_id, None, ui_state);
+    }
+
+    pub(super) fn start_session_switch_worker_with_admission(
+        &mut self,
+        session_id: String,
+        admitted_session: Option<Session>,
+        ui_state: &mut state::MissionControlState,
+    ) {
         if self.session_maintenance.is_pruning() {
             ui_state.status = "session pruning in progress; please wait".into();
             return;
@@ -44,7 +53,15 @@ impl MissionControlApp {
         let config = self.state.config.clone();
         let sender = self.events.clone();
         thread::spawn(move || {
-            let result = start_session_switch_load(&manager, config.as_ref(), &session_id);
+            let result = match admitted_session {
+                Some(session) => crate::tui::sessions::commands::load_admitted_session_switch(
+                    session,
+                    config.as_ref(),
+                    None,
+                )
+                .map_err(|error| error.to_string()),
+                None => start_session_switch_load(&manager, config.as_ref(), &session_id),
+            };
             let _ = send_tui_event(
                 &sender,
                 TuiEvent::SessionSwitchLoaded {

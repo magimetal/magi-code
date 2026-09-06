@@ -1,11 +1,11 @@
-use super::super::render_scroll_view_persistent_with_theme;
+use super::super::render_scrollbar_with_theme;
 use super::{SESSIONS_MODAL, draw_modal_panel, modal_text_area};
 use crate::tui::{state::MissionControlState, theme::MissionControlTheme};
 use ratatui::{
     Frame,
     layout::{Alignment, Rect},
     style::Modifier,
-    widgets::{Paragraph, Wrap},
+    widgets::{Block, Clear, Paragraph, Wrap},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,25 +156,38 @@ fn draw_timeline(
         return;
     };
     let content_width = super::super::scroll_view_content_width(area).max(1);
-    let offset = super::super::usize_to_u16_saturating(
-        state.subagent_viewer_scroll_offset(area.height, content_width),
-    );
+    let offset = state.subagent_viewer_scroll_offset(area.height, content_width);
     let timeline = state.cached_subagent_viewer_timeline(&task_id, content_width);
-    let content_height = timeline.rows;
-    let lines = timeline
-        .lines
+    let content = Rect {
+        width: content_width.min(area.width.saturating_sub(1)),
+        ..area
+    };
+    let (visible_lines, skipped_rows) = timeline.visible_line_range(offset, area.height);
+    let lines = timeline.lines[visible_lines]
         .iter()
         .map(|line| line.line.clone())
         .collect::<Vec<_>>();
-    render_scroll_view_persistent_with_theme(
-        frame,
-        area,
-        offset,
-        super::super::usize_to_u16_saturating(content_height),
+    frame.render_widget(
         Paragraph::new(lines)
             .style(theme.overlay_panel())
-            .wrap(Wrap { trim: false }),
-        &state.scroll_views.subagent_viewer,
+            .wrap(Wrap { trim: false })
+            .scroll((skipped_rows, 0)),
+        content,
+    );
+    let gutter = Rect::new(
+        area.x + content.width,
+        area.y,
+        area.width - content.width,
+        area.height,
+    );
+    frame.render_widget(Clear, gutter);
+    frame.render_widget(Block::default().style(theme.pane()), gutter);
+    render_scrollbar_with_theme(
+        frame,
+        area,
+        timeline.rows.saturating_sub(usize::from(area.height)) + 1,
+        offset,
+        usize::from(area.height),
         theme,
     );
 }
@@ -256,6 +269,63 @@ mod tests {
         }
         state.open_subagent_viewer(batch, ActivityId::new("batch/g1"));
         state
+    }
+
+    #[test]
+    fn visible_timeline_matches_full_scroll_view_at_wrapped_offsets() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut state = viewer_state();
+        let task = state.subagent_viewer_selected_task_id().unwrap();
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id: task.clone(),
+            preview: (0..40)
+                .map(|index| format!("row {index}: 界 alpha beta gamma delta 👩‍💻\n"))
+                .collect(),
+        });
+        for (width, height) in [(1, 7), (2, 7), (8, 7), (23, 7), (80, 7), (80, 80)] {
+            let area = Rect::new(0, 0, width, height);
+            let content_width = width.saturating_sub(1).max(1);
+            for offset in [0, 1, 5, 13, 1000] {
+                state.home_subagent_viewer();
+                state.scroll_subagent_viewer_down(offset, area.height, content_width);
+                let scroll_offset = state.subagent_viewer_scroll_offset(area.height, content_width);
+                let mut actual = Terminal::new(TestBackend::new(width, area.height)).unwrap();
+                actual
+                    .draw(|frame| draw_timeline(frame, area, &state, state.theme))
+                    .unwrap();
+                let mut expected = Terminal::new(TestBackend::new(width, area.height)).unwrap();
+                expected
+                    .draw(|frame| {
+                        let timeline = state.cached_subagent_viewer_timeline(&task, content_width);
+                        let (visible_lines, _) =
+                            timeline.visible_line_range(scroll_offset, area.height);
+                        assert!(visible_lines.len() <= usize::from(area.height));
+                        super::super::super::render_scroll_view_persistent_with_theme(
+                            frame,
+                            area,
+                            scroll_offset as u16,
+                            timeline.rows as u16,
+                            Paragraph::new(
+                                timeline
+                                    .lines
+                                    .iter()
+                                    .map(|line| line.line.clone())
+                                    .collect::<Vec<_>>(),
+                            )
+                            .style(state.theme.overlay_panel())
+                            .wrap(Wrap { trim: false }),
+                            &Default::default(),
+                            state.theme,
+                        );
+                    })
+                    .unwrap();
+                assert_eq!(
+                    actual.backend().buffer(),
+                    expected.backend().buffer(),
+                    "width={width}, offset={scroll_offset}"
+                );
+            }
+        }
     }
 
     #[test]

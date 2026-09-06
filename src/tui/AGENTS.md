@@ -40,5 +40,8 @@ Mission Control is the default conversation interface. It connects blocking work
 - Sanitize and redact display and copy text through existing helpers, including streamed fragments and modal details.
 - Session previews are navigation data; hydration is a display projection, not provider replay or command execution.
 - `TranscriptEntries` owns row ids, timestamps, activity links, and revisions. Move the whole store during hydration; decode historical tool text at ingestion, not in card rendering.
+- Transcript history indexes are lazy and width-specific. Streaming reuses completed formatted/wrapped lines only after whole-input sanitization; preserve final Markdown and width/theme/focus invalidation.
+- The subagent viewer caches tabs, selected-subtree cards, and row offsets. Invalidate old and new ancestry on reparenting; render only visible rows and retain bounded card projections.
+- Scroll timing in `perf.rs` measures application apply-to-draw completion, not queue wait or physical display latency. Run synthetic scenarios with `cargo test --quiet --lib profile_scroll_ -- --ignored --nocapture --test-threads=1`.
 - Use existing local tests and root verification commands. Do not add guides under test directories.
 - Terminal restoration and cleanup must cover errors and panics. Backend layout tests do not establish physical-terminal behavior.
