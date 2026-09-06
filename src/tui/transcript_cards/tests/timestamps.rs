@@ -14,7 +14,7 @@ fn transcript_timestamps_render_inline_and_stay_out_of_copy() {
     let lines = visual_lines(&state, 24);
     let header = line_text(&lines[1].line);
     assert_eq!(UnicodeWidthStr::width(header.as_str()), 24);
-    assert!(header.ends_with(" 03:04:05"), "{header:?}");
+    assert!(header.ends_with(" 03:04:05 "), "{header:?}");
     assert_eq!(lines[1].copy_text, "Agent");
     assert!(!state.transcript_visual_text().contains("03:04:05"));
 
@@ -153,6 +153,9 @@ fn transcript_timestamp_headers_fit_narrow_widths_without_wrapping() {
         assert!(lines.iter().all(|line| {
             UnicodeWidthStr::width(line_text(&line.line).as_str()) == usize::from(width)
         }));
+        if width > 1 {
+            assert!(line_text(&lines[1].line).ends_with(' '), "width={width}");
+        }
     }
 }
 
@@ -189,11 +192,11 @@ fn transcript_timestamp_copy_mapping_collapses_trailing_region_and_hidden_title(
     let width = 24;
     let lines = visual_lines(&state, width);
     let header_copy = lines[1].copy_text.clone();
-    assert_eq!(header_copy, "✓ Tool • very-");
+    assert_eq!(header_copy, "✓ Tool • very");
     assert!(!header_copy.contains("hidden-tail"));
     let rendered = line_text(&lines[1].line);
-    assert!(rendered.ends_with(" 03:04:05"), "{rendered:?}");
-    let timestamp_start = usize::from(width) - "03:04:05".len();
+    assert!(rendered.ends_with(" 03:04:05 "), "{rendered:?}");
+    let timestamp_start = usize::from(width) - "03:04:05 ".len();
 
     for start_column in [timestamp_start - 1, timestamp_start] {
         let start = text_position_for_visual_cell(&state, 1, start_column, width)
