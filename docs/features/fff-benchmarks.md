@@ -1,6 +1,6 @@
 # FFF benchmark history
 
-Maintainer-only historical benchmark notes for the removed FFF content-search experiment and current `fffind` path-search comparisons. Current shipped behavior: `grep` and its `ffgrep` alias use the native bounded Rust content-search engine; `fffind` uses local bounded Rust path search. This page is benchmark history, not shipped tool-contract truth.
+Maintainer-only historical benchmark notes for the removed FFF content-search experiment and current `fffind` path-search comparisons. Currently, `grep` and its `ffgrep` alias use the native bounded Rust content-search engine; `fffind` uses local bounded Rust path search. This page records benchmark history, not the shipped tool contract.
 
 ## Current status
 
@@ -30,7 +30,7 @@ Current visible contract:
 FFFIND_BENCH_QUERIES='lib,tools,profile,readme,fff' \
 FFFIND_BENCH_PATHS='src,docs' \
 FFFIND_BENCH_REPETITIONS=30 \
-cargo test fffind_benchmark -- --ignored --nocapture
+cargo test find_benchmark_measures_cold_warm_filtered_and_baseline -- --ignored --nocapture
 ```
 
 ### Focused third-party run
@@ -39,7 +39,7 @@ cargo test fffind_benchmark -- --ignored --nocapture
 FFFIND_BENCH_ROOT=/path/to/third-party-corpus \
 FFFIND_BENCH_PATHS='Lumen,ai-sdk,opencode,zed' \
 FFFIND_BENCH_REPETITIONS=50 \
-cargo test fffind_benchmark -- --ignored --nocapture
+cargo test find_benchmark_measures_cold_warm_filtered_and_baseline -- --ignored --nocapture
 ```
 
 ### Longer stability run
@@ -48,7 +48,7 @@ cargo test fffind_benchmark -- --ignored --nocapture
 FFFIND_BENCH_ROOT=/path/to/large/repo \
 FFFIND_BENCH_REPETITIONS=200 \
 FFFIND_BENCH_CWD_CHURN=10 \
-cargo test fffind_benchmark -- --ignored --nocapture
+cargo test find_benchmark_measures_cold_warm_filtered_and_baseline -- --ignored --nocapture
 ```
 
 ### Latest path results
@@ -60,7 +60,7 @@ cargo test fffind_benchmark -- --ignored --nocapture
 | Warm filtered | `10.406ms` | `20.088ms` | `fffind` faster |
 | Repeated query | `1.670ms` | `230.580ms` | `fffind` much faster |
 
-Local small-repo path run: baseline won overall, but `fffind` won warm unfiltered. Interpretation: large/focused corpora show stronger `fffind` value; small repos can favor current simple walk baseline.
+In the local small-repo path run, the baseline won overall, but `fffind` won warm unfiltered. These results suggest that `fffind` has a greater advantage on large or focused corpora; small repos can favor the current simple walk baseline.
 
 ## Historical content-search benchmark
 
@@ -96,7 +96,7 @@ cargo test content_search_benchmark -- --ignored --nocapture
 | Plain | `50/50` | `3.544x` | `0` |
 | Regex | `30/30` | `5.306x` | `0` |
 
-Interpretation at time of run: FFF content search passed performance gates. Current implementation later removed that backend, so these results remain historical only.
+At the time of the run, FFF content search passed the performance gates. That backend was later removed, so these results are historical only.
 
 ## Environment knobs
 
@@ -148,6 +148,6 @@ Rules:
 
 ## Interpretation gates
 
-- `ffgrep` FFF backend exploration: historical and no longer production truth.
+- `ffgrep` FFF backend exploration: historical; it no longer describes production behavior.
 - Production `ffgrep`: native bounded Rust content search with explicit raw/ranked output contracts.
 - TUI autocomplete exploration: use path-search results only. Continue only if warm filtered/mixed p95 and repeated same-query p95 remain low enough for interactive use and cwd-churn resources stay stable.

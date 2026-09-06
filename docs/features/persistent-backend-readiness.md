@@ -2,9 +2,9 @@
 
 Scope: [#505](https://github.com/magimetal/magi-code/issues/505), under
 [parent #500](https://github.com/magimetal/magi-code/issues/500).
-**Release readiness is not established.** The coordinator, Unix adapter and
-writer exclusion exist; adding CI is not a macOS/Linux pass or frontend completion.
-This supplements, not replaces, the [normal release procedure](../release.md).
+Release readiness is not established. The coordinator, Unix adapter and
+writer exclusion exist; adding CI does not establish a macOS/Linux pass or frontend completion.
+This supplements the [normal release procedure](../release.md); it does not replace it.
 
 ## Evidence matrix
 
@@ -14,8 +14,8 @@ stores and synthetic workers. No live provider credentials are required.
 Local macOS verification passed `cargo test --quiet`, `cargo check --quiet`,
 `cargo fmt --check`, and `cargo clippy --all-targets --all-features -- -D warnings`.
 [CI run 34008178878](https://github.com/magimetal/magi-code/actions/runs/34008178878)
-did not start its jobs because of the billing/spending limit: **no CI pass or OS
-artifacts**. Linux execution is excluded from this acceptance scope by the user;
+did not start its jobs because of the billing/spending limit, so there is no CI pass or OS
+artifact. Linux execution is excluded from this acceptance scope by the user;
 local results do not establish Linux or packaged-launch support.
 
 | Contract / race | Exact suite and evidence boundary |
@@ -52,8 +52,8 @@ Each platform uploads `lifecycle-evidence-<runner>-<commit>-<attempt>` for 30 da
 `identity.txt` records the tested commit, runner/kernel, Rust/Cargo versions and
 fixture Git blob IDs; `test-health.tsv` records partition outcomes and run identity;
 partition logs retain failures and test counts. Upload runs even after failure.
-A missing partition, skipped test, timeout, cancelled run or missing artifact is
-**unavailable evidence**, never a pass. Review logs, not only the job badge.
+A missing partition, skipped test, timeout, cancelled run or missing artifact means
+evidence is unavailable, never a pass. Review logs, not only the job badge.
 Before release, retain both artifacts beyond CI expiry and link their run URLs,
 exact commit, fixture IDs and results in the release review. Re-run after changes;
 results from another revision are not evidence for the release candidate.

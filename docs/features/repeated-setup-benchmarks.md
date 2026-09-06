@@ -23,7 +23,7 @@ Run on macOS arm64 in the release profile. Each row used 7 samples and 50 repeti
 | 4 MiB context-cache hit | 7.58 ms | 5.27 ms | 30% lower |
 | Chat tool definitions rebuild/reshape | 35.64 µs | 15.05 µs | 58% lower |
 
-Startup is filesystem-sensitive and had overlapping variance (baseline 604.32–748.46 µs; reused 586.13–618.60 µs). These values are evidence for the local changes, not a hard budget.
+Startup is filesystem-sensitive and had overlapping variance (baseline 604.32 to 748.46 µs; reused 586.13 to 618.60 µs). These values are evidence for the local changes, not a hard budget.
 
 Representative provider-body medians from the same run:
 

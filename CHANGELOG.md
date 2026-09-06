@@ -9,10 +9,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Render Markdown tables in cards with aligned columns, bold headers, cell wrapping, and a vertical fallback for narrow cards.
+- Disabled MCP GET/SSE redirects so notification requests cannot forward configured headers or session identifiers to redirected destinations; added regression coverage.
 
 ### Documentation
 
 - Updated the application-service guide with persistent Unix v2 launch, reconnect, control, and ownership behavior; clarified stdio v1 cancellation, persistence failures, errors, and turn limits.
+- Corrected feature documentation for settings, replay limits, tool safety, hooks, retries, direct shell commands, provider logout, daemon versions, and color behavior; repaired benchmark commands, artifact guidance, and feature index coverage.
 
 ## [0.77.1] - 2026-09-06
 

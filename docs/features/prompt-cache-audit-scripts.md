@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Maintainer scripts under `scripts/` check prompt-cache readiness without changing provider runtime code. Static audit is offline by default. Live checker is explicit opt-in for networked cold/warm experiments.
+Maintainer scripts under `scripts/` check prompt-cache readiness without changing provider runtime code. The static audit is offline by default. The live checker requires explicit opt-in for networked cold/warm experiments.
 
 ## Static audit: `scripts/audit_prompt_cache.py`
 
@@ -61,7 +61,7 @@ Implemented static evidence includes:
 
 Chat Completions bodies intentionally do not emit `prompt_cache_key`; only Responses-compatible request shapes receive that field.
 
-- Do not interpret `PASS` findings as proof of live provider cache hits. Static audit proves source evidence only; Codex cache scope is explicitly unresolved.
+Do not interpret `PASS` findings as proof of live provider cache hits. The static audit proves source evidence only; Codex cache scope remains unresolved.
 
 ## Live checker: `scripts/check_prompt_cache_live.py`
 
@@ -124,7 +124,7 @@ python3 scripts/audit_prompt_cache.py --repo . --strict
 python3 scripts/audit_prompt_cache.py --repo . --json
 ```
 
-Observed static audit result is `Overall: WARN` with one unresolved Codex finding; non-strict audit exits `0`, while `--strict` exits `1` by design until authoritative Codex cache-scope evidence exists.
+Observed static audit result is `Overall: FAIL` with one unresolved Codex finding; both normal and strict audits exit `1`. Missing recognized cache-scope evidence is not proof that live Codex caching fails.
 
 ---
 

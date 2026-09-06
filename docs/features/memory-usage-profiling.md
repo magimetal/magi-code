@@ -36,7 +36,7 @@ python3 scripts/profile_memory.py --self-test
 
 ## Scenarios
 
-Memory scenarios reuse CPU harness workloads; only measurement wrapper changes. The Rust test names stay `profile_cpu_*` because they are shared synthetic workloads.
+Memory scenarios reuse CPU harness workloads; only the measurement wrapper changes. The Rust test names stay `profile_cpu_*` because they are shared synthetic workloads.
 
 | scenario | harness | exercises |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ Unit normalization: Darwin reports `ru_maxrss` in bytes; Linux reports KiB. The 
 
 ## Comparison method
 
-1. Compare only same machine, same OS, same Rust version/profile, same allocator, and similar system load.
+1. Compare only runs with the same machine, OS, Rust version/profile, and allocator, under similar system load.
 2. Run:
 
 ```sh
@@ -70,14 +70,14 @@ python3 scripts/profile_memory.py --repo . --all --iterations 1
 ```
 
 3. Copy rows from `target/profiling/memory/profile-results.json` into [`memory-benchmark-history.md`](memory-benchmark-history.md).
-4. Treat a >5% peak RSS increase versus previous comparable run as investigation trigger, not a CI gate.
+4. Investigate a >5% peak RSS increase versus the previous comparable run; it is not a CI gate.
 5. Use `profile-summary.md` for quick review and scenario logs for harness output.
 
 Memory numbers are not comparable across OSes, allocators, Rust versions, debug/release profiles, or machines.
 
 ## Optional deeper inspection
 
-Default workflow above is credential-free and offline. Live-provider memory checks are non-default and secret-sensitive: run them only when credentials and network are intentionally available, and never store secret strings, account identifiers, auth flow codes, or credential payloads in fixtures or artifacts.
+The default workflow above is credential-free and offline. Live-provider memory checks are outside that workflow and involve secrets: run them only when credentials and network are intentionally available, and never store secret strings, account identifiers, auth flow codes, or credential payloads in fixtures or artifacts.
 
 Optional local tools when installed:
 

@@ -8,7 +8,7 @@ Reduce provider-visible tokens for high-volume tool results with deterministic s
 
 ## Enable
 
-Disabled by default. Opt in through `~/.magi-code/settings.json`:
+Compression is disabled by default. Opt in through `~/.magi-code/settings.json`:
 
 ```json
 {
@@ -35,7 +35,7 @@ No slash command, shell proxy, RTK dependency, or per-rule setting controls prod
 | Compound shell commands | Pass through unchanged for any literal pipeline (`|`) or unsafe operators (`&&`, `||`, `;`, background `&`, file redirects, `<`, `$()`, backticks, newline, carriage return). Exact fd redirects `2>&1` / `1>&2` remain supported; they are the only supported compound shell form. |
 | Shell quoting, escaping, expansion, and glob syntax | Pass through unchanged. Single/double quotes, backslash escapes, parameter/command/brace/tilde expansion, glob metacharacters (`*`, `?`, `[`, `]`), and other uncertain shell syntax are never token-classified. |
 
-Compression changes what the next provider request sees. It does not mutate tool execution result, success flag, local transcript, or session artifact already storing/displaying raw output.
+Compression changes what the next provider request sees. It does not change the tool execution result, success flag, local transcript, or session artifact already storing/displaying raw output.
 
 Compression is selected only when the complete candidate (including its header) has
 strictly fewer locally counted text tokens than the original `ToolResult.content`
@@ -53,7 +53,7 @@ The failed empty `grep`/`ffgrep` diagnostic normalization above is an older prov
 
 ## Offline measurement prototype
 
-The exploratory measurement prototype is run explicitly with:
+Run the exploratory measurement prototype explicitly with:
 
 ```text
 magi-code sessions measure-compression --model <MODEL>
@@ -187,7 +187,7 @@ All Git rules pass through the exact raw `result.content` whenever captured stde
 
 ## Provider-visible format
 
-When compression applies, provider receives deterministic text:
+When compression applies, the provider receives deterministic text:
 
 ```text
 [tool_output_compression]
@@ -258,7 +258,7 @@ This command is a passthrough example, not a compressed example. Strictly valid 
 
 ### `cargo test tool_output_compression`
 
-Summary keeps failing test names and first panic/failure lines so provider can continue debugging without receiving entire test logs.
+The summary keeps failing test names and the first panic/failure lines so the provider can continue debugging without receiving entire test logs.
 
 ## Developer extension process
 
@@ -272,11 +272,11 @@ Implementation lives at the provider-visible boundary:
 | `src/agent/tool_output_compression.rs` | Pure classifier and summarizers for curated bash/shell rules. |
 | `config/example.settings.json` | Shows default-disabled setting. |
 
-To add rule:
+To add a rule:
 
-1. Add conservative classifier branch in `classify_bash_command`.
-2. Reject compound shell operators unless rule explicitly handles them safely.
-3. Summarize only existing `ToolResult.metadata` / `ToolResult.content`; never re-run command.
+1. Add a conservative classifier branch in `classify_bash_command`.
+2. Reject compound shell operators unless the rule explicitly handles them safely.
+3. Summarize only existing `ToolResult.metadata` / `ToolResult.content`; never re-run the command.
 4. Keep output deterministic: stable field order, fixed caps, no timestamps unless already in raw output and useful.
 5. Add unit tests for disabled passthrough, non-match passthrough, matched summary, missing-stream diagnostics, short-result passthrough, and compound-command passthrough. Keep the full-header token savings gate for every rule.
 6. Update this doc and [Tools and safety model](tools-and-safety.md) if provider-visible behavior changes.

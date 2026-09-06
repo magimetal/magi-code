@@ -47,7 +47,7 @@ Exceptions:
 - Color follows `interface.no_color` > `NO_COLOR` > terminal detection. Unicode and animation settings are separate from color.
 - Codex requires its OAuth record and ignores API keys. Anthropic checks `ANTHROPIC_API_KEY`, then its saved API-key record; it ignores `--api-key`, `MC_API_KEY`, and OpenAI keys. A custom provider with `api_key_env_var` reads only that named variable.
 
-Objects merge recursively; arrays and scalars replace. `capabilities.mcp` and `providers.custom` union by key, with the project value winning for the same key. For example:
+Objects merge recursively; arrays and scalars replace existing values. `capabilities.mcp` and `providers.custom` combine their keys, with the project value winning for the same key. For example:
 
 Global settings:
 
@@ -83,7 +83,7 @@ Startup does not create project settings. In Mission Control, `/skills`, `/tools
 
 | Setting | Values and behavior |
 | --- | --- |
-| `agent.model.thinking_level` | `default`, `low`, `medium`, `high`, `xhigh`, `max`; available levels depend on the model. Unsupported selections clamp to `default`, which sends no explicit reasoning-effort parameter. |
+| `agent.model.thinking_level` | JSON values: `default`, `low`, `medium`, `high`, `x_high`, `max`; available levels depend on the model. Unsupported selections clamp to `default`, which sends no explicit reasoning-effort parameter. |
 | `agent.fast.enabled` | Boolean, default `false`, global-only. `/fast` saves it while preserving unrelated/unknown fields. Applies to eligible primary turns, subagents, and blocking manual/automatic compaction; excludes session titles. |
 | `providers.openai_codex.text_verbosity` | `low` (default), `medium`, `high`; Codex-only legacy `text.verbosity` hint. |
 | `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`; overrides the legacy Codex value. Custom Responses providers require this value and both Responses/verbosity capabilities or omit the field. |
@@ -205,7 +205,7 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 }
 ```
 
-Context overrides may set `max_tokens`, `reserve_tokens`, and `keep_recent_tokens`. Keys must match `provider/model` exactly: no trimming, normalization, inference, or model-existence validation. Overrides apply after global budgets and cached catalog context-window metadata. Oversizing a local budget does not raise the provider's limit. `keep_recent_tokens` is legacy configuration; active requests replay full structured history and fail over budget rather than slicing recent history.
+Context overrides may set `max_tokens`, `reserve_tokens`, and `keep_recent_tokens`. Keys must match `provider/model` exactly: no trimming, normalization, inference, or model-existence validation. Overrides apply after global budgets and cached catalog context-window metadata. Oversizing a local budget does not raise the provider's limit. `keep_recent_tokens` is legacy configuration; active requests replay ordered structured history and fail over budget rather than slicing recent history. Replay shortens historical tool outputs over 24,000 characters to their first and last 6,000 characters plus omission markers; failed-turn recovery may use bounded summaries. These replay limits do not rewrite raw durable history. See [Sessions, context, and cache](sessions-context-cache.md).
 
 Automatic compaction requires persisted primary/child sessions and enabled context budgeting. It runs at clean completed-turn or settled tool-continuation boundaries before another provider request, reusing `/compact` history rotation and summary boundaries. Child rotation affects only its JSONL under `sessions/subagents/`. Checkpoint storage remains authoritative by commit stage; Mission Control shows one bounded, sanitized compaction card/activity item.
 
@@ -261,7 +261,7 @@ For image inspection, configure a vision model and optional byte limit:
 EXA_API_KEY="<EXA_API_KEY>" magi-code --prompt "Use web to research current Rust release notes, cite sources."
 ```
 
-`EXA_API_KEY` is for `web`, never settings, auth records, sessions, hooks, fixtures, or prompts. Web research does not reuse other provider keys or OAuth and never falls back to MCP.
+Use `EXA_API_KEY` only for `web`. Never put it in settings, auth records, sessions, hooks, fixtures, or prompts. Web research does not reuse other provider keys or OAuth and never falls back to MCP.
 
 ### MCP servers
 
