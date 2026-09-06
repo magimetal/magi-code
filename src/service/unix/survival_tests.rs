@@ -47,6 +47,12 @@ struct Frontend {
 impl Frontend {
     fn connect(identity: &Identity) -> Self {
         let mut socket = UnixStream::connect(&identity.socket).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        socket
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         send_json(
             &mut socket,
             &Hello {
@@ -118,16 +124,24 @@ fn synthetic_process_child() {
     let identity = Identity::resolve(&root, &root.join("state")).unwrap();
     match std::env::var(ROLE_ENV).unwrap().as_str() {
         "daemon" => {
-            let runtime = tempfile::TempDir::new().unwrap();
             let (release, wait) = crossbeam_channel::bounded(1);
             let (cleanup, cleanup_wait) = crossbeam_channel::bounded(1);
+            let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let service = Arc::new(PersistentService::synthetic_socket_fixture(
-                &runtime,
+                &root,
                 wait,
                 cleanup_wait,
+                Arc::clone(&calls),
             ));
-            fs::write(root.join("runtime"), runtime.path().to_str().unwrap()).unwrap();
             let _lock = lock_identity(&identity).unwrap();
+            if identity.socket.exists() {
+                check_path(&identity.socket, Kind::Socket).unwrap();
+                assert_eq!(
+                    connect::connect(&identity.socket).unwrap_err().kind(),
+                    std::io::ErrorKind::ConnectionRefused
+                );
+                fs::remove_file(&identity.socket).unwrap();
+            }
             let listener = UnixListener::bind(&identity.socket).unwrap();
             fs::set_permissions(&identity.socket, fs::Permissions::from_mode(0o600)).unwrap();
             listener.set_nonblocking(true).unwrap();
@@ -138,6 +152,11 @@ fn synthetic_process_child() {
             let deadline = Instant::now() + Duration::from_secs(30);
             while !service.is_finished() {
                 assert!(Instant::now() < deadline, "daemon fixture timed out");
+                fs::write(
+                    root.join("provider-calls"),
+                    calls.load(Ordering::SeqCst).to_string(),
+                )
+                .unwrap();
                 if !released && root.join("release").exists() {
                     release.send(()).unwrap();
                     released = true;
@@ -170,6 +189,11 @@ fn synthetic_process_child() {
             for client in clients {
                 client.join().unwrap();
             }
+            fs::write(
+                root.join("provider-calls"),
+                calls.load(Ordering::SeqCst).to_string(),
+            )
+            .unwrap();
             drop(service);
             fs::remove_file(&identity.socket).unwrap();
         }
@@ -234,8 +258,7 @@ fn accepted_synthetic_turn_survives_frontend_process_death_and_rejects_busy_stop
 
     let mut reconnected = Frontend::connect(&identity);
     assert_eq!(reconnected.instance, accepted["instance"]);
-    let runtime = PathBuf::from(fs::read_to_string(root.path().join("runtime")).unwrap());
-    let sessions = crate::sessions::SessionManager::new(runtime.join("state/sessions"));
+    let sessions = crate::sessions::SessionManager::new(root.path().join("state/sessions"));
     let session = sessions
         .open_existing(accepted["session"].as_str().unwrap())
         .unwrap();
@@ -297,4 +320,106 @@ fn accepted_synthetic_turn_survives_frontend_process_death_and_rejects_busy_stop
     wait_until(|| daemon.0.try_wait().unwrap().is_some());
     assert!(daemon.0.wait().unwrap().success());
     assert!(!identity.socket.exists());
+}
+
+#[test]
+fn daemon_crash_does_not_replay_an_accepted_active_turn_after_restart() {
+    use crate::sessions::{SessionEventKind, SessionManager};
+
+    let root = tempfile::TempDir::new().unwrap();
+    let identity = Identity::resolve(root.path(), &root.path().join("state")).unwrap();
+    let mut daemon = spawn_child(root.path(), "daemon");
+    wait_until(|| root.path().join("ready").exists());
+    let mut frontend = spawn_child(root.path(), "frontend");
+    wait_until(|| root.path().join("accepted").exists());
+    let accepted: Value =
+        serde_json::from_slice(&fs::read(root.path().join("accepted")).unwrap()).unwrap();
+    // One provider invocation proves this is executing work, not merely queued admission.
+    // The provider blocks before any output until the release file exists.
+    wait_until(|| fs::read_to_string(root.path().join("provider-calls")).unwrap() == "1");
+    let sessions = SessionManager::new(root.path().join("state/sessions"));
+    let session = sessions
+        .open_existing(accepted["session"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(request(&identity, "stop").unwrap().status, "busy");
+    assert!(session.try_frontend_writer().unwrap().is_none());
+    daemon.0.kill().unwrap();
+    assert!(!daemon.0.wait().unwrap().success());
+    frontend.0.kill().unwrap();
+    assert!(!frontend.0.wait().unwrap().success());
+    assert!(
+        identity.socket.exists(),
+        "crash must leave a stale endpoint"
+    );
+    assert_eq!(
+        connect::connect(&identity.socket).unwrap_err().kind(),
+        std::io::ErrorKind::ConnectionRefused
+    );
+    assert!(session.try_frontend_writer().unwrap().is_some());
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind() == Some(SessionEventKind::UserInput))
+            .count(),
+        1
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event.kind(),
+            Some(
+                SessionEventKind::TurnStatus
+                    | SessionEventKind::AssistantOutput
+                    | SessionEventKind::AssistantChunk
+                    | SessionEventKind::ToolCall
+                    | SessionEventKind::ToolResult
+            )
+        )),
+        "a crash must not invent output or a durable terminal record"
+    );
+    let interrupted_history = fs::read(session.path()).unwrap();
+
+    fs::remove_file(root.path().join("ready")).unwrap();
+    // Unblock both execution and cleanup on restart: accidental replay cannot hide
+    // behind the fixture gates or leave an unjoinable worker during shutdown.
+    fs::write(root.path().join("release"), "").unwrap();
+    fs::write(root.path().join("cleanup"), "").unwrap();
+    let mut restarted = spawn_child(root.path(), "daemon");
+    wait_until(|| root.path().join("ready").exists());
+    let mut reconnected = Frontend::connect(&identity);
+    assert_ne!(reconnected.instance, accepted["instance"]);
+    let outcome = reconnected.call(
+        "operation.lookup",
+        Value::Null,
+        Value::Null,
+        Value::Null,
+        json!({"target_instance_id":accepted["instance"],"operation_id":"surviving-turn"}),
+    );
+    assert_eq!(outcome["state"], "unknown");
+    assert!(outcome["result"].is_null());
+    let claimed = reconnected.call(
+        "session.claim",
+        accepted["session"].clone(),
+        Value::Null,
+        json!("claim-after-crash"),
+        json!({}),
+    );
+    assert_eq!(claimed["snapshot"]["phase"], "idle");
+    assert!(claimed["snapshot"]["turn"].is_null());
+    assert!(claimed["snapshot"]["terminal"].is_null());
+    drop(reconnected);
+    wait_until(|| request(&identity, "stop").unwrap().status == "stopped");
+    wait_until(|| restarted.0.try_wait().unwrap().is_some());
+    assert!(restarted.0.wait().unwrap().success());
+    assert!(!identity.socket.exists());
+    assert_eq!(
+        fs::read_to_string(root.path().join("provider-calls")).unwrap(),
+        "0",
+        "restart must not invoke a provider for the interrupted turn"
+    );
+    assert_eq!(
+        fs::read(session.path()).unwrap(),
+        interrupted_history,
+        "restart and claim must preserve interrupted history without continuing or completing it"
+    );
 }

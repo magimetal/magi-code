@@ -679,13 +679,23 @@ fn run_turn_worker(job: TurnWorkerJob) {
         });
     }
 
-    let mut status = match run_result {
+    let status = match run_result {
         Ok(Ok(_)) => TurnTerminalStatus::Completed,
         Ok(Err(error)) if cancellation.load(Ordering::SeqCst) || is_run_canceled(&error) => {
             TurnTerminalStatus::Cancelled
         }
         Ok(Err(_)) | Err(_) => TurnTerminalStatus::Failed,
     };
+    persist_and_emit_terminal(job, &mut sink, status);
+}
+
+fn persist_and_emit_terminal(
+    job: TurnWorkerJob,
+    sink: &mut ServiceTurnSink,
+    mut status: TurnTerminalStatus,
+) {
+    let turn_id = job.turn_id.clone();
+    let session_id = job.session.id().to_string();
     sink.output_limit_exceeded |= sink
         .activity
         .order
@@ -1073,6 +1083,72 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].payload["status"], "failed");
         assert_eq!(events[0].payload["assistant_text"], "accepted");
+    }
+
+    #[test]
+    fn persistence_failure_projects_failed_terminal_with_authoritative_assistant_text() {
+        for (run_status, output_limit_exceeded) in [
+            (TurnTerminalStatus::Completed, false),
+            (TurnTerminalStatus::Cancelled, false),
+            (TurnTerminalStatus::Failed, true),
+        ] {
+            let temp = TempDir::new().unwrap();
+            let runtime = runtime(&temp);
+            let session = runtime
+                .session_manager
+                .create()
+                .unwrap()
+                .activate()
+                .unwrap();
+            let baseline_replay_generation = session.replay_generation();
+            let session_id = session.id().to_string();
+            let (sender, receiver) = bounded(8);
+            let mut sink = ServiceTurnSink::new(
+                sender.clone(),
+                "request".into(),
+                session_id.clone(),
+                "turn".into(),
+            );
+            sink.persistent = true;
+            sink.assistant_delta("accepted ").unwrap();
+            sink.assistant_delta("answer λ").unwrap();
+            sink.output_limit_exceeded = output_limit_exceeded;
+
+            // Reject the real terminal append without relying on permission bits.
+            std::fs::create_dir(session.path()).unwrap();
+            let job = TurnWorkerJob {
+                runtime,
+                settings_captured_at_admission: true,
+                maximum_sequence: u64::MAX,
+                session: session.clone(),
+                prompt: "prompt".into(),
+                turn_id: "turn".into(),
+                request_id: "request".into(),
+                cancellation: Arc::new(AtomicBool::new(false)),
+                sender,
+                baseline_replay_generation,
+            };
+            persist_and_emit_terminal(job, &mut sink, run_status);
+
+            for expected_text in ["accepted ", "answer λ"] {
+                let TurnWorkerMessage::Delta { event, .. } = receiver.try_recv().unwrap() else {
+                    panic!("accepted assistant delta expected");
+                };
+                assert_eq!(event.payload["text"], expected_text);
+            }
+            let TurnWorkerMessage::Terminal { turn_id, event } = receiver.try_recv().unwrap()
+            else {
+                panic!("production terminal event expected");
+            };
+            assert_eq!(turn_id, "turn");
+            assert_eq!(event.payload["status"], "failed");
+            assert_eq!(event.payload["persistence"], "failed");
+            assert_eq!(event.payload["error"]["code"], "persistence_failed");
+            assert_eq!(event.payload["assistant_text"], "accepted answer λ");
+            assert_eq!(event.payload["sequence"], 3);
+            assert!(receiver.try_recv().is_err());
+            assert!(!session.terminal_status_recorded_since(baseline_replay_generation));
+        }
     }
 
     fn request(id: &str, method: &str, payload: Value, session_id: Option<&str>) -> ServiceRequest {

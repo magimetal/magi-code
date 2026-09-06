@@ -8,7 +8,7 @@ work belongs to the service, not the connection.
 
 ```sh
 magi-code daemon start-or-connect --workspace /absolute/project \
-  --state-root /absolute/shared/MC_HOME --executable /trusted/versions/0.75.0/magi-code
+  --state-root /absolute/shared/MC_HOME --executable /trusted/versions/0.76.0/magi-code
 magi-code daemon status --workspace /absolute/project --state-root /absolute/shared/MC_HOME
 magi-code daemon stop --workspace /absolute/project --state-root /absolute/shared/MC_HOME
 magi-code daemon foreground --workspace /absolute/project --state-root /absolute/shared/MC_HOME
@@ -37,7 +37,7 @@ not an isolation boundary.
 Before sending protocol v2, send one JSON line (maximum 4096 bytes):
 
 ```json
-{"version":"0.75.0","workspace":"/canonical/project","state_root":"/canonical/state","action":"connect"}
+{"version":"0.76.0","workspace":"/canonical/project","state_root":"/canonical/state","action":"connect"}
 ```
 
 The reply echoes `version`, `workspace`, `state_root`, and has `status` of
@@ -148,6 +148,8 @@ consecutive JSONL records, and recovery under file-descriptor exhaustion.
 `src/service/unix/survival_tests.rs` uses test-only synthetic workers and real
 processes: it kills the submitting frontend, verifies busy-stop refusal after
 disconnect, then reconnects and checks committed completion and idle shutdown.
-These checks passed on macOS. Linux execution, cross-UID rejection, and
-deployment-specific cgroup survival remain unverified. Terminal parent death
-is not evidence of survival under Linux cgroup teardown.
+Earlier documentation reported macOS checks passing, but no run artifact for the
+current release candidate is linked here. See the [release evidence matrix](persistent-backend-readiness.md)
+for macOS/Linux CI suites, fixture revisions and unavailable gates. Cross-UID
+rejection and deployment-specific cgroup survival remain unverified. Terminal
+parent death is not evidence of survival under Linux cgroup teardown.
