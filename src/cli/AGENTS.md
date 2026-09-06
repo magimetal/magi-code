@@ -18,6 +18,7 @@ Parses Clap arguments, validates launch modes, and hands work to runtime owners.
 ## Local rules
 
 - Keep invalid usage distinct from runtime failure: `AppError::Usage` exits with 2; `AppError::Runtime` exits with 1.
+- `--update` is standalone maintenance before TTY/config/provider/session initialization. TUI update handoffs contain restart data only; update and restart after terminal cleanup, app drop, writer-lease release, and Herdr release.
 - Validate launch combinations before session/worker/provider side effects. Application-service mode rejects prompt, provider/model/auth, appearance, session-selection, and subcommand inputs intended for normal startup.
 - Keep parsing in Clap types and cross-mode rules in `validation.rs`; do not scatter alternate argument parsing into runtime modules.
 - Pass CLI overrides into configuration resolution instead of recreating provider/auth precedence in handlers.

@@ -1,5 +1,7 @@
 use crate::config::HerdrSettings;
 use serde::Serialize;
+#[cfg(unix)]
+use std::time::Duration;
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
@@ -9,7 +11,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const SOURCE: &str = "custom:magi-code";
@@ -23,6 +25,7 @@ const MAX_LOCAL_TEXT_CHARS: usize = 64;
 const MAX_LOCAL_IDENTIFIER_CHARS: usize = 64;
 const MAX_TOOL_NAME_CHARS: usize = 48;
 const MAX_SESSION_ID_BYTES: usize = 512;
+#[cfg(unix)]
 const IPC_TIMEOUT: Duration = Duration::from_millis(100);
 
 static NEXT_REPORT_ID: AtomicU64 = AtomicU64::new(1);

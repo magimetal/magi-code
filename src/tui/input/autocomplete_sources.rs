@@ -296,6 +296,7 @@ mod tests {
                 "system-prompt",
                 "theme",
                 "tools",
+                "update",
                 "usage",
                 "tree",
                 "git-status"

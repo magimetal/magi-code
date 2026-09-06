@@ -661,7 +661,8 @@ fn help_lists_stable_cli_modes_and_session_flags() {
         "missing /fast usage in help output"
     );
 
-    assert!(!stdout.contains("--update"));
+    assert!(stdout.contains("--update"));
+    assert!(stdout.contains("/update"));
     assert!(!stdout.contains("--tui-experimental"));
     assert!(!stdout.contains("--dump-prompt"));
     for removed in ["--print", "--tui", "--color", "[PROMPT]..."] {
@@ -670,6 +671,25 @@ fn help_lists_stable_cli_modes_and_session_flags() {
             "legacy option in help: {removed}"
         );
     }
+}
+#[test]
+fn update_maintenance_rejects_uninstalled_binary_before_tty_or_runtime_initialization() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("must-not-be-created");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .arg("--update")
+        .env("MC_HOME", &home)
+        .env("PATH", "")
+        .current_dir(temp.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("not a Cargo installation"), "{error}");
+    assert!(!error.contains("TTY"));
+    assert!(output.stdout.is_empty());
+    assert!(!home.exists());
 }
 
 #[test]

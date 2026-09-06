@@ -51,7 +51,7 @@ cargo package --list
 cargo package --locked
 ```
 
-Require exact `magi-code VERSION`, no `--update` in help, a clean tree, and no unexplained lockfile changes. If the candidate changes, rerun the complete gate and replace downstream package evidence.
+Require exact `magi-code VERSION`, `--update` in help, a clean tree, and no unexplained lockfile changes. Do not run an actual update during release verification. If the candidate changes, rerun the complete gate and replace downstream package evidence.
 
 ## 3. Archive inspection and dry-run
 
@@ -79,7 +79,7 @@ cargo install --path "$PACKAGE_ROOT" --locked \
 "$INSTALL_ROOT/bin/magi-code" --version
 ```
 
-Use Cargo's default release profile: no `--debug` or `--update`. Require exact `magi-code VERSION` and no self-update option. Safely clean the temporary directories, then run:
+Use Cargo's default release profile, not `--debug`. Require exact `magi-code VERSION` and the documented `--update` option in help; do not execute it against the source-installed verification binary. Safely clean the temporary directories, then run:
 
 ```sh
 cargo publish --dry-run --locked
@@ -108,7 +108,7 @@ cargo install "$CRATE" --version "$VERSION" --locked --root "$INSTALL_ROOT"
 "$INSTALL_ROOT/bin/magi-code" --version
 ```
 
-Require exact `magi-code VERSION`, correct help, and no `--update`; safely clean the isolated root on success or failure. Wrong archive, license presentation, or install results stop tagging. Preserve accepted history and fix forward.
+Require exact `magi-code VERSION` and correct help including `--update`; do not execute an update during this check. Safely clean the isolated root on success or failure. Wrong archive, license presentation, or install results stop tagging. Preserve accepted history and fix forward.
 
 ## 5. Immutable tag and reviewed GitHub Release
 

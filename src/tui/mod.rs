@@ -519,7 +519,7 @@ pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
     }
 }
 
-pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
+pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<Option<crate::updates::RestartContext>> {
     install_terminal_restore_panic_hook();
     let (sender, receiver) = bounded::<TuiEvent>(1024);
     let mut app = MissionControlApp::new(config, sender);
@@ -527,7 +527,10 @@ pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
         &mut app,
         |app| app.run(receiver),
         |app| app.cleanup_after_run(),
-    )
+    )?;
+    // Only data leaves the app. The CLI also checks that background session
+    // clones released the last writer before updating or restarting.
+    app.finish_update_handoff()
 }
 
 pub(crate) fn run_with_cleanup(

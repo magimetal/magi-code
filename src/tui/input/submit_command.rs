@@ -17,6 +17,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Export(Option<&'a str>),
     Rewind(Option<&'a str>),
     Help,
+    Update(Option<&'a str>),
     Login(Option<&'a str>),
     Logout(Option<&'a str>),
     Model(Option<&'a str>),
@@ -44,6 +45,7 @@ impl TuiSubmitCommand<'_> {
         matches!(
             self,
             Self::Compact(_)
+                | Self::Update(_)
                 | Self::Export(_)
                 | Self::Rewind(_)
                 | Self::Login(_)
@@ -66,6 +68,7 @@ impl TuiSubmitCommand<'_> {
     pub(in crate::tui) fn active_run_error(&self) -> Option<&'static str> {
         match self {
             Self::Compact(_) => Some("cannot compact while a prompt is running"),
+            Self::Update(_) => Some("cannot update while a prompt is running"),
             Self::Export(_) => Some("cannot export while a prompt is running"),
             Self::Rewind(_) => Some("cannot rewind while a prompt is running"),
             Self::Login(_) => Some("cannot start login while a prompt is running"),
@@ -105,6 +108,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
         ParsedSlashCommand::Unknown { token } => TuiSubmitCommand::Unsupported(token),
         ParsedSlashCommand::BuiltIn { command, arg } => match command {
             BuiltInCommand::Help => TuiSubmitCommand::Help,
+            BuiltInCommand::Update => TuiSubmitCommand::Update(arg),
             BuiltInCommand::Login => TuiSubmitCommand::Login(arg),
             BuiltInCommand::Logout => TuiSubmitCommand::Logout(arg),
             BuiltInCommand::Compact => TuiSubmitCommand::Compact(arg),
@@ -151,6 +155,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
     match parse_slash_command(prompt, &CommandRegistry::mvp()) {
         ParsedSlashCommand::BuiltIn { command, .. } => Some(match command {
             BuiltInCommand::Help => "/help",
+            BuiltInCommand::Update => "/update",
             BuiltInCommand::Login => "/login",
             BuiltInCommand::Logout => "/logout",
             BuiltInCommand::Compact => "/compact",

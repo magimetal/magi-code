@@ -16,6 +16,7 @@
 | Global fast-mode persistence | `app/fast_mode_persistence.rs` |
 | Settings writes and saved-state refresh | `app/settings_persistence.rs` |
 | Session picker listing and pruning workers | `app/session_maintenance.rs` |
+| Idle Cargo-update restart capture | `app/updates.rs`; shared updater and four-hour check owner: `../../updates.rs` |
 
 ## Local conventions
 
@@ -33,3 +34,4 @@
 - Settings persistence keeps prior selections visible until saving succeeds. Preserve scope checks, model-selection exclusion, and restart-required failures: a refresh error can follow a successful disk write.
 - Session maintenance applies results only to the captured session generation and never reopens a closed picker. Keep pruning separate from active prompts/session switches, and preserve its report if the following listing fails.
 - Modal scope changes retain global/project separation and refresh derived disabled settings. Keep status/error text bounded and sanitized.
+- Update checks own at most one timeout-bounded worker and retain results outside the event queue. `/update` returns an idle restart request; never run Cargo inside the terminal loop or retain a session lease in restart data.

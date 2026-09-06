@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added Cargo-based `--update` and `/update`, with startup and four-hour update notices, custom installation roots, Windows executable relocation, and exact-session restart after an idle TUI update.
 - Added debug scroll-to-draw measurements and synthetic transcript and subagent-popup scrolling profiles.
 - Added private macOS/Linux Unix daemon commands with canonical workspace/state identity, bounded authenticated connections, lifetime locking, safe idle stop, and an immutable executable launch contract (issue #503).
 - Added prompt-based session rewind with conversation-only, files-only, and combined modes. Conversation rewind opens a new session before the selected prompt, preserves the original history, and restores the prompt for editing.
@@ -42,6 +43,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Resolved Windows unused-code and import warnings by removing unused helpers and limiting Unix-only code to Unix builds.
 - Prevented stale transcript scroll positions when appending removes older entries from a full history.
 - Made Mission Control share the service's exclusive session writer lease across startup, switching, and rewind. Busy switches preserve the current session; bounded advisory ownership labels and daemon handoff tests cover safe release after cleanup (issue #504).
 - Kept each subagent's last known whole-run and latest cache percentages visible while waiting for new usage.
@@ -52,6 +54,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Documented Cargo update requirements, session restart behavior, platform limits, and recovery steps.
 - Specified the proposed persistent-service v2 ownership, reconnect, bounded outcome lookup and wire contract, with synthetic consumer vectors (issue #501). Runtime and stdio behavior are unchanged.
 - Defined application-service protocol evolution, bounded optional output decoding, client preflight, and the Companion integration handoff without changing runtime behavior.
 - Documented embedded AST language support, work limits, and cancellation behavior.

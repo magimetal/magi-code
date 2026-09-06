@@ -1104,7 +1104,9 @@ mod primary_agent_tests {
         events: Vec<OutputEvent>,
         cancel_on_completed: Option<Arc<std::sync::atomic::AtomicBool>>,
         cancel_on_started: Option<Arc<std::sync::atomic::AtomicBool>>,
+        #[cfg(unix)]
         make_session_read_only_on_completed: Option<PathBuf>,
+        #[cfg(unix)]
         make_session_read_only_on_tool_result: Option<PathBuf>,
         enqueue_steering_on_completed: Option<(AgentSteering, String)>,
     }
@@ -1672,12 +1674,8 @@ mod primary_agent_tests {
         };
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut sink = AutoCompactSink {
-            events: Vec::new(),
-            cancel_on_completed: None,
             cancel_on_started: Some(Arc::clone(&cancelled)),
-            make_session_read_only_on_completed: None,
-            make_session_read_only_on_tool_result: None,
-            enqueue_steering_on_completed: None,
+            ..AutoCompactSink::default()
         };
 
         let error = run_auto_compact_fixture_with_prompt(
@@ -2566,12 +2564,8 @@ mod primary_agent_tests {
         let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut sink = AutoCompactSink {
-            events: Vec::new(),
-            cancel_on_completed: None,
             cancel_on_started: Some(Arc::clone(&cancelled)),
-            make_session_read_only_on_completed: None,
-            make_session_read_only_on_tool_result: None,
-            enqueue_steering_on_completed: None,
+            ..AutoCompactSink::default()
         };
 
         let error = run_auto_compact_fixture(
@@ -2602,12 +2596,8 @@ mod primary_agent_tests {
         let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut sink = AutoCompactSink {
-            events: Vec::new(),
             cancel_on_completed: Some(Arc::clone(&cancelled)),
-            cancel_on_started: None,
-            make_session_read_only_on_completed: None,
-            make_session_read_only_on_tool_result: None,
-            enqueue_steering_on_completed: None,
+            ..AutoCompactSink::default()
         };
 
         let error = run_auto_compact_fixture(

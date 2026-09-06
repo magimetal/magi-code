@@ -949,16 +949,18 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::{
-        config::{
-            HookDefinition, HookFailurePolicy, HookSettings, InjectedContentSettings,
-            InjectedContentStyle, LspServerConfig, LspSettings,
-        },
+        config::{HookDefinition, HookFailurePolicy, HookSettings},
         hooks::HookRuntime,
+    };
+    use crate::{
+        config::{InjectedContentSettings, InjectedContentStyle, LspServerConfig, LspSettings},
         output::ActivitySender,
         providers::{ChatMessage, ProviderConversationItem},
         sessions::SessionManager,
     };
+    #[cfg(unix)]
     use serde_json::Value;
     use std::{
         fs,
@@ -1314,6 +1316,7 @@ while True:
         assert!(outside_file.exists());
     }
 
+    #[cfg(unix)]
     fn event_types(session: &crate::sessions::Session) -> Vec<String> {
         session
             .read_events()
@@ -2235,6 +2238,7 @@ while True:
         assert!(!temp.path().join("sessions").exists());
     }
 
+    #[cfg(unix)]
     fn lifecycle_payload_keys(payload: &Value) -> Vec<String> {
         let mut keys = payload
             .as_object()

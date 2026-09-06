@@ -1,4 +1,6 @@
-use super::{HerdrTransport, IPC_TIMEOUT};
+use super::HerdrTransport;
+#[cfg(unix)]
+use super::IPC_TIMEOUT;
 use std::{io, path::Path};
 
 #[cfg(unix)]

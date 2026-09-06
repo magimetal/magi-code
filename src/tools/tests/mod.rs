@@ -10,9 +10,9 @@ use serde_json::json;
 use std::{
     fs,
     sync::{Arc, Mutex},
-    thread,
-    time::Duration,
 };
+#[cfg(unix)]
+use std::{thread, time::Duration};
 use tempfile::TempDir;
 
 fn runtime() -> (TempDir, ToolRuntime) {

@@ -19,6 +19,7 @@ magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
 magi-code --api-key <KEY>         # process-local API-key override where supported; ignored for openai-codex and anthropic
 magi-code --version               # print the installed magi-code version and exit
+magi-code --update                # update this Cargo installation without starting a session
 magi-code --theme <THEME>         # appearance theme for this run
 magi-code --prompt "Prompt"       # Mission Control with an initial prompt
 magi-code --app service           # app-service JSONL protocol over stdin/stdout
@@ -56,6 +57,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | Command | Use |
 | --- | --- |
 | `/help` | Open Mission Control help, also available with `F1`. |
+| `/update` | Update with Cargo while idle, then reopen this exact session; see [Installation and updates](installation-and-updates.md#update-with-cargo). |
 | `/login` | Open Connect Provider. |
 | `/login openai-codex` | Start Codex OAuth or select it in the TUI modal. |
 | `/login custom-provider` | Configure a label, base URL, and optional API-key environment-variable name, never the key value. |

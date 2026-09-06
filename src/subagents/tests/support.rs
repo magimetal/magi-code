@@ -26,8 +26,6 @@ pub(super) use super::super::{
 pub(super) use crate::{
     agent::{AgentOutputSink, AgentSession},
     cancellation::AgentCancellation,
-    config::{HookDefinition, HookFailurePolicy, HookSettings},
-    hooks::HookRuntime,
     instructions::{InstructionFile, InstructionSourceKind},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
@@ -37,6 +35,11 @@ pub(super) use crate::{
     sessions::{SessionEvent, SessionManager},
     skills::{DiscoveredSkill, SkillDiscovery, filter_enabled_skills},
     tools::{ToolResult, ToolRuntime},
+};
+#[cfg(unix)]
+pub(super) use crate::{
+    config::{HookDefinition, HookFailurePolicy, HookSettings},
+    hooks::HookRuntime,
 };
 pub(super) use serde_json::{Value, json};
 pub(super) use std::{
@@ -583,10 +586,12 @@ impl Provider for WritingProvider {
     }
 }
 
+#[cfg(unix)]
 pub(super) struct PolicyToolProvider {
     pub(super) requests: Mutex<Vec<ProviderRequest>>,
 }
 
+#[cfg(unix)]
 impl PolicyToolProvider {
     pub(super) fn new() -> Self {
         Self {
@@ -595,6 +600,7 @@ impl PolicyToolProvider {
     }
 }
 
+#[cfg(unix)]
 impl Provider for PolicyToolProvider {
     fn stream_cancellable(
         &self,

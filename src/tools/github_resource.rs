@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{cancellation::AgentCancellation, output::redact_sensitive_text};
 use serde_json::Value;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::{path::PathBuf, sync::Mutex, sync::MutexGuard};
 use std::{
     process::{Command, Stdio},
@@ -16,17 +16,17 @@ const GH_POLL: Duration = Duration::from_millis(25);
 const GH_STDOUT_MAX_BYTES: usize = 128 * 1024;
 const GH_STDERR_MAX_BYTES: usize = 16 * 1024;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 static TEST_GH_COMMAND: Mutex<Option<PathBuf>> = Mutex::new(None);
-#[cfg(test)]
+#[cfg(all(test, unix))]
 static TEST_GH_LOCK: Mutex<()> = Mutex::new(());
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) struct TestGhCommandGuard {
     _lock: MutexGuard<'static, ()>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Drop for TestGhCommandGuard {
     fn drop(&mut self) {
         if let Ok(mut command) = TEST_GH_COMMAND.lock() {
@@ -35,14 +35,14 @@ impl Drop for TestGhCommandGuard {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn set_test_gh_command(path: PathBuf) -> TestGhCommandGuard {
     let lock = TEST_GH_LOCK.lock().unwrap();
     *TEST_GH_COMMAND.lock().unwrap() = Some(path);
     TestGhCommandGuard { _lock: lock }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn gh_command_path() -> String {
     TEST_GH_COMMAND
         .lock()
@@ -52,7 +52,7 @@ fn gh_command_path() -> String {
         .unwrap_or_else(|| "gh".to_string())
 }
 
-#[cfg(not(test))]
+#[cfg(not(all(test, unix)))]
 fn gh_command_path() -> String {
     "gh".to_string()
 }
@@ -218,6 +218,7 @@ fn append_named_array(output: &mut String, label: &str, value: Option<&Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::{fs, path::Path};
 
     #[cfg(unix)]

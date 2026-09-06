@@ -42,6 +42,7 @@ mod tool_display;
 mod tool_output_measurement;
 mod tools;
 mod tui;
+mod updates;
 
 // Intentional public API surface for the CLI crate. Keep additions and removals explicit:
 // - `run_from_env()` and `run_from_env_with_exit_code()` are the supported binary entrypoints.

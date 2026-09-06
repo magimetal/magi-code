@@ -5,6 +5,23 @@ fn usage_error(message: impl Into<String>) -> AppError {
     AppError::usage(anyhow::anyhow!(message.into()))
 }
 
+pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
+    if args.app.is_some()
+        || args.command.is_some()
+        || args.initial_prompt.is_some()
+        || args.provider.is_some()
+        || args.model.is_some()
+        || args.api_key.is_some()
+        || args.theme.is_some()
+        || args.no_session
+        || args.continue_session
+        || args.resume.is_some()
+    {
+        return Err(usage_error("--update must be used alone"));
+    }
+    Ok(())
+}
+
 pub(super) fn validate_app_launch(args: &CliArgs) -> AppResult<()> {
     if args.app.is_none() {
         return Ok(());
@@ -167,6 +184,29 @@ pub(super) fn validate_tui_launch() -> AppResult<()> {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn update_requires_standalone_maintenance_invocation() {
+        assert!(validate_update_launch(&CliArgs::parse_from(["magi-code", "--update"])).is_ok());
+        for flags in [
+            vec!["--app", "service"],
+            vec!["--prompt", "hello"],
+            vec!["--resume", "session"],
+            vec!["--continue"],
+            vec!["--no-session"],
+            vec!["--model", "model"],
+            vec!["--provider", "anthropic"],
+            vec!["--api-key", "unused-fixture"],
+            vec!["--theme", "matrix"],
+            vec!["sessions", "repair-permissions", "--dry-run"],
+        ] {
+            let args = CliArgs::parse_from(["magi-code", "--update"].into_iter().chain(flags));
+            assert!(matches!(
+                validate_update_launch(&args),
+                Err(AppError::Usage(_))
+            ));
+        }
+    }
 
     #[test]
     fn initial_prompt_accepts_text_and_rejects_blank_text() {

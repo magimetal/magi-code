@@ -99,6 +99,10 @@ Provider-injection visibility uses separate `automation.hooks.injected_content` 
 - `$` anywhere suggests enabled skills and inserts literal tags such as `$rust-dev`. Tags do not auto-load skills or add provider/session metadata.
 - `#` anywhere suggests `#tree` and `#git-status`. Acceptance only inserts text; it does not run commands or submit. After top-level submission in Mission Control, exact tags expand through guarded bash in cwd into bounded context, including failures. See [prompt context](commands-and-interfaces.md#add-prompt-context).
 
+### Updates
+
+After the first frame and every four hours, a bounded background check announces newer stable crates.io versions. `/update` requires idle state, leaves the TUI for Cargo's build output, and reopens the exact session only after cleanup and a successful update. It never replays the initial prompt. See [Installation and updates](installation-and-updates.md#update-with-cargo) for platform behavior, supported installations, and recovery.
+
 ### Fast mode
 
 `/fast`, `/fast on`, and `/fast off` change the global setting while idle; `/fast status` and invalid usage work during a run. Writes run off the UI loop; memory changes only after disk success. Pending writes block another mutation, new prompt, or compaction and restore input, while status/help/quit stay usable. Accepted writes settle during cleanup. The startup snapshot is authoritative and successful writes update it for later work.

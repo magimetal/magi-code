@@ -33,7 +33,9 @@ use std::{
 #[cfg(unix)]
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
+#[cfg(unix)]
 pub(crate) const SESSION_EXPORT_MAX_MEMBERS: usize = 10_000;
+#[cfg(unix)]
 pub(crate) const SESSION_EXPORT_MAX_SOURCE_BYTES: u64 = 1024 * 1024 * 1024;
 #[cfg(unix)]
 const SESSION_EXPORT_MAX_WARNINGS: usize = 64;
@@ -65,6 +67,7 @@ struct ExportManifest {
     graph_nodes: usize,
 }
 
+#[cfg(unix)]
 const SESSION_EXPORT_MAX_LOCKS: usize = 64;
 
 #[cfg(unix)]
@@ -292,6 +295,7 @@ pub(crate) fn export_session_with_cancellation(
 ) -> anyhow::Result<SessionExportReport> {
     #[cfg(not(unix))]
     {
+        let _ = (manager, session, destination, cancellation);
         anyhow::bail!(
             "session export is Unix-only because private permissions cannot be guaranteed"
         )
@@ -391,6 +395,7 @@ pub(crate) fn export_session_with_cancellation(
 pub(crate) fn export_destination(root: &Path, session_id: &str) -> anyhow::Result<PathBuf> {
     #[cfg(not(unix))]
     {
+        let _ = (root, session_id);
         anyhow::bail!(
             "session export is Unix-only because private permissions cannot be guaranteed"
         )
@@ -421,28 +426,22 @@ pub(crate) fn export_destination(root: &Path, session_id: &str) -> anyhow::Resul
 /// runtime historically creates it before the session store), but the export
 /// directory itself is always owner-private. Existing unsafe directories are
 /// rejected rather than repaired implicitly.
+#[cfg(unix)]
 pub(crate) fn prepare_export_directory(root: &Path) -> anyhow::Result<PathBuf> {
-    #[cfg(not(unix))]
-    {
-        anyhow::bail!("session export private permissions are unsupported on this platform")
-    }
-    #[cfg(unix)]
-    {
-        ensure_export_root(root)?;
-        let exports = root.join("exports");
-        match fs::symlink_metadata(&exports) {
-            Ok(_) => validate_export_directory(&exports)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                use std::os::unix::fs::DirBuilderExt;
-                let mut builder = fs::DirBuilder::new();
-                builder.mode(0o700);
-                builder.create(&exports)?;
-                validate_export_directory(&exports)?;
-            }
-            Err(error) => return Err(error.into()),
+    ensure_export_root(root)?;
+    let exports = root.join("exports");
+    match fs::symlink_metadata(&exports) {
+        Ok(_) => validate_export_directory(&exports)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = fs::DirBuilder::new();
+            builder.mode(0o700);
+            builder.create(&exports)?;
+            validate_export_directory(&exports)?;
         }
-        Ok(exports)
+        Err(error) => return Err(error.into()),
     }
+    Ok(exports)
 }
 #[cfg(unix)]
 fn ensure_export_root(root: &Path) -> anyhow::Result<()> {

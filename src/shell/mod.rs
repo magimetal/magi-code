@@ -130,6 +130,11 @@ pub fn handle_builtin(
     state: &mut ShellState,
 ) -> anyhow::Result<String> {
     match command {
+        BuiltInCommand::Update => {
+            anyhow::bail!(
+                "/update requires idle Mission Control; use magi-code --update outside the service"
+            )
+        }
         BuiltInCommand::Fast => handle_fast_mode_builtin(arg, state),
         BuiltInCommand::Compact => handle_compact_builtin(arg, state),
         BuiltInCommand::Changes => handle_changes_builtin(state),
