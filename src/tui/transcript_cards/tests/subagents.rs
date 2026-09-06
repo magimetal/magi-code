@@ -555,10 +555,11 @@ fn subagent_cache_fallback_survives_waiting_and_unknown_usage_without_changing_t
                 .trim_start()
                 .starts_with('╰')
         );
-        assert_ne!(
-            lines[intent_row + 6].line.spans[0].style.bg,
-            lines[intent_row].line.spans[0].style.bg
-        );
+        let feed_spans = &lines[intent_row + 6].line.spans;
+        let body_background = lines[intent_row].line.spans[0].style.bg;
+        assert_eq!(feed_spans[0].style.bg, body_background);
+        assert_eq!(feed_spans.last().unwrap().style.bg, body_background);
+        assert_ne!(feed_spans[1].style.bg, body_background);
         let untouched = cards[0]
             .children
             .iter()

@@ -1,6 +1,59 @@
 use super::*;
 
 #[test]
+fn subagent_feed_background_has_two_cell_card_body_gutters() {
+    use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+
+    let mut state = MissionControlState {
+        subagent_card_rows: 3,
+        ..Default::default()
+    };
+    append_subagent_card_batch(&mut state, "feed-gutters", &[ActivityStatus::Running]);
+    add_subagent_card_tool_activity(
+        &mut state,
+        &ActivityId::new("feed-gutters/g1"),
+        "feed-gutters/bash",
+        "bash",
+        "bash git diff --stat with a long description",
+    );
+    let theme = MissionControlTheme::default();
+    for width in [24, 80] {
+        let lines = visual_lines(&state, width);
+        let feed_start = lines
+            .iter()
+            .position(|line| line.copy_text.contains("bash •"))
+            .expect("populated feed row");
+        for (index, line) in lines[feed_start..feed_start + 3].iter().enumerate() {
+            assert_eq!(line.line.width(), usize::from(width));
+            assert_eq!(line.copy_text.trim().is_empty(), index > 0);
+            let area = Rect::new(0, 0, width, 1);
+            let mut buffer = Buffer::empty(area);
+            line.line.clone().render(area, &mut buffer);
+            for x in 0..width {
+                let expected = if x < 2 || x >= width - 2 {
+                    theme.surface_panel()
+                } else {
+                    theme.surface_background()
+                };
+                assert_eq!(
+                    buffer[(x, 0)].bg,
+                    expected,
+                    "width={width} row={index} x={x}"
+                );
+            }
+        }
+        for line in [&lines[feed_start - 1], &lines[feed_start + 3]] {
+            assert!(
+                line.line
+                    .spans
+                    .iter()
+                    .all(|span| span.style.bg == Some(theme.surface_panel()))
+            );
+        }
+    }
+}
+
+#[test]
 fn subagent_card_rows_deduplicate_tool_names_and_format_reasoning_counts() {
     let mut state = MissionControlState::default();
     append_subagent_card_batch(&mut state, "row-format", &[ActivityStatus::Running]);
