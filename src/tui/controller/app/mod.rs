@@ -125,6 +125,26 @@ impl DrainLoopBudgetState {
         !self.draw_before_next_drain
     }
 
+    fn defer_animation_draw_for_queued_input(
+        &mut self,
+        animation_only: bool,
+        input_queued: bool,
+        startup_paint_pending: bool,
+    ) -> bool {
+        if !animation_only
+            || !input_queued
+            || startup_paint_pending
+            || self.draw_before_next_drain
+            || self.input_paint_barrier
+        {
+            return false;
+        }
+        // Reuse the next-loop paint barrier without recording input latency:
+        // even an ignored event must paint before another drain or input turn.
+        self.input_paint_barrier = true;
+        true
+    }
+
     fn request_input_paint(
         &mut self,
         redraw_intent: &mut RedrawIntent,
@@ -1267,9 +1287,6 @@ impl MissionControlApp {
             let rainbow_advanced =
                 tick_fast_mode_rainbow(&mut state, &mut last_fast_mode_rainbow, now);
             let activity_advanced = state.tick_activity_motion(now);
-            if rainbow_advanced || activity_advanced {
-                redraw_intent.request_immediate();
-            }
             if post_drain.skip_loop && !rainbow_advanced && !activity_advanced {
                 continue;
             }
@@ -1287,7 +1304,21 @@ impl MissionControlApp {
                 last_prompt_cursor_blink = Instant::now();
                 redraw_intent.request_immediate();
             }
-            if should_draw_frame(redraw_intent) {
+            let animation_advanced = rainbow_advanced || activity_advanced;
+            let animation_only = animation_advanced && redraw_intent == RedrawIntent::None;
+            if animation_advanced {
+                redraw_intent.request_immediate();
+            }
+            // This loop is the only input consumer, so queued input remains
+            // available for the nonblocking receive below. Do not wait for input.
+            let defer_animation_draw = drain_budget_state.defer_animation_draw_for_queued_input(
+                animation_only,
+                !pending_input_events.is_empty() || !input_events.receiver.is_empty(),
+                self.pending_startup_prompt
+                    .as_ref()
+                    .is_some_and(|pending| !pending.painted),
+            );
+            if should_draw_frame(redraw_intent) && !defer_animation_draw {
                 let continue_after_pending_draw = draw_frame(
                     &mut terminal,
                     &mut state,
@@ -1710,6 +1741,117 @@ impl MissionControlApp {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn animation_draw_coalesces_one_queued_input_turn_even_when_ignored() {
+        for text in ["x", ""] {
+            let mut ui_state = state::MissionControlState {
+                focus_pane: state::TuiFocusPane::Prompt,
+                color_enabled: true,
+                ..Default::default()
+            };
+            let now = Instant::now();
+            let mut last_tick = Some(now - FAST_MODE_RAINBOW_FRAME_INTERVAL);
+            assert!(tick_fast_mode_rainbow(&mut ui_state, &mut last_tick, now));
+            let phase = ui_state.welcome_animation_phase;
+            let mut redraw = RedrawIntent::Immediate;
+            let mut budget = DrainLoopBudgetState::default();
+            let (input_sender, input_receiver) = bounded(2);
+            input_sender
+                .send(TerminalInputEvent::KeyBurst(text.to_string()))
+                .unwrap();
+            input_sender
+                .send(TerminalInputEvent::KeyBurst("later".to_string()))
+                .unwrap();
+            assert!(budget.defer_animation_draw_for_queued_input(
+                true,
+                !input_receiver.is_empty(),
+                false,
+            ));
+            let temp = tempfile::TempDir::new().unwrap();
+            let (sender, receiver) = bounded(1);
+            let mut app = test_app(&temp, sender.clone());
+            let area = test_area();
+            let mut candidates = Vec::new();
+            let mut clipboard = TestClipboard {
+                succeed: true,
+                copied: Vec::new(),
+            };
+            sender.send(TuiEvent::Done).unwrap();
+            let revision = ui_state.prompt_content_revision();
+            if let Some(command) = classify_prompt_key_burst_event(
+                input_receiver.try_recv().unwrap(),
+                &ui_state,
+                area,
+                &candidates,
+            ) {
+                app.reduce_input_command(
+                    command,
+                    &mut ui_state,
+                    &mut actions::ActionContext {
+                        receiver: &receiver,
+                        autocomplete_candidates: &mut candidates,
+                        clipboard: &mut clipboard,
+                        last_area: area,
+                    },
+                    revision,
+                );
+            }
+            // The next loop must paint, including the classifier's early-continue
+            // path, before either queued input or control work can run again.
+            assert!(budget.input_paint_barrier_pending());
+            assert!(!budget.defer_animation_draw_for_queued_input(true, true, false));
+            assert_eq!(budget.input_paint_started, None);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+                    .unwrap();
+            let mut last_area = area;
+            draw_frame(
+                &mut terminal,
+                &mut ui_state,
+                &mut last_area,
+                &receiver,
+                &mut redraw,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(ui_state.prompt_plain_text(), text);
+            assert_eq!(ui_state.welcome_animation_phase, phase);
+            assert_eq!(input_receiver.len(), 1);
+            assert_eq!(receiver.len(), 1);
+            assert!(!budget.input_paint_barrier_pending());
+            assert!(!should_draw_frame(redraw));
+        }
+    }
+
+    #[test]
+    fn animation_coalescing_preserves_existing_draw_and_startup_barriers() {
+        let mut budget = DrainLoopBudgetState::default();
+        assert!(!budget.defer_animation_draw_for_queued_input(false, true, false));
+        assert!(!budget.defer_animation_draw_for_queued_input(true, false, false));
+        assert!(!budget.defer_animation_draw_for_queued_input(true, true, true));
+        assert!(!budget.input_paint_barrier_pending());
+
+        let outcome = DrainOutcome {
+            exhausted: true,
+            result: DrainResult {
+                changed: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(budget.apply_outcome(&outcome));
+        assert!(!budget.defer_animation_draw_for_queued_input(true, true, false));
+        assert!(!budget.should_drain_at_loop_top());
+        assert!(budget.after_draw());
+
+        let mut redraw = RedrawIntent::None;
+        let received = Instant::now();
+        budget.request_input_paint_at(&mut redraw, received);
+        assert!(!budget.defer_animation_draw_for_queued_input(true, true, false));
+        assert_eq!(budget.input_paint_started, Some(received));
+        assert!(budget.input_paint_barrier_pending());
+    }
 
     struct TestClipboard {
         succeed: bool,

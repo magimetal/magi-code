@@ -1,4 +1,7 @@
-use crate::tui::{state::MissionControlState, theme::MissionControlTheme};
+use crate::tui::{
+    state::{MissionControlState, WelcomeRenderCache},
+    theme::MissionControlTheme,
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -36,6 +39,106 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     }
     let theme = state.theme;
     let width = area.width.saturating_sub(2).clamp(1, 76);
+    let key = (theme, width, area.height);
+    let logo_phase = state
+        .welcome_animation_active()
+        .then_some(state.welcome_animation_phase);
+    let mut cached = state.welcome_render_cache.borrow_mut();
+    if cached.as_ref().is_none_or(|cache| {
+        cache.key != key || cache.update_version != state.available_update_version
+    }) {
+        let (update_notice, update_height) = welcome_update_notice(width, state);
+        let welcome_height = area.height.saturating_sub(update_height);
+        let compact = width < 44 || welcome_height < 26;
+        let mut lines = welcome_lines(width, compact, welcome_height, state);
+        let height = (lines.len() as u16).min(welcome_height);
+        let logo_height = if compact { 1 } else { 3 };
+        // Short update layouts can remove the logo to retain the invitation.
+        let logo_height = if update_notice.is_some() {
+            logo_height.min(welcome_height.saturating_sub(2))
+        } else {
+            logo_height
+        };
+        let body = lines.split_off(usize::from(logo_height));
+        *cached = Some(WelcomeRenderCache {
+            key,
+            update_version: state.available_update_version.clone(),
+            update_notice,
+            update_height,
+            compact,
+            logo_phase,
+            logo: Paragraph::new(lines).style(theme.pane()),
+            body: Paragraph::new(body).style(theme.pane()),
+            height,
+            logo_height,
+        });
+    }
+    let cache = cached.as_mut().expect("welcome layout cached");
+    if cache.logo_phase != logo_phase {
+        cache.logo = Paragraph::new(welcome_logo_lines(cache.compact, state)).style(theme.pane());
+        cache.logo_phase = logo_phase;
+    }
+    let height = cache.height.min(area.height);
+    let content = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y
+            + area
+                .height
+                .saturating_sub(height.saturating_add(cache.update_height))
+                / 2,
+        width,
+        height,
+    );
+    if state.welcome_animation_active() {
+        draw_rain(frame, area, content, theme, state.welcome_animation_phase);
+    }
+    // Clear retains the exact opaque background and resets underlying styles.
+    frame.render_widget(Clear, content);
+    let logo_height = cache.logo_height.min(height);
+    frame.render_widget(
+        &cache.logo,
+        Rect::new(content.x, content.y, width, logo_height),
+    );
+    frame.render_widget(
+        &cache.body,
+        Rect::new(
+            content.x,
+            content.y + logo_height,
+            width,
+            height - logo_height,
+        ),
+    );
+    if let Some(notice) = &cache.update_notice {
+        let notice_area = Rect::new(
+            content.x,
+            content.bottom().saturating_add(1).min(area.bottom()),
+            width,
+            cache.update_height.saturating_sub(1).min(
+                area.bottom()
+                    .saturating_sub(content.bottom().saturating_add(1)),
+            ),
+        );
+        frame.render_widget(Clear, notice_area);
+        frame.render_widget(notice, notice_area);
+    }
+}
+
+fn welcome_logo_lines(compact: bool, state: &MissionControlState) -> Vec<Line<'static>> {
+    if compact {
+        vec![logo_line("MAGI CODE", state).centered()]
+    } else {
+        LOGO[..3]
+            .iter()
+            .map(|row| logo_line(row, state).centered())
+            .collect()
+    }
+}
+
+fn welcome_update_notice(
+    width: u16,
+    state: &MissionControlState,
+) -> (Option<Paragraph<'static>>, u16) {
+    let theme = state.theme;
     let update_lines = state.available_update_version.as_ref().map(|version| {
         vec![
             Line::styled(
@@ -61,22 +164,36 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
             .sum();
         u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(3)
     });
-    let welcome_height = area.height.saturating_sub(update_height);
-    let compact = width < 44 || welcome_height < 26;
+    let notice = update_lines.map(|lines| {
+        Paragraph::new(lines)
+            .style(theme.pane())
+            .centered()
+            .wrap(Wrap { trim: true })
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(theme.text_accent())),
+            )
+    });
+    (notice, update_height)
+}
+
+fn welcome_lines(
+    width: u16,
+    compact: bool,
+    welcome_height: u16,
+    state: &MissionControlState,
+) -> Vec<Line<'static>> {
+    let theme = state.theme;
     let accent = Style::default().fg(theme.text_accent());
     let command = Style::default()
         .fg(theme.text_command())
         .add_modifier(Modifier::BOLD);
-    let mut lines = Vec::new();
-    if compact {
-        lines.push(logo_line("MAGI CODE", state).centered());
-    } else {
-        for (index, row) in LOGO.into_iter().enumerate() {
-            lines.push(if index < 3 {
-                logo_line(row, state).centered()
-            } else {
-                Line::styled(row, accent).centered()
-            });
+    let mut lines = welcome_logo_lines(compact, state);
+    if !compact {
+        for row in &LOGO[3..] {
+            lines.push(Line::styled(*row, accent).centered());
         }
         lines.push(Line::default());
         for row in [r"(\_/)", r"( •_•)", r"/ >_ "] {
@@ -111,56 +228,13 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
             }
         }
     }
-    if update_lines.is_some() {
+    if state.available_update_version.is_some() {
         // On short panes, keep the invitation and update visible before extra help.
         lines.truncate(usize::from(welcome_height.saturating_sub(2)));
     }
     lines.push(Line::default());
     lines.push(Line::styled("Type a prompt below to begin.", theme.muted(false)).centered());
-    let height = u16::try_from(lines.len())
-        .unwrap_or(u16::MAX)
-        .min(welcome_height);
-    let content = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y
-            + area
-                .height
-                .saturating_sub(height.saturating_add(update_height))
-                / 2,
-        width,
-        height,
-    );
-    if state.welcome_animation_active() {
-        draw_rain(frame, area, theme, state.welcome_animation_phase);
-    }
-    // Keep a quiet, opaque reading area over the moving background.
-    frame.render_widget(Clear, content);
-    frame.render_widget(Paragraph::new(lines).style(theme.pane()), content);
-    if let Some(lines) = update_lines {
-        let notice = Rect::new(
-            content.x,
-            content.bottom().saturating_add(1).min(area.bottom()),
-            width,
-            update_height.saturating_sub(1).min(
-                area.bottom()
-                    .saturating_sub(content.bottom().saturating_add(1)),
-            ),
-        );
-        frame.render_widget(Clear, notice);
-        frame.render_widget(
-            Paragraph::new(lines)
-                .style(theme.pane())
-                .centered()
-                .wrap(Wrap { trim: true })
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .border_type(BorderType::Rounded)
-                        .border_style(accent),
-                ),
-            notice,
-        );
-    }
+    lines
 }
 
 fn logo_line(text: &str, state: &MissionControlState) -> Line<'static> {
@@ -181,7 +255,13 @@ fn logo_line(text: &str, state: &MissionControlState) -> Line<'static> {
 
 // Original, deterministic character rain: no particles, RNG state or allocations.
 // Work is bounded by the visible width and a short tail per column.
-fn draw_rain(frame: &mut Frame<'_>, area: Rect, theme: MissionControlTheme, phase: usize) {
+fn draw_rain(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    opaque_content: Rect,
+    theme: MissionControlTheme,
+    phase: usize,
+) {
     const GLYPHS: &[u8] = b"01.:|+*";
     for column in (0..area.width).step_by(3) {
         let seed = usize::from(column).wrapping_mul(2654435761);
@@ -195,13 +275,17 @@ fn draw_rain(frame: &mut Frame<'_>, area: Rect, theme: MissionControlTheme, phas
             else {
                 continue;
             };
+            let position = (area.x + column, area.y + row as u16);
+            if opaque_content.contains(position.into()) {
+                continue;
+            }
             let color = if tail == 0 {
                 theme.text_accent()
             } else {
                 theme.text_muted()
             };
             let glyph = GLYPHS[seed.wrapping_add(row).wrapping_add(phase / 6) % GLYPHS.len()];
-            frame.buffer_mut()[(area.x + column, area.y + row as u16)]
+            frame.buffer_mut()[position]
                 .set_char(char::from(glyph))
                 .set_style(Style::default().fg(color).add_modifier(Modifier::DIM));
         }
@@ -216,6 +300,192 @@ mod tests {
         state::MissionControlState,
     };
     use ratatui::{Terminal, backend::TestBackend};
+
+    // The original single-paragraph composition, without either optimization.
+    fn draw_fresh_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+        if area.is_empty() {
+            return;
+        }
+        let width = area.width.saturating_sub(2).clamp(1, 76);
+        let lines = welcome_lines(width, width < 44 || area.height < 26, area.height, state);
+        let height = (lines.len() as u16).min(area.height);
+        let content = Rect::new(
+            area.x + area.width.saturating_sub(width) / 2,
+            area.y + area.height.saturating_sub(height) / 2,
+            width,
+            height,
+        );
+        if state.welcome_animation_active() {
+            draw_rain(
+                frame,
+                area,
+                Rect::default(),
+                state.theme,
+                state.welcome_animation_phase,
+            );
+        }
+        frame.render_widget(Clear, content);
+        frame.render_widget(Paragraph::new(lines).style(state.theme.pane()), content);
+    }
+
+    #[test]
+    fn welcome_cache_updates_notice_when_added_changed_removed_or_resized() {
+        let mut state = MissionControlState::default();
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        let mut fresh = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        for (version, width, height) in [
+            (None, 100, 40),
+            (Some("99.0.0"), 100, 40),
+            (Some("99.1.0"), 100, 40),
+            (Some("99.1.0"), 80, 30),
+            (Some("99.1.0"), 40, 28),
+            (Some("99.1.0"), 40, 23),
+            (Some("99.1.0"), 1, 1),
+            (Some("99.1.0"), 100, 6),
+            (Some("99.1.0"), 100, 7),
+            (None, 100, 40),
+            (Some("99.2.0"), 100, 40),
+        ] {
+            state.available_update_version = version.map(str::to_owned);
+            let area = Rect::new(0, 0, width, height);
+            for phase in [0, 1, 2] {
+                state.welcome_animation_phase = phase;
+                terminal
+                    .draw(|frame| draw_welcome(frame, area, &state))
+                    .unwrap();
+                let fresh_state = MissionControlState {
+                    available_update_version: version.map(str::to_owned),
+                    welcome_animation_phase: phase,
+                    ..Default::default()
+                };
+                fresh
+                    .draw(|frame| draw_welcome(frame, area, &fresh_state))
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                assert_eq!(
+                    buffer,
+                    fresh.backend().buffer(),
+                    "version={version:?}, area={area:?}"
+                );
+                if width >= 40 && height >= 23 {
+                    if let Some(version) = version {
+                        let notice =
+                            find_text(buffer, &format!("magi-code {version} is available."))
+                                .unwrap();
+                        let invitation =
+                            find_text(buffer, "Type a prompt below to begin.").unwrap();
+                        assert!(notice.1 > invitation.1);
+                    } else {
+                        assert!(find_text(buffer, "is available.").is_none());
+                        assert!(find_text(buffer, LOGO[0]).is_some());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn welcome_cache_matches_fresh_render_across_visual_changes() {
+        use crate::appearance::{ColorDepth, RuntimeAppearance};
+
+        let mut state = MissionControlState::default();
+        let mut cached = Terminal::new(TestBackend::new(110, 44)).unwrap();
+        let mut fresh = Terminal::new(TestBackend::new(110, 44)).unwrap();
+        for (depth, custom_theme) in [
+            (ColorDepth::TrueColor, false),
+            (ColorDepth::TrueColor, true),
+            (ColorDepth::Ansi256, true),
+            (ColorDepth::None, false),
+        ] {
+            let mut appearance = RuntimeAppearance::default();
+            appearance.policy.depth = depth;
+            if custom_theme {
+                let mut theme = (*appearance.theme).clone();
+                theme.roles.surface_background = opaline::OpalineColor::new(12, 34, 56);
+                theme.roles.standard_styles.dimmed = opaline::OpalineStyle::new()
+                    .with_fg(opaline::OpalineColor::new(210, 180, 150))
+                    .with_bg(opaline::OpalineColor::new(60, 40, 20));
+                theme.roles.standard_styles.dimmed.italic = true;
+                appearance = appearance.with_resolved_theme(theme);
+            }
+            state.theme = MissionControlTheme::from_runtime_appearance(&appearance, 1);
+            for (width, height) in [
+                (100, 34),
+                (78, 26),
+                (45, 26),
+                (46, 25),
+                (40, 23),
+                (1, 1),
+                (8, 3),
+                (100, 34),
+            ] {
+                for (reduced_motion, color_enabled) in
+                    [(false, true), (true, true), (false, false), (false, true)]
+                {
+                    state.reduced_motion = reduced_motion;
+                    state.color_enabled = color_enabled;
+                    for phase in [0, 0, 12, 12, usize::MAX, 0] {
+                        state.welcome_animation_phase = phase;
+                        // Moving the pane must not leave cached content at its old position.
+                        for (x, y) in [(0, 0), (3, 2)] {
+                            let area = Rect::new(x, y, width, height);
+                            cached
+                                .draw(|frame| draw_welcome(frame, area, &state))
+                                .unwrap();
+                            fresh
+                                .draw(|frame| draw_fresh_welcome(frame, area, &state))
+                                .unwrap();
+                            assert_eq!(
+                                cached.backend().buffer(),
+                                fresh.backend().buffer(),
+                                "depth={depth:?}, area={area:?}, phase={phase}, reduced={reduced_motion}, color={color_enabled}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn welcome_rain_leaves_occluded_cells_untouched_and_preserves_visible_rain() {
+        let mut full = Terminal::new(TestBackend::new(44, 24)).unwrap();
+        let mut clipped = Terminal::new(TestBackend::new(44, 24)).unwrap();
+        let area = Rect::new(2, 3, 40, 20);
+        let theme = MissionControlTheme::default();
+        let mut hidden_rain_cells = 0;
+        for opaque in [Rect::new(8, 6, 20, 10), area, Rect::default()] {
+            for phase in 0..40 {
+                full.draw(|frame| draw_rain(frame, area, Rect::default(), theme, phase))
+                    .unwrap();
+                clipped
+                    .draw(|frame| draw_rain(frame, area, opaque, theme, phase))
+                    .unwrap();
+                for y in 0..24 {
+                    for x in 0..44 {
+                        let position = (x, y);
+                        if opaque.contains(position.into()) {
+                            assert_eq!(
+                                &clipped.backend().buffer()[position],
+                                &ratatui::buffer::Cell::default()
+                            );
+                            hidden_rain_cells +=
+                                usize::from(full.backend().buffer()[position].symbol() != " ");
+                        } else {
+                            assert_eq!(
+                                full.backend().buffer()[position],
+                                clipped.backend().buffer()[position]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            hidden_rain_cells > 0,
+            "exercise rain that would have been overwritten"
+        );
+    }
 
     #[test]
     fn empty_transcript_shows_welcome_and_theme_colored_commands() {
