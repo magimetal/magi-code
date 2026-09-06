@@ -1812,7 +1812,7 @@ fn grep_match_line(line: &str) -> DisplayLine {
 
 fn tool_display_line(spans: Vec<DisplaySpan>) -> DisplayLine {
     use unicode_segmentation::UnicodeSegmentation;
-    let line = DisplayLine { spans };
+    let line = DisplayLine { spans, table: None };
     let text = line.plain_text();
     let mut boundary = 0;
     for span in line.spans.iter().take(line.spans.len().saturating_sub(1)) {

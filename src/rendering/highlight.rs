@@ -96,7 +96,7 @@ fn highlight_line(
     if spans.is_empty() {
         DisplayLine::from_span("", DisplayRole::FallbackCode)
     } else {
-        DisplayLine { spans }
+        DisplayLine { spans, table: None }
     }
 }
 

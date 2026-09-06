@@ -688,3 +688,59 @@ fn pointer_selection_keeps_trailing_zero_width_with_full_row_grapheme() {
         Some(expected.to_string())
     );
 }
+
+#[test]
+fn assistant_markdown_tables_resize_and_copy_visible_cells() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text:
+            "Before\n\n| Name | Value |\n| :--- | ---: |\n| alpha | 界é |\n| beta | 123 |\n\nAfter"
+                .into(),
+    });
+    for width in [80, 24, 12, 4, 1, 80] {
+        let lines = visual_lines(&state, width);
+        let copied = visual_text_for_width(&state, width);
+        // Wrapped tables copy their visible grid; recover each column separately.
+        let table_rows: Vec<_> = lines
+            .iter()
+            .filter(|line| line.copy_text.contains('│'))
+            .collect();
+        let mut content = copied.clone();
+        if !table_rows.is_empty() {
+            for column in 0..2 {
+                for row in &table_rows {
+                    content.push_str(row.copy_text.split('│').nth(column).unwrap());
+                }
+            }
+        }
+        let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
+        for text in [
+            "Before", "Name", "Value", "alpha", "界é", "beta", "123", "After",
+        ] {
+            assert!(
+                compact.contains(text),
+                "width {width}, missing {text}: {copied:?}"
+            );
+        }
+        if width >= 24 {
+            let table_rows: Vec<_> = lines
+                .iter()
+                .filter(|line| line.copy_text.contains('│'))
+                .collect();
+            assert_eq!(table_rows.len(), 3);
+            let columns: Vec<_> = table_rows
+                .iter()
+                .map(|line| {
+                    let text = line_text(&line.line);
+                    UnicodeWidthStr::width(text.split('│').next().unwrap())
+                })
+                .collect();
+            assert!(columns.iter().all(|column| *column == columns[0]));
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| line.line.width() <= usize::from(width))
+            );
+        }
+    }
+}

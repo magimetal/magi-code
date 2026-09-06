@@ -587,7 +587,7 @@ impl MissionControlState {
                 }
             }
         }
-        DisplayLine { spans }
+        DisplayLine { spans, table: None }
     }
 
     pub(crate) fn scroll_help_up_by(
