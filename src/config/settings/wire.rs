@@ -18,7 +18,7 @@ use super::{
     },
     helpers::default_file_autocomplete_respects_gitignore,
     providers::{ProviderStreamSettings, SelectedModelSettings, TtsrSettings},
-    services::{LspSettings, McpServersSettings},
+    services::LspSettings,
     tools::{SubagentsToolSettings, ToolSettings},
 };
 use crate::config::{CustomProviderConfig, HookSettings};
@@ -187,7 +187,7 @@ struct CapabilitiesSettingsSchema {
     tools: ToolSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(!skip_serializing_if)]
-    mcp: McpServersSettings,
+    mcp_approvals: BTreeMap<String, BTreeMap<String, bool>>,
     #[serde(default, skip_serializing_if = "LspSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     lsp: LspSettings,
@@ -428,7 +428,7 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
         "capabilities",
         &CapabilitiesSettingsSchema {
             tools,
-            mcp: settings.mcp_servers.clone(),
+            mcp_approvals: settings.mcp_approvals.clone(),
             lsp: settings.lsp.clone(),
         },
     )?;
@@ -530,6 +530,12 @@ fn migrate_to_v2(value: Value) -> anyhow::Result<Value> {
             target.insert(key.clone(), value.clone());
         }
     }
+    if let Some(capabilities) = target
+        .get_mut("capabilities")
+        .and_then(Value::as_object_mut)
+    {
+        capabilities.remove("mcp");
+    }
 
     let mut agent = Map::new();
     let mut model = source
@@ -587,7 +593,6 @@ fn migrate_to_v2(value: Value) -> anyhow::Result<Value> {
 
     let mut capabilities = Map::new();
     copy_group_if_present(&mut capabilities, "tools", source, "tools");
-    copy_group_if_present(&mut capabilities, "mcp", source, "mcp_servers");
     copy_group_if_present(&mut capabilities, "lsp", source, "lsp");
     if !capabilities.is_empty() {
         merge_group(&mut target, "capabilities", Value::Object(capabilities));
@@ -848,7 +853,8 @@ fn settings_from_normalized_value(value: &Value) -> anyhow::Result<Settings> {
         instructions: knowledge.instructions,
         skills: knowledge.skills,
         custom_providers: providers.custom,
-        mcp_servers: capabilities.mcp,
+        mcp_servers: BTreeMap::new(),
+        mcp_approvals: capabilities.mcp_approvals,
         lsp: capabilities.lsp,
         integrations: automation.integrations,
         tui: parse_group(group_object(root, "interface", "interface")?, "tui")?,

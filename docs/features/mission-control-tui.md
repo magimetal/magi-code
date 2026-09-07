@@ -153,17 +153,17 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Ctrl-C` | Copy non-empty selection through OSC52; otherwise clear input, or exit if empty. |
 | `Ctrl-D` | Exit. |
 | `Alt-A` | Hide/show right column and rail; hiding moves its focus to Transcript, showing keeps focus. Not persisted. |
-| `Alt-P` | Focus Prompt and close help. |
+| `Alt-P` | Cycle primary agent selection. |
 | `Esc` | Focus Prompt, close help/modal, or cancel a modal action; provider Saving cannot be cancelled. |
 | `Tab` | Cycle Prompt/Transcript/Activity Tree or Prompt/Transcript/Summary/Session files, revealing the column if hidden; accept autocomplete; move modal focus. |
 | `Alt-1` / `Alt-2` | Select Activity/Summary; Activity preserves focus unless leaving focused Summary, Summary returns focus to Prompt. |
-| `Shift-Tab` | Cycle primary agent; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
+| `Shift-Tab` | Cycle panes backwards, reversing Tab's pane order and revealing the column if hidden; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
 | `Ctrl-T` | Focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Activity-focused/transcript-focused columns; `Alt-Right`/`Alt-Left` are terminal-dependent aliases. |
 | `F1` or `/help` | Toggle/open help. |
-| `Alt-E` / `Alt-C` | Expand/collapse activities; during startup `Alt-C` cancels the queue, during a run it requests cancellation. Never submits editor text. |
+| `Alt-E` / `Alt-C` | Expand/collapse activities; during startup `Alt-C` cancels the queue; during a run it restores queued steering for editing, or requests cancellation when none is queued. Never submits editor text. |
 | `Alt-F` / `Alt-R` | Select first failed/running activity. |
 | Left click / drag | Position/select prompt text; elsewhere select transcript text, disclose metadata, or use subagent controls. Live viewer consumes mouse input: wheel scrolls and clicks switch sibling tabs. |
 | Terminal paste | Apply the normalization, collapse, and byte-limit rules above. |
 
-While cancellation is actionable, the prompt border shows `[Alt-C] to cancel`. Cancellation settles at safe runtime boundaries; an already-started blocking provider request or tool may finish its call before the next prompt is accepted.
+With steering queued, the prompt border shows `[Alt-C] to edit steering`. Alt-C removes all queued messages and restores them to the prompt in queue order, separated by newlines, followed by any existing draft. The run continues. If the combined text exceeds the prompt limit, the queue and draft remain unchanged. With no steering queued, the border shows `[Alt-C] to cancel`. Cancellation settles at safe runtime boundaries; an already-started blocking provider request or tool may finish its call before the next prompt is accepted.

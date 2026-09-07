@@ -269,11 +269,11 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert!(rendered_text_in_area(buffer, detail).contains(" Selected Activity Detail "));
     let prompt = rendered_text_in_area(buffer, layout.prompt);
     assert!(prompt.contains(" Session: "));
-    assert!(prompt.contains(" [Shift-Tab] Agent: None "));
+    assert!(prompt.contains(" [Alt-P] Agent: None "));
     assert!(!prompt.contains("Prompt [Alt-P]"));
     assert!(!prompt.contains(" [Enter] Submit • [Shift-Enter] Newline "));
-    let agent_help = find_text_in_area(buffer, layout.prompt, "[Shift-Tab]")
-        .expect("prompt agent title rendered");
+    let agent_help =
+        find_text_in_area(buffer, layout.prompt, "[Alt-P]").expect("prompt agent title rendered");
     assert_eq!(
         buffer[agent_help].fg,
         MissionControlTheme::default().text_dim()
@@ -286,7 +286,7 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert_eq!(prompt_title.1, layout.prompt.y + layout.prompt.height - 1);
     assert!(prompt.contains(" Recent action/status "));
     assert!(
-        prompt.contains(" [Alt-M] provider/model [Alt-T] (default) • [Shift-Tab] Agent: None "),
+        prompt.contains(" [Alt-M] provider/model [Alt-T] (default) • [Alt-P] Agent: None "),
         "{prompt}"
     );
 }

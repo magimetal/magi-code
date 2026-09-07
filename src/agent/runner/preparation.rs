@@ -1,3 +1,21 @@
+fn reasoning_updates_enabled(
+    selection: &crate::providers::ProviderSelection,
+    custom: Option<&crate::config::CustomProviderConfig>,
+    settings: &crate::config::Settings,
+) -> bool {
+    if selection.model != "gpt-6-astra" {
+        return false;
+    }
+    if selection.provider == crate::providers::OPENAI_CODEX_PROVIDER {
+        return settings.openai_codex.experimental_reasoning_updates;
+    }
+    custom.is_some_and(|custom| {
+        custom.use_responses_endpoint
+            && custom.reasoning_protocol == crate::config::CustomReasoningProtocol::GptLike
+            && custom.base_url.trim_end_matches('/') == "https://api.openai.com/v1"
+    })
+}
+
 use super::{
     ProviderRunOptions, append_primary_agent_to_main_prompt, auto_compaction_eligible,
     auto_compaction_policy,
@@ -248,7 +266,12 @@ fn prepare_with_codex_auth<'config>(
         skills,
         subagent_profiles_prompt.as_deref(),
     )?
-    .with_config(agent_config);
+    .with_config(agent_config)
+    .with_reasoning_updates(reasoning_updates_enabled(
+        &selection,
+        selected_custom_provider,
+        &settings,
+    ));
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
         parent_agent_for_provider,
         options.selected_primary_agent.as_ref(),
@@ -429,4 +452,53 @@ fn prepare_with_codex_auth<'config>(
         auto_policy,
         herdr_reporter,
     })
+}
+
+#[cfg(test)]
+mod reasoning_update_tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_updates_enable_only_documented_route_or_codex_opt_in() {
+        let mut settings = Settings::default();
+        let mut selection = crate::providers::ProviderSelection {
+            provider: "openai-codex".into(),
+            model: "gpt-6-astra".into(),
+        };
+        assert!(!reasoning_updates_enabled(&selection, None, &settings));
+        settings.openai_codex.experimental_reasoning_updates = true;
+        assert!(reasoning_updates_enabled(&selection, None, &settings));
+        selection.model = "gpt-5.5".into();
+        assert!(!reasoning_updates_enabled(&selection, None, &settings));
+        selection.model = "gpt-6-astra".into();
+        selection.provider = "official-openai".into();
+        let mut custom: crate::config::CustomProviderConfig = serde_json::from_value(serde_json::json!({
+            "label": "OpenAI", "base_url": "https://api.openai.com/v1", "use_responses_endpoint": true
+        })).unwrap();
+        assert!(reasoning_updates_enabled(
+            &selection,
+            Some(&custom),
+            &settings
+        ));
+        custom.use_responses_endpoint = false;
+        assert!(!reasoning_updates_enabled(
+            &selection,
+            Some(&custom),
+            &settings
+        ));
+        custom.use_responses_endpoint = true;
+        custom.base_url = "https://proxy.example/v1".into();
+        assert!(!reasoning_updates_enabled(
+            &selection,
+            Some(&custom),
+            &settings
+        ));
+        custom.base_url = "https://api.openai.com/v1".into();
+        custom.reasoning_protocol = crate::config::CustomReasoningProtocol::AnthropicLike;
+        assert!(!reasoning_updates_enabled(
+            &selection,
+            Some(&custom),
+            &settings
+        ));
+    }
 }

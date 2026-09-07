@@ -5,7 +5,8 @@
 ## Protect credentials and local data
 
 - Never commit `auth.json`, tokens, API keys, account ids, live auth output, or transcripts containing secrets. Review tool calls and output in sensitive repositories.
-- Keep `settings.json` non-secret. Use environment references for sensitive MCP HTTP headers and store MCP OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`.
+- Keep `settings.json` and `.mcp.json` non-secret. Use `${VAR}` environment references for sensitive MCP values and store OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`. MCP servers default disabled; only global settings approvals can enable them, never project settings or definitions.
+- MCP approval is tied to the canonical source path and server name, not a definition fingerprint. Edits at the same path and name retain approval; review definition changes before launching an approved server.
 - Use provider-keyed auth: Codex requires OAuth; Anthropic uses `ANTHROPIC_API_KEY` or the `anthropic` API-key record. OpenAI keys are not substitutes for either.
 - Prefer environment variables for short-lived tests and private `auth.json` for longer-lived use. On Unix, it must be owner-only (`0600` or stricter); CLI writes use `0600` and reject symlinked auth files before parsing.
 - Provider credentials authenticate assistant transport only, never Cargo, Git, or GitHub. The magi-code updater invokes `cargo install`; Cargo uses its own authentication.

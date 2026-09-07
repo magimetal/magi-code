@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added cache-preserving reasoning-effort changes for primary OpenAI Responses `gpt-6-astra` conversations, with durable session replay and a disabled-by-default experimental Codex opt-in for the same model.
 - Added local-only Kitty graphics previews for `view_image` cards and completed assistant Markdown in Kitty and Ghostty, with bounded background loading and text fallback on other terminals.
 - Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
 - Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
@@ -16,6 +17,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Changed Alt-C during a run to restore queued steering to the prompt for editing, joined by newlines and preserving any existing draft; with no steering queued, Alt-C cancels as before.
+- Moved primary-agent cycling to Alt-P and made Shift-Tab cycle panes backward; Esc still focuses the prompt and Alt-A still toggles the right column.
+- Moved MCP server definitions from `settings.json` to global and project `.mcp.json` files, with environment expansion and project overrides. Servers now require explicit approval through `/mcp`; approvals stay in global settings and apply next launch. Existing definitions require manual migration.
 - Replaced the welcome-screen artwork with a larger MAGI-CODE logo while preserving its color shimmer and compact title on smaller panes.
 - Moved direct URL fetching from `read` to `web open`, removing the Exa key requirement for opening pages while retaining cached references.
 - Removed the `web find` operation and its `offset` argument. Codex search returns cited summaries and does not support domain or date filters.
@@ -25,6 +29,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Enlarged transcript image previews, matched their background to the card body, and removed the label overlapping image pixels.
+- Grouped terminal frame updates to prevent intermediate cursor positions flashing as white blocks during welcome-screen animation.
 - Preserved cached Codex reasoning capabilities after catalog expiry so assigned subagent reasoning levels no longer silently fall back to default until `/models` is run.
 - Added a trailing space after right-aligned card-header timestamps without wrapping narrow headers.
 - Improved `@` file suggestions with filename-first ranking, explicit dotfolder targeting, shared tool ignore rules, and ordinary-file collection before dotfolder contents; always exclude `.git` internals.
