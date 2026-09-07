@@ -164,11 +164,11 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "focus activity tree pane",
     },
     KeyBinding {
-        action: KeyCommand::FocusPrompt,
+        action: KeyCommand::CyclePrimaryAgent,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('p'), KeyModifiers::ALT),
         label: "Alt-P",
-        description: "focus prompt and close help",
+        description: "cycle primary agent selection",
     },
     KeyBinding {
         action: KeyCommand::SelectRightColumnTab(RightColumnTab::Activity),
@@ -190,13 +190,6 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::Esc, KeyModifiers::NONE),
         label: "Esc",
         description: "focus prompt and close help",
-    },
-    KeyBinding {
-        action: KeyCommand::CyclePrimaryAgent,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::BackTab, KeyModifiers::SHIFT),
-        label: "Shift-Tab",
-        description: "cycle primary agent selection",
     },
     KeyBinding {
         action: KeyCommand::CycleThinkingLevel,
@@ -540,14 +533,14 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files. Tabs: [Alt-1] Activity, [Alt-2] Summary; selecting Activity preserves focus unless Summary is focused; selecting Summary keeps focus on Prompt."
+        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files; [Shift-Tab] cycles panes backwards. Tabs: [Alt-1] Activity, [Alt-2] Summary; selecting Activity preserves focus unless Summary is focused; selecting Summary keeps focus on Prompt."
             .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
         "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel.".to_string(),
-        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles reasoning level; [Alt-M] opens the model picker when no prompt is running."
+        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Shortcuts: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Alt-P] cycles primary agent selection; [Alt-T] cycles reasoning level; [Alt-M] opens the model picker when no prompt is running."
             .to_string(),
         "Layout: [Alt-A] hide/show the entire right column, including the Activity/Summary rail; [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them."
             .to_string(),
@@ -659,7 +652,7 @@ mod tests {
                 KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT),
                 KeyContext::ActivityTree
             ),
-            Some(KeyCommand::FocusPrompt)
+            Some(KeyCommand::CyclePrimaryAgent)
         );
         assert_eq!(
             action_for_key(

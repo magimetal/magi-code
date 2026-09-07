@@ -82,6 +82,21 @@ impl MissionControlState {
         }
     }
 
+    pub(crate) fn focus_previous_primary_pane(&mut self) {
+        match (self.right_column_tab, self.focus_pane) {
+            (RightColumnTab::Activity, TuiFocusPane::Prompt) => self.focus_activity_tree(),
+            (RightColumnTab::Summary, TuiFocusPane::Prompt) => {
+                self.focus_summary();
+                self.session_files.focused = true;
+            }
+            (_, TuiFocusPane::Transcript) => self.focus_prompt(),
+            (RightColumnTab::Summary, TuiFocusPane::Summary) if self.session_files.focused => {
+                self.session_files.focused = false;
+            }
+            _ => self.focus_transcript(),
+        }
+    }
+
     pub(crate) fn focus_activity_tree(&mut self) {
         self.show_activity_column();
         self.right_column_tab = RightColumnTab::Activity;

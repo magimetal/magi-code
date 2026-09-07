@@ -78,7 +78,7 @@ fn prompt_agent_title(state: &MissionControlState, theme: MissionControlTheme) -
     let muted = theme.muted(state.is_prompt_focused());
     Line::from(vec![
         Span::styled(" ", muted),
-        hotkey_span_with_theme(theme, "[Shift-Tab]"),
+        hotkey_span_with_theme(theme, "[Alt-P]"),
         Span::styled(
             format!(" Agent: {}", state.selected_primary_agent_name()),
             muted,
