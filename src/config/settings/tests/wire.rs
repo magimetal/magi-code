@@ -380,7 +380,7 @@ fn settings_update_preserves_explicit_default_groups_and_null_values() {
             "subagents": {}
         },
         "providers": {"custom": {}},
-        "capabilities": {"tools": {"read": {}}, "mcp": {}},
+        "capabilities": {"tools": {"read": {}}, "mcp_approvals": {}},
         "interface": {
             "appearance": {"theme": "matrix-green", "future": null},
             "no_color": null
@@ -399,7 +399,7 @@ fn settings_update_preserves_explicit_default_groups_and_null_values() {
     assert_eq!(raw["agent"]["subagents"], json!({}));
     assert_eq!(raw["providers"]["custom"], json!({}));
     assert_eq!(raw["capabilities"]["tools"]["read"], json!({}));
-    assert_eq!(raw["capabilities"]["mcp"], json!({}));
+    assert_eq!(raw["capabilities"]["mcp_approvals"], json!({}));
     assert_eq!(
         raw["interface"]["appearance"]["future"],
         serde_json::Value::Null
@@ -429,8 +429,8 @@ fn settings_update_removes_last_entries_from_dynamic_maps() {
             }
         }},
         "capabilities": {
-            "mcp": {
-                "old": {"type": "stdio", "command": "old-mcp", "future": {"keep": true}}
+            "mcp_approvals": {
+                "/config/.mcp.json": {"old": true}
             },
             "lsp": {
                 "enabled": true,
@@ -442,14 +442,14 @@ fn settings_update_removes_last_entries_from_dynamic_maps() {
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
     let before = settings.clone();
     settings.custom_providers.clear();
-    settings.mcp_servers.clear();
+    settings.mcp_approvals.clear();
     settings.lsp.servers.clear();
     settings.context.as_mut().unwrap().model_overrides.clear();
 
     update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
 
     assert!(raw.pointer("/providers/custom").is_none());
-    assert!(raw.pointer("/capabilities/mcp").is_none());
+    assert!(raw.pointer("/capabilities/mcp_approvals").is_none());
     assert!(raw.pointer("/capabilities/lsp/servers").is_none());
     assert!(raw.pointer("/agent/context/model_overrides").is_none());
     assert_eq!(raw["future_root"]["keep"], true);

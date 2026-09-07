@@ -2,6 +2,7 @@ mod agent;
 mod core;
 mod helpers;
 mod json;
+mod mcp;
 mod mutations;
 mod persistence;
 mod providers;

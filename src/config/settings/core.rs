@@ -181,6 +181,8 @@ pub struct Settings {
     pub skills: SkillsSettings,
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     pub mcp_servers: McpServersSettings,
+    /// Global-only approvals keyed by canonical .mcp.json source path, then server name.
+    pub mcp_approvals: BTreeMap<String, BTreeMap<String, bool>>,
     pub lsp: LspSettings,
     pub integrations: IntegrationsSettings,
     pub tui: TuiSettings,
@@ -212,6 +214,7 @@ impl Default for Settings {
             skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
             mcp_servers: BTreeMap::new(),
+            mcp_approvals: BTreeMap::new(),
             lsp: LspSettings::default(),
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
