@@ -1,4 +1,5 @@
 pub(in crate::tui) mod graphics;
+pub(in crate::tui) mod panic_hook;
 pub(in crate::tui) mod synchronized_output;
 
 use anyhow::Result;
