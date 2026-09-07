@@ -28,6 +28,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Enlarged transcript image previews, matched their background to the card body, and removed the label overlapping image pixels.
 - Grouped terminal frame updates to prevent intermediate cursor positions flashing as white blocks during welcome-screen animation.
 - Preserved cached Codex reasoning capabilities after catalog expiry so assigned subagent reasoning levels no longer silently fall back to default until `/models` is run.
 - Added a trailing space after right-aligned card-header timestamps without wrapping narrow headers.
