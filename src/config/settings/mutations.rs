@@ -289,18 +289,7 @@ pub(crate) fn set_mcp_server_enabled(
     enabled: bool,
 ) -> anyhow::Result<()> {
     validate_mcp_server_name(name)?;
-    let name = name.to_string();
-    let mut found = false;
-    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
-        if let Some(config) = settings.mcp_servers.get_mut(&name) {
-            config.set_enabled(enabled);
-            found = true;
-        }
-    })?;
-    if !found {
-        anyhow::bail!("mcp server not found: {name}");
-    }
-    Ok(())
+    super::mcp::set_server_approval(paths, name, enabled)
 }
 
 pub(crate) fn set_selected_model(

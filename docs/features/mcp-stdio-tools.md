@@ -11,58 +11,29 @@ Supported transports:
 - `stdio`: local child process MCP servers.
 - `http`: MCP Streamable HTTP endpoints using POST/GET/DELETE.
 
-## Settings
+## Configuration and approval
 
-MCP servers live in non-secret `~/.magi-code/settings.json` under `capabilities.mcp`.
+Server definitions use the Claude-style `.mcp.json` convention, not a universal MCP specification. magi-code loads `CONFIG_DIR/.mcp.json`, then `cwd/.mcp.json`; `CONFIG_DIR` is the resolved `MC_HOME` (default `~/.magi-code`). It does not search parent directories. A project server replaces the entire global definition with the same name, not individual fields.
 
-Stdio server:
+Example `.mcp.json`:
 
 ```json
 {
-  "capabilities": { "mcp": {
+  "mcpServers": {
     "filesystem": {
-      "type": "stdio",
       "command": "node",
-      "args": ["/path/to/server.js"],
-      "env": { "MCP_ROOT": "/tmp/mcp-root" },
-      "enabled": true,
-      "timeout": 30
-    }
-  }
-  } }
-```
-
-HTTP server with static headers:
-
-```json
-{
-  "capabilities": { "mcp": {
+      "args": ["${MCP_SERVER_DIR}/server.js"],
+      "env": { "MCP_ROOT": "${MCP_ROOT:-/tmp/mcp-root}" }
+    },
     "remote_search": {
       "type": "http",
       "url": "https://mcp.example.com/mcp",
       "headers": {
-        "Authorization": "{env:MCP_REMOTE_SEARCH_TOKEN}",
+        "Authorization": "Bearer ${MCP_REMOTE_SEARCH_TOKEN}",
         "X-Team": "platform"
       },
-      "enabled": true,
       "timeout": 30
     },
-    "local_dev": {
-      "type": "http",
-      "url": "http://localhost:8787/mcp",
-      "headers": {},
-      "enabled": true,
-      "timeout": 15
-    }
-  } } }
-
-```
-
-HTTP server with OAuth:
-
-```json
-{
-  "capabilities": { "mcp": {
     "my_oauth_server": {
       "type": "http",
       "url": "https://mcp.example.com/mcp",
@@ -70,27 +41,46 @@ HTTP server with OAuth:
         "client_id": "your-client-id",
         "scopes": ["read", "tools"],
         "authorization_server": "https://auth.example.com"
-      },
-      "enabled": true,
-      "timeout": 30
+      }
     }
   }
-} }
+}
 ```
 
-Fields:
+All servers are disabled until approved. An `enabled` field in `.mcp.json` cannot grant approval. In Mission Control, `/mcp` lists discovered definitions; `Up`/`Down` selects, `Enter` toggles approval, and `Esc` closes. Changes apply on the next launch, not immediately or after `/new`.
+
+Approvals are booleans in global `settings.json` at `capabilities.mcp_approvals[canonical_source_path][name]`:
+
+```json
+{
+  "capabilities": {
+    "mcp_approvals": {
+      "/absolute/path/to/project/.mcp.json": { "filesystem": true }
+    }
+  }
+}
+```
+
+Only global settings can approve servers. Project settings cannot approve themselves, and a global definition's approval does not approve a same-name project replacement. Moving a definition to another canonical source path requires approval there.
+
+Approval is tied only to the canonical source path and server name, not a definition fingerprint. Editing a definition at the same path and name retains approval; review those edits before the next launch.
+
+Old MCP definitions in `settings.json` (`capabilities.mcp` or legacy `mcp_servers`) are ignored. There is no automatic migration: move definitions into `.mcp.json` under `mcpServers`, then approve them with `/mcp`.
 
 | Field | Behavior |
 | --- | --- |
-| `type` | `stdio` or `http`. |
-| `command` / `args` / `env` | Stdio only. Command is spawned directly. The child starts with `PATH` plus the Windows startup baseline, then receives the explicit configured `env` overlay; configured values are non-secret. |
-| `url` | HTTP only. Must be `https://...`, except explicit loopback HTTP (`localhost`, `127.0.0.0/8`, or `[::1]`) for local development. URL credentials are rejected. Redirects are never followed. |
-| `headers` | HTTP only. Static headers. Sensitive headers must use `{env:VAR_NAME}`. Mutually exclusive with `oauth` for `Authorization` / `Proxy-Authorization`. |
-| `oauth.client_id` | HTTP OAuth only. Optional public client id. If omitted, dynamic client registration is used when the server advertises it. |
-| `oauth.scopes` | HTTP OAuth only. Optional requested scopes. |
-| `oauth.authorization_server` | HTTP OAuth only. Optional authorization-server override. |
-| `enabled` | Optional; defaults to `true`. Disabled servers are skipped. |
+| `type` | `stdio` (also the default when omitted) or `http`. Legacy `sse` is explicitly rejected. |
+| `command` / `args` / `env` | Stdio only. Command is spawned directly. The child starts with `PATH` plus the Windows startup baseline, then receives the explicit `env` overlay. |
+| `url` | HTTP only. HTTPS required except explicit loopback HTTP (`localhost`, `127.0.0.0/8`, or `[::1]`). URL credentials and redirects are rejected. |
+| `headers` | HTTP only. Values support environment expansion. Static `Authorization` / `Proxy-Authorization` are mutually exclusive with `oauth`. |
+| `oauth.client_id` | Optional public client id. If omitted, dynamic client registration is used when advertised. |
+| `oauth.scopes` | Optional requested scopes. |
+| `oauth.authorization_server` | Optional authorization-server override. |
 | `timeout` | Optional seconds per request; defaults to `30`, max `300`. |
+
+Discovery parses every definition's structural fields, including server names, transport types, required fields, and JSON value types. Structural errors can block loading even for disabled servers. Only enabled entries expand environment references and validate runtime fields such as commands, URLs, headers, and timeouts. Missing environment variables in disabled entries do not block loading. Enabling through `/mcp` expands and validates the selected definition before saving approval; failure leaves the saved approval unchanged.
+
+For enabled entries, `${VAR}` and `${VAR:-default}` expand once while loading `command`, each argument, environment values, URL, and header values. A missing variable without a default fails configuration loading. Defaults apply to unset variables; an empty variable stays empty. Expansion is not recursive or shell evaluation. Use environment references rather than storing secrets in `.mcp.json`; the old `{env:VAR}` header syntax is not used.
 
 HTTP `timeout` bounds each request. Cancellation is checked before and around an HTTP request, but an in-flight blocking POST/body cannot be interrupted; `notifications/initialized` uses the same path. Stdio and pending-response waits remain cancellation-responsive.
 
@@ -98,11 +88,11 @@ Server and tool name components must each be non-empty and use only ASCII letter
 
 ## HTTP security rules
 
-- `settings.json` is non-secret. Do not put bearer tokens, API keys, OAuth tokens, or passwords in it.
+- Keep `.mcp.json` and `settings.json` non-secret. Use environment references for credentials.
 - Remote MCP and OAuth endpoints must use HTTPS. HTTP is accepted only for explicit loopback hosts: `localhost`, `127.0.0.0/8`, and `[::1]`.
 - URL userinfo is rejected. Query and fragment data are accepted for endpoint configuration but stripped from metadata/discovery URLs and diagnostics.
 - MCP POST, GET/SSE, DELETE, OAuth discovery, registration, and token clients disable redirects. A redirect fails before credentials can reach another origin or downgrade to HTTP.
-- Sensitive HTTP headers must use `{env:VAR_NAME}`. Sensitive names are `Authorization`, `Proxy-Authorization`, and any header name containing `token`, `secret`, or `api-key` case-insensitively.
+- Use environment references such as `"Authorization": "Bearer ${MCP_TOKEN}"` for sensitive headers. Configuration expands values once; the HTTP runtime accepts the resulting literal values without further expansion.
 - Non-sensitive headers may use literal values, for example `"X-Team": "platform"`.
 - All HTTP header values are redacted in debug output, errors, manager status, CLI diagnostics, sessions, and provider-visible paths.
 - Diagnostics display sanitized URLs only: scheme, host, port, and path. Query strings, fragments, and URL credentials are not printed.
@@ -153,7 +143,7 @@ Example: server `filesystem` tool `read_file` becomes `mcp__filesystem__read_fil
 
 ## Diagnostics
 
-Diagnostics read `MC_HOME` and `settings.json`, do not attach/create sessions, and do not require provider auth.
+Diagnostics read the resolved configuration directory, global settings approvals, and both `.mcp.json` sources. They do not attach/create sessions or require provider auth.
 
 ```sh
 magi-code mcp list

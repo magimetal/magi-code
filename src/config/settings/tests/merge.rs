@@ -235,13 +235,13 @@ fn read_settings_local_map_union_and_key_override() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);
     fs::write(
-        &paths.settings_file,
-        r#"{"mcp_servers":{"server1":{"type":"stdio","command":"global"}}}"#,
+        paths.root.join(".mcp.json"),
+        r#"{"mcpServers":{"server1":{"type":"stdio","command":"global"}}}"#,
     )
     .unwrap();
     fs::write(
-        &local_settings,
-        r#"{"mcp_servers":{"server1":{"type":"stdio","command":"local"},"server2":{"type":"stdio","command":"second"}}}"#,
+        local_settings.parent().unwrap().parent().unwrap().join(".mcp.json"),
+        r#"{"mcpServers":{"server1":{"type":"stdio","command":"local"},"server2":{"type":"stdio","command":"second"}}}"#,
     )
     .unwrap();
 
@@ -445,7 +445,7 @@ fn project_mutation_preserves_partial_custom_provider_override() {
 }
 
 #[test]
-fn project_mutation_preserves_partial_mcp_server_override() {
+fn project_mutation_does_not_activate_old_mcp_definitions() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);
     fs::write(
@@ -482,19 +482,11 @@ fn project_mutation_preserves_partial_mcp_server_override() {
 
     let local: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&local_settings).unwrap()).unwrap();
-    let server = &local["capabilities"]["mcp"]["shared"];
-    assert!(server.get("type").is_none());
-    assert!(server.get("command").is_none());
-    assert_eq!(server["enabled"], false);
-    assert_eq!(server["future"]["local"], true);
+    assert!(local["capabilities"].get("mcp").is_none());
     assert_eq!(local["capabilities"]["tools"]["disabled"], json!(["grep"]));
 
     let effective = read_settings(&paths).unwrap();
-    let McpServerConfig::Stdio(server) = effective.mcp_servers.get("shared").unwrap() else {
-        panic!("expected stdio MCP server");
-    };
-    assert_eq!(server.command, "global-mcp");
-    assert!(!server.enabled);
+    assert!(effective.mcp_servers.is_empty());
 }
 
 #[test]

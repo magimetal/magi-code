@@ -337,10 +337,7 @@ fn unrelated_mutations_preserve_nested_unknowns_in_both_scopes() {
             value["capabilities"]["tools"]["bash"]["future"]["keep"], "tool",
             "{scope}"
         );
-        assert_eq!(
-            value["capabilities"]["mcp"]["docs"]["future"]["keep"], "mcp",
-            "{scope}"
-        );
+        assert!(value["capabilities"].get("mcp").is_none(), "{scope}");
         assert_eq!(
             value["automation"]["hooks"]["future"]["keep"], "hook",
             "{scope}"
@@ -1016,26 +1013,20 @@ fn startup_migrates_global_and_project_dynamic_settings_together() {
         load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default()).unwrap();
 
     assert_eq!(settings.custom_providers.len(), 2);
-    assert_eq!(settings.mcp_servers.len(), 2);
+    assert!(settings.mcp_servers.is_empty());
     let global = read_settings_value(&paths);
     assert_eq!(
         global["providers"]["custom"]["global"]["future"]["keep"],
         "global"
     );
-    assert_eq!(
-        global["capabilities"]["mcp"]["global"]["future"]["keep"],
-        "global"
-    );
+    assert!(global["capabilities"].get("mcp").is_none());
     let project: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&project_settings).unwrap()).unwrap();
     assert_eq!(
         project["providers"]["custom"]["project"]["future"]["keep"],
         "project"
     );
-    assert_eq!(
-        project["capabilities"]["mcp"]["project"]["future"]["keep"],
-        "project"
-    );
+    assert!(project["capabilities"].get("mcp").is_none());
 }
 
 #[test]
