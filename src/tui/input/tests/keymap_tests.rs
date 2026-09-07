@@ -195,7 +195,7 @@ fn alt_t_cycles_reasoning_without_editing_prompt_or_conflicting_with_plain_t_or_
     );
     assert_eq!(
         handle_key(
-            modified_key(KeyCode::BackTab, KeyModifiers::SHIFT),
+            modified_key(KeyCode::Char('p'), KeyModifiers::ALT),
             &mut state
         ),
         InputAction::PrimaryAgentSelectionChanged(Some("tars".to_string()))

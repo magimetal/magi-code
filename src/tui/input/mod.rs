@@ -322,6 +322,7 @@ pub(crate) enum FocusCommand {
     Prompt { close_help: bool },
     RightColumnTab(crate::tui::state::RightColumnTab),
     NextPrimaryPane,
+    PreviousPrimaryPane,
     ActivityTree,
     ToggleHelp,
     ToggleActivityColumn,
@@ -777,6 +778,15 @@ fn classify_key_inner_at(
         return prepend_non_standalone_clear(
             key,
             InputCommand::display(DisplayCommand::Focus(FocusCommand::NextPrimaryPane)),
+        );
+    }
+
+    if key.code == KeyCode::BackTab
+        && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT)
+    {
+        return prepend_non_standalone_clear(
+            key,
+            InputCommand::display(DisplayCommand::Focus(FocusCommand::PreviousPrimaryPane)),
         );
     }
 

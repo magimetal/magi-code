@@ -16,29 +16,37 @@ fn entry(id: &str, name: &str) -> PrimaryAgentEntry {
 }
 
 #[test]
-fn tui_shift_tab_cycles_primary_agent() {
+fn tui_alt_p_cycles_primary_agent() {
     let mut state = MissionControlState::default();
     state.set_primary_agents(vec![entry("alpha", "Alpha"), entry("zeta", "Zeta")]);
     assert_eq!(state.selected_primary_agent_name(), "None");
     assert_eq!(
-        handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state),
+        handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT), &mut state),
         InputAction::PrimaryAgentSelectionChanged(Some("alpha".to_string()))
     );
     assert_eq!(state.selected_primary_agent_name(), "Alpha");
     assert_eq!(
-        handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state),
+        handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT), &mut state),
         InputAction::PrimaryAgentSelectionChanged(Some("zeta".to_string()))
     );
     assert_eq!(state.selected_primary_agent_name(), "Zeta");
     assert_eq!(
-        handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state),
+        handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT), &mut state),
         InputAction::PrimaryAgentSelectionChanged(None)
     );
     assert_eq!(state.selected_primary_agent_name(), "None");
+    state.focus_activity_tree();
+    state.show_help = true;
+    assert_eq!(
+        handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT), &mut state),
+        InputAction::PrimaryAgentSelectionChanged(Some("alpha".to_string()))
+    );
+    assert!(state.is_activity_tree_focused());
+    assert!(state.show_help);
 }
 
 #[test]
-fn tui_shift_tab_does_not_update_status_recent_action() {
+fn tui_alt_p_does_not_update_status_recent_action() {
     let mut state = MissionControlState {
         status: "run complete".to_string(),
         ..Default::default()
@@ -46,7 +54,7 @@ fn tui_shift_tab_does_not_update_status_recent_action() {
     state.set_primary_agents(vec![entry("alpha", "Alpha")]);
 
     assert_eq!(
-        handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state),
+        handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT), &mut state),
         InputAction::PrimaryAgentSelectionChanged(Some("alpha".to_string()))
     );
 
@@ -79,11 +87,11 @@ fn tui_tab_cycles_activity_primary_panes() {
 }
 
 #[test]
-fn tui_shift_tab_does_not_cycle_primary_agent_while_modal_owns_input() {
+fn tui_alt_p_does_not_cycle_primary_agent_while_modal_owns_input() {
     let mut state = MissionControlState::default();
     state.set_primary_agents(vec![entry("alpha", "Alpha")]);
     state.open_system_prompt_modal("modal".to_string());
-    handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state);
+    handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT), &mut state);
     assert_eq!(state.selected_primary_agent_name(), "None");
 }
 
@@ -91,7 +99,7 @@ fn tui_shift_tab_does_not_cycle_primary_agent_while_modal_owns_input() {
 fn tui_keybinding_help_mentions_primary_agent_cycle() {
     let help = help_text();
     assert!(
-        help.contains("[Shift-Tab] cycles primary agent selection"),
+        help.contains("[Alt-P] cycles primary agent selection"),
         "{help}"
     );
 }
