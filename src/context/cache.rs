@@ -13,6 +13,13 @@ pub(crate) fn conversation_cache_material(
     push_material_field(&mut data, "system_prompt", system_prompt);
     for item in conversation_items {
         match item {
+            ProviderConversationItem::ReasoningSelection { .. } => {
+                push_material_field(
+                    &mut data,
+                    "reasoning_selection",
+                    &serde_json::to_string(item).expect("selection serializes"),
+                );
+            }
             ProviderConversationItem::Message(message) => {
                 push_material_field(&mut data, "item", "message");
                 push_material_field(&mut data, "role", message.role.as_api_str());

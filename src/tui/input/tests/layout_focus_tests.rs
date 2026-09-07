@@ -221,7 +221,7 @@ fn focus_bindings_do_not_require_printable_hotkeys() {
 }
 
 #[test]
-fn shift_tab_still_cycles_primary_agent_not_right_tab() {
+fn alt_p_cycles_primary_agent_not_right_tab() {
     let mut state = MissionControlState::default();
     state.set_primary_agents(vec![crate::tui::state::PrimaryAgentEntry {
         id: "tars".to_string(),
@@ -231,11 +231,56 @@ fn shift_tab_still_cycles_primary_agent_not_right_tab() {
     }]);
     assert_eq!(
         handle_key(
-            modified_key(KeyCode::BackTab, KeyModifiers::SHIFT),
+            modified_key(KeyCode::Char('p'), KeyModifiers::ALT),
             &mut state
         ),
         InputAction::PrimaryAgentSelectionChanged(Some("tars".to_string()))
     );
+}
+
+#[test]
+fn shift_tab_reverses_tab_order_and_reveals_hidden_column() {
+    use crate::tui::state::{RightColumnTab, TuiFocusPane};
+
+    for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+        for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
+            let mut state = state_with_activity();
+            state.select_right_column_tab(tab);
+            state.focus_prompt();
+            state.toggle_activity_column();
+            let mut expected = vec![(TuiFocusPane::ActivityTree, false)];
+            if tab == RightColumnTab::Summary {
+                expected = vec![
+                    (TuiFocusPane::Summary, true),
+                    (TuiFocusPane::Summary, false),
+                ];
+            }
+            expected.extend([
+                (TuiFocusPane::Transcript, false),
+                (TuiFocusPane::Prompt, false),
+            ]);
+            for (pane, files_focused) in expected {
+                let before = (state.focus_pane, state.session_files.focused);
+                assert_eq!(
+                    handle_key(modified_key(KeyCode::BackTab, modifiers), &mut state),
+                    InputAction::None
+                );
+                assert_eq!(
+                    (state.focus_pane, state.session_files.focused),
+                    (pane, files_focused)
+                );
+                assert!(state.activity_column_visible());
+                assert_eq!(state.right_column_tab, tab);
+                assert_eq!(state.selected_primary_agent_id(), None);
+                handle_key(key(KeyCode::Tab), &mut state);
+                assert_eq!(state.focus_pane, before.0);
+                if state.is_summary_focused() {
+                    assert_eq!(state.session_files.focused, before.1);
+                }
+                handle_key(modified_key(KeyCode::BackTab, modifiers), &mut state);
+            }
+        }
+    }
 }
 
 #[test]

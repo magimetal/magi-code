@@ -14,6 +14,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 | Models and defaults | `settings/core.rs`, `settings/agent.rs`, `settings/providers.rs`, `settings/services.rs`, `settings/tools.rs` |
 | Mutations and scoped writes | `settings/mutations.rs`, `settings/persistence.rs`, `settings/json.rs` |
 | Validation and wire representation | `settings/validation.rs`, `settings/wire.rs` |
+| MCP definition loading, expansion, and approvals | `settings/mcp.rs` |
 | Credential classification/storage | `auth.rs` |
 | Codex refresh and token persistence | `codex_auth.rs` |
 | Hooks and custom endpoints | `hooks.rs`, `custom_provider_config.rs` |
@@ -24,6 +25,8 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 - `settings.json` is non-secret. Credential readiness checks and token refresh are different operations; do not make inspection unexpectedly refresh credentials.
 - Preserve unknown fields through the settings mutation helpers instead of serializing a fresh typed settings object over the file.
 - Fast settings (`fast`) and appearance are global-only. Project mutations must not reintroduce those overrides; consult `settings/persistence.rs` and merge tests.
+- MCP definitions load from `root/.mcp.json` then exact-cwd `.mcp.json`; project entries replace whole same-name servers. Discovery parses structural fields for all definitions; only enabled entries expand `${VAR}` / `${VAR:-default}` once and validate runtime fields. Missing variables in disabled entries do not block loading, but structural errors can. Old settings definitions are ignored, never migrated automatically.
+- MCP servers default disabled. Only global `capabilities.mcp_approvals[canonical_source_path][name]` booleans grant approval; project settings and definition `enabled` fields cannot. Enabling expands and validates the winning definition before persisting approval. Toggle writes apply next launch. Approval is path/name-based, not fingerprint-bound; edits at the same path and name retain approval.
 - Preserve mutex, cross-process lock, permissions, atomic-replacement, and symlink checks at the storage boundary.
 - Keep Codex refresh coordination in `codex_auth.rs`; provider readiness must distinguish built-in credentials, custom environment references, and explicit no-auth configuration.
 - Service login commits check the provider generation under auth locks; local logout advances that generation even for an absent record. Fresh login must not inherit a prior account's refresh token.

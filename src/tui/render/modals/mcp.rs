@@ -29,7 +29,7 @@ pub(in crate::tui::render) fn draw_mcp_modal(
     frame.render_widget(
         Paragraph::new(super::super::hotkey_line_with_theme(
             theme,
-            "[Up]/[Down] move • [Enter] toggle • [Esc] close",
+            "[Up]/[Down] • [Enter] toggle next launch • [Esc] close • default: off",
             theme.muted(false),
         ))
         .style(theme.muted(false)),
@@ -40,7 +40,11 @@ pub(in crate::tui::render) fn draw_mcp_modal(
     };
     if m.rows.is_empty() {
         frame.render_widget(
-            Paragraph::new("No MCP servers configured").style(theme.pane()),
+            Paragraph::new(vec![
+                Line::from("No MCP servers configured."),
+                Line::from("Add definitions to CONFIG_DIR/.mcp.json or cwd/.mcp.json"),
+            ])
+            .style(theme.pane()),
             list_area,
         );
         return;
@@ -65,4 +69,56 @@ pub(in crate::tui::render) fn draw_mcp_modal(
         &state.scroll_views.mcp_modal,
         theme,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn mcp_modal_shows_opt_in_and_next_launch_guidance() {
+        let mut state = MissionControlState::default();
+        state.open_mcp_modal(
+            vec![crate::tui::state::McpServerToggleRow {
+                name: "unapproved".into(),
+                kind: "stdio",
+                enabled: false,
+            }],
+            10,
+        );
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| draw_mcp_modal(frame, frame.area(), &state))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("default: off"));
+        assert!(text.contains("toggle next launch"));
+        assert!(text.contains("[ ] unapproved (stdio)"));
+    }
+
+    #[test]
+    fn empty_mcp_modal_shows_definition_locations() {
+        let mut state = MissionControlState::default();
+        state.open_mcp_modal(vec![], 10);
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| draw_mcp_modal(frame, frame.area(), &state))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("No MCP servers configured."));
+        assert!(text.contains("CONFIG_DIR/.mcp.json or cwd/.mcp.json"));
+    }
 }

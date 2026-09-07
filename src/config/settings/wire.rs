@@ -18,7 +18,7 @@ use super::{
     },
     helpers::default_file_autocomplete_respects_gitignore,
     providers::{ProviderStreamSettings, SelectedModelSettings, TtsrSettings},
-    services::{LspSettings, McpServersSettings},
+    services::LspSettings,
     tools::{SubagentsToolSettings, ToolSettings},
 };
 use crate::config::{CustomProviderConfig, HookSettings};
@@ -151,7 +151,7 @@ struct CapabilitiesSettingsSchema {
     tools: ToolSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(!skip_serializing_if)]
-    mcp: McpServersSettings,
+    mcp_approvals: BTreeMap<String, BTreeMap<String, bool>>,
     #[serde(default, skip_serializing_if = "LspSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     lsp: LspSettings,
@@ -385,7 +385,7 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
         "capabilities",
         &CapabilitiesSettingsSchema {
             tools,
-            mcp: settings.mcp_servers.clone(),
+            mcp_approvals: settings.mcp_approvals.clone(),
             lsp: settings.lsp.clone(),
         },
     )?;
@@ -529,7 +529,8 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
         instructions: knowledge.instructions,
         skills: knowledge.skills,
         custom_providers: providers.custom,
-        mcp_servers: capabilities.mcp,
+        mcp_servers: BTreeMap::new(),
+        mcp_approvals: capabilities.mcp_approvals,
         lsp: capabilities.lsp,
         integrations: automation.integrations,
         tui: parse_group(group_object(root, "interface", "interface")?, "tui")?,

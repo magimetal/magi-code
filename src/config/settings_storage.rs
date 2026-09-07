@@ -92,6 +92,7 @@ pub(super) fn merge_local_settings_values(
     let global_appearance = value_at_path(&raw, &["interface", "appearance"]).cloned();
     remove_path(&mut local, &["agent", "fast"]);
     remove_path(&mut local, &["interface", "appearance"]);
+    remove_path(&mut local, &["capabilities", "mcp_approvals"]);
     deep_merge_json(&mut raw, &local);
     if let Some(global_fast) = global_fast {
         set_path(&mut raw, &["agent", "fast"], global_fast)?;

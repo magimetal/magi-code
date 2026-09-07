@@ -1597,24 +1597,34 @@ fn mcp_diagnostics_list_and_test_use_mock_server_without_provider_auth() {
         "{}/tests/fixtures/mcp/mock_stdio_server.sh",
         env!("CARGO_MANIFEST_DIR")
     );
+    let servers = serde_json::json!({
+        "mcpServers": {
+            "mock": {
+                "type": "stdio",
+                "command": "sh",
+                "args": [mock],
+                "env": {},
+                "timeout": 2
+            },
+            "off": {
+                "type": "stdio",
+                "command": "sh",
+                "args": ["unused"]
+            }
+        }
+    });
+    let source = mc_home.join(".mcp.json");
+    fs::write(
+        &source,
+        serde_json::to_string_pretty(&servers).expect("MCP json"),
+    )
+    .expect("write MCP definitions");
+    let source = source.canonicalize().expect("canonical MCP source");
     let settings = serde_json::json!({
         "schema_version": 2,
         "capabilities": {
-            "mcp": {
-                "mock": {
-                    "type": "stdio",
-                    "command": "sh",
-                    "args": [mock],
-                    "env": {},
-                    "enabled": true,
-                    "timeout": 2
-                },
-                "off": {
-                    "type": "stdio",
-                    "command": "sh",
-                    "args": ["unused"],
-                    "enabled": false
-                }
+            "mcp_approvals": {
+                source.to_str().expect("UTF-8 source path"): { "mock": true }
             }
         }
     });
@@ -1625,6 +1635,7 @@ fn mcp_diagnostics_list_and_test_use_mock_server_without_provider_auth() {
     .expect("write settings");
 
     let list = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .current_dir(temp.path())
         .env_clear()
         .env("MC_HOME", &mc_home)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -1644,6 +1655,7 @@ fn mcp_diagnostics_list_and_test_use_mock_server_without_provider_auth() {
     );
 
     let test = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .current_dir(temp.path())
         .env_clear()
         .env("MC_HOME", &mc_home)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -1664,6 +1676,7 @@ fn mcp_test_nonexistent_fails_cleanly() {
     fs::write(mc_home.join("settings.json"), "{}").expect("write settings");
 
     let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .current_dir(temp.path())
         .env_clear()
         .env("MC_HOME", &mc_home)
         .args(["mcp", "test", "nonexistent"])
