@@ -10,13 +10,20 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
-const LOGO: [&str; 5] = [
-    "█▀▄▀█ ▄▀█ █▀▀ █   █▀▀ █▀█ █▀▄ █▀▀",
-    "█ ▀ █ █▀█ █ █ █   █   █ █ █ █ █▀▀",
-    "▀   ▀ ▀ ▀ ▀▀▀ ▀   ▀▀▀ ▀▀▀ ▀▀  ▀▀▀",
-    "",
-    "Follow the white rabbit, but take your time.",
+const LOGO: [&str; 10] = [
+    "███╗       ███╗",
+    "████╗     ████║",
+    "██╔██╗   ██╔██║      ███╗   ███╗  █████╗   ██████╗  ██╗      ██████╗  ██████╗  ██████╗  ███████╗",
+    "██║╚██╗ ██╔╝██║      ████╗ ████║ ██╔══██╗ ██╔════╝  ██║     ██╔════╝ ██╔═══██╗ ██╔══██╗ ██╔════╝",
+    "██║ ╚████╔╝ ██║      ██╔████╔██║ ███████║ ██║  ███╗ ██║ ███╗██║      ██║   ██║ ██║  ██║ █████╗",
+    "██║  ╚██╔╝  ██║      ██║╚██╔╝██║ ██╔══██║ ██║   ██║ ██║ ╚══╝██║      ██║   ██║ ██║  ██║ ██╔══╝",
+    "██║   ╚═╝   ██║      ██║ ╚═╝ ██║ ██║  ██║ ╚██████╔╝ ██║     ╚██████╗ ╚██████╔╝ ██████╔╝ ███████╗",
+    "██║         ██║      ╚═╝     ╚═╝ ╚═╝  ╚═╝  ╚═════╝  ╚═╝      ╚═════╝  ╚═════╝  ╚═════╝  ╚══════╝",
+    "██║         ██║",
+    "╚═╝         ╚═╝",
 ];
+const LOGO_WIDTH: u16 = 96;
+const FULL_WELCOME_MIN_HEIGHT: u16 = 33;
 const SHORTCUTS: [(&str, &str); 10] = [
     ("[Alt-A]", "Show/hide right panel"),
     ("[Tab]", "Cycle pane focus"),
@@ -38,7 +45,7 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         return;
     }
     let theme = state.theme;
-    let width = area.width.saturating_sub(2).clamp(1, 76);
+    let width = area.width.saturating_sub(2).clamp(1, LOGO_WIDTH);
     let key = (theme, width, area.height);
     let logo_phase = state
         .welcome_animation_active()
@@ -49,10 +56,10 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     }) {
         let (update_notice, update_height) = welcome_update_notice(width, state);
         let welcome_height = area.height.saturating_sub(update_height);
-        let compact = width < 44 || welcome_height < 26;
+        let compact = width < LOGO_WIDTH || welcome_height < FULL_WELCOME_MIN_HEIGHT;
         let mut lines = welcome_lines(width, compact, welcome_height, state);
         let height = (lines.len() as u16).min(welcome_height);
-        let logo_height = if compact { 1 } else { 3 };
+        let logo_height = if compact { 1 } else { LOGO.len() as u16 };
         // Short update layouts can remove the logo to retain the invitation.
         let logo_height = if update_notice.is_some() {
             logo_height.min(welcome_height.saturating_sub(2))
@@ -127,9 +134,12 @@ fn welcome_logo_lines(compact: bool, state: &MissionControlState) -> Vec<Line<'s
     if compact {
         vec![logo_line("MAGI CODE", state).centered()]
     } else {
-        LOGO[..3]
-            .iter()
-            .map(|row| logo_line(row, state).centered())
+        LOGO.iter()
+            .map(|row| {
+                // Center the artwork as one block, keeping its short rows aligned.
+                let padded = format!("{row:<width$}", width = usize::from(LOGO_WIDTH));
+                logo_line(&padded, state).centered()
+            })
             .collect()
     }
 }
@@ -192,9 +202,8 @@ fn welcome_lines(
         .add_modifier(Modifier::BOLD);
     let mut lines = welcome_logo_lines(compact, state);
     if !compact {
-        for row in &LOGO[3..] {
-            lines.push(Line::styled(*row, accent).centered());
-        }
+        lines.push(Line::default());
+        lines.push(Line::styled("Follow the white rabbit, but take your time.", accent).centered());
         lines.push(Line::default());
         for row in [r"(\_/)", r"( •_•)", r"/ >_ "] {
             lines.push(Line::styled(row, theme.muted(false)).centered());
@@ -306,8 +315,13 @@ mod tests {
         if area.is_empty() {
             return;
         }
-        let width = area.width.saturating_sub(2).clamp(1, 76);
-        let lines = welcome_lines(width, width < 44 || area.height < 26, area.height, state);
+        let width = area.width.saturating_sub(2).clamp(1, LOGO_WIDTH);
+        let lines = welcome_lines(
+            width,
+            width < LOGO_WIDTH || area.height < FULL_WELCOME_MIN_HEIGHT,
+            area.height,
+            state,
+        );
         let height = (lines.len() as u16).min(area.height);
         let content = Rect::new(
             area.x + area.width.saturating_sub(width) / 2,
@@ -411,6 +425,9 @@ mod tests {
             state.theme = MissionControlTheme::from_runtime_appearance(&appearance, 1);
             for (width, height) in [
                 (100, 34),
+                (97, 33),
+                (98, 32),
+                (98, 33),
                 (78, 26),
                 (45, 26),
                 (46, 25),
@@ -496,6 +513,18 @@ mod tests {
             .unwrap();
         let buffer = terminal.backend().buffer();
         let tagline = find_text(buffer, "Follow the white rabbit, but take your time.").unwrap();
+        let logo = find_text(buffer, LOGO[0]).unwrap();
+        for (row_index, row) in LOGO.iter().enumerate() {
+            for (column, character) in row.chars().enumerate() {
+                assert_eq!(
+                    buffer[(logo.0 + column as u16, logo.1 + row_index as u16)].symbol(),
+                    character.to_string(),
+                    "artwork row {row_index}, column {column}"
+                );
+            }
+        }
+        assert_eq!(tagline.1, logo.1 + LOGO.len() as u16 + 1);
+        assert!(find_text(buffer, "Type a prompt below to begin.").is_some());
         let rabbit = find_text(buffer, r"(\_/)").unwrap();
         assert_eq!(rabbit.1, tagline.1 + 2);
         for x in tagline.0..tagline.0 + 42 {
@@ -588,6 +617,8 @@ mod tests {
         let second = terminal.backend().buffer();
         let logo = find_text(&first, LOGO[0]).unwrap();
         assert_ne!(first[logo].fg, second[logo].fg);
+        let bottom = (logo.0, logo.1 + LOGO.len() as u16 - 1);
+        assert_ne!(first[bottom].fg, second[bottom].fg);
         assert!((0..34).any(|y| first[(0, y)] != second[(0, y)]));
         let help = find_text(&first, "/skills").unwrap();
         assert_eq!(first[help], second[help]);
