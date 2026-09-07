@@ -2,6 +2,100 @@ use super::support::*;
 use super::*;
 
 #[test]
+fn cancel_running_prompt_restores_steering_before_canceling_run() {
+    for (messages, draft, expected) in [
+        (vec!["first"], "", "first"),
+        (
+            vec!["first", "second\nline"],
+            "draft",
+            "first\nsecond\nline\ndraft",
+        ),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let steering = crate::agent::steering::AgentSteering::default();
+        for message in &messages {
+            steering.try_enqueue((*message).to_string()).unwrap();
+        }
+        app.active_run = true;
+        app.steering = steering.clone();
+        app.last_steering_pending_count = messages.len();
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(|| {}),
+            cancel: cancel.clone(),
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
+            steering: steering.clone(),
+            accepts_steering: true,
+        });
+        let mut ui_state = state::MissionControlState {
+            prompt_editor: state::PromptEditor::new(draft, draft.len()),
+            pending_steering_count: messages.len(),
+            ..Default::default()
+        };
+
+        app.cancel_running_prompt(&mut ui_state);
+
+        assert_eq!(ui_state.prompt_plain_text(), expected);
+        assert_eq!(ui_state.prompt_cursor(), expected.len());
+        assert!(ui_state.is_prompt_focused());
+        assert_eq!(steering.pending_count(), 0);
+        assert_eq!(ui_state.pending_steering_count, 0);
+        assert!(!app.sync_steering_feedback(&mut ui_state));
+        assert!(app.active_run);
+        assert!(!cancel.load(Ordering::SeqCst));
+
+        app.cancel_running_prompt(&mut ui_state);
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(!app.active_run);
+        if let Some(worker) = app.worker.take() {
+            worker.handle.join().unwrap();
+        }
+    }
+}
+
+#[test]
+fn steering_recall_preserves_queue_when_combined_prompt_is_too_large() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let steering = crate::agent::steering::AgentSteering::default();
+    steering
+        .try_enqueue("x".repeat(crate::tui::prompt_editor::MAX_PROMPT_BYTES))
+        .unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    app.active_run = true;
+    app.worker = Some(WorkerState {
+        handle: thread::spawn(|| {}),
+        cancel: cancel.clone(),
+        login_manual: None,
+        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
+        steering: steering.clone(),
+        accepts_steering: true,
+    });
+    let mut ui_state = state::MissionControlState {
+        prompt_editor: state::PromptEditor::new("draft", 5),
+        pending_steering_count: 1,
+        ..Default::default()
+    };
+
+    app.cancel_running_prompt(&mut ui_state);
+
+    assert_eq!(ui_state.prompt_plain_text(), "draft");
+    assert_eq!(steering.pending_count(), 1);
+    assert_eq!(ui_state.pending_steering_count, 1);
+    assert!(!cancel.load(Ordering::SeqCst));
+    assert!(app.active_run);
+    app.worker.take().unwrap().handle.join().unwrap();
+}
+
+#[test]
 fn submit_active_prompt_queues_steering_without_provider_submission() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);

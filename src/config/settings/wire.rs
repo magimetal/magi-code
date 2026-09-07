@@ -18,48 +18,12 @@ use super::{
     },
     helpers::default_file_autocomplete_respects_gitignore,
     providers::{ProviderStreamSettings, SelectedModelSettings, TtsrSettings},
-    services::{LspSettings, McpServersSettings},
+    services::LspSettings,
     tools::{SubagentsToolSettings, ToolSettings},
 };
 use crate::config::{CustomProviderConfig, HookSettings};
 
 pub(crate) const SETTINGS_SCHEMA_VERSION: u64 = 2;
-
-const LEGACY_ROOT_KEYS: &[&str] = &[
-    "selected_model",
-    "provider",
-    "model",
-    "thinking_level",
-    "no_color",
-    "appearance",
-    "fast",
-    "openai_codex",
-    "openai_responses",
-    "anthropic_cache_ttl",
-    "file_autocomplete_respects_gitignore",
-    "context",
-    "session_titles",
-    "compaction",
-    "summarizer",
-    "tools",
-    "subagents",
-    "models",
-    "hooks",
-    "instructions",
-    "skills",
-    "custom_providers",
-    "mcp_servers",
-    "lsp",
-    "integrations",
-    "herdr",
-    "tui",
-    "provider_stream",
-    "ttsr",
-    "selected_primary_agent",
-    "disabled_skills",
-    "sessions",
-    "schema_version",
-];
 
 #[allow(dead_code)]
 fn default_session_retention_days() -> u64 {
@@ -187,7 +151,7 @@ struct CapabilitiesSettingsSchema {
     tools: ToolSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(!skip_serializing_if)]
-    mcp: McpServersSettings,
+    mcp_approvals: BTreeMap<String, BTreeMap<String, bool>>,
     #[serde(default, skip_serializing_if = "LspSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     lsp: LspSettings,
@@ -349,14 +313,9 @@ pub(crate) struct SettingsDocument {
 }
 
 impl SettingsDocument {
-    pub(super) fn from_value(value: Value) -> anyhow::Result<Self> {
-        let normalized = migrate_settings_value(value)?;
-        Self::from_normalized_value(&normalized)
-    }
-
-    pub(super) fn from_normalized_value(normalized: &Value) -> anyhow::Result<Self> {
-        let settings = settings_from_normalized_value(normalized)?;
-        let root = normalized
+    pub(super) fn from_value(value: &Value) -> anyhow::Result<Self> {
+        let settings = settings_from_value(value)?;
+        let root = value
             .as_object()
             .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
         let interface = group_object(root, "interface", "interface")?;
@@ -368,10 +327,8 @@ impl SettingsDocument {
     }
 }
 
-pub(super) fn session_settings_from_normalized_value(
-    normalized: &Value,
-) -> anyhow::Result<SessionSettings> {
-    let root = normalized
+pub(super) fn session_settings_from_value(value: &Value) -> anyhow::Result<SessionSettings> {
+    let root = value
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
     let sessions = group_object(root, "sessions", "sessions")?;
@@ -428,7 +385,7 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
         "capabilities",
         &CapabilitiesSettingsSchema {
             tools,
-            mcp: settings.mcp_servers.clone(),
+            mcp_approvals: settings.mcp_approvals.clone(),
             lsp: settings.lsp.clone(),
         },
     )?;
@@ -498,14 +455,14 @@ fn insert_wire_group(
     Ok(())
 }
 
-pub(crate) fn migrate_settings_value(value: Value) -> anyhow::Result<Value> {
-    let Some(object) = value.as_object() else {
-        return Ok(value);
-    };
+pub(crate) fn validate_settings_schema_version(value: &Value) -> anyhow::Result<()> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
     match settings_schema_version(object)? {
-        None | Some(1) | Some(SETTINGS_SCHEMA_VERSION) => migrate_to_v2(value),
+        None | Some(SETTINGS_SCHEMA_VERSION) => Ok(()),
         Some(version) => anyhow::bail!(
-            "unsupported settings schema_version {version}; expected 1 or {SETTINGS_SCHEMA_VERSION}"
+            "unsupported settings schema_version {version}; expected {SETTINGS_SCHEMA_VERSION}"
         ),
     }
 }
@@ -520,283 +477,8 @@ fn settings_schema_version(object: &Map<String, Value>) -> anyhow::Result<Option
     Ok(Some(number))
 }
 
-fn migrate_to_v2(value: Value) -> anyhow::Result<Value> {
-    let source = value
-        .as_object()
-        .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
-    let mut target = Map::new();
-    for (key, value) in source {
-        if !LEGACY_ROOT_KEYS.contains(&key.as_str()) {
-            target.insert(key.clone(), value.clone());
-        }
-    }
-
-    let mut agent = Map::new();
-    let mut model = source
-        .get("selected_model")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    if let Some(model_object) = model.as_object_mut() {
-        copy_if_absent(model_object, "provider", source.get("provider"));
-        copy_if_absent(model_object, "model", source.get("model"));
-        copy_if_absent(model_object, "thinking_level", source.get("thinking_level"));
-    }
-    if source.contains_key("selected_model")
-        || source.contains_key("provider")
-        || source.contains_key("model")
-        || source.contains_key("thinking_level")
-    {
-        agent.insert("model".to_string(), model);
-    }
-    copy_group_if_present(
-        &mut agent,
-        "primary_agent",
-        source,
-        "selected_primary_agent",
-    );
-    copy_group_if_present(&mut agent, "fast", source, "fast");
-    copy_group_if_present(&mut agent, "context", source, "context");
-    copy_group_if_present(&mut agent, "compaction", source, "compaction");
-    copy_group_if_present(&mut agent, "summarizer", source, "summarizer");
-    copy_group_if_present(&mut agent, "reminders", source, "ttsr");
-    copy_group_if_present(&mut agent, "subagents", source, "subagents");
-    if !agent.is_empty() {
-        merge_group(&mut target, "agent", Value::Object(agent));
-    }
-
-    let mut providers = Map::new();
-    copy_group_if_present(&mut providers, "openai_codex", source, "openai_codex");
-    copy_group_if_present(
-        &mut providers,
-        "openai_responses",
-        source,
-        "openai_responses",
-    );
-    if source.contains_key("anthropic_cache_ttl") {
-        providers.insert(
-            "anthropic".to_string(),
-            json!({"cache_ttl": source["anthropic_cache_ttl"].clone()}),
-        );
-    }
-    copy_group_if_present(&mut providers, "custom", source, "custom_providers");
-    copy_group_if_present(&mut providers, "catalog", source, "models");
-    copy_group_if_present(&mut providers, "streaming", source, "provider_stream");
-    if !providers.is_empty() {
-        merge_group(&mut target, "providers", Value::Object(providers));
-    }
-
-    let mut capabilities = Map::new();
-    copy_group_if_present(&mut capabilities, "tools", source, "tools");
-    copy_group_if_present(&mut capabilities, "mcp", source, "mcp_servers");
-    copy_group_if_present(&mut capabilities, "lsp", source, "lsp");
-    if !capabilities.is_empty() {
-        merge_group(&mut target, "capabilities", Value::Object(capabilities));
-    }
-
-    let mut knowledge = Map::new();
-    copy_group_if_present(&mut knowledge, "instructions", source, "instructions");
-    let mut skills = source.get("skills").cloned().unwrap_or_else(|| json!({}));
-    merge_object_field_if_missing(&mut skills, "disabled", source.get("disabled_skills"));
-    if source.contains_key("skills") || source.contains_key("disabled_skills") {
-        knowledge.insert("skills".to_string(), skills);
-    }
-    if !knowledge.is_empty() {
-        merge_group(&mut target, "knowledge", Value::Object(knowledge));
-    }
-
-    let mut automation = Map::new();
-    copy_group_if_present(&mut automation, "hooks", source, "hooks");
-    let mut integrations = source
-        .get("integrations")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    merge_object_field_if_missing(&mut integrations, "herdr", source.get("herdr"));
-    if source.contains_key("integrations") || source.contains_key("herdr") {
-        automation.insert("integrations".to_string(), integrations);
-    }
-    if !automation.is_empty() {
-        merge_group(&mut target, "automation", Value::Object(automation));
-    }
-
-    let mut sessions = source.get("sessions").cloned().unwrap_or_else(|| json!({}));
-    merge_object_field_if_missing(&mut sessions, "titles", source.get("session_titles"));
-    if source.contains_key("sessions") || source.contains_key("session_titles") {
-        merge_group(&mut target, "sessions", sessions);
-    }
-
-    let mut interface = Map::new();
-    copy_group_if_present(&mut interface, "appearance", source, "appearance");
-    copy_group_if_present(&mut interface, "no_color", source, "no_color");
-    let mut tui = source.get("tui").cloned().unwrap_or_else(|| json!({}));
-    if source.contains_key("file_autocomplete_respects_gitignore") {
-        let autocomplete = tui.as_object_mut().map(|object| {
-            object
-                .entry("autocomplete".to_string())
-                .or_insert_with(|| json!({}))
-        });
-        if let Some(autocomplete) = autocomplete {
-            copy_if_absent(
-                autocomplete
-                    .as_object_mut()
-                    .ok_or_else(|| anyhow::anyhow!("tui.autocomplete must be a JSON object"))?,
-                "respects_gitignore",
-                source.get("file_autocomplete_respects_gitignore"),
-            );
-        }
-    }
-    if source.contains_key("tui") || source.contains_key("file_autocomplete_respects_gitignore") {
-        interface.insert("tui".to_string(), tui);
-    }
-    if !interface.is_empty() {
-        merge_group(&mut target, "interface", Value::Object(interface));
-    }
-
-    let canonical_subagents = source
-        .get("agent")
-        .and_then(Value::as_object)
-        .and_then(|agent| agent.get("subagents"));
-    normalize_canonical_paths(&mut target, canonical_subagents);
-    target.insert(
-        "schema_version".to_string(),
-        Value::Number(SETTINGS_SCHEMA_VERSION.into()),
-    );
-    Ok(Value::Object(target))
-}
-
-fn normalize_canonical_paths(root: &mut Map<String, Value>, canonical_subagents: Option<&Value>) {
-    let mut execution = None;
-    if let Some(capabilities) = root.get_mut("capabilities").and_then(Value::as_object_mut)
-        && let Some(tools) = capabilities.get_mut("tools").and_then(Value::as_object_mut)
-    {
-        execution = normalize_tool_aliases(tools);
-    }
-
-    let Some(execution) = execution else {
-        return;
-    };
-    if !root.contains_key("agent") {
-        root.insert(
-            "agent".to_string(),
-            json!({"subagents": {"execution": execution}}),
-        );
-        return;
-    }
-
-    let Some(agent) = root.get_mut("agent").and_then(Value::as_object_mut) else {
-        return;
-    };
-    if agent.is_empty()
-        || canonical_subagents.is_some_and(|value| value.as_object().is_some_and(Map::is_empty))
-        || canonical_subagents.is_some_and(|value| !value.is_object())
-    {
-        return;
-    }
-    let subagents = agent
-        .entry("subagents".to_string())
-        .or_insert_with(|| json!({}));
-    let Some(subagents) = subagents.as_object_mut() else {
-        return;
-    };
-    match subagents.get_mut("execution") {
-        Some(existing) => merge_missing(existing, &execution),
-        None => {
-            subagents.insert("execution".to_string(), execution);
-        }
-    }
-}
-
-fn merge_group(target: &mut Map<String, Value>, key: &str, value: Value) {
-    if let Some(existing) = target.get_mut(key) {
-        merge_missing(existing, &value);
-    } else {
-        target.insert(key.to_string(), value);
-    }
-}
-
-fn merge_missing(target: &mut Value, source: &Value) {
-    let (Value::Object(target), Value::Object(source)) = (target, source) else {
-        return;
-    };
-    // An explicitly present empty object is still a value. Do not refill it
-    // from a legacy alias or an older spelling during migration.
-    if target.is_empty() {
-        return;
-    }
-    for (key, value) in source {
-        match target.get_mut(key) {
-            Some(existing) => merge_missing(existing, value),
-            None => {
-                target.insert(key.clone(), value.clone());
-            }
-        }
-    }
-}
-
-fn copy_group_if_present(
-    target: &mut Map<String, Value>,
-    target_key: &str,
-    source: &Map<String, Value>,
-    source_key: &str,
-) {
-    if let Some(value) = source.get(source_key) {
-        target.insert(target_key.to_string(), value.clone());
-    }
-}
-
-fn normalize_tool_aliases(tools: &mut Map<String, Value>) -> Option<Value> {
-    merge_tool_alias(tools, "grep", "ffgrep");
-    merge_tool_alias(tools, "find", "fffind");
-    take_tool_alias(tools, "subagents", "parallel_subagents")
-}
-
-fn merge_tool_alias(tools: &mut Map<String, Value>, canonical: &str, alias: &str) {
-    let Some(alias_value) = tools.remove(alias) else {
-        return;
-    };
-    if let Some(canonical_value) = tools.get_mut(canonical) {
-        merge_missing(canonical_value, &alias_value);
-    } else {
-        tools.insert(canonical.to_string(), alias_value);
-    }
-}
-
-fn take_tool_alias(tools: &mut Map<String, Value>, canonical: &str, alias: &str) -> Option<Value> {
-    let canonical_value = tools.remove(canonical);
-    let alias_value = tools.remove(alias);
-    match (canonical_value, alias_value) {
-        (Some(mut canonical_value), Some(alias_value)) => {
-            merge_missing(&mut canonical_value, &alias_value);
-            Some(canonical_value)
-        }
-        (Some(canonical_value), None) | (None, Some(canonical_value)) => Some(canonical_value),
-        (None, None) => None,
-    }
-}
-
-fn merge_object_field_if_missing(target: &mut Value, key: &str, source: Option<&Value>) {
-    let Some(source) = source else {
-        return;
-    };
-    let Some(target) = target.as_object_mut() else {
-        return;
-    };
-    match target.get_mut(key) {
-        Some(existing) => merge_missing(existing, source),
-        None => {
-            target.insert(key.to_string(), source.clone());
-        }
-    }
-}
-
-fn copy_if_absent(target: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
-    if !target.contains_key(key)
-        && let Some(value) = value
-    {
-        target.insert(key.to_string(), value.clone());
-    }
-}
-
-fn settings_from_normalized_value(value: &Value) -> anyhow::Result<Settings> {
+fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
+    validate_settings_schema_version(value)?;
     let root = value
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
@@ -826,7 +508,6 @@ fn settings_from_normalized_value(value: &Value) -> anyhow::Result<Settings> {
     let interface: InterfaceSettingsSchema = parse_group(root, "interface")?;
 
     let mut tools = capabilities.tools;
-    // Migration moves tool execution settings into agent.subagents.execution.
     tools.subagents = agent.subagents.execution;
 
     let settings = Settings {
@@ -848,7 +529,8 @@ fn settings_from_normalized_value(value: &Value) -> anyhow::Result<Settings> {
         instructions: knowledge.instructions,
         skills: knowledge.skills,
         custom_providers: providers.custom,
-        mcp_servers: capabilities.mcp,
+        mcp_servers: BTreeMap::new(),
+        mcp_approvals: capabilities.mcp_approvals,
         lsp: capabilities.lsp,
         integrations: automation.integrations,
         tui: parse_group(group_object(root, "interface", "interface")?, "tui")?,
@@ -898,7 +580,7 @@ impl<'de> Deserialize<'de> for Settings {
         D: serde::Deserializer<'de>,
     {
         let value = Value::deserialize(deserializer)?;
-        SettingsDocument::from_value(value)
+        SettingsDocument::from_value(&value)
             .map(|document| document.settings)
             .map_err(de::Error::custom)
     }

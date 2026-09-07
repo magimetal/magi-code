@@ -83,7 +83,7 @@ fn render_prompt_shows_provider_model_and_reasoning_beside_agent_on_top_border()
     let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
 
     assert_eq!(metadata.1, layout.prompt.y);
-    let agent = find_text(buffer, "[Shift-Tab] Agent: None").unwrap();
+    let agent = find_text(buffer, "[Alt-P] Agent: None").unwrap();
     assert_eq!(agent.1, metadata.1);
     assert!(agent.0 > metadata.0);
     assert!(find_text(buffer, "Fast:").is_none());
@@ -199,11 +199,12 @@ fn render_running_status_and_cancel_hint_on_prompt_top_left_only() {
 
 #[test]
 fn render_prompt_shows_pending_steering_count_on_top_left_border() {
-    let state = MissionControlState {
+    let mut state = MissionControlState {
         pending_steering_count: 3,
         provider_ready: true,
         ..Default::default()
     };
+    state.start_running_prompt("inspect".to_string());
     let backend = TestBackend::new(100, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -212,6 +213,9 @@ fn render_prompt_shows_pending_steering_count_on_top_left_border() {
     let queued = find_text_in_area(buffer, layout.prompt, "3 steering queued").expect("queued");
 
     assert_eq!(queued.1, layout.prompt.y);
+    let prompt = rendered_text_in_area(buffer, layout.prompt);
+    assert!(prompt.contains("[Alt-C] to edit steering"), "{prompt}");
+    assert!(!prompt.contains("to cancel"), "{prompt}");
     let transcript = rendered_text_in_area(buffer, layout.transcript);
     assert!(!transcript.contains("3 steering queued"), "{transcript}");
 }

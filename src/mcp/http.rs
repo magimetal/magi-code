@@ -495,6 +495,25 @@ impl HttpConnection {
         let last_event_id = Arc::clone(&self.last_event_id);
         let shutdown = self.shutdown_sender.subscribe();
         let handle = thread::spawn(move || {
+            if *shutdown.borrow() {
+                return;
+            }
+            // OAuth discovery/refresh and blocking-client cleanup must stay outside Tokio.
+            let access_token = token_provider
+                .as_ref()
+                .map(TokenProvider::access_token)
+                .transpose();
+            drop(token_provider);
+            let access_token = match access_token {
+                Ok(token) => token,
+                Err(error) => {
+                    record_unavailable(&unavailable, error.to_string());
+                    return;
+                }
+            };
+            if *shutdown.borrow() {
+                return;
+            }
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -524,7 +543,7 @@ impl HttpConnection {
                 url,
                 display_url,
                 headers,
-                token_provider,
+                access_token,
                 session_id,
                 protocol_version,
                 pending,
@@ -584,7 +603,7 @@ struct GetStreamContext {
     url: String,
     display_url: String,
     headers: HeaderMap,
-    token_provider: Option<TokenProvider>,
+    access_token: Option<String>,
     session_id: Arc<Mutex<Option<String>>>,
     protocol_version: Arc<Mutex<Option<String>>>,
     pending: PendingMap,
@@ -599,7 +618,7 @@ async fn run_get_stream(context: GetStreamContext) {
         url,
         display_url,
         headers,
-        token_provider,
+        access_token,
         session_id,
         protocol_version,
         pending,
@@ -608,14 +627,8 @@ async fn run_get_stream(context: GetStreamContext) {
         mut shutdown,
     } = context;
     let mut builder = client.get(url).headers(headers).header(ACCEPT, ACCEPT_GET);
-    if let Some(provider) = &token_provider {
-        match provider.access_token() {
-            Ok(token) => builder = builder.header(AUTHORIZATION, format!("Bearer {token}")),
-            Err(error) => {
-                record_unavailable(&unavailable, error.to_string());
-                return;
-            }
-        }
+    if let Some(token) = access_token {
+        builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
     }
     if let Some(id) = session_id.lock().ok().and_then(|id| id.clone()) {
         builder = builder.header(HEADER_MCP_SESSION_ID, id);
@@ -781,7 +794,7 @@ fn http_status_error(
         {
             let server = server_name.unwrap_or("<server>");
             return McpError::Transport(format!(
-                "server appears to require OAuth; add mcp_servers.{server}.oauth to config and run magi-code mcp login {server}"
+                "server appears to require OAuth; add mcpServers.{server}.oauth to .mcp.json and run magi-code mcp login {server}"
             ));
         }
         return McpError::Transport(format!("MCP HTTP status {status} from {display_url}"));
@@ -1509,13 +1522,11 @@ mod tests {
 
     #[test]
     fn http_401_error_omits_body_echoing_resolved_header_secret() {
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MCP_HTTP_AUTH_ECHO_TOKEN", "test-token-from-env-123");
         let server = MockServer::start(Mode::UnauthorizedEchoAuthorization);
         let mut headers = BTreeMap::new();
         headers.insert(
             "Authorization".to_string(),
-            "{env:MCP_HTTP_AUTH_ECHO_TOKEN}".to_string(),
+            "test-token-from-env-123".to_string(),
         );
         let client = McpClient::connect(&server.config_with_headers(headers)).unwrap();
 
@@ -1524,7 +1535,6 @@ mod tests {
         assert!(error.contains("401"), "{error}");
         assert!(!error.contains("test-token-from-env-123"), "{error}");
         assert!(!error.contains("authorization:"), "{error}");
-        env.remove_var("MCP_HTTP_AUTH_ECHO_TOKEN");
     }
 
     #[test]
@@ -1545,13 +1555,11 @@ mod tests {
 
     #[test]
     fn http_manager_status_does_not_leak_401_echoed_header_secret() {
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MCP_HTTP_MANAGER_TOKEN", "manager-token-from-env-123");
         let server = MockServer::start(Mode::UnauthorizedEchoAuthorization);
         let mut headers = BTreeMap::new();
         headers.insert(
             "Authorization".to_string(),
-            "{env:MCP_HTTP_MANAGER_TOKEN}".to_string(),
+            "manager-token-from-env-123".to_string(),
         );
         let mut settings = crate::config::McpServersSettings::new();
         settings.insert(
@@ -1571,7 +1579,6 @@ mod tests {
 
         assert!(error.contains("401"), "{error}");
         assert!(!error.contains("manager-token-from-env-123"), "{error}");
-        env.remove_var("MCP_HTTP_MANAGER_TOKEN");
     }
 
     #[test]
@@ -1594,7 +1601,10 @@ mod tests {
         };
 
         assert!(error.contains("server appears to require OAuth"), "{error}");
-        assert!(error.contains("mcp_servers.remote.oauth"), "{error}");
+        assert!(
+            error.contains("mcpServers.remote.oauth to .mcp.json"),
+            "{error}"
+        );
         assert!(error.contains("magi-code mcp login remote"), "{error}");
         assert!(!error.contains("resource_metadata"), "{error}");
     }
@@ -1666,8 +1676,6 @@ mod tests {
 
     #[test]
     fn http_get_sse_redirect_does_not_contact_second_origin() {
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MCP_GET_REDIRECT_SECRET", "get-redirect-test-secret");
         let target = TcpListener::bind("127.0.0.1:0").unwrap();
         target.set_nonblocking(true).unwrap();
         let target_url = format!("http://{}/mcp", target.local_addr().unwrap());
@@ -1677,7 +1685,7 @@ mod tests {
             url: format!("http://{}/mcp", origin.local_addr().unwrap()),
             headers: BTreeMap::from([(
                 "X-Api-Key".to_string(),
-                "{env:MCP_GET_REDIRECT_SECRET}".to_string(),
+                "get-redirect-test-secret".to_string(),
             )]),
             oauth: None,
             enabled: true,
@@ -1729,8 +1737,6 @@ mod tests {
 
     #[test]
     fn http_redirect_does_not_send_headers_to_second_origin() {
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MCP_HTTP_REDIRECT_TOKEN", "Bearer redirect-test-token");
         let target = TcpListener::bind("127.0.0.1:0").unwrap();
         target.set_nonblocking(true).unwrap();
         let target_url = format!("http://{}/mcp", target.local_addr().unwrap());
@@ -1771,7 +1777,7 @@ mod tests {
         headers.insert("X-Team".to_string(), "platform".to_string());
         headers.insert(
             "Authorization".to_string(),
-            "{env:MCP_HTTP_REDIRECT_TOKEN}".to_string(),
+            "Bearer redirect-test-token".to_string(),
         );
         let config = McpHttpServerConfig {
             url: origin_url,
@@ -1789,7 +1795,6 @@ mod tests {
             error.contains("status 302") || error.contains("unexpected status"),
             "{error}"
         );
-        env.remove_var("MCP_HTTP_REDIRECT_TOKEN");
         origin_thread.join().unwrap();
         thread::sleep(Duration::from_millis(100));
         assert!(
@@ -1965,6 +1970,113 @@ mod tests {
         client.shutdown();
 
         assert!(server.seen.lock().unwrap().post_count >= 2);
+    }
+
+    #[test]
+    fn oauth_get_worker_discovers_refreshes_and_delivers_authorization() {
+        check_oauth_get_worker(false);
+    }
+
+    #[test]
+    fn oauth_get_worker_refresh_failure_is_redacted_and_best_effort() {
+        check_oauth_get_worker(true);
+    }
+
+    fn check_oauth_get_worker(reject_refresh: bool) {
+        let temp = tempfile::TempDir::new().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let url = format!("{base}/mcp");
+        let mut responses = vec![
+            (
+                "GET /.well-known/oauth-protected-resource ",
+                "200 OK",
+                json!({"resource": url, "authorization_servers": [base]}).to_string(),
+            ),
+            (
+                "GET /.well-known/oauth-authorization-server ",
+                "200 OK",
+                json!({
+                    "issuer": base,
+                    "authorization_endpoint": format!("{base}/authorize"),
+                    "token_endpoint": format!("{base}/token"),
+                    "code_challenge_methods_supported": ["S256"]
+                }).to_string(),
+            ),
+            (
+                "POST /token ",
+                if reject_refresh { "400 Bad Request" } else { "200 OK" },
+                if reject_refresh {
+                    json!({"error": "invalid_grant", "error_description": "refresh-token"})
+                } else {
+                    json!({"access_token": "new-access-token", "token_type": "Bearer", "expires_in": 3600})
+                }.to_string(),
+            ),
+        ];
+        if !reject_refresh {
+            responses.push(("GET /mcp ", "405 Method Not Allowed", String::new()));
+        }
+        let server = thread::spawn(move || {
+            for (expected_request, status, body) in responses {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < deadline, "OAuth GET request missing");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("accept OAuth GET request: {error}"),
+                    }
+                };
+                let request = read_http_request(&mut stream);
+                assert!(request.starts_with(expected_request));
+                if expected_request == "POST /token " {
+                    assert!(request.contains("grant_type=refresh_token"));
+                } else if expected_request == "GET /mcp " {
+                    assert!(request.lines().any(|line| {
+                        line.eq_ignore_ascii_case("authorization: Bearer new-access-token")
+                    }));
+                }
+                write_response(&mut stream, status, "application/json", &body);
+            }
+        });
+        write_oauth_token(temp.path(), "remote", &url, "old-access-token", None, -60);
+        let McpServerConfig::Http(config) = oauth_config(&url) else {
+            unreachable!();
+        };
+        let mut connection =
+            HttpConnection::connect_named(Some("remote"), &config, Some(temp.path())).unwrap();
+        // Start GET directly so POST cannot refresh the token before the worker does.
+        connection.start_notification_stream();
+        // Release the connection's provider reference while GET is running.
+        connection.token_provider.take();
+        let worker = connection.get_thread.lock().unwrap().take().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !worker.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(worker.is_finished(), "OAuth GET worker did not finish");
+        worker.join().expect("OAuth GET worker panicked");
+        server.join().expect("OAuth mock server panicked");
+        assert!(!connection.closed.load(Ordering::SeqCst));
+        let unavailable = connection.notification_stream_unavailable.lock().unwrap();
+        let error = unavailable
+            .as_ref()
+            .expect("GET failure should be recorded");
+        if reject_refresh {
+            assert!(error.contains("run magi-code mcp login remote"));
+        } else {
+            assert!(error.contains("405"));
+            let stored = crate::mcp::oauth::read_token(temp.path(), "remote")
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.access_token, "new-access-token");
+        }
+        for secret in ["old-access-token", "new-access-token", "refresh-token"] {
+            assert!(!error.contains(secret));
+        }
     }
 
     fn oauth_config(url: &str) -> McpServerConfig {

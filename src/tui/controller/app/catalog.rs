@@ -393,10 +393,12 @@ mod tests {
             let mut app = test_app(&temp, sender);
             let paths = app.config.paths.clone();
             let settings: crate::config::Settings = serde_json::from_value(serde_json::json!({
-                "custom_providers": {
-                    "local": {
-                        "label": "Local",
-                        "base_url": format!("http://{}/v1", listener.local_addr().unwrap())
+                "providers": {
+                    "custom": {
+                        "local": {
+                            "label": "Local",
+                            "base_url": format!("http://{}/v1", listener.local_addr().unwrap())
+                        }
                     }
                 }
             }))

@@ -1,4 +1,6 @@
 pub(in crate::tui) mod graphics;
+pub(in crate::tui) mod panic_hook;
+pub(in crate::tui) mod synchronized_output;
 
 use anyhow::Result;
 use crossterm::{
@@ -7,7 +9,10 @@ use crossterm::{
         KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{
+        EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
+        enable_raw_mode,
+    },
 };
 use std::io;
 #[cfg(test)]
@@ -64,6 +69,8 @@ impl TerminalOps for CrosstermTerminalOps {
                 execute!(io::stdout(), PopKeyboardEnhancementFlags).map_err(Into::into)
             }
             TerminalOp::DisableInputAndLeaveAlternateScreen => {
+                // Also runs from the panic hook, before unwinding frame guards.
+                let _ = execute!(io::stdout(), EndSynchronizedUpdate);
                 graphics::cleanup();
                 execute!(
                     io::stdout(),

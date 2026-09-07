@@ -787,21 +787,15 @@ fn append_image_preview_rows(
                 path: path.clone(),
                 row,
             });
-            line.line = line.line.style(
+            // Replace the gap spans as well as the line style: span backgrounds
+            // otherwise override the card background. Keep image rows text-free.
+            line.line = Line::styled(
+                " ".repeat(usize::from(width)),
                 state
                     .theme
                     .pane()
                     .bg(card_body_background(card.role, state.theme)),
             );
-            if row == 0 {
-                line.line = Line::styled(
-                    truncate_to_display_width(" [local image preview]", usize::from(width)),
-                    state
-                        .theme
-                        .muted(false)
-                        .bg(card_body_background(card.role, state.theme)),
-                );
-            }
             lines.push(line);
         }
     }

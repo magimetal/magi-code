@@ -1,10 +1,11 @@
 use super::{
     McPaths,
-    settings::{SettingsScope, migrate_settings_value, remove_path, set_path, value_at_path},
+    settings::{
+        SettingsScope, remove_path, set_path, validate_settings_schema_version, value_at_path,
+    },
 };
 use crate::persistence::{
-    CrossProcessFileLock, LOCK_WAIT_TIMEOUT, atomic_write,
-    atomic_write_no_clobber_with_permissions, in_process_file_lock, lock_mutex_until,
+    CrossProcessFileLock, LOCK_WAIT_TIMEOUT, atomic_write, in_process_file_lock, lock_mutex_until,
 };
 use anyhow::Context;
 use std::{
@@ -16,130 +17,7 @@ use std::{
 
 pub(super) const SETTINGS_SCHEMA_RELATIVE_REF: &str = "./state/settings.schema.json";
 const SETTINGS_SCHEMA_FILE_NAME: &str = "settings.schema.json";
-const PRE_V2_BACKUP_SUFFIX: &str = ".pre-v2.bak";
 pub(super) const MAX_SETTINGS_FILE_BYTES: usize = 1024 * 1024;
-
-fn create_pre_v2_settings_backup(path: &Path, original_bytes: &[u8]) -> anyhow::Result<()> {
-    let backup_path = pre_v2_backup_path(path)?;
-    let unix_mode = settings_source_mode(path)?;
-    atomic_write_no_clobber_with_permissions(&backup_path, original_bytes, unix_mode).with_context(
-        || {
-            format!(
-                "failed to create pre-v2 settings backup {} for {}",
-                backup_path.display(),
-                path.display()
-            )
-        },
-    )
-}
-
-/// Replaces a migrated settings file only when it still contains the bytes that were validated.
-/// The existing settings lock serializes cooperating magi-code writers. Arbitrary external
-/// editors remain outside this guarantee and can still change the source in the small
-/// check-to-rename window that portable filesystem APIs cannot close.
-pub(super) fn write_migrated_file_if_snapshot_matches(
-    path: &Path,
-    original: &[u8],
-    migrated: &[u8],
-) -> anyhow::Result<bool> {
-    ensure_settings_size(path, original.len())?;
-    ensure_settings_size(path, migrated.len())?;
-    if original == migrated {
-        return Ok(false);
-    }
-
-    ensure_source_snapshot(path, original)?;
-    create_pre_v2_settings_backup(path, original)?;
-    ensure_source_snapshot(path, original)?;
-    atomic_write(path, migrated)?;
-    Ok(true)
-}
-
-fn ensure_source_snapshot(path: &Path, original: &[u8]) -> anyhow::Result<()> {
-    match read_settings_bytes(path) {
-        Ok(Some(current)) if current == original => Ok(()),
-        Ok(Some(_)) => anyhow::bail!(
-            "settings source changed during migration; refusing to overwrite {}",
-            path.display()
-        ),
-        Ok(None) => anyhow::bail!(
-            "settings source disappeared during migration; refusing to overwrite {}",
-            path.display()
-        ),
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "failed to verify settings source snapshot for {}",
-                path.display()
-            )
-        }),
-    }
-}
-
-fn pre_v2_backup_path(path: &Path) -> anyhow::Result<PathBuf> {
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("settings path has no file name: {}", path.display()))?;
-    let mut backup_name = file_name.to_os_string();
-    backup_name.push(PRE_V2_BACKUP_SUFFIX);
-    Ok(path.with_file_name(backup_name))
-}
-
-#[cfg(unix)]
-fn settings_source_mode(path: &Path) -> anyhow::Result<Option<u32>> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let metadata = fs::metadata(path)
-        .with_context(|| format!("failed to inspect settings source {}", path.display()))?;
-    Ok(Some(metadata.permissions().mode() & 0o777))
-}
-
-#[cfg(not(unix))]
-fn settings_source_mode(_path: &Path) -> anyhow::Result<Option<u32>> {
-    Ok(None)
-}
-
-pub(super) fn migrate_existing_project_settings_file<T>(
-    paths: &McPaths,
-    global_raw: &serde_json::Value,
-    parse_valid_settings: &impl Fn(&serde_json::Value) -> anyhow::Result<T>,
-) -> anyhow::Result<()> {
-    let path = &paths.project_settings_file;
-    if !path.exists() {
-        return Ok(());
-    }
-    validate_project_settings_target(paths)?;
-
-    let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
-    with_settings_file_lock(path, deadline, || {
-        let original = match read_settings_bytes(path)? {
-            Some(bytes) => bytes,
-            None => return Ok(()),
-        };
-        let raw: serde_json::Value = match serde_json::from_slice::<serde_json::Value>(&original) {
-            Ok(value) if value.is_object() => value,
-            Ok(_) | Err(_) => return Ok(()),
-        };
-        let migrated = migrate_settings_value(raw.clone())?;
-        let migration_changed = migrated != raw;
-        let mut canonical = migrated;
-        remove_path(&mut canonical, &["agent", "fast"]);
-        remove_path(&mut canonical, &["interface", "appearance"]);
-        let effective = merge_local_settings_values(global_raw.clone(), canonical.clone())?;
-        if parse_valid_settings(&effective).is_err() {
-            return Ok(());
-        }
-
-        if canonical != raw {
-            let bytes = serde_json::to_vec_pretty(&canonical)?;
-            if migration_changed {
-                write_migrated_file_if_snapshot_matches(path, &original, &bytes)?;
-            } else {
-                write_file_if_changed(path, &bytes)?;
-            }
-        }
-        Ok(())
-    })
-}
 
 pub(super) fn ensure_settings_schema_files<T>(
     paths: &McPaths,
@@ -149,7 +27,7 @@ pub(super) fn ensure_settings_schema_files<T>(
     write_file_if_changed(&paths.state.join(SETTINGS_SCHEMA_FILE_NAME), schema)?;
 
     let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
-    let global = with_settings_file_lock(&paths.settings_file, deadline, || {
+    with_settings_file_lock(&paths.settings_file, deadline, || {
         let original = read_settings_bytes(&paths.settings_file)?;
 
         let Some(original) = original else {
@@ -167,37 +45,12 @@ pub(super) fn ensure_settings_schema_files<T>(
             Ok(value) if value.is_object() => value,
             Ok(_) | Err(_) => return Ok(None),
         };
-        let migrated = match migrate_settings_value(raw.clone()) {
-            Ok(value) => value,
-            Err(_) => return Ok(None),
-        };
-        let migration_changed = migrated != raw;
-        let mut canonical = migrated;
-        let parsed = match parse_valid_settings(&canonical) {
+        let parsed = match parse_valid_settings(&raw) {
             Ok(parsed) => parsed,
             Err(_) => return Ok(None),
         };
-        let mut changed = canonical != raw;
-        if insert_default_schema_ref_if_absent(&mut canonical) {
-            changed = true;
-        }
-        if changed {
-            let bytes = serde_json::to_vec_pretty(&canonical)?;
-            if migration_changed {
-                write_migrated_file_if_snapshot_matches(&paths.settings_file, &original, &bytes)?;
-            } else {
-                write_file_if_changed(&paths.settings_file, &bytes)?;
-            }
-        }
-        Ok(Some((canonical, parsed)))
-    })?;
-
-    if let Some((global_raw, parsed)) = global {
-        migrate_existing_project_settings_file(paths, &global_raw, &parse_valid_settings)?;
-        Ok(Some((global_raw, parsed)))
-    } else {
-        Ok(None)
-    }
+        Ok(Some((raw, parsed)))
+    })
 }
 
 pub(super) fn read_merged_settings_json(paths: &McPaths) -> anyhow::Result<serde_json::Value> {
@@ -219,21 +72,27 @@ pub(super) fn merge_local_settings_json(
                 .exists()
                 .then_some(&paths.project_settings_file)
         })
-        .map(|path| read_settings_json_or_empty(path))
+        .map(|path| {
+            if path == &paths.project_settings_file {
+                validate_project_settings_target(paths)?;
+            }
+            read_settings_json_or_empty(path)
+        })
         .transpose()?;
     merge_local_settings_values(raw, local.unwrap_or_else(|| serde_json::json!({})))
 }
 
 pub(super) fn merge_local_settings_values(
-    raw: serde_json::Value,
-    local: serde_json::Value,
+    mut raw: serde_json::Value,
+    mut local: serde_json::Value,
 ) -> anyhow::Result<serde_json::Value> {
-    let mut raw = migrate_settings_value(raw)?;
+    validate_settings_schema_version(&raw)?;
+    validate_settings_schema_version(&local)?;
     let global_fast = value_at_path(&raw, &["agent", "fast"]).cloned();
     let global_appearance = value_at_path(&raw, &["interface", "appearance"]).cloned();
-    let mut local = migrate_settings_value(local)?;
     remove_path(&mut local, &["agent", "fast"]);
     remove_path(&mut local, &["interface", "appearance"]);
+    remove_path(&mut local, &["capabilities", "mcp_approvals"]);
     deep_merge_json(&mut raw, &local);
     if let Some(global_fast) = global_fast {
         set_path(&mut raw, &["agent", "fast"], global_fast)?;
@@ -285,23 +144,14 @@ fn update_settings_json_locked(
         if !raw.is_object() {
             anyhow::bail!("settings must be a JSON object: {}", target.display());
         }
-        let migrated = migrate_settings_value(raw.clone())?;
-        let migration_changed = migrated != raw;
-        raw = migrated;
+        validate_settings_schema_version(&raw)?;
         mutate(&mut raw)?;
+        raw.as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?
+            .entry("schema_version")
+            .or_insert(serde_json::json!(2));
         let bytes = serde_json::to_vec_pretty(&raw)?;
-        let should_write = match original.as_deref() {
-            Some(existing) => existing != bytes.as_slice(),
-            None => true,
-        };
-        if migration_changed
-            && should_write
-            && let Some(original) = original.as_deref()
-        {
-            write_migrated_file_if_snapshot_matches(&target, original, &bytes)
-        } else {
-            write_file_if_changed(&target, &bytes)
-        }
+        write_file_if_changed(&target, &bytes)
     })
 }
 

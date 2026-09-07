@@ -26,8 +26,8 @@ const LOGO_WIDTH: u16 = 96;
 const FULL_WELCOME_MIN_HEIGHT: u16 = 33;
 const SHORTCUTS: [(&str, &str); 10] = [
     ("[Alt-A]", "Show/hide right panel"),
-    ("[Tab]", "Cycle pane focus"),
-    ("[Alt-P]", "Focus prompt"),
+    ("[Tab/Shift-Tab]", "Next / previous pane"),
+    ("[Alt-P]", "Cycle primary agent"),
     ("[Alt-1/2]", "Activity / Summary tab"),
     ("/skills", "Manage global / project skills"),
     ("/settings", "Edit settings / model availability"),

@@ -31,7 +31,7 @@ fn render_prompt_places_agent_alone_on_top_right_border() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
-    let agent = find_text(buffer, "[Shift-Tab] Agent: None").expect("agent title");
+    let agent = find_text(buffer, "[Alt-P] Agent: None").expect("agent title");
     let prompt = find_text(buffer, "Session: 0m00s •    0(in)").expect("session usage footer");
 
     assert_eq!(agent.1, layout.prompt.y);
@@ -53,7 +53,7 @@ fn render_prompt_shows_selected_primary_agent_name() {
         prompt: String::new(),
     }]);
     state.cycle_primary_agent();
-    assert!(rendered(&state).contains("[Shift-Tab] Agent: TARS"));
+    assert!(rendered(&state).contains("[Alt-P] Agent: TARS"));
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn render_prompt_agent_label_uses_muted_non_bold_style() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
     let prompt = find_text(buffer, "Session: 0m00s •    0(in)").unwrap();
-    let agent = find_text(buffer, "[Shift-Tab]").unwrap();
+    let agent = find_text(buffer, "[Alt-P] Agent: None").unwrap();
 
     assert_eq!(
         Some(buffer[prompt].fg),

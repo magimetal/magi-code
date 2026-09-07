@@ -463,8 +463,10 @@ mod tests {
         let defaults: Settings = serde_json::from_str("{}").unwrap();
         assert!(!defaults.tools.output_compression.enabled);
 
-        let enabled: Settings =
-            serde_json::from_str(r#"{"tools":{"output_compression":{"enabled":true}}}"#).unwrap();
+        let enabled: Settings = serde_json::from_str(
+            r#"{"capabilities":{"tools":{"output_compression":{"enabled":true}}}}"#,
+        )
+        .unwrap();
         assert!(enabled.tools.output_compression.enabled);
 
         let serialized = serde_json::to_value(&enabled).unwrap();
@@ -538,7 +540,7 @@ mod tests {
         );
 
         let override_settings: Settings = serde_json::from_str(
-            r#"{"compaction":{"provider":" compact-provider ","model":" compact-model "}}"#,
+            r#"{"agent":{"compaction":{"provider":" compact-provider ","model":" compact-model "}}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -553,10 +555,10 @@ mod tests {
         );
 
         for raw in [
-            r#"{"compaction":{"provider":"compact-provider"}}"#,
-            r#"{"compaction":{"model":"compact-model"}}"#,
-            r#"{"compaction":{"provider":" ","model":"compact-model"}}"#,
-            r#"{"compaction":{"provider":"compact-provider","model":" "}}"#,
+            r#"{"agent":{"compaction":{"provider":"compact-provider"}}}"#,
+            r#"{"agent":{"compaction":{"model":"compact-model"}}}"#,
+            r#"{"agent":{"compaction":{"provider":" ","model":"compact-model"}}}"#,
+            r#"{"agent":{"compaction":{"provider":"compact-provider","model":" "}}}"#,
         ] {
             let settings: Settings = serde_json::from_str(raw).unwrap();
             let error = settings
@@ -574,7 +576,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":{"keep":true},"compaction":{"provider":"old","model":"old-model"}}"#,
+            r#"{"future_setting":{"keep":true},"agent":{"compaction":{"provider":"old","model":"old-model"}}}"#,
         )
         .unwrap();
 
@@ -601,7 +603,7 @@ mod tests {
         assert_eq!(absent.session_titles.eligible_config().unwrap(), None);
 
         let disabled: Settings = serde_json::from_str(
-            r#"{"session_titles":{"enabled":false,"provider":"title-provider","model":"title-model"}}"#,
+            r#"{"sessions":{"titles":{"enabled":false,"provider":"title-provider","model":"title-model"}}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -615,7 +617,7 @@ mod tests {
         assert_eq!(disabled.session_titles.eligible_config().unwrap(), None);
 
         let enabled: Settings = serde_json::from_str(
-            r#"{"session_titles":{"enabled":true,"provider":" title-provider ","model":" title-model "}}"#,
+            r#"{"sessions":{"titles":{"enabled":true,"provider":" title-provider ","model":" title-model "}}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -626,9 +628,10 @@ mod tests {
             })
         );
 
-        let missing_provider: Settings =
-            serde_json::from_str(r#"{"session_titles":{"enabled":true,"model":"title-model"}}"#)
-                .unwrap();
+        let missing_provider: Settings = serde_json::from_str(
+            r#"{"sessions":{"titles":{"enabled":true,"model":"title-model"}}}"#,
+        )
+        .unwrap();
         assert!(
             missing_provider
                 .session_titles
@@ -638,7 +641,7 @@ mod tests {
         );
 
         let blank_model: Settings = serde_json::from_str(
-            r#"{"session_titles":{"enabled":true,"provider":"title-provider","model":"  "}}"#,
+            r#"{"sessions":{"titles":{"enabled":true,"provider":"title-provider","model":"  "}}}"#,
         )
         .unwrap();
         assert!(
@@ -705,7 +708,7 @@ mod tests {
     #[test]
     fn hook_settings_parse_policies_payloads_filters_and_bounds() {
         let settings: Settings = serde_json::from_str(
-            r#"{
+            r#"{"automation": {
                 "hooks": {
                     "enabled": true,
                     "show_in_tui": true,
@@ -723,7 +726,7 @@ mod tests {
                         {"label":"audit","command":"printf ok","payload":"redacted","failure_policy":"fail","provider_context_injection":false,"provider_context_max_bytes":16384}
                     ]
                 }
-            }"#,
+            }}"#,
         )
         .unwrap();
         assert!(settings.hooks.enabled);
@@ -762,8 +765,10 @@ mod tests {
 
     #[test]
     fn hook_settings_show_in_tui_survives_when_hooks_are_disabled() {
-        let settings: Settings =
-            serde_json::from_str(r#"{"hooks":{"enabled":false,"show_in_tui":true}}"#).unwrap();
+        let settings: Settings = serde_json::from_str(
+            r#"{"automation":{"hooks":{"enabled":false,"show_in_tui":true}}}"#,
+        )
+        .unwrap();
 
         assert!(!settings.hooks.enabled);
         assert!(settings.hooks.show_in_tui);
@@ -778,26 +783,29 @@ mod tests {
     #[test]
     fn hook_settings_reject_after_block_and_invalid_limits() {
         let after_block = serde_json::from_str::<Settings>(
-            r#"{"hooks":{"enabled":true,"after_tool":[{"command":"printf no","failure_policy":"block"}]}}"#,
+            r#"{"automation":{"hooks":{"enabled":true,"after_tool":[{"command":"printf no","failure_policy":"block"}]}}}"#,
         )
         .unwrap_err()
         .to_string();
         assert!(after_block.contains("block"), "{after_block}");
 
-        let timeout = serde_json::from_str::<Settings>(r#"{"hooks":{"timeout_seconds":0}}"#)
-            .unwrap_err()
-            .to_string();
-        assert!(timeout.contains("timeout_seconds"), "{timeout}");
-
-        let limit = serde_json::from_str::<Settings>(r#"{"hooks":{"stdout_max_bytes":0}}"#)
-            .unwrap_err()
-            .to_string();
-        assert!(limit.contains("stdout_max_bytes"), "{limit}");
-
-        let provider_limit =
-            serde_json::from_str::<Settings>(r#"{"hooks":{"provider_context_max_bytes":16385}}"#)
+        let timeout =
+            serde_json::from_str::<Settings>(r#"{"automation":{"hooks":{"timeout_seconds":0}}}"#)
                 .unwrap_err()
                 .to_string();
+        assert!(timeout.contains("timeout_seconds"), "{timeout}");
+
+        let limit =
+            serde_json::from_str::<Settings>(r#"{"automation":{"hooks":{"stdout_max_bytes":0}}}"#)
+                .unwrap_err()
+                .to_string();
+        assert!(limit.contains("stdout_max_bytes"), "{limit}");
+
+        let provider_limit = serde_json::from_str::<Settings>(
+            r#"{"automation":{"hooks":{"provider_context_max_bytes":16385}}}"#,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             provider_limit.contains("provider_context_max_bytes"),
             "{provider_limit}"
@@ -811,7 +819,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":true,"hooks":{"enabled":false,"show_in_tui":true,"future":{"keep":true},"before_tool":[{"label":"audit","command":"printf ok"}]}}"#,
+            r#"{"future_setting":true,"automation":{"hooks":{"enabled":false,"show_in_tui":true,"future":{"keep":true},"before_tool":[{"label":"audit","command":"printf ok"}]}}}"#,
         )
         .unwrap();
 
@@ -836,7 +844,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"hooks":{"enabled":false,"future":{"keep":true}}}"#,
+            r#"{"automation":{"hooks":{"enabled":false,"future":{"keep":true}}}}"#,
         )
         .unwrap();
 
@@ -858,7 +866,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":true,"integrations":{"herdr":{"enabled":true,"future":"keep"}}}"#,
+            r#"{"future_setting":true,"automation":{"integrations":{"herdr":{"enabled":true,"future":"keep"}}}}"#,
         )
         .unwrap();
 
@@ -880,14 +888,14 @@ mod tests {
     #[test]
     fn hook_settings_reject_after_block_after_global_override_resolution() {
         let inherited_block = serde_json::from_str::<Settings>(
-            r#"{"hooks":{"enabled":true,"failure_policy":"block","after_tool":[{"command":"printf no"}]}}"#,
+            r#"{"automation":{"hooks":{"enabled":true,"failure_policy":"block","after_tool":[{"command":"printf no"}]}}}"#,
         )
         .unwrap_err()
         .to_string();
         assert!(inherited_block.contains("block"), "{inherited_block}");
 
         let explicit_override: Settings = serde_json::from_str(
-            r#"{"hooks":{"enabled":true,"failure_policy":"block","after_tool":[{"command":"printf ok","failure_policy":"warn"}]}}"#,
+            r#"{"automation":{"hooks":{"enabled":true,"failure_policy":"block","after_tool":[{"command":"printf ok","failure_policy":"warn"}]}}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -902,7 +910,7 @@ mod tests {
         assert_eq!(absent.selected_model.thinking_level, None);
 
         let valid: Settings =
-            serde_json::from_str(r#"{"selected_model":{"thinking_level":"high"}}"#).unwrap();
+            serde_json::from_str(r#"{"agent":{"model":{"thinking_level":"high"}}}"#).unwrap();
         assert_eq!(
             valid.selected_model.thinking_level,
             Some(ThinkingLevel::High)
@@ -914,7 +922,7 @@ mod tests {
         );
 
         let error =
-            serde_json::from_str::<Settings>(r#"{"selected_model":{"thinking_level":"maximum"}}"#)
+            serde_json::from_str::<Settings>(r#"{"agent":{"model":{"thinking_level":"maximum"}}}"#)
                 .unwrap_err()
                 .to_string();
         assert!(error.contains("expected one of"), "{error}");
@@ -924,7 +932,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"provider":"openai-codex","future_setting":{"keep":true},"auth":{"access":"do-not-copy"}}"#,
+            r#"{"future_setting":{"keep":true},"auth":{"access":"do-not-copy"},"agent":{"model":{"provider":"openai-codex"}}}"#,
         )
         .unwrap();
 
@@ -944,10 +952,10 @@ mod tests {
     fn selected_primary_agent_settings_default_null_and_valid_serde() {
         let absent: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(absent.selected_primary_agent, None);
-        let null: Settings = serde_json::from_str(r#"{"selected_primary_agent":null}"#).unwrap();
+        let null: Settings = serde_json::from_str(r#"{"agent":{"primary_agent":null}}"#).unwrap();
         assert_eq!(null.selected_primary_agent, None);
         let valid: Settings =
-            serde_json::from_str(r#"{"selected_primary_agent":"orchestrator"}"#).unwrap();
+            serde_json::from_str(r#"{"agent":{"primary_agent":"orchestrator"}}"#).unwrap();
         assert_eq!(
             valid.selected_primary_agent.as_deref(),
             Some("orchestrator")
@@ -964,7 +972,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"selected_model":{"provider":"openai-codex"},"future_setting":{"keep":true},"auth":{"accountId":"do-not-copy"}}"#,
+            r#"{"future_setting":{"keep":true},"auth":{"accountId":"do-not-copy"},"agent":{"model":{"provider":"openai-codex"}}}"#,
         )
         .unwrap();
 
@@ -1054,7 +1062,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"bad":{"label":"Bad","base_url":"https://user:password@example.test/v1","api_key_env_var":"CUSTOM_PROVIDER_API_KEY"}}}"#,
+            r#"{"providers":{"custom":{"bad":{"label":"Bad","base_url":"https://user:password@example.test/v1","api_key_env_var":"CUSTOM_PROVIDER_API_KEY"}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1102,7 +1110,7 @@ mod tests {
 
         fs::write(
             &paths.settings_file,
-            r#"{"selected_model":{"provider":"claude-code","model":"claude-persisted"}}"#,
+            r#"{"agent":{"model":{"provider":"claude-code","model":"claude-persisted"}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1171,7 +1179,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"local":{"label":"sk-secret-looking","base_url":"http://localhost:8080/v1"}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"sk-secret-looking","base_url":"http://localhost:8080/v1"}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1204,7 +1212,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"Bad_ID":{"label":"Bad","base_url":"https://provider.test/v1"}}}"#,
+            r#"{"providers":{"custom":{"Bad_ID":{"label":"Bad","base_url":"https://provider.test/v1"}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1224,7 +1232,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"OpenAI":{"label":"Bad","base_url":"https://provider.test/v1"}}}"#,
+            r#"{"providers":{"custom":{"OpenAI":{"label":"Bad","base_url":"https://provider.test/v1"}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1244,7 +1252,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","api_key_env_var":"sk-secret-looking"}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","api_key_env_var":"sk-secret-looking"}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1265,7 +1273,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"sk-secret-looking"}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"sk-secret-looking"}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1286,7 +1294,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"OpenAI"}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"OpenAI"}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1306,7 +1314,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1/responses"}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1/responses"}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1323,7 +1331,7 @@ mod tests {
     #[test]
     fn custom_provider_optional_auth_serde_compatibility() {
         let env_backed: Settings = serde_json::from_str(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","api_key_env_var":"LOCAL_API_KEY"}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","api_key_env_var":"LOCAL_API_KEY"}}}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -1333,7 +1341,7 @@ mod tests {
             Some("LOCAL_API_KEY")
         );
         let no_auth: Settings = serde_json::from_str(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","models_dev_provider":" openrouter ","extra_models":[" glm-5.2 ","glm-5.2"]}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","models_dev_provider":" openrouter ","extra_models":[" glm-5.2 ","glm-5.2"]}}}}"#,
         )
         .unwrap();
         assert_eq!(no_auth.custom_providers["local"].api_key_env_var, None);
@@ -1353,19 +1361,19 @@ mod tests {
         );
         assert!(!no_auth.custom_providers["local"].use_responses_endpoint);
         let explicit_false: Settings = serde_json::from_str(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":false}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":false}}}}"#,
         )
         .unwrap();
         assert!(!explicit_false.custom_providers["local"].use_responses_endpoint);
         let explicit_true: Settings = serde_json::from_str(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":true}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":true}}}}"#,
         )
         .unwrap();
         assert!(explicit_true.custom_providers["local"].use_responses_endpoint);
         let serialized_true = serde_json::to_string(&explicit_true).unwrap();
         assert!(serialized_true.contains("use_responses_endpoint"));
         let invalid_endpoint_mode = serde_json::from_str::<Settings>(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":"true"}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":"true"}}}}"#,
         )
         .unwrap_err()
         .to_string();
@@ -1378,7 +1386,7 @@ mod tests {
             "{invalid_endpoint_mode}"
         );
         let whitespace: Settings = serde_json::from_str(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","api_key_env_var":"   "}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","api_key_env_var":"   "}}}}"#,
         )
         .unwrap();
         assert_eq!(whitespace.custom_providers["local"].api_key_env_var, None);
@@ -1396,7 +1404,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["sk-secret-looking"]}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["sk-secret-looking"]}}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, "{}");
@@ -1413,8 +1421,8 @@ mod tests {
     #[test]
     fn custom_provider_settings_reject_invalid_extra_models() {
         for raw in [
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":[" "]}}}"#,
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["bad model"]}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":[" "]}}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["bad model"]}}}}"#,
         ] {
             let error = parse_validated_settings(raw).unwrap_err().to_string();
             assert!(error.contains("extra_models"), "{error}");
@@ -1476,7 +1484,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"selected_model":{"provider":"openai-codex"},"future_setting":{"keep":true}}"#,
+            r#"{"future_setting":{"keep":true},"agent":{"model":{"provider":"openai-codex"}}}"#,
         )
         .unwrap();
         let cfg = make_custom_provider_config(
@@ -1722,7 +1730,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"provider":"file-provider","model":"file-model"}"#,
+            r#"{"agent":{"model":{"provider":"file-provider","model":"file-model"}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, r#"{"api_key":"file-key"}"#);
@@ -1762,7 +1770,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"provider":"file-provider","model":"file-model"}"#,
+            r#"{"agent":{"model":{"provider":"file-provider","model":"file-model"}}}"#,
         )
         .unwrap();
         write_auth_fixture(&paths.auth_file, r#"{"api_key":"file-key"}"#);
@@ -1792,8 +1800,10 @@ mod tests {
 
     #[test]
     fn file_autocomplete_respects_gitignore_explicit_false_parses() {
-        let settings: Settings =
-            serde_json::from_str(r#"{"file_autocomplete_respects_gitignore":false}"#).unwrap();
+        let settings: Settings = serde_json::from_str(
+            r#"{"interface":{"tui":{"autocomplete":{"respects_gitignore":false}}}}"#,
+        )
+        .unwrap();
 
         assert!(!settings.file_autocomplete_respects_gitignore);
     }
@@ -1807,7 +1817,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"file_autocomplete_respects_gitignore":false}"#,
+            r#"{"interface":{"tui":{"autocomplete":{"respects_gitignore":false}}}}"#,
         )
         .unwrap();
 
@@ -1825,7 +1835,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"file_autocomplete_respects_gitignore":false}"#,
+            r#"{"interface":{"tui":{"autocomplete":{"respects_gitignore":false}}}}"#,
         )
         .unwrap();
 
@@ -1841,7 +1851,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
-        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+        fs::write(&paths.settings_file, r#"{"interface":{"no_color":true}}"#).unwrap();
 
         let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
 
@@ -1855,7 +1865,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
-        fs::write(&paths.settings_file, r#"{"no_color":false}"#).unwrap();
+        fs::write(&paths.settings_file, r#"{"interface":{"no_color":false}}"#).unwrap();
         env.set_var("NO_COLOR", "");
 
         let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
@@ -1874,7 +1884,7 @@ mod tests {
         fs::write(
             &paths.settings_file,
             r#"{
-            "selected_model":{"provider":"openai","model":"file-model"},
+            "agent":{"model":{"provider":"openai","model":"file-model"}},
             "api_key":"settings-should-not-win",
             "openai_api_key":"settings-should-not-win",
             "access":"settings-should-not-win",
@@ -2817,7 +2827,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":true,"disabled_skills":[" review ","","plan","review"],"provider":"openai"}"#,
+            r#"{"future_setting":true,"knowledge":{"skills":{"disabled":[" review ","","plan","review"]}},"agent":{"model":{"provider":"openai"}}}"#,
         )
         .unwrap();
 
@@ -2859,7 +2869,7 @@ mod tests {
         fs::create_dir_all(temp.path().join("repo")).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":true,"models":{"disabled":[" openai-codex/gpt-a ","","openai-codex/gpt-a"],"future":true}}"#,
+            r#"{"future_setting":true,"providers":{"catalog":{"disabled":[" openai-codex/gpt-a ","","openai-codex/gpt-a"],"future":true}}}"#,
         )
         .unwrap();
 
@@ -2894,7 +2904,7 @@ mod tests {
         let raw = fs::read_to_string(&paths.settings_file).unwrap();
         let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(value["future_setting"], true);
-        assert_eq!(value["models"]["future"], true);
+        assert_eq!(value["providers"]["catalog"]["future"], true);
     }
 
     #[test]
@@ -2912,7 +2922,7 @@ mod tests {
     #[test]
     fn custom_reasoning_protocol_settings_default_round_trip_invalid_and_schema() {
         let absent: Settings = serde_json::from_str(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1"}}}"#,
+            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1"}}}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -2931,13 +2941,13 @@ mod tests {
             ("anthropic-like", CustomReasoningProtocol::AnthropicLike),
         ] {
             let settings: Settings = serde_json::from_value(serde_json::json!({
-                "custom_providers": {
+                "providers": {"custom": {
                     "local": {
                         "label": "Local",
                         "base_url": "https://provider.test/v1",
                         "reasoning_protocol": raw
                     }
-                }
+                }}
             }))
             .unwrap();
             assert_eq!(
@@ -2960,13 +2970,13 @@ mod tests {
 
         for value in [serde_json::json!("other"), serde_json::json!(true)] {
             let error = serde_json::from_value::<Settings>(serde_json::json!({
-                "custom_providers": {
+                "providers": {"custom": {
                     "local": {
                         "label": "Local",
                         "base_url": "https://provider.test/v1",
                         "reasoning_protocol": value
                     }
-                }
+                }}
             }))
             .unwrap_err();
             assert!(!error.to_string().is_empty());

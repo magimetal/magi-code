@@ -134,7 +134,42 @@ impl MissionControlApp {
         }
     }
 
+    fn restore_queued_steering(&mut self, ui_state: &mut state::MissionControlState) -> bool {
+        let Some(worker) = self.worker.as_ref() else {
+            return false;
+        };
+        let result = worker.steering.restore_pending_messages(|messages| {
+            let draft = ui_state.prompt_plain_text();
+            let text = if draft.is_empty() {
+                messages.to_string()
+            } else {
+                format!("{messages}\n{draft}")
+            };
+            let restored = matches!(
+                ui_state.set_prompt_text(&text, text.len()),
+                state::PromptEditResult::Changed | state::PromptEditResult::Unchanged
+            );
+            if restored {
+                ui_state.set_pending_steering_count(0);
+                self.last_steering_pending_count = 0;
+                ui_state.focus_prompt();
+                ui_state.status = "Queued steering restored to prompt".to_string();
+            }
+            restored
+        });
+        match result {
+            Ok(handled) => handled,
+            Err(()) => {
+                ui_state.status = "Steering is being injected; try Alt-C again".to_string();
+                true
+            }
+        }
+    }
+
     pub(crate) fn cancel_running_prompt(&mut self, ui_state: &mut state::MissionControlState) {
+        if self.restore_queued_steering(ui_state) {
+            return;
+        }
         let prompt = ui_state.request_running_prompt_cancel().unwrap_or_default();
         let preview = crate::tui::transcript::sanitize_preview(&prompt);
         if preview.trim().is_empty() {

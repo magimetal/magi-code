@@ -89,22 +89,24 @@ fn inject_steering_update_at_continuation_boundary(
     session_persistence: &SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
 ) -> anyhow::Result<bool> {
-    let Some(batch) = batch else {
+    let (Some(steering), Some(batch)) = (steering, batch) else {
         return Ok(false);
     };
 
-    session_persistence
-        .record_required(
-            SessionEventKind::UserInput,
-            json!({"text": batch.text.clone()}),
-        )
-        .map_err(|error| {
-            anyhow::anyhow!(
-                "failed to persist steering input before provider continuation: {error}"
+    let persisted = steering.persist_and_acknowledge(&batch, || {
+        session_persistence
+            .record_required(
+                SessionEventKind::UserInput,
+                json!({"text": batch.text.clone()}),
             )
-        })?;
-    if let Some(steering) = steering {
-        steering.acknowledge(batch.count);
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "failed to persist steering input before provider continuation: {error}"
+                )
+            })
+    })?;
+    if !persisted {
+        return Ok(false);
     }
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::UserPrompt {
@@ -216,6 +218,7 @@ pub struct AgentSession {
     text_verbosity: Option<TextVerbosity>,
     thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     send_default_reasoning_summary: bool,
+    reasoning_updates_enabled: bool,
     replay_cache: Arc<Mutex<ConversationReplayCache>>,
 }
 
@@ -230,6 +233,7 @@ impl Clone for AgentSession {
             text_verbosity: self.text_verbosity,
             thinking_levels: self.thinking_levels.clone(),
             send_default_reasoning_summary: self.send_default_reasoning_summary,
+            reasoning_updates_enabled: self.reasoning_updates_enabled,
             // Cloned agents can run concurrently for unrelated child sessions. Keep each cache
             // bounded and independent rather than serializing or thrashing across children.
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
@@ -247,6 +251,7 @@ impl PartialEq for AgentSession {
             && self.text_verbosity == other.text_verbosity
             && self.thinking_levels == other.thinking_levels
             && self.send_default_reasoning_summary == other.send_default_reasoning_summary
+            && self.reasoning_updates_enabled == other.reasoning_updates_enabled
     }
 }
 
@@ -893,8 +898,18 @@ impl AgentSession {
             text_verbosity: config.text_verbosity,
             thinking_levels: config.thinking_levels,
             send_default_reasoning_summary: config.send_default_reasoning_summary,
+            reasoning_updates_enabled: false,
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
         }
+    }
+
+    pub(crate) fn with_reasoning_updates(mut self, enabled: bool) -> Self {
+        self.reasoning_updates_enabled = enabled;
+        self
+    }
+
+    fn reasoning_selection_payload(&self) -> serde_json::Value {
+        json!({"provider": self.provider_id, "model": self.model, "effort": self.thinking_level})
     }
 
     pub(crate) fn with_config(mut self, config: AgentSessionConfig) -> Self {
@@ -934,6 +949,7 @@ impl AgentSession {
 
     pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {
         self.provider_id = normalize_agent_identifier(provider_id.into(), "provider");
+        self.reasoning_updates_enabled = false;
         self
     }
 
@@ -944,6 +960,7 @@ impl AgentSession {
 
     pub(crate) fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = normalize_agent_identifier(model.into(), "model");
+        self.reasoning_updates_enabled = false;
         self
     }
 
@@ -1199,7 +1216,7 @@ impl AgentSession {
         if matches!(run.prompt_origin, crate::output::UserPromptOrigin::Steering) {
             tool_execution_expectation.invalidate();
             if let Some(steering) = steering.as_ref() {
-                steering.acknowledge_collapsed(run.prompt);
+                steering.acknowledge_reserved_prompt(run.prompt);
             }
         }
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());
@@ -1620,12 +1637,14 @@ impl AgentSession {
         prepared: &mut PreparedInitialRun<'_>,
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<()> {
+        let mut payload =
+            json!({"text": prepared.provider_prompt, "origin": run.prompt_origin.label()});
+        if self.reasoning_updates_enabled {
+            payload["reasoning_selection"] = self.reasoning_selection_payload();
+        }
         prepared
             .session_persistence
-            .record_required(
-                SessionEventKind::UserInput,
-                json!({"text": prepared.provider_prompt, "origin": run.prompt_origin.label()}),
-            )
+            .record_required(SessionEventKind::UserInput, payload)
             .map_err(RequiredUserInputPersistenceError::new)?;
         Ok(())
     }
@@ -2315,6 +2334,13 @@ impl AgentSession {
             self.system_prompt.clone(),
         )));
         conversation.extend(replay.items);
+        if self.reasoning_updates_enabled && session.is_some() {
+            conversation.push(ProviderConversationItem::ReasoningSelection {
+                provider: self.provider_id.clone(),
+                model: self.model.clone(),
+                effort: self.thinking_level,
+            });
+        }
         conversation.push(ProviderConversationItem::Message(ChatMessage::user(
             prompt.to_string(),
         )));
@@ -2403,6 +2429,9 @@ impl AgentSession {
                     .collect(),
             )
             .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
+        if self.reasoning_updates_enabled {
+            request = request.with_reasoning_updates(&self.provider_id);
+        }
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
         }

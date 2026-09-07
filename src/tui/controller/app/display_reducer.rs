@@ -195,6 +195,10 @@ fn apply_focus_command(
             ui_state.focus_next_primary_pane();
             DisplayApplyResult::changed(true)
         }
+        input::FocusCommand::PreviousPrimaryPane => {
+            ui_state.focus_previous_primary_pane();
+            DisplayApplyResult::changed(true)
+        }
         input::FocusCommand::ToggleHelp => {
             ui_state.show_help = !ui_state.show_help;
             if ui_state.show_help {

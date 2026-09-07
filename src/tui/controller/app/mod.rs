@@ -1230,13 +1230,18 @@ impl MissionControlApp {
             }
             self.sync_startup_prompt_signal(&mut state);
             if drain_budget_state.input_paint_barrier_pending() {
-                draw_frame(
-                    &mut terminal,
-                    &mut state,
-                    &mut last_area,
-                    &receiver,
-                    &mut redraw_intent,
-                    &mut drain_budget_state,
+                terminal::synchronized_output::draw_synchronized(
+                    &mut std::io::stdout().lock(),
+                    |_| {
+                        draw_frame(
+                            &mut terminal,
+                            &mut state,
+                            &mut last_area,
+                            &receiver,
+                            &mut redraw_intent,
+                            &mut drain_budget_state,
+                        )
+                    },
                 )?;
                 self.mark_pending_startup_prompt_painted();
                 continue;
@@ -1362,13 +1367,18 @@ impl MissionControlApp {
                     .is_some_and(|pending| !pending.painted),
             );
             if should_draw_frame(redraw_intent) && !defer_animation_draw {
-                let continue_after_pending_draw = draw_frame(
-                    &mut terminal,
-                    &mut state,
-                    &mut last_area,
-                    &receiver,
-                    &mut redraw_intent,
-                    &mut drain_budget_state,
+                let continue_after_pending_draw = terminal::synchronized_output::draw_synchronized(
+                    &mut std::io::stdout().lock(),
+                    |_| {
+                        draw_frame(
+                            &mut terminal,
+                            &mut state,
+                            &mut last_area,
+                            &receiver,
+                            &mut redraw_intent,
+                            &mut drain_budget_state,
+                        )
+                    },
                 )?;
                 self.mark_pending_startup_prompt_painted();
                 if continue_after_pending_draw {

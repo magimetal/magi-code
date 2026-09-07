@@ -119,12 +119,30 @@ pub enum ProviderConversationItem {
     Message(ChatMessage),
     ResponseItem(Value),
     ToolResult(ProviderToolResult),
-    LegacyReplayNote { event_type: String, content: String },
+    LegacyReplayNote {
+        event_type: String,
+        content: String,
+    },
+    /// Durable local metadata, not a provider wire item.
+    ReasoningSelection {
+        provider: String,
+        model: String,
+        effort: ThinkingLevel,
+    },
 }
 
 impl ProviderConversationItem {
     pub(crate) fn legacy_note_text(event_type: &str, content: &str) -> String {
         format!("Legacy session replay fallback (event_type={event_type}): {content}")
+    }
+
+    pub(crate) fn reasoning_selection_from_payload(payload: &Value) -> Option<Self> {
+        let selection = payload.get("reasoning_selection")?;
+        Some(Self::ReasoningSelection {
+            provider: selection.get("provider")?.as_str()?.to_owned(),
+            model: selection.get("model")?.as_str()?.to_owned(),
+            effort: serde_json::from_value(selection.get("effort")?.clone()).ok()?,
+        })
     }
 }
 
@@ -357,6 +375,54 @@ impl ProviderRequest {
         self
     }
 
+    /// Reconstruct updates from ordered durable selections, not process state.
+    pub(crate) fn with_reasoning_updates(mut self, provider_id: &str) -> Self {
+        let selected_effort = |item: &ProviderConversationItem| match item {
+            ProviderConversationItem::ReasoningSelection {
+                provider,
+                model,
+                effort,
+            } if provider == provider_id && model == &self.model => Some(*effort),
+            _ => None,
+        };
+        // Default has no documented update representation. Start a new baseline
+        // instead of guessing a provider default when returning to it.
+        let reset_index = self
+            .conversation_items_iter()
+            .enumerate()
+            .filter(|(_, item)| selected_effort(item) == Some(ThinkingLevel::Default))
+            .map(|(index, _)| index)
+            .last()
+            .unwrap_or(0);
+        let mut baseline = None;
+        let mut effective = None;
+        let mut items = Vec::new();
+        for (index, item) in self.conversation_items_iter().enumerate() {
+            if let Some(effort) = selected_effort(item) {
+                if index < reset_index {
+                    continue;
+                }
+                if baseline.is_none() {
+                    baseline = Some(effort);
+                } else if effective != Some(effort)
+                    && let Some(effort) = effort.explicit_effort()
+                {
+                    items.push(ProviderConversationItem::ResponseItem(serde_json::json!({
+                        "type": "configuration_update", "reasoning": {"effort": effort}
+                    })));
+                }
+                effective = Some(effort);
+            } else if !matches!(item, ProviderConversationItem::ReasoningSelection { .. }) {
+                items.push(item.clone());
+            }
+        }
+        if let Some(baseline) = baseline {
+            self.thinking_level = baseline;
+        }
+        self.conversation_items = ProviderConversation::Owned(items);
+        self
+    }
+
     pub fn with_text_verbosity(mut self, text_verbosity: Option<TextVerbosity>) -> Self {
         self.text_verbosity = text_verbosity;
         self
@@ -571,6 +637,7 @@ mod tests {
                 ProviderConversationItem::ResponseItem(_) => "response_item",
                 ProviderConversationItem::ToolResult(_) => "tool_result",
                 ProviderConversationItem::LegacyReplayNote { .. } => "legacy",
+                ProviderConversationItem::ReasoningSelection { .. } => "reasoning_selection",
             })
             .collect::<Vec<_>>();
 

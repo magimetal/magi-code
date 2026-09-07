@@ -78,7 +78,7 @@ fn prompt_agent_title(state: &MissionControlState, theme: MissionControlTheme) -
     let muted = theme.muted(state.is_prompt_focused());
     Line::from(vec![
         Span::styled(" ", muted),
-        hotkey_span_with_theme(theme, "[Shift-Tab]"),
+        hotkey_span_with_theme(theme, "[Alt-P]"),
         Span::styled(
             format!(" Agent: {}", state.selected_primary_agent_name()),
             muted,
@@ -129,7 +129,14 @@ fn prompt_status_title(
     if state.running_prompt_cancelable() {
         spans.push(Span::styled(" ", title_style));
         spans.push(hotkey_span_with_theme(theme, "[Alt-C]"));
-        spans.push(Span::styled(" to cancel", title_style));
+        spans.push(Span::styled(
+            if state.pending_steering_count > 0 {
+                " to edit steering"
+            } else {
+                " to cancel"
+            },
+            title_style,
+        ));
     }
     spans.push(Span::styled(" ", title_style));
     let title = Line::from(spans);

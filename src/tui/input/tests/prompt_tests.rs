@@ -283,16 +283,14 @@ fn f1_toggles_help_and_quit_submit_still_exits() {
 }
 
 #[test]
-fn alt_p_focuses_prompt_clears_help_and_then_accepts_typing() {
+fn esc_focuses_prompt_clears_help_and_then_accepts_typing() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         show_help: true,
         prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("", 0, false),
         ..Default::default()
     };
-    let alt_p = modified_key(KeyCode::Char('p'), KeyModifiers::ALT);
-
-    assert_eq!(handle_key(alt_p, &mut state), InputAction::None);
+    assert_eq!(handle_key(key(KeyCode::Esc), &mut state), InputAction::None);
 
     assert!(state.is_prompt_focused());
     assert!(!state.show_help);
