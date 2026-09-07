@@ -85,24 +85,38 @@ impl ExistingPathPolicy {
     }
 }
 
+pub(super) fn resolve_existing_path_with_policy(
+    cwd: &Path,
+    cwd_canonical: &Path,
+    path: &str,
+    policy: ExistingPathPolicy,
+) -> anyhow::Result<PathBuf> {
+    let user_path = PathBuf::from(path);
+    let is_absolute = user_path.is_absolute();
+    let candidate = if is_absolute {
+        user_path
+    } else {
+        cwd.join(user_path)
+    };
+    let canonical = candidate.canonicalize()?;
+    if (!is_absolute || !policy.allow_absolute_paths) && !canonical.starts_with(cwd_canonical) {
+        anyhow::bail!(
+            "path '{}' escapes cwd '{}' ({} does not allow this path)",
+            canonical.display(),
+            cwd_canonical.display(),
+            policy.setting_name
+        );
+    }
+    Ok(canonical)
+}
+
 impl ToolRuntime {
     pub(super) fn resolve_existing_path(
         &self,
         path: &str,
         policy: ExistingPathPolicy,
     ) -> anyhow::Result<PathBuf> {
-        let user_path = PathBuf::from(path);
-        let is_absolute = user_path.is_absolute();
-        let candidate = if is_absolute {
-            user_path
-        } else {
-            self.cwd.join(user_path)
-        };
-        let canonical = candidate.canonicalize()?;
-        if !is_absolute || !policy.allow_absolute_paths {
-            self.ensure_inside_with_setting(&canonical, policy.setting_name)?;
-        }
-        Ok(canonical)
+        resolve_existing_path_with_policy(&self.cwd, &self.cwd_canonical, path, policy)
     }
 
     pub(super) fn resolve_existing_for_read(&self, path: &str) -> anyhow::Result<PathBuf> {

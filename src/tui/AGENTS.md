@@ -21,6 +21,7 @@ Mission Control is the default conversation interface. It connects blocking work
 | `/usage` and activity-gated Codex prompt quota | `usage.rs`, `controller/app/codex_quota.rs`, `../providers/codex_usage.rs` |
 | Card formatting, wrapping, copy coordinates | `transcript_cards/` |
 | Selection-aware visible transcript | `transcript_projection.rs` |
+| Local transcript image worker and Kitty writes | `images.rs`, `terminal/graphics.rs` |
 | Bounded transcript store, typed entries, sanitizing, and caches | `transcript.rs` |
 | Editable text and completion models | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
 | Initial primary-agent screen | `screens/primary_agent_startup.rs` |
@@ -42,6 +43,7 @@ Mission Control is the default conversation interface. It connects blocking work
 - Session previews are navigation data; hydration is a display projection, not provider replay or command execution.
 - `TranscriptEntries` owns row ids, timestamps, activity links, and revisions. Move the whole store during hydration; decode historical tool text at ingestion, not in card rendering.
 - Transcript history indexes are lazy and width-specific. Streaming reuses completed formatted/wrapped lines only after whole-input sanitization; preserve final Markdown and width/theme/focus invalidation.
+- Image references are untrusted: the sole bounded worker reuses `tools.view_image` path policy with separate preview decode limits. Render only records visible rows; the controller starts requests. Kitty writes and cleanup belong to the terminal owner; never put escape codes into transcript/copy text. Native placements avoid Unicode-placeholder support and are disabled in multiplexers or unknown terminals.
 - The subagent viewer caches tabs, selected-subtree cards, and row offsets. Invalidate old and new ancestry on reparenting; render only visible rows and retain bounded card projections.
 - Scroll timing in `perf.rs` measures application apply-to-draw completion, not queue wait or physical display latency. Run synthetic scenarios with `cargo test --quiet --lib profile_scroll_ -- --ignored --nocapture --test-threads=1`.
 - Use existing local tests and root verification commands. Do not add guides under test directories.

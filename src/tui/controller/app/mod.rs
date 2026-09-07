@@ -304,6 +304,11 @@ where
     } else {
         None
     };
+    if state.images.borrow().enabled() {
+        terminal::graphics::clear_placements()?;
+        state.images.borrow_mut().cell_pixels =
+            terminal::graphics::current_cell_pixels().unwrap_or_default();
+    }
     let draw_result = terminal.draw(|frame| {
         *last_area = frame.area();
         render::draw(frame, state);
@@ -323,6 +328,10 @@ where
         }
     }
     draw_result?;
+    if state.images.borrow().enabled() {
+        terminal::graphics::draw_images(&state.images.borrow().placements)?;
+    }
+    state.images.borrow_mut().start_next_request();
     redraw_intent.clear();
     let continue_after_pending_draw = drain_budget_state.after_draw();
     let final_plain_refresh = state.finish_final_assistant_plain_first_paint();
@@ -1093,6 +1102,7 @@ impl MissionControlApp {
         }
     }
     pub(crate) fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
+        let image_cell_pixels = terminal::graphics::detect_cell_pixels();
         // The reader is ready before terminal takeover. Declaring it first
         // makes TerminalGuard restore the terminal before the bridge joins its
         // reader thread on every return path.
@@ -1141,8 +1151,19 @@ impl MissionControlApp {
                 .as_ref()
                 .map(|session| session.id().to_string()),
             footer_cwd: self.state.cwd.display().to_string(),
+            images: std::cell::RefCell::new(
+                image_cell_pixels
+                    .map(crate::tui::images::TranscriptImages::start)
+                    .unwrap_or_default(),
+            ),
             ..Default::default()
         };
+        state.images.borrow_mut().sync_policy(
+            &self.state.cwd,
+            self.settings.tools.view_image.absolute_paths,
+            self.settings.tools.view_image.max_image_bytes,
+            self.state.active_session_id(),
+        );
         #[cfg(any(test, debug_assertions))]
         {
             state.perf = crate::tui::perf::TuiPerfCounters::with_enabled(self.tui_perf_enabled);
@@ -1176,6 +1197,19 @@ impl MissionControlApp {
                     level: "info".into(),
                     message: format!("magi-code {version} is available. Run /update to install with Cargo and reopen this idle session."),
                 });
+                redraw_intent.request_immediate();
+            }
+            let image_policy_changed = state.images.borrow_mut().sync_policy(
+                &self.state.cwd,
+                self.settings.tools.view_image.absolute_paths,
+                self.settings.tools.view_image.max_image_bytes,
+                self.state.active_session_id(),
+            );
+            if image_policy_changed && state.images.borrow().enabled() {
+                terminal::graphics::cleanup();
+                redraw_intent.request_immediate();
+            }
+            if state.images.borrow_mut().poll() {
                 redraw_intent.request_immediate();
             }
             self.sync_startup_prompt_signal(&mut state);
@@ -1332,6 +1366,7 @@ impl MissionControlApp {
                     || self.session_maintenance.is_pending()
                     || self.system_prompt.is_pending()
                     || self.footer_git_branch_worker.is_some()
+                    || state.images.borrow().is_pending()
                 {
                     Some(
                         timeout

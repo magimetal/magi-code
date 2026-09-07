@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod preview_tests;
+
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{VIEW_IMAGE_RESPONSE_MAX_BYTES, ViewImageArgs},
@@ -72,6 +75,49 @@ struct VisionConfig {
     model: String,
     provider_kind: VisionProvider,
     text_verbosity: Option<crate::config::TextVerbosity>,
+}
+
+pub(crate) fn is_local_image_reference(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 4096
+        && !path.contains(':')
+        && !path.starts_with("//")
+        && !path.starts_with("\\\\")
+        && !path.chars().any(char::is_control)
+}
+
+/// Untrusted display references must pass the same path policy as view_image again.
+pub(crate) fn read_local_preview_image(
+    cwd: &Path,
+    path: &str,
+    allow_absolute_paths: bool,
+    max_bytes: u64,
+) -> anyhow::Result<image::DynamicImage> {
+    anyhow::ensure!(
+        is_local_image_reference(path),
+        "preview requires a local file path"
+    );
+    let canonical_cwd = cwd.canonicalize()?;
+    let path = super::fs::resolve_existing_path_with_policy(
+        cwd,
+        &canonical_cwd,
+        path,
+        ExistingPathPolicy::view_image(allow_absolute_paths),
+    )?;
+    anyhow::ensure!(
+        path.metadata()?.is_file(),
+        "preview requires a regular file"
+    );
+    let format = image_format_for_path(&path)?;
+    let bytes = read_bounded_image_bytes(&path, max_bytes.min(8 * 1024 * 1024))?;
+    validate_image_magic_bytes_for_path(&path, &bytes, format)?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    Ok(reader.decode()?)
 }
 
 impl ToolRuntime {
@@ -887,7 +933,15 @@ fn image_format_for_path(path: &Path) -> anyhow::Result<ImageFormat> {
 }
 
 fn read_bounded_image_bytes(path: &Path, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
-    let file = fs::File::open(path)
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options
+        .open(path)
         .with_context(|| format!("failed to open image file '{}'", path.display()))?;
     let metadata = file
         .metadata()

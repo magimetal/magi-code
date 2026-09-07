@@ -334,6 +334,7 @@ pub(super) fn render_scroll_view_persistent_state_with_theme<W: Widget>(
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
+    state.images.borrow_mut().clear_frame();
     let layout = layout_for(frame.area(), state);
     let theme = state.theme;
     frame.render_widget(Block::default().style(theme.app()), frame.area());
@@ -365,6 +366,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     }
     modals::draw_top_modal(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
+    // Native graphics sit above text. Hide them while any overlay is open,
+    // rather than allowing an image to cover an interactive control.
+    if state.top_modal().is_some() || state.autocomplete.is_some() || state.toast.is_some() {
+        state.images.borrow_mut().clear_frame();
+    }
 }
 
 fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {

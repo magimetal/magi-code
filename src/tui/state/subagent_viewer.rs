@@ -915,6 +915,7 @@ mod tests {
     fn synthetic_line(text: impl Into<String>) -> TranscriptVisualLine {
         let text = text.into();
         TranscriptVisualLine {
+            image_row: None,
             status_indicators: Vec::new(),
             line: Line::from(Span::raw(text.clone())),
             copy_text: text,

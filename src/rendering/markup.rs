@@ -6,6 +6,23 @@ thread_local! {
     static PULLDOWN_RENDER_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Semantic references only: no filesystem access and no terminal control codes.
+/// Keep the work and number of previews bounded independently of transcript size.
+pub(crate) fn image_references(markdown: &str) -> Vec<String> {
+    if markdown.len() > 64 * 1024 {
+        return Vec::new();
+    }
+    Parser::new(markdown)
+        .filter_map(|event| match event {
+            Event::Start(Tag::Image { dest_url, .. }) if dest_url.len() <= 4096 => {
+                Some(dest_url.into_string())
+            }
+            _ => None,
+        })
+        .take(4)
+        .collect()
+}
+
 struct MarkdownRenderer {
     lines: Vec<DisplayLine>,
     current: Vec<DisplaySpan>,
@@ -830,5 +847,24 @@ mod tests {
             lines,
             render_unclosed_fence_fallback("before\n```rust\nfn main() {")
         );
+    }
+}
+
+#[cfg(test)]
+mod image_reference_tests {
+    use super::*;
+    #[test]
+    fn images_preserve_semantic_destinations_but_code_and_links_do_not_load_images() {
+        let markdown = "![a](local.png) ![b][photo] [link](other.png) `![code](code.png)`\n\n[photo]: <folder/a b.png>\n\n```\n![code](fenced.png)\n```";
+        assert_eq!(
+            image_references(markdown),
+            vec!["local.png", "folder/a b.png"]
+        );
+        assert!(!super::super::plain_projection(&render_markdown(markdown)).contains('\x1b'));
+    }
+    #[test]
+    fn image_reference_work_is_bounded() {
+        assert_eq!(image_references(&"![a](a.png) ".repeat(100)).len(), 4);
+        assert!(image_references(&"a".repeat(65537)).is_empty());
     }
 }
