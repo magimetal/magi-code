@@ -2,7 +2,9 @@
 
 Status: **Approved for implementation by explicit user instruction; not yet implemented or advertised.** Tracks [#539](https://github.com/magimetal/magi-code/issues/539), [#540](https://github.com/magimetal/magi-code/issues/540), under [#538](https://github.com/magimetal/magi-code/issues/538), and [Companion #19](https://github.com/magimetal/magi-companion/issues/19) / [#20](https://github.com/magimetal/magi-companion/issues/20).
 
-Implementation note: a separate [limited inline callback profile](../features/application-callbacks-inline.md) now exercises the real Unix service and worker path. It does not implement or advertise this RFC's full profile; the feature guide lists the delivered subset and remaining gaps.
+Implementation note: separate [inline callback](../features/application-callbacks-inline.md) and [session callback](../features/application-callbacks-session.md) profiles exercise the real Unix service and worker path. Neither implements or advertises this RFC's full profile; their feature guides list delivered subsets and remaining gaps.
+
+Both limited profiles now share bounded two-phase executor rotation: one candidate verifier for 60 seconds, explicit new-proof confirmation or resume, old-proof recovery before promotion, and generation fencing. Their [shipped reconciliation contract](../features/application-callbacks-inline.md#rotate-without-losing-reconnect-authority) uses ordinary v2 duplicate-operation errors plus sanitized operation lookup rather than replaying a response or secret. Workspace-file capture remains unimplemented.
 
 Approval replaces backend-interpreter scope in both issue pairs with application-executed callbacks; it does not close those issues or prove implementation. The latest user instruction resolves the numeric, reconnect-authority and scope questions in [PR #554's bounded-wait comment](https://github.com/magimetal/magi-code/pull/554#issuecomment-5563172145). That comment itself was not approval. This revision records the approved contract before runtime work; it changes no runtime behavior.
 

@@ -1,4 +1,6 @@
-//! Small inline-only callback profile. This is not RFC-0003's registry profile.
+//! Shared callback execution for the limited inline and session profiles, not full RFC-0003.
+#[path = "application_registry.rs"]
+mod registry;
 #[cfg(test)]
 #[path = "application_tests.rs"]
 mod tests;
@@ -8,6 +10,7 @@ use crate::{
     tools::{ToolResult, ToolResultDisplay, application::ApplicationTools},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+pub(super) use registry::{CapturedTurn, RESOURCE_METHODS, SESSION_PROFILE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -21,10 +24,12 @@ use subtle::ConstantTimeEq;
 
 pub(super) const PROFILE: &str = "application_callbacks_inline_v1";
 const MAX_CALLS: usize = 32;
-pub(super) const METHODS: [&str; 5] = [
+pub(super) const METHODS: [&str; 7] = [
     "executor.create",
     "executor.confirm",
     "executor.resume",
+    "executor.rotate",
+    "executor.rotate_confirm",
     "executor.release",
     "turn.application_tool_result",
 ];
@@ -34,8 +39,8 @@ pub(super) const METHODS: [&str; 5] = [
 pub(super) struct InlineTurn {
     pub executor_id: String,
     pub executor_generation: u64,
-    pub tool: Contract,
-    pub skill: Option<String>,
+    pub tool: Arc<Contract>,
+    pub skill: Option<Arc<str>>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -123,9 +128,14 @@ impl Schema {
 
 struct Executor {
     verifier: [u8; 32],
+    pending_rotation: Option<PendingRotation>,
     connection: Option<String>,
     generation: u64,
     confirmed: bool,
+    expires: Instant,
+}
+struct PendingRotation {
+    verifier: [u8; 32],
     expires: Instant,
 }
 struct Call {
@@ -152,6 +162,7 @@ pub(super) struct ApplicationState {
     calls: HashMap<String, Call>,
     events: VecDeque<CallbackEvent>,
     turns: HashMap<String, String>,
+    pub registry: registry::Registry,
 }
 pub(super) type SharedApplicationState = Arc<Mutex<ApplicationState>>;
 
@@ -166,6 +177,13 @@ struct Proof {
 struct Attachment {
     executor_id: String,
     executor_generation: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RotationConfirmation {
+    executor_id: String,
+    executor_generation: u64,
+    resume_secret: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,6 +212,13 @@ enum ErrorCode {
 fn decode<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, Code> {
     serde_json::from_value(value.clone()).map_err(|_| Code::InvalidPayload)
 }
+fn generate_resume_secret() -> Result<String, Code> {
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|_| Code::InternalError)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
 impl ApplicationState {
     pub fn route(
         &mut self,
@@ -217,16 +242,13 @@ impl ApplicationState {
                 {
                     return Err(Code::LimitExceeded);
                 }
-                let mut bytes = [0u8; 32];
-                std::fs::File::open("/dev/urandom")
-                    .and_then(|mut file| file.read_exact(&mut bytes))
-                    .map_err(|_| Code::InternalError)?;
-                let secret = URL_SAFE_NO_PAD.encode(bytes);
+                let secret = generate_resume_secret()?;
                 let id = uuid::Uuid::new_v4().to_string();
                 self.executors.insert(
                     id.clone(),
                     Executor {
                         verifier: Sha256::digest(secret.as_bytes()).into(),
+                        pending_rotation: None,
                         connection: Some(connection.into()),
                         generation: 1,
                         confirmed: false,
@@ -238,6 +260,8 @@ impl ApplicationState {
             "executor.confirm" | "executor.resume" => {
                 self.authenticate(connection, method, payload, now)
             }
+            "executor.rotate" => self.rotate(connection, payload, now),
+            "executor.rotate_confirm" => self.confirm_rotation(connection, payload),
             "executor.release" => {
                 let params: Attachment = decode(payload)?;
                 self.authorize(connection, &params.executor_id, params.executor_generation)?;
@@ -247,6 +271,44 @@ impl ApplicationState {
             "turn.application_tool_result" => self.submit_result(connection, session, payload, now),
             _ => Err(Code::UnsupportedOperation),
         }
+    }
+    fn rotate(&mut self, connection: &str, payload: &Value, now: Instant) -> Result<Value, Code> {
+        let params: Attachment = decode(payload)?;
+        self.authorize(connection, &params.executor_id, params.executor_generation)?;
+        let secret = generate_resume_secret()?;
+        let executor = self
+            .executors
+            .get_mut(&params.executor_id)
+            .ok_or(Code::StaleConnection)?;
+        executor.pending_rotation = Some(PendingRotation {
+            verifier: Sha256::digest(secret.as_bytes()).into(),
+            expires: now + Duration::from_secs(60),
+        });
+        Ok(
+            json!({"executor_id":params.executor_id,"executor_generation":executor.generation,
+            "status":"rotation_pending","pending_timeout_ms":60000,"resume_secret":secret}),
+        )
+    }
+    fn confirm_rotation(&mut self, connection: &str, payload: &Value) -> Result<Value, Code> {
+        let params: RotationConfirmation = decode(payload)?;
+        self.authorize(connection, &params.executor_id, params.executor_generation)?;
+        let executor = self
+            .executors
+            .get_mut(&params.executor_id)
+            .ok_or(Code::StaleConnection)?;
+        let verifier: [u8; 32] = Sha256::digest(params.resume_secret.as_bytes()).into();
+        let pending = executor
+            .pending_rotation
+            .as_ref()
+            .ok_or(Code::StaleConnection)?;
+        if !bool::from(pending.verifier.ct_eq(&verifier)) {
+            return Err(Code::StaleConnection);
+        }
+        executor.verifier = verifier;
+        executor.pending_rotation = None;
+        Ok(
+            json!({"executor_id":params.executor_id,"executor_generation":executor.generation,"status":"rotation_confirmed"}),
+        )
     }
     fn authenticate(
         &mut self,
@@ -268,7 +330,13 @@ impl ApplicationState {
             .get_mut(&proof.executor_id)
             .ok_or(Code::StaleConnection)?;
         let verifier: [u8; 32] = Sha256::digest(proof.resume_secret.as_bytes()).into();
-        if !bool::from(executor.verifier.ct_eq(&verifier)) {
+        let current_proof = bool::from(executor.verifier.ct_eq(&verifier));
+        let pending_proof = method == "executor.resume"
+            && executor
+                .pending_rotation
+                .as_ref()
+                .is_some_and(|pending| bool::from(pending.verifier.ct_eq(&verifier)));
+        if !current_proof && !pending_proof {
             return Err(Code::StaleConnection);
         }
         if method == "executor.confirm" {
@@ -282,6 +350,10 @@ impl ApplicationState {
                 .filter(|g| *g <= 9_007_199_254_740_991)
                 .ok_or(Code::LimitExceeded)?;
             executor.connection = Some(connection.into());
+            if pending_proof {
+                executor.verifier = verifier;
+            }
+            executor.pending_rotation = None;
         }
         executor.confirmed = true;
         executor.expires = now + Duration::from_secs(900);
@@ -306,31 +378,14 @@ impl ApplicationState {
     pub fn capture(&self, connection: &str, payload: &Value) -> Result<InlineTurn, Code> {
         let turn: InlineTurn = decode(payload)?;
         self.authorize(connection, &turn.executor_id, turn.executor_generation)?;
-        let tool = &turn.tool;
-        if !(1_000..=600_000).contains(&tool.timeout_ms)
-            || tool.name.is_empty()
-            || tool.name.len() > 48
-            || !tool
-                .name
-                .bytes()
-                .next()
-                .is_some_and(|c| c.is_ascii_lowercase())
-            || !tool
-                .name
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-            || tool.name.starts_with("mcp_")
-            || tool.description.len() > 512
-            || crate::tools::ToolCapability::from_dispatch_name(&tool.name).is_some()
-            || turn
-                .skill
-                .as_ref()
-                .is_some_and(|s| s.len() > 16_384 || s.contains('\0'))
+        validate_contract(&turn.tool)?;
+        if turn
+            .skill
+            .as_ref()
+            .is_some_and(|s| s.len() > 16_384 || s.contains('\0'))
         {
             return Err(Code::InvalidPayload);
         }
-        tool.input_schema.validate()?;
-        tool.output_schema.validate()?;
         Ok(turn)
     }
     fn submit_result(
@@ -399,6 +454,13 @@ impl ApplicationState {
     }
     fn expire(&mut self, now: Instant) {
         self.executors.retain(|id, executor| {
+            if executor
+                .pending_rotation
+                .as_ref()
+                .is_some_and(|pending| now >= pending.expires)
+            {
+                executor.pending_rotation = None;
+            }
             (executor.confirmed && executor.connection.is_some())
                 || now < executor.expires
                 || self.turns.values().any(|executor| executor == id)
@@ -436,20 +498,17 @@ impl ApplicationState {
     }
 }
 
+fn validate_contract(tool: &Contract) -> Result<(), Code> {
+    registry::validate_resource_name(&tool.name)?;
+    if !(1_000..=600_000).contains(&tool.timeout_ms) || tool.description.len() > 512 {
+        return Err(Code::InvalidPayload);
+    }
+    tool.input_schema.validate()?;
+    tool.output_schema.validate()
+}
 impl InlineTurn {
     pub fn validate_catalog(&self, runtime: &super::runtime::ServiceRuntime) -> Result<(), Code> {
-        if runtime
-            .skills
-            .skills
-            .keys()
-            .any(|name| name.eq_ignore_ascii_case(&self.tool.name))
-            || crate::config::disabled_tool_names_from_settings(&runtime.settings)
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(&self.tool.name))
-        {
-            return Err(Code::InvalidPayload);
-        }
-        Ok(())
+        registry::validate_catalog_name(&self.tool.name, runtime)
     }
     pub fn manifest(&self) -> Value {
         json!({"profile":PROFILE,"executor_id":self.executor_id,"executor_generation":self.executor_generation,
@@ -468,7 +527,9 @@ impl InlineTurn {
             .insert(turn.clone(), self.executor_id.clone());
         let captured = self.clone();
         ApplicationTools {
-            definition: json!({"type":"function","name":self.tool.name,"description":self.tool.description,"parameters":self.tool.input_schema}),
+            definitions: vec![
+                json!({"type":"function","name":self.tool.name,"description":self.tool.description,"parameters":self.tool.input_schema}),
+            ],
             manifest: self.manifest(),
             callback: Arc::new(move |name, arguments, context| {
                 captured.execute(&state, &session, &turn, name, arguments, context)

@@ -22,7 +22,7 @@ pub(super) struct ServiceRuntime {
     pub(super) cwd: PathBuf,
     pub(super) mcp: Option<Arc<Mutex<McpManager>>>,
     pub(super) application: Option<(
-        super::application::InlineTurn,
+        super::application::CapturedTurn,
         super::application::SharedApplicationState,
     )>,
 }

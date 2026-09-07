@@ -12,7 +12,7 @@ Local frontend protocols, durable session attachments/replay, streamed turns and
 | Initialization, capabilities, readiness, request guards | `dispatcher.rs` |
 | Request routing, worker queue, turn lifecycle | `coordinator.rs` |
 | Persistent connections, grants, snapshots, operation retention, adapter entrypoint | `persistent/` |
-| Inline application contracts, executor proofs, callback waits/results | `application.rs`, `application_tests.rs`; `../../tests/support/application_callback_process.rs` |
+| Application contracts, session registry snapshots, executor proofs, callback waits/results | `application.rs`, `application_registry.rs`, `application_tests.rs`; `../../tests/support/application_callback_process.rs` |
 | JSONL framing, output batches, shutdown draining | `stdio.rs` |
 | Private Unix transport, endpoint security, launch/stop | `unix.rs`, `unix/connect.rs` |
 | Shared runtime resources, startup loading, per-turn settings reload | `runtime.rs` |
@@ -49,7 +49,7 @@ Local frontend protocols, durable session attachments/replay, streamed turns and
 - Delegate scoped writes to `config::update_settings_checked`; validate selection/reasoning against fresh catalogs before atomic persistence. Preserve unknown fields, project pins, and global-only fast mode; never expose arbitrary settings writes.
 - Stdio turn workers reload selection, reasoning, and fast settings; running turns retain their snapshot. Do not rebuild startup instructions/skills or silently treat auth's startup provider definitions as live configuration.
 - Persistent turn admission captures settings in one preparation worker with shared global/project locks, then revalidates deadline and authority on the coordinator. Reject overlapping settings writes/preparations as busy. Provider definitions and startup resources remain fixed; turn workers do not reload captured settings.
-- Unix-only `application_callbacks_inline_v1` is a limited profile, not `application_resources_v1`. It pins one tool plus optional instruction text per turn. Keep executor proof out of durable history and lookup; main-run tool injection happens after subagent runtime preparation. Do not advertise registries, file capture, or rotation without implementing them.
+- Unix-only `application_callbacks_inline_v1` and `application_callbacks_session_v1` are limited profiles, not `application_resources_v1`. Inline pins one tool plus optional text; session registration pins bounded immutable multi-tool/skill snapshots before preparation. Retain snapshots through worker cleanup and charge old revisions after unregister/clear. Keep proof out of history/lookup; main-run tool injection follows subagent runtime preparation. Shared executor rotation retains one candidate verifier for 60 seconds; old-proof resume cancels it, new-proof confirmation/resume promotes it. File capture remains unsupported.
 
 ## Boundaries and verification
 

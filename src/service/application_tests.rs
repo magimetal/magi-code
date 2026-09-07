@@ -259,3 +259,192 @@ fn unconfirmed_expired_and_released_secrets_cannot_authorize() {
             .is_err()
     );
 }
+
+#[test]
+fn rotation_lost_reply_expiry_and_generation_fencing() {
+    let (shared, _, old_proof) = setup();
+    let mut state = shared.lock().unwrap();
+    let now = Instant::now();
+    let attachment = json!({"executor_id":old_proof["executor_id"],"executor_generation":1});
+    assert_eq!(
+        state.route("foreign", "executor.rotate", None, &attachment, now),
+        Err(Code::StaleConnection)
+    );
+    let mut invalid = attachment.clone();
+    invalid["timeout_ms"] = json!(1);
+    assert_eq!(
+        state.route("first", "executor.rotate", None, &invalid, now),
+        Err(Code::InvalidPayload)
+    );
+    let candidate = state
+        .route("first", "executor.rotate", None, &attachment, now)
+        .unwrap();
+    let mut confirmation = attachment.clone();
+    confirmation["resume_secret"] = candidate["resume_secret"].clone();
+    // A lost reply cannot strand the old proof; exact expiry rejects the candidate.
+    let expired = now + Duration::from_secs(60);
+    assert_eq!(
+        state.route(
+            "first",
+            "executor.rotate_confirm",
+            None,
+            &confirmation,
+            expired
+        ),
+        Err(Code::StaleConnection)
+    );
+    let candidate_proof =
+        json!({"executor_id":old_proof["executor_id"],"resume_secret":candidate["resume_secret"]});
+    assert_eq!(
+        state.route("second", "executor.resume", None, &candidate_proof, expired),
+        Err(Code::StaleConnection)
+    );
+    state
+        .route("second", "executor.resume", None, &old_proof, expired)
+        .unwrap();
+    assert_eq!(
+        state.route("first", "executor.rotate", None, &attachment, expired),
+        Err(Code::StaleConnection)
+    );
+    let next_attachment = json!({"executor_id":old_proof["executor_id"],"executor_generation":2});
+    let next = state
+        .route("second", "executor.rotate", None, &next_attachment, expired)
+        .unwrap();
+    let next_proof =
+        json!({"executor_id":old_proof["executor_id"],"resume_secret":next["resume_secret"]});
+    assert_eq!(
+        state
+            .route("third", "executor.resume", None, &next_proof, expired)
+            .unwrap()["executor_generation"],
+        3
+    );
+    assert_eq!(
+        state.route("fourth", "executor.resume", None, &old_proof, expired),
+        Err(Code::StaleConnection)
+    );
+}
+
+#[test]
+fn rotation_supersedes_candidate_and_old_resume_cancels_pending() {
+    let (shared, _, proof) = setup();
+    let mut state = shared.lock().unwrap();
+    let now = Instant::now();
+    let attachment = json!({"executor_id":proof["executor_id"],"executor_generation":1});
+    let first = state
+        .route("first", "executor.rotate", None, &attachment, now)
+        .unwrap();
+    let second = state
+        .route("first", "executor.rotate", None, &attachment, now)
+        .unwrap();
+    let mut confirmation = attachment.clone();
+    confirmation["resume_secret"] = first["resume_secret"].clone();
+    assert_eq!(
+        state.route("first", "executor.rotate_confirm", None, &confirmation, now),
+        Err(Code::StaleConnection)
+    );
+    state
+        .route("second", "executor.resume", None, &proof, now)
+        .unwrap();
+    confirmation["resume_secret"] = second["resume_secret"].clone();
+    assert_eq!(
+        state.route("first", "executor.rotate_confirm", None, &confirmation, now),
+        Err(Code::StaleConnection)
+    );
+    let candidate_proof =
+        json!({"executor_id":proof["executor_id"],"resume_secret":second["resume_secret"]});
+    assert_eq!(
+        state.route("third", "executor.resume", None, &candidate_proof, now),
+        Err(Code::StaleConnection)
+    );
+}
+
+#[test]
+fn rotation_requires_confirmed_authority_and_strict_confirmation_payload() {
+    let now = Instant::now();
+    let mut state = ApplicationState::default();
+    let issued = state
+        .route("first", "executor.create", None, &json!({}), now)
+        .unwrap();
+    let attachment = json!({"executor_id":issued["executor_id"],"executor_generation":1});
+    assert_eq!(
+        state.route("first", "executor.rotate", None, &attachment, now),
+        Err(Code::StaleConnection)
+    );
+    let proof =
+        json!({"executor_id":issued["executor_id"],"resume_secret":issued["resume_secret"]});
+    state
+        .route("first", "executor.confirm", None, &proof, now)
+        .unwrap();
+    let candidate = state
+        .route("first", "executor.rotate", None, &attachment, now)
+        .unwrap();
+    let mut confirmation = attachment.clone();
+    confirmation["resume_secret"] = candidate["resume_secret"].clone();
+    for (field, invalid_value) in [
+        ("resume_secret", Value::Null),
+        ("executor_generation", json!(1.5)),
+        ("extra", json!(true)),
+    ] {
+        let mut invalid = confirmation.clone();
+        invalid[field] = invalid_value;
+        assert_eq!(
+            state.route("first", "executor.rotate_confirm", None, &invalid, now),
+            Err(Code::InvalidPayload)
+        );
+    }
+    // Ordinary confirmation with the old proof neither revokes it nor promotes the candidate.
+    state
+        .route("first", "executor.confirm", None, &proof, now)
+        .unwrap();
+    state
+        .route("first", "executor.rotate_confirm", None, &confirmation, now)
+        .unwrap();
+    assert_eq!(
+        state.route("second", "executor.resume", None, &proof, now),
+        Err(Code::StaleConnection)
+    );
+    let new_proof =
+        json!({"executor_id":issued["executor_id"],"resume_secret":candidate["resume_secret"]});
+    state
+        .route(
+            "second",
+            "executor.resume",
+            None,
+            &new_proof,
+            now + Duration::from_secs(60),
+        )
+        .unwrap();
+    let attachment = json!({"executor_id":issued["executor_id"],"executor_generation":2});
+    let candidate = state
+        .route(
+            "second",
+            "executor.rotate",
+            None,
+            &attachment,
+            now + Duration::from_secs(60),
+        )
+        .unwrap();
+    state
+        .route(
+            "second",
+            "executor.release",
+            None,
+            &attachment,
+            now + Duration::from_secs(60),
+        )
+        .unwrap();
+    let candidate_proof =
+        json!({"executor_id":issued["executor_id"],"resume_secret":candidate["resume_secret"]});
+    for proof in [new_proof, candidate_proof] {
+        assert_eq!(
+            state.route(
+                "third",
+                "executor.resume",
+                None,
+                &proof,
+                now + Duration::from_secs(60)
+            ),
+            Err(Code::StaleConnection)
+        );
+    }
+}

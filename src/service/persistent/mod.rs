@@ -24,6 +24,7 @@ use wire::{Control, Request};
 struct Connection {
     initialized: bool,
     application_profile: bool,
+    session_application_profile: bool,
     accepted_at: Instant,
     requests: HashMap<String, usize>,
     queue: VecDeque<String>,
@@ -136,6 +137,7 @@ impl Coordinator {
             Connection {
                 initialized: false,
                 application_profile: false,
+                session_application_profile: false,
                 accepted_at: now,
                 requests: HashMap::new(),
                 queue: VecDeque::new(),
@@ -366,10 +368,31 @@ impl Coordinator {
         }
         if params.requested_capabilities.iter().any(|name| {
             !wire::OPERATIONS.contains(&name.as_str())
-                && !(self.unix_transport && name == super::application::PROFILE)
+                && !(self.unix_transport
+                    && [
+                        super::application::PROFILE,
+                        super::application::SESSION_PROFILE,
+                    ]
+                    .contains(&name.as_str()))
         }) {
             return Err(Code::UnsupportedCapability);
         }
+        let session_profile = params
+            .requested_capabilities
+            .iter()
+            .any(|name| name == super::application::SESSION_PROFILE);
+        if session_profile
+            && params
+                .requested_capabilities
+                .iter()
+                .any(|name| name == super::application::PROFILE)
+        {
+            return Err(Code::UnsupportedCapability);
+        }
+        self.connections
+            .get_mut(connection)
+            .ok_or(Code::StaleConnection)?
+            .session_application_profile = session_profile;
         self.connections
             .get_mut(connection)
             .ok_or(Code::StaleConnection)?
@@ -380,7 +403,8 @@ impl Coordinator {
             .application_profile = params
             .requested_capabilities
             .iter()
-            .any(|name| name == super::application::PROFILE);
+            .any(|name| name == super::application::PROFILE)
+            || session_profile;
         Ok(
             json!({"protocol_version":2,"server_name":"magi-code","server_version":env!("CARGO_PKG_VERSION"),
             "instance_id":self.instance,"connection_id":connection,"workspace_id":self.workspace,"state_root_id":self.state_root,
@@ -420,6 +444,24 @@ impl Coordinator {
                     .is_some_and(|(owner, _)| owner == connection) =>
             {
                 Err(Code::UnknownLogin)
+            }
+            method if super::application::RESOURCE_METHODS.contains(&method) => {
+                if !self.connections[connection].session_application_profile {
+                    Err(Code::UnsupportedCapability)
+                } else {
+                    self.validate_grant(connection, request).and_then(|()| {
+                        self.application
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .registry
+                            .route(
+                                request.session_id.as_deref().expect("validated session"),
+                                method,
+                                &request.payload,
+                                &self.runtime,
+                            )
+                    })
+                }
             }
             method if super::application::METHODS.contains(&method) => {
                 if !self.connections[connection].application_profile {
@@ -549,16 +591,38 @@ impl Coordinator {
             if !self.connections[connection].application_profile {
                 return Some(Err(Code::UnsupportedCapability));
             }
-            match self
-                .application
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .capture(connection, payload)
-            {
+            let state = self.application.lock().unwrap_or_else(|e| e.into_inner());
+            let captured = if self.connections[connection].session_application_profile {
+                state.capture_session(
+                    connection,
+                    request.session_id.as_deref().expect("validated session"),
+                    payload,
+                )
+            } else {
+                if state
+                    .registry
+                    .nonempty(request.session_id.as_deref().expect("validated session"))
+                {
+                    return Some(Err(Code::UnsupportedCapability));
+                }
+                state
+                    .capture(connection, payload)
+                    .map(super::application::CapturedTurn::inline)
+            };
+            match captured {
                 Ok(captured) => Some((captured, Arc::clone(&self.application))),
                 Err(code) => return Some(Err(code)),
             }
         } else {
+            if self
+                .application
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .registry
+                .nonempty(request.session_id.as_deref().expect("validated session"))
+            {
+                return Some(Err(Code::UnsupportedCapability));
+            }
             None
         };
         let worker = match std::thread::Builder::new()
@@ -575,7 +639,7 @@ impl Coordinator {
                         .push(crate::instructions::InstructionFile {
                             kind: crate::instructions::InstructionSourceKind::Configured,
                             path: std::path::PathBuf::from("application-inline-skill"),
-                            content: skill.clone(),
+                            content: skill.to_string(),
                         });
                 }
                 if let Some((captured, _)) = &application {
@@ -608,7 +672,16 @@ impl Coordinator {
         let prepared = pending.worker.join().unwrap_or(Err(Code::InternalError));
         let result = self
             .validate_prepared_turn(&pending.connection, &pending.request, pending.deadline, now)
-            .and(prepared);
+            .and(prepared)
+            .and_then(|runtime| {
+                if let Some((captured, state)) = &runtime.application {
+                    captured.validate_executor(
+                        &state.lock().unwrap_or_else(|e| e.into_inner()),
+                        &pending.connection,
+                    )?;
+                }
+                Ok(runtime)
+            });
         let response = match result {
             Ok(runtime) => self.legacy_request_with_runtime(
                 &pending.connection,
@@ -645,12 +718,6 @@ impl Coordinator {
         }
         self.validate_connection(connection, request)?;
         self.validate_grant(connection, request)?;
-        if let Some(payload) = request.payload.get("application") {
-            self.application
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .capture(connection, payload)?;
-        }
         let actor = self
             .actors
             .get(request.session_id.as_deref().unwrap_or_default())
@@ -897,7 +964,9 @@ impl Coordinator {
                 if request.method == "session.create" {
                     settlement["session_id"] = payload["session_id"].clone();
                 }
-                if super::application::METHODS.contains(&request.method.as_str()) {
+                if super::application::METHODS.contains(&request.method.as_str())
+                    || super::application::RESOURCE_METHODS.contains(&request.method.as_str())
+                {
                     settlement = payload.clone();
                     if let Some(fields) = settlement.as_object_mut() {
                         fields.remove("resume_secret");
@@ -1121,7 +1190,12 @@ impl Coordinator {
             .get(connection)
             .is_some_and(|c| c.application_profile)
         {
-            value["negotiated_capabilities"] = json!([super::application::PROFILE]);
+            let session_profile = self.connections[connection].session_application_profile;
+            value["negotiated_capabilities"] = json!([if session_profile {
+                super::application::SESSION_PROFILE
+            } else {
+                super::application::PROFILE
+            }]);
             value["operations"]
                 .as_array_mut()
                 .expect("operations array")
@@ -1142,7 +1216,26 @@ impl Coordinator {
                 "max_calls_per_daemon":32,"max_schema_properties":32,"max_value_bytes":16384,
                 "max_name_bytes":48,"max_description_bytes":512,"max_error_bytes":512,
                 "max_executors":256,"provisional_timeout_ms":60000,"disconnected_executor_timeout_ms":900000,
-                "registry":false,"workspace_file":false,"rotation":false,"redispatch":false});
+                "registry":false,"workspace_file":false,"rotation":true,"pending_rotation_timeout_ms":60000,"redispatch":false});
+            if session_profile {
+                value["operations"]
+                    .as_array_mut()
+                    .expect("operations array")
+                    .extend(
+                        super::application::RESOURCE_METHODS
+                            .iter()
+                            .map(|method| json!(method)),
+                    );
+                value["application_callbacks"]["source"] = json!("session_inline_registry");
+                value["application_callbacks"]["registry"] = json!(true);
+                value["application_callbacks"]["max_tools"] = json!(16);
+                value["application_callbacks"]["max_skills"] = json!(16);
+                value["application_callbacks"]["max_registry_bytes"] = json!(32768);
+                value["application_callbacks"]["max_retained_snapshots"] = json!(256);
+                value["application_callbacks"]["max_retained_bytes"] = json!(8388608);
+                value["application_callbacks"]["max_retained_resources"] = json!(1024);
+                value["application_callbacks"]["max_registry_sessions"] = json!(256);
+            }
         }
         value
     }

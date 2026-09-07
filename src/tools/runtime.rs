@@ -462,7 +462,7 @@ impl ToolRuntime {
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
         let mut definitions = Vec::new();
         if let Some(application) = &self.application {
-            definitions.push(application.definition.clone());
+            definitions.extend(application.definitions.clone());
         }
         definitions.extend(
             self.mcp

@@ -46,7 +46,7 @@ dom_smoothie = "0.18"
 encoding_rs = "0.8"
 # ponytail: ignore_cookies required for fast_html2md v0.0.62 compilation, cannot omit.
 fast_html2md = { version = "0.0.62", default-features = false, features = ["rewriter", "ignore_cookies"] }
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 similar = "2"
 schemars = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }

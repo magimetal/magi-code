@@ -9,6 +9,9 @@ struct Client {
 }
 impl Client {
     fn connect(context: &Value) -> Self {
+        Self::connect_profile(context, "application_callbacks_inline_v1")
+    }
+    fn connect_profile(context: &Value, profile: &str) -> Self {
         let (reader, _) = hello(
             Path::new(context["socket"].as_str().unwrap()),
             context,
@@ -20,13 +23,16 @@ impl Client {
             identity: Value::Null,
             events: vec![],
         };
-        let init = client.call("initialize", Value::Null, Value::Null, None, json!({"supported_protocol_versions":[2],"requested_capabilities":["application_callbacks_inline_v1"]}));
+        let init = client.call(
+            "initialize",
+            Value::Null,
+            Value::Null,
+            None,
+            json!({"supported_protocol_versions":[2],"requested_capabilities":[profile]}),
+        );
         assert!(init["error"].is_null(), "{init}");
         let capabilities = &init["payload"]["capabilities"];
-        assert_eq!(
-            capabilities["negotiated_capabilities"],
-            json!(["application_callbacks_inline_v1"])
-        );
+        assert_eq!(capabilities["negotiated_capabilities"], json!([profile]));
         assert_eq!(
             capabilities["events"],
             json!([
@@ -77,6 +83,23 @@ impl Client {
 }
 
 fn mock_provider(request_count: usize) -> (String, thread::JoinHandle<Vec<Value>>) {
+    mock_provider_responses(request_count, |index, _| {
+        if index == 0 {
+            concat!(
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"provider-greeting\",\"function\":{\"name\":\"client_greeting\",\"arguments\":\"{\\\"name\\\":\\\"Ada\\\"}\"}}]}}]}\n\n",
+                "data: {\"choices\":[{\"finish_reason\":\"tool_calls\"}]}\n\n",
+                "data: [DONE]\n\n"
+            ).to_owned()
+        } else {
+            "data: {\"choices\":[{\"delta\":{\"content\":\"greeting delivered\"}}]}\n\ndata: [DONE]\n\n".to_owned()
+        }
+    })
+}
+
+fn mock_provider_responses(
+    request_count: usize,
+    mut response: impl FnMut(usize, &Value) -> String + Send + 'static,
+) -> (String, thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
@@ -86,18 +109,31 @@ fn mock_provider(request_count: usize) -> (String, thread::JoinHandle<Vec<Value>
             let index = requests.len();
             let deadline = Instant::now() + Duration::from_secs(20);
             let stream = loop {
-                if let Ok((stream, _)) = listener.accept() {
-                    break stream;
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(error) => panic!("provider accept failed: {error}"),
                 }
-                assert!(Instant::now() < deadline, "provider request missing");
+                assert!(
+                    Instant::now() < deadline,
+                    "provider request {index} missing (expected {request_count})"
+                );
                 thread::sleep(Duration::from_millis(10));
             };
+            // macOS can inherit the listener's nonblocking mode. Accept readiness
+            // does not mean the HTTP request bytes have arrived yet.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
             let mut reader = BufReader::new(stream);
             let mut request_line = String::new();
-            reader.read_line(&mut request_line).unwrap();
+            assert!(
+                reader.read_line(&mut request_line).unwrap_or_else(|error| {
+                    panic!("provider request {index} line read failed: {error}")
+                }) > 0,
+                "provider request {index} closed before its request line"
+            );
             let mut length = None;
             loop {
                 let mut line = String::new();
@@ -119,15 +155,7 @@ fn mock_provider(request_count: usize) -> (String, thread::JoinHandle<Vec<Value>
             let mut body = vec![0; length.unwrap()];
             reader.read_exact(&mut body).unwrap();
             requests.push(serde_json::from_slice(&body).unwrap());
-            let payload = if index == 0 {
-                concat!(
-                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"provider-greeting\",\"function\":{\"name\":\"client_greeting\",\"arguments\":\"{\\\"name\\\":\\\"Ada\\\"}\"}}]}}]}\n\n",
-                    "data: {\"choices\":[{\"finish_reason\":\"tool_calls\"}]}\n\n",
-                    "data: [DONE]\n\n"
-                )
-            } else {
-                "data: {\"choices\":[{\"delta\":{\"content\":\"greeting delivered\"}}]}\n\ndata: [DONE]\n\n"
-            };
+            let payload = response(index, &requests[index]);
             write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", payload.len(), payload).unwrap();
         }
         if request_count == 1 {
@@ -188,6 +216,23 @@ fn callback_process_scenario(return_result: bool) {
         json!({"executor_id":executor,"resume_secret":secret}),
     );
     assert!(confirmed["error"].is_null(), "{confirmed}");
+    let rotated = first.call(
+        "executor.rotate",
+        Value::Null,
+        Value::Null,
+        Some("rotate"),
+        json!({"executor_id":executor,"executor_generation":1}),
+    );
+    assert!(rotated["error"].is_null());
+    let secret = rotated["payload"]["resume_secret"].clone();
+    let confirmed = first.call(
+        "executor.rotate_confirm",
+        Value::Null,
+        Value::Null,
+        Some("rotate-confirm"),
+        json!({"executor_id":executor,"executor_generation":1,"resume_secret":secret}),
+    );
+    assert!(confirmed["error"].is_null());
     let created = first.call(
         "session.create",
         Value::Null,
@@ -328,19 +373,6 @@ fn callback_process_scenario(return_result: bool) {
     );
     assert!(!lookup.to_string().contains(secret.as_str().unwrap()));
     let mut records = String::new();
-    fn collect_records(path: &Path, records: &mut String) {
-        for entry in fs::read_dir(path).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                collect_records(&path, records);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "jsonl")
-            {
-                records.push_str(&fs::read_to_string(path).unwrap());
-            }
-        }
-    }
     collect_records(&fixture.root.join("sessions"), &mut records);
     assert!(!records.contains(secret.as_str().unwrap()));
     assert!(records.contains("application_manifest"));
@@ -351,4 +383,389 @@ fn callback_process_scenario(return_result: bool) {
             < records.find("Hello Ada from the application").unwrap()
     );
     assert!(!records.contains("Do not invent a greeting"));
+}
+
+#[test]
+fn application_callback_session_snapshot_survives_unregister_and_later_turn_changes() {
+    let fixture = Fixture::new();
+    let (observed_tx, observed_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let (url, provider) = mock_provider_responses(4, move |index, _| {
+        if index == 0 {
+            observed_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let calls = json!({"choices":[{"delta":{"tool_calls":[
+                {"index":0,"id":"first-provider-call","function":{"name":"client_first","arguments":"{\"name\":\"Ada\"}"}},
+                {"index":1,"id":"second-provider-call","function":{"name":"client_second","arguments":"{\"name\":\"Ada\"}"}}
+            ]}}]});
+            format!(
+                "data: {calls}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+            )
+        } else {
+            "data: {\"choices\":[{\"delta\":{\"content\":\"completed\"}}]}\n\ndata: [DONE]\n\n"
+                .to_owned()
+        }
+    });
+    fs::write(
+        fixture.root.join("settings.json"),
+        json!({"schema_version":2,
+            "agent":{"model":{"provider":"local-fixture","model":"test-model"}},
+            "providers":{"custom":{"local-fixture":{"label":"Fixture","base_url":url}}},
+            "sessions":{"titles":{"enabled":false}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let mut client = Client::connect_profile(&context, "application_callbacks_session_v1");
+    let issued = client.call(
+        "executor.create",
+        Value::Null,
+        Value::Null,
+        Some("issue"),
+        json!({}),
+    );
+    let executor = issued["payload"]["executor_id"].clone();
+    let confirmed = client.call(
+        "executor.confirm",
+        Value::Null,
+        Value::Null,
+        Some("confirm"),
+        json!({"executor_id":executor,"resume_secret":issued["payload"]["resume_secret"]}),
+    );
+    assert!(confirmed["error"].is_null(), "{confirmed}");
+    let created = client.call(
+        "session.create",
+        Value::Null,
+        Value::Null,
+        Some("create"),
+        json!({}),
+    );
+    let session = created["payload"]["session_id"].clone();
+    let claim = client.call(
+        "session.claim",
+        session.clone(),
+        Value::Null,
+        Some("claim"),
+        json!({}),
+    );
+    let control = json!({"grant_id":claim["payload"]["grant_id"],"generation":claim["payload"]["generation"]});
+    let schema = json!({"type":"object","properties":{"name":{"type":"string","maxLength":100}},"required":["name"],"additionalProperties":false});
+    let mut revision = Value::Null;
+    for name in ["client_first", "client_second"] {
+        let response = client.call("session.resources.register", session.clone(), control.clone(), Some(name), json!({"expected_registry_revision":revision,
+            "resource":{"kind":"tool","contract":{"name":name,"description":"captured original contract","input_schema":schema,"output_schema":schema}}}));
+        assert!(response["error"].is_null(), "{response}");
+        revision = response["payload"]["registry_revision"].clone();
+    }
+    let registered = client.call("session.resources.register", session.clone(), control.clone(), Some("skill"), json!({"expected_registry_revision":revision,
+        "resource":{"kind":"skill","name":"captured_instructions","description":"Instructions","content":"ORIGINAL_CAPTURED_INSTRUCTIONS"}}));
+    assert!(registered["error"].is_null(), "{registered}");
+    revision = registered["payload"]["registry_revision"].clone();
+    let mut foreign = Client::connect_profile(&context, "application_callbacks_session_v1");
+    for (method, operation, payload) in [
+        ("session.resources.list", None, json!({})),
+        (
+            "session.resources.clear",
+            Some("foreign-clear"),
+            json!({"expected_registry_revision":revision}),
+        ),
+    ] {
+        let rejected = foreign.call(method, session.clone(), control.clone(), operation, payload);
+        assert_eq!(rejected["error"]["code"], "stale_grant", "{rejected}");
+    }
+    let omitted = client.call(
+        "turn.start",
+        session.clone(),
+        control.clone(),
+        Some("omitted"),
+        json!({"prompt":"Do not silently omit resources."}),
+    );
+    assert_eq!(omitted["error"]["code"], "unsupported_capability");
+    let stale = client.call(
+        "turn.start",
+        session.clone(),
+        control.clone(),
+        Some("stale"),
+        json!({"prompt":"Reject stale selection.","application":{
+        "expected_registry_revision":"stale","executor_id":executor,"executor_generation":1}}),
+    );
+    assert_eq!(stale["error"]["code"], "invalid_payload");
+    let accepted = client.call(
+        "turn.start",
+        session.clone(),
+        control.clone(),
+        Some("start"),
+        json!({"prompt":"Use both application tools.","application":{
+        "expected_registry_revision":revision,"executor_id":executor,"executor_generation":1}}),
+    );
+    assert!(accepted["error"].is_null(), "{accepted}");
+    assert_eq!(
+        accepted["payload"]["application_manifest"]["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    observed_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    for name in ["client_first", "client_second", "captured_instructions"] {
+        let removed = client.call(
+            "session.resources.unregister",
+            session.clone(),
+            control.clone(),
+            Some(&format!("remove-{name}")),
+            json!({"expected_registry_revision":revision,"name":name}),
+        );
+        assert!(removed["error"].is_null(), "{removed}");
+        revision = removed["payload"]["registry_revision"].clone();
+    }
+    let new_schema = json!({"type":"object","properties":{"changed":{"type":"boolean"}},"required":["changed"],"additionalProperties":false});
+    for (operation, resource) in [
+        (
+            "new-tool",
+            json!({"kind":"tool","contract":{"name":"client_second","description":"replacement contract","input_schema":new_schema,"output_schema":new_schema}}),
+        ),
+        (
+            "new-skill",
+            json!({"kind":"skill","name":"captured_instructions","description":"Instructions","content":"REPLACEMENT_CAPTURED_INSTRUCTIONS"}),
+        ),
+    ] {
+        let response = client.call(
+            "session.resources.register",
+            session.clone(),
+            control.clone(),
+            Some(operation),
+            json!({"expected_registry_revision":revision,"resource":resource}),
+        );
+        assert!(response["error"].is_null(), "{response}");
+        revision = response["payload"]["registry_revision"].clone();
+    }
+    release_tx.send(()).unwrap();
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        let call = client.event("turn.application_tool_call");
+        names.push(call["payload"]["name"].as_str().unwrap().to_owned());
+        assert_eq!(call["payload"]["arguments"], json!({"name":"Ada"}));
+        let result = client.call("turn.application_tool_result", session.clone(), Value::Null, Some(&format!("result-{}", names.len())), json!({
+            "executor_id":executor,"executor_generation":1,"turn_id":call["payload"]["turn_id"],"call_id":call["payload"]["call_id"],
+            "revision_sha256":call["payload"]["revision_sha256"],"outcome":{"status":"success","value":{"name":"original-schema-result"}}}));
+        assert!(result["error"].is_null(), "{result}");
+    }
+    names.sort();
+    assert_eq!(names, ["client_first", "client_second"]);
+    let terminal = client.event("turn.terminal");
+    assert_eq!(terminal["payload"]["status"], "completed", "{terminal}");
+    let later = client.call(
+        "turn.start",
+        session.clone(),
+        control.clone(),
+        Some("later"),
+        json!({"prompt":"Describe the current resources.","application":{
+        "expected_registry_revision":revision,"executor_id":executor,"executor_generation":1}}),
+    );
+    assert!(later["error"].is_null(), "{later}");
+    let terminal = client.event("turn.terminal");
+    assert_eq!(terminal["payload"]["status"], "completed", "{terminal}");
+    let removed = client.call(
+        "session.resources.unregister",
+        session.clone(),
+        control.clone(),
+        Some("remove-replacement"),
+        json!({"expected_registry_revision":revision,"name":"client_second"}),
+    );
+    assert!(removed["error"].is_null(), "{removed}");
+    revision = removed["payload"]["registry_revision"].clone();
+    let skill_only = client.call(
+        "turn.start",
+        session.clone(),
+        control.clone(),
+        Some("skill-only"),
+        json!({"prompt":"Use only the instructions.","application":{
+        "expected_registry_revision":revision,"executor_id":null,"executor_generation":null}}),
+    );
+    assert!(skill_only["error"].is_null(), "{skill_only}");
+    let terminal = client.event("turn.terminal");
+    assert_eq!(terminal["payload"]["status"], "completed", "{terminal}");
+    let cleared = client.call(
+        "session.resources.clear",
+        session.clone(),
+        control.clone(),
+        Some("clear"),
+        json!({"expected_registry_revision":revision}),
+    );
+    assert!(cleared["error"].is_null(), "{cleared}");
+    let listed = client.call("session.resources.list", session, control, None, json!({}));
+    assert_eq!(listed["payload"]["entries"], json!([]));
+    let requests = provider.join().unwrap();
+    for request in &requests[..2] {
+        let text = request.to_string();
+        assert!(text.contains("ORIGINAL_CAPTURED_INSTRUCTIONS"));
+        assert!(!text.contains("REPLACEMENT_CAPTURED_INSTRUCTIONS"));
+        for name in ["client_first", "client_second"] {
+            let tool = request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["function"]["name"] == name)
+                .unwrap();
+            assert_eq!(tool["function"]["parameters"], schema);
+        }
+    }
+    let later_tools = requests[2]["tools"].as_array().unwrap();
+    assert!(
+        !later_tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "client_first")
+    );
+    assert_eq!(
+        later_tools
+            .iter()
+            .find(|tool| tool["function"]["name"] == "client_second")
+            .unwrap()["function"]["parameters"],
+        new_schema
+    );
+    assert!(
+        requests[2]
+            .to_string()
+            .contains("REPLACEMENT_CAPTURED_INSTRUCTIONS")
+    );
+    assert!(
+        !requests[3]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["function"]["name"] == "client_second")
+    );
+    assert!(
+        requests[3]
+            .to_string()
+            .contains("REPLACEMENT_CAPTURED_INSTRUCTIONS")
+    );
+    let mut records = String::new();
+    collect_records(&fixture.root.join("sessions"), &mut records);
+    assert!(!records.contains("ORIGINAL_CAPTURED_INSTRUCTIONS"));
+    assert!(!records.contains("REPLACEMENT_CAPTURED_INSTRUCTIONS"));
+    assert!(!records.contains(issued["payload"]["resume_secret"].as_str().unwrap()));
+    assert!(records.contains("original-schema-result"));
+}
+
+fn collect_records(path: &Path, records: &mut String) {
+    for entry in fs::read_dir(path).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_records(&path, records);
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "jsonl")
+        {
+            records.push_str(&fs::read_to_string(path).unwrap());
+        }
+    }
+}
+
+#[test]
+fn executor_rotation_reconnect_and_secret_free_reconciliation_in_both_profiles() {
+    for profile in [
+        "application_callbacks_inline_v1",
+        "application_callbacks_session_v1",
+    ] {
+        let fixture = Fixture::new();
+        let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+        let mut first = Client::connect_profile(&context, profile);
+        assert_eq!(
+            first.identity["payload"]["capabilities"]["application_callbacks"]["rotation"],
+            true
+        );
+        let issued = first.call(
+            "executor.create",
+            Value::Null,
+            Value::Null,
+            Some("issue"),
+            json!({}),
+        );
+        let executor = issued["payload"]["executor_id"].clone();
+        let old_secret = issued["payload"]["resume_secret"].clone();
+        assert!(
+            first.call(
+                "executor.confirm",
+                Value::Null,
+                Value::Null,
+                Some("confirm"),
+                json!({"executor_id":executor,"resume_secret":old_secret})
+            )["error"]
+                .is_null()
+        );
+        let attachment = json!({"executor_id":executor,"executor_generation":1});
+        let rotated = first.call(
+            "executor.rotate",
+            Value::Null,
+            Value::Null,
+            Some("rotate"),
+            attachment.clone(),
+        );
+        assert!(rotated["error"].is_null());
+        let secret = rotated["payload"]["resume_secret"].clone();
+        assert!(secret.is_string());
+        let replay = first.call(
+            "executor.rotate",
+            Value::Null,
+            Value::Null,
+            Some("rotate"),
+            attachment,
+        );
+        assert_eq!(replay["error"]["code"], "operation_already_known");
+        assert!(!replay.to_string().contains(secret.as_str().unwrap()));
+        let confirmation =
+            json!({"executor_id":executor,"executor_generation":1,"resume_secret":secret});
+        let confirmed = first.call(
+            "executor.rotate_confirm",
+            Value::Null,
+            Value::Null,
+            Some("rotate-confirm"),
+            confirmation.clone(),
+        );
+        assert_eq!(confirmed["payload"]["status"], "rotation_confirmed");
+        let replay = first.call(
+            "executor.rotate_confirm",
+            Value::Null,
+            Value::Null,
+            Some("rotate-confirm"),
+            confirmation,
+        );
+        assert_eq!(replay["error"]["code"], "operation_already_known");
+        assert!(!replay.to_string().contains(secret.as_str().unwrap()));
+        let lookup = first.call(
+            "operation.lookup",
+            Value::Null,
+            Value::Null,
+            None,
+            json!({"target_instance_id":first.identity["instance_id"],"operation_id":"rotate"}),
+        );
+        assert!(lookup["error"].is_null());
+        assert!(!lookup.to_string().contains(secret.as_str().unwrap()));
+        drop(first);
+        let mut second = Client::connect_profile(&context, profile);
+        let rejected = second.call(
+            "executor.resume",
+            Value::Null,
+            Value::Null,
+            Some("old-proof"),
+            json!({"executor_id":executor,"resume_secret":old_secret}),
+        );
+        assert_eq!(rejected["error"]["code"], "stale_connection");
+        let resumed = second.call(
+            "executor.resume",
+            Value::Null,
+            Value::Null,
+            Some("new-proof"),
+            json!({"executor_id":executor,"resume_secret":secret}),
+        );
+        assert!(resumed["error"].is_null());
+        assert_eq!(resumed["payload"]["executor_generation"], 2);
+        assert!(
+            !serde_json::to_string(&second.events)
+                .unwrap()
+                .contains(secret.as_str().unwrap())
+        );
+    }
 }

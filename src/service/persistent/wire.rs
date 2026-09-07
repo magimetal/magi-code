@@ -66,13 +66,15 @@ impl Request {
                 | "catalog.refresh"
                 | "config.set"
         ) || super::super::application::METHODS.contains(&self.method.as_str())
+            || (super::super::application::RESOURCE_METHODS.contains(&self.method.as_str())
+                && self.method != "session.resources.list")
     }
 
     pub(super) fn needs_control(&self) -> bool {
         matches!(
             self.method.as_str(),
             "session.detach" | "turn.start" | "turn.cancel"
-        )
+        ) || super::super::application::RESOURCE_METHODS.contains(&self.method.as_str())
     }
 
     pub(super) fn validate(&self) -> Result<(), ServiceErrorCode> {
@@ -96,6 +98,7 @@ impl Request {
         protocol::payload_is_bounded(&self.payload)?;
         if !OPERATIONS.contains(&self.method.as_str())
             && !super::super::application::METHODS.contains(&self.method.as_str())
+            && !super::super::application::RESOURCE_METHODS.contains(&self.method.as_str())
         {
             return Err(ServiceErrorCode::UnsupportedOperation);
         }

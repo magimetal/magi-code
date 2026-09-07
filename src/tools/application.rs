@@ -8,13 +8,15 @@ type Callback = dyn Fn(&str, Value, &ToolDispatchContext) -> ToolResult + Send +
 
 #[derive(Clone)]
 pub(crate) struct ApplicationTools {
-    pub(crate) definition: Value,
+    pub(crate) definitions: Vec<Value>,
     pub(crate) manifest: Value,
     pub(crate) callback: Arc<Callback>,
 }
 
 impl ApplicationTools {
     pub(crate) fn handles(&self, name: &str) -> bool {
-        self.definition["name"] == name
+        self.definitions
+            .iter()
+            .any(|definition| definition["name"] == name)
     }
 }
