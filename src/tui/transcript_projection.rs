@@ -79,10 +79,20 @@ pub(in crate::tui) fn visible_transcript_lines(
         state.transcript_scroll_offset(),
     );
     let mut line_start_row = -(visible.scroll_offset as isize);
+    let mut image_rows = Vec::new();
+    let mut projected_row = 0usize;
+    let images_enabled = state.images.borrow().enabled();
     let lines = visible
         .lines
         .into_iter()
         .map(|visual_line| {
+            if let Some(image_row) = &visual_line.image_row {
+                image_rows.push((projected_row, image_row.clone()));
+            }
+            if images_enabled {
+                projected_row +=
+                    crate::tui::transcript_cards::visual_line_rows(&visual_line, width);
+            }
             let mut selected = if let Some(selection) = active_selection {
                 let rows = crate::tui::transcript_cards::visual_line_rows(&visual_line, width);
                 let line = visual_line_with_active_selection(
@@ -104,6 +114,7 @@ pub(in crate::tui) fn visible_transcript_lines(
         .collect();
 
     crate::tui::transcript_cards::VisibleTranscriptLines {
+        image_rows,
         lines,
         scroll_offset: visible.scroll_offset,
         scrollbar: visible.scrollbar,

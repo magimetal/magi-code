@@ -282,6 +282,7 @@ pub(crate) struct MissionControlState {
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: TranscriptEntries,
+    pub(crate) images: RefCell<super::images::TranscriptImages>,
     pub(crate) transcript_timestamp_context: Option<DateTime<Local>>,
     pub(crate) subagent_card_selection: HashMap<ActivityId, SubagentCardSelection>,
     pub(crate) activity_update_sequence: u64,

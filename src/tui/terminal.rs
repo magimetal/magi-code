@@ -1,3 +1,5 @@
+pub(in crate::tui) mod graphics;
+
 use anyhow::Result;
 use crossterm::{
     event::{
@@ -61,13 +63,16 @@ impl TerminalOps for CrosstermTerminalOps {
             TerminalOp::DisableEnhancedKeyboard => {
                 execute!(io::stdout(), PopKeyboardEnhancementFlags).map_err(Into::into)
             }
-            TerminalOp::DisableInputAndLeaveAlternateScreen => execute!(
-                io::stdout(),
-                DisableBracketedPaste,
-                DisableMouseCapture,
-                LeaveAlternateScreen
-            )
-            .map_err(Into::into),
+            TerminalOp::DisableInputAndLeaveAlternateScreen => {
+                graphics::cleanup();
+                execute!(
+                    io::stdout(),
+                    DisableBracketedPaste,
+                    DisableMouseCapture,
+                    LeaveAlternateScreen
+                )
+                .map_err(Into::into)
+            }
             TerminalOp::DisableRawMode => disable_raw_mode().map_err(Into::into),
         }
     }

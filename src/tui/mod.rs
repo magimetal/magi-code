@@ -1,6 +1,7 @@
 mod activity;
 mod autocomplete;
 mod events;
+mod images;
 mod input;
 mod layout;
 mod perf;

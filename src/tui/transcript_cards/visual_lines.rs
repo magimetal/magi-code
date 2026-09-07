@@ -94,6 +94,7 @@ pub(crate) struct TranscriptHitRegion {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TranscriptVisualLine {
+    pub(crate) image_row: Option<crate::tui::images::ImageRow>,
     pub(crate) line: Line<'static>,
     pub(crate) copy_text: String,
     pub(crate) copy_byte_range: Option<(usize, usize)>,
@@ -247,6 +248,7 @@ impl TranscriptScrollbarMetrics {
 #[derive(Debug, Clone)]
 pub(crate) struct VisibleTranscriptLines {
     pub(crate) lines: Vec<Line<'static>>,
+    pub(crate) image_rows: Vec<(usize, crate::tui::images::ImageRow)>,
     pub(crate) scroll_offset: usize,
     pub(crate) scrollbar: TranscriptScrollbarMetrics,
 }
@@ -696,6 +698,7 @@ pub(crate) fn activity_viewer_notice_visual_line(
     let width = width.max(1);
     let style = state.theme.muted(false).bg(state.theme.surface_panel());
     TranscriptVisualLine {
+        image_row: None,
         status_indicators: Vec::new(),
         line: wide_body_line(vec![Span::styled(text.into(), style)], width, style),
         copy_text: String::new(),
@@ -742,6 +745,66 @@ fn append_card_visual_lines(
         lines.push(transcript_gap_visual_line(width, state.theme));
     }
     append_wide_card_lines(state, lines, card, entry_index, active, width);
+}
+
+fn append_image_preview_rows(
+    state: &MissionControlState,
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    width: u16,
+) {
+    if !state.images.borrow().enabled() || card.id.entry_index == usize::MAX {
+        return;
+    }
+    let paths = match card.role {
+        TranscriptCardRole::Assistant if card.status == TranscriptCardStatus::Success => {
+            crate::rendering::markup::image_references(&card.body)
+        }
+        TranscriptCardRole::ViewImage => {
+            // Parameters are references, not authority. The worker revalidates
+            // every file against the current view_image policy before reading.
+            state
+                .transcript_absolute_index(card.id.entry_index)
+                .and_then(|index| state.transcript.activity_links().get(&index))
+                .and_then(|link| state.nodes.get(&link.activity_id))
+                .and_then(|node| node.tool_detail.as_ref())
+                .and_then(|detail| detail.params.get("path"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|path| path.len() <= 4096)
+                .map(|path| vec![path.to_string()])
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    for path in paths
+        .into_iter()
+        .filter(|path| crate::tools::is_local_image_reference(path))
+    {
+        for row in 0..crate::tui::images::PREVIEW_ROWS {
+            let mut line = transcript_gap_visual_line(width, state.theme);
+            line.copyable = false;
+            line.image_row = Some(crate::tui::images::ImageRow {
+                path: path.clone(),
+                row,
+            });
+            line.line = line.line.style(
+                state
+                    .theme
+                    .pane()
+                    .bg(card_body_background(card.role, state.theme)),
+            );
+            if row == 0 {
+                line.line = Line::styled(
+                    truncate_to_display_width(" [local image preview]", usize::from(width)),
+                    state
+                        .theme
+                        .muted(false)
+                        .bg(card_body_background(card.role, state.theme)),
+                );
+            }
+            lines.push(line);
+        }
+    }
 }
 
 pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
@@ -930,6 +993,7 @@ fn append_wide_card_lines(
     }
     push_styled_blank(lines, width, header_background);
     lines.push(TranscriptVisualLine {
+        image_row: None,
         status_indicators: if status_visible
             && matches!(
                 card.status,
@@ -958,6 +1022,7 @@ fn append_wide_card_lines(
     push_styled_blank(lines, width, header_background);
     push_body_blank(lines, card, width, theme);
     append_card_body_lines(lines, state, card, active, body_style, width);
+    append_image_preview_rows(state, lines, card, width);
     push_body_blank(lines, card, width, theme);
 }
 fn push_body_blank(
@@ -971,6 +1036,7 @@ fn push_body_blank(
 
 fn push_styled_blank(lines: &mut Vec<TranscriptVisualLine>, width: u16, background: Color) {
     lines.push(TranscriptVisualLine {
+        image_row: None,
         status_indicators: Vec::new(),
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
@@ -1405,6 +1471,7 @@ fn push_user_prompt_row(
     let copyable = copy_column.is_some() || force_copyable;
     let left = user_prompt_horizontal_padding(width);
     lines.push(TranscriptVisualLine {
+        image_row: None,
         status_indicators: Vec::new(),
         line: padded_body_line(spans, width, body_style, (left, left)),
         copy_text,
@@ -2129,6 +2196,7 @@ fn push_subagent_card_row(
     }
     let copy_text = spans_text(&spans);
     lines.push(TranscriptVisualLine {
+        image_row: None,
         status_indicators,
         line: wide_body_line(spans, width, body_style),
         copy_text,
@@ -2184,6 +2252,7 @@ fn push_wide_spans(
     {
         let copy_text = spans_text(&row_spans);
         lines.push(TranscriptVisualLine {
+            image_row: None,
             status_indicators: Vec::new(),
             line: wide_body_line(row_spans, width, edge_style),
             copy_text,
@@ -2233,6 +2302,7 @@ fn push_wide_assistant_spans(
         let copy_text = assistant_wide_copy_text(&row_spans);
         let gutter = assistant_code_gutter_width(&row_spans);
         lines.push(TranscriptVisualLine {
+            image_row: None,
             status_indicators: Vec::new(),
             line: wide_body_line(
                 row_spans
@@ -2446,6 +2516,7 @@ pub(super) fn spans_display_width(spans: &[Span<'static>]) -> usize {
 
 fn transcript_gap_visual_line(width: u16, theme: MissionControlTheme) -> TranscriptVisualLine {
     TranscriptVisualLine {
+        image_row: None,
         status_indicators: Vec::new(),
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
