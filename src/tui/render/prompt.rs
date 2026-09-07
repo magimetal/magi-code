@@ -129,7 +129,14 @@ fn prompt_status_title(
     if state.running_prompt_cancelable() {
         spans.push(Span::styled(" ", title_style));
         spans.push(hotkey_span_with_theme(theme, "[Alt-C]"));
-        spans.push(Span::styled(" to cancel", title_style));
+        spans.push(Span::styled(
+            if state.pending_steering_count > 0 {
+                " to edit steering"
+            } else {
+                " to cancel"
+            },
+            title_style,
+        ));
     }
     spans.push(Span::styled(" ", title_style));
     let title = Line::from(spans);

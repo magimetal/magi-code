@@ -89,22 +89,24 @@ fn inject_steering_update_at_continuation_boundary(
     session_persistence: &SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
 ) -> anyhow::Result<bool> {
-    let Some(batch) = batch else {
+    let (Some(steering), Some(batch)) = (steering, batch) else {
         return Ok(false);
     };
 
-    session_persistence
-        .record_required(
-            SessionEventKind::UserInput,
-            json!({"text": batch.text.clone()}),
-        )
-        .map_err(|error| {
-            anyhow::anyhow!(
-                "failed to persist steering input before provider continuation: {error}"
+    let persisted = steering.persist_and_acknowledge(&batch, || {
+        session_persistence
+            .record_required(
+                SessionEventKind::UserInput,
+                json!({"text": batch.text.clone()}),
             )
-        })?;
-    if let Some(steering) = steering {
-        steering.acknowledge(batch.count);
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "failed to persist steering input before provider continuation: {error}"
+                )
+            })
+    })?;
+    if !persisted {
+        return Ok(false);
     }
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::UserPrompt {
@@ -1199,7 +1201,7 @@ impl AgentSession {
         if matches!(run.prompt_origin, crate::output::UserPromptOrigin::Steering) {
             tool_execution_expectation.invalidate();
             if let Some(steering) = steering.as_ref() {
-                steering.acknowledge_collapsed(run.prompt);
+                steering.acknowledge_reserved_prompt(run.prompt);
             }
         }
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());

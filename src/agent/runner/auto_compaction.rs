@@ -42,6 +42,7 @@ pub(super) fn run(
     let mut preflight_compaction_used = false;
     let request_sequence = Arc::new(AtomicU64::new(0));
     let mut projected_candidate: Option<(String, String)> = None;
+    let mut steering_reservation = None;
 
     if auto_eligible {
         cancellation.check()?;
@@ -243,6 +244,9 @@ pub(super) fn run(
                     Arc::clone(&request_sequence),
                 ),
         };
+        // Preparation has either persisted the reserved prompt or failed. Release
+        // any unacknowledged prefix before considering another continuation.
+        drop(steering_reservation.take());
         let mut continuation_context_overflow = None;
         let output = match output_result {
             Ok(output) => output,
@@ -341,10 +345,10 @@ pub(super) fn run(
         let session = options
             .session
             .expect("auto-compaction eligibility requires session");
-        let observed_steering = steering.as_ref().and_then(AgentSteering::observe_collapsed);
+        let observed_steering = steering.as_ref().and_then(AgentSteering::reserve_collapsed);
         let candidate = observed_steering
             .as_ref()
-            .map(|batch| batch.text.as_str())
+            .map(|reservation| reservation.text())
             .unwrap_or("continue");
         let effective_candidate = match projected_candidate.as_ref() {
             Some((raw, effective)) if raw == candidate => effective.clone(),
@@ -368,13 +372,16 @@ pub(super) fn run(
             && !auto.triggered(current_tokens as u64, max_tokens as u64)
         {
             if let Some(batch) = observed_steering {
-                prompt = batch.text;
+                prompt = batch.text().to_string();
+                steering_reservation = Some(batch);
                 effective_prompt = Some(effective_candidate);
                 prompt_origin = UserPromptOrigin::Steering;
                 continue;
             }
             return Ok(combined);
         }
+        // Compaction does not consume this candidate; allow recall while it runs.
+        drop(observed_steering);
         let (trigger_tokens, trigger_threshold) = continuation_context_overflow
             .as_ref()
             .map(|(estimated, threshold, _)| (*estimated, threshold.clone()))
@@ -470,7 +477,7 @@ pub(super) fn run(
         )?;
         auto_compaction_count = auto_compaction_count.saturating_add(1);
 
-        let observed_steering = steering.as_ref().and_then(AgentSteering::observe_collapsed);
+        let observed_steering = steering.as_ref().and_then(AgentSteering::reserve_collapsed);
         if let Some(warning) = result.rotation_warning.as_ref()
             && let Some(sink) = options.output_sink.as_deref_mut()
         {
@@ -481,7 +488,7 @@ pub(super) fn run(
         }
         let candidate = observed_steering
             .as_ref()
-            .map(|batch| batch.text.as_str())
+            .map(|reservation| reservation.text())
             .unwrap_or("continue");
         let effective_candidate = match projected_candidate.as_ref() {
             Some((raw, effective)) if raw == candidate => effective.clone(),
@@ -548,7 +555,8 @@ pub(super) fn run(
         }
         match observed_steering {
             Some(batch) => {
-                prompt = batch.text;
+                prompt = batch.text().to_string();
+                steering_reservation = Some(batch);
                 effective_prompt = Some(effective_candidate);
                 prompt_origin = UserPromptOrigin::Steering;
             }

@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Changed Alt-C during a run to restore queued steering to the prompt for editing, joined by newlines and preserving any existing draft; with no steering queued, Alt-C cancels as before.
 - Replaced the welcome-screen artwork with a larger MAGI-CODE logo while preserving its color shimmer and compact title on smaller panes.
 - Moved direct URL fetching from `read` to `web open`, removing the Exa key requirement for opening pages while retaining cached references.
 - Removed the `web find` operation and its `offset` argument. Codex search returns cited summaries and does not support domain or date filters.
