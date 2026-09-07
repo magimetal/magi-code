@@ -286,13 +286,16 @@ mod tests {
         std::fs::write(
             temp.path().join("settings.json"),
             r#"{
-              "mcp_servers": {
-                "remote": {
-                  "type": "http",
-                  "url": "http://127.0.0.1:9/mcp?token=url-secret#frag",
-                  "headers": { "X-Team": "literal-secret-value" },
-                  "enabled": true,
-                  "timeout": 1
+              "schema_version": 2,
+              "capabilities": {
+                "mcp": {
+                  "remote": {
+                    "type": "http",
+                    "url": "http://127.0.0.1:9/mcp?token=url-secret#frag",
+                    "headers": { "X-Team": "literal-secret-value" },
+                    "enabled": true,
+                    "timeout": 1
+                  }
                 }
               }
             }"#,
@@ -323,13 +326,16 @@ mod tests {
         std::fs::write(
             temp.path().join("settings.json"),
             r#"{
-              "mcp_servers": {
-                "remote": {
-                  "type": "http",
-                  "url": "http://127.0.0.1:9/mcp",
-                  "oauth": {"client_id":"client-1"},
-                  "enabled": true,
-                  "timeout": 1
+              "schema_version": 2,
+              "capabilities": {
+                "mcp": {
+                  "remote": {
+                    "type": "http",
+                    "url": "http://127.0.0.1:9/mcp",
+                    "oauth": {"client_id":"client-1"},
+                    "enabled": true,
+                    "timeout": 1
+                  }
                 }
               }
             }"#,

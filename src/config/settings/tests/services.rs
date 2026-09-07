@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn mcp_servers_parse_defaults_validate_and_serialize() {
     let settings: Settings = serde_json::from_str(
-        r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30}}}"#,
+        r#"{"capabilities":{"mcp":{"mock":{"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30}}}}"#,
     )
     .unwrap();
     let config = settings.mcp_servers.get("mock").unwrap();
@@ -27,7 +27,7 @@ fn mcp_servers_parse_defaults_validate_and_serialize() {
 #[test]
 fn mcp_http_servers_parse_defaults_validate_serialize_and_redact_debug() {
     let settings: Settings = serde_json::from_str(
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp?token=url-secret#frag","headers":{"Authorization":"{env:MCP_TOKEN}","X-Team":"platform"}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp?token=url-secret#frag","headers":{"Authorization":"{env:MCP_TOKEN}","X-Team":"platform"}}}}}"#,
     )
     .unwrap();
     let config = settings.mcp_servers.get("remote").unwrap();
@@ -57,32 +57,31 @@ fn mcp_http_servers_parse_defaults_validate_serialize_and_redact_debug() {
 #[test]
 fn mcp_http_servers_reject_invalid_url_headers_and_timeout() {
     for raw in [
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"ftp://mcp.example.test/mcp"}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://user:pass@mcp.example.test/mcp"}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Bad:Name":"x"}}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"literal"}}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"{env:1BAD}"}}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","timeout":301}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"ftp://mcp.example.test/mcp"}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://user:pass@mcp.example.test/mcp"}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Bad:Name":"x"}}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"literal"}}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"{env:1BAD}"}}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","timeout":301}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
     }
 
     for raw in [
-        r#"{"mcp_servers":{"local":{"type":"http","url":"http://localhost:8787/mcp"}}}"#,
-        r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp"}}}"#,
-        r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.2:8787/mcp"}}}"#,
-        r#"{"mcp_servers":{"local":{"type":"http","url":"http://[::1]:8787/mcp"}}}"#,
+        r#"{"capabilities":{"mcp":{"local":{"type":"http","url":"http://localhost:8787/mcp"}}}}"#,
+        r#"{"capabilities":{"mcp":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp"}}}}"#,
+        r#"{"capabilities":{"mcp":{"local":{"type":"http","url":"http://127.0.0.2:8787/mcp"}}}}"#,
+        r#"{"capabilities":{"mcp":{"local":{"type":"http","url":"http://[::1]:8787/mcp"}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_ok(), "rejected {raw}");
     }
-    let remote =
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"http://mcp.example.test/mcp"}}}"#;
+    let remote = r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"http://mcp.example.test/mcp"}}}}"#;
     assert!(
         parse_validated_settings(remote).is_err(),
         "accepted {remote}"
     );
 
-    let userinfo = r#"{"mcp_servers":{"remote":{"type":"http","url":"https://user:pass@mcp.example.test/mcp"}}}"#;
+    let userinfo = r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://user:pass@mcp.example.test/mcp"}}}}"#;
     assert!(
         parse_validated_settings(userinfo).is_err(),
         "accepted {userinfo}"
@@ -92,7 +91,7 @@ fn mcp_http_servers_reject_invalid_url_headers_and_timeout() {
 #[test]
 fn mcp_http_oauth_config_parses_validates_serializes_and_redacts_debug() {
     let settings: Settings = serde_json::from_str(
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"X-Team":"platform"},"oauth":{"client_id":"public-client","scopes":["search","offline_access"],"authorization_server":"https://auth.example.test"}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"X-Team":"platform"},"oauth":{"client_id":"public-client","scopes":["search","offline_access"],"authorization_server":"https://auth.example.test"}}}}}"#,
     )
     .unwrap();
     let config = settings.mcp_servers.get("remote").unwrap();
@@ -120,22 +119,22 @@ fn mcp_http_oauth_config_parses_validates_serializes_and_redacts_debug() {
 #[test]
 fn mcp_http_oauth_rejects_authorization_headers_and_invalid_fields() {
     for raw in [
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"{env:MCP_TOKEN}"},"oauth":{}}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Proxy-Authorization":"{env:MCP_TOKEN}"},"oauth":{}}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"client_id":" "}}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":[""]}}}}"#,
-        r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":["bad\u0007scope"]}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"{env:MCP_TOKEN}"},"oauth":{}}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Proxy-Authorization":"{env:MCP_TOKEN}"},"oauth":{}}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"client_id":" "}}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":[""]}}}}}"#,
+        r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":["bad\u0007scope"]}}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
     }
 
     for raw in [
-        r#"{"mcp_servers":{"local":{"type":"http","url":"http://localhost:8787/mcp","oauth":{"authorization_server":"http://localhost:8788"}}}}"#,
-        r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp","oauth":{"authorization_server":"http://127.0.0.2:8788"}}}}"#,
+        r#"{"capabilities":{"mcp":{"local":{"type":"http","url":"http://localhost:8787/mcp","oauth":{"authorization_server":"http://localhost:8788"}}}}}"#,
+        r#"{"capabilities":{"mcp":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp","oauth":{"authorization_server":"http://127.0.0.2:8788"}}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_ok(), "rejected {raw}");
     }
-    let remote = r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"authorization_server":"http://auth.example.test"}}}}"#;
+    let remote = r#"{"capabilities":{"mcp":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"authorization_server":"http://auth.example.test"}}}}}"#;
     assert!(
         parse_validated_settings(remote).is_err(),
         "accepted {remote}"
@@ -161,12 +160,12 @@ fn settings_schema_generation_includes_mcp_http_config() {
 #[test]
 fn mcp_servers_reject_invalid_names_command_and_timeout() {
     for raw in [
-        r#"{"mcp_servers":{"bad/name":{"type":"stdio","command":"node"}}}"#,
-        r#"{"mcp_servers":{"bad__name":{"type":"stdio","command":"node"}}}"#,
-        r#"{"mcp_servers":{"bad_":{"type":"stdio","command":"node"}}}"#,
-        r#"{"mcp_servers":{"mock":{"type":"stdio","command":" "}}}"#,
-        r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":0}}}"#,
-        r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":301}}}"#,
+        r#"{"capabilities":{"mcp":{"bad/name":{"type":"stdio","command":"node"}}}}"#,
+        r#"{"capabilities":{"mcp":{"bad__name":{"type":"stdio","command":"node"}}}}"#,
+        r#"{"capabilities":{"mcp":{"bad_":{"type":"stdio","command":"node"}}}}"#,
+        r#"{"capabilities":{"mcp":{"mock":{"type":"stdio","command":" "}}}}"#,
+        r#"{"capabilities":{"mcp":{"mock":{"type":"stdio","command":"node","timeout":0}}}}"#,
+        r#"{"capabilities":{"mcp":{"mock":{"type":"stdio","command":"node","timeout":301}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
     }
@@ -189,7 +188,7 @@ fn lsp_settings_parse_defaults_validate_and_serialize() {
     assert!(serde_json::to_value(&absent).unwrap().get("lsp").is_none());
 
     let settings: Settings = serde_json::from_str(
-        r#"{"lsp":{"enabled":true,"inject_diagnostics_on_edit":false,"diagnostics_wait_ms":1500,"idle_shutdown_minutes":30,"servers":{"rust-analyzer":{"command":"rust-analyzer","args":["--log-file","ra.log"],"enabled":false}}}}"#,
+        r#"{"capabilities":{"lsp":{"enabled":true,"inject_diagnostics_on_edit":false,"diagnostics_wait_ms":1500,"idle_shutdown_minutes":30,"servers":{"rust-analyzer":{"command":"rust-analyzer","args":["--log-file","ra.log"],"enabled":false}}}}}"#,
     )
     .unwrap();
     validate_settings(&settings).unwrap();
@@ -213,13 +212,13 @@ fn lsp_settings_parse_defaults_validate_and_serialize() {
 #[test]
 fn lsp_settings_reject_invalid_values() {
     for raw in [
-        r#"{"lsp":{"diagnostics_wait_ms":0}}"#,
-        r#"{"lsp":{"diagnostics_wait_ms":30001}}"#,
-        r#"{"lsp":{"idle_shutdown_minutes":0}}"#,
-        r#"{"lsp":{"idle_shutdown_minutes":241}}"#,
-        r#"{"lsp":{"servers":{"":{"command":"rust-analyzer"}}}}"#,
-        r#"{"lsp":{"servers":{"bad__name":{"command":"rust-analyzer"}}}}"#,
-        r#"{"lsp":{"servers":{"rust-analyzer":{"command":" "}}}}"#,
+        r#"{"capabilities":{"lsp":{"diagnostics_wait_ms":0}}}"#,
+        r#"{"capabilities":{"lsp":{"diagnostics_wait_ms":30001}}}"#,
+        r#"{"capabilities":{"lsp":{"idle_shutdown_minutes":0}}}"#,
+        r#"{"capabilities":{"lsp":{"idle_shutdown_minutes":241}}}"#,
+        r#"{"capabilities":{"lsp":{"servers":{"":{"command":"rust-analyzer"}}}}}"#,
+        r#"{"capabilities":{"lsp":{"servers":{"bad__name":{"command":"rust-analyzer"}}}}}"#,
+        r#"{"capabilities":{"lsp":{"servers":{"rust-analyzer":{"command":" "}}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
     }
@@ -228,11 +227,11 @@ fn lsp_settings_reject_invalid_values() {
 #[test]
 fn lsp_settings_preserved_and_removed_by_settings_update() {
     let mut raw = json!({
-        "lsp": {
+        "capabilities": {"lsp": {
             "enabled": true,
             "servers": {"rust-analyzer": {"command": "rust-analyzer"}}
-        },
-        "selected_primary_agent": "old"
+        }},
+        "agent": {"primary_agent": "old"}
     });
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
     let before = settings.clone();
@@ -250,7 +249,7 @@ fn lsp_settings_preserved_and_removed_by_settings_update() {
     let before = settings.clone();
     settings.lsp = LspSettings::default();
     update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
-    assert!(raw.get("lsp").is_none());
+    assert!(raw.pointer("/capabilities/lsp").is_none());
 }
 
 #[test]
@@ -260,7 +259,7 @@ fn mcp_servers_preserved_by_settings_update() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30}},"future_setting":true}"#,
+        r#"{"future_setting":true,"capabilities":{"mcp":{"mock":{"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30}}}}"#,
     )
     .unwrap();
 
@@ -281,10 +280,10 @@ fn set_mcp_server_enabled_updates_stdio_http_and_preserves_unknowns() {
         &paths.settings_file,
         r#"{
             "future_setting":{"keep":true},
-            "mcp_servers":{
+            "capabilities":{"mcp":{
                 "mock":{"type":"stdio","command":"node","enabled":true},
                 "remote":{"type":"http","url":"https://mcp.example.test/mcp","enabled":false}
-            }
+            }}
         }"#,
     )
     .unwrap();
@@ -303,7 +302,7 @@ fn set_mcp_server_enabled_rejects_missing_or_invalid_name() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
-    fs::write(&paths.settings_file, r#"{"mcp_servers":{}}"#).unwrap();
+    fs::write(&paths.settings_file, r#"{"capabilities":{"mcp":{}}}"#).unwrap();
 
     let missing = set_mcp_server_enabled(&paths, "missing", true)
         .unwrap_err()

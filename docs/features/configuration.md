@@ -369,15 +369,11 @@ All global paths below use `$MC_HOME` when set. Config/auth diagnostics name the
 
 Each global/project settings file, generated schema, and `auth.json` has a 1,048,576-byte limit. Startup/updates reject oversize files before parsing or rewriting, with a path-specific error. Settings writes share one absolute 30-second deadline across the per-file in-process mutex and cross-process file-lock acquisition; it does not cover filesystem work after both locks are held.
 
-Startup adds `$schema: "./state/settings.schema.json"` when settings are missing or valid. It preserves custom `$schema`, unknown top-level fields, and unchanged unknown fields in supported nested objects. Malformed JSON, non-object JSON, serde-invalid settings, and invalid custom providers are not rewritten. `$schema` is editor metadata ignored by the parser: it does not validate auth, replace runtime validation, or permit credentials in settings.
+Startup creates missing global settings with `$schema: "./state/settings.schema.json"` and generates the editor schema. Existing settings files are validated but not rewritten. Settings updates preserve custom `$schema`, unknown top-level fields, and unchanged unknown fields in supported nested objects. `$schema` is editor metadata ignored by the parser: it does not validate auth, replace runtime validation, or permit credentials in settings.
 
-### Settings schema and migration
+### Settings schema
 
-Current schema is `2`. Mission Control startup migrates unversioned/v1 global settings and any existing exact-cwd project file, then persists v2. Early `--help`/`--version` routes may normalize only in memory. Migration neither searches parents nor creates a project file. Unsupported versions fail locally without rewriting.
-
-Before replacing a pre-v2 file, migration creates adjacent `<filename>.pre-v2.bak`, preserving exact bytes and Unix rwx bits. Backups are never overwritten: an identical regular backup with matching Unix bits is reused; differing content/mode, symlink, or nonregular collisions block replacement. Non-Unix backup modes are not compared. Migration locks against other magi-code settings writes; do not manually edit the same file concurrently.
-
-Unrelated fields are preserved where possible. Legacy flat `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` still load; canonical writes use `agent.model`, `automation.integrations.herdr`, and `knowledge.skills.disabled` instead.
+Current schema is `2`. Settings are read using the current grouped keys; legacy flat keys are no longer converted. Explicit unsupported versions fail locally without rewriting. Startup and settings updates do not create migration `.bak` files. Existing backups are left untouched.
 
 Existing `~/.mc` migrates on first launch only if `MC_HOME` is unset and `~/.magi-code` does not exist. When both exist, no migration occurs and `~/.magi-code` wins.
 

@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed legacy `settings.json` schema migration and `.pre-v2.bak` creation; existing settings and backups are no longer rewritten at startup.
 - Replaced the welcome-screen artwork with a larger MAGI-CODE logo while preserving its color shimmer and compact title on smaller panes.
 - Moved direct URL fetching from `read` to `web open`, removing the Exa key requirement for opening pages while retaining cached references.
 - Removed the `web find` operation and its `offset` argument. Codex search returns cited summaries and does not support domain or date filters.

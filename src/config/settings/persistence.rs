@@ -14,10 +14,7 @@ use super::{
     core::{AppearanceSettings, SessionSettings, Settings, SettingsListKind, SettingsScope},
     json::{remove_path, set_path, value_at_path, value_at_path_mut_or_create},
     validation::validate_settings,
-    wire::{
-        SettingsDocument, canonical_settings_value, migrate_settings_value,
-        session_settings_from_normalized_value,
-    },
+    wire::{SettingsDocument, canonical_settings_value, session_settings_from_value},
 };
 
 #[cfg(test)]
@@ -145,9 +142,8 @@ pub(super) fn read_settings_document_with_session_settings(
 fn parse_settings_document_with_session_settings(
     raw: serde_json::Value,
 ) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
-    let normalized = migrate_settings_value(raw)?;
-    let session_settings = session_settings_from_normalized_value(&normalized)?;
-    let document = SettingsDocument::from_normalized_value(&normalized)?;
+    let session_settings = session_settings_from_value(&raw)?;
+    let document = SettingsDocument::from_value(&raw)?;
     validate_settings(&document.settings)?;
     Ok((document, session_settings))
 }
@@ -286,14 +282,13 @@ pub(super) fn update_raw_from_settings(
     after: &Settings,
     scope: SettingsScope,
 ) -> anyhow::Result<()> {
-    let normalized = migrate_settings_value(std::mem::take(raw))?;
     let before_value = canonical_settings_value(before)?;
     let after_value = canonical_settings_value(after)?;
     let context_was_cleared = before.context.is_some() && after.context.is_none();
     let primary_agent_was_cleared =
         before.selected_primary_agent.is_some() && after.selected_primary_agent.is_none();
 
-    let mut updated = normalized;
+    let mut updated = raw.clone();
     apply_canonical_changes(&mut updated, &before_value, &after_value, &[])?;
     if before.summarizer.auto_start != after.summarizer.auto_start {
         // Pin false too, including when disabling returns the whole group to defaults.

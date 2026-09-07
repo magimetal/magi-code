@@ -662,10 +662,10 @@ mod tests {
     }
 
     #[test]
-    fn scoped_mutation_migrates_legacy_settings_only_after_validation() {
+    fn scoped_mutation_validates_before_writing_without_creating_backup() {
         let _env = crate::test_support::env::env_lock();
         let (_temp, paths) = fixture();
-        let original = r#"{"selected_model":{"provider":"anthropic","model":"old-model"},"extension":{"keep":true}}"#;
+        let original = r#"{"schema_version":2,"agent":{"model":{"provider":"anthropic","model":"old-model"}},"extension":{"keep":true}}"#;
         fs::write(&paths.settings_file, original).unwrap();
         let backup = paths
             .settings_file
@@ -681,7 +681,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), original);
         assert!(!backup.exists());
         call(&paths, "config.set", select("global")).unwrap();
-        assert_eq!(fs::read_to_string(backup).unwrap(), original);
+        assert!(!backup.exists());
         let updated: Value =
             serde_json::from_slice(&fs::read(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(updated["schema_version"], 2);
