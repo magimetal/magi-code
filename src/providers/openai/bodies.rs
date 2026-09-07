@@ -168,6 +168,7 @@ impl Default for ChatBodyBuildState {
 impl ChatBodyBuildState {
     fn append_conversation_item(&mut self, item: &ProviderConversationItem) {
         match item {
+            ProviderConversationItem::ReasoningSelection { .. } => {}
             ProviderConversationItem::Message(message) => {
                 self.messages.push(chat_completion_message_json(message))
             }
@@ -474,6 +475,7 @@ impl ResponseInputBuildState {
         sanitize: fn(&Value) -> Value,
     ) {
         match item {
+            ProviderConversationItem::ReasoningSelection { .. } => {}
             ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
                 self.input.push(message_json(message));
             }
@@ -575,6 +577,50 @@ fn insert_reasoning(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasoning_updates_preserve_wire_baseline_and_are_absent_without_projection() {
+        use crate::thinking::ThinkingLevel;
+        let selection = |effort| ProviderConversationItem::ReasoningSelection {
+            provider: "openai-codex".into(),
+            model: "gpt-6-astra".into(),
+            effort,
+        };
+        let request = ProviderRequest::from_conversation(
+            "gpt-6-astra",
+            vec![
+                selection(ThinkingLevel::Low),
+                ProviderConversationItem::Message(ChatMessage::user("first")),
+                ProviderConversationItem::Message(ChatMessage::assistant("answer")),
+                selection(ThinkingLevel::High),
+                ProviderConversationItem::Message(ChatMessage::user("second")),
+            ],
+        )
+        .with_thinking_level(ThinkingLevel::High)
+        .with_default_reasoning_summary(true);
+        for body in [
+            codex_responses_body("gpt-6-astra", &request),
+            openai_compatible_responses_body("gpt-6-astra", &request),
+            openai_compatible_chat_completions_body("gpt-6-astra", &request),
+        ] {
+            assert!(!body.to_string().contains("configuration_update"));
+            assert!(!body.to_string().contains("ReasoningSelection"));
+        }
+        let projected = request.with_reasoning_updates("openai-codex");
+        for body in [
+            codex_responses_body("gpt-6-astra", &projected),
+            openai_compatible_responses_body("gpt-6-astra", &projected),
+        ] {
+            assert_eq!(body["reasoning"]["effort"], "low");
+            assert_eq!(
+                body["input"][2],
+                json!({"type":"configuration_update","reasoning":{"effort":"high"}})
+            );
+            assert_eq!(body["input"][3]["content"], "second");
+            assert!(body.get("context_management").is_none());
+            assert!(body.get("truncation").is_none());
+        }
+    }
     use crate::providers::{
         ChatMessage, ProviderConversationItem, ProviderRequest, ProviderToolResult,
     };

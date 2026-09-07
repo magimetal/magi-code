@@ -86,6 +86,7 @@ Startup does not create project settings. In Mission Control, `/skills`, `/tools
 | `agent.model.thinking_level` | JSON values: `default`, `low`, `medium`, `high`, `x_high`, `max`; available levels depend on the model. Unsupported selections clamp to `default`, which sends no explicit reasoning-effort parameter. |
 | `agent.fast.enabled` | Boolean, default `false`, global-only. `/fast` saves it while preserving unrelated/unknown fields. Applies to eligible primary turns, subagents, and blocking manual/automatic compaction; excludes session titles. |
 | `providers.openai_codex.text_verbosity` | `low` (default), `medium`, `high`; Codex-only legacy `text.verbosity` hint. |
+| `providers.openai_codex.experimental_reasoning_updates` | Boolean, default `false`. Opts primary `gpt-6-astra` conversations into experimental in-history reasoning updates. Codex support is unverified; disable if rejected. |
 | `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`; overrides the legacy Codex value. Custom Responses providers require this value and both Responses/verbosity capabilities or omit the field. |
 | `providers.anthropic.cache_ttl` | Optional `"5m"` or `"1h"`; omission sends no cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
 | `providers.catalog.disabled` | Canonical `provider/model` ids, usually saved by `/models`. `/setmodel` marks and blocks these models without switching the active one; CLI `--model` bypasses the list. |
@@ -99,6 +100,16 @@ Thinking controls effort, not access to hidden reasoning, encrypted reasoning, c
 - Exact catalog `reasoning.efforts` metadata can provide custom-provider levels; legacy boolean reasoning metadata gives generic `default|low|medium|high` only for otherwise unknown models. Anthropic `high`/`max` maps to Messages API thinking budgets; `default` omits thinking.
 
 Verbosity affects visible detail, output size, latency, and cost, not reasoning effort, tool calls, hard output-token limits, or exact length. It does not reveal hidden/encrypted reasoning. See [Provider authentication](provider-authentication.md#fast-mode) for Fast tier selection and entitlement limits.
+
+### Reasoning changes during a conversation
+
+For primary `gpt-6-astra` conversations, changing an explicit effort keeps the original request-level effort and inserts a `configuration_update` before the next user message. This avoids changing the earlier reasoning configuration in the cached prefix; cache hits are not guaranteed.
+
+Automatic support requires a custom provider with `base_url: "https://api.openai.com/v1"`, `use_responses_endpoint: true`, and the default `gpt-like` reasoning protocol. Other models, proxies, Chat Completions, subagents, and auxiliary requests keep ordinary request-level effort behavior. Codex requires the separate experimental opt-in above, also limited to `gpt-6-astra`.
+
+Selections are saved with user messages in session JSONL. Resume reconstructs each provider/model baseline and ordered changes; unchanged effort and tool continuations add no update. Local compaction starts a new baseline at the retained prefix while keeping the selected effort for the next request. Returning to `default` also resets the baseline and removes earlier updates from the outgoing history, sacrificing that cache continuity rather than guessing a provider default. Older sessions establish their first baseline on the next recorded selection.
+
+The [OpenAI reasoning guide](https://developers.openai.com/api/docs/guides/reasoning.md#change-reasoning-mid-conversation) documents this input format and disallows adjacent updates, automatic API compaction/truncation, and standalone `/responses/compact`. This implementation uses local compaction, not those API features. Codex support has not been established by that documentation or live testing.
 
 ### Custom providers
 

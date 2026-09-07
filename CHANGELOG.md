@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added cache-preserving reasoning-effort changes for primary OpenAI Responses `gpt-6-astra` conversations, with durable session replay and a disabled-by-default experimental Codex opt-in for the same model.
 - Added local-only Kitty graphics previews for `view_image` cards and completed assistant Markdown in Kitty and Ghostty, with bounded background loading and text fallback on other terminals.
 - Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
 - Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
