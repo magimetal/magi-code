@@ -319,27 +319,29 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
+        if self.settings_persistence.catalog_pending() || self.model_catalog_loading {
+            ui_state.status = "model catalog refresh already in progress".into();
+            return;
+        }
         if self.pending_model_selection.is_some() {
             ui_state.status = "model selection already in progress".to_string();
             return;
         }
-        if let Some(catalog) = &self.model_catalog_cache
-            && catalog.notice.is_none()
-        {
+        if let Some(catalog) = &self.model_catalog_cache {
             let disabled = crate::config::disabled_model_ids_from_settings(&self.settings);
-            ui_state.open_model_picker(
-                catalog.entries.clone(),
-                disabled,
-                catalog.notice.clone(),
-                model_picker_visible_rows(terminal_area, catalog.notice.is_some()),
-            );
+            let notice = if catalog.entries.is_empty() {
+                Some("No cached models. Use /settings → Models → Refresh catalog.".to_string())
+            } else {
+                catalog.notice.clone()
+            };
+            let visible_rows = model_picker_visible_rows(terminal_area, notice.is_some());
+            ui_state.open_model_picker(catalog.entries.clone(), disabled, notice, visible_rows);
             ui_state.status = "model catalog loaded".to_string();
             return;
         }
         ui_state.status = "loading model catalogs…".to_string();
         self.model_catalog_loading = true;
-        self.pending_model_catalog_consumer =
-            Some(super::PendingModelCatalogConsumer::SetModelPicker);
+        self.pending_model_catalog_consumer = Some(super::PendingModelCatalogConsumer::ModelPicker);
         self.next_model_catalog_request_id += 1;
         let request_id = self.next_model_catalog_request_id;
         ui_state.pending_model_catalog_request_id = Some(request_id);
@@ -349,9 +351,11 @@ impl MissionControlApp {
         thread::spawn(move || {
             let agg = crate::model_catalog::load_aggregated_catalog(
                 &paths,
-                crate::model_catalog::CachePreference::AllowStale,
+                crate::model_catalog::CachePreference::CacheOnly,
             );
-            let notice = if agg.notices.is_empty() {
+            let notice = if agg.entries.is_empty() {
+                Some("No cached models. Use /settings → Models → Refresh catalog.".to_string())
+            } else if agg.notices.is_empty() {
                 None
             } else {
                 Some(agg.notices.join("; "))
@@ -371,5 +375,106 @@ impl MissionControlApp {
                 },
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{test_app, test_area};
+    use super::*;
+
+    #[test]
+    fn model_picker_and_selection_never_request_provider_with_missing_empty_or_stale_cache() {
+        for cached_model in [None, Some(""), Some("cached-model")] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let (sender, receiver) = crossbeam_channel::bounded(8);
+            let mut app = test_app(&temp, sender);
+            let paths = app.config.paths.clone();
+            let settings: crate::config::Settings = serde_json::from_value(serde_json::json!({
+                "custom_providers": {
+                    "local": {
+                        "label": "Local",
+                        "base_url": format!("http://{}/v1", listener.local_addr().unwrap())
+                    }
+                }
+            }))
+            .unwrap();
+            crate::config::write_settings(&paths, &settings).unwrap();
+            if let Some(model) = cached_model {
+                let entries = if model.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![crate::model_catalog::ModelCatalogEntry::new("local", model)]
+                };
+                crate::model_catalog::write_catalog_cache_for_configured_provider(
+                    &paths, "local", &entries,
+                )
+                .unwrap();
+                let cache_path = crate::model_catalog::catalog_cache_path(&paths, "local").unwrap();
+                let mut cache: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&cache_path).unwrap()).unwrap();
+                cache["expires_at"] = serde_json::json!("2000-01-01T00:00:00Z");
+                std::fs::write(cache_path, serde_json::to_vec(&cache).unwrap()).unwrap();
+            }
+            let mut ui = state::MissionControlState::default();
+            app.open_model_picker(&mut ui, test_area());
+            let TuiEvent::ModelCatalog { result, .. } =
+                receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+            else {
+                panic!("expected cached catalog completion");
+            };
+            let catalog = result.unwrap();
+            assert_eq!(
+                catalog.entries.len(),
+                usize::from(cached_model == Some("cached-model"))
+            );
+            if catalog.entries.is_empty() {
+                assert!(
+                    catalog
+                        .notice
+                        .as_deref()
+                        .unwrap()
+                        .contains("/settings → Models → Refresh catalog")
+                );
+            }
+            let result = run_model_selection_job(
+                paths.clone(),
+                app.state.auth_state.clone(),
+                "local/cached-model".into(),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            if cached_model == Some("cached-model") {
+                let selected = result.unwrap();
+                assert_eq!(selected.model, "cached-model");
+                assert_eq!(
+                    crate::config::read_settings(&paths)
+                        .unwrap()
+                        .selected_model
+                        .model
+                        .as_deref(),
+                    Some("cached-model")
+                );
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .contains("/settings → Models → Refresh catalog")
+                );
+                assert!(
+                    crate::config::read_settings(&paths)
+                        .unwrap()
+                        .selected_model
+                        .model
+                        .is_none()
+                );
+            }
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
     }
 }

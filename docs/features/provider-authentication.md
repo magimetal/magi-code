@@ -50,7 +50,7 @@ To save the model selection without storing a key:
   } }
 ```
 
-After catalog discovery, use `/setmodel anthropic/<model-name>`. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
+Use `/settings` → Models → **Refresh catalog**, then `/model anthropic/<model-name>` to select a cached model. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
 
 #### Migrating retired `claude-code` selections
 

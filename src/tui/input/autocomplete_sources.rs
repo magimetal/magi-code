@@ -216,13 +216,13 @@ mod tests {
                 "login",
                 "logout",
                 "mcp",
-                "models",
+                "model",
                 "new",
                 "prune-sessions",
                 "quit",
                 "rewind",
                 "sessions",
-                "setmodel",
+                "settings",
                 "skills",
                 "subagents",
                 "summarize-start",
@@ -238,7 +238,8 @@ mod tests {
         );
         assert!(names.contains(&"changes"));
         assert!(names.contains(&"rewind"));
-        assert!(names.contains(&"setmodel"));
+        assert!(names.contains(&"model"));
+        assert!(!names.contains(&"setmodel"));
         assert!(names.contains(&"mcp"));
         assert!(names.contains(&"login"));
         assert!(names.contains(&"sessions"));

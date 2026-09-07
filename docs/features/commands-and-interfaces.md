@@ -77,9 +77,9 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/rewind [--to <turn>] [--mode conversation\|files\|both] [--dry-run]` | Rewind before a selected prompt: conversation only (default), files only, or both. |
 | `/export` | Write an unencrypted, private local session ZIP. It may contain sensitive data; do not assume it is safe to share. |
 | `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
-| `/setmodel <provider>/<model-name>` | Validate against a discovered/cached catalog, switch provider/model, and persist settings. |
-| `/setmodel` | Open the model picker, also available with `Alt-M` while idle. |
-| `/models` | Enable/disable models in Mission Control. |
+| `/model <provider>/<model-name>` | Validate against the cached catalog, switch provider/model, and persist settings. |
+| `/model` | Open the cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with stale/missing cache. Use `/settings` → Models → **Refresh catalog** to fetch models. |
+| `/settings` | Edit grouped Global/Project settings; explicit save, restart required. |
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
 | `/sessions` | Open the Mission Control session list and preview. |
 | `/skills`, `/tools`, `/subagents` | Enable/disable discovered items in Mission Control. |
@@ -118,9 +118,13 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 ### Use Mission Control settings modals
 
-`/skills`, `/tools`, `/subagents`, and `/models` use keyboard-only checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope, creating project settings on first change; `Esc` closes. Project disabled lists replace global lists, so an empty project list can re-enable globally disabled items.
+`/settings` opens five tabs (Context, Agent settings, Models, Tools, Other) with local drafts. `Tab` changes tabs, `Ctrl-G` switches Global/Project, and `Ctrl-S` saves after accepting any value edit with `Enter`. Restart to apply changes. See [Edit settings](configuration.md#edit-settings-in-mission-control) for fields, keys, and discard behavior.
 
-`/models` stores canonical `provider/model` IDs in `providers.catalog.disabled`. Disabled models stay visible as `[disabled]` but cannot be selected with `/setmodel`. Disabling the active model does not switch it. CLI `--model` is an explicit override.
+`/skills`, `/tools`, and `/subagents` use keyboard-only checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope; `Esc` closes. Project disabled lists replace global lists, so an empty project list can re-enable globally disabled items.
+
+Model availability is now in `/settings` → Models; `/models` is retired. The scrollable list includes enabled and disabled catalog models. Use Up/Down and Enter or click a row to toggle its draft checkbox. Above the list, **Refresh catalog** accepts a click or Enter when selected; it is unavailable while refreshing. Refresh keeps drafts intact. Ctrl-S stores canonical `provider/model` IDs in `providers.catalog.disabled`; restart to apply exclusions to `/model`. Disabling the active model does not switch it. CLI `--model` is an explicit override.
+
+Opening Models uses cached rows and never requests a catalog refresh; an empty cache shows a manual-refresh hint.
 
 `/mcp` lists each configured server's name, stdio/http type, and enabled checkbox. `Up`/`Down` selects, `Enter` saves `capabilities.mcp.<name>.enabled`, and `Esc` closes. It does not reconnect live managers.
 

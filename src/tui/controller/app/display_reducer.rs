@@ -705,13 +705,6 @@ fn apply_modal_command(
                     ui_state.subagents_modal_up(visible_rows)
                 }
             }
-            input::SettingsModalKind::Models => {
-                if down {
-                    ui_state.models_modal_down(visible_rows)
-                } else {
-                    ui_state.models_modal_up(visible_rows)
-                }
-            }
         },
         input::ModalCommand::SetSettingRow { kind, key, enabled } => {
             match kind {
@@ -721,7 +714,6 @@ fn apply_modal_command(
                 input::SettingsModalKind::Subagents => {
                     ui_state.set_subagent_profile_row_enabled(&key, enabled)
                 }
-                input::SettingsModalKind::Models => ui_state.set_model_row_enabled(&key, enabled),
             }
             true
         }
@@ -730,7 +722,6 @@ fn apply_modal_command(
             input::SettingsModalKind::Mcp => ui_state.close_mcp_modal(),
             input::SettingsModalKind::Tools => ui_state.close_tools_modal(),
             input::SettingsModalKind::Subagents => ui_state.close_subagents_modal(),
-            input::SettingsModalKind::Models => ui_state.close_models_modal(),
         },
         input::ModalCommand::CloseSystemPrompt => ui_state.close_system_prompt_modal(),
         input::ModalCommand::CloseUsage => ui_state.close_usage_modal(),

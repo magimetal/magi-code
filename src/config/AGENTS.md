@@ -13,6 +13,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 | Settings exports | `settings.rs` |
 | Models and defaults | `settings/core.rs`, `settings/agent.rs`, `settings/providers.rs`, `settings/services.rs`, `settings/tools.rs` |
 | Mutations and scoped writes | `settings/mutations.rs`, `settings/persistence.rs`, `settings/json.rs` |
+| `/settings` allowed fields, scoped loading and validated batch saves | `settings/editor.rs`, `settings/tests/editor.rs` |
 | Validation and wire representation | `settings/validation.rs`, `settings/wire.rs` |
 | Credential classification/storage | `auth.rs` |
 | Codex refresh and token persistence | `codex_auth.rs` |
@@ -23,7 +24,9 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 - Keep `settings.rs` as the facade and implementation modules private; expose settings types through the existing intentional re-exports.
 - `settings.json` is non-secret. Credential readiness checks and token refresh are different operations; do not make inspection unexpectedly refresh credentials.
 - Preserve unknown fields through the settings mutation helpers instead of serializing a fresh typed settings object over the file.
-- Fast settings (`fast`) and appearance are global-only. Project mutations must not reintroduce those overrides; consult `settings/persistence.rs` and merge tests.
+- `/settings` accepts only its allowed paths and patches changed fields into the latest scoped JSON under storage locks. Validate the complete merged result before writing; image provider/model changes must save together. Global editing excludes project overrides; project editing includes inherited values.
+- The Models tab saves `providers.catalog.disabled` as a draft list in the selected scope. Preserve explicit empty project lists (they override global exclusions), unknown catalog fields, and exclusions for models absent from the current catalog.
+- Fast settings (`fast`) and theme appearance (`interface.appearance`) are global-only; `/settings` Appearance fields use `interface.tui` and support project overrides. Consult `settings/persistence.rs` and merge tests.
 - Preserve mutex, cross-process lock, permissions, atomic-replacement, and symlink checks at the storage boundary.
 - Keep Codex refresh coordination in `codex_auth.rs`; provider readiness must distinguish built-in credentials, custom environment references, and explicit no-auth configuration.
 - Service login commits check the provider generation under auth locks; local logout advances that generation even for an absent record. Fresh login must not inherit a prior account's refresh token.

@@ -65,8 +65,8 @@ pub(crate) use modal::SessionPickerState;
 pub(crate) use modal::SkillsModalState;
 pub(crate) use modal::{
     ConnectProviderField, ConnectProviderStage, ConnectProviderState, LoginProviderEntry,
-    McpServerToggleRow, ModalKind, ModelToggleRow, PreviewMessage, SessionPickerFocus,
-    SessionPickerRow, SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
+    McpServerToggleRow, ModalKind, PreviewMessage, SessionPickerFocus, SessionPickerRow,
+    SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
     SubagentProfileToggleRow, ThemeSaveState, ToolToggleRow,
 };
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
@@ -177,7 +177,6 @@ pub(crate) struct ScrollViewStates {
     pub(crate) mcp_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) tools_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) subagents_modal: RefCell<tui_scrollview::ScrollViewState>,
-    pub(crate) models_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) rewind_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) usage_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) theme_modal: RefCell<tui_scrollview::ScrollViewState>,

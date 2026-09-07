@@ -19,6 +19,7 @@ Mission Control is the default conversation interface. It connects blocking work
 | Session picker reads and history hydration | `sessions/` |
 | Worker usage recording and session totals | `session_usage.rs`, `../sessions/usage.rs` |
 | `/usage` and activity-gated Codex prompt quota | `usage.rs`, `controller/app/codex_quota.rs`, `../providers/codex_usage.rs` |
+| `/settings` tabbed drafts, Models list, shared mouse/render geometry, bounded load/save/catalog workers | `settings_editor.rs`, `settings_editor/render.rs`, `controller/app/settings_persistence.rs` |
 | Card formatting, wrapping, copy coordinates | `transcript_cards/` |
 | Selection-aware visible transcript | `transcript_projection.rs` |
 | Local transcript image worker and Kitty writes | `images.rs`, `terminal/graphics.rs` |
@@ -38,6 +39,8 @@ Mission Control is the default conversation interface. It connects blocking work
 ## Local boundaries
 
 - Route semantic input through commands and controller reducers. Terminal event capture belongs in `controller/input_bridge.rs`, not key classifiers.
+- `/settings` keeps scoped drafts local, saves changed paths only, and requires restart. Do not partially refresh runtime settings from its worker results.
+- Model availability belongs only to `/settings` → Models; `/models` and its modal are retired. Explicit catalog refresh uses the existing catalog paths and a retained completion mailbox, never UI-thread I/O. Refresh must preserve drafts and scope; `/model` opens and selects strictly from cache, including stale or missing caches.
 - Keep selection-aware window orchestration in `transcript_projection.rs`; card modules supply reusable projection and line primitives.
 - Sanitize and redact display and copy text through existing helpers, including streamed fragments and modal details.
 - Session previews are navigation data; hydration is a display projection, not provider replay or command execution.

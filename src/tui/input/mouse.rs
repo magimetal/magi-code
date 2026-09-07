@@ -64,7 +64,10 @@ pub(crate) fn mouse_scroll_batch(
     state: &state::MissionControlState,
 ) -> Option<MouseScrollBatch> {
     let top_modal = state.top_modal();
-    if top_modal == Some(state::ModalKind::ThemePicker) {
+    if matches!(
+        top_modal,
+        Some(state::ModalKind::ThemePicker | state::ModalKind::Settings)
+    ) {
         return None;
     }
     use crossterm::event::MouseEventKind;
@@ -151,6 +154,20 @@ pub(crate) fn mouse_scroll_batch(
     })
 }
 
+pub(crate) fn classify_mouse_input(
+    mouse: crossterm::event::MouseEvent,
+    area: ratatui::layout::Rect,
+    state: &state::MissionControlState,
+    scroll_rows: u16,
+) -> input::InputCommand {
+    if state.top_modal() == Some(state::ModalKind::Settings) {
+        return input::InputCommand::action(input::InputAction::SettingsEditorMouse(mouse, area));
+    }
+    classify_mouse_event(mouse, area, state, scroll_rows)
+        .map(input::InputCommand::display)
+        .unwrap_or(input::InputCommand::None)
+}
+
 pub(crate) fn classify_mouse_event(
     mouse: crossterm::event::MouseEvent,
     terminal_area: ratatui::layout::Rect,
@@ -160,7 +177,10 @@ pub(crate) fn classify_mouse_event(
     use crossterm::event::{MouseButton, MouseEventKind};
 
     let top_modal = state.top_modal();
-    if top_modal == Some(state::ModalKind::ThemePicker) {
+    if matches!(
+        top_modal,
+        Some(state::ModalKind::ThemePicker | state::ModalKind::Settings)
+    ) {
         return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
     }
 

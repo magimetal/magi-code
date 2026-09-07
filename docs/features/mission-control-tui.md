@@ -38,6 +38,12 @@ After readiness, an input fence checks for later queue decisions before running 
 - Custom Provider accepts a label, base URL, and optional API-key environment-variable name, never the key value. `Tab`/`Shift-Tab` moves fields. Reusing an ID requires explicit confirmation: `Enter` replaces it, `Esc` returns to the form.
 - On success, `Enter`/`Esc` closes. On error, `Enter` retries, `Backspace`/`Left` goes back, and `Esc` closes. Cancellation before Saving preserves settings and credentials. Saving is non-cancellable once durable custom-provider persistence starts; the modal stays open until completion is reconciled.
 
+### Edit settings
+
+`/settings` opens five tabs (Context, Agent settings, Models, Tools, Other) for Global or Project settings. Changes stay in a draft until `Ctrl-S`; restart magi-code after saving. `Tab` switches tabs, not scope; use `Ctrl-G` for scope. Models shows cached rows without refreshing on entry. Its **Refresh catalog** button above the scrollable checkbox list refreshes only when clicked or selected with Up/Down and activated with Enter. See [Configuration](configuration.md#edit-settings-in-mission-control) for all controls and editable groups.
+
+Compaction, Summary, Session titles, and View image each use one model picker backed by paired provider/model settings. It offers enabled cached models, including unsaved availability changes. Enter accepts into the draft; Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. No catalog refresh occurs on entry.
+
 ### Prompt editing and paste
 
 `Enter` submits and `Shift-Enter` inserts a newline. Autocomplete and modals take precedence over editing. The prompt grows from 1 to 5 visual rows. Use cursor keys for longer prompts: mouse-wheel events over Prompt do nothing.
@@ -104,7 +110,7 @@ Submit `!command` with `!` as the first character to run immediately through gua
 
 ### Autocomplete
 
-- `/` as the first character suggests slash commands, including `/help`, `/login`, `/logout`, `/fast`, `/setmodel`, `/models`, `/skills`, `/sessions`, `/system-prompt`, `/new`, `/export`, and `/quit`.
+- `/` as the first character suggests slash commands, including `/help`, `/login`, `/logout`, `/fast`, `/model`, `/settings`, `/skills`, `/sessions`, `/system-prompt`, `/new`, `/export`, and `/quit`.
 - `@` anywhere suggests regular files under cwd and inserts slash-normalized relative tags such as `@src/lib.rs`.
 - `$` anywhere suggests enabled skills and inserts literal tags such as `$rust-dev`. Tags do not auto-load skills or add provider/session metadata.
 - `#` anywhere suggests `#tree` and `#git-status`. Acceptance only inserts text; it does not run commands or submit. After top-level submission in Mission Control, exact tags expand through guarded bash in cwd into bounded context, including failures. See [prompt context](commands-and-interfaces.md#add-prompt-context).

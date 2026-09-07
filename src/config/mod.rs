@@ -51,6 +51,8 @@ pub use hooks::{
 };
 pub use paths::McPaths;
 #[cfg(test)]
+pub(crate) use settings::EDITABLE_SETTINGS_PATHS;
+#[cfg(test)]
 pub(crate) use settings::ensure_settings_schema_files;
 #[cfg(test)]
 pub(crate) use settings::load_config_with_settings;
@@ -92,9 +94,10 @@ pub(crate) use settings::{
 };
 #[cfg(test)]
 pub(crate) use settings::{
-    disabled_skill_names, read_settings_for_scope, set_skill_disabled,
-    update_settings_preserving_unknown_top_level_fields, write_settings,
+    disabled_skill_names, set_skill_disabled, update_settings_preserving_unknown_top_level_fields,
+    write_settings,
 };
+pub(crate) use settings::{load_settings_editor, save_settings_editor};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum ColorChoice {

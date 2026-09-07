@@ -638,8 +638,7 @@ struct PendingExport {
 }
 
 enum PendingModelCatalogConsumer {
-    SetModelPicker,
-    ModelsModal,
+    ModelPicker,
 }
 
 impl MissionControlApp {
@@ -1656,9 +1655,7 @@ impl MissionControlApp {
                     self.consume_startup_input_boundary_events(coalesced_events);
                     let scroll_only = mouse_scroll_batch(mouse, last_area, &state).is_some();
                     let command =
-                        input::mouse::classify_mouse_event(mouse, last_area, &state, scroll_rows)
-                            .map(input::InputCommand::display)
-                            .unwrap_or(input::InputCommand::None);
+                        input::mouse::classify_mouse_input(mouse, last_area, &state, scroll_rows);
                     let prompt_revision_before = state.prompt_content_revision();
                     #[cfg(any(test, debug_assertions))]
                     let scroll_measurement = (scroll_only && state.perf.enabled()).then(|| {
@@ -3754,11 +3751,8 @@ pub(super) mod tests {
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
-        let result = app.apply_input_action(
-            input::InputAction::OpenSetModel,
-            &mut ui_state,
-            &mut context,
-        );
+        let result =
+            app.apply_input_action(input::InputAction::OpenModel, &mut ui_state, &mut context);
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
         assert!(app.model_catalog_loading);
@@ -3777,11 +3771,8 @@ pub(super) mod tests {
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
-        let result = app.apply_input_action(
-            input::InputAction::OpenSetModel,
-            &mut ui_state,
-            &mut context,
-        );
+        let result =
+            app.apply_input_action(input::InputAction::OpenModel, &mut ui_state, &mut context);
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
         assert!(!app.model_catalog_loading);
@@ -3860,6 +3851,143 @@ pub(super) mod tests {
             assert!(Instant::now() < deadline, "settings worker did not finish");
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn settings_editor_load_failure_allows_dismissal_and_blocks_overlapping_loads() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        drop(receiver);
+        std::fs::create_dir_all(&app.config.paths.settings_file).unwrap();
+        let mut ui = state::MissionControlState::default();
+        app.load_settings_editor(crate::config::SettingsScope::Global, &mut ui);
+        app.load_settings_editor(crate::config::SettingsScope::Project, &mut ui);
+        assert_eq!(
+            ui.modals.settings_editor.as_ref().unwrap().scope,
+            crate::config::SettingsScope::Global
+        );
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_ref().unwrap();
+        assert!(!editor.busy);
+        assert!(editor.notice.contains("failed"), "{}", editor.notice);
+        assert!(!editor.notice.to_lowercase().contains("restart"));
+        app.handle_settings_editor_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            &mut ui,
+        );
+        assert!(ui.modals.settings_editor.is_none());
+    }
+
+    #[test]
+    fn settings_editor_worker_saves_only_draft_changes_without_hot_reload() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        drop(receiver);
+        let opening = app.settings.clone();
+        let mut ui = state::MissionControlState::default();
+        app.load_settings_editor(crate::config::SettingsScope::Global, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_mut().unwrap();
+        assert!(!editor.busy);
+        assert!(!editor.notice.to_lowercase().contains("restart"));
+        let field = editor
+            .fields
+            .iter_mut()
+            .find(|f| f.path == "sessions.titles.enabled")
+            .unwrap();
+        let enabled = !field.value.as_bool().unwrap();
+        field.value = serde_json::json!(enabled);
+        for (path, value) in [
+            ("sessions.titles.provider", "openai-codex"),
+            ("sessions.titles.model", "gpt-5.4"),
+        ] {
+            editor
+                .fields
+                .iter_mut()
+                .find(|field| field.path == path)
+                .unwrap()
+                .value = serde_json::json!(value);
+        }
+        app.handle_settings_editor_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('s'),
+                crossterm::event::KeyModifiers::CONTROL,
+            ),
+            &mut ui,
+        );
+        finish_settings_save(&mut app, &mut ui);
+        assert_eq!(
+            crate::config::read_settings(&app.config.paths)
+                .unwrap()
+                .session_titles
+                .enabled,
+            enabled
+        );
+        assert_eq!(app.settings, opening);
+        assert!(
+            ui.modals
+                .settings_editor
+                .as_ref()
+                .unwrap()
+                .changes()
+                .is_empty()
+        );
+        assert!(ui.status.contains("Restart"));
+    }
+
+    #[test]
+    fn settings_editor_worker_validation_error_keeps_draft_for_retry() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(temp.path().join("project")).unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        drop(receiver);
+        let mut ui = state::MissionControlState::default();
+        app.load_settings_editor(crate::config::SettingsScope::Project, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_mut().unwrap();
+        editor
+            .fields
+            .iter_mut()
+            .find(|f| f.path == "interface.tui.subagent_card_rows")
+            .unwrap()
+            .value = serde_json::json!(900);
+        let save = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('s'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+        app.handle_settings_editor_key(save, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_mut().unwrap();
+        assert!(!editor.busy);
+        assert!(!editor.changes().is_empty());
+        assert!(editor.notice.contains("failed"));
+        assert!(!editor.notice.to_lowercase().contains("restart"));
+        assert!(!ui.status.to_lowercase().contains("restart"));
+        editor
+            .fields
+            .iter_mut()
+            .find(|f| f.path == "interface.tui.subagent_card_rows")
+            .unwrap()
+            .value = serde_json::json!(12);
+        app.handle_settings_editor_key(save, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        assert!(
+            ui.modals
+                .settings_editor
+                .as_ref()
+                .unwrap()
+                .changes()
+                .is_empty(),
+            "{}",
+            ui.status
+        );
+        assert!(app.config.paths.project_settings_file.exists());
     }
 
     #[test]
@@ -3942,23 +4070,21 @@ pub(super) mod tests {
         let mut app = test_app(&temp, sender);
         app.config.paths.settings_file = temp.path().to_path_buf();
         let mut ui = state::MissionControlState::default();
-        ui.open_models_modal_scoped(
-            vec![state::ModelToggleRow {
-                id: "openai-codex/gpt-a".into(),
-                provider: "openai-codex".into(),
-                display_name: "gpt-a".into(),
+        ui.open_tools_modal_scoped(
+            vec![state::ToolToggleRow {
+                name: "read".into(),
+                kind: "built-in".into(),
                 enabled: false,
             }],
             5,
             crate::config::SettingsScope::Global,
             "Global".into(),
-            false,
         );
-        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui);
+        app.set_tool_enabled("read", false, &mut ui);
         finish_settings_save(&mut app, &mut ui);
-        assert!(ui.modals.models_modal.as_ref().unwrap().rows[0].enabled);
+        assert!(ui.modals.tools_modal.as_ref().unwrap().rows[0].enabled);
         assert!(ui.status.contains("failed to save setting"));
-        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui);
+        app.set_tool_enabled("read", false, &mut ui);
         assert!(ui.status.contains("restart Mission Control"));
         assert!(!app.settings_persistence.is_pending());
         assert!(app.cleanup_after_run().is_err());
@@ -4345,54 +4471,6 @@ pub(super) mod tests {
         app.cleanup_after_run().unwrap();
     }
 
-    fn catalog(
-        entries: Vec<crate::model_catalog::ModelCatalogEntry>,
-    ) -> crate::model_catalog::CatalogForUi {
-        crate::model_catalog::CatalogForUi {
-            entries,
-            stale: false,
-            notice: None,
-        }
-    }
-
-    #[test]
-    fn open_models_modal_with_cached_catalog_shows_rows_immediately() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.model_catalog_cache = Some(catalog(vec![
-            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
-        ]));
-        let mut ui_state = state::MissionControlState::default();
-
-        app.open_models_modal(&mut ui_state, test_area());
-
-        let modal = ui_state.modals.models_modal.as_ref().unwrap();
-        assert!(!modal.loading);
-        assert_eq!(modal.rows[0].id, "openai-codex/gpt-a");
-        assert_eq!(ui_state.status, "showing models: global settings");
-    }
-
-    #[test]
-    fn open_models_modal_without_catalog_shows_loading() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState::default();
-
-        app.open_models_modal(&mut ui_state, test_area());
-
-        let modal = ui_state.modals.models_modal.as_ref().unwrap();
-        assert!(modal.loading);
-        assert!(modal.rows.is_empty());
-        assert!(app.model_catalog_loading);
-        assert!(matches!(
-            app.pending_model_catalog_consumer,
-            Some(PendingModelCatalogConsumer::ModelsModal)
-        ));
-        assert_eq!(ui_state.status, "loading models");
-    }
-
     #[test]
     fn pending_global_save_blocks_scope_switch_until_inherited_rows_are_current() {
         use crate::config::SettingsScope;
@@ -4444,133 +4522,6 @@ pub(super) mod tests {
         assert!(app.reap_session_maintenance(&mut ui));
         assert_eq!(ui.status, "select session");
         assert!(app.session_maintenance.cleanup().is_empty());
-    }
-
-    #[test]
-    fn toggle_models_scope_rebuilds_rows_for_new_scope() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.model_catalog_cache = Some(catalog(vec![
-            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
-            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-b"),
-        ]));
-        std::fs::create_dir_all(temp.path().join("project")).unwrap();
-        crate::config::set_model_disabled_for_scope(
-            &app.config.paths,
-            crate::config::SettingsScope::Project,
-            "openai-codex/gpt-b",
-            true,
-        )
-        .unwrap();
-        let mut ui_state = state::MissionControlState::default();
-        app.open_models_modal(&mut ui_state, test_area());
-
-        app.toggle_models_settings_scope(&mut ui_state, test_area());
-
-        let modal = ui_state.modals.models_modal.as_ref().unwrap();
-        assert_eq!(modal.settings_scope, crate::config::SettingsScope::Project);
-        assert!(
-            modal
-                .rows
-                .iter()
-                .find(|row| row.id == "openai-codex/gpt-a")
-                .unwrap()
-                .enabled
-        );
-        assert!(
-            !modal
-                .rows
-                .iter()
-                .find(|row| row.id == "openai-codex/gpt-b")
-                .unwrap()
-                .enabled
-        );
-    }
-
-    #[test]
-    fn persist_model_enable_disable_writes_selected_scope_settings() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        std::fs::create_dir_all(temp.path().join("project")).unwrap();
-        let mut ui_state = state::MissionControlState::default();
-        ui_state.open_models_modal_scoped(
-            vec![state::ModelToggleRow {
-                id: "openai-codex/gpt-a".to_string(),
-                provider: "openai-codex".to_string(),
-                display_name: "gpt-a".to_string(),
-                enabled: false,
-            }],
-            5,
-            crate::config::SettingsScope::Project,
-            "Project".to_string(),
-            false,
-        );
-
-        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui_state);
-        finish_settings_save(&mut app, &mut ui_state);
-
-        let global = crate::config::read_settings_for_scope(
-            &app.config.paths,
-            crate::config::SettingsScope::Global,
-        )
-        .unwrap_or_default();
-        let project = crate::config::read_settings_for_scope(
-            &app.config.paths,
-            crate::config::SettingsScope::Project,
-        )
-        .unwrap_or_default();
-        assert!(global.models.disabled.is_empty());
-        assert_eq!(project.models.disabled, vec!["openai-codex/gpt-a"]);
-        assert!(ui_state.status.contains("project settings"));
-    }
-
-    #[test]
-    fn catalog_event_populates_open_models_modal_and_closed_modal_is_ignored() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState::default();
-        ui_state.open_models_modal_scoped(
-            Vec::new(),
-            5,
-            crate::config::SettingsScope::Global,
-            "Global".to_string(),
-            true,
-        );
-        app.pending_model_catalog_consumer = Some(PendingModelCatalogConsumer::ModelsModal);
-        let mut drain = DrainResult::default();
-        ui_state.provider = crate::providers::OPENAI_CODEX_PROVIDER.to_string();
-        ui_state.model = "gpt-a".to_string();
-        let mut enriched = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a");
-        enriched.supports_reasoning = Some(true);
-        drain
-            .model_catalog_loaded
-            .push((1, Ok(catalog(vec![enriched])), 5));
-
-        assert!(app.handle_model_catalog_drain(&mut ui_state, &drain));
-        let modal = ui_state.modals.models_modal.as_ref().unwrap();
-        assert!(!modal.loading);
-        assert_eq!(modal.rows[0].id, "openai-codex/gpt-a");
-        assert!(ui_state.thinking_levels.len() > 1);
-
-        ui_state.close_models_modal();
-        app.pending_model_catalog_consumer = Some(PendingModelCatalogConsumer::ModelsModal);
-        let mut drain = DrainResult::default();
-        drain.model_catalog_loaded.push((
-            2,
-            Ok(catalog(vec![
-                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-b"),
-            ])),
-            5,
-        ));
-        assert!(app.handle_model_catalog_drain(&mut ui_state, &drain));
-        assert!(!ui_state.models_modal_visible());
-        assert_eq!(
-            app.model_catalog_cache.as_ref().unwrap().entries[0].id,
-            "openai-codex/gpt-b"
-        );
     }
 
     #[test]
@@ -4794,5 +4745,54 @@ pub(super) mod tests {
         assert_eq!(transition["params"]["session_start_source"], "new");
         assert_eq!(clear["method"], "pane.report_metadata");
         assert_eq!(clear["params"]["clear_title"], true);
+    }
+    #[test]
+    fn settings_models_save_draft_in_project_without_changing_runtime_or_global() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        std::fs::create_dir_all(temp.path().join("project")).unwrap();
+        app.model_catalog_cache = Some(crate::model_catalog::CatalogForUi {
+            entries: vec![crate::model_catalog::ModelCatalogEntry::new_codex("model")],
+            stale: false,
+            notice: None,
+        });
+        let mut ui = state::MissionControlState::default();
+        app.load_settings_editor(crate::config::SettingsScope::Project, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_mut().unwrap();
+        editor.tab = crate::tui::settings_editor::MODELS_TAB;
+        editor.selected = 1;
+        editor.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(!editor.model_enabled("openai-codex/model"));
+        let global = std::fs::read(&app.config.paths.settings_file).ok();
+        app.handle_settings_editor_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('s'),
+                crossterm::event::KeyModifiers::CONTROL,
+            ),
+            &mut ui,
+        );
+        finish_settings_save(&mut app, &mut ui);
+        assert_eq!(
+            crate::config::read_settings(&app.config.paths)
+                .unwrap()
+                .models
+                .disabled,
+            vec!["openai-codex/model"]
+        );
+        assert!(app.settings.models.disabled.is_empty());
+        assert_eq!(std::fs::read(&app.config.paths.settings_file).ok(), global);
+        assert!(
+            ui.modals
+                .settings_editor
+                .as_ref()
+                .unwrap()
+                .changes()
+                .is_empty()
+        );
     }
 }

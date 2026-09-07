@@ -14,13 +14,17 @@ use super::super::state::{MissionControlState, ModalKind};
 
 pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     match state.top_modal() {
+        Some(ModalKind::Settings) => {
+            if let Some(editor) = &state.modals.settings_editor {
+                crate::tui::settings_editor::draw(frame, area, editor, state.theme);
+            }
+        }
         Some(ModalKind::SubagentViewer) => draw_subagent_viewer_modal(frame, area, state),
         Some(ModalKind::SessionPicker) => draw_sessions_modal(frame, area, state),
         Some(ModalKind::Skills) => draw_skills_modal(frame, area, state),
         Some(ModalKind::Mcp) => draw_mcp_modal(frame, area, state),
         Some(ModalKind::Tools) => draw_tools_modal(frame, area, state),
         Some(ModalKind::Subagents) => draw_subagents_modal(frame, area, state),
-        Some(ModalKind::Models) => draw_models_modal(frame, area, state),
         Some(ModalKind::Usage) => draw_usage_modal(frame, area, state),
         Some(ModalKind::SystemPrompt) => draw_system_prompt_modal(frame, area, state),
         Some(ModalKind::Rewind) => draw_rewind_modal(frame, area, state),
@@ -36,7 +40,6 @@ pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionC
 pub(super) mod auth;
 pub(super) mod mcp;
 pub(super) mod model;
-pub(super) mod models;
 pub(super) mod rewind;
 pub(super) mod sessions;
 pub(super) mod skills;
@@ -58,8 +61,6 @@ pub(super) use mcp::draw_mcp_modal;
 pub(crate) use mcp::mcp_modal_list_area;
 pub(super) use model::draw_model_picker;
 pub(crate) use model::model_picker_list_area;
-pub(super) use models::draw_models_modal;
-pub(crate) use models::models_modal_list_area;
 pub(super) use rewind::draw_rewind_modal;
 pub(crate) use rewind::rewind_modal_text_area;
 pub(super) use sessions::draw_sessions_modal;

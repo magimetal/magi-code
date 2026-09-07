@@ -11,6 +11,7 @@ mod screens;
 mod selection;
 mod session_usage;
 mod sessions;
+mod settings_editor;
 mod single_line_field;
 pub(crate) mod state;
 pub(crate) mod terminal;

@@ -251,14 +251,6 @@ impl MissionControlApp {
                 self.open_model_picker(ui_state, terminal_area);
                 return false;
             }
-            TuiSubmitCommand::Models(Some(_)) => {
-                ui_state.status = "usage: /models".to_string();
-                return false;
-            }
-            TuiSubmitCommand::Models(None) => {
-                self.open_models_modal(ui_state, terminal_area);
-                return false;
-            }
             TuiSubmitCommand::Usage(Some(_)) => {
                 ui_state.status = "usage: /usage".to_string();
                 return false;
@@ -351,6 +343,10 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::Quit => return false,
+            TuiSubmitCommand::Settings => {
+                self.load_settings_editor(crate::config::SettingsScope::Global, ui_state);
+                return false;
+            }
             TuiSubmitCommand::Theme(_) => {
                 self.open_theme_picker(ui_state);
                 return false;
