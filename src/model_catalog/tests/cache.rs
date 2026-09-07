@@ -453,6 +453,45 @@ fn codex_catalog_reasoning_metadata_reaches_thinking_choices() {
 }
 
 #[test]
+fn expired_codex_catalog_preserves_assigned_reasoning_levels() {
+    let temp = TempDir::new().unwrap();
+    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
+    let model = "gpt-6-astra";
+    let mut entry = ModelCatalogEntry::new_codex(model);
+    entry.reasoning_efforts = Some(ThinkingLevel::ALL.to_vec());
+    entry.supports_reasoning = Some(true);
+    write_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER, &[entry]).unwrap();
+
+    let cache_path =
+        super::super::catalog_cache_path(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
+    let mut cache: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&cache_path).unwrap()).unwrap();
+    cache["expires_at"] = serde_json::json!(Utc::now() - Duration::hours(1));
+    std::fs::write(&cache_path, serde_json::to_vec(&cache).unwrap()).unwrap();
+
+    let catalog =
+        super::super::cached_catalog_for_service(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
+    assert!(catalog.stale);
+    let metadata = cached_model_thinking_metadata(&paths, providers::OPENAI_CODEX_PROVIDER, model);
+    let levels = thinking::available_thinking_levels(
+        providers::OPENAI_CODEX_PROVIDER,
+        model,
+        metadata.as_ref(),
+        ThinkingCapabilityScope::BuiltIn,
+    );
+    for assigned in [
+        ThinkingLevel::Low,
+        ThinkingLevel::Medium,
+        ThinkingLevel::High,
+    ] {
+        assert_eq!(
+            thinking::resolve_thinking_level(&levels, assigned),
+            assigned
+        );
+    }
+}
+
+#[test]
 fn cached_model_context_window_reads_selected_catalog_entry() {
     let temp = TempDir::new().unwrap();
     let paths = super::super::McPaths::from_root(temp.path().join("mc"));
