@@ -21,6 +21,14 @@ pub(crate) fn run_list(stdout: &mut impl Write, stderr: &mut impl Write) -> Resu
     let paths = McPaths::resolve()?;
     let settings = read_settings(&paths)?;
     writeln!(stdout, "MCP servers")?;
+    writeln!(
+        stdout,
+        "  Definitions: CONFIG_DIR/.mcp.json or cwd/.mcp.json"
+    )?;
+    writeln!(
+        stdout,
+        "  Disabled by default; enable with /mcp in Mission Control, then restart."
+    )?;
     if settings.mcp_servers.is_empty() {
         writeln!(stdout, "  none configured")?;
         return Ok(());
@@ -167,7 +175,7 @@ pub(crate) fn run_test(
         .get(server)
         .ok_or_else(|| anyhow::anyhow!("MCP server '{server}' is not configured"))?;
     if !config.enabled() {
-        anyhow::bail!("MCP server '{server}' is disabled");
+        anyhow::bail!("MCP server '{server}' is disabled; enable it with /mcp in Mission Control");
     }
 
     writeln!(stdout, "Testing MCP server: {server}")?;
@@ -284,20 +292,21 @@ mod tests {
         let env = crate::test_support::env::env_lock();
         env.set_var("MC_HOME", temp.path());
         std::fs::write(
-            temp.path().join("settings.json"),
+            temp.path().join(".mcp.json"),
             r#"{
-              "mcp_servers": {
+              "mcpServers": {
                 "remote": {
                   "type": "http",
                   "url": "http://127.0.0.1:9/mcp?token=url-secret#frag",
                   "headers": { "X-Team": "literal-secret-value" },
-                  "enabled": true,
                   "timeout": 1
                 }
               }
             }"#,
         )
         .unwrap();
+        crate::config::set_mcp_server_enabled(&McPaths::resolve().unwrap(), "remote", true)
+            .unwrap();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
 
@@ -321,14 +330,13 @@ mod tests {
         let env = crate::test_support::env::env_lock();
         env.set_var("MC_HOME", temp.path());
         std::fs::write(
-            temp.path().join("settings.json"),
+            temp.path().join(".mcp.json"),
             r#"{
-              "mcp_servers": {
+              "mcpServers": {
                 "remote": {
                   "type": "http",
                   "url": "http://127.0.0.1:9/mcp",
                   "oauth": {"client_id":"client-1"},
-                  "enabled": true,
                   "timeout": 1
                 }
               }
@@ -377,6 +385,33 @@ mod tests {
     }
 
     #[test]
+    fn unapproved_definition_is_listed_but_cannot_be_tested() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MC_HOME", temp.path());
+        std::fs::write(
+            temp.path().join(".mcp.json"),
+            r#"{"mcpServers":{"unapproved":{"command":"nonexistent-mcp-server", "enabled":true}}}"#,
+        )
+        .unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        run_list(&mut stdout, &mut stderr).unwrap();
+        let output = String::from_utf8(stdout).unwrap();
+        assert!(output.contains("unapproved (stdio): disabled"), "{output}");
+        assert!(stderr.is_empty());
+
+        let mut stdout = Vec::new();
+        let error = run_test("unapproved", &mut stdout, &mut stderr)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("is disabled"), "{error}");
+        assert!(error.contains("enable it with /mcp"), "{error}");
+        assert!(stdout.is_empty());
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
     fn list_with_empty_settings_is_human_readable() {
         let temp = tempfile::TempDir::new().unwrap();
         let env = crate::test_support::env::env_lock();
@@ -386,11 +421,11 @@ mod tests {
 
         run_list(&mut stdout, &mut stderr).unwrap();
 
-        assert!(
-            String::from_utf8(stdout)
-                .unwrap()
-                .contains("none configured")
-        );
+        let output = String::from_utf8(stdout).unwrap();
+        assert!(output.contains("none configured"), "{output}");
+        assert!(output.contains("CONFIG_DIR/.mcp.json"), "{output}");
+        assert!(output.contains("cwd/.mcp.json"), "{output}");
+        assert!(output.contains("enable with /mcp"), "{output}");
         assert!(stderr.is_empty());
         env.remove_var("MC_HOME");
     }

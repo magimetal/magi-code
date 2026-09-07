@@ -128,39 +128,20 @@ fn submit_system_prompt_prepares_modal_without_provider_worker_or_session_event(
 }
 
 #[test]
-fn submit_mcp_opens_modal_with_settings_rows() {
+fn submit_mcp_opens_modal_with_approved_and_disabled_definitions() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
-    crate::config::write_settings(
-        &app.config.paths,
-        &crate::config::Settings {
-            mcp_servers: std::collections::BTreeMap::from([
-                (
-                    "alpha".to_string(),
-                    crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
-                        command: "alpha-mcp".to_string(),
-                        args: Vec::new(),
-                        env: std::collections::BTreeMap::new(),
-                        enabled: true,
-                        timeout: None,
-                    }),
-                ),
-                (
-                    "beta".to_string(),
-                    crate::config::McpServerConfig::Http(crate::config::McpHttpServerConfig {
-                        url: "https://mcp.example.test/beta".to_string(),
-                        headers: std::collections::BTreeMap::new(),
-                        oauth: None,
-                        enabled: false,
-                        timeout: None,
-                    }),
-                ),
-            ]),
-            ..Default::default()
-        },
+    std::fs::create_dir_all(&app.config.paths.root).unwrap();
+    std::fs::write(
+        app.config.paths.root.join(".mcp.json"),
+        r#"{"mcpServers": {
+            "alpha": {"command": "alpha-mcp"},
+            "beta": {"type": "http", "url": "https://mcp.example.test/beta"}
+        }}"#,
     )
     .unwrap();
+    crate::config::set_mcp_server_enabled(&app.config.paths, "alpha", true).unwrap();
     let mut ui_state = state::MissionControlState::default();
 
     let submitted = app.submit("/mcp".to_string(), &mut ui_state, &receiver, test_area());
@@ -207,51 +188,49 @@ fn set_mcp_server_enabled_persists_setting_without_reloading_runtime_manager() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(1);
     let mut app = test_app(&temp, sender);
-    crate::config::write_settings(
-        &app.config.paths,
-        &crate::config::Settings {
-            mcp_servers: std::collections::BTreeMap::from([(
-                "alpha".to_string(),
-                crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
-                    command: "alpha-mcp".to_string(),
-                    args: Vec::new(),
-                    env: std::collections::BTreeMap::new(),
-                    enabled: true,
-                    timeout: None,
-                }),
-            )]),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    std::fs::create_dir_all(&app.config.paths.root).unwrap();
+    let definitions = r#"{"mcpServers":{"alpha":{"command":"alpha-mcp"}}}"#;
+    let definitions_path = app.config.paths.root.join(".mcp.json");
+    std::fs::write(&definitions_path, definitions).unwrap();
     let runtime_manager = std::sync::Arc::new(std::sync::Mutex::new(
         crate::mcp::manager::McpManager::from_settings(&crate::config::McpServersSettings::new()),
     ));
     app.mcp = Some(std::sync::Arc::clone(&runtime_manager));
     let mut ui_state = state::MissionControlState::default();
 
-    app.set_mcp_server_enabled("alpha", false, &mut ui_state);
-    reap_owned_worker(
-        &mut app,
-        &mut ui_state,
-        MissionControlApp::reap_settings_persistence_worker,
-    );
+    for enabled in [true, false] {
+        app.open_mcp_modal(&mut ui_state, test_area());
+        app.set_mcp_server_enabled("alpha", enabled, &mut ui_state);
+        reap_owned_worker(
+            &mut app,
+            &mut ui_state,
+            MissionControlApp::reap_settings_persistence_worker,
+        );
 
-    assert_eq!(
-        ui_state.status,
-        "MCP server setting saved; takes effect next magi-code launch"
-    );
-    assert!(
-        app.mcp
-            .as_ref()
-            .is_some_and(|current| std::sync::Arc::ptr_eq(current, &runtime_manager))
-    );
-    let settings = crate::config::read_settings(&app.config.paths).unwrap();
-    assert!(!settings.mcp_servers.get("alpha").unwrap().enabled());
-    let raw: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&app.config.paths.settings_file).unwrap())
-            .unwrap();
-    assert_eq!(raw["capabilities"]["mcp"]["alpha"]["enabled"], false);
+        assert_eq!(
+            ui_state.status,
+            "MCP server setting saved; takes effect next magi-code launch"
+        );
+        assert!(
+            app.mcp
+                .as_ref()
+                .is_some_and(|current| std::sync::Arc::ptr_eq(current, &runtime_manager))
+        );
+        let settings = crate::config::read_settings(&app.config.paths).unwrap();
+        assert_eq!(
+            settings.mcp_servers.get("alpha").unwrap().enabled(),
+            enabled
+        );
+        app.open_mcp_modal(&mut ui_state, test_area());
+        assert_eq!(
+            ui_state.modals.mcp_modal.as_ref().unwrap().rows[0].enabled,
+            enabled
+        );
+        assert_eq!(
+            std::fs::read_to_string(&definitions_path).unwrap(),
+            definitions
+        );
+    }
 }
 
 #[test]
