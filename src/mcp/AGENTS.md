@@ -13,7 +13,7 @@ Connects configured MCP servers, discovers tools, and routes cancellable calls.
 | Qualified names and schema conversion | `names.rs`, `tool_schema.rs` |
 | Child transport | `stdio.rs` |
 | HTTP requests and notification streams | `http.rs`, `sse.rs` |
-| Header references | `headers.rs` |
+| Literal header validation and redaction | `headers.rs` |
 | OAuth facade and helpers | `oauth.rs`, `oauth/discovery.rs`, `oauth/login.rs`, `oauth/storage.rs`, `oauth/tokens.rs` |
 
 ## Local rules
@@ -25,4 +25,5 @@ Connects configured MCP servers, discovers tools, and routes cancellable calls.
 - POST accepts JSON or SSE and carries the HTTP session id. GET notification SSE is best effort; unsupported GET must not break POST calls.
 - The isolated current-thread Tokio runtime is only for GET-SSE notifications. Preserve shutdown/cancellation and HTTP-session DELETE teardown.
 - Request timeout terminates the connection; do not leave a timed-out request usable for later calls.
-- Sensitive headers use environment references. OAuth storage remains behind its private facade with token locks and protected files under the configured home.
+- Configuration parses all `.mcp.json` definitions structurally, but expands environment references and validates runtime fields only for enabled entries. Missing variables in disabled entries do not block loading. Enabling validates before saving approval; approval is path/name-based and survives definition edits, not fingerprint-bound. Accept resulting literal header values at runtime, including sensitive headers; never expand them again. Redact all header values in every output path.
+- OAuth storage remains behind its private facade with token locks and protected files under the configured home.

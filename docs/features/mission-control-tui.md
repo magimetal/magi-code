@@ -153,11 +153,11 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Ctrl-C` | Copy non-empty selection through OSC52; otherwise clear input, or exit if empty. |
 | `Ctrl-D` | Exit. |
 | `Alt-A` | Hide/show right column and rail; hiding moves its focus to Transcript, showing keeps focus. Not persisted. |
-| `Alt-P` | Focus Prompt and close help. |
+| `Alt-P` | Cycle primary agent selection. |
 | `Esc` | Focus Prompt, close help/modal, or cancel a modal action; provider Saving cannot be cancelled. |
 | `Tab` | Cycle Prompt/Transcript/Activity Tree or Prompt/Transcript/Summary/Session files, revealing the column if hidden; accept autocomplete; move modal focus. |
 | `Alt-1` / `Alt-2` | Select Activity/Summary; Activity preserves focus unless leaving focused Summary, Summary returns focus to Prompt. |
-| `Shift-Tab` | Cycle primary agent; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
+| `Shift-Tab` | Cycle panes backwards, reversing Tab's pane order and revealing the column if hidden; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
 | `Ctrl-T` | Focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Activity-focused/transcript-focused columns; `Alt-Right`/`Alt-Left` are terminal-dependent aliases. |
 | `F1` or `/help` | Toggle/open help. |

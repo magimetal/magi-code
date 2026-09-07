@@ -122,7 +122,9 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 `/models` stores canonical `provider/model` IDs in `providers.catalog.disabled`. Disabled models stay visible as `[disabled]` but cannot be selected with `/setmodel`. Disabling the active model does not switch it. CLI `--model` is an explicit override.
 
-`/mcp` lists each configured server's name, stdio/http type, and enabled checkbox. `Up`/`Down` selects, `Enter` saves `capabilities.mcp.<name>.enabled`, and `Esc` closes. It does not reconnect live managers.
+`/mcp` lists servers from `CONFIG_DIR/.mcp.json` and `cwd/.mcp.json`, with stdio/http type and an enabled checkbox. Servers default disabled. `Up`/`Down` selects, `Enter` saves a global `capabilities.mcp_approvals[canonical_source_path][name]` boolean, and `Esc` closes. Project settings cannot approve servers. Toggles apply next launch, not after `/new`; live managers do not reconnect.
+
+Disabled definitions still undergo structural parsing, but missing environment variables do not block discovery. Enabling expands environment references and validates runtime fields before saving; failure leaves approval unchanged. Approval is tied to path/name, not a definition fingerprint, so edits at the same path and name retain approval.
 
 `/usage` fetches Codex quota directly from `https://chatgpt.com/backend-api/wham/usage` off the UI thread using magi-code's stored Codex OAuth login. Each invocation requests fresh data; failures show an error rather than cached quota. It shows percentage-remaining gauges and reset times for the returned usage windows. No external CLI or Claude Code integration is used. Run `/login openai-codex` if authentication is missing or invalid. `Esc`/`q` closes; arrows, `PgUp`/`PgDn`, `Home`, and `End` scroll. Session-switcher controls are in the [TUI guide](mission-control-tui.md#switch-or-export-a-session).
 

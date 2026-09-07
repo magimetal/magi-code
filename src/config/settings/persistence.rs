@@ -72,7 +72,7 @@ pub(crate) fn load_startup_config_with_settings(
         .as_ref()
         .filter(|path| path.exists())
         .unwrap_or(&paths.project_settings_file);
-    let (document, session_settings) = match prepared {
+    let (mut document, session_settings) = match prepared {
         Some((_global_raw, document, session_settings)) if !local_path.exists() => {
             (document, session_settings)
         }
@@ -94,6 +94,7 @@ pub(crate) fn load_startup_config_with_settings(
             }
         }
     };
+    super::mcp::load_mcp_servers(&paths, &mut document.settings)?;
     let config = EffectiveConfig::from_loaded_settings(paths, cli, document.settings.clone())?;
     Ok((
         config,
@@ -138,7 +139,8 @@ pub(super) fn read_settings_document_with_session_settings(
     paths: &McPaths,
 ) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
     let raw = read_merged_settings_json(paths)?;
-    let (document, session_settings) = parse_settings_document_with_session_settings(raw)?;
+    let (mut document, session_settings) = parse_settings_document_with_session_settings(raw)?;
+    super::mcp::load_mcp_servers(paths, &mut document.settings)?;
     Ok((document, session_settings))
 }
 
@@ -342,6 +344,7 @@ pub(super) fn update_raw_from_settings(
     if scope == SettingsScope::Project {
         remove_path(&mut updated, &["agent", "fast"]);
         remove_path(&mut updated, &["interface", "appearance"]);
+        remove_path(&mut updated, &["capabilities", "mcp_approvals"]);
     } else {
         insert_default_schema_ref_if_absent(&mut updated);
     }
@@ -432,7 +435,8 @@ fn is_dynamic_map(path: &[&str]) -> bool {
     matches!(
         path,
         ["providers", "custom"]
-            | ["capabilities", "mcp"]
+            | ["capabilities", "mcp_approvals"]
+            | ["capabilities", "mcp_approvals", _]
             | ["capabilities", "lsp", "servers"]
             | ["agent", "context", "model_overrides"]
     )

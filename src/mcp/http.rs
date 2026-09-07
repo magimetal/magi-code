@@ -781,7 +781,7 @@ fn http_status_error(
         {
             let server = server_name.unwrap_or("<server>");
             return McpError::Transport(format!(
-                "server appears to require OAuth; add mcp_servers.{server}.oauth to config and run magi-code mcp login {server}"
+                "server appears to require OAuth; add mcpServers.{server}.oauth to .mcp.json and run magi-code mcp login {server}"
             ));
         }
         return McpError::Transport(format!("MCP HTTP status {status} from {display_url}"));
@@ -1509,13 +1509,11 @@ mod tests {
 
     #[test]
     fn http_401_error_omits_body_echoing_resolved_header_secret() {
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MCP_HTTP_AUTH_ECHO_TOKEN", "test-token-from-env-123");
         let server = MockServer::start(Mode::UnauthorizedEchoAuthorization);
         let mut headers = BTreeMap::new();
         headers.insert(
             "Authorization".to_string(),
-            "{env:MCP_HTTP_AUTH_ECHO_TOKEN}".to_string(),
+            "test-token-from-env-123".to_string(),
         );
         let client = McpClient::connect(&server.config_with_headers(headers)).unwrap();
 
@@ -1524,7 +1522,6 @@ mod tests {
         assert!(error.contains("401"), "{error}");
         assert!(!error.contains("test-token-from-env-123"), "{error}");
         assert!(!error.contains("authorization:"), "{error}");
-        env.remove_var("MCP_HTTP_AUTH_ECHO_TOKEN");
     }
 
     #[test]
@@ -1545,13 +1542,11 @@ mod tests {
 
     #[test]
     fn http_manager_status_does_not_leak_401_echoed_header_secret() {
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MCP_HTTP_MANAGER_TOKEN", "manager-token-from-env-123");
         let server = MockServer::start(Mode::UnauthorizedEchoAuthorization);
         let mut headers = BTreeMap::new();
         headers.insert(
             "Authorization".to_string(),
-            "{env:MCP_HTTP_MANAGER_TOKEN}".to_string(),
+            "manager-token-from-env-123".to_string(),
         );
         let mut settings = crate::config::McpServersSettings::new();
         settings.insert(
@@ -1571,7 +1566,6 @@ mod tests {
 
         assert!(error.contains("401"), "{error}");
         assert!(!error.contains("manager-token-from-env-123"), "{error}");
-        env.remove_var("MCP_HTTP_MANAGER_TOKEN");
     }
 
     #[test]
@@ -1594,7 +1588,10 @@ mod tests {
         };
 
         assert!(error.contains("server appears to require OAuth"), "{error}");
-        assert!(error.contains("mcp_servers.remote.oauth"), "{error}");
+        assert!(
+            error.contains("mcpServers.remote.oauth to .mcp.json"),
+            "{error}"
+        );
         assert!(error.contains("magi-code mcp login remote"), "{error}");
         assert!(!error.contains("resource_metadata"), "{error}");
     }
@@ -1666,8 +1663,6 @@ mod tests {
 
     #[test]
     fn http_get_sse_redirect_does_not_contact_second_origin() {
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MCP_GET_REDIRECT_SECRET", "get-redirect-test-secret");
         let target = TcpListener::bind("127.0.0.1:0").unwrap();
         target.set_nonblocking(true).unwrap();
         let target_url = format!("http://{}/mcp", target.local_addr().unwrap());
@@ -1677,7 +1672,7 @@ mod tests {
             url: format!("http://{}/mcp", origin.local_addr().unwrap()),
             headers: BTreeMap::from([(
                 "X-Api-Key".to_string(),
-                "{env:MCP_GET_REDIRECT_SECRET}".to_string(),
+                "get-redirect-test-secret".to_string(),
             )]),
             oauth: None,
             enabled: true,
@@ -1729,8 +1724,6 @@ mod tests {
 
     #[test]
     fn http_redirect_does_not_send_headers_to_second_origin() {
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MCP_HTTP_REDIRECT_TOKEN", "Bearer redirect-test-token");
         let target = TcpListener::bind("127.0.0.1:0").unwrap();
         target.set_nonblocking(true).unwrap();
         let target_url = format!("http://{}/mcp", target.local_addr().unwrap());
@@ -1771,7 +1764,7 @@ mod tests {
         headers.insert("X-Team".to_string(), "platform".to_string());
         headers.insert(
             "Authorization".to_string(),
-            "{env:MCP_HTTP_REDIRECT_TOKEN}".to_string(),
+            "Bearer redirect-test-token".to_string(),
         );
         let config = McpHttpServerConfig {
             url: origin_url,
@@ -1789,7 +1782,6 @@ mod tests {
             error.contains("status 302") || error.contains("unexpected status"),
             "{error}"
         );
-        env.remove_var("MCP_HTTP_REDIRECT_TOKEN");
         origin_thread.join().unwrap();
         thread::sleep(Duration::from_millis(100));
         assert!(

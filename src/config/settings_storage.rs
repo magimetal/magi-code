@@ -124,6 +124,7 @@ pub(super) fn migrate_existing_project_settings_file<T>(
         let mut canonical = migrated;
         remove_path(&mut canonical, &["agent", "fast"]);
         remove_path(&mut canonical, &["interface", "appearance"]);
+        remove_path(&mut canonical, &["capabilities", "mcp_approvals"]);
         let effective = merge_local_settings_values(global_raw.clone(), canonical.clone())?;
         if parse_valid_settings(&effective).is_err() {
             return Ok(());
@@ -234,6 +235,7 @@ pub(super) fn merge_local_settings_values(
     let mut local = migrate_settings_value(local)?;
     remove_path(&mut local, &["agent", "fast"]);
     remove_path(&mut local, &["interface", "appearance"]);
+    remove_path(&mut local, &["capabilities", "mcp_approvals"]);
     deep_merge_json(&mut raw, &local);
     if let Some(global_fast) = global_fast {
         set_path(&mut raw, &["agent", "fast"], global_fast)?;

@@ -83,7 +83,7 @@ fn render_prompt_shows_provider_model_and_reasoning_beside_agent_on_top_border()
     let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
 
     assert_eq!(metadata.1, layout.prompt.y);
-    let agent = find_text(buffer, "[Shift-Tab] Agent: None").unwrap();
+    let agent = find_text(buffer, "[Alt-P] Agent: None").unwrap();
     assert_eq!(agent.1, metadata.1);
     assert!(agent.0 > metadata.0);
     assert!(find_text(buffer, "Fast:").is_none());

@@ -95,17 +95,23 @@ fn validate_lsp_server_name(name: &str) -> anyhow::Result<()> {
 pub(crate) fn validate_mcp_servers_settings(servers: &McpServersSettings) -> anyhow::Result<()> {
     for (name, config) in servers {
         validate_mcp_server_name(name)?;
-        match config {
-            McpServerConfig::Stdio(stdio) => {
-                if stdio.command.trim().is_empty() {
-                    anyhow::bail!("mcp_servers.{name}.command must not be empty");
-                }
-                validate_mcp_timeout(name, stdio.timeout)?;
-            }
-            McpServerConfig::Http(http) => validate_mcp_http_server(name, http)?,
+        if config.enabled() {
+            validate_mcp_server(name, config)?;
         }
     }
     Ok(())
+}
+
+pub(super) fn validate_mcp_server(name: &str, config: &McpServerConfig) -> anyhow::Result<()> {
+    match config {
+        McpServerConfig::Stdio(stdio) => {
+            if stdio.command.trim().is_empty() {
+                anyhow::bail!("mcp_servers.{name}.command must not be empty");
+            }
+            validate_mcp_timeout(name, stdio.timeout)
+        }
+        McpServerConfig::Http(http) => validate_mcp_http_server(name, http),
+    }
 }
 
 fn validate_mcp_timeout(name: &str, timeout: Option<u64>) -> anyhow::Result<()> {
@@ -127,15 +133,9 @@ fn validate_mcp_http_server(name: &str, config: &McpHttpServerConfig) -> anyhow:
     }
     for (header_name, header_value) in &config.headers {
         validate_mcp_http_header_name(name, header_name)?;
-        let env_ref = crate::mcp::headers::parse_env_header_ref(header_value);
-        if crate::mcp::headers::is_env_header_ref_syntax(header_value) && env_ref.is_none() {
+        if reqwest::header::HeaderValue::from_str(header_value).is_err() {
             anyhow::bail!(
-                "mcp_servers.{name}.headers.{header_name} must use {{env:VAR_NAME}} with a valid environment variable name"
-            );
-        }
-        if crate::mcp::headers::is_sensitive_header(header_name) && env_ref.is_none() {
-            anyhow::bail!(
-                "mcp_servers.{name}.headers.{header_name} is sensitive and must use {{env:VAR_NAME}}"
+                "mcp_servers.{name}.headers.{header_name} contains an invalid header value"
             );
         }
     }
