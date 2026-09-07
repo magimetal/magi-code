@@ -6,6 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.79.0] - 2026-09-07
+
+### Added
+
+- Added `/settings` with grouped Global/Project settings, validated drafts, explicit saving, and model availability controls. Saved changes require a restart.
+
+### Changed
+
+- Renamed `/setmodel` to `/model` and replaced `/models` with `/settings` → Models.
+- Made model selection cache-only; use **Refresh catalog** in settings to fetch models. Startup catalog loading is unchanged.
+
 ### Fixed
 
 - Fixed OAuth MCP notification workers calling blocking authentication code inside the async runtime, which could panic and disrupt TUI typing. Background worker panics now preserve terminal input modes and report their source location after cleanup.
