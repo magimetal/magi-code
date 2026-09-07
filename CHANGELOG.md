@@ -23,6 +23,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Preserved cached Codex reasoning capabilities after catalog expiry so assigned subagent reasoning levels no longer silently fall back to default until `/models` is run.
 - Added a trailing space after right-aligned card-header timestamps without wrapping narrow headers.
 - Improved `@` file suggestions with filename-first ranking, explicit dotfolder targeting, shared tool ignore rules, and ordinary-file collection before dotfolder contents; always exclude `.git` internals.
 - Render Markdown tables in cards with aligned columns, bold headers, cell wrapping, and a vertical fallback for narrow cards.

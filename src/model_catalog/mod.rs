@@ -528,7 +528,9 @@ pub(crate) fn cached_model_thinking_metadata(
     model: &str,
 ) -> Option<crate::thinking::CatalogThinkingMetadata> {
     let cache = read_catalog_cache_for_configured_provider(paths, provider)?;
-    if cache.expires_at <= Utc::now() {
+    // Codex capability metadata remains useful after discovery expires: dropping it
+    // silently resets assigned subagent reasoning until the shared catalog refreshes.
+    if provider != providers::OPENAI_CODEX_PROVIDER && cache.expires_at <= Utc::now() {
         return None;
     }
     cache
