@@ -1328,18 +1328,27 @@ fn write_local_fixture_settings_with_skill(
     additional_skill_path: Option<&std::path::Path>,
 ) {
     let mut settings = serde_json::json!({
-        "provider": "local-fixture",
-        "model": "smoke-model",
-        "custom_providers": {
-            "local-fixture": {
-                "label": "Local Fixture",
-                "base_url": base_url,
+        "schema_version": 2,
+        "agent": {
+            "model": {
+                "provider": "local-fixture",
+                "model": "smoke-model"
+            }
+        },
+        "providers": {
+            "custom": {
+                "local-fixture": {
+                    "label": "Local Fixture",
+                    "base_url": base_url,
+                }
             }
         }
     });
     if let Some(path) = additional_skill_path {
-        settings["skills"] = serde_json::json!({
-            "additional_paths": [path.to_string_lossy().to_string()]
+        settings["knowledge"] = serde_json::json!({
+            "skills": {
+                "additional_paths": [path.to_string_lossy().to_string()]
+            }
         });
     }
     fs::write(
@@ -1612,6 +1621,7 @@ fn mcp_diagnostics_list_and_test_use_mock_server_without_provider_auth() {
     .expect("write MCP definitions");
     let source = source.canonicalize().expect("canonical MCP source");
     let settings = serde_json::json!({
+        "schema_version": 2,
         "capabilities": {
             "mcp_approvals": {
                 source.to_str().expect("UTF-8 source path"): { "mock": true }

@@ -28,11 +28,11 @@ fn appearance_settings_are_a_document_sidecar_and_remain_in_schema() {
         serde_json::to_value(&defaults).unwrap().get("appearance"),
         None
     );
-    let default_document = SettingsDocument::from_value(json!({})).unwrap();
+    let default_document = SettingsDocument::from_value(&json!({})).unwrap();
     assert_eq!(default_document.appearance, AppearanceSettings::default());
 
-    let custom = SettingsDocument::from_value(json!({
-        "appearance": {"theme": "custom:neon.toml", "reduced_motion": true}
+    let custom = SettingsDocument::from_value(&json!({
+        "interface": {"appearance": {"theme": "custom:neon.toml", "reduced_motion": true}}
     }))
     .unwrap();
     assert_eq!(custom.appearance.theme, "custom:neon.toml");
@@ -59,12 +59,12 @@ fn appearance_settings_are_global_and_project_values_are_ignored() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"appearance":{"theme":"dark","reduced_motion":true},"sessions":{"retention_days":7},"future_global":true}"#,
+        r#"{"sessions":{"retention_days":7},"future_global":true,"interface":{"appearance":{"theme":"dark","reduced_motion":true}}}"#,
     )
     .unwrap();
     fs::write(
         &local_settings,
-        r#"{"appearance":{"theme":"project","reduced_motion":false},"sessions":{"retention_days":14},"no_color":true}"#,
+        r#"{"sessions":{"retention_days":14},"interface":{"appearance":{"theme":"project","reduced_motion":false},"no_color":true}}"#,
     )
     .unwrap();
 
@@ -82,7 +82,7 @@ fn unrelated_settings_writes_preserve_appearance_and_unknown_fields() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"appearance":{"theme":"dark","reduced_motion":true,"future":7},"future_global":true}"#,
+        r#"{"future_global":true,"interface":{"appearance":{"theme":"dark","reduced_motion":true,"future":7}}}"#,
     )
     .unwrap();
 
@@ -103,7 +103,7 @@ fn set_appearance_theme_updates_only_the_raw_theme_field() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"appearance":{"theme":"old","reduced_motion":true,"future":7},"future_global":true}"#,
+        r#"{"future_global":true,"interface":{"appearance":{"theme":"old","reduced_motion":true,"future":7}}}"#,
     )
     .unwrap();
 
@@ -117,11 +117,11 @@ fn set_appearance_theme_updates_only_the_raw_theme_field() {
 }
 
 #[test]
-fn set_appearance_theme_rejects_invalid_legacy_appearance_without_repair() {
+fn set_appearance_theme_rejects_invalid_appearance_without_repair() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
-    let original = br#"{"appearance":{"theme":123}}"#;
+    let original = br#"{"interface":{"appearance":{"theme":123}}}"#;
     fs::write(&paths.settings_file, original).unwrap();
 
     let error = set_appearance_theme(&paths, "new").unwrap_err().to_string();
@@ -143,8 +143,8 @@ fn set_appearance_theme_rejects_invalid_legacy_appearance_without_repair() {
 fn read_settings_local_scalar_overrides_global() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);
-    fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
-    fs::write(&local_settings, r#"{"no_color":false}"#).unwrap();
+    fs::write(&paths.settings_file, r#"{"interface":{"no_color":true}}"#).unwrap();
+    fs::write(&local_settings, r#"{"interface":{"no_color":false}}"#).unwrap();
 
     let settings = read_settings(&paths).unwrap();
 
@@ -157,12 +157,12 @@ fn read_settings_local_fast_mode_uses_global_value_but_other_codex_fields_overri
     let (paths, local_settings) = paths_with_local_settings(&temp);
     fs::write(
         &paths.settings_file,
-        r#"{"fast":{"enabled":false},"openai_codex":{"text_verbosity":"low","future_global":true}}"#,
+        r#"{"agent":{"fast":{"enabled":false}},"providers":{"openai_codex":{"text_verbosity":"low","future_global":true}}}"#,
     )
     .unwrap();
     fs::write(
         &local_settings,
-        r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"high","future_project":true}}"#,
+        r#"{"agent":{"fast":{"enabled":true}},"providers":{"openai_codex":{"text_verbosity":"high","future_project":true}}}"#,
     )
     .unwrap();
 
@@ -172,10 +172,10 @@ fn read_settings_local_fast_mode_uses_global_value_but_other_codex_fields_overri
 
     fs::write(
         &paths.settings_file,
-        r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"low"}}"#,
+        r#"{"agent":{"fast":{"enabled":true}},"providers":{"openai_codex":{"text_verbosity":"low"}}}"#,
     )
     .unwrap();
-    fs::write(&local_settings, r#"{"fast":{"enabled":false}}"#).unwrap();
+    fs::write(&local_settings, r#"{"agent":{"fast":{"enabled":false}}}"#).unwrap();
 
     let settings = read_settings(&paths).unwrap();
     assert!(settings.fast.enabled);
@@ -188,10 +188,10 @@ fn read_settings_local_omission_keeps_global_nested_values() {
     let (paths, local_settings) = paths_with_local_settings(&temp);
     fs::write(
         &paths.settings_file,
-        r#"{"tools":{"read":{"absolute_paths":false}}}"#,
+        r#"{"capabilities":{"tools":{"read":{"absolute_paths":false}}}}"#,
     )
     .unwrap();
-    fs::write(&local_settings, r#"{"no_color":true}"#).unwrap();
+    fs::write(&local_settings, r#"{"interface":{"no_color":true}}"#).unwrap();
 
     let settings = read_settings(&paths).unwrap();
 
@@ -205,12 +205,12 @@ fn read_settings_project_compaction_limit_inherits_and_zero_overrides_global() {
     let (paths, local_settings) = paths_with_local_settings(&temp);
     fs::write(
         &paths.settings_file,
-        r#"{"compaction":{"auto":{"threshold_tokens":1,"max_compactions_per_run":7}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"threshold_tokens":1,"max_compactions_per_run":7}}}}"#,
     )
     .unwrap();
     fs::write(
         &local_settings,
-        r#"{"compaction":{"auto":{"threshold_tokens":2}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"threshold_tokens":2}}}}"#,
     )
     .unwrap();
 
@@ -219,7 +219,7 @@ fn read_settings_project_compaction_limit_inherits_and_zero_overrides_global() {
 
     fs::write(
         &local_settings,
-        r#"{"compaction":{"auto":{"max_compactions_per_run":0}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"max_compactions_per_run":0}}}}"#,
     )
     .unwrap();
     let overridden = read_settings(&paths).unwrap();
@@ -264,10 +264,14 @@ fn read_settings_local_vec_replaces_global_vec() {
     let (paths, local_settings) = paths_with_local_settings(&temp);
     fs::write(
         &paths.settings_file,
-        r#"{"skills":{"additional_paths":["a"]}}"#,
+        r#"{"knowledge":{"skills":{"additional_paths":["a"]}}}"#,
     )
     .unwrap();
-    fs::write(&local_settings, r#"{"skills":{"additional_paths":["b"]}}"#).unwrap();
+    fs::write(
+        &local_settings,
+        r#"{"knowledge":{"skills":{"additional_paths":["b"]}}}"#,
+    )
+    .unwrap();
 
     let settings = read_settings(&paths).unwrap();
 
@@ -282,7 +286,7 @@ fn scoped_project_update_creates_exact_cwd_settings_and_preserves_unknowns() {
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.project_settings_file,
-        r#"{"future":true,"tools":{"future_tool":true},"subagents":{"future_subagent":true}}"#,
+        r#"{"future":true,"capabilities":{"tools":{"future_tool":true}},"agent":{"subagents":{"future_subagent":true}}}"#,
     )
     .unwrap();
 
@@ -306,7 +310,11 @@ fn project_disabled_empty_list_overrides_global_disabled() {
         McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
-    fs::write(&paths.settings_file, r#"{"tools":{"disabled":["bash"]}}"#).unwrap();
+    fs::write(
+        &paths.settings_file,
+        r#"{"capabilities":{"tools":{"disabled":["bash"]}}}"#,
+    )
+    .unwrap();
 
     set_tool_disabled(&paths, SettingsScope::Project, "bash", false).unwrap();
 
@@ -342,7 +350,11 @@ fn project_modal_scope_inherits_effective_until_local_list_exists() {
     let paths =
         McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(&paths.root).unwrap();
-    fs::write(&paths.settings_file, r#"{"skills":{"disabled":["audit"]}}"#).unwrap();
+    fs::write(
+        &paths.settings_file,
+        r#"{"knowledge":{"skills":{"disabled":["audit"]}}}"#,
+    )
+    .unwrap();
 
     let inherited =
         disabled_names_for_modal_scope(&paths, SettingsScope::Project, SettingsListKind::Skills)
@@ -482,7 +494,10 @@ fn project_mutation_does_not_activate_old_mcp_definitions() {
 
     let local: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&local_settings).unwrap()).unwrap();
-    assert!(local["capabilities"].get("mcp").is_none());
+    assert_eq!(
+        local["capabilities"]["mcp"],
+        json!({"shared": {"enabled": false, "future": {"local": true}}})
+    );
     assert_eq!(local["capabilities"]["tools"]["disabled"], json!(["grep"]));
 
     let effective = read_settings(&paths).unwrap();
@@ -493,8 +508,8 @@ fn project_mutation_does_not_activate_old_mcp_definitions() {
 fn read_settings_for_scope_reads_only_target_file() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);
-    fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
-    fs::write(&local_settings, r#"{"no_color":false}"#).unwrap();
+    fs::write(&paths.settings_file, r#"{"interface":{"no_color":true}}"#).unwrap();
+    fs::write(&local_settings, r#"{"interface":{"no_color":false}}"#).unwrap();
 
     assert_eq!(
         read_settings_for_scope(&paths, SettingsScope::Global)
@@ -514,7 +529,7 @@ fn read_settings_for_scope_reads_only_target_file() {
 fn read_settings_accepts_local_only_settings() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);
-    fs::write(&local_settings, r#"{"no_color":true}"#).unwrap();
+    fs::write(&local_settings, r#"{"interface":{"no_color":true}}"#).unwrap();
 
     let settings = read_settings(&paths).unwrap();
 
@@ -525,7 +540,7 @@ fn read_settings_accepts_local_only_settings() {
 fn read_settings_keeps_global_when_local_is_empty_or_missing() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);
-    fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+    fs::write(&paths.settings_file, r#"{"interface":{"no_color":true}}"#).unwrap();
     fs::write(&local_settings, r#"{}"#).unwrap();
 
     assert_eq!(read_settings(&paths).unwrap().no_color, Some(true));
@@ -537,7 +552,7 @@ fn read_settings_keeps_global_when_local_is_empty_or_missing() {
 fn read_settings_invalid_local_json_error_names_local_path() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);
-    fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+    fs::write(&paths.settings_file, r#"{"interface":{"no_color":true}}"#).unwrap();
     fs::write(&local_settings, "not json").unwrap();
 
     let error = read_settings(&paths).unwrap_err().to_string();

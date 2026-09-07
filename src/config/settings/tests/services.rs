@@ -208,7 +208,7 @@ fn lsp_settings_parse_defaults_validate_and_serialize() {
     assert!(serde_json::to_value(&absent).unwrap().get("lsp").is_none());
 
     let settings: Settings = serde_json::from_str(
-        r#"{"lsp":{"enabled":true,"inject_diagnostics_on_edit":false,"diagnostics_wait_ms":1500,"idle_shutdown_minutes":30,"servers":{"rust-analyzer":{"command":"rust-analyzer","args":["--log-file","ra.log"],"enabled":false}}}}"#,
+        r#"{"capabilities":{"lsp":{"enabled":true,"inject_diagnostics_on_edit":false,"diagnostics_wait_ms":1500,"idle_shutdown_minutes":30,"servers":{"rust-analyzer":{"command":"rust-analyzer","args":["--log-file","ra.log"],"enabled":false}}}}}"#,
     )
     .unwrap();
     validate_settings(&settings).unwrap();
@@ -232,13 +232,13 @@ fn lsp_settings_parse_defaults_validate_and_serialize() {
 #[test]
 fn lsp_settings_reject_invalid_values() {
     for raw in [
-        r#"{"lsp":{"diagnostics_wait_ms":0}}"#,
-        r#"{"lsp":{"diagnostics_wait_ms":30001}}"#,
-        r#"{"lsp":{"idle_shutdown_minutes":0}}"#,
-        r#"{"lsp":{"idle_shutdown_minutes":241}}"#,
-        r#"{"lsp":{"servers":{"":{"command":"rust-analyzer"}}}}"#,
-        r#"{"lsp":{"servers":{"bad__name":{"command":"rust-analyzer"}}}}"#,
-        r#"{"lsp":{"servers":{"rust-analyzer":{"command":" "}}}}"#,
+        r#"{"capabilities":{"lsp":{"diagnostics_wait_ms":0}}}"#,
+        r#"{"capabilities":{"lsp":{"diagnostics_wait_ms":30001}}}"#,
+        r#"{"capabilities":{"lsp":{"idle_shutdown_minutes":0}}}"#,
+        r#"{"capabilities":{"lsp":{"idle_shutdown_minutes":241}}}"#,
+        r#"{"capabilities":{"lsp":{"servers":{"":{"command":"rust-analyzer"}}}}}"#,
+        r#"{"capabilities":{"lsp":{"servers":{"bad__name":{"command":"rust-analyzer"}}}}}"#,
+        r#"{"capabilities":{"lsp":{"servers":{"rust-analyzer":{"command":" "}}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
     }
@@ -247,11 +247,11 @@ fn lsp_settings_reject_invalid_values() {
 #[test]
 fn lsp_settings_preserved_and_removed_by_settings_update() {
     let mut raw = json!({
-        "lsp": {
+        "capabilities": {"lsp": {
             "enabled": true,
             "servers": {"rust-analyzer": {"command": "rust-analyzer"}}
-        },
-        "selected_primary_agent": "old"
+        }},
+        "agent": {"primary_agent": "old"}
     });
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
     let before = settings.clone();
@@ -269,7 +269,7 @@ fn lsp_settings_preserved_and_removed_by_settings_update() {
     let before = settings.clone();
     settings.lsp = LspSettings::default();
     update_raw_from_settings(&mut raw, &before, &settings, SettingsScope::Global).unwrap();
-    assert!(raw.get("lsp").is_none());
+    assert!(raw.pointer("/capabilities/lsp").is_none());
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn old_mcp_server_definitions_are_not_migrated_by_settings_update() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30}},"future_setting":true}"#,
+        r#"{"future_setting":true,"capabilities":{"mcp":{"mock":{"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30}}}}"#,
     )
     .unwrap();
 
@@ -287,7 +287,11 @@ fn old_mcp_server_definitions_are_not_migrated_by_settings_update() {
 
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-    assert!(value["capabilities"].get("mcp").is_none());
+    assert_eq!(
+        value["capabilities"]["mcp"]["mock"],
+        json!({"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30})
+    );
+    assert!(read_settings(&paths).unwrap().mcp_servers.is_empty());
     assert_eq!(value["future_setting"], true);
 }
 
@@ -322,7 +326,7 @@ fn set_mcp_server_enabled_rejects_missing_or_invalid_name() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
-    fs::write(&paths.settings_file, r#"{"mcp_servers":{}}"#).unwrap();
+    fs::write(&paths.settings_file, r#"{"capabilities":{"mcp":{}}}"#).unwrap();
 
     let missing = set_mcp_server_enabled(&paths, "missing", true)
         .unwrap_err()

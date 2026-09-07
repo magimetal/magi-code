@@ -47,18 +47,10 @@ struct ToolSettingsWire {
     #[serde(default, skip_serializing_if = "WriteToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     write: WriteToolSettings,
-    #[serde(
-        default,
-        alias = "ffgrep",
-        skip_serializing_if = "GrepToolSettings::is_default"
-    )]
+    #[serde(default, skip_serializing_if = "GrepToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     grep: GrepToolSettings,
-    #[serde(
-        default,
-        alias = "fffind",
-        skip_serializing_if = "FindToolSettings::is_default"
-    )]
+    #[serde(default, skip_serializing_if = "FindToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     find: FindToolSettings,
     #[serde(default, skip_serializing_if = "ListFilesToolSettings::is_default")]
@@ -70,11 +62,7 @@ struct ToolSettingsWire {
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     bash: BashToolSettings,
-    #[serde(
-        default,
-        alias = "parallel_subagents",
-        skip_serializing_if = "SubagentsToolSettings::is_default"
-    )]
+    #[serde(default, skip_serializing_if = "SubagentsToolSettings::is_default")]
     subagents: SubagentsToolSettings,
     #[serde(
         default,

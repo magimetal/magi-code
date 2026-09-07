@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed legacy `settings.json` schema migration and `.pre-v2.bak` creation; existing settings and backups are no longer rewritten at startup.
 - Changed Alt-C during a run to restore queued steering to the prompt for editing, joined by newlines and preserving any existing draft; with no steering queued, Alt-C cancels as before.
 - Moved primary-agent cycling to Alt-P and made Shift-Tab cycle panes backward; Esc still focuses the prompt and Alt-A still toggles the right column.
 - Moved MCP server definitions from `settings.json` to global and project `.mcp.json` files, with environment expansion and project overrides. Servers now require explicit approval through `/mcp`; approvals stay in global settings and apply next launch. Existing definitions require manual migration.

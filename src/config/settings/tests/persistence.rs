@@ -36,38 +36,6 @@ fn write_file_if_changed_skips_identical_content() {
 }
 
 #[test]
-fn migrated_write_refuses_changed_source_before_backup() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let path = temp.path().join("settings.json");
-    let original = br#"{"provider":"old"}"#;
-    let changed = br#"{"provider":"new"}"#;
-    fs::write(&path, changed).unwrap();
-
-    let error = write_migrated_file_if_snapshot_matches(&path, original, b"migrated")
-        .unwrap_err()
-        .to_string();
-
-    assert!(error.contains("source changed"), "{error}");
-    assert_eq!(fs::read(&path).unwrap(), changed);
-    assert!(!pre_v2_backup_path(&path).exists());
-}
-
-#[test]
-fn migrated_write_refuses_missing_source_before_backup() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let path = temp.path().join("settings.json");
-    let original = br#"{"provider":"old"}"#;
-
-    let error = write_migrated_file_if_snapshot_matches(&path, original, b"migrated")
-        .unwrap_err()
-        .to_string();
-
-    assert!(error.contains("source disappeared"), "{error}");
-    assert!(!path.exists());
-    assert!(!pre_v2_backup_path(&path).exists());
-}
-
-#[test]
 fn settings_mutation_rejects_non_object_source_without_replacement() {
     for original in ["[]", "null", "\"text\""] {
         let temp = tempfile::TempDir::new().unwrap();
@@ -197,10 +165,14 @@ fn fast_mode_helpers_use_global_scope_and_preserve_unknown_fields() {
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"future_setting":{"keep":true},"fast":{"future_field":{"keep":true},"enabled":false},"openai_codex":{"future_field":{"keep":true}}}"#,
+        r#"{"future_setting":{"keep":true},"agent":{"fast":{"future_field":{"keep":true},"enabled":false}},"providers":{"openai_codex":{"future_field":{"keep":true}}}}"#,
     )
     .unwrap();
-    fs::write(&paths.project_settings_file, r#"{"fast":{"enabled":true}}"#).unwrap();
+    fs::write(
+        &paths.project_settings_file,
+        r#"{"agent":{"fast":{"enabled":true}}}"#,
+    )
+    .unwrap();
 
     assert!(!fast_mode_enabled(&paths).unwrap());
     assert!(!read_settings(&paths).unwrap().fast.enabled);
@@ -224,7 +196,7 @@ fn fast_mode_helpers_use_global_scope_and_preserve_unknown_fields() {
 
     fs::write(
         &paths.project_settings_file,
-        r#"{"fast":{"enabled":false}}"#,
+        r#"{"agent":{"fast":{"enabled":false}}}"#,
     )
     .unwrap();
     assert!(read_settings(&paths).unwrap().fast.enabled);
@@ -239,7 +211,7 @@ fn project_scope_mutation_removes_global_only_fast_and_preserves_project_setting
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.project_settings_file,
-        r#"{"future_setting":{"keep":true},"fast":{"enabled":true}}"#,
+        r#"{"future_setting":{"keep":true},"agent":{"fast":{"enabled":true}}}"#,
     )
     .unwrap();
 
@@ -247,7 +219,7 @@ fn project_scope_mutation_removes_global_only_fast_and_preserves_project_setting
 
     let project: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap()).unwrap();
-    assert!(project.get("fast").is_none());
+    assert!(project.pointer("/agent/fast").is_none());
     assert_eq!(project["future_setting"]["keep"], true);
     assert_eq!(
         project["capabilities"]["tools"]["disabled"],
@@ -262,7 +234,7 @@ fn fast_mode_false_update_does_not_restore_stale_known_value() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"fast":{"enabled":true,"future":{"keep":true}}}"#,
+        r#"{"agent":{"fast":{"enabled":true,"future":{"keep":true}}}}"#,
     )
     .unwrap();
 
@@ -337,7 +309,10 @@ fn unrelated_mutations_preserve_nested_unknowns_in_both_scopes() {
             value["capabilities"]["tools"]["bash"]["future"]["keep"], "tool",
             "{scope}"
         );
-        assert!(value["capabilities"].get("mcp").is_none(), "{scope}");
+        assert_eq!(
+            value["capabilities"]["mcp"]["docs"]["future"]["keep"], "mcp",
+            "{scope}"
+        );
         assert_eq!(
             value["automation"]["hooks"]["future"]["keep"], "hook",
             "{scope}"
@@ -346,21 +321,21 @@ fn unrelated_mutations_preserve_nested_unknowns_in_both_scopes() {
 }
 
 #[test]
-fn settings_schema_setup_inserts_schema_for_valid_settings_and_preserves_values() {
+fn settings_schema_setup_preserves_existing_settings_without_adding_metadata() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(&paths.state).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"selected_model":{"provider":"openai-codex","model":"gpt-5.5"},"future_setting":{"keep":true}}"#,
+        r#"{"future_setting":{"keep":true},"agent":{"model":{"provider":"openai-codex","model":"gpt-5.5"}}}"#,
     )
     .unwrap();
 
     ensure_settings_schema_files(&paths).unwrap();
 
     let value = read_settings_value(&paths);
-    assert_eq!(value["$schema"], SETTINGS_SCHEMA_RELATIVE_REF);
+    assert!(value.get("$schema").is_none());
     assert_eq!(value["agent"]["model"]["provider"], "openai-codex");
     assert_eq!(value["agent"]["model"]["model"], "gpt-5.5");
     assert_eq!(value["future_setting"]["keep"], true);
@@ -391,7 +366,7 @@ fn startup_schema_maintenance_preserves_invalid_settings_error_and_contents() {
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(&paths.state).unwrap();
-    let original = r#"{"selected_model":{"thinking_level":"maximum"}}"#;
+    let original = r#"{"agent":{"model":{"thinking_level":"maximum"}}}"#;
     fs::write(&paths.settings_file, original).unwrap();
 
     assert!(
@@ -468,7 +443,7 @@ fn startup_schema_maintenance_reuses_loaded_global_settings() {
     fs::create_dir_all(&paths.state).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"selected_model":{"provider":"openai-codex","model":"gpt-5.5"},"sessions":{"retention_days":17}}"#,
+        r#"{"sessions":{"retention_days":17},"agent":{"model":{"provider":"openai-codex","model":"gpt-5.5"}}}"#,
     )
     .unwrap();
 
@@ -478,10 +453,7 @@ fn startup_schema_maintenance_reuses_loaded_global_settings() {
     assert_eq!(config.provider.as_deref(), Some("openai-codex"));
     assert_eq!(settings.selected_model.model.as_deref(), Some("gpt-5.5"));
     assert_eq!(sessions.retention_days, 17);
-    assert_eq!(
-        read_settings_value(&paths)["$schema"],
-        SETTINGS_SCHEMA_RELATIVE_REF
-    );
+    assert!(read_settings_value(&paths).get("$schema").is_none());
 }
 
 #[test]
@@ -494,12 +466,12 @@ fn startup_loaded_global_settings_still_apply_project_merge_rules() {
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"fast":{"enabled":true},"tools":{"disabled":["bash"]}}"#,
+        r#"{"agent":{"fast":{"enabled":true}},"capabilities":{"tools":{"disabled":["bash"]}}}"#,
     )
     .unwrap();
     fs::write(
         &paths.project_settings_file,
-        r#"{"selected_model":{"provider":"anthropic","model":"claude-test"},"fast":{"enabled":false}}"#,
+        r#"{"agent":{"model":{"provider":"anthropic","model":"claude-test"},"fast":{"enabled":false}}}"#,
     )
     .unwrap();
 
@@ -520,7 +492,7 @@ fn settings_schema_setup_preserves_existing_custom_schema() {
     fs::create_dir_all(&paths.state).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"$schema":"https://example.test/custom.schema.json","selected_model":{"provider":"openai-codex"}}"#,
+        r#"{"$schema":"https://example.test/custom.schema.json","agent":{"model":{"provider":"openai-codex"}}}"#,
     )
     .unwrap();
 
@@ -537,8 +509,8 @@ fn settings_schema_setup_leaves_invalid_settings_unchanged() {
     for original in [
         "not json",
         "[]",
-        r#"{"selected_model":{"thinking_level":"maximum"}}"#,
-        r#"{"custom_providers":{"bad":{"label":"Bad","base_url":"https://provider.test/v1/models"}}}"#,
+        r#"{"agent":{"model":{"thinking_level":"maximum"}}}"#,
+        r#"{"providers":{"custom":{"bad":{"label":"Bad","base_url":"https://provider.test/v1/models"}}}}"#,
     ] {
         let temp = tempfile::TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
@@ -632,7 +604,7 @@ fn settings_update_preserves_unknown_openai_responses_fields() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"openai_responses":{"future_field":{"keep":true}}}"#,
+        r#"{"providers":{"openai_responses":{"future_field":{"keep":true}}}}"#,
     )
     .unwrap();
 
@@ -697,7 +669,7 @@ fn settings_update_rejects_invalid_custom_provider_mutation_without_write() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"future_setting":true,"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1"}}}"#,
+        r#"{"future_setting":true,"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1"}}}}"#,
     )
     .unwrap();
     let before = fs::read_to_string(&paths.settings_file).unwrap();
@@ -792,107 +764,6 @@ fn settings_read_defaults_only_when_file_is_missing() {
 }
 
 #[test]
-fn startup_migrates_existing_exact_cwd_project_settings_and_is_idempotent() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (paths, project_settings) = paths_with_local_settings(&temp);
-    fs::write(
-        &project_settings,
-        r#"{
-            "$schema":"https://example.test/project-settings.schema.json",
-            "schema_version":1,
-            "provider":"legacy-provider",
-            "model":"legacy-model",
-            "thinking_level":"high",
-            "selected_model":{
-                "provider":"canonical-provider",
-                "model":"canonical-model",
-                "thinking_level":"low",
-                "future":{"shared":"canonical","canonical_only":true}
-            },
-            "disabled_skills":["legacy-skill"],
-            "skills":{"disabled":[],"future":{"keep":true}},
-            "herdr":{"enabled":true},
-            "integrations":{"herdr":{"enabled":false,"future":{"shared":"canonical"}}},
-            "tools":{
-                "ffgrep":{"absolute_paths":false,"future":{"shared":"alias","alias_only":true}},
-                "parallel_subagents":{"absolute_paths":false,"max_depth":3}
-            },
-            "appearance":{"theme":"project-theme","reduced_motion":true},
-            "fast":{"enabled":true},
-            "future_root":{"keep":true}
-        }"#,
-    )
-    .unwrap();
-
-    let (_, settings, _, _) =
-        load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default()).unwrap();
-    assert_eq!(
-        settings.selected_model.provider.as_deref(),
-        Some("canonical-provider")
-    );
-
-    let migrated_text = fs::read_to_string(&project_settings).unwrap();
-    let migrated: serde_json::Value = serde_json::from_str(&migrated_text).unwrap();
-    assert_eq!(migrated["schema_version"], 2);
-    assert_eq!(
-        migrated["$schema"],
-        "https://example.test/project-settings.schema.json"
-    );
-    assert_eq!(migrated["agent"]["model"]["provider"], "canonical-provider");
-    assert_eq!(migrated["agent"]["model"]["model"], "canonical-model");
-    assert_eq!(migrated["agent"]["model"]["thinking_level"], "low");
-    assert_eq!(migrated["agent"]["model"]["future"]["shared"], "canonical");
-    assert_eq!(migrated["agent"]["model"]["future"]["canonical_only"], true);
-    assert_eq!(migrated["knowledge"]["skills"]["disabled"], json!([]));
-    assert_eq!(migrated["knowledge"]["skills"]["future"]["keep"], true);
-    assert_eq!(
-        migrated["automation"]["integrations"]["herdr"]["enabled"],
-        false
-    );
-    assert_eq!(
-        migrated["capabilities"]["tools"]["grep"]["absolute_paths"],
-        false
-    );
-    assert_eq!(
-        migrated["capabilities"]["tools"]["grep"]["future"]["alias_only"],
-        true
-    );
-    assert_eq!(migrated["agent"]["subagents"]["execution"]["max_depth"], 3);
-    assert!(migrated.pointer("/interface/appearance").is_none());
-    assert!(migrated.pointer("/agent/fast").is_none());
-    assert_eq!(migrated["future_root"]["keep"], true);
-    for legacy_key in [
-        "provider",
-        "model",
-        "thinking_level",
-        "selected_model",
-        "disabled_skills",
-        "herdr",
-        "integrations",
-        "tools",
-        "appearance",
-        "fast",
-    ] {
-        assert!(
-            migrated.get(legacy_key).is_none(),
-            "legacy key survived: {legacy_key}"
-        );
-    }
-    assert!(migrated["capabilities"]["tools"].get("ffgrep").is_none());
-    assert!(
-        migrated["capabilities"]["tools"]
-            .get("parallel_subagents")
-            .is_none()
-    );
-
-    load_startup_config_with_settings(paths, CliConfigOverrides::default()).unwrap();
-    assert_eq!(
-        fs::read_to_string(&project_settings).unwrap(),
-        migrated_text
-    );
-}
-
-#[test]
 fn startup_does_not_create_an_absent_exact_cwd_project_settings_file() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths =
@@ -926,115 +797,11 @@ fn startup_leaves_invalid_or_unsupported_project_settings_unchanged() {
 }
 
 #[test]
-fn startup_migrates_global_before_validating_partial_project_override() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (paths, project_settings) = paths_with_local_settings(&temp);
-    fs::write(
-        &paths.settings_file,
-        r#"{
-            "provider":"global-provider",
-            "model":"global-model",
-            "compaction":{"auto":{"enabled":true,"threshold_tokens":100}}
-        }"#,
-    )
-    .unwrap();
-    fs::write(
-        &project_settings,
-        r#"{"model":"project-model","compaction":{"auto":{"enabled":true}}}"#,
-    )
-    .unwrap();
-
-    let (config, settings, _, _) =
-        load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default()).unwrap();
-
-    assert_eq!(config.provider.as_deref(), Some("global-provider"));
-    assert_eq!(config.model.as_deref(), Some("project-model"));
-    assert_eq!(settings.compaction.auto.threshold_tokens, Some(100));
-
-    let global = read_settings_value(&paths);
-    assert_eq!(global["schema_version"], 2);
-    assert!(global.get("provider").is_none());
-    assert_eq!(global["agent"]["model"]["provider"], "global-provider");
-    let project: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&project_settings).unwrap()).unwrap();
-    assert_eq!(project["schema_version"], 2);
-    assert_eq!(project["agent"]["model"]["model"], "project-model");
-    assert!(project.get("model").is_none());
-}
-
-#[test]
-fn startup_migrates_global_and_project_dynamic_settings_together() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (paths, project_settings) = paths_with_local_settings(&temp);
-    fs::write(
-        &paths.settings_file,
-        r#"{
-            "provider":"global-provider",
-            "model":"global-model",
-            "custom_providers": {
-                "global": {
-                    "label":"Global",
-                    "base_url":"http://127.0.0.1:8080/v1",
-                    "future":{"keep":"global"}
-                }
-            },
-            "mcp_servers": {
-                "global": {
-                    "type":"stdio",
-                    "command":"global-mcp",
-                    "future":{"keep":"global"}
-                }
-            }
-        }"#,
-    )
-    .unwrap();
-    fs::write(
-        &project_settings,
-        r#"{
-            "custom_providers": {
-                "project": {
-                    "label":"Project",
-                    "base_url":"http://127.0.0.1:8081/v1",
-                    "future":{"keep":"project"}
-                }
-            },
-            "mcp_servers": {
-                "project": {
-                    "type":"stdio",
-                    "command":"project-mcp",
-                    "future":{"keep":"project"}
-                }
-            }
-        }"#,
-    )
-    .unwrap();
-
-    let (_, settings, _, _) =
-        load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default()).unwrap();
-
-    assert_eq!(settings.custom_providers.len(), 2);
-    assert!(settings.mcp_servers.is_empty());
-    let global = read_settings_value(&paths);
-    assert_eq!(
-        global["providers"]["custom"]["global"]["future"]["keep"],
-        "global"
-    );
-    assert!(global["capabilities"].get("mcp").is_none());
-    let project: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&project_settings).unwrap()).unwrap();
-    assert_eq!(
-        project["providers"]["custom"]["project"]["future"]["keep"],
-        "project"
-    );
-    assert!(project["capabilities"].get("mcp").is_none());
-}
-
-#[test]
-fn startup_does_not_migrate_project_when_global_schema_is_unsupported() {
+fn startup_preserves_project_when_global_schema_is_unsupported() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, project_settings) = paths_with_local_settings(&temp);
     let global = r#"{"schema_version":99,"provider":"global-provider"}"#;
-    let project = r#"{"provider":"project-provider"}"#;
+    let project = r#"{"agent":{"model":{"provider":"project-provider"}}}"#;
     fs::write(&paths.settings_file, global).unwrap();
     fs::write(&project_settings, project).unwrap();
 
@@ -1050,7 +817,7 @@ fn startup_does_not_let_project_override_repair_invalid_global_settings() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, project_settings) = paths_with_local_settings(&temp);
     let global = r#"{"agent":null}"#;
-    let project = r#"{"model":"project-model"}"#;
+    let project = r#"{"agent":{"model":{"model":"project-model"}}}"#;
     fs::write(&paths.settings_file, global).unwrap();
     fs::write(&project_settings, project).unwrap();
 
@@ -1061,38 +828,17 @@ fn startup_does_not_let_project_override_repair_invalid_global_settings() {
     assert_eq!(fs::read_to_string(&project_settings).unwrap(), project);
 }
 #[test]
-fn project_migration_does_not_add_global_schema_metadata() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (paths, project_settings) = paths_with_local_settings(&temp);
-    fs::write(&project_settings, r#"{"provider":"project-provider"}"#).unwrap();
-
-    ensure_settings_schema_files(&paths).unwrap();
-
-    let migrated_text = fs::read_to_string(&project_settings).unwrap();
-    let migrated: serde_json::Value = serde_json::from_str(&migrated_text).unwrap();
-    assert_eq!(migrated["schema_version"], 2);
-    assert!(migrated.get("$schema").is_none());
-    assert_eq!(migrated["agent"]["model"]["provider"], "project-provider");
-
-    ensure_settings_schema_files(&paths).unwrap();
-    assert_eq!(
-        fs::read_to_string(&project_settings).unwrap(),
-        migrated_text
-    );
-}
-
-#[test]
-fn startup_keeps_fast_and_appearance_global_only_after_project_migration() {
+fn startup_ignores_project_fast_and_appearance_without_rewriting_them() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, project_settings) = paths_with_local_settings(&temp);
     fs::write(
         &paths.settings_file,
-        r#"{"fast":{"enabled":true},"appearance":{"theme":"global-theme","reduced_motion":true}}"#,
+        r#"{"agent":{"fast":{"enabled":true}},"interface":{"appearance":{"theme":"global-theme","reduced_motion":true}}}"#,
     )
     .unwrap();
     fs::write(
         &project_settings,
-        r#"{"fast":{"enabled":false},"appearance":{"theme":"project-theme","reduced_motion":false},"no_color":true}"#,
+        r#"{"agent":{"fast":{"enabled":false}},"interface":{"appearance":{"theme":"project-theme","reduced_motion":false},"no_color":true}}"#,
     )
     .unwrap();
 
@@ -1109,8 +855,8 @@ fn startup_keeps_fast_and_appearance_global_only_after_project_migration() {
     assert_eq!(global["interface"]["appearance"]["theme"], "global-theme");
     let project: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&project_settings).unwrap()).unwrap();
-    assert!(project.pointer("/agent/fast").is_none());
-    assert!(project.pointer("/interface/appearance").is_none());
+    assert_eq!(project["agent"]["fast"]["enabled"], false);
+    assert_eq!(project["interface"]["appearance"]["theme"], "project-theme");
     assert_eq!(project["interface"]["no_color"], true);
 }
 
@@ -1118,7 +864,7 @@ fn startup_keeps_fast_and_appearance_global_only_after_project_migration() {
 fn write_settings_writes_global_only_when_local_settings_exists() {
     let temp = tempfile::TempDir::new().unwrap();
     let (paths, local_settings) = paths_with_local_settings(&temp);
-    fs::write(&local_settings, r#"{"no_color":false}"#).unwrap();
+    fs::write(&local_settings, r#"{"interface":{"no_color":false}}"#).unwrap();
     let local_before = fs::read_to_string(&local_settings).unwrap();
 
     write_settings(
@@ -1178,271 +924,6 @@ fn concurrent_settings_updates_preserve_independent_fields() {
 fn pre_v2_backup_path(path: &Path) -> PathBuf {
     let file_name = path.file_name().unwrap().to_string_lossy();
     path.with_file_name(format!("{file_name}.pre-v2.bak"))
-}
-
-#[test]
-fn global_legacy_migration_creates_exact_byte_backup() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-    fs::create_dir_all(&paths.root).unwrap();
-    let original = b"{\n  \"provider\": \"legacy-provider\",\n  \"model\": \"legacy-model\"\n}\n";
-    fs::write(&paths.settings_file, original).unwrap();
-
-    ensure_settings_schema_files(&paths).unwrap();
-
-    assert_eq!(
-        fs::read(pre_v2_backup_path(&paths.settings_file)).unwrap(),
-        original
-    );
-    let migrated = read_settings_value(&paths);
-    assert_eq!(migrated["schema_version"], 2);
-    assert_eq!(migrated["agent"]["model"]["provider"], "legacy-provider");
-    assert_eq!(migrated["agent"]["model"]["model"], "legacy-model");
-}
-
-#[test]
-fn global_and_project_legacy_migrations_backup_each_physical_file() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-    fs::create_dir_all(&paths.root).unwrap();
-    fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
-    let global_original = b"{\n  \"provider\": \"global-provider\"\n}\n";
-    let project_original = b"{\n  \"model\": \"project-model\"\n}\n";
-    fs::write(&paths.settings_file, global_original).unwrap();
-    fs::write(&paths.project_settings_file, project_original).unwrap();
-
-    ensure_settings_schema_files(&paths).unwrap();
-
-    assert_eq!(
-        fs::read(pre_v2_backup_path(&paths.settings_file)).unwrap(),
-        global_original
-    );
-    assert_eq!(
-        fs::read(pre_v2_backup_path(&paths.project_settings_file)).unwrap(),
-        project_original
-    );
-    assert_eq!(read_settings_value(&paths)["schema_version"], 2);
-    let project: serde_json::Value =
-        serde_json::from_slice(&fs::read(&paths.project_settings_file).unwrap()).unwrap();
-    assert_eq!(project["schema_version"], 2);
-}
-
-#[cfg(unix)]
-#[test]
-fn existing_identical_backup_is_reused_without_rewrite() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-    fs::create_dir_all(&paths.root).unwrap();
-    let original = b"{\n  \"provider\": \"legacy-provider\"\n}\n";
-    fs::write(&paths.settings_file, original).unwrap();
-    fs::set_permissions(&paths.settings_file, fs::Permissions::from_mode(0o640)).unwrap();
-    ensure_settings_schema_files(&paths).unwrap();
-    let backup = pre_v2_backup_path(&paths.settings_file);
-    let inode = fs::metadata(&backup).unwrap().ino();
-    let mode = fs::metadata(&backup).unwrap().permissions().mode() & 0o777;
-
-    fs::write(&paths.settings_file, original).unwrap();
-    ensure_settings_schema_files(&paths).unwrap();
-
-    assert_eq!(fs::metadata(&backup).unwrap().ino(), inode);
-    assert_eq!(
-        fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
-        mode
-    );
-    assert_eq!(mode, 0o640);
-    assert_eq!(fs::read(&backup).unwrap(), original);
-}
-
-#[cfg(unix)]
-#[test]
-fn identical_backup_with_mismatched_mode_blocks_migration_without_changes() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-    for (source_mode, backup_mode) in [(0o600, 0o640), (0o640, 0o600)] {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mut paths = McPaths::from_root(temp.path().join("mc"));
-        paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-        fs::create_dir_all(&paths.root).unwrap();
-        let original = b"{\"provider\":\"legacy-provider\"}";
-        let backup = pre_v2_backup_path(&paths.settings_file);
-        fs::write(&paths.settings_file, original).unwrap();
-        fs::set_permissions(
-            &paths.settings_file,
-            fs::Permissions::from_mode(source_mode),
-        )
-        .unwrap();
-        fs::write(&backup, original).unwrap();
-        fs::set_permissions(&backup, fs::Permissions::from_mode(backup_mode)).unwrap();
-        let source_inode = fs::metadata(&paths.settings_file).unwrap().ino();
-        let backup_inode = fs::metadata(&backup).unwrap().ino();
-
-        let error = format!("{:#}", ensure_settings_schema_files(&paths).unwrap_err());
-
-        assert!(error.contains("different permissions"), "{error}");
-        assert_eq!(fs::read(&paths.settings_file).unwrap(), original);
-        assert_eq!(fs::read(&backup).unwrap(), original);
-        assert_eq!(
-            fs::metadata(&paths.settings_file).unwrap().ino(),
-            source_inode
-        );
-        assert_eq!(fs::metadata(&backup).unwrap().ino(), backup_inode);
-        assert_eq!(
-            fs::metadata(&paths.settings_file)
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            source_mode
-        );
-        assert_eq!(
-            fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
-            backup_mode
-        );
-    }
-}
-
-#[test]
-fn conflicting_backup_blocks_migration_and_preserves_both_files() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-    fs::create_dir_all(&paths.root).unwrap();
-    let original = b"{\"provider\":\"legacy-provider\"}";
-    let conflicting = b"not the original";
-    fs::write(&paths.settings_file, original).unwrap();
-    fs::write(pre_v2_backup_path(&paths.settings_file), conflicting).unwrap();
-
-    let error = format!("{:#}", ensure_settings_schema_files(&paths).unwrap_err());
-
-    assert!(error.contains("pre-v2 settings backup"), "{error}");
-    assert!(error.contains("different contents"), "{error}");
-    assert_eq!(fs::read(&paths.settings_file).unwrap(), original);
-    assert_eq!(
-        fs::read(pre_v2_backup_path(&paths.settings_file)).unwrap(),
-        conflicting
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn symlink_backup_is_rejected_without_reading_outside_target() {
-    use std::os::unix::fs::symlink;
-
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-    fs::create_dir_all(&paths.root).unwrap();
-    let outside = temp.path().join("outside.json");
-    let original = b"{\"provider\":\"legacy-provider\"}";
-    let outside_original = b"outside must not be touched";
-    fs::write(&paths.settings_file, original).unwrap();
-    fs::write(&outside, outside_original).unwrap();
-    symlink(&outside, pre_v2_backup_path(&paths.settings_file)).unwrap();
-
-    let error = format!("{:#}", ensure_settings_schema_files(&paths).unwrap_err());
-
-    assert!(error.contains("pre-v2 settings backup"), "{error}");
-    assert_eq!(fs::read(&paths.settings_file).unwrap(), original);
-    assert_eq!(fs::read(&outside).unwrap(), outside_original);
-}
-
-#[test]
-fn non_regular_backup_is_rejected_without_replacing_source() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-    fs::create_dir_all(&paths.root).unwrap();
-    let original = b"{\"provider\":\"legacy-provider\"}";
-    fs::write(&paths.settings_file, original).unwrap();
-    fs::create_dir(pre_v2_backup_path(&paths.settings_file)).unwrap();
-
-    let error = format!("{:#}", ensure_settings_schema_files(&paths).unwrap_err());
-    assert!(error.contains("not a regular file"), "{error}");
-    assert_eq!(fs::read(&paths.settings_file).unwrap(), original);
-}
-
-#[test]
-fn unchanged_inputs_do_not_create_pre_v2_backups() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-    fs::create_dir_all(&paths.root).unwrap();
-
-    ensure_settings_schema_files(&paths).unwrap();
-    assert!(!pre_v2_backup_path(&paths.settings_file).exists());
-
-    let invalid = b"not json";
-    fs::write(&paths.settings_file, invalid).unwrap();
-    ensure_settings_schema_files(&paths).unwrap();
-    assert_eq!(fs::read(&paths.settings_file).unwrap(), invalid);
-    assert!(!pre_v2_backup_path(&paths.settings_file).exists());
-
-    let non_object = b"[]";
-    fs::write(&paths.settings_file, non_object).unwrap();
-    ensure_settings_schema_files(&paths).unwrap();
-    assert_eq!(fs::read(&paths.settings_file).unwrap(), non_object);
-    assert!(!pre_v2_backup_path(&paths.settings_file).exists());
-
-    let unsupported = b"{\"schema_version\":99}";
-    fs::write(&paths.settings_file, unsupported).unwrap();
-    ensure_settings_schema_files(&paths).unwrap();
-    assert_eq!(fs::read(&paths.settings_file).unwrap(), unsupported);
-    assert!(!pre_v2_backup_path(&paths.settings_file).exists());
-
-    let schema_only = b"{\"schema_version\":2}";
-    fs::write(&paths.settings_file, schema_only).unwrap();
-    ensure_settings_schema_files(&paths).unwrap();
-    assert!(!pre_v2_backup_path(&paths.settings_file).exists());
-}
-
-#[test]
-fn ordinary_v2_mutation_has_no_backup_but_pre_v2_mutation_does() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
-    fs::create_dir_all(&paths.root).unwrap();
-    let v2 = br#"{"schema_version":2,"agent":{"model":{"provider":"old-provider","model":"old-model"}}}"#;
-    fs::write(&paths.settings_file, v2).unwrap();
-
-    set_selected_model(&paths, "new-provider", "new-model").unwrap();
-    assert!(!pre_v2_backup_path(&paths.settings_file).exists());
-
-    let pre_v2 = b"{\n  \"provider\": \"old-provider\",\n  \"model\": \"old-model\"\n}\n";
-    fs::write(&paths.settings_file, pre_v2).unwrap();
-    set_selected_model(&paths, "new-provider", "new-model").unwrap();
-    assert_eq!(
-        fs::read(pre_v2_backup_path(&paths.settings_file)).unwrap(),
-        pre_v2
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn pre_v2_backup_preserves_source_permission_mode() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut paths = McPaths::from_root(temp.path().join("mc"));
-    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
-    fs::create_dir_all(&paths.root).unwrap();
-    let original = b"{\"provider\":\"legacy-provider\"}";
-    fs::write(&paths.settings_file, original).unwrap();
-    let mut permissions = fs::metadata(&paths.settings_file).unwrap().permissions();
-    permissions.set_mode(0o640);
-    fs::set_permissions(&paths.settings_file, permissions).unwrap();
-
-    ensure_settings_schema_files(&paths).unwrap();
-
-    let backup_mode = fs::metadata(pre_v2_backup_path(&paths.settings_file))
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(backup_mode, 0o640);
 }
 
 #[test]
@@ -1545,4 +1026,99 @@ fn empty_project_disabled_lists_override_inheritance_and_preserve_unknown_fields
                 .is_empty()
         );
     }
+}
+
+#[test]
+fn startup_preserves_global_and_project_bytes_and_creates_no_backups() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (paths, project_path) = paths_with_local_settings(&temp);
+    let global = b"{\n  \"schema_version\": 2, \"agent\": {\"model\": {\"provider\": \"openai-codex\"}}, \"future\": null\n}\n";
+    let project = b"{\"schema_version\":2, \"agent\": {\"model\": {\"model\": \"gpt-5.5\"}}, \"future\": true}\n";
+    fs::write(&paths.settings_file, global).unwrap();
+    fs::write(&project_path, project).unwrap();
+    for _ in 0..2 {
+        let (_, settings, _, _) =
+            load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default())
+                .unwrap();
+        assert_eq!(
+            settings.selected_model.provider.as_deref(),
+            Some("openai-codex")
+        );
+        assert_eq!(settings.selected_model.model.as_deref(), Some("gpt-5.5"));
+        assert_eq!(fs::read(&paths.settings_file).unwrap(), global);
+        assert_eq!(fs::read(&project_path).unwrap(), project);
+    }
+    for path in [&paths.settings_file, &project_path] {
+        assert!(!pre_v2_backup_path(path).exists());
+        assert!(!path.with_extension("json.bak").exists());
+    }
+}
+
+#[test]
+fn settings_mutations_do_not_create_or_touch_backups() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (paths, project_path) = paths_with_local_settings(&temp);
+    fs::write(
+        &paths.settings_file,
+        r#"{"schema_version":2,"future":true}"#,
+    )
+    .unwrap();
+    for scope in [SettingsScope::Global, SettingsScope::Project] {
+        let path = if scope == SettingsScope::Global {
+            &paths.settings_file
+        } else {
+            &project_path
+        };
+        set_tool_disabled(&paths, scope, "bash", true).unwrap();
+        assert!(!pre_v2_backup_path(path).exists());
+        fs::write(pre_v2_backup_path(path), b"existing backup").unwrap();
+        set_tool_disabled(&paths, scope, "bash", false).unwrap();
+        assert_eq!(
+            fs::read(pre_v2_backup_path(path)).unwrap(),
+            b"existing backup"
+        );
+        assert!(!path.with_extension("json.bak").exists());
+    }
+    assert_eq!(read_settings_value(&paths)["future"], true);
+}
+
+#[test]
+fn unsupported_schema_startup_and_mutations_leave_files_unchanged() {
+    for scope in [SettingsScope::Global, SettingsScope::Project] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, project_path) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, r#"{"schema_version":2}"#).unwrap();
+        let path = if scope == SettingsScope::Global {
+            &paths.settings_file
+        } else {
+            &project_path
+        };
+        let original = b"{\"schema_version\":1,\"provider\":\"old-provider\"}\n";
+        fs::write(path, original).unwrap();
+        assert!(
+            load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default())
+                .is_err()
+        );
+        assert!(set_tool_disabled(&paths, scope, "bash", true).is_err());
+        assert_eq!(fs::read(path).unwrap(), original);
+        assert!(!pre_v2_backup_path(path).exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn startup_rejects_project_directory_symlink_escape_without_touching_settings() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let project = temp.path().join("project");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let original = b"{\"schema_version\":2}";
+    fs::write(outside.join("settings.json"), original).unwrap();
+    std::os::unix::fs::symlink(&outside, project.join(".magi-code")).unwrap();
+    let paths = McPaths::from_root_and_project_dir(temp.path().join("mc"), project);
+    let error =
+        load_startup_config_with_settings(paths, CliConfigOverrides::default()).unwrap_err();
+    assert!(error.to_string().contains("escapes cwd"), "{error}");
+    assert_eq!(fs::read(outside.join("settings.json")).unwrap(), original);
 }
