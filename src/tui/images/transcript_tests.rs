@@ -8,8 +8,8 @@ fn image_state() -> MissionControlState {
     images.cache.push_back((
         "image.png".into(),
         Some(Arc::new(PreparedImage {
-            width: 160,
-            height: 160,
+            width: 400,
+            height: 400,
             encoded: String::new(),
         })),
     ));
@@ -33,10 +33,10 @@ fn markdown_images_have_scroll_rows_but_no_copyable_graphics_codes() {
         .iter()
         .filter_map(|line| line.image_row.as_ref())
         .collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), usize::from(PREVIEW_ROWS));
     assert_eq!(
         rows.iter().map(|row| row.row).collect::<Vec<_>>(),
-        (0..8).collect::<Vec<_>>()
+        (0..PREVIEW_ROWS).collect::<Vec<_>>()
     );
     assert!(
         lines
@@ -54,7 +54,10 @@ fn native_placements_stay_inside_transcript_and_disappear_under_overlays() {
     let area = render::transcript_text_area_for_pane(
         render::layout_for(Rect::new(0, 0, 120, 40), &state).transcript,
     );
-    assert_eq!(state.images.borrow().placements.len(), 8);
+    assert_eq!(
+        state.images.borrow().placements.len(),
+        usize::from(PREVIEW_ROWS)
+    );
     assert!(
         state
             .images
@@ -69,7 +72,10 @@ fn native_placements_stay_inside_transcript_and_disappear_under_overlays() {
     assert!(state.images.borrow().visible_paths.is_empty());
     state.toast = None;
     draw(&state, 120, 40);
-    assert_eq!(state.images.borrow().placements.len(), 8);
+    assert_eq!(
+        state.images.borrow().placements.len(),
+        usize::from(PREVIEW_ROWS)
+    );
     state.transcript.clear();
     draw(&state, 120, 40);
     assert!(state.images.borrow().placements.is_empty());
@@ -81,12 +87,12 @@ fn short_viewport_crops_image_top_and_preserves_source_row_offsets() {
     draw(&state, 120, 12);
     let images = state.images.borrow();
     assert!(!images.placements.is_empty());
-    assert!(images.placements.len() < 8);
+    assert!(images.placements.len() < usize::from(PREVIEW_ROWS));
     assert!(images.placements[0].source_y > 0);
     assert_eq!(
         images.placements.last().unwrap().source_y
             + images.placements.last().unwrap().source_height,
-        160
+        400
     );
 }
 
@@ -143,6 +149,23 @@ fn view_image_uses_parameter_reference_not_display_metadata_as_authority() {
         .iter()
         .filter_map(|line| line.image_row.as_ref())
         .collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), usize::from(PREVIEW_ROWS));
     assert!(rows.iter().all(|row| row.path == "image.png"));
+    let preview_lines: Vec<_> = lines
+        .iter()
+        .filter(|line| line.image_row.is_some())
+        .collect();
+    let mut buffer = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 60, PREVIEW_ROWS));
+    use ratatui::widgets::Widget;
+    ratatui::widgets::Paragraph::new(
+        preview_lines
+            .iter()
+            .map(|line| line.line.clone())
+            .collect::<Vec<_>>(),
+    )
+    .render(buffer.area, &mut buffer);
+    for cell in &buffer.content {
+        assert_eq!(cell.symbol(), " ", "image pixels must not overlap text");
+        assert_eq!(cell.bg, state.theme.surface_panel());
+    }
 }

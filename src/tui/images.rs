@@ -3,7 +3,9 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use ratatui::layout::Rect;
 use std::{collections::VecDeque, path::PathBuf, sync::Arc, thread::JoinHandle};
 
-pub(super) const PREVIEW_ROWS: u16 = 8;
+pub(super) const PREVIEW_ROWS: u16 = 20;
+const PREVIEW_COLUMNS: u16 = 120;
+const PREVIEW_MAX_PIXELS: u32 = 1280;
 const CACHE_ENTRIES: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +191,7 @@ impl TranscriptImages {
             return;
         }
         let layout = ImageLayout {
-            columns: area.width.min(60),
+            columns: area.width.min(PREVIEW_COLUMNS),
             cell_pixels: self.cell_pixels,
         };
         if self.layout.is_some_and(|previous| previous != layout) {
@@ -234,8 +236,8 @@ fn prepare_pixels(
         (1..=640).contains(&cell_width) && (1..=320).contains(&cell_height),
         "unsupported terminal cell dimensions"
     );
-    let max_width = (u32::from(layout.columns).min(640 / cell_width)) * cell_width;
-    let max_height = u32::from(PREVIEW_ROWS).min(320 / cell_height) * cell_height;
+    let max_width = u32::from(layout.columns).min(PREVIEW_MAX_PIXELS / cell_width) * cell_width;
+    let max_height = u32::from(PREVIEW_ROWS).min(PREVIEW_MAX_PIXELS / cell_height) * cell_height;
     anyhow::ensure!(max_width > 0, "empty image viewport");
     let resized = image
         .thumbnail(image.width().min(max_width), image.height().min(max_height))
@@ -274,7 +276,7 @@ fn image_row_placement(
     }
     let columns = image.width / cell_width;
     let rows = image.height / cell_height;
-    if columns > u32::from(area.width.min(60))
+    if columns > u32::from(area.width.min(PREVIEW_COLUMNS))
         || rows > u32::from(PREVIEW_ROWS)
         || u32::from(row) >= rows
     {
@@ -341,6 +343,24 @@ mod tests {
             .unwrap();
         assert_eq!(&pixels[..400], [255, 0, 0, 255].repeat(100));
         assert_eq!(&pixels[400..], [0; 400]);
+    }
+
+    #[test]
+    fn large_preview_uses_twenty_rows_and_keeps_aspect_ratio() {
+        let image = prepare_pixels(
+            image::DynamicImage::new_rgba8(1600, 2000),
+            ImageLayout {
+                columns: 120,
+                cell_pixels: (10, 20),
+            },
+        )
+        .unwrap();
+        assert_eq!((image.width, image.height), (320, 400));
+        let image = Arc::new(image);
+        let last_row = image_row_placement(&image, 19, Rect::new(0, 19, 120, 1), (10, 20)).unwrap();
+        assert_eq!(last_row.area, Rect::new(0, 19, 32, 1));
+        assert_eq!(last_row.source_y + last_row.source_height, image.height);
+        assert!(image_row_placement(&image, 20, Rect::new(0, 20, 120, 1), (10, 20)).is_none());
     }
 
     #[test]

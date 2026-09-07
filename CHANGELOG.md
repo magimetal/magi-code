@@ -24,6 +24,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Enlarged transcript image previews, matched their background to the card body, and removed the label overlapping image pixels.
 - Preserved cached Codex reasoning capabilities after catalog expiry so assigned subagent reasoning levels no longer silently fall back to default until `/models` is run.
 - Added a trailing space after right-aligned card-header timestamps without wrapping narrow headers.
 - Improved `@` file suggestions with filename-first ranking, explicit dotfolder targeting, shared tool ignore rules, and ordinary-file collection before dotfolder contents; always exclude `.git` internals.
