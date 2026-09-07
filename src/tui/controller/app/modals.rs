@@ -117,36 +117,6 @@ impl MissionControlApp {
             .collect())
     }
 
-    fn model_rows_for_scope(
-        &self,
-        scope: SettingsScope,
-    ) -> anyhow::Result<Vec<state::ModelToggleRow>> {
-        let disabled = crate::config::disabled_names_for_modal_scope(
-            &self.config.paths,
-            scope,
-            SettingsListKind::Models,
-        )?;
-        Ok(self
-            .model_catalog_cache
-            .as_ref()
-            .map(|catalog| {
-                catalog
-                    .entries
-                    .iter()
-                    .map(|entry| state::ModelToggleRow {
-                        id: entry.id.clone(),
-                        provider: entry.provider.clone(),
-                        display_name: entry
-                            .display_name
-                            .clone()
-                            .unwrap_or_else(|| entry.model.clone()),
-                        enabled: !disabled.contains(&entry.id),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default())
-    }
-
     pub(crate) fn toggle_skills_settings_scope(
         &mut self,
         ui_state: &mut state::MissionControlState,
@@ -225,33 +195,6 @@ impl MissionControlApp {
                 ui_state.status = self.showing_scope_status("subagents", scope);
             }
             Err(error) => ui_state.status = format!("failed to switch subagent scope: {error}"),
-        }
-    }
-
-    pub(crate) fn toggle_models_settings_scope(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
-    ) {
-        if self.settings_persistence.is_pending() {
-            ui_state.status = "settings save pending; scope change blocked".into();
-            return;
-        }
-        let scope = ui_state
-            .models_modal_scope()
-            .unwrap_or(SettingsScope::Global)
-            .toggle();
-        match self.model_rows_for_scope(scope) {
-            Ok(rows) => {
-                ui_state.set_models_modal_scope_rows(
-                    scope,
-                    self.scope_label(scope),
-                    rows,
-                    models_modal_visible_rows(terminal_area),
-                );
-                ui_state.status = self.showing_scope_status("models", scope);
-            }
-            Err(error) => ui_state.status = format!("failed to switch model scope: {error}"),
         }
     }
 
@@ -344,75 +287,6 @@ impl MissionControlApp {
             self.scope_label(scope),
         );
         ui_state.status = self.showing_scope_status("subagents", scope);
-    }
-
-    pub(crate) fn open_models_modal(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
-    ) {
-        let scope = SettingsScope::Global;
-        if self
-            .model_catalog_cache
-            .as_ref()
-            .is_some_and(|catalog| catalog.notice.is_none())
-        {
-            let rows = match self.model_rows_for_scope(scope) {
-                Ok(rows) => rows,
-                Err(error) => {
-                    ui_state.status = format!("failed to read model settings: {error}");
-                    return;
-                }
-            };
-            ui_state.open_models_modal_scoped(
-                rows,
-                models_modal_visible_rows(terminal_area),
-                scope,
-                self.scope_label(scope),
-                false,
-            );
-            ui_state.status = self.showing_scope_status("models", scope);
-            return;
-        }
-        ui_state.open_models_modal_scoped(
-            Vec::new(),
-            models_modal_visible_rows(terminal_area),
-            scope,
-            self.scope_label(scope),
-            true,
-        );
-        ui_state.status = "loading models".to_string();
-        self.pending_model_catalog_consumer = Some(super::PendingModelCatalogConsumer::ModelsModal);
-        self.model_catalog_loading = true;
-        self.next_model_catalog_request_id += 1;
-        let request_id = self.next_model_catalog_request_id;
-        ui_state.pending_model_catalog_request_id = Some(request_id);
-        let paths = self.config.paths.clone();
-        let sender = self.events.clone();
-        thread::spawn(move || {
-            let agg = crate::model_catalog::load_aggregated_catalog(
-                &paths,
-                crate::model_catalog::CachePreference::AllowStale,
-            );
-            let notice = if agg.notices.is_empty() {
-                None
-            } else {
-                Some(agg.notices.join("; "))
-            };
-            let result = Ok(crate::model_catalog::CatalogForUi {
-                entries: agg.entries,
-                stale: agg.stale,
-                notice,
-            });
-            let _ = send_critical(
-                &sender,
-                TuiEvent::ModelCatalog {
-                    request_id,
-                    result,
-                    visible_rows: models_modal_visible_rows(terminal_area),
-                },
-            );
-        });
     }
 
     pub(crate) fn open_usage_modal(&mut self, ui_state: &mut state::MissionControlState) {
@@ -610,26 +484,6 @@ impl MissionControlApp {
         );
     }
 
-    pub(crate) fn set_model_enabled(
-        &mut self,
-        id: &str,
-        enabled: bool,
-        ui_state: &mut state::MissionControlState,
-    ) {
-        let scope = ui_state
-            .models_modal_scope()
-            .unwrap_or(SettingsScope::Global);
-        self.start_settings_persistence(
-            super::settings_persistence::SettingsChange::Toggle {
-                kind: SettingsListKind::Models,
-                scope,
-                name: id.to_string(),
-                enabled,
-            },
-            ui_state,
-        );
-    }
-
     pub(crate) fn handle_model_catalog_drain(
         &mut self,
         ui_state: &mut state::MissionControlState,
@@ -662,52 +516,26 @@ impl MissionControlApp {
                     }
                     self.refresh_fast_mode_state(ui_state);
                     self.model_catalog_cache = Some(catalog.clone());
-                    match self.pending_model_catalog_consumer.take() {
-                        Some(super::PendingModelCatalogConsumer::ModelsModal)
-                            if ui_state.models_modal_visible() =>
-                        {
-                            let scope = ui_state
-                                .models_modal_scope()
-                                .unwrap_or(SettingsScope::Global);
-                            match self.model_rows_for_scope(scope) {
-                                Ok(rows) => {
-                                    ui_state.set_models_rows(rows, false, *visible_rows);
-                                    ui_state.status = if catalog.stale {
-                                        "model catalog loaded from stale cache".to_string()
-                                    } else {
-                                        "model catalog loaded".to_string()
-                                    };
-                                }
-                                Err(error) => {
-                                    ui_state.set_models_rows(Vec::new(), false, *visible_rows);
-                                    ui_state.status =
-                                        format!("failed to read model settings: {error}");
-                                }
-                            }
-                        }
-                        Some(super::PendingModelCatalogConsumer::SetModelPicker) => {
-                            let disabled =
-                                crate::config::disabled_model_ids_from_settings(&self.settings);
-                            ui_state.open_model_picker(
-                                catalog.entries.clone(),
-                                disabled,
-                                catalog.notice.clone(),
-                                *visible_rows,
-                            );
-                            ui_state.status = if catalog.stale {
-                                "model catalog loaded from stale cache".to_string()
-                            } else {
-                                "model catalog loaded".to_string()
-                            };
-                        }
-                        _ => {}
+                    if let Some(super::PendingModelCatalogConsumer::ModelPicker) =
+                        self.pending_model_catalog_consumer.take()
+                    {
+                        let disabled =
+                            crate::config::disabled_model_ids_from_settings(&self.settings);
+                        ui_state.open_model_picker(
+                            catalog.entries.clone(),
+                            disabled,
+                            catalog.notice.clone(),
+                            *visible_rows,
+                        );
+                        ui_state.status = if catalog.stale {
+                            "model catalog loaded from stale cache".to_string()
+                        } else {
+                            "model catalog loaded".to_string()
+                        };
                     }
                 }
                 Err(error) => {
                     self.pending_model_catalog_consumer = None;
-                    if ui_state.models_modal_visible() {
-                        ui_state.set_models_rows(Vec::new(), false, *visible_rows);
-                    }
                     ui_state.record_error_transcript(error);
                     ui_state.status = error.clone();
                 }

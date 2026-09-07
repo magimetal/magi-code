@@ -139,7 +139,7 @@ fn submit_invalid_model_command_reports_error_and_creates_no_worker() {
     };
 
     app.submit(
-        "/setmodel gpt-next".to_string(),
+        "/model gpt-next".to_string(),
         &mut ui_state,
         &receiver,
         test_area(),

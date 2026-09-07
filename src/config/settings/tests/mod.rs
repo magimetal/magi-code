@@ -39,6 +39,7 @@ fn paths_with_local_settings(temp: &tempfile::TempDir) -> (McPaths, PathBuf) {
 }
 
 mod agent;
+mod editor;
 mod merge;
 mod models;
 mod persistence;

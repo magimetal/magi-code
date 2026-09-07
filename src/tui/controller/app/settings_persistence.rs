@@ -4,6 +4,11 @@ use crate::config::{Settings, SettingsListKind, SettingsScope};
 
 #[derive(Debug, Clone)]
 pub(super) enum SettingsChange {
+    EditorLoad(SettingsScope),
+    EditorSave {
+        scope: SettingsScope,
+        changes: Vec<(&'static str, serde_json::Value)>,
+    },
     Toggle {
         kind: SettingsListKind,
         scope: SettingsScope,
@@ -21,6 +26,10 @@ pub(super) enum SettingsChange {
 impl SettingsChange {
     fn persist(&self, paths: &crate::config::McPaths) -> anyhow::Result<Settings> {
         match self {
+            Self::EditorLoad(scope) => return crate::config::load_settings_editor(paths, *scope),
+            Self::EditorSave { scope, changes } => {
+                return crate::config::save_settings_editor(paths, *scope, changes);
+            }
             Self::Toggle {
                 kind,
                 scope,
@@ -74,9 +83,6 @@ impl SettingsChange {
                     SettingsListKind::Subagents if ui.subagents_modal_scope() == Some(*scope) => {
                         ui.set_subagent_profile_row_enabled(name, value)
                     }
-                    SettingsListKind::Models if ui.models_modal_scope() == Some(*scope) => {
-                        ui.set_model_row_enabled(name, value)
-                    }
                     _ => {}
                 }
             }
@@ -99,11 +105,15 @@ pub(super) struct SettingsPersistenceRuntime {
     next_request_id: u64,
     worker: Option<SettingsWorker>,
     retained_failure: Option<String>,
+    catalog: Option<super::completion_worker::CompletionWorker<crate::model_catalog::CatalogForUi>>,
 }
 
 impl SettingsPersistenceRuntime {
     pub(super) fn is_pending(&self) -> bool {
         self.worker.is_some()
+    }
+    pub(super) fn catalog_pending(&self) -> bool {
+        self.catalog.is_some()
     }
 
     // The bounded mailbox retains the outcome independently of wake delivery.
@@ -113,6 +123,19 @@ impl SettingsPersistenceRuntime {
             .clone()
             .into_iter()
             .collect::<Vec<_>>();
+        if let Some(worker) = self.catalog.take() {
+            let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
+            while !worker.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if worker.is_finished() {
+                if let Err(error) = worker.join() {
+                    errors.push(error);
+                }
+            } else {
+                errors.push("settings catalog refresh did not finish before shutdown".into());
+            }
+        }
         if let Some(worker) = self.worker.take() {
             let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
             while !worker.handle.is_finished() && Instant::now() < deadline {
@@ -132,6 +155,158 @@ impl SettingsPersistenceRuntime {
 }
 
 impl MissionControlApp {
+    pub(super) fn load_settings_editor(
+        &mut self,
+        scope: SettingsScope,
+        ui: &mut state::MissionControlState,
+    ) {
+        if self.settings_persistence.is_pending()
+            || self.pending_model_selection.is_some()
+            || self.model_catalog_loading
+        {
+            ui.status = "Wait for the current settings operation to finish.".into();
+            return;
+        }
+        ui.hide_autocomplete();
+        let tab = ui
+            .modals
+            .settings_editor
+            .as_ref()
+            .map_or(0, |editor| editor.tab);
+        ui.modals.settings_editor =
+            Some(crate::tui::settings_editor::SettingsEditor::loading(scope));
+        ui.modals.settings_editor.as_mut().unwrap().tab = tab;
+        if let Some(catalog) = &self.model_catalog_cache {
+            ui.modals
+                .settings_editor
+                .as_mut()
+                .unwrap()
+                .set_catalog(catalog);
+        }
+        self.start_settings_persistence(SettingsChange::EditorLoad(scope), ui);
+        self.update_settings_editor_pending(ui);
+        if self.model_catalog_cache.is_none() && !self.settings_persistence.catalog_pending() {
+            self.start_settings_catalog(crate::model_catalog::CachePreference::CacheOnly, ui);
+        }
+        ui.modals.settings_editor.as_mut().unwrap().catalog_loading =
+            self.settings_persistence.catalog.is_some() || self.model_catalog_loading;
+    }
+
+    fn update_settings_editor_pending(&self, ui: &mut state::MissionControlState) {
+        if let Some(editor) = &mut ui.modals.settings_editor {
+            editor.busy = self.settings_persistence.is_pending();
+            editor.notice = ui.status.clone();
+        }
+    }
+
+    pub(super) fn handle_settings_editor_key(
+        &mut self,
+        key: crossterm::event::KeyEvent,
+        ui: &mut state::MissionControlState,
+    ) {
+        use crate::tui::settings_editor::EditorRequest;
+        let Some(editor) = &mut ui.modals.settings_editor else {
+            return;
+        };
+        match editor.key(key) {
+            EditorRequest::None => {}
+            EditorRequest::Close => ui.modals.settings_editor = None,
+            EditorRequest::Load(scope) => self.load_settings_editor(scope, ui),
+            EditorRequest::RefreshCatalog => self.refresh_settings_catalog(ui),
+            EditorRequest::Save => {
+                let change = SettingsChange::EditorSave {
+                    scope: editor.scope,
+                    changes: editor.changes(),
+                };
+                self.start_settings_persistence(change, ui);
+                self.update_settings_editor_pending(ui);
+            }
+        }
+    }
+
+    pub(super) fn refresh_settings_catalog(&mut self, ui: &mut state::MissionControlState) {
+        let Some(editor) = &mut ui.modals.settings_editor else {
+            return;
+        };
+        if self.settings_persistence.catalog.is_some()
+            || self.model_catalog_loading
+            || self.pending_model_selection.is_some()
+        {
+            editor.catalog_notice = "Catalog operation already in progress.".into();
+            return;
+        }
+        if self.active_run || self.worker.is_some() {
+            editor.catalog_notice = "Wait for the active run to finish before refreshing.".into();
+            return;
+        }
+        self.start_settings_catalog(crate::model_catalog::CachePreference::RefreshAllowStale, ui);
+    }
+
+    fn start_settings_catalog(
+        &mut self,
+        preference: crate::model_catalog::CachePreference,
+        ui: &mut state::MissionControlState,
+    ) {
+        let Some(editor) = &mut ui.modals.settings_editor else {
+            return;
+        };
+        let paths = self.config.paths.clone();
+        match super::completion_worker::CompletionWorker::spawn(
+            "magi-settings-catalog",
+            self.events.clone(),
+            move || {
+                let catalog = crate::model_catalog::load_aggregated_catalog(&paths, preference);
+                Ok(crate::model_catalog::CatalogForUi {
+                    entries: catalog.entries,
+                    stale: catalog.stale,
+                    notice: (!catalog.notices.is_empty()).then(|| catalog.notices.join("; ")),
+                })
+            },
+        ) {
+            Ok(worker) => {
+                self.settings_persistence.catalog = Some(worker);
+                editor.catalog_loading = true;
+                editor.catalog_notice = match preference {
+                    crate::model_catalog::CachePreference::CacheOnly => "Loading cached catalog…",
+                    _ => "Refreshing catalog…",
+                }
+                .into();
+            }
+            Err(error) => editor.catalog_notice = format!("Catalog refresh failed: {error}"),
+        }
+    }
+
+    fn reap_settings_catalog(&mut self, ui: &mut state::MissionControlState) -> bool {
+        let Some(worker) = &mut self.settings_persistence.catalog else {
+            return false;
+        };
+        let result = worker.take_result();
+        let reaped = worker.ready_to_reap();
+        if reaped {
+            let _ = self.settings_persistence.catalog.take().unwrap().join();
+        }
+        if let Some(editor) = &mut ui.modals.settings_editor {
+            editor.catalog_loading = !reaped;
+        }
+        let Some(result) = result else {
+            return reaped;
+        };
+        match result {
+            Ok(catalog) => {
+                if let Some(editor) = &mut ui.modals.settings_editor {
+                    editor.set_catalog(&catalog);
+                }
+                self.model_catalog_cache = Some(catalog);
+            }
+            Err(error) => {
+                if let Some(editor) = &mut ui.modals.settings_editor {
+                    editor.catalog_notice = format!("Catalog refresh failed: {error}");
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn start_settings_persistence(
         &mut self,
         change: SettingsChange,
@@ -201,12 +376,16 @@ impl MissionControlApp {
         match handle {
             Ok(handle) => {
                 self.settings_persistence.next_request_id += 1;
+                ui.status = if matches!(change, SettingsChange::EditorLoad(_)) {
+                    "Loading settings…".into()
+                } else {
+                    "Saving settings…".into()
+                };
                 self.settings_persistence.worker = Some(SettingsWorker {
                     request_id: self.settings_persistence.next_request_id,
                     change,
                     handle,
                 });
-                ui.status = "saving settings…".into();
             }
             Err(error) => ui.status = format!("failed to start settings persistence: {error}"),
         }
@@ -216,20 +395,46 @@ impl MissionControlApp {
         &mut self,
         ui: &mut state::MissionControlState,
     ) -> bool {
+        let catalog_changed = self.reap_settings_catalog(ui);
         let Some(worker) = self.settings_persistence.worker.as_mut() else {
-            return false;
+            return catalog_changed;
         };
         let result = worker.handle.take_result();
         let change = worker.change.clone();
+        let mut editor_unblocked = false;
         if worker.handle.ready_to_reap()
             && let Some(worker) = self.settings_persistence.worker.take()
         {
             // The outcome was taken above; only reap a finished thread.
             let _ = worker.handle.join();
+            if let Some(editor) = &mut ui.modals.settings_editor {
+                editor.busy = false;
+                editor_unblocked = true;
+            }
         }
         let Some(result) = result else {
-            return false;
+            return editor_unblocked || catalog_changed;
         };
+        if matches!(
+            change,
+            SettingsChange::EditorLoad(_) | SettingsChange::EditorSave { .. }
+        ) {
+            if let Some(editor) = &mut ui.modals.settings_editor {
+                match result {
+                    Ok(settings) => {
+                        if matches!(change, SettingsChange::EditorLoad(_)) {
+                            editor.loaded(&settings);
+                        } else {
+                            editor.mark_saved();
+                        }
+                    }
+                    Err(error) => editor.notice = format!("Settings operation failed: {error}"),
+                }
+                editor.busy = self.settings_persistence.is_pending();
+                ui.status = editor.notice.clone();
+            }
+            return true;
+        }
         match result {
             Ok(settings) => {
                 change.set_row(ui, true);
@@ -260,6 +465,9 @@ impl MissionControlApp {
                     _ => {}
                 }
                 ui.status = match change {
+                    SettingsChange::EditorLoad(_) | SettingsChange::EditorSave { .. } => {
+                        unreachable!("editor outcomes handled above")
+                    }
                     SettingsChange::Mcp { .. } => {
                         "MCP server setting saved; takes effect next magi-code launch".into()
                     }
@@ -298,5 +506,206 @@ impl MissionControlApp {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::settings_editor::SettingsEditor;
+
+    #[test]
+    fn settings_editor_loads_disk_catalog_without_network_even_when_stale_or_missing() {
+        for cache_age in [None, Some(0), Some(48)] {
+            let temp = tempfile::tempdir().unwrap();
+            let (sender, receiver) = bounded::<TuiEvent>(1);
+            drop(receiver);
+            let mut app = super::super::tests::test_app(&temp, sender);
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let custom = crate::config::CustomProviderConfig {
+                base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+                api_key_env_var: None,
+                label: "Local".into(),
+                models_dev_provider: None,
+                fast_mode: None,
+                use_responses_endpoint: false,
+                supports_text_verbosity: false,
+                reasoning_protocol: Default::default(),
+                extra_models: Vec::new(),
+                request_headers: Default::default(),
+            };
+            crate::config::write_settings(
+                &app.config.paths,
+                &Settings {
+                    custom_providers: std::collections::BTreeMap::from([("local".into(), custom)]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            if let Some(hours) = cache_age {
+                for provider in ["local", "openai-codex", "anthropic"] {
+                    crate::model_catalog::write_catalog_cache_for_configured_provider(
+                        &app.config.paths,
+                        provider,
+                        &[crate::model_catalog::ModelCatalogEntry::new(
+                            provider,
+                            "disk-model",
+                        )],
+                    )
+                    .unwrap();
+                    if hours > 0 {
+                        let path =
+                            crate::model_catalog::catalog_cache_path(&app.config.paths, provider)
+                                .unwrap();
+                        let mut cache: serde_json::Value =
+                            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                        cache["expires_at"] =
+                            serde_json::json!(chrono::Utc::now() - chrono::Duration::hours(hours));
+                        std::fs::write(path, serde_json::to_vec(&cache).unwrap()).unwrap();
+                    }
+                }
+            }
+            assert!(app.model_catalog_cache.is_none());
+            let mut ui = state::MissionControlState::default();
+            app.load_settings_editor(SettingsScope::Global, &mut ui);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.settings_persistence.is_pending()
+                || app.settings_persistence.catalog_pending()
+            {
+                app.reap_settings_persistence_worker(&mut ui);
+                assert!(
+                    Instant::now() < deadline,
+                    "cache-only settings load timed out"
+                );
+                thread::yield_now();
+            }
+            let editor = ui.modals.settings_editor.as_ref().unwrap();
+            assert!(!editor.catalog_loading);
+            if cache_age.is_some() {
+                for provider in ["local", "openai-codex", "anthropic"] {
+                    assert!(
+                        editor
+                            .models
+                            .iter()
+                            .any(|(id, _)| id == &format!("{provider}/disk-model"))
+                    );
+                }
+                assert_eq!(
+                    app.model_catalog_cache.as_ref().unwrap().stale,
+                    cache_age == Some(48)
+                );
+                if cache_age == Some(48) {
+                    assert!(editor.catalog_notice.contains("stale"));
+                    assert!(!editor.catalog_notice.contains("failed"));
+                }
+            } else {
+                assert!(editor.models.is_empty());
+            }
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_failure_reconciles_without_wake_and_preserves_drafts_and_rows() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        drop(receiver);
+        let mut app = super::super::tests::test_app(&temp, sender.clone());
+        let mut ui = state::MissionControlState::default();
+        let mut editor = SettingsEditor::loading(SettingsScope::Project);
+        editor.loaded(&Settings::default());
+        editor.fields[0].value = serde_json::json!(true);
+        editor.models = vec![("provider/model".into(), "Model".into())];
+        let changes = editor.changes();
+        ui.modals.settings_editor = Some(editor);
+        app.settings_persistence.catalog = Some(
+            super::super::completion_worker::CompletionWorker::spawn(
+                "catalog-test-failure",
+                sender,
+                || Err("offline".into()),
+            )
+            .unwrap(),
+        );
+        app.refresh_settings_catalog(&mut ui);
+        assert!(
+            ui.modals
+                .settings_editor
+                .as_ref()
+                .unwrap()
+                .catalog_notice
+                .contains("already in progress")
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while app.settings_persistence.catalog_pending() {
+            app.reap_settings_persistence_worker(&mut ui);
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let editor = ui.modals.settings_editor.as_ref().unwrap();
+        assert!(!editor.catalog_loading);
+        assert!(editor.catalog_notice.contains("offline"));
+        assert_eq!(editor.changes(), changes);
+        assert_eq!(editor.models.len(), 1);
+        assert_eq!(editor.scope, SettingsScope::Project);
+    }
+
+    #[test]
+    fn catalog_completion_keeps_draft_exclusions_and_other_tabs() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = super::super::tests::test_app(&temp, sender.clone());
+        let mut ui = state::MissionControlState::default();
+        let mut editor = SettingsEditor::loading(SettingsScope::Global);
+        editor.loaded(&Settings::default());
+        editor.fields[0].value = serde_json::json!(true);
+        editor
+            .fields
+            .iter_mut()
+            .find(|f| f.path == "providers.catalog.disabled")
+            .unwrap()
+            .value = serde_json::json!(["openai-codex/model"]);
+        let changes = editor.changes();
+        ui.modals.settings_editor = Some(editor);
+        app.settings_persistence.catalog = Some(
+            super::super::completion_worker::CompletionWorker::spawn(
+                "catalog-test-success",
+                sender,
+                || {
+                    Ok(crate::model_catalog::CatalogForUi {
+                        entries: vec![crate::model_catalog::ModelCatalogEntry::new_codex("model")],
+                        stale: true,
+                        notice: Some("stale catalog".into()),
+                    })
+                },
+            )
+            .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while app.settings_persistence.catalog_pending() {
+            app.reap_settings_persistence_worker(&mut ui);
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let editor = ui.modals.settings_editor.as_ref().unwrap();
+        assert_eq!(editor.changes(), changes);
+        assert!(!editor.model_enabled("openai-codex/model"));
+        assert_eq!(editor.tab, 0);
+        assert!(editor.catalog_notice.contains("stale"));
+        assert_eq!(app.model_catalog_cache.as_ref().unwrap().entries.len(), 1);
+        app.active_run = true;
+        app.refresh_settings_catalog(&mut ui);
+        assert!(!app.settings_persistence.catalog_pending());
+        assert!(
+            ui.modals
+                .settings_editor
+                .as_ref()
+                .unwrap()
+                .catalog_notice
+                .contains("active run")
+        );
     }
 }

@@ -153,11 +153,12 @@ impl MissionControlApp {
                 | input::InputAction::SelectSession(_)
                 | input::InputAction::PreviewTheme(_)
                 | input::InputAction::ConfirmTheme
+                | input::InputAction::SettingsEditorKey(_)
+                | input::InputAction::SettingsEditorMouse(..)
                 | input::InputAction::SetSkillEnabled { .. }
                 | input::InputAction::SetMcpServerEnabled { .. }
                 | input::InputAction::SetToolEnabled { .. }
                 | input::InputAction::SetSubagentProfileEnabled { .. }
-                | input::InputAction::SetModelEnabled { .. }
                 | input::InputAction::PrimaryAgentSelectionChanged(_)
                 | input::InputAction::ThinkingLevelSelectionChanged(_)
                 | input::InputAction::SelectConnectProvider(_)
@@ -167,7 +168,7 @@ impl MissionControlApp {
                 | input::InputAction::SubmitConnectProviderStep
                 | input::InputAction::SubmitOAuthFallback
                 | input::InputAction::ConfirmRewind
-                | input::InputAction::OpenSetModel
+                | input::InputAction::OpenModel
         ) {
             ui_state.status = reason.to_string();
             return true;
@@ -184,6 +185,25 @@ impl MissionControlApp {
             return AppControlFlow::Continue;
         }
         match action {
+            input::InputAction::SettingsEditorKey(key) => {
+                self.handle_settings_editor_key(key, ui_state)
+            }
+            input::InputAction::SettingsEditorMouse(mouse, area) => {
+                if let Some(editor) = &mut ui_state.modals.settings_editor {
+                    let request = editor.mouse(mouse, area);
+                    if matches!(
+                        request,
+                        crate::tui::settings_editor::EditorRequest::RefreshCatalog
+                    ) {
+                        self.refresh_settings_catalog(ui_state);
+                    }
+                }
+            }
+            input::InputAction::SettingsEditorPaste(text) => {
+                if let Some(editor) = &mut ui_state.modals.settings_editor {
+                    editor.insert_paste(&text.into_inner());
+                }
+            }
             input::InputAction::Submit(prompt) => {
                 if self.submit(prompt, ui_state, context.receiver, context.last_area)
                     && self.update_restart.is_some()
@@ -221,12 +241,6 @@ impl MissionControlApp {
             }
             input::InputAction::ToggleSubagentsSettingsScope => {
                 self.toggle_subagents_settings_scope(ui_state, context.last_area);
-            }
-            input::InputAction::SetModelEnabled { id, enabled } => {
-                self.set_model_enabled(&id, enabled, ui_state);
-            }
-            input::InputAction::ToggleModelsSettingsScope => {
-                self.toggle_models_settings_scope(ui_state, context.last_area);
             }
             input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
                 self.persist_primary_agent_selection(selected_id.as_deref(), ui_state);
@@ -365,7 +379,7 @@ impl MissionControlApp {
                     ui_state.status = "startup prompt cancelled".to_string();
                 }
             }
-            input::InputAction::OpenSetModel => {
+            input::InputAction::OpenModel => {
                 if self.active_run || self.worker.is_some() {
                     ui_state.status = "cannot change model while a prompt is running".to_string();
                 } else {

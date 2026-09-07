@@ -307,7 +307,7 @@ pub(crate) fn configure_custom_provider(
     config::upsert_custom_provider(paths, &id, config)?;
     Ok(LoginResult {
         message: format!(
-            "Custom provider '{label}' ({id}) configured. {auth_message} Next: run /setmodel {id}/<model-name>."
+            "Custom provider '{label}' ({id}) configured. {auth_message} Next: use /settings → Models → Refresh catalog, then /model {id}/<model-name>."
         ),
     })
 }

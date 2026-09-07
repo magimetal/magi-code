@@ -13,6 +13,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 | Settings exports | `settings.rs` |
 | Models and defaults | `settings/core.rs`, `settings/agent.rs`, `settings/providers.rs`, `settings/services.rs`, `settings/tools.rs` |
 | Mutations and scoped writes | `settings/mutations.rs`, `settings/persistence.rs`, `settings/json.rs` |
+| `/settings` allowed fields, scoped loading and validated batch saves | `settings/editor.rs`, `settings/tests/editor.rs` |
 | Validation and wire representation | `settings/validation.rs`, `settings/wire.rs` |
 | MCP definition loading, expansion, and approvals | `settings/mcp.rs` |
 | Credential classification/storage | `auth.rs` |
@@ -24,7 +25,9 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 - Keep `settings.rs` as the facade and implementation modules private; expose settings types through the existing intentional re-exports.
 - `settings.json` is non-secret. Credential readiness checks and token refresh are different operations; do not make inspection unexpectedly refresh credentials.
 - Preserve unknown fields through the settings mutation helpers instead of serializing a fresh typed settings object over the file.
-- Fast settings (`fast`) and appearance are global-only. Project mutations must not reintroduce those overrides; consult `settings/persistence.rs` and merge tests.
+- `/settings` accepts only its allowed paths and patches changed fields into the latest scoped JSON under storage locks. Validate the complete merged result before writing; image provider/model changes must save together. Global editing excludes project overrides; project editing includes inherited values.
+- The Models tab saves `providers.catalog.disabled` as a draft list in the selected scope. Preserve explicit empty project lists (they override global exclusions), unknown catalog fields, and exclusions for models absent from the current catalog.
+- Fast settings (`fast`) and theme appearance (`interface.appearance`) are global-only; `/settings` Appearance fields use `interface.tui` and support project overrides. Consult `settings/persistence.rs` and merge tests.
 - MCP definitions load from `root/.mcp.json` then exact-cwd `.mcp.json`; project entries replace whole same-name servers. Discovery parses structural fields for all definitions; only enabled entries expand `${VAR}` / `${VAR:-default}` once and validate runtime fields. Missing variables in disabled entries do not block loading, but structural errors can. Old settings definitions are ignored, never migrated automatically.
 - MCP servers default disabled. Only global `capabilities.mcp_approvals[canonical_source_path][name]` booleans grant approval; project settings and definition `enabled` fields cannot. Enabling expands and validates the winning definition before persisting approval. Toggle writes apply next launch. Approval is path/name-based, not fingerprint-bound; edits at the same path and name retain approval.
 - Preserve mutex, cross-process lock, permissions, atomic-replacement, and symlink checks at the storage boundary.

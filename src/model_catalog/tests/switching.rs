@@ -231,7 +231,7 @@ fn model_catalog_no_cache_failure_does_not_persist() {
     assert!(
         error
             .to_string()
-            .contains("openai-codex model discovery unavailable")
+            .contains("use /settings → Models → Refresh catalog")
     );
     assert_eq!(
         crate::config::read_settings(&paths)

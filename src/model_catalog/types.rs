@@ -179,5 +179,9 @@ pub struct CatalogLoadResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CachePreference {
+    /// Read persisted entries, including stale ones; never fetch or refresh credentials.
+    CacheOnly,
     AllowStale,
+    /// Fetch live entries even when the cache is fresh; retain fallback on failure.
+    RefreshAllowStale,
 }

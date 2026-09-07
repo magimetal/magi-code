@@ -30,7 +30,7 @@ const SHORTCUTS: [(&str, &str); 10] = [
     ("[Alt-P]", "Cycle primary agent"),
     ("[Alt-1/2]", "Activity / Summary tab"),
     ("/skills", "Manage global / project skills"),
-    ("/models", "Manage available models"),
+    ("/settings", "Edit settings / model availability"),
     (
         "/summarize-start | /summarize-stop",
         "Start / stop Summary agent",

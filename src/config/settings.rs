@@ -1,5 +1,6 @@
 mod agent;
 mod core;
+mod editor;
 mod helpers;
 mod json;
 mod mcp;
@@ -32,6 +33,8 @@ pub use core::{
     TextVerbosity,
 };
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
+#[allow(unused_imports)]
+pub(crate) use editor::{EDITABLE_SETTINGS_PATHS, load_settings_editor, save_settings_editor};
 #[cfg(test)]
 pub(crate) use providers::{
     DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS,

@@ -11,6 +11,62 @@ use std::{fs, sync::Arc};
 use tempfile::TempDir;
 
 #[test]
+fn explicit_catalog_refresh_fetches_configured_provider_with_absent_empty_or_fresh_cache() {
+    for cached_model in [None, Some(""), Some("old-model")] {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let (url, server) = spawn_model_catalog_server("new-model");
+        let mut custom = super::custom_provider_config_with_models_dev_provider(None);
+        custom.base_url = url;
+        custom.api_key_env_var = None;
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([(
+                    "local".to_string(),
+                    custom.clone(),
+                )]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if let Some(model) = cached_model {
+            let entries = if model.is_empty() {
+                Vec::new()
+            } else {
+                vec![super::super::ModelCatalogEntry::new("local", model)]
+            };
+            super::super::cache::write_custom_provider_catalog_cache(
+                &paths, "local", &custom, &entries,
+            )
+            .unwrap();
+        }
+        let mut models_dev = ModelsDevLookup {
+            attempted: true,
+            value: Some(serde_json::json!({})),
+        };
+        let catalog = load_aggregated_catalog_with_models_dev(
+            &paths,
+            CachePreference::RefreshAllowStale,
+            &mut models_dev,
+        );
+        server.join().unwrap();
+        let models: Vec<_> = catalog
+            .entries
+            .iter()
+            .filter(|entry| entry.provider == "local")
+            .map(|entry| entry.model.as_str())
+            .collect();
+        assert_eq!(
+            models,
+            ["new-model"],
+            "cache={cached_model:?}; {:?}",
+            catalog.notices
+        );
+    }
+}
+
+#[test]
 fn aggregated_catalog_reports_settings_and_auth_read_failures() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));

@@ -27,8 +27,6 @@ pub(super) struct ModalKeyViewports {
     pub(super) tools_scope_visible: bool,
     pub(super) subagents_modal: Option<PickerViewport>,
     pub(super) subagents_scope_visible: bool,
-    pub(super) models_modal: Option<PickerViewport>,
-    pub(super) models_scope_visible: bool,
     pub(super) theme_picker: Option<PickerViewport>,
     pub(super) theme_query_visible: bool,
 }
@@ -39,6 +37,9 @@ pub(super) fn classify_modal_key(
     viewports: ModalKeyViewports,
 ) -> Option<super::InputCommand> {
     match state.top_modal()? {
+        ModalKind::Settings => Some(super::InputCommand::action(
+            super::InputAction::SettingsEditorKey(key),
+        )),
         ModalKind::SubagentViewer => {
             Some(classify_subagent_viewer_key(key, viewports.subagent_viewer))
         }
@@ -74,13 +75,6 @@ pub(super) fn classify_modal_key(
             super::SettingsModalKind::Subagents,
             viewports.subagents_modal,
             viewports.subagents_scope_visible,
-        )),
-        ModalKind::Models => Some(classify_settings_modal_key(
-            key,
-            state,
-            super::SettingsModalKind::Models,
-            viewports.models_modal,
-            viewports.models_scope_visible,
         )),
         ModalKind::Usage => Some(classify_system_scroll_modal_key(
             key,
@@ -714,7 +708,6 @@ fn classify_settings_modal_key(
                 super::SettingsModalKind::Subagents => {
                     super::InputAction::ToggleSubagentsSettingsScope
                 }
-                super::SettingsModalKind::Models => super::InputAction::ToggleModelsSettingsScope,
             })
         }
         (KeyCode::Up, KeyModifiers::NONE) => viewport
@@ -784,21 +777,6 @@ fn classify_settings_modal_key(
                     .map(|(key, enabled)| {
                         (
                             super::InputAction::SetSubagentProfileEnabled {
-                                id: key.clone(),
-                                enabled,
-                            },
-                            super::ModalCommand::SetSettingRow { kind, key, enabled },
-                        )
-                    }),
-                super::SettingsModalKind::Models => state
-                    .modals
-                    .models_modal
-                    .as_ref()
-                    .and_then(|modal| modal.rows.get(modal.selected))
-                    .map(|row| (row.id.clone(), !row.enabled))
-                    .map(|(key, enabled)| {
-                        (
-                            super::InputAction::SetModelEnabled {
                                 id: key.clone(),
                                 enabled,
                             },

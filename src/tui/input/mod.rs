@@ -184,6 +184,9 @@ impl fmt::Debug for RedactedInputText {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InputAction {
     None,
+    SettingsEditorKey(crossterm::event::KeyEvent),
+    SettingsEditorMouse(crossterm::event::MouseEvent, ratatui::layout::Rect),
+    SettingsEditorPaste(RedactedInputText),
     Submit(String),
     SelectModel(String),
     SelectSession(String),
@@ -197,8 +200,6 @@ pub(crate) enum InputAction {
     ToggleToolsSettingsScope,
     SetSubagentProfileEnabled { id: String, enabled: bool },
     ToggleSubagentsSettingsScope,
-    SetModelEnabled { id: String, enabled: bool },
-    ToggleModelsSettingsScope,
     PrimaryAgentSelectionChanged(Option<String>),
     ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel),
     SelectConnectProvider(String),
@@ -232,7 +233,7 @@ pub(crate) enum InputAction {
     CancelRewind,
     CancelRunningPrompt,
     CancelStartupPrompt,
-    OpenSetModel,
+    OpenModel,
     Exit,
 }
 
@@ -429,7 +430,6 @@ pub(crate) enum SettingsModalKind {
     Mcp,
     Tools,
     Subagents,
-    Models,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -587,7 +587,6 @@ pub(crate) struct KeyViewports {
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
     pub(crate) subagent_viewer: Option<SystemPromptViewport>,
-    pub(crate) models_modal: Option<PickerViewport>,
     pub(crate) skills_modal: Option<PickerViewport>,
     pub(crate) skills_scope_visible: bool,
     pub(crate) mcp_modal: Option<PickerViewport>,
@@ -595,7 +594,6 @@ pub(crate) struct KeyViewports {
     pub(crate) tools_scope_visible: bool,
     pub(crate) subagents_modal: Option<PickerViewport>,
     pub(crate) subagents_scope_visible: bool,
-    pub(crate) models_scope_visible: bool,
     pub(crate) theme_picker: Option<PickerViewport>,
     pub(crate) theme_query_visible: bool,
 }
@@ -611,8 +609,6 @@ fn test_default_key_viewports() -> KeyViewports {
         logout_confirmation_action_row: Some(Rect::new(0, 0, 1, 1)),
         model_picker: Some(DEFAULT_PICKER_VIEWPORT),
         sessions_modal: Some(DEFAULT_SESSION_PICKER_VIEWPORT),
-        models_modal: Some(DEFAULT_PICKER_VIEWPORT),
-        models_scope_visible: true,
         skills_modal: Some(DEFAULT_PICKER_VIEWPORT),
         skills_scope_visible: true,
         mcp_modal: Some(DEFAULT_PICKER_VIEWPORT),
@@ -699,7 +695,6 @@ fn classify_key_inner_at(
     let mcp_modal_viewport = viewports.mcp_modal.map(PickerViewport::safe);
     let tools_modal_viewport = viewports.tools_modal.map(PickerViewport::safe);
     let subagents_modal_viewport = viewports.subagents_modal.map(PickerViewport::safe);
-    let models_modal_viewport = viewports.models_modal.map(PickerViewport::safe);
     let sessions_modal_viewport = viewports.sessions_modal.map(SessionPickerViewport::safe);
     let theme_picker_viewport = viewports.theme_picker.map(PickerViewport::safe);
     let modal_viewports = modal::ModalKeyViewports {
@@ -726,8 +721,6 @@ fn classify_key_inner_at(
         tools_scope_visible: viewports.tools_scope_visible,
         subagents_modal: subagents_modal_viewport,
         subagents_scope_visible: viewports.subagents_scope_visible,
-        models_modal: models_modal_viewport,
-        models_scope_visible: viewports.models_scope_visible,
         theme_picker: theme_picker_viewport,
         theme_query_visible: viewports.theme_query_visible,
     };
@@ -1094,7 +1087,7 @@ fn classify_keybinding_action(
             DisplayCommand::Focus(FocusCommand::ToggleActivityColumn),
             true,
         )),
-        KeyCommand::OpenSetModel => InputCommand::action(InputAction::OpenSetModel),
+        KeyCommand::OpenModel => InputCommand::action(InputAction::OpenModel),
         KeyCommand::FocusTranscriptLayout => {
             InputCommand::display(DisplayCommand::Focus(FocusCommand::TranscriptLayout))
         }
@@ -1320,6 +1313,11 @@ pub(crate) fn classify_paste_with_all_viewports(
     if text.is_empty() {
         return InputCommand::None;
     }
+    if state.modals.settings_editor.is_some() {
+        return InputCommand::action(InputAction::SettingsEditorPaste(RedactedInputText::new(
+            text.to_string(),
+        )));
+    }
     let viewport = viewports.prompt.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
     if modal_field_accepts_paste(state) {
         return InputCommand::action(InputAction::InsertConnectProviderText(
@@ -1351,6 +1349,9 @@ pub(crate) fn classify_oversized_paste(state: &MissionControlState) -> InputComm
 }
 
 pub(crate) fn modal_field_accepts_paste(state: &MissionControlState) -> bool {
+    if let Some(editor) = &state.modals.settings_editor {
+        return !editor.busy && editor.editing.is_some();
+    }
     state
         .modals
         .connect_provider
@@ -1370,12 +1371,12 @@ pub(crate) fn input_accepts_paste(state: &MissionControlState) -> bool {
 
 pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
     state.is_prompt_focused()
+        && state.modals.settings_editor.is_none()
         && !state.session_picker_visible()
         && !state.skills_modal_visible()
         && !state.mcp_modal_visible()
         && !state.tools_modal_visible()
         && !state.subagents_modal_visible()
-        && !state.models_modal_visible()
         && !state.theme_picker_visible()
         && !state.system_prompt_modal_visible()
         && !state.usage_modal_visible()

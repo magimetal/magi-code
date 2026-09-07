@@ -14,12 +14,12 @@ pub enum BuiltInCommand {
     SummarizeStart,
     SummarizeStop,
     Theme,
+    Settings,
     New,
     Changes,
     Rewind,
     Export,
     Model,
-    Models,
     Usage,
     Mcp,
     Tools,
@@ -62,12 +62,12 @@ impl BuiltInCommand {
         Self::SummarizeStart,
         Self::SummarizeStop,
         Self::Theme,
+        Self::Settings,
         Self::New,
         Self::Changes,
         Self::Rewind,
         Self::Export,
         Self::Model,
-        Self::Models,
         Self::Usage,
         Self::Mcp,
         Self::Tools,
@@ -90,13 +90,13 @@ impl BuiltInCommand {
             Self::SummarizeStart => "summarize-start",
             Self::SummarizeStop => "summarize-stop",
             Self::Theme => "theme",
+            Self::Settings => "settings",
             Self::New => "new",
             Self::Changes => "changes",
             Self::Rewind => "rewind",
             Self::Export => "export",
-            Self::Model => "setmodel",
+            Self::Model => "model",
 
-            Self::Models => "models",
             Self::Usage => "usage",
             Self::Mcp => "mcp",
             Self::Tools => "tools",
@@ -121,6 +121,7 @@ impl BuiltInCommand {
             Self::SummarizeStart => "start the session summary",
             Self::SummarizeStop => "stop the session summary",
             Self::Theme => "preview and save the Mission Control theme",
+            Self::Settings => "edit global or project settings",
             Self::Changes => "show rewindable local filesystem changes for this session",
             Self::Rewind => "rewind to a prior prompt: conversation, files, or both",
             Self::Export => {
@@ -128,7 +129,6 @@ impl BuiltInCommand {
             }
             Self::Model => "select a provider-qualified model",
 
-            Self::Models => "manage model availability",
             Self::Usage => "show provider usage and quota remaining",
             Self::Mcp => "manage MCP server availability",
             Self::Tools => "manage session tool availability",
@@ -280,7 +280,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_slash_command("/setmodel zai/glm-5.2", &registry),
+            parse_slash_command("/model zai/glm-5.2", &registry),
             ParsedSlashCommand::BuiltIn {
                 command: BuiltInCommand::Model,
                 arg: Some("zai/glm-5.2")
@@ -288,10 +288,7 @@ mod tests {
         );
         assert_eq!(
             parse_slash_command("/models", &registry),
-            ParsedSlashCommand::BuiltIn {
-                command: BuiltInCommand::Models,
-                arg: None
-            }
+            ParsedSlashCommand::Unknown { token: "/models" }
         );
         assert_eq!(
             parse_slash_command("/usage", &registry),
@@ -302,14 +299,14 @@ mod tests {
         );
         assert_eq!(
             parse_slash_command("/model", &registry),
-            ParsedSlashCommand::Unknown { token: "/model" }
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::Model,
+                arg: None
+            }
         );
         assert_eq!(
             parse_slash_command("/models zai/glm-5.2", &registry),
-            ParsedSlashCommand::BuiltIn {
-                command: BuiltInCommand::Models,
-                arg: Some("zai/glm-5.2")
-            }
+            ParsedSlashCommand::Unknown { token: "/models" }
         );
         assert_eq!(
             parse_slash_command("/missing arg", &registry),
@@ -348,13 +345,13 @@ mod tests {
                 "login",
                 "logout",
                 "mcp",
-                "models",
+                "model",
                 "new",
                 "prune-sessions",
                 "quit",
                 "rewind",
                 "sessions",
-                "setmodel",
+                "settings",
                 "skills",
                 "subagents",
                 "summarize-start",
@@ -402,10 +399,7 @@ mod tests {
             registry.get("/rewind").map(|command| command.command),
             Some(BuiltInCommand::Rewind)
         );
-        assert_eq!(
-            registry.get("/models").map(|command| command.command),
-            Some(BuiltInCommand::Models)
-        );
+        assert_eq!(registry.get("/models").map(|command| command.command), None);
         assert_eq!(
             registry.get("/usage").map(|command| command.command),
             Some(BuiltInCommand::Usage)
@@ -415,8 +409,12 @@ mod tests {
             Some(BuiltInCommand::Mcp)
         );
         assert_eq!(
-            registry.get("/setmodel").map(|command| command.command),
+            registry.get("/model").map(|command| command.command),
             Some(BuiltInCommand::Model)
+        );
+        assert_eq!(
+            parse_slash_command("/setmodel", &registry),
+            ParsedSlashCommand::Unknown { token: "/setmodel" }
         );
         assert_eq!(
             registry
@@ -450,7 +448,7 @@ mod tests {
             registry.get("/quit").map(|command| command.command),
             Some(BuiltInCommand::Quit)
         );
-        for removed in ["/model", "/session", "/resume", "/skill:review"] {
+        for removed in ["/setmodel", "/session", "/resume", "/skill:review"] {
             assert!(
                 registry.get(removed).is_none(),
                 "{removed} should be absent"

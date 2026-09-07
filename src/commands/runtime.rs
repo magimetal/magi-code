@@ -31,7 +31,7 @@ pub(crate) fn switch_shell_model(
     let config = state
         .config
         .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("/setmodel requires loaded runtime config"))?;
+        .ok_or_else(|| anyhow::anyhow!("/model requires loaded runtime config"))?;
     let result = switch_model_selection(&config.paths, &state.auth_state, model_id)?;
     refresh_runtime_provider_selection(state, &result.provider, &result.model)?;
     Ok(result)

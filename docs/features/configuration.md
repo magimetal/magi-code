@@ -14,6 +14,43 @@ Use `$MC_HOME/settings.json` (otherwise `~/.magi-code/settings.json`) for global
 
 Keep API keys, OAuth/refresh tokens, account ids, bearer headers, auth metadata, and primary-agent prompt bodies out of settings. See [Provider authentication](provider-authentication.md) for login and credential storage.
 
+## Edit settings in Mission Control
+
+Run `/settings` to open the editor. It starts in **Global** scope; **Project** shows project overrides together with inherited global values. The paths above apply. Only changed fields are written, and only after an explicit save. Restart magi-code to apply saved changes; they do not refresh the running session.
+
+| Tab | Settings |
+| --- | --- |
+| Context | **Compaction:** automatic compaction, auto-compact thresholds, subagent auto compact limit, and compaction provider/model overrides. **Fallback context:** fallback context budgets. **Skill directories:** additional skill directories. |
+| Agent settings | **Subagents:** outside-project access and nesting depth. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
+| Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
+| Tools | **Output compression:** compress tool output. **View image:** image access/size limits and image provider/model. |
+| Other | **Integrations:** Herdr. **Appearance:** subagent card rows and whether file autocomplete respects gitignore. |
+
+Category headings are not selectable. The modal keeps the same height across tabs and value edits, sized for the longest tab including heading rows and limited by terminal height. Short terminals scroll the field list to keep the selection visible.
+
+Opening Models shows the existing cached catalog without requesting a refresh. If no models are cached, the empty list prompts you to use **Refresh catalog**. Only Enter on that button or a click requests a refresh from this tab. The application's separate startup catalog loading is unchanged.
+
+In Models, Up/Down selects the refresh button or a model; Enter activates it. Clicking the button refreshes through the existing catalog path without discarding drafts. Click a model to toggle its draft checkbox, or use the mouse wheel to scroll. Refresh is disabled while its worker runs; failures and stale-cache notices appear below the list. Model counts never enlarge the modal.
+
+| Key | Action |
+| --- | --- |
+| `Tab` | Next tab. Shift-Tab is ignored. |
+| `Up` / `Down` | Select a field. |
+| `Enter` / `Space` | Toggle a checkbox, edit a value, or open a model picker. |
+| `Enter` while editing | Accept the value into the draft; does not save. |
+| `Esc` while editing | Cancel that value edit. |
+| `Ctrl-S` outside a value edit | Validate and save all changed fields across tabs. |
+| `Ctrl-G` outside a value edit | Switch Global / Project; blocked while changes are unsaved. |
+| `Esc` outside a value edit | Close; with unsaved changes, press again to discard. Any other key cancels discard confirmation. |
+
+Field help gives valid values and blank-value behavior. Separate skill directories with semicolons; blank clears the list. Invalid settings are not saved. Credentials and arbitrary JSON are not editable here; use `/login` for authentication, `/theme` for colors, and the settings file for fields not listed.
+
+Compaction, Summary, Session titles, and View image each have one model picker. Up/Down selects one enabled cached model; Home/End jumps to the first/last choice. Enter accepts into the draft, then Ctrl-S saves both provider and model together. Esc cancels; Tab or Ctrl-G cancels the unaccepted choice before navigating. Choices respect the current scope's unsaved Models-tab toggles, without refreshing on entry. Existing disabled or missing selections still display their stored values but are not selectable options.
+
+Compaction and Summary offer **Use active conversation model**; View image offers **No image model override**. Title selection can be cleared only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** is the automatic compaction count cap per run, including main-agent runs; blank uses 4 and 0 removes the cap.
+
+## Settings file example
+
 A small global settings file:
 
 ```json
@@ -78,7 +115,7 @@ Project settings:
 
 The result uses `openai-codex/repo-model`, keeps global Fast on and Bash absolute paths enabled, disables shell expansion, and clears the disabled-subagent list for this cwd.
 
-Startup does not create project settings. In Mission Control, `/skills`, `/tools`, `/subagents`, and `/models` use `Tab` to select Global or Project scope and create the project file on its first mutation. Most other settings/CLI writes remain global. Invalid project JSON fails startup with the local file path.
+Startup does not create project settings. In Mission Control, `/skills`, `/tools`, and `/subagents` use `Tab` to select Global or Project scope; `/settings` uses `Ctrl-G`. The project file is created on its first saved change. Most other settings/CLI writes remain global. Invalid project JSON fails startup with the local file path.
 
 ## Model and provider options
 
@@ -90,7 +127,7 @@ Startup does not create project settings. In Mission Control, `/skills`, `/tools
 | `providers.openai_codex.experimental_reasoning_updates` | Boolean, default `false`. Opts primary `gpt-6-astra` conversations into experimental in-history reasoning updates. Codex support is unverified; disable if rejected. |
 | `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`; overrides the legacy Codex value. Custom Responses providers require this value and both Responses/verbosity capabilities or omit the field. |
 | `providers.anthropic.cache_ttl` | Optional `"5m"` or `"1h"`; omission sends no cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
-| `providers.catalog.disabled` | Canonical `provider/model` ids, usually saved by `/models`. `/setmodel` marks and blocks these models without switching the active one; CLI `--model` bypasses the list. |
+| `providers.catalog.disabled` | Canonical `provider/model` ids, saved by `/settings` → Models. After restart, `/model` filters and blocks these models without switching the active one; CLI `--model` bypasses the list. |
 | `agent.primary_agent` | Profile id selected in Mission Control, or `null` for `None`; never the prompt body. |
 
 Thinking controls effort, not access to hidden reasoning, encrypted reasoning, chain-of-thought, or raw provider payloads. Known model profiles protect supported levels from generic catalog booleans:

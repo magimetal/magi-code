@@ -141,7 +141,7 @@ pub(super) fn read_settings_document_with_session_settings(
     Ok((document, session_settings))
 }
 
-fn parse_settings_document_with_session_settings(
+pub(super) fn parse_settings_document_with_session_settings(
     raw: serde_json::Value,
 ) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
     let session_settings = session_settings_from_value(&raw)?;
