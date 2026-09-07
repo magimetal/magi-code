@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.78.0] - 2026-09-07
+
 ### Added
 
 - Added cache-preserving reasoning-effort changes for primary OpenAI Responses `gpt-6-astra` conversations, with durable session replay and a disabled-by-default experimental Codex opt-in for the same model.
