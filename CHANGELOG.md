@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed OAuth MCP notification workers calling blocking authentication code inside the async runtime, which could panic and disrupt TUI typing. Background worker panics now preserve terminal input modes and report their source location after cleanup.
+
 ## [0.78.0] - 2026-09-07
 
 ### Added
