@@ -1109,6 +1109,7 @@ mod primary_agent_tests {
         #[cfg(unix)]
         make_session_read_only_on_tool_result: Option<PathBuf>,
         enqueue_steering_on_completed: Option<(AgentSteering, String)>,
+        recall_reserved_on_completed: Option<AgentSteering>,
     }
 
     impl crate::agent::AgentOutputSink for AutoCompactSink {
@@ -1135,6 +1136,15 @@ mod primary_agent_tests {
                 }
             }
             if matches!(event, OutputEvent::CompactionCompleted { .. }) {
+                if let Some(steering) = self.recall_reserved_on_completed.take() {
+                    assert_eq!(steering.pending_count(), 0);
+                    assert_eq!(
+                        steering.restore_pending_messages(|_| {
+                            panic!("projected follow-up must remain reserved until persistence")
+                        }),
+                        Ok(false)
+                    );
+                }
                 #[cfg(unix)]
                 if let Some(path) = self.make_session_read_only_on_completed.as_ref() {
                     use std::os::unix::fs::PermissionsExt;
@@ -2225,7 +2235,10 @@ mod primary_agent_tests {
             .try_enqueue("prioritize deterministic tests #git-status".to_string())
             .unwrap();
         let expected = steering.observe_collapsed().unwrap().text;
-        let mut sink = AutoCompactSink::default();
+        let mut sink = AutoCompactSink {
+            recall_reserved_on_completed: Some(steering.clone()),
+            ..AutoCompactSink::default()
+        };
 
         let output = run_auto_compact_fixture(
             &temp,
@@ -2239,6 +2252,7 @@ mod primary_agent_tests {
         .unwrap();
 
         let requests = server.join().unwrap().unwrap();
+        assert!(sink.recall_reserved_on_completed.is_none());
         assert_eq!(requests.len(), 3);
         let request = String::from_utf8_lossy(&requests[2]);
         assert!(request.contains("prioritize deterministic tests #git-status"));
@@ -2340,6 +2354,7 @@ mod primary_agent_tests {
             make_session_read_only_on_completed: Some(session.path().to_path_buf()),
             make_session_read_only_on_tool_result: None,
             enqueue_steering_on_completed: Some((steering.clone(), "later steering".to_string())),
+            recall_reserved_on_completed: Some(steering.clone()),
         };
 
         let error = run_auto_compact_fixture(
@@ -2363,6 +2378,13 @@ mod primary_agent_tests {
         assert!(error.contains("no provider continuation was sent"));
         assert_eq!(server.join().unwrap().unwrap().len(), 2);
         assert_eq!(steering.pending_count(), 2);
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                assert_eq!(text, "first steering\nlater steering");
+                true
+            }),
+            Ok(true)
+        );
         assert!(sink.events.iter().any(|event| matches!(
             event,
             OutputEvent::Diagnostic { level, message }
