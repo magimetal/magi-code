@@ -251,6 +251,7 @@ fn manual_old_fallback_tokens(items: &[ProviderConversationItem]) -> usize {
     items
         .iter()
         .map(|item| match item {
+            ProviderConversationItem::ReasoningSelection { .. } => 16,
             ProviderConversationItem::Message(message) => {
                 estimate_text_tokens(&message.content) + 4
             }

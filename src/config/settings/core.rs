@@ -92,6 +92,9 @@ impl OpenAiResponsesSettings {
 pub struct OpenAiCodexSettings {
     #[serde(default)]
     pub text_verbosity: TextVerbosity,
+    /// Unverified Codex support; disabled unless explicitly requested.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub experimental_reasoning_updates: bool,
 }
 
 impl OpenAiCodexSettings {

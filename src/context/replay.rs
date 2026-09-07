@@ -368,6 +368,11 @@ impl ConversationReplayBuilder {
                     cwd: Some(event.cwd.clone()),
                     ..ReplayTurn::default()
                 });
+                if let Some(selection) =
+                    ProviderConversationItem::reasoning_selection_from_payload(&event.payload)
+                {
+                    self.push_replay_item(selection);
+                }
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
                     self.push_message(ChatMessage::user(text));
                 } else {
@@ -684,7 +689,7 @@ impl ConversationReplayBuilder {
                 ProviderConversationItem::Message(ChatMessage {
                     role: crate::providers::MessageRole::User,
                     ..
-                })
+                }) | ProviderConversationItem::ReasoningSelection { .. }
             ) {
                 turn.provider_activity_after_user = true;
             }
@@ -868,6 +873,7 @@ fn safe_durable_pre_failure_items(
     items
         .iter()
         .filter_map(|item| match item {
+            ProviderConversationItem::ReasoningSelection { .. } => Some(item.clone()),
             ProviderConversationItem::Message(message)
                 if matches!(
                     message.role,
@@ -901,6 +907,7 @@ fn pending_user_only_items(items: &[ProviderConversationItem]) -> Vec<ProviderCo
     items
         .iter()
         .filter_map(|item| match item {
+            ProviderConversationItem::ReasoningSelection { .. } => Some(item.clone()),
             ProviderConversationItem::Message(message)
                 if message.role == crate::providers::MessageRole::User =>
             {
@@ -1367,6 +1374,7 @@ fn limit_recovery_chars(text: &str, char_limit: usize) -> String {
 
 fn replay_item_visible_chars(item: &ProviderConversationItem) -> usize {
     match item {
+        ProviderConversationItem::ReasoningSelection { .. } => 0,
         ProviderConversationItem::Message(message) => message.content.chars().count(),
         ProviderConversationItem::ResponseItem(value) => canonical_json(value).chars().count(),
         ProviderConversationItem::ToolResult(result) => result.output.chars().count(),

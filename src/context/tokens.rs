@@ -363,6 +363,7 @@ fn count_conversation_item_tokens(
     item: &ProviderConversationItem,
 ) -> usize {
     match item {
+        ProviderConversationItem::ReasoningSelection { .. } => 16,
         ProviderConversationItem::Message(message) => {
             let role_tokens = if counter.counts_message_role() {
                 counter.count_text(message.role.as_api_str())

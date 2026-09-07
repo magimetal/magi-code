@@ -1020,6 +1020,10 @@
     "OpenAiCodexSettings": {
       "type": "object",
       "properties": {
+        "experimental_reasoning_updates": {
+          "description": "Unverified Codex support; disabled unless explicitly requested.",
+          "type": "boolean"
+        },
         "text_verbosity": {
           "$ref": "#/$defs/TextVerbosity",
           "default": "low"

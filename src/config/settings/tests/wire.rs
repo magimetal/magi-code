@@ -530,3 +530,21 @@ fn shared_wire_rejects_non_object_groups_and_non_optional_nulls() {
         );
     }
 }
+
+#[test]
+fn experimental_codex_reasoning_updates_require_explicit_opt_in() {
+    assert!(
+        !Settings::default()
+            .openai_codex
+            .experimental_reasoning_updates
+    );
+    let settings: Settings = serde_json::from_value(json!({
+        "schema_version": 2,
+        "providers": {"openai_codex": {"experimental_reasoning_updates": true}}
+    }))
+    .unwrap();
+    assert!(settings.openai_codex.experimental_reasoning_updates);
+    let roundtrip: Settings =
+        serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
+    assert!(roundtrip.openai_codex.experimental_reasoning_updates);
+}
