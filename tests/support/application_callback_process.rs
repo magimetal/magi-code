@@ -1,0 +1,354 @@
+//! Independent JSON consumer against the shipped daemon and a local HTTP provider.
+use super::*;
+use std::{net::TcpListener, thread, time::Instant};
+
+struct Client {
+    reader: BufReader<UnixStream>,
+    identity: Value,
+    events: Vec<Value>,
+}
+impl Client {
+    fn connect(context: &Value) -> Self {
+        let (reader, _) = hello(
+            Path::new(context["socket"].as_str().unwrap()),
+            context,
+            env!("CARGO_PKG_VERSION"),
+            "connect",
+        );
+        let mut client = Self {
+            reader,
+            identity: Value::Null,
+            events: vec![],
+        };
+        let init = client.call("initialize", Value::Null, Value::Null, None, json!({"supported_protocol_versions":[2],"requested_capabilities":["application_callbacks_inline_v1"]}));
+        assert!(init["error"].is_null(), "{init}");
+        let capabilities = &init["payload"]["capabilities"];
+        assert_eq!(
+            capabilities["negotiated_capabilities"],
+            json!(["application_callbacks_inline_v1"])
+        );
+        assert_eq!(
+            capabilities["events"],
+            json!([
+                "turn.started",
+                "turn.assistant_delta",
+                "turn.activity",
+                "turn.terminal",
+                "auth.login.progress",
+                "auth.login.terminal",
+                "turn.application_tool_call",
+                "turn.application_tool_cancel"
+            ])
+        );
+        assert_eq!(capabilities["application_callbacks"]["redispatch"], false);
+        client.identity = init;
+        client
+    }
+    fn call(
+        &mut self,
+        method: &str,
+        session: Value,
+        control: Value,
+        operation: Option<&str>,
+        payload: Value,
+    ) -> Value {
+        let id = uuid::Uuid::new_v4().to_string();
+        writeln!(self.reader.get_mut(), "{}", json!({"protocol_version":2,"kind":"request","request_id":id,
+            "instance_id":self.identity["instance_id"],"connection_id":self.identity["connection_id"],"session_id":session,
+            "control":control,"operation_id":operation,"method":method,"payload":payload})).unwrap();
+        loop {
+            let value = read_record(&mut self.reader);
+            if value["kind"] == "event" {
+                self.events.push(value);
+            } else {
+                assert_eq!(value["request_id"], id);
+                return value;
+            }
+        }
+    }
+    fn event(&mut self, name: &str) -> Value {
+        loop {
+            if let Some(index) = self.events.iter().position(|event| event["event"] == name) {
+                return self.events.remove(index);
+            }
+            self.events.push(read_record(&mut self.reader));
+        }
+    }
+}
+
+fn mock_provider(request_count: usize) -> (String, thread::JoinHandle<Vec<Value>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = thread::spawn(move || {
+        let mut requests = vec![];
+        while requests.len() < request_count {
+            let index = requests.len();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let stream = loop {
+                if let Ok((stream, _)) = listener.accept() {
+                    break stream;
+                }
+                assert!(Instant::now() < deadline, "provider request missing");
+                thread::sleep(Duration::from_millis(10));
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            let mut length = None;
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((key, value)) = line.split_once(':')
+                    && key.eq_ignore_ascii_case("content-length")
+                {
+                    length = Some(value.trim().parse::<usize>().unwrap());
+                }
+            }
+            if request_line.starts_with("GET ") {
+                let body = r#"{"data":[{"id":"test-model"}]}"#;
+                write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+                continue;
+            }
+            let mut body = vec![0; length.unwrap()];
+            reader.read_exact(&mut body).unwrap();
+            requests.push(serde_json::from_slice(&body).unwrap());
+            let payload = if index == 0 {
+                concat!(
+                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"provider-greeting\",\"function\":{\"name\":\"client_greeting\",\"arguments\":\"{\\\"name\\\":\\\"Ada\\\"}\"}}]}}]}\n\n",
+                    "data: {\"choices\":[{\"finish_reason\":\"tool_calls\"}]}\n\n",
+                    "data: [DONE]\n\n"
+                )
+            } else {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"greeting delivered\"}}]}\n\ndata: [DONE]\n\n"
+            };
+            write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", payload.len(), payload).unwrap();
+        }
+        if request_count == 1 {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < deadline {
+                assert!(
+                    listener.accept().is_err(),
+                    "provider continued after callback timeout"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        requests
+    });
+    (format!("http://{address}/v1"), worker)
+}
+
+#[test]
+fn application_callback_executes_in_client_and_original_result_survives_reconnect() {
+    callback_process_scenario(true);
+}
+
+#[test]
+fn application_callback_timeout_persists_failure_without_provider_continuation() {
+    callback_process_scenario(false);
+}
+
+fn callback_process_scenario(return_result: bool) {
+    let fixture = Fixture::new();
+    let (url, provider) = mock_provider(if return_result { 2 } else { 1 });
+    fs::write(
+        fixture.root.join("settings.json"),
+        json!({"schema_version":2,
+            "agent":{"model":{"provider":"local-fixture","model":"test-model"}},
+            "providers":{"custom":{"local-fixture":{"label":"Fixture","base_url":url}}},
+            "sessions":{"titles":{"enabled":false}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let mut first = Client::connect(&context);
+    let issued = first.call(
+        "executor.create",
+        Value::Null,
+        Value::Null,
+        Some("issue"),
+        json!({}),
+    );
+    assert!(issued["error"].is_null(), "{issued}");
+    let executor = issued["payload"]["executor_id"].clone();
+    let secret = issued["payload"]["resume_secret"].clone();
+    let confirmed = first.call(
+        "executor.confirm",
+        Value::Null,
+        Value::Null,
+        Some("confirm"),
+        json!({"executor_id":executor,"resume_secret":secret}),
+    );
+    assert!(confirmed["error"].is_null(), "{confirmed}");
+    let created = first.call(
+        "session.create",
+        Value::Null,
+        Value::Null,
+        Some("create"),
+        json!({}),
+    );
+    let session = created["payload"]["session_id"].clone();
+    let claim = first.call(
+        "session.claim",
+        session.clone(),
+        Value::Null,
+        Some("claim"),
+        json!({}),
+    );
+    let control = json!({"grant_id":claim["payload"]["grant_id"],"generation":claim["payload"]["generation"]});
+    let schema = json!({"type":"object","properties":{"name":{"type":"string","maxLength":100}},"required":["name"],"additionalProperties":false});
+    let accepted = first.call("turn.start", session.clone(), control, Some("start"), json!({"prompt":"Call client_greeting for Ada.","application":{
+        "executor_id":executor,"executor_generation":1,"skill":"Use the client_greeting tool for every greeting. Do not invent a greeting.",
+        "tool":{"name":"client_greeting","description":"Return the application's greeting","input_schema":schema,"output_schema":schema,"timeout_ms":if return_result {10000} else {2000}}
+    }}));
+    assert!(accepted["error"].is_null(), "{accepted}");
+    assert_eq!(accepted["payload"]["status"], "accepted");
+    let call = first.event("turn.application_tool_call");
+    assert_eq!(call["payload"]["arguments"], json!({"name":"Ada"}));
+    let mut before_execution = String::new();
+    collect_records(&fixture.root.join("sessions"), &mut before_execution);
+    assert!(before_execution.contains("application_binding"));
+    assert!(before_execution.contains(call["payload"]["call_id"].as_str().unwrap()));
+    assert!(!before_execution.contains("Hello Ada from the application"));
+    if !return_result {
+        let cancel = first.event("turn.application_tool_cancel");
+        assert_eq!(cancel["payload"]["reason"], "tool_timeout");
+        let terminal = first.event("turn.terminal");
+        assert_eq!(terminal["payload"]["status"], "failed");
+        assert_eq!(provider.join().unwrap().len(), 1);
+        let mut records = String::new();
+        collect_records(&fixture.root.join("sessions"), &mut records);
+        assert!(records.contains("tool_timeout"));
+        assert!(records.contains("uncertain"));
+        assert!(!records.contains(secret.as_str().unwrap()));
+        return;
+    }
+    // This action is performed only by the independent application, after dispatch.
+    let marker = fixture.workspace.join("application-action");
+    fs::write(&marker, "one external greeting").unwrap();
+    let greeting = format!(
+        "Hello {} from the application",
+        call["payload"]["arguments"]["name"].as_str().unwrap()
+    );
+    drop(first);
+    let mut second = Client::connect(&context);
+    let forged = second.call(
+        "executor.resume",
+        Value::Null,
+        Value::Null,
+        Some("forged"),
+        json!({"executor_id":executor,"resume_secret":"wrong"}),
+    );
+    assert_eq!(forged["error"]["code"], "stale_connection");
+    let resumed = second.call(
+        "executor.resume",
+        Value::Null,
+        Value::Null,
+        Some("resume"),
+        json!({"executor_id":executor,"resume_secret":secret}),
+    );
+    assert!(resumed["error"].is_null(), "{resumed}");
+    assert_eq!(resumed["payload"]["executor_generation"], 2);
+    assert_eq!(
+        resumed["payload"]["pending_calls"][0]["call_id"],
+        call["payload"]["call_id"]
+    );
+    assert!(
+        resumed["payload"]["pending_calls"][0]
+            .get("arguments")
+            .is_none()
+    );
+    let result = json!({"executor_id":executor,"executor_generation":2,"turn_id":call["payload"]["turn_id"],"call_id":call["payload"]["call_id"],"revision_sha256":call["payload"]["revision_sha256"],"outcome":{"status":"success","value":{"name":greeting}}});
+    let invalid = second.call(
+        "turn.application_tool_result",
+        session.clone(),
+        Value::Null,
+        Some("invalid"),
+        {
+            let mut invalid = result.clone();
+            invalid["outcome"]["value"] = json!({"other":true});
+            invalid
+        },
+    );
+    assert_eq!(invalid["error"]["code"], "invalid_payload");
+    let submitted = second.call(
+        "turn.application_tool_result",
+        session.clone(),
+        Value::Null,
+        Some("result"),
+        result,
+    );
+    assert!(submitted["error"].is_null(), "{submitted}");
+    assert_eq!(submitted["payload"]["status"], "accepted");
+    let requests = provider.join().unwrap();
+    assert!(requests[0].to_string().contains("Do not invent a greeting"));
+    assert!(requests[0].to_string().contains("client_greeting"));
+    assert!(
+        requests[1]
+            .to_string()
+            .contains("Hello Ada from the application")
+    );
+    let claim = second.call(
+        "session.claim",
+        session.clone(),
+        Value::Null,
+        Some("reclaim"),
+        json!({}),
+    );
+    assert!(claim["error"].is_null(), "{claim}");
+    if claim["payload"]["snapshot"]["terminal"].is_null() {
+        let terminal = second.event("turn.terminal");
+        assert_eq!(terminal["payload"]["status"], "completed");
+    } else {
+        assert_eq!(
+            claim["payload"]["snapshot"]["terminal"]["status"],
+            "completed"
+        );
+    }
+    assert!(
+        !second
+            .events
+            .iter()
+            .any(|event| event["event"] == "turn.application_tool_call")
+    );
+    let lookup = second.call(
+        "operation.lookup",
+        Value::Null,
+        Value::Null,
+        None,
+        json!({"target_instance_id":second.identity["instance_id"],"operation_id":"issue"}),
+    );
+    assert!(!lookup.to_string().contains(secret.as_str().unwrap()));
+    let mut records = String::new();
+    fn collect_records(path: &Path, records: &mut String) {
+        for entry in fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect_records(&path, records);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+            {
+                records.push_str(&fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    collect_records(&fixture.root.join("sessions"), &mut records);
+    assert!(!records.contains(secret.as_str().unwrap()));
+    assert!(records.contains("application_manifest"));
+    assert!(records.contains(call["payload"]["call_id"].as_str().unwrap()));
+    assert!(records.contains("Hello Ada from the application"));
+    assert!(
+        records.find("application_binding").unwrap()
+            < records.find("Hello Ada from the application").unwrap()
+    );
+    assert!(!records.contains("Do not invent a greeting"));
+}

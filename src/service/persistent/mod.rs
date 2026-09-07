@@ -23,6 +23,7 @@ use wire::{Control, Request};
 
 struct Connection {
     initialized: bool,
+    application_profile: bool,
     accepted_at: Instant,
     requests: HashMap<String, usize>,
     queue: VecDeque<String>,
@@ -74,6 +75,7 @@ struct Coordinator {
     auth_work: Option<auth_work::PendingAuthWork>,
     cleaning: HashMap<String, super::protocol::ServiceEvent>,
     login: Option<(String, String)>,
+    application: super::application::SharedApplicationState,
 }
 
 impl Coordinator {
@@ -104,6 +106,9 @@ impl Coordinator {
             auth_work: None,
             cleaning: HashMap::new(),
             login: None,
+            application: Arc::new(std::sync::Mutex::new(
+                super::application::ApplicationState::default(),
+            )),
         })
     }
 
@@ -130,6 +135,7 @@ impl Coordinator {
             id.clone(),
             Connection {
                 initialized: false,
+                application_profile: false,
                 accepted_at: now,
                 requests: HashMap::new(),
                 queue: VecDeque::new(),
@@ -141,6 +147,10 @@ impl Coordinator {
 
     fn disconnect(&mut self, connection: &str) {
         self.connections.remove(connection);
+        self.application
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .disconnect(connection, Instant::now());
         let sessions: Vec<_> = self
             .actors
             .iter()
@@ -354,21 +364,27 @@ impl Coordinator {
         if params.supported_protocol_versions.len() > 8 || params.requested_capabilities.len() > 8 {
             return Err(Code::LimitExceeded);
         }
-        if params
-            .requested_capabilities
-            .iter()
-            .any(|name| !wire::OPERATIONS.contains(&name.as_str()))
-        {
+        if params.requested_capabilities.iter().any(|name| {
+            !wire::OPERATIONS.contains(&name.as_str())
+                && !(self.unix_transport && name == super::application::PROFILE)
+        }) {
             return Err(Code::UnsupportedCapability);
         }
         self.connections
             .get_mut(connection)
             .ok_or(Code::StaleConnection)?
             .initialized = true;
+        self.connections
+            .get_mut(connection)
+            .ok_or(Code::StaleConnection)?
+            .application_profile = params
+            .requested_capabilities
+            .iter()
+            .any(|name| name == super::application::PROFILE);
         Ok(
             json!({"protocol_version":2,"server_name":"magi-code","server_version":env!("CARGO_PKG_VERSION"),
             "instance_id":self.instance,"connection_id":connection,"workspace_id":self.workspace,"state_root_id":self.state_root,
-            "limits":limits(),"capabilities":capabilities(self.unix_transport)}),
+            "limits":limits(),"capabilities":self.connection_capabilities(connection)}),
         )
     }
 
@@ -379,7 +395,7 @@ impl Coordinator {
         now: Instant,
     ) -> Option<Result<Value, Code>> {
         let synchronous = match request.method.as_str() {
-            "capabilities" => empty(request).map(|()| capabilities(self.unix_transport)),
+            "capabilities" => empty(request).map(|()| self.connection_capabilities(connection)),
             "status" | "auth.status" | "auth.logout" => {
                 return self.start_auth_work(connection, request, now);
             }
@@ -404,6 +420,22 @@ impl Coordinator {
                     .is_some_and(|(owner, _)| owner == connection) =>
             {
                 Err(Code::UnknownLogin)
+            }
+            method if super::application::METHODS.contains(&method) => {
+                if !self.connections[connection].application_profile {
+                    Err(Code::UnsupportedCapability)
+                } else {
+                    self.application
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .route(
+                            connection,
+                            method,
+                            request.session_id.as_deref(),
+                            &request.payload,
+                            now,
+                        )
+                }
             }
             _ => return self.legacy_request(connection, request, now),
         };
@@ -513,13 +545,44 @@ impl Coordinator {
             return Some(Err(Code::ConfigurationBusy));
         }
         let runtime = Arc::clone(&self.runtime);
+        let application = if let Some(payload) = request.payload.get("application") {
+            if !self.connections[connection].application_profile {
+                return Some(Err(Code::UnsupportedCapability));
+            }
+            match self
+                .application
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .capture(connection, payload)
+            {
+                Ok(captured) => Some((captured, Arc::clone(&self.application))),
+                Err(code) => return Some(Err(code)),
+            }
+        } else {
+            None
+        };
         let worker = match std::thread::Builder::new()
             .name("magi-turn-preparation".into())
             .spawn(move || {
-                runtime
+                let mut runtime = runtime
                     .capture_turn_settings()
-                    .map(Arc::new)
-                    .map_err(|_| Code::InternalError)
+                    .map_err(|_| Code::InternalError)?;
+                if let Some((captured, _)) = &application
+                    && let Some(skill) = &captured.skill
+                {
+                    runtime
+                        .instructions
+                        .push(crate::instructions::InstructionFile {
+                            kind: crate::instructions::InstructionSourceKind::Configured,
+                            path: std::path::PathBuf::from("application-inline-skill"),
+                            content: skill.clone(),
+                        });
+                }
+                if let Some((captured, _)) = &application {
+                    captured.validate_catalog(&runtime)?;
+                }
+                runtime.application = application;
+                Ok(Arc::new(runtime))
             }) {
             Ok(worker) => worker,
             Err(_) => return Some(Err(Code::InternalError)),
@@ -582,6 +645,12 @@ impl Coordinator {
         }
         self.validate_connection(connection, request)?;
         self.validate_grant(connection, request)?;
+        if let Some(payload) = request.payload.get("application") {
+            self.application
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .capture(connection, payload)?;
+        }
         let actor = self
             .actors
             .get(request.session_id.as_deref().unwrap_or_default())
@@ -620,8 +689,15 @@ impl Coordinator {
             return Some(Err(Code::ConfigurationBusy));
         }
         let internal_id = uuid::Uuid::new_v4().to_string();
+        let application_manifest = prepared_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.application.as_ref())
+            .map(|(captured, _)| captured.manifest());
         let mut legacy = request.legacy(&request.method);
         legacy.request_id = internal_id.clone();
+        if request.method == "turn.start" {
+            legacy.payload = json!({"prompt":request.payload["prompt"]});
+        }
         let outbound = if request.method == "turn.start" {
             let live_sequence = request
                 .session_id
@@ -641,7 +717,10 @@ impl Coordinator {
             self.execution.dispatch_request(legacy)
         };
         let mut correlation = request.clone();
-        correlation.payload = Value::Null;
+        correlation.payload = application_manifest.map_or(
+            Value::Null,
+            |manifest| json!({"application_manifest":manifest}),
+        );
         self.pending.insert(
             internal_id.clone(),
             PendingRequest {
@@ -672,11 +751,16 @@ impl Coordinator {
                     let Some(pending) = self.pending.remove(id) else {
                         continue;
                     };
-                    let result = if let Some(error) = &response.error {
+                    let mut result = if let Some(error) = &response.error {
                         Err(error.code)
                     } else {
                         serde_json::to_value(&response.payload).map_err(|_| Code::InternalError)
                     };
+                    if let Ok(payload) = &mut result
+                        && let Some(manifest) = pending.request.payload.get("application_manifest")
+                    {
+                        payload["application_manifest"] = manifest.clone();
+                    }
                     self.accept_legacy(&pending, &result, now);
                     if pending.accepted
                         && let Err(code) = result
@@ -693,7 +777,6 @@ impl Coordinator {
                     } else {
                         self.settle_immediate(&pending.request, &result, now);
                     }
-                    let mut result = result;
                     if let Ok(payload) = &mut result {
                         if pending.request.method == "turn.start"
                             && let Some(fields) = payload.as_object_mut()
@@ -814,6 +897,12 @@ impl Coordinator {
                 if request.method == "session.create" {
                     settlement["session_id"] = payload["session_id"].clone();
                 }
+                if super::application::METHODS.contains(&request.method.as_str()) {
+                    settlement = payload.clone();
+                    if let Some(fields) = settlement.as_object_mut() {
+                        fields.remove("resume_secret");
+                    }
+                }
                 self.operations
                     .update(operation, "terminal", settlement, Value::Null, now);
             }
@@ -928,6 +1017,17 @@ impl Coordinator {
     }
 
     fn tick(&mut self, now: Instant) {
+        let events = self
+            .application
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain_events();
+        for event in events {
+            self.queue(&event.connection, json!({"protocol_version":2,"kind":"event","instance_id":self.instance,
+                "connection_id":event.connection,"event_id":uuid::Uuid::new_v4().to_string(),"session_id":event.session,
+                "operation_id":null,"grant_generation":null,"live_sequence":null,
+                "event":event.name,"payload":event.payload}), false);
+        }
         self.finish_turn_preparation(now);
         self.finish_auth_work(now);
         self.operations.expire(now);
@@ -1013,6 +1113,38 @@ impl Coordinator {
                 self.consume_legacy(output.messages(), now);
             }
         }
+    }
+    fn connection_capabilities(&self, connection: &str) -> Value {
+        let mut value = capabilities(self.unix_transport);
+        if self
+            .connections
+            .get(connection)
+            .is_some_and(|c| c.application_profile)
+        {
+            value["negotiated_capabilities"] = json!([super::application::PROFILE]);
+            value["operations"]
+                .as_array_mut()
+                .expect("operations array")
+                .extend(
+                    super::application::METHODS
+                        .iter()
+                        .map(|method| json!(method)),
+                );
+            value["events"]
+                .as_array_mut()
+                .expect("events array")
+                .extend([
+                    json!("turn.application_tool_call"),
+                    json!("turn.application_tool_cancel"),
+                ]);
+            value["application_callbacks"] = json!({"source":"inline_turn","max_tools":1,"max_skill_bytes":16384,
+                "timeout_ms":{"min":1000,"max":600000,"default":120000},"availability_timeout_ms":60000,
+                "max_calls_per_daemon":32,"max_schema_properties":32,"max_value_bytes":16384,
+                "max_name_bytes":48,"max_description_bytes":512,"max_error_bytes":512,
+                "max_executors":256,"provisional_timeout_ms":60000,"disconnected_executor_timeout_ms":900000,
+                "registry":false,"workspace_file":false,"rotation":false,"redispatch":false});
+        }
+        value
     }
 }
 

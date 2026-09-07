@@ -2,6 +2,8 @@
 
 Status: **Approved for implementation by explicit user instruction; not yet implemented or advertised.** Tracks [#539](https://github.com/magimetal/magi-code/issues/539), [#540](https://github.com/magimetal/magi-code/issues/540), under [#538](https://github.com/magimetal/magi-code/issues/538), and [Companion #19](https://github.com/magimetal/magi-companion/issues/19) / [#20](https://github.com/magimetal/magi-companion/issues/20).
 
+Implementation note: a separate [limited inline callback profile](../features/application-callbacks-inline.md) now exercises the real Unix service and worker path. It does not implement or advertise this RFC's full profile; the feature guide lists the delivered subset and remaining gaps.
+
 Approval replaces backend-interpreter scope in both issue pairs with application-executed callbacks; it does not close those issues or prove implementation. The latest user instruction resolves the numeric, reconnect-authority and scope questions in [PR #554's bounded-wait comment](https://github.com/magimetal/magi-code/pull/554#issuecomment-5563172145). That comment itself was not approval. This revision records the approved contract before runtime work; it changes no runtime behavior.
 
 The approved decisions are summarized below. Detailed issuance/confirmation/rotation messages are the proposed implementation design for the approved scoped-secret mechanism, not separately reviewed or proven security behavior.

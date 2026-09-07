@@ -465,6 +465,8 @@ impl HookContextMetadata {
 
 #[derive(Clone)]
 pub(crate) struct ToolDispatchContext {
+    pub(crate) provider_call_id: Option<String>,
+    pub(crate) application_call_id: Option<String>,
     pub(crate) parent_activity_id: Option<ActivityId>,
     pub(crate) activity_sender: Option<ActivitySender>,
     pub(crate) hook_context: HookContextMetadata,
@@ -503,6 +505,8 @@ impl ToolDispatchContext {
         cancellation: AgentCancellation,
     ) -> Self {
         Self {
+            provider_call_id: None,
+            application_call_id: None,
             parent_activity_id,
             activity_sender,
             hook_context,

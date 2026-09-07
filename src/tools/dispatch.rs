@@ -103,6 +103,13 @@ impl ToolRuntime {
         arguments: Value,
         context: ToolDispatchContext,
     ) -> anyhow::Result<ToolDispatchOutcome> {
+        if let Some(application) = &self.application
+            && application.handles(name)
+        {
+            return Ok(ToolDispatchOutcome::result_only((application.callback)(
+                name, arguments, &context,
+            )));
+        }
         context.cancellation.check()?;
         let explicit_path = explicit_path_for_dispatch(name, &arguments);
         if name.starts_with(MCP_TOOL_PREFIX) {

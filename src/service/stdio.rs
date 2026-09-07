@@ -315,6 +315,7 @@ mod tests {
     fn runtime(temp: &TempDir) -> Arc<ServiceRuntime> {
         let paths = McPaths::from_root(temp.path().join("mc"));
         Arc::new(ServiceRuntime {
+            application: None,
             config: EffectiveConfig {
                 provider: Some("test".to_string()),
                 model: Some("test-model".to_string()),
@@ -343,6 +344,7 @@ mod tests {
         settings.selected_model.model = Some("test-model".to_string());
         crate::config::write_settings(&paths, &settings).unwrap();
         Arc::new(ServiceRuntime {
+            application: None,
             config: EffectiveConfig {
                 provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
                 model: Some("test-model".to_string()),

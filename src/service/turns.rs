@@ -646,7 +646,10 @@ fn run_turn_worker(job: TurnWorkerJob) {
             reloaded = Arc::new(job.runtime.reloaded()?);
             &reloaded
         };
-        agent::runner::run_provider_once_streaming(
+        let application = runtime.application.as_ref().map(|(captured, state)| {
+            captured.tools(Arc::clone(state), session_id.clone(), turn_id.clone())
+        });
+        agent::runner::run_provider_with_application_tools(
             &runtime.config,
             &runtime.instructions,
             &runtime.skills,
@@ -666,6 +669,7 @@ fn run_turn_worker(job: TurnWorkerJob) {
                 subagent_profile_discovery: None,
                 mcp: job.runtime.mcp.clone(),
             },
+            application,
         )
     }));
     sink.activity
@@ -686,6 +690,12 @@ fn run_turn_worker(job: TurnWorkerJob) {
         }
         Ok(Err(_)) | Err(_) => TurnTerminalStatus::Failed,
     };
+    if let Some((_, state)) = &job.runtime.application {
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish_turn(&turn_id);
+    }
     persist_and_emit_terminal(job, &mut sink, status);
 }
 
@@ -896,6 +906,7 @@ mod tests {
         let paths =
             McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().to_owned());
         Arc::new(ServiceRuntime {
+            application: None,
             config: EffectiveConfig {
                 provider: Some("test".to_string()),
                 model: Some("test-model".to_string()),

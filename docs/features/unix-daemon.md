@@ -4,6 +4,8 @@ macOS and Linux use the existing `magi-code` binary. Stdio remains a separate,
 cancel-on-EOF interface. Unix connections use persistent protocol v2; accepted
 work belongs to the service, not the connection.
 
+The optional [inline application callback profile](application-callbacks-inline.md) adds application-executed tools with separate executor authority. Ordinary v2 negotiation remains unchanged.
+
 ## Commands and identity
 
 Use the trusted installed binary's absolute path for every command (replace the example path):

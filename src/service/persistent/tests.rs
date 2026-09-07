@@ -1,5 +1,7 @@
 #[path = "admission_tests.rs"]
 mod admission_tests;
+#[path = "application_profile_tests.rs"]
+mod application_profile_tests;
 #[path = "auth_tests.rs"]
 mod auth_tests;
 #[path = "handoff_tests.rs"]
@@ -27,6 +29,7 @@ fn runtime_at_path(root: &std::path::Path) -> Arc<ServiceRuntime> {
     let paths = McPaths::from_root_and_project_dir(root.join("state"), root.to_owned());
     paths.ensure_runtime_dirs().unwrap();
     Arc::new(ServiceRuntime {
+        application: None,
         config: EffectiveConfig {
             provider: Some("synthetic".into()),
             model: Some("synthetic".into()),

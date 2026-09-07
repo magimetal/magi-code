@@ -21,6 +21,10 @@ pub(super) struct ServiceRuntime {
     pub(super) session_manager: SessionManager,
     pub(super) cwd: PathBuf,
     pub(super) mcp: Option<Arc<Mutex<McpManager>>>,
+    pub(super) application: Option<(
+        super::application::InlineTurn,
+        super::application::SharedApplicationState,
+    )>,
 }
 
 impl ServiceRuntime {
@@ -90,6 +94,7 @@ impl ServiceRuntime {
             session_manager: SessionManager::new(paths.sessions.clone()),
             cwd,
             mcp,
+            application: None,
         })
     }
 

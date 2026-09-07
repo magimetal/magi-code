@@ -323,7 +323,7 @@ pub(crate) fn run_provider_once_streaming(
     let reporter = options.herdr_reporter.clone();
     crate::agent::run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
         options.herdr_reporter = herdr_reporter;
-        run_provider_once_streaming_inner(config, instructions, skills, options, None)
+        run_provider_once_streaming_inner(config, instructions, skills, options, None, None)
     })
 }
 
@@ -338,8 +338,28 @@ pub(crate) fn run_provider_once_streaming_with_steering(
     let reporter = options.herdr_reporter.clone();
     crate::agent::run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
         options.herdr_reporter = herdr_reporter;
-        run_provider_once_streaming_inner(config, instructions, skills, options, Some(steering))
+        run_provider_once_streaming_inner(
+            config,
+            instructions,
+            skills,
+            options,
+            Some(steering),
+            None,
+        )
     })
+}
+
+pub(crate) fn run_provider_with_application_tools(
+    config: &EffectiveConfig,
+    instructions: &[crate::instructions::InstructionFile],
+    skills: &crate::skills::SkillDiscovery,
+    options: ProviderRunOptions<'_, '_>,
+    application: Option<crate::tools::application::ApplicationTools>,
+) -> Result<crate::agent::AgentRunOutput> {
+    if application.is_none() {
+        return run_provider_once_streaming(config, instructions, skills, options);
+    }
+    run_provider_once_streaming_inner(config, instructions, skills, options, None, application)
 }
 
 fn run_provider_once_streaming_inner(
@@ -348,6 +368,7 @@ fn run_provider_once_streaming_inner(
     skills: &crate::skills::SkillDiscovery,
     mut options: ProviderRunOptions<'_, '_>,
     steering: Option<AgentSteering>,
+    application: Option<crate::tools::application::ApplicationTools>,
 ) -> Result<crate::agent::AgentRunOutput> {
     let cancellation = options
         .cancellation
@@ -355,7 +376,10 @@ fn run_provider_once_streaming_inner(
         .map(AgentCancellation::new)
         .unwrap_or_default();
     cancellation.check()?;
-    let prepared = preparation::prepare(config, instructions, skills, &mut options, cancellation)?;
+    let mut prepared =
+        preparation::prepare(config, instructions, skills, &mut options, cancellation)?;
+    // Subagent runtimes were constructed during preparation and do not inherit callbacks.
+    prepared.tools.application = application;
     auto_compaction::run(prepared, instructions, &mut options, steering)
 }
 

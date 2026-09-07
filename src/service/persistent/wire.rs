@@ -65,7 +65,7 @@ impl Request {
                 | "auth.logout"
                 | "catalog.refresh"
                 | "config.set"
-        )
+        ) || super::super::application::METHODS.contains(&self.method.as_str())
     }
 
     pub(super) fn needs_control(&self) -> bool {
@@ -94,11 +94,16 @@ impl Request {
             return Err(ServiceErrorCode::InvalidRequest);
         }
         protocol::payload_is_bounded(&self.payload)?;
-        if !OPERATIONS.contains(&self.method.as_str()) {
+        if !OPERATIONS.contains(&self.method.as_str())
+            && !super::super::application::METHODS.contains(&self.method.as_str())
+        {
             return Err(ServiceErrorCode::UnsupportedOperation);
         }
         let needs_session = self.needs_control()
-            || matches!(self.method.as_str(), "session.claim" | "session.replay");
+            || matches!(
+                self.method.as_str(),
+                "session.claim" | "session.replay" | "turn.application_tool_result"
+            );
         if needs_session != self.session_id.is_some()
             || self.needs_control() != self.control.is_some()
             || self.mutation() != self.operation_id.is_some()
@@ -117,9 +122,18 @@ impl Request {
             #[serde(deny_unknown_fields)]
             struct TurnPrompt {
                 prompt: String,
+                #[serde(default)]
+                application: Option<Value>,
             }
             let params: TurnPrompt = serde_json::from_value(self.payload.clone())
                 .map_err(|_| ServiceErrorCode::InvalidPayload)?;
+            if params
+                .application
+                .as_ref()
+                .is_some_and(|application| !application.is_object())
+            {
+                return Err(ServiceErrorCode::InvalidPayload);
+            }
             if params.prompt.trim().is_empty() {
                 return Err(ServiceErrorCode::InvalidPayload);
             }

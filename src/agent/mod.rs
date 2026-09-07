@@ -1620,12 +1620,14 @@ impl AgentSession {
         prepared: &mut PreparedInitialRun<'_>,
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<()> {
+        let mut payload =
+            json!({"text": prepared.provider_prompt, "origin": run.prompt_origin.label()});
+        if let Some(application) = run.tools.and_then(|tools| tools.application.as_ref()) {
+            payload["application_manifest"] = application.manifest.clone();
+        }
         prepared
             .session_persistence
-            .record_required(
-                SessionEventKind::UserInput,
-                json!({"text": prepared.provider_prompt, "origin": run.prompt_origin.label()}),
-            )
+            .record_required(SessionEventKind::UserInput, payload)
             .map_err(RequiredUserInputPersistenceError::new)?;
         Ok(())
     }
