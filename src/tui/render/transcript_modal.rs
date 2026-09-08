@@ -183,6 +183,16 @@ mod tests {
         let modal = TranscriptModal::new(ui);
         let mut actual = Terminal::new(TestBackend::new(100, 30)).unwrap();
         actual.draw(|frame| modal.draw(frame)).unwrap();
+        let rendered: String = actual
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(rendered.contains("Session:"), "{rendered}");
+        assert!(!rendered.contains("[Alt-A]"), "{rendered}");
+        assert!(!rendered.contains("Show/Hide Panel"), "{rendered}");
         let mut expected = Terminal::new(TestBackend::new(100, 30)).unwrap();
         expected
             .draw(|frame| {
