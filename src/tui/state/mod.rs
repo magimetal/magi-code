@@ -337,6 +337,10 @@ pub(crate) struct MissionControlState {
     pub(crate) auto_compaction: crate::config::AutoCompactionSettings,
     pub(crate) selected: usize,
     pub(crate) prompt_editor: PromptEditor,
+    pub(crate) prompt_history: crate::tui::prompt_history::PromptHistory,
+    pub(crate) prompt_history_loaded: bool,
+    pub(crate) dismissed_prompt_history_revision: Option<u64>,
+    pub(crate) visible_prompt_history_revision: Cell<Option<u64>>,
     // focus and layout state
     pub(crate) focus_pane: TuiFocusPane,
     pub(crate) last_activity_focus: ActivityFocusPane,

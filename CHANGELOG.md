@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added persistent inline prompt-history suggestions shared across sessions and linked Git worktrees. Right Arrow accepts the visible suggestion; a brighter display-only arrow hints at acceptance. Tab, Enter, and token completion keep their existing behavior.
+- Remember original steering messages only after durable saving and acknowledgement, excluding automatic continuations and failed submissions.
+
+### Documentation
+
+- Documented prompt-history storage, limits, privacy exclusions, and how to disable or clear suggestions.
+
 ## [0.80.0] - 2026-09-08
 
 ### Added

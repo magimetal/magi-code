@@ -14,6 +14,28 @@ pub(crate) struct RunningPromptState {
 use super::MissionControlState;
 
 impl MissionControlState {
+    pub(crate) fn visible_prompt_history_suffix(&self) -> Option<&str> {
+        if self.visible_prompt_history_revision.get() != Some(self.prompt_content_revision()) {
+            return None;
+        }
+        self.prompt_history_suffix()
+    }
+    pub(crate) fn prompt_history_suffix(&self) -> Option<&str> {
+        if !self.is_prompt_focused()
+            || self.subagent_viewer_visible()
+            || self.top_modal().is_some()
+            || self.autocomplete_visible()
+            || self.prompt_editor.selection_active()
+            || self.dismissed_prompt_history_revision == Some(self.prompt_content_revision())
+        {
+            return None;
+        }
+        let text = self.prompt_editor.visible_text();
+        if self.prompt_editor.visible_cursor() != text.len() || self.prompt_plain_text() != text {
+            return None;
+        }
+        self.prompt_history.suffix(&text)
+    }
     pub(crate) fn start_running_prompt(&mut self, text: String) {
         self.activity_motion = Default::default();
         self.running_prompt = Some(RunningPromptState {

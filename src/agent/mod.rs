@@ -111,6 +111,7 @@ fn inject_steering_update_at_continuation_boundary(
         return Ok(false);
     }
     if let Some(sink) = output_sink.as_deref_mut() {
+        sink.steering_prompts_acknowledged(&batch.original_prompts);
         sink.output_event(OutputEvent::SteeringInjected {
             text: batch.text.clone(),
         })?;
@@ -130,6 +131,8 @@ pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
 pub trait AgentOutputSink {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
+    /// Original individual steering inputs, only after required persistence and acknowledgement.
+    fn steering_prompts_acknowledged(&mut self, _prompts: &[String]) {}
     /// Exclusive-writer callers must keep the session lease until title persistence stops.
     /// This changes cleanup ownership, not the provider/tool execution path.
     fn wait_for_session_title_worker(&self) -> bool {
@@ -1223,8 +1226,11 @@ impl AgentSession {
         );
         if matches!(run.prompt_origin, crate::output::UserPromptOrigin::Steering) {
             tool_execution_expectation.invalidate();
-            if let Some(steering) = steering.as_ref() {
-                steering.acknowledge_reserved_prompt(run.prompt);
+            if let Some(steering) = steering.as_ref()
+                && let Some(prompts) = steering.acknowledge_reserved_prompt(run.prompt)
+                && let Some(sink) = run.output_sink.as_deref_mut()
+            {
+                sink.steering_prompts_acknowledged(&prompts);
             }
         }
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());

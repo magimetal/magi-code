@@ -248,6 +248,11 @@ pub(crate) fn apply_control_event_to_state(
             }
             state.status = format!("worker completion delivery failed: {error}");
         }
+        TuiEvent::PromptHistoryLoaded(history) => {
+            state.prompt_history = history;
+            state.prompt_history_loaded = true;
+            state.visible_prompt_history_revision.set(None);
+        }
         TuiEvent::ModelCatalog {
             request_id,
             result: catalog_result,

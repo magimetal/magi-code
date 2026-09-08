@@ -525,3 +525,47 @@ fn render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing
         Some(text.len())
     );
 }
+
+#[test]
+fn prompt_history_ghost_has_brighter_arrow_without_changing_draft() {
+    let state = MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new("check ", 6),
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        prompt_history: serde_json::from_value(serde_json::json!({"entries": [
+            {"text": "check café tests", "count": 1, "last_used": 1}
+        ]}))
+        .unwrap(),
+        ..Default::default()
+    };
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let (x, y) =
+        find_text(buffer, "check café tests →").expect("inline history with acceptance hint");
+    assert!(
+        buffer[(x + 6, y)]
+            .modifier
+            .contains(ratatui::style::Modifier::DIM)
+    );
+    let arrow = &buffer[(x + 17, y)];
+    assert_eq!(arrow.symbol(), "→");
+    assert_eq!(arrow.fg, state.theme.text_primary());
+    assert!(!arrow.modifier.contains(ratatui::style::Modifier::DIM));
+    assert_ne!(arrow.fg, buffer[(x + 6, y)].fg);
+    assert_eq!(state.prompt_plain_text(), "check ");
+    assert_eq!(state.visible_prompt_history_suffix(), Some("café tests"));
+    for (width, arrow_visible) in [(12, false), (20, false), (22, true)] {
+        let mut narrow = ratatui::Terminal::new(TestBackend::new(width, 6)).unwrap();
+        narrow
+            .draw(|frame| super::super::prompt::draw_prompt(frame, frame.area(), &state))
+            .unwrap();
+        let buffer = narrow.backend().buffer();
+        assert_eq!(find_text(buffer, "→").is_some(), arrow_visible);
+        assert_eq!(state.prompt_plain_text(), "check ");
+        assert_eq!(state.visible_prompt_history_suffix(), Some("café tests"));
+    }
+    let mut tiny = ratatui::Terminal::new(TestBackend::new(1, 2)).unwrap();
+    tiny.draw(|frame| draw(frame, &state)).unwrap();
+    assert_eq!(state.visible_prompt_history_suffix(), None);
+    assert!(find_text(tiny.backend().buffer(), "→").is_none());
+}

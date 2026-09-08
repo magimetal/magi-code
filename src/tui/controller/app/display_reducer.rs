@@ -234,6 +234,16 @@ fn apply_prompt_command(
     let before_status = ui_state.status.clone();
     let mut refresh = false;
     match command {
+        input::PromptCommand::AcceptPromptHistory { viewport } => {
+            if let Some(suffix) = ui_state.visible_prompt_history_suffix().map(str::to_owned) {
+                ui_state.insert_prompt_str(&suffix, viewport.visible_rows, viewport.wrap_width);
+                refresh = true;
+            }
+        }
+        input::PromptCommand::DismissPromptHistory => {
+            ui_state.dismissed_prompt_history_revision = Some(ui_state.prompt_content_revision());
+            return DisplayApplyResult::changed(true);
+        }
         input::PromptCommand::Edit {
             operation,
             viewport,

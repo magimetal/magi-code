@@ -378,6 +378,10 @@ pub(crate) enum PromptCommand {
     MoveAutocompleteUp,
     MoveAutocompleteDown,
     DismissAutocomplete,
+    AcceptPromptHistory {
+        viewport: PromptViewport,
+    },
+    DismissPromptHistory,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -797,6 +801,19 @@ fn classify_key_inner_at(
             };
         if !matches!(command, InputCommand::None) {
             return prepend_non_standalone_clear(key, command);
+        }
+    }
+    if state.visible_prompt_history_suffix().is_some() && key.modifiers == KeyModifiers::NONE {
+        let command = match key.code {
+            KeyCode::Right => Some(PromptCommand::AcceptPromptHistory { viewport }),
+            KeyCode::Esc => Some(PromptCommand::DismissPromptHistory),
+            _ => None,
+        };
+        if let Some(command) = command {
+            return prepend_non_standalone_clear(
+                key,
+                InputCommand::display(DisplayCommand::Prompt(command)),
+            );
         }
     }
 

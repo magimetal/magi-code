@@ -597,6 +597,21 @@ impl MissionControlApp {
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
             sink.usage_recorder = Some(usage_recorder);
+            if session.is_some()
+                && invocation_mode == crate::output::InvocationMode::MissionControl
+                && !is_bash_mode
+                && crate::tui::prompt_history::enabled()
+            {
+                sink.prompt_history_recorder =
+                    crate::tui::prompt_history::store_path(&run_config.paths.state, &cwd)
+                        .ok()
+                        .map(|path| {
+                            crate::tui::prompt_history::PromptHistoryRecorder::new(
+                                path,
+                                prompt.clone(),
+                            )
+                        });
+            }
             let title_sender = sender.clone();
             let title_notifier: crate::session_titles::SessionTitleNotifier =
                 Arc::new(move |update| {
