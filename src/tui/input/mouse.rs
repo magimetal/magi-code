@@ -47,6 +47,7 @@ pub(crate) enum MouseScrollTarget {
     Usage,
     SubagentViewer,
     Transcript,
+    ReleaseNotes,
     ActivityTree,
     Detail,
     Help,
@@ -76,6 +77,12 @@ pub(crate) fn mouse_scroll_batch(
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
     ) {
         return None;
+    }
+    if crate::tui::release_notes::mouse_scroll_hit(mouse, state) {
+        return Some(MouseScrollBatch {
+            target: MouseScrollTarget::ReleaseNotes,
+            kind: mouse.kind,
+        });
     }
 
     if top_modal == Some(state::ModalKind::SubagentViewer) {
@@ -175,6 +182,16 @@ pub(crate) fn classify_mouse_event(
     scroll_rows: u16,
 ) -> Option<input::DisplayCommand> {
     use crossterm::event::{MouseButton, MouseEventKind};
+
+    if crate::tui::release_notes::mouse_scroll_hit(mouse, state) {
+        return Some(input::DisplayCommand::Scroll(input::ScrollCommand {
+            target: input::ScrollTarget::ReleaseNotes,
+            down: mouse.kind == MouseEventKind::ScrollDown,
+            rows: scroll_rows,
+            visible_rows: state.release_notes_viewport.get().1,
+            wrap_width: state.release_notes_viewport.get().0,
+        }));
+    }
 
     let top_modal = state.top_modal();
     if top_modal.is_none()

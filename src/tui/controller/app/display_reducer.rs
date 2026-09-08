@@ -477,6 +477,9 @@ fn apply_scroll_command(
     ui_state: &mut state::MissionControlState,
 ) -> DisplayApplyResult {
     let changed = match command.target {
+        input::ScrollTarget::ReleaseNotes => {
+            crate::tui::release_notes::scroll_rows(ui_state, command.down, command.rows)
+        }
         input::ScrollTarget::Transcript => {
             if command.down {
                 ui_state.scroll_transcript_down_by(

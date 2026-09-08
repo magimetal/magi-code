@@ -409,6 +409,7 @@ pub(crate) enum ActivityCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScrollTarget {
     Transcript,
+    ReleaseNotes,
     ActivityTree,
     Detail,
     Help,
