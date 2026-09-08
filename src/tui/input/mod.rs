@@ -281,6 +281,7 @@ impl InputCommand {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DisplayCommand {
+    Diff(super::diff::DiffCommand),
     Batch(Vec<DisplayCommand>),
     ClearStandaloneCtrl {
         suppress_release: bool,
@@ -658,6 +659,9 @@ fn classify_key_inner_at(
     let standalone_ctrl = is_standalone_ctrl_key(key);
     if key.kind == KeyEventKind::Release && !standalone_ctrl {
         return InputCommand::None;
+    }
+    if super::diff::owns_key(state, key) {
+        return InputCommand::display(DisplayCommand::Diff(super::diff::DiffCommand::Key(key)));
     }
     if standalone_ctrl {
         return InputCommand::display(DisplayCommand::StandaloneCtrl {
@@ -1312,6 +1316,11 @@ pub(crate) fn classify_paste_with_all_viewports(
 ) -> InputCommand {
     if text.is_empty() {
         return InputCommand::None;
+    }
+    if state.top_modal().is_none() && state.diff.dialog.is_some() {
+        return InputCommand::display(DisplayCommand::Diff(super::diff::DiffCommand::Paste(
+            text.to_string(),
+        )));
     }
     if state.modals.settings_editor.is_some() {
         return InputCommand::action(InputAction::SettingsEditorPaste(RedactedInputText::new(

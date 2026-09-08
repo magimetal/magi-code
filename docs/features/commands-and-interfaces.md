@@ -46,9 +46,12 @@ Submit `!command` (for example, `!git status`) with `!` as the very first charac
 ```text
 Review current changes. #git-status
 Map repository layout first. #tree
+Address the review notes. #diff-changes
 ```
 
 Exact standalone `#tree` and `#git-status` expand after submission in Mission Control, before request construction and context-budget checks. They run bounded `tree` and `git status` commands in the active cwd through guarded bash. Missing commands and other failures become bounded context blocks rather than aborting the prompt. Unknown tags, `#40`, Markdown headings, and embedded forms such as `abc#tree` stay ordinary text.
+
+Standalone `#diff-changes` adds only unresolved line comments through the [Diff review backend](diff-review.md), without bash or a changed-file scan. Each includes its ID, path, side, line, original anchor, stale status, and text; changed code and file lists are excluded. An empty result says `No unresolved Diff comments.` Root user prompts and consumed steering include comments only with this tag. Failures report an error. Subagent and internal prompts do not expand it. Expanded content enters session history; resolving or deleting a comment does not erase earlier messages.
 
 ### Color and exit codes
 

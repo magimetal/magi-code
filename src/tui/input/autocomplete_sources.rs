@@ -233,7 +233,8 @@ mod tests {
                 "update",
                 "usage",
                 "tree",
-                "git-status"
+                "git-status",
+                "diff-changes"
             ]
         );
         assert!(names.contains(&"changes"));

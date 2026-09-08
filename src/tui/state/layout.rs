@@ -135,7 +135,7 @@ impl MissionControlState {
                     }
                 }
                 RightColumnTab::Activity => {}
-                RightColumnTab::Summary => self.focus_prompt(),
+                RightColumnTab::Summary | RightColumnTab::Diff => self.focus_prompt(),
             }
         }
         before != (self.right_column_tab, self.focus_pane)

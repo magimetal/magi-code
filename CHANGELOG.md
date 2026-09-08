@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control's Diff tab with a changed-file tree, original and changed source, synchronized scrolling, themed syntax highlighting, and persistent line comments that can be resolved or deleted and remain available when stale.
+- Added explicit `#diff-changes` prompt context for unresolved review comments and their locations; comments are not included automatically, and the tag does not include code diffs or a file list.
+
 ## [0.79.0] - 2026-09-07
 
 ### Added

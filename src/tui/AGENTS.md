@@ -16,6 +16,7 @@ Mission Control is the default conversation interface. It connects blocking work
 | Key, mouse, paste, completion classification | `input/` |
 | Event reducers and display models | `state/` |
 | Pane and modal drawing | `render/`, `layout.rs` |
+| Diff page, line comments, and bounded refresh/save worker | `diff.rs`, `diff/render.rs`, `diff/worker.rs`; storage and Git: `../diff_review/` |
 | Session picker reads and history hydration | `sessions/` |
 | Worker usage recording and session totals | `session_usage.rs`, `../sessions/usage.rs` |
 | `/usage` and activity-gated Codex prompt quota | `usage.rs`, `controller/app/codex_quota.rs`, `../providers/codex_usage.rs` |
@@ -41,6 +42,7 @@ Mission Control is the default conversation interface. It connects blocking work
 - Route semantic input through commands and controller reducers. Terminal event capture belongs in `controller/input_bridge.rs`, not key classifiers.
 - `/settings` keeps scoped drafts local, saves changed paths only, and requires restart. Do not partially refresh runtime settings from its worker results.
 - Model availability belongs only to `/settings` → Models; `/models` and its modal are retired. Explicit catalog refresh uses the existing catalog paths and a retained completion mailbox, never UI-thread I/O. Refresh must preserve drafts and scope; `/model` opens and selects strictly from cache, including stale or missing caches.
+- Diff replaces the body, retaining Prompt and the rail. Keep Git reads and comment writes on `diff/worker.rs`, not in drawing/input. Comments are worktree state owned by `../diff_review/`; selection and dialog drafts remain display-only. See `../../docs/features/diff-review.md` for controls and limits.
 - Keep selection-aware window orchestration in `transcript_projection.rs`; card modules supply reusable projection and line primitives.
 - Sanitize and redact display and copy text through existing helpers, including streamed fragments and modal details.
 - Session previews are navigation data; hydration is a display projection, not provider replay or command execution.

@@ -88,16 +88,18 @@ fn inject_steering_update_at_continuation_boundary(
     turn_state: &mut AgentTurnState,
     session_persistence: &SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    expand_prompt: impl FnOnce(&str) -> String,
 ) -> anyhow::Result<bool> {
     let (Some(steering), Some(batch)) = (steering, batch) else {
         return Ok(false);
     };
+    let provider_text = expand_prompt(&batch.text);
 
     let persisted = steering.persist_and_acknowledge(&batch, || {
         session_persistence
             .record_required(
                 SessionEventKind::UserInput,
-                json!({"text": batch.text.clone()}),
+                json!({"text": provider_text, "origin": "steering"}),
             )
             .map_err(|error| {
                 anyhow::anyhow!(
@@ -114,7 +116,7 @@ fn inject_steering_update_at_continuation_boundary(
         })?;
     }
     turn_state.append_provider_context_items([ProviderConversationItem::Message(
-        ChatMessage::user(batch.text),
+        ChatMessage::user(provider_text),
     )]);
     Ok(true)
 }
@@ -1228,6 +1230,19 @@ impl AgentSession {
         let mut ttsr_retry_count = 0_u8;
         let mut auto_continue_used = false;
         let mut staged_dangling_tool_recovery = false;
+        let steering_tools = run.tools;
+        let steering_cwd = run.cwd;
+        let steering_mode = run.invocation_mode;
+        let expand_steering_prompt = |text: &str| {
+            Self::expand_effective_prompt(
+                text,
+                steering_tools,
+                steering_mode,
+                steering_cwd,
+                &cancellation,
+            )
+            .unwrap_or_else(|| text.to_string())
+        };
         macro_rules! terminal_try {
             ($expression:expr) => {
                 match $expression {
@@ -1273,6 +1288,7 @@ impl AgentSession {
                         &mut state.turn_state,
                         &state.session_persistence,
                         &mut run.output_sink,
+                        expand_steering_prompt,
                     ));
                     tool_execution_expectation.invalidate();
                     continue;
@@ -1414,6 +1430,7 @@ impl AgentSession {
                         &mut state.turn_state,
                         &state.session_persistence,
                         &mut run.output_sink,
+                        expand_steering_prompt,
                     ));
                     tool_execution_expectation.invalidate();
                     continue;
@@ -1456,6 +1473,7 @@ impl AgentSession {
                         &mut state.turn_state,
                         &state.session_persistence,
                         &mut run.output_sink,
+                        expand_steering_prompt,
                     ));
                     tool_execution_expectation.invalidate();
                     continue;
@@ -1479,6 +1497,7 @@ impl AgentSession {
                                 &mut state.turn_state,
                                 &state.session_persistence,
                                 &mut run.output_sink,
+                                expand_steering_prompt,
                             ));
                         if steering_was_injected {
                             tool_execution_expectation.invalidate();
@@ -1501,14 +1520,17 @@ impl AgentSession {
                 return Err(error);
             }
             let steering_batch = steering.as_ref().and_then(AgentSteering::observe_collapsed);
+            let steering_provider_text = steering_batch
+                .as_ref()
+                .map(|batch| expand_steering_prompt(&batch.text));
             if !state.session_persistence.is_degraded()
                 && !state.output.auto_compaction_blocked_by_recovery
                 && let Some((soft_threshold, _display)) =
                     run.continuation_auto_compaction_policy.as_ref()
             {
-                let temporary_steering = steering_batch.as_ref().map(|batch| {
-                    ProviderConversationItem::Message(ChatMessage::user(batch.text.clone()))
-                });
+                let temporary_steering = steering_provider_text
+                    .as_ref()
+                    .map(|text| ProviderConversationItem::Message(ChatMessage::user(text.clone())));
                 let temporary_suffix = temporary_steering.as_slice();
                 let projection = state
                     .request_projection_cache
@@ -1540,6 +1562,7 @@ impl AgentSession {
                 &mut state.turn_state,
                 &state.session_persistence,
                 &mut run.output_sink,
+                |text| steering_provider_text.unwrap_or_else(|| text.to_string()),
             )) {
                 tool_execution_expectation.invalidate();
             }
@@ -1600,7 +1623,16 @@ impl AgentSession {
     }
 
     fn effective_prompt_for_run(&self, run: &AgentRunRequest<'_, '_>) -> Option<String> {
-        Self::expand_effective_prompt(run.prompt, run.tools, run.invocation_mode)
+        if run.prompt_origin == crate::output::UserPromptOrigin::AutomaticCompaction {
+            return None;
+        }
+        Self::expand_effective_prompt(
+            run.prompt,
+            run.tools,
+            run.invocation_mode,
+            run.cwd,
+            &run.cancellation,
+        )
     }
 
     pub(crate) fn effective_prompt_for_projection(
@@ -1608,7 +1640,16 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
         invocation_mode: InvocationMode,
     ) -> String {
-        Self::expand_effective_prompt(prompt, tools, invocation_mode)
+        tools
+            .and_then(|tools| {
+                Self::expand_effective_prompt(
+                    prompt,
+                    Some(tools),
+                    invocation_mode,
+                    tools.cwd_canonical(),
+                    &AgentCancellation::default(),
+                )
+            })
             .unwrap_or_else(|| prompt.to_string())
     }
 
@@ -1616,20 +1657,25 @@ impl AgentSession {
         prompt: &str,
         tools: Option<&ToolRuntime>,
         invocation_mode: InvocationMode,
+        cwd: &Path,
+        cancellation: &AgentCancellation,
     ) -> Option<String> {
-        should_expand_prompt_context(invocation_mode).then(|| {
-            tools.and_then(|tools| {
-                crate::agent::prompt_injections::expand_prompt_with_context_injections(
-                    prompt,
-                    |definition| {
-                        tools.dispatch(
-                            "bash",
-                            json!({"command": definition.command, "timeout": 30}),
-                        )
-                    },
-                )
-            })
-        })?
+        if !should_expand_prompt_context(invocation_mode) {
+            return None;
+        }
+        prompt_injections::expand_user_prompt(prompt, cwd, cancellation, |definition| match tools {
+            Some(tools) => tools.dispatch(
+                "bash",
+                json!({"command": definition.command, "timeout": 30}),
+            ),
+            None => ToolResult {
+                tool_name: "context_injection".to_string(),
+                success: false,
+                content: "Context command unavailable: tools are disabled".to_string(),
+                metadata: serde_json::Value::Null,
+                display: Default::default(),
+            },
+        })
     }
 
     fn record_initial_user_input(

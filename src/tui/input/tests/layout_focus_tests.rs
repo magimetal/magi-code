@@ -1,3 +1,68 @@
+#[test]
+fn alt_three_selects_diff_from_prompt_in_both_layouts() {
+    use crate::tui::state::{RightColumnTab, TuiLayoutMode};
+    for mode in [
+        TuiLayoutMode::ActivityFocused,
+        TuiLayoutMode::TranscriptFocused,
+    ] {
+        let mut state = state_with_activity();
+        state.layout_mode = mode;
+        state.set_prompt_text("draft", 3);
+        handle_key(
+            modified_key(KeyCode::Char('3'), KeyModifiers::ALT),
+            &mut state,
+        );
+        assert_eq!(state.right_column_tab, RightColumnTab::Diff);
+        assert_eq!(state.layout_mode, mode);
+        assert!(state.is_prompt_focused());
+        assert_eq!(state.prompt_plain_text(), "draft");
+        assert_eq!(state.prompt_cursor(), 3);
+    }
+}
+
+#[test]
+fn alt_number_shortcuts_leave_diff_source_focus_in_both_layouts() {
+    use crate::tui::state::{RightColumnTab, TuiLayoutMode};
+    for mode in [
+        TuiLayoutMode::ActivityFocused,
+        TuiLayoutMode::TranscriptFocused,
+    ] {
+        for (number, expected) in [
+            ('1', RightColumnTab::Activity),
+            ('2', RightColumnTab::Summary),
+            ('3', RightColumnTab::Diff),
+        ] {
+            let mut state = state_with_activity();
+            state.layout_mode = mode;
+            state.select_right_column_tab(RightColumnTab::Diff);
+            handle_key(key(KeyCode::BackTab), &mut state);
+            assert!(!state.is_prompt_focused());
+            handle_key(
+                modified_key(KeyCode::Char(number), KeyModifiers::ALT),
+                &mut state,
+            );
+            assert_eq!(state.right_column_tab, expected);
+            assert_eq!(state.layout_mode, mode);
+            if expected != RightColumnTab::Activity {
+                assert!(state.is_prompt_focused());
+            }
+        }
+    }
+}
+
+#[test]
+fn alt_three_does_not_select_diff_behind_a_modal() {
+    let mut state = state_with_activity();
+    let selected = state.right_column_tab;
+    state.open_system_prompt_modal("modal".to_string());
+    handle_key(
+        modified_key(KeyCode::Char('3'), KeyModifiers::ALT),
+        &mut state,
+    );
+    assert_eq!(state.right_column_tab, selected);
+    assert!(state.system_prompt_modal_visible());
+}
+
 use super::super::*;
 use super::support::*;
 

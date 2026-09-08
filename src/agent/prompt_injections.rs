@@ -10,7 +10,7 @@ pub(crate) struct ContextInjectionDefinition {
     pub(crate) description: &'static str,
 }
 
-const DEFINITIONS: [ContextInjectionDefinition; 2] = [
+const DEFINITIONS: [ContextInjectionDefinition; 3] = [
     ContextInjectionDefinition {
         name: "tree",
         tag: "#tree",
@@ -22,6 +22,12 @@ const DEFINITIONS: [ContextInjectionDefinition; 2] = [
         tag: "#git-status",
         command: "git status",
         description: "current Git status",
+    },
+    ContextInjectionDefinition {
+        name: "diff-changes",
+        tag: "#diff-changes",
+        command: "",
+        description: "unresolved Diff comments",
     },
 ];
 
@@ -57,6 +63,38 @@ pub(crate) fn expand_prompt_with_context_injections(
     Some(render_effective_prompt(prompt, &results))
 }
 
+/// Runs on the agent worker, never while the editor is matching tags.
+pub(super) fn expand_user_prompt(
+    prompt: &str,
+    cwd: &std::path::Path,
+    cancellation: &crate::cancellation::AgentCancellation,
+    run: impl FnMut(&ContextInjectionDefinition) -> ToolResult,
+) -> Option<String> {
+    expand_user_prompt_with_diff_context(prompt, run, || {
+        crate::diff_review::comments_context(cwd, cancellation)
+    })
+}
+
+fn expand_user_prompt_with_diff_context(
+    prompt: &str,
+    mut run: impl FnMut(&ContextInjectionDefinition) -> ToolResult,
+    mut diff_context: impl FnMut() -> Result<String, String>,
+) -> Option<String> {
+    expand_prompt_with_context_injections(prompt, |definition| {
+        if definition.name != "diff-changes" {
+            return run(definition);
+        }
+        let context = diff_context();
+        ToolResult {
+            tool_name: "diff_review".to_string(),
+            success: context.is_ok(),
+            content: context.unwrap_or_else(|error| format!("Diff comments unavailable: {error}")),
+            metadata: Value::Null,
+            display: Default::default(),
+        }
+    })
+}
+
 fn standalone_tag_at(prompt: &str, start: usize, tag: &str) -> bool {
     let end = start + tag.len();
     prompt
@@ -89,7 +127,10 @@ fn render_effective_prompt(
             "<context_injection name=\"{}\" tag=\"{}\" command=\"{}\" success=\"{}\">\n",
             definition.name, definition.tag, definition.command, result.success
         ));
-        if result.tool_name != tool_name::BASH {
+        if definition.name == "diff-changes" {
+            rendered.push_str(&result.content);
+            rendered.push('\n');
+        } else if result.tool_name != tool_name::BASH {
             rendered.push_str("tool_error:\n");
             rendered.push_str(&result.content);
             rendered.push('\n');
@@ -155,6 +196,91 @@ mod tests {
     use super::*;
     use crate::tools::ToolResultDisplay;
     use serde_json::json;
+
+    #[test]
+    fn diff_tag_matches_once_and_is_available_to_autocomplete() {
+        let tags = injection_tags_in_prompt(
+            "(#diff-changes), #diff-changes #diff-changes-old abc#diff-changes",
+        );
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].name, "diff-changes");
+        assert!(
+            definitions()
+                .iter()
+                .any(|definition| definition.tag == "#diff-changes")
+        );
+        assert!(injection_tags_in_prompt("#diff-changes-old abc#diff-changes").is_empty());
+    }
+
+    #[test]
+    fn prompts_without_standalone_diff_tag_do_not_read_reviews() {
+        for prompt in ["fix this", "#diff-changes-old abc#diff-changes"] {
+            assert_eq!(
+                expand_user_prompt_with_diff_context(
+                    prompt,
+                    |_| panic!("plain input must not run commands"),
+                    || panic!("review context requires a standalone tag"),
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn diff_tag_uses_backend_once_without_duplicate_comments_or_bash() {
+        let mut calls = 0;
+        let expanded = expand_user_prompt_with_diff_context(
+            "inspect #diff-changes #diff-changes",
+            |_| panic!("Diff context must not run bash"),
+            || {
+                calls += 1;
+                Ok("Review comment id at file.rs Changed:2 (stale; verify location)\nOriginal anchor: guard\nfix guard\n".to_string())
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(expanded.matches("Review comment id").count(), 1);
+        assert!(expanded.contains("file.rs Changed:2 (stale; verify location)"));
+        assert!(expanded.contains("Original anchor: guard\nfix guard"));
+        assert!(!expanded.contains("File:"));
+        assert!(!expanded.contains("@@"));
+        assert!(!expanded.contains("tool_error"));
+    }
+
+    #[test]
+    fn diff_tag_failure_is_reported_without_a_fallback_read() {
+        let mut calls = 0;
+        let expanded = expand_user_prompt_with_diff_context(
+            "inspect #diff-changes",
+            |_| panic!("Diff context must not run bash"),
+            || {
+                calls += 1;
+                Err("comment store failed".to_string())
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert!(expanded.contains("success=\"false\""));
+        assert!(expanded.contains("Diff comments unavailable: comment store failed"));
+        assert!(!expanded.contains("Review comment"));
+    }
+
+    #[test]
+    fn unrelated_context_tags_do_not_read_reviews() {
+        let mut commands = Vec::new();
+        let expanded = expand_user_prompt_with_diff_context(
+            "inspect #tree #git-status",
+            |definition| {
+                commands.push(definition.command);
+                result(true, "command output", "", Some(0))
+            },
+            || panic!("unrelated tags must not read review context"),
+        )
+        .unwrap();
+        assert_eq!(commands, ["tree", "git status"]);
+        assert_eq!(expanded.matches("command output").count(), 2);
+        assert!(!expanded.contains("Review comment"));
+    }
 
     fn result(success: bool, stdout: &str, stderr: &str, exit_code: Option<i32>) -> ToolResult {
         ToolResult {

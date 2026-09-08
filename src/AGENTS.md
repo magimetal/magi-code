@@ -16,6 +16,7 @@
 | Session-title provider/background orchestration | `session_titles.rs` |
 | Durable title recording | `sessions/` |
 | Session-summary observation, provider work, and separate checkpoint log | `summarizer.rs`, `summarizer/`; display only: `tui/state/summary.rs` |
+| Worktree diff snapshots, comment persistence, and opt-in comments-only provider context | `diff_review.rs`, `diff_review/`; display: `tui/diff.rs`, `tui/diff/` |
 | Offline measurement facade and implementation | `tool_output_measurement.rs`, `tool_output_measurement/` |
 | Shared cancellation and lexical paths | `cancellation.rs`, `path_utils.rs` |
 | Display events versus display projection | `output/`, `rendering/`, `tui/` |

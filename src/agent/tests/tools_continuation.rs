@@ -1351,6 +1351,7 @@ fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
         &mut turn_state,
         &persistence,
         &mut output_sink,
+        str::to_string,
     )
     .unwrap_err()
     .to_string();
@@ -1392,6 +1393,7 @@ fn steering_boundary_injects_only_observed_batch_and_leaves_later_input_queued()
             &mut turn_state,
             &persistence,
             &mut output_sink,
+            |text| format!("{text}\n\nUnresolved Diff review comment: fix the guard"),
         )
         .unwrap()
     );
@@ -1405,8 +1407,59 @@ fn steering_boundary_injects_only_observed_batch_and_leaves_later_input_queued()
     assert_eq!(persisted.len(), 1);
     assert_eq!(
         persisted[0].payload["text"],
-        "Steering update from user while current run was active:\n\nprojected input"
+        "Steering update from user while current run was active:\n\nprojected input\n\nUnresolved Diff review comment: fix the guard"
     );
+    assert_eq!(
+        turn_state.request_items_slice(),
+        &[ProviderConversationItem::Message(ChatMessage::user(
+            persisted[0].payload["text"].as_str().unwrap()
+        ))]
+    );
+}
+
+#[test]
+fn steering_diff_tag_is_expanded_before_provider_continuation_and_persisted() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![text_done("first"), text_done("second")]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let steering = AgentSteering::new();
+    steering
+        .try_enqueue("inspect #diff-changes".to_string())
+        .unwrap();
+    agent
+        .run_print_with_tools_streaming_output_cancellable_with_steering(
+            &provider,
+            AgentRunRequest {
+                session: Some(&session),
+                ..run_request("start", temp.path())
+            },
+            steering.clone(),
+        )
+        .unwrap();
+    assert_eq!(steering.pending_count(), 0);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let messages = requests[1].messages();
+    let injected = messages
+        .iter()
+        .find(|message| message.content.contains("inspect #diff-changes"))
+        .unwrap();
+    assert!(
+        injected
+            .content
+            .contains("Diff comments unavailable: Not a Git worktree")
+    );
+    let events = session.read_events().unwrap();
+    let persisted = events
+        .iter()
+        .filter(|event| event.event_type == "user_input")
+        .nth(1)
+        .unwrap();
+    assert_eq!(persisted.payload["text"], injected.content);
+    assert_eq!(persisted.payload["origin"], "steering");
 }
 
 #[test]

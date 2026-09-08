@@ -338,11 +338,16 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     let layout = layout_for(frame.area(), state);
     let theme = state.theme;
     frame.render_widget(Block::default().style(theme.app()), frame.area());
-    transcript::draw_transcript(frame, layout.transcript, state);
+    if state.right_column_tab == RightColumnTab::Diff {
+        super::diff::draw(frame, layout.transcript, state);
+    } else {
+        transcript::draw_transcript(frame, layout.transcript, state);
+    }
     if let Some(area) = layout.right_column_rail {
         draw_right_column_rail(frame, area, state);
     }
     match state.right_column_tab {
+        RightColumnTab::Diff => {}
         RightColumnTab::Activity => {
             if let Some(area) = layout.activity_tree {
                 activity::draw_tree(frame, area, state);
@@ -364,6 +369,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     if let Some(help) = layout.help {
         header::draw_help(frame, help, state);
     }
+    if state.top_modal().is_none() {
+        super::diff::draw_dialog(frame, state);
+    }
     modals::draw_top_modal(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
     // Native graphics sit above text. Hide them while any overlay is open,
@@ -382,8 +390,36 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         Block::default().style(theme.right_column_rail_background()),
         area,
     );
+    let layout = layout_for(frame.area(), state);
+    if layout
+        .right_column_tab_area(RightColumnTab::Activity)
+        .is_some_and(|tab| tab.height == 1)
+    {
+        for tab in [
+            RightColumnTab::Activity,
+            RightColumnTab::Summary,
+            RightColumnTab::Diff,
+        ] {
+            if let Some(tab_area) = layout.right_column_tab_area(tab) {
+                let style = if state.right_column_tab == tab {
+                    theme.right_column_rail_active_tab()
+                } else {
+                    theme.right_column_rail_inactive_tab()
+                };
+                frame.render_widget(
+                    Paragraph::new(super::layout::right_column_tab_label(tab)).style(style),
+                    tab_area,
+                );
+            }
+        }
+        return;
+    }
     let mut lines = Vec::new();
-    for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
+    for tab in [
+        RightColumnTab::Activity,
+        RightColumnTab::Summary,
+        RightColumnTab::Diff,
+    ] {
         let active = state.right_column_tab == tab;
         let style = if active {
             theme.right_column_rail_active_tab()
@@ -431,7 +467,7 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         for _ in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
             lines.push(padded_row(None));
         }
-        if tab == RightColumnTab::Activity {
+        if tab != RightColumnTab::Diff {
             lines.push(Line::from(Span::styled(
                 "─".repeat(usize::from(area.width)),
                 theme.right_column_rail_separator(),

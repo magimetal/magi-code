@@ -30,6 +30,10 @@ pub(super) fn apply_display_command(
     autocomplete_candidates: &[state::AutocompleteCandidate],
 ) -> DisplayApplyResult {
     match command {
+        input::DisplayCommand::Diff(command) => {
+            crate::tui::diff::apply(ui_state, command);
+            DisplayApplyResult::changed(true)
+        }
         input::DisplayCommand::Batch(commands) => {
             let mut result = DisplayApplyResult::default();
             for command in commands {

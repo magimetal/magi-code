@@ -16,6 +16,7 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 
 - [Commands and interfaces](commands-and-interfaces.md): CLI flags, slash commands, and prompt tags.
 - [Mission Control](mission-control-tui.md): terminal interface, shortcuts, activity, and queued prompts.
+- [Diff review](diff-review.md): inspect worktree changes, save line comments, and send review context.
 - [Runtime theming](runtime-theming.md): choose colors and customize appearance.
 - [Sessions, context, and cache](sessions-context-cache.md): resume, compact, export, and clean up sessions.
 - [Session summarizer](session-summarizer.md): optional progress summaries, per-session controls, and provider settings.
