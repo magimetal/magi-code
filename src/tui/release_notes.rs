@@ -5,6 +5,18 @@ use crate::config::{McPaths, release_notes};
 
 const BUNDLED_NOTES: &str = include_str!(concat!(env!("OUT_DIR"), "/welcome-release-notes.txt"));
 
+pub(super) fn eligible_for_launch(
+    resumed: bool,
+    update_restart: bool,
+    prompt: Option<&str>,
+) -> bool {
+    (!resumed || update_restart) && prompt.is_none()
+}
+
+pub(super) fn shows_restart_welcome(state: &MissionControlState) -> bool {
+    state.update_restart_welcome && state.release_notes.is_some() && !state.transcript_only_layout
+}
+
 #[derive(Default)]
 pub(super) struct WelcomeReleaseNotes {
     loaded: Option<Receiver<Option<&'static str>>>,
@@ -61,6 +73,46 @@ impl WelcomeReleaseNotes {
         }
     }
 
+    pub(super) fn dismiss_restart_welcome(&mut self, state: &mut MissionControlState) {
+        if !state.update_restart_welcome {
+            return;
+        }
+        // Deliver only a previous successful full draw, never the dismissal itself.
+        if state.release_notes_displayed.get()
+            && let Some(sender) = self.displayed.take()
+        {
+            let _ = sender.try_send(());
+        }
+        self.loaded = None;
+        self.displayed = None;
+        state.update_restart_welcome = false;
+        state.release_notes = None;
+        state.release_notes_drawn.set(false);
+        state.release_notes_area.set(Default::default());
+    }
+
+    pub(super) fn dismiss_key(
+        &mut self,
+        key: crossterm::event::KeyEvent,
+        state: &mut MissionControlState,
+    ) -> bool {
+        use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+        if key.kind == KeyEventKind::Release
+            || key.code != KeyCode::Esc
+            || key.modifiers != KeyModifiers::NONE
+            || !shows_restart_welcome(state)
+            || state.right_column_tab == super::state::RightColumnTab::Diff
+            || state.conversation_modal.is_some()
+            || state.top_modal().is_some()
+            || state.autocomplete.is_some()
+            || state.toast.is_some()
+        {
+            return false;
+        }
+        self.dismiss_restart_welcome(state);
+        true
+    }
+
     pub(super) fn poll(&mut self, state: &mut MissionControlState) -> bool {
         if state.release_notes_displayed.get()
             && let Some(sender) = self.displayed.take()
@@ -73,11 +125,13 @@ impl WelcomeReleaseNotes {
         match receiver.try_recv() {
             Ok(notes) => {
                 self.loaded = None;
-                if notes.is_some() && state.transcript.is_empty() {
+                if notes.is_some() && (state.transcript.is_empty() || state.update_restart_welcome)
+                {
                     state.release_notes = notes;
                     return true;
                 }
                 self.displayed = None;
+                state.update_restart_welcome = false;
             }
             Err(crossbeam_channel::TryRecvError::Disconnected) => {
                 self.loaded = None;
@@ -114,7 +168,7 @@ pub(super) fn confirm_draw(state: &MissionControlState) {
 
 fn accepts_scroll(state: &MissionControlState) -> bool {
     state.release_notes.is_some()
-        && state.transcript.is_empty()
+        && (state.transcript.is_empty() || shows_restart_welcome(state))
         && !state.transcript_only_layout
         && state.right_column_tab != super::state::RightColumnTab::Diff
         && state.conversation_modal.is_none()
@@ -182,6 +236,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn release_notes_launch_eligibility_preserves_resume_and_prompt_behavior() {
+        assert!(eligible_for_launch(false, false, None));
+        assert!(!eligible_for_launch(true, false, None));
+        assert!(eligible_for_launch(true, true, None));
+        assert!(eligible_for_launch(false, true, None));
+        for resumed in [false, true] {
+            for restart in [false, true] {
+                assert!(!eligible_for_launch(resumed, restart, Some("hello")));
+            }
+        }
+    }
+
+    #[test]
     fn release_notes_scroll_keys_move_one_row_without_skipping_unconfirmed_rows() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let state = MissionControlState {
@@ -228,6 +295,96 @@ mod tests {
     }
 
     #[test]
+    fn release_notes_restart_preserves_populated_transcript_and_partial_dismissal() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::{Terminal, backend::TestBackend};
+        let temp = tempfile::tempdir().unwrap();
+        let paths = McPaths::from_root(temp.path().to_owned());
+        let mut state = MissionControlState {
+            update_restart_welcome: true,
+            ..Default::default()
+        };
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "Restored question".into(),
+        });
+        let history: Vec<_> = state.transcript.iter().cloned().collect();
+        let mut runtime = WelcomeReleaseNotes::start_for_release(
+            paths.clone(),
+            true,
+            "1.2.3",
+            "Approved fixture\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nline nine\nline ten",
+        );
+        wait_until(|| runtime.poll(&mut state));
+        let mut terminal = Terminal::new(TestBackend::new(80, 18)).unwrap();
+        let screen = |terminal: &Terminal<TestBackend>| {
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        assert!(screen(&terminal).contains("What's new"));
+        assert!(!screen(&terminal).contains("Restored question"));
+        confirm_draw(&state);
+        assert!(!state.release_notes_displayed.get());
+        assert!(screen(&terminal).contains("Esc: conversation"));
+        assert!(scroll_key(
+            KeyEvent::new(KeyCode::Down, KeyModifiers::ALT),
+            &state
+        ));
+        assert_eq!(state.release_notes_offset.get(), 1);
+        assert!(runtime.dismiss_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut state));
+        assert!(!shows_restart_welcome(&state));
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        assert!(screen(&terminal).contains("Restored question"));
+        assert_eq!(
+            state.transcript.iter().cloned().collect::<Vec<_>>(),
+            history
+        );
+        assert!(runtime.cleanup().is_empty());
+        assert!(!release_notes::has_seen(&paths, "1.2.3").unwrap());
+    }
+
+    #[test]
+    fn release_notes_restart_dismissal_cancels_pending_load_and_preserves_full_draw_ack() {
+        for fully_drawn in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let paths = McPaths::from_root(temp.path().to_owned());
+            let mut state = MissionControlState {
+                update_restart_welcome: true,
+                ..Default::default()
+            };
+            let mut runtime =
+                WelcomeReleaseNotes::start_for_release(paths.clone(), true, "1.2.3", "Fixture");
+            if fully_drawn {
+                wait_until(|| runtime.poll(&mut state));
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 60)).unwrap();
+                terminal
+                    .draw(|frame| crate::tui::render::draw(frame, &state))
+                    .unwrap();
+                confirm_draw(&state);
+                assert!(state.release_notes_displayed.get());
+            }
+            runtime.dismiss_restart_welcome(&mut state);
+            runtime.poll(&mut state);
+            assert!(state.release_notes.is_none());
+            assert!(runtime.cleanup().is_empty());
+            assert_eq!(
+                release_notes::has_seen(&paths, "1.2.3").unwrap(),
+                fully_drawn
+            );
+        }
+    }
+
+    #[test]
     fn release_notes_worker_persists_only_displayed_version_and_skips_next_launch() {
         let temp = tempfile::tempdir().unwrap();
         let paths = McPaths::from_root(temp.path().to_owned());
@@ -255,6 +412,30 @@ mod tests {
             next.loaded.is_none()
         });
         assert!(state.release_notes.is_none());
+    }
+
+    #[test]
+    fn release_notes_restart_seen_or_missing_keeps_conversation_visible() {
+        for notes in ["", "Fixture"] {
+            let temp = tempfile::tempdir().unwrap();
+            let paths = McPaths::from_root(temp.path().to_owned());
+            release_notes::mark_seen(&paths, "1.2.3").unwrap();
+            let mut state = MissionControlState {
+                update_restart_welcome: true,
+                ..Default::default()
+            };
+            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+                text: "Restored question".into(),
+            });
+            let mut runtime = WelcomeReleaseNotes::start_for_release(paths, true, "1.2.3", notes);
+            wait_until(|| {
+                runtime.poll(&mut state);
+                runtime.loaded.is_none()
+            });
+            assert!(!shows_restart_welcome(&state));
+            assert_eq!(state.transcript.len(), 1);
+            assert!(runtime.cleanup().is_empty());
+        }
     }
 
     #[test]

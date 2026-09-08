@@ -242,6 +242,7 @@ pub(super) fn test_app_with_active_session(
             manager: SessionManager::new(temp.path().join("sessions")),
             active_session,
             resumed_session: false,
+            update_restart: false,
             cwd: temp.path().to_path_buf(),
             herdr_reporter: None,
         },

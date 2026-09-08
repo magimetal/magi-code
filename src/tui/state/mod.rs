@@ -359,6 +359,7 @@ pub(crate) struct MissionControlState {
     pub(crate) welcome_animation_phase: usize,
     pub(crate) welcome_render_cache: RefCell<Option<WelcomeRenderCache>>,
     pub(crate) release_notes: Option<&'static str>,
+    pub(crate) update_restart_welcome: bool,
     pub(crate) release_notes_drawn: std::cell::Cell<bool>,
     pub(crate) release_notes_displayed: std::cell::Cell<bool>,
     pub(crate) release_notes_viewport: std::cell::Cell<(u16, u16)>,

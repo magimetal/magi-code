@@ -363,6 +363,11 @@ pub(crate) fn classify_mouse_event(
     }
 
     let layout = render::layout_for(terminal_area, state);
+    if crate::tui::release_notes::shows_restart_welcome(state)
+        && layout.pane_at(mouse.column, mouse.row) == Some(render::TuiPane::Transcript)
+    {
+        return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
+    }
     if mouse.kind == MouseEventKind::Down(MouseButton::Left)
         && let Some(tab) = layout.right_column_tab_at(mouse.column, mouse.row)
     {

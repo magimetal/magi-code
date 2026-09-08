@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Show unseen release notes after `/update` restarts Mission Control while restoring the saved conversation. Press Esc or submit a prompt to return to the conversation; partially read notes remain unseen.
+
 ## [0.80.1] - 2026-09-08
 
 ### Added

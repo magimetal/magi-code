@@ -6,9 +6,9 @@ On the first launch of a released version that reaches the Mission Control welco
 
 Start `magi-code` in an interactive terminal without an initial prompt to reach the welcome screen. Notes are tracked as seen globally for the current application home (`MC_HOME`, otherwise `~/.magi-code`), not per repository or session. A version is marked seen only after its welcome notes are actually rendered. Subsequent launches do not automatically repeat that version's notes.
 
-Resumed conversations and launches with an initial prompt do not consume the notice. If they bypass welcome, the notes remain eligible for the next launch that renders welcome. Seen state is local display state, not conversation history or provider input.
+Ordinary resumed conversations and launches with an initial prompt do not consume the notice. Normal launches remain eligible even though the CLI creates a session; explicit resume and continuation are excluded, including empty sessions.
 
-Normal launches remain eligible even though the CLI creates a session. Explicit resume and continuation of an existing session are excluded, including empty sessions.
+After `/update`, the relaunch preserves the exact session and uses an internal `--update-restart` marker. Unseen bundled notes temporarily replace the conversation view, without changing the restored history or provider input. Press **Esc** to reveal the conversation, or submit a prompt to dismiss the notes and continue. Dismissing partially read notes leaves the version unseen. Already-seen or missing notes leave the restored conversation visible. An initial `--prompt` still skips notes, even with the restart marker.
 
 Notes fill the available width and height below the rabbit, with a bordered container and scrollbar. The hotkey and command help and “Type a prompt below to begin” invitation are hidden while notes are shown. Scroll with the **mouse wheel over the notes** or **Alt+Up / Alt+Down**. Page Up and Page Down do not scroll release notes. Scrolling leaves the prompt unchanged and does not intercept controls while a modal or overlay is open. The container needs at least 12 text columns and one text row; smaller terminals must be enlarged.
 

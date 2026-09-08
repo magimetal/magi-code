@@ -67,7 +67,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             Rect::new(title_area.x, branch_y, title_area.width, 1),
         );
     }
-    if state.transcript.is_empty() {
+    if state.transcript.is_empty() || crate::tui::release_notes::shows_restart_welcome(state) {
         welcome::draw_welcome(frame, text_area, state);
         return;
     }

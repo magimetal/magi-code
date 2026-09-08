@@ -29,6 +29,59 @@ fn mouse(
 }
 
 #[test]
+fn restart_welcome_blocks_hidden_transcript_mouse_input_but_preserves_prompt() {
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState {
+        update_restart_welcome: true,
+        release_notes: Some("notes"),
+        ..Default::default()
+    };
+    state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+        text: "hidden persisted conversation".to_string(),
+    });
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|frame| render::draw(frame, &mut state))
+        .unwrap();
+    let layout = render::layout_for(area, &state);
+    let transcript = render::content_text_area_for_pane(
+        render::TuiPane::Transcript,
+        layout.pane_area(render::TuiPane::Transcript).unwrap(),
+    );
+    for kind in [Down(Left), Drag(Left), Up(Left), ScrollUp, ScrollDown] {
+        let event = mouse(kind, transcript.x, transcript.y);
+        assert_eq!(
+            classify_mouse_event(event, area, &state, 3),
+            Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+        );
+        assert!(handle_mouse_event(event, area, &mut state).copy.is_none());
+    }
+    let prompt = render::content_text_area_for_pane(
+        render::TuiPane::Prompt,
+        layout.pane_area(render::TuiPane::Prompt).unwrap(),
+    );
+    assert!(matches!(
+        classify_mouse_event(mouse(Down(Left), prompt.x, prompt.y), area, &state, 3),
+        Some(input::DisplayCommand::Mouse(
+            input::MouseCommand::StartPromptSelection { .. }
+        ))
+    ));
+    state.update_restart_welcome = false;
+    assert!(matches!(
+        classify_mouse_event(
+            mouse(Down(Left), transcript.x, transcript.y),
+            area,
+            &state,
+            3
+        ),
+        Some(input::DisplayCommand::Mouse(
+            input::MouseCommand::StartTranscriptSelection { .. }
+        ))
+    ));
+}
+
+#[test]
 fn release_notes_mouse_scroll_is_scoped_and_clamped_to_confirmed_rows() {
     use crossterm::event::MouseEventKind;
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
