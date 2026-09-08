@@ -47,6 +47,8 @@ Non-interactive frontend clients on macOS/Linux use the [persistent Unix wire-v2
 
 Mission Control checks crates.io after its first frame and every four hours while open. A newer stable, non-yanked version produces a local notice with `/update`. Checks run on one background worker with a 15-second timeout and bounded response size. Offline or failed checks do not block startup; a version is announced once per launch. Nothing installs automatically.
 
+When an update is available, the prompt footer also shows `(/update ready)` in the command color immediately before `MAGI-CODE v<version>`. The version remains in its usual accent color; narrow footers may clip the label.
+
 ```sh
 magi-code --update
 ```

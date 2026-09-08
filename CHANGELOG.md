@@ -9,6 +9,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Show unseen release notes after `/update` restarts Mission Control while restoring the saved conversation. Press Esc or submit a prompt to return to the conversation; partially read notes remain unseen.
+### Added
+
+- Show `(/update ready)` in a distinct color beside the version in the prompt footer when an update is available.
+
+### Changed
+
+- Moved subagent token, cache, context, and elapsed stats onto the activity container’s top-left border, removing the separate stats row.
 
 ## [0.80.1] - 2026-09-08
 

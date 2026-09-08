@@ -18,22 +18,27 @@ pub(super) fn branch_text(state: &MissionControlState) -> String {
         .unwrap_or_default()
 }
 
-fn footer_right_text(_state: &MissionControlState) -> String {
-    let base = format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"));
-    #[cfg(any(test, debug_assertions))]
-    {
-        if let Some(perf) = _state.perf.footer_text() {
-            return format!("{perf}{PADDED_INLINE_SEPARATOR}{base}");
-        }
-    }
-    base
-}
-
 pub(super) fn version_title(state: &MissionControlState) -> Line<'static> {
-    Line::from(Span::styled(
-        footer_right_text(state),
-        state.theme.accent(false),
-    ))
+    let accent = state.theme.accent(false);
+    let mut spans = Vec::new();
+    #[cfg(any(test, debug_assertions))]
+    if let Some(perf) = state.perf.footer_text() {
+        spans.push(Span::styled(
+            format!("{perf}{PADDED_INLINE_SEPARATOR}"),
+            accent,
+        ));
+    }
+    if state.available_update_version.is_some() {
+        spans.push(Span::styled(
+            "(/update ready) ",
+            accent.fg(state.theme.text_command()),
+        ));
+    }
+    spans.push(Span::styled(
+        format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION")),
+        accent,
+    ));
+    Line::from(spans)
 }
 
 pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
