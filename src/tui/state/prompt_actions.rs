@@ -290,7 +290,7 @@ impl MissionControlState {
             &text,
             self.prompt_editor.visible_cursor(),
             &mut self.autocomplete,
-            &self.autocomplete_dismissed_token,
+            &mut self.autocomplete_dismissed_token,
             candidates,
         );
     }

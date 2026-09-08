@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `/`, `@`, `$`, and `#` autocomplete menus staying dismissed after Escape when their trigger text is edited or deleted and retyped.
+
 ## [0.80.0] - 2026-09-08
 
 ### Added

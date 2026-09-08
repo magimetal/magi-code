@@ -92,6 +92,42 @@ fn autocomplete_esc_dismisses_before_focus_and_help_behavior() {
 }
 
 #[test]
+fn autocomplete_reopens_after_editing_an_escaped_token() {
+    let candidates = vec![
+        AutocompleteCandidate::slash_command("new", "new session"),
+        AutocompleteCandidate::file_tag("src/main.rs"),
+        AutocompleteCandidate::skill_tag("rust-dev"),
+        AutocompleteCandidate::context_injection("tree", "directory tree"),
+    ];
+    for trigger in ['/', '@', '$', '#'] {
+        for edit in [KeyCode::Backspace, KeyCode::Char('z')] {
+            let mut state = MissionControlState {
+                focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+                ..Default::default()
+            };
+            handle_key_with_viewport(key(KeyCode::Char(trigger)), &mut state, None, &candidates);
+            assert!(state.autocomplete_visible(), "trigger {trigger}");
+            handle_key_with_viewport(key(KeyCode::Esc), &mut state, None, &candidates);
+            state.recompute_autocomplete(&candidates);
+            assert!(!state.autocomplete_visible());
+
+            handle_key_with_viewport(key(edit), &mut state, None, &candidates);
+            assert!(!state.autocomplete_visible());
+            let restore = if edit == KeyCode::Backspace {
+                KeyCode::Char(trigger)
+            } else {
+                KeyCode::Backspace
+            };
+            handle_key_with_viewport(key(restore), &mut state, None, &candidates);
+            assert!(
+                state.autocomplete_visible(),
+                "trigger {trigger}, edit {edit:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn autocomplete_recomputes_and_hides_after_prompt_edits() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
