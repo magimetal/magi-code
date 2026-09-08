@@ -28,6 +28,7 @@ Mission Control is the default conversation interface. It connects blocking work
 | Editable text and completion models | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
 | Selected-subagent prompt editing, submission, recall/cancel | `controller/app/subagent_prompt.rs`, `state/subagent_viewer.rs`, `../subagents/control.rs` |
 | Initial primary-agent screen | `screens/primary_agent_startup.rs` |
+| First-launch release notes and paging | `release_notes.rs`, `render/transcript/welcome.rs`, `../../docs/features/release-notes.md` |
 
 ## Event delivery
 

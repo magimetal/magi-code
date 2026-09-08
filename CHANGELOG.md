@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added bundled release notes below the welcome rabbit on the first eligible launch of each version. Use Page Up/Down for longer notes; global settings record the version only after every page is displayed. Resumed sessions and initial prompts leave notes unseen.
 - Added the Unix-v2 `application_resources_v1` profile with session tools and skills, safe source capture, immutable revision authorization and manifests, authenticated reconnect, secret rotation, idle expiry, bounded evidence, and real-daemon tests. Linux and Companion delivery verification remain pending.
 - Added `/side` for an independent agent conversation with its own context, session ID, and provider/model settings. It keeps running when hidden and supports `/reset` without affecting the primary session.
 - Added a compact, transcript-only side modal using the shared cards, with a simplified welcome screen and a background activity indicator.
@@ -31,6 +32,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added a release-notes template and an explicit proposal-and-approval step to the release process. Approved notes explain how to use new features, summarize fixes and changes, and supply both the bundled welcome text and GitHub release body.
 - Documented shared bounded I/O helpers, authentication/theme worker ownership, and service title cleanup.
 
 ## [0.79.0] - 2026-09-07

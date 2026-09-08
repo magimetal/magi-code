@@ -352,6 +352,14 @@ pub(crate) struct MissionControlState {
     // Display-only clock for the empty-transcript welcome screen.
     pub(crate) welcome_animation_phase: usize,
     pub(crate) welcome_render_cache: RefCell<Option<WelcomeRenderCache>>,
+    pub(crate) release_notes: Option<&'static str>,
+    pub(crate) release_notes_drawn: std::cell::Cell<bool>,
+    pub(crate) release_notes_displayed: std::cell::Cell<bool>,
+    pub(crate) release_notes_viewport: std::cell::Cell<(u16, u16)>,
+    pub(crate) release_notes_offset: std::cell::Cell<usize>,
+    pub(crate) release_notes_page_end: std::cell::Cell<usize>,
+    pub(crate) release_notes_viewed: std::cell::Cell<usize>,
+    pub(crate) release_notes_total: std::cell::Cell<usize>,
     // Display-only update notice; never part of session history.
     pub(crate) available_update_version: Option<String>,
     pub(crate) activity_motion: activity_motion::ActivityMotion,

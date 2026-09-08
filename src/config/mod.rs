@@ -3,6 +3,7 @@ mod codex_auth;
 mod custom_provider_config;
 mod hooks;
 mod paths;
+pub(crate) mod release_notes;
 mod settings;
 mod settings_storage;
 

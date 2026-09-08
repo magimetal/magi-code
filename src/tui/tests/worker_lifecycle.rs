@@ -31,6 +31,7 @@ fn worker_handle_is_joined_after_run_finished() {
             commands: CommandRegistry::mvp(),
             manager: SessionManager::new(temp.path().join("sessions")),
             active_session: None,
+            resumed_session: false,
             cwd: temp.path().to_path_buf(),
             herdr_reporter: None,
         },

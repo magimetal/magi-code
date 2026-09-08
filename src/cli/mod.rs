@@ -493,6 +493,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             commands,
             manager,
             active_session,
+            resumed_session: matches!(session_start_source, Some(HerdrSessionStartSource::Resume)),
             cwd,
             herdr_reporter,
         })

@@ -276,7 +276,7 @@ pub(super) fn read_settings_text_or_empty(path: &Path) -> anyhow::Result<String>
 }
 
 fn read_settings_bytes(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
-    let file = match fs::File::open(path) {
+    let file = match crate::persistence::open_regular_file(path, false) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {

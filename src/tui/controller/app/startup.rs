@@ -347,6 +347,7 @@ impl MissionControlApp {
         let decorative_worker = self.startup_decorative_worker.take();
         let provider_worker = self.worker.take();
         let mut errors = theme_worker_errors;
+        errors.extend(self.release_notes.cleanup());
         errors.extend(self.join_auth_worker_for_cleanup());
         errors.extend(rewind_worker_errors);
         errors.extend(model_selection_worker_errors);
@@ -2196,6 +2197,7 @@ mod tests {
                 commands: CommandRegistry::mvp(),
                 manager: SessionManager::new(temp.path().join("sessions")),
                 active_session: None,
+                resumed_session: false,
                 cwd: temp.path().to_path_buf(),
                 herdr_reporter: None,
             },
