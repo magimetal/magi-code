@@ -117,6 +117,49 @@ pub(super) fn files_cached(
     options: &ReviewReadOptions<'_>,
     cache: &mut SnapshotCache,
 ) -> Result<Vec<ReviewFile>, String> {
+    let (head, paths) = changed_paths(root, options)?;
+    if cache.root != root || cache.head != head {
+        cache.files.clear();
+        cache.root = root.to_owned();
+        cache.head = head.clone();
+    }
+    cache.changed_path_count = paths.len();
+    let omitted = paths.len().saturating_sub(MAX_FILES);
+    let originals = batch::read_originals(root, &head, &paths, cache, options)?;
+    let mut budget = MAX_TOTAL_SOURCE;
+    let mut files = Vec::new();
+    for (path, has_original) in paths.into_iter().take(MAX_FILES) {
+        options.check()?;
+        let file = read_file_cached(
+            root,
+            &path,
+            has_original,
+            (budget / 2).min(MAX_SOURCE),
+            options,
+            cache
+                .files
+                .iter()
+                .find(|file| file.path == path && file.notice.is_none()),
+            originals.get(&path).map(String::as_str),
+        );
+        options.check()?;
+        budget = budget.saturating_sub(file.original.len() + file.current.len());
+        files.push(file);
+    }
+    if omitted > 0 {
+        files.push(notice_file(
+            "[review limit]",
+            format!("{omitted} files omitted; review limit is {MAX_FILES} files"),
+        ));
+    }
+    cache.files = files.clone();
+    Ok(files)
+}
+
+pub(super) fn changed_paths(
+    root: &Path,
+    options: &ReviewReadOptions<'_>,
+) -> Result<(String, BTreeMap<String, bool>), String> {
     let head = run(
         root,
         &["rev-parse", "--verify", "--quiet", "HEAD"],
@@ -128,11 +171,6 @@ pub(super) fn files_cached(
     } else {
         String::new()
     };
-    if cache.root != root || cache.head != head {
-        cache.files.clear();
-        cache.root = root.to_owned();
-        cache.head = head.clone();
-    }
     let mut paths = BTreeMap::new();
     if !head.is_empty() {
         let names = success(run(
@@ -172,36 +210,7 @@ pub(super) fn files_cached(
         options.check()?;
         paths.entry(path.to_owned()).or_insert(false);
     }
-    let omitted = paths.len().saturating_sub(MAX_FILES);
-    let originals = batch::read_originals(root, &head, &paths, cache, options)?;
-    let mut budget = MAX_TOTAL_SOURCE;
-    let mut files = Vec::new();
-    for (path, has_original) in paths.into_iter().take(MAX_FILES) {
-        options.check()?;
-        let file = read_file_cached(
-            root,
-            &path,
-            has_original,
-            (budget / 2).min(MAX_SOURCE),
-            options,
-            cache
-                .files
-                .iter()
-                .find(|file| file.path == path && file.notice.is_none()),
-            originals.get(&path).map(String::as_str),
-        );
-        options.check()?;
-        budget = budget.saturating_sub(file.original.len() + file.current.len());
-        files.push(file);
-    }
-    if omitted > 0 {
-        files.push(notice_file(
-            "[review limit]",
-            format!("{omitted} files omitted; review limit is {MAX_FILES} files"),
-        ));
-    }
-    cache.files = files.clone();
-    Ok(files)
+    Ok((head, paths))
 }
 pub(super) fn notice_file(path: &str, notice: String) -> ReviewFile {
     ReviewFile {

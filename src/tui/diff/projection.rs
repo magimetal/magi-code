@@ -267,6 +267,7 @@ mod tests {
     fn snapshot() -> ReviewSnapshot {
         ReviewSnapshot {
             root: "/review".into(),
+            changed_path_count: 1,
             files: vec![ReviewFile {
                 path: "file.rs".into(),
                 original: "/* open\nstill comment\n*/\nfn original() {}".into(),

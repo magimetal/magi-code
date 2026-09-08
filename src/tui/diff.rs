@@ -22,6 +22,7 @@ pub(crate) enum DiffCommand {
 #[derive(Default)]
 pub(crate) struct DiffPage {
     pub(crate) snapshot: Option<Arc<PreparedSnapshot>>,
+    pub(crate) changed_path_count: usize,
     pub(crate) selected: usize,
     tree_row: usize,
     // A default or keyboard selection never counts as the first mouse click.
@@ -85,6 +86,7 @@ impl CommentDialog {
 
 impl DiffPage {
     pub(crate) fn apply_snapshot(&mut self, snapshot: Arc<PreparedSnapshot>) {
+        self.changed_path_count = snapshot.changed_path_count;
         self.clicked_source = None;
         let tree_identity = self
             .snapshot
@@ -590,6 +592,7 @@ mod draft_anchor_tests {
         Arc::new(PreparedSnapshot::new(
             ReviewSnapshot {
                 root: "/review".into(),
+                changed_path_count: 1,
                 files: vec![ReviewFile {
                     path: "file.txt".into(),
                     original: original.into(),

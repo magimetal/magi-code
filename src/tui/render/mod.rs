@@ -472,7 +472,8 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             }
         }
         lines.extend(
-            super::layout::right_column_tab_label(tab)
+            layout
+                .right_column_vertical_tab_label(tab)
                 .chars()
                 .map(|character| padded_row(Some(character))),
         );

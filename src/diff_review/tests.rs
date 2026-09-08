@@ -78,6 +78,39 @@ impl Repository {
 }
 
 #[test]
+fn changed_path_count_excludes_clean_commented_files_and_review_limit_notice() {
+    let repo = Repository::new();
+    repo.put("commented.txt", "baseline\n");
+    repo.commit();
+    repo.comment("commented.txt", ReviewSide::Changed, 1);
+    let clean = repo.snapshot();
+    assert_eq!(clean.files.len(), 1);
+    assert_eq!(clean.comments.len(), 1);
+    assert_eq!(clean.changed_path_count, 0);
+    assert_eq!(
+        changed_path_count(&repo.root, &AgentCancellation::default()).unwrap(),
+        0
+    );
+
+    let total = MAX_FILES + 5;
+    for index in 0..total {
+        repo.put(&format!("new-{index:03}.txt"), "new\n");
+    }
+    let overflow = repo.snapshot();
+    assert!(
+        overflow
+            .files
+            .iter()
+            .any(|file| file.path == "[review limit]")
+    );
+    assert_eq!(overflow.changed_path_count, total);
+    assert_eq!(
+        changed_path_count(&repo.root, &AgentCancellation::default()).unwrap(),
+        total
+    );
+}
+
+#[test]
 fn compares_head_with_actual_worktree_including_staged_untracked_and_deleted() {
     let repo = Repository::new();
     repo.put("edit.txt", "one\ntwo\nthree\n");

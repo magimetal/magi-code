@@ -8,6 +8,7 @@ fn state() -> MissionControlState {
     state.diff.apply_snapshot(Arc::new(PreparedSnapshot::new(
         ReviewSnapshot {
             root: "/repo".into(),
+            changed_path_count: 1,
             files: vec![ReviewFile {
                 path: "src/main.rs".into(),
                 original: "fn old() {}\n".into(),
@@ -34,6 +35,114 @@ fn state() -> MissionControlState {
     )));
     state
 }
+
+#[test]
+fn diff_rail_count_tracks_snapshot_with_padding_and_clickable_rows() {
+    let mut state = state();
+    let file = state.diff.snapshot.as_ref().unwrap().files[0].clone();
+    let area = Rect::new(0, 0, 100, 40);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    // Reuse the terminal to catch stale count cells after a refresh to zero.
+    for count in [1, 12, 100, 0] {
+        state.diff.apply_snapshot(Arc::new(PreparedSnapshot::new(
+            ReviewSnapshot {
+                root: "/repo".into(),
+                changed_path_count: count,
+                files: (0..count)
+                    .map(|index| ReviewFile {
+                        path: format!("src/file{index}.rs"),
+                        ..file.clone()
+                    })
+                    .collect(),
+                comments: vec![],
+            },
+            None,
+        )));
+        let label = if count == 0 {
+            "Diff".to_owned()
+        } else {
+            format!("({count})Diff")
+        };
+        for selected in [
+            RightColumnTab::Activity,
+            RightColumnTab::Summary,
+            RightColumnTab::Diff,
+        ] {
+            state.right_column_tab = selected;
+            let layout = crate::tui::layout::layout_for(area, &state);
+            let tab = layout.right_column_tab_area(RightColumnTab::Diff).unwrap();
+            terminal
+                .draw(|frame| crate::tui::render::draw(frame, &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            assert_eq!(tab.height, label.len() as u16 + 2);
+            assert!(tab.bottom() <= layout.prompt.y);
+            assert_eq!(buffer[(tab.x + 2, tab.y - 1)].symbol(), "─");
+            assert_eq!(layout.right_column_tab_at(tab.x + 2, tab.y - 1), None);
+            for (offset, character) in format!(" {label} ").chars().enumerate() {
+                let row = tab.y + offset as u16;
+                assert_eq!(buffer[(tab.x + 2, row)].symbol(), character.to_string());
+                for column in [tab.x + 1, tab.x + 3, tab.x + 4] {
+                    assert_eq!(buffer[(column, row)].symbol(), " ");
+                }
+                assert_eq!(
+                    buffer[(tab.x, row)].symbol(),
+                    if selected == RightColumnTab::Diff {
+                        "▌"
+                    } else {
+                        " "
+                    }
+                );
+                for column in tab.x..tab.right() {
+                    assert_eq!(
+                        layout.right_column_tab_at(column, row),
+                        Some(RightColumnTab::Diff)
+                    );
+                }
+            }
+            for row in tab.bottom()..layout.prompt.y {
+                assert_eq!(buffer[(tab.x + 2, row)].symbol(), " ");
+                assert_eq!(layout.right_column_tab_at(tab.x + 2, row), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn diff_rail_count_switches_to_compact_labels_without_clipping() {
+    let state = state();
+    // One file needs 31 body rows, plus the three-row prompt.
+    for height in [6, 31, 33, 34] {
+        let area = Rect::new(0, 0, 100, height);
+        let layout = crate::tui::layout::layout_for(area, &state);
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        for (tab, initial) in [
+            (RightColumnTab::Activity, "A"),
+            (RightColumnTab::Summary, "S"),
+            (RightColumnTab::Diff, "D"),
+        ] {
+            let tab_area = layout.right_column_tab_area(tab).unwrap();
+            assert!(tab_area.bottom() <= layout.prompt.y);
+            if height < 34 {
+                assert_eq!(tab_area.height, 1);
+                assert_eq!(buffer[(tab_area.x, tab_area.y)].symbol(), initial);
+            } else if tab == RightColumnTab::Diff {
+                assert_eq!(tab_area.height, 9);
+                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 1)].symbol(), "(");
+                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 4)].symbol(), "D");
+            }
+            assert_eq!(
+                layout.right_column_tab_at(tab_area.x, tab_area.bottom() - 1),
+                Some(tab)
+            );
+        }
+    }
+}
+
 fn key(state: &mut MissionControlState, code: KeyCode) {
     apply(
         state,
