@@ -1,7 +1,4 @@
-use crate::tui::{
-    state::{MissionControlState, WelcomeRenderCache},
-    theme::MissionControlTheme,
-};
+use crate::tui::state::{MissionControlState, WelcomeRenderCache};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -117,9 +114,6 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         width,
         height,
     );
-    if state.welcome_animation_active() {
-        draw_rain(frame, area, content, theme, state.welcome_animation_phase);
-    }
     // Clear retains the exact opaque background and resets underlying styles.
     frame.render_widget(Clear, content);
     let logo_height = cache.logo_height.min(height);
@@ -301,51 +295,13 @@ fn logo_line(text: &str, state: &MissionControlState) -> Line<'static> {
     }
 }
 
-// Original, deterministic character rain: no particles, RNG state or allocations.
-// Work is bounded by the visible width and a short tail per column.
-fn draw_rain(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    opaque_content: Rect,
-    theme: MissionControlTheme,
-    phase: usize,
-) {
-    const GLYPHS: &[u8] = b"01.:|+*";
-    for column in (0..area.width).step_by(3) {
-        let seed = usize::from(column).wrapping_mul(2654435761);
-        let tail_length = 4 + seed % 7;
-        let cycle = usize::from(area.height) + tail_length + 9;
-        let head = (phase / (2 + seed % 3)).wrapping_add(seed) % cycle;
-        for tail in 0..tail_length {
-            let Some(row) = head
-                .checked_sub(tail)
-                .filter(|&row| row < usize::from(area.height))
-            else {
-                continue;
-            };
-            let position = (area.x + column, area.y + row as u16);
-            if opaque_content.contains(position.into()) {
-                continue;
-            }
-            let color = if tail == 0 {
-                theme.text_accent()
-            } else {
-                theme.text_muted()
-            };
-            let glyph = GLYPHS[seed.wrapping_add(row).wrapping_add(phase / 6) % GLYPHS.len()];
-            frame.buffer_mut()[position]
-                .set_char(char::from(glyph))
-                .set_style(Style::default().fg(color).add_modifier(Modifier::DIM));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tui::{
         render::{test_support::find_text, transcript::draw_transcript},
         state::MissionControlState,
+        theme::MissionControlTheme,
     };
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -439,15 +395,6 @@ mod tests {
             width,
             height,
         );
-        if state.welcome_animation_active() {
-            draw_rain(
-                frame,
-                area,
-                Rect::default(),
-                state.theme,
-                state.welcome_animation_phase,
-            );
-        }
         frame.render_widget(Clear, content);
         frame.render_widget(Paragraph::new(lines).style(state.theme.pane()), content);
     }
@@ -575,43 +522,35 @@ mod tests {
     }
 
     #[test]
-    fn welcome_rain_leaves_occluded_cells_untouched_and_preserves_visible_rain() {
-        let mut full = Terminal::new(TestBackend::new(44, 24)).unwrap();
-        let mut clipped = Terminal::new(TestBackend::new(44, 24)).unwrap();
-        let area = Rect::new(2, 3, 40, 20);
-        let theme = MissionControlTheme::default();
-        let mut hidden_rain_cells = 0;
-        for opaque in [Rect::new(8, 6, 20, 10), area, Rect::default()] {
+    fn welcome_animation_changes_only_logo_colors_not_background_text() {
+        for (width, height) in [(100, 40), (44, 24)] {
+            let mut state = MissionControlState {
+                color_enabled: true,
+                reduced_motion: true,
+                ..Default::default()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| draw_welcome(frame, frame.area(), &state))
+                .unwrap();
+            let static_welcome = terminal.backend().buffer().clone();
+            state.reduced_motion = false;
             for phase in 0..40 {
-                full.draw(|frame| draw_rain(frame, area, Rect::default(), theme, phase))
+                state.welcome_animation_phase = phase;
+                terminal
+                    .draw(|frame| draw_welcome(frame, frame.area(), &state))
                     .unwrap();
-                clipped
-                    .draw(|frame| draw_rain(frame, area, opaque, theme, phase))
-                    .unwrap();
-                for y in 0..24 {
-                    for x in 0..44 {
-                        let position = (x, y);
-                        if opaque.contains(position.into()) {
-                            assert_eq!(
-                                &clipped.backend().buffer()[position],
-                                &ratatui::buffer::Cell::default()
-                            );
-                            hidden_rain_cells +=
-                                usize::from(full.backend().buffer()[position].symbol() != " ");
-                        } else {
-                            assert_eq!(
-                                full.backend().buffer()[position],
-                                clipped.backend().buffer()[position]
-                            );
-                        }
+                for y in 0..height {
+                    for x in 0..width {
+                        assert_eq!(
+                            terminal.backend().buffer()[(x, y)].symbol(),
+                            static_welcome[(x, y)].symbol(),
+                            "welcome text changed at ({x}, {y}), phase={phase}"
+                        );
                     }
                 }
             }
         }
-        assert!(
-            hidden_rain_cells > 0,
-            "exercise rain that would have been overwritten"
-        );
     }
 
     #[test]
@@ -709,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn welcome_animates_logo_and_background_without_changing_help() {
+    fn welcome_animates_logo_without_changing_background_or_help() {
         let mut state = MissionControlState {
             color_enabled: true,
             reduced_motion: false,
@@ -729,7 +668,7 @@ mod tests {
         assert_ne!(first[logo].fg, second[logo].fg);
         let bottom = (logo.0, logo.1 + LOGO.len() as u16 - 1);
         assert_ne!(first[bottom].fg, second[bottom].fg);
-        assert!((0..34).any(|y| first[(0, y)] != second[(0, y)]));
+        assert!((0..34).all(|y| first[(0, y)] == second[(0, y)]));
         let help = find_text(&first, "/skills").unwrap();
         assert_eq!(first[help], second[help]);
         for (reduced_motion, color_enabled) in [(true, true), (false, false)] {

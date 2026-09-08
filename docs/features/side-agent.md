@@ -15,7 +15,7 @@ The centered modal uses 60% of terminal width and height, with a small-terminal 
 
 The modal uses the exact primary transcript renderer and cards, not the shortened subagent viewer: user and assistant messages, thinking, tool status and output, and subagent activity use the same formatting and inspection controls. Its transcript, prompt, selection, scrolling, activity, usage, and context display are separate from the primary conversation.
 
-Its welcome keeps the M mark without rain, the word logo, or command/hotkey help: "This session has no context from the main session. It keeps running in the background when closed. Use it for side tasks that don't need the main conversation." The primary welcome is unchanged.
+Its welcome keeps the M mark without the word logo or command/hotkey help: "This session has no context from the main session. It keeps running in the background when closed. Use it for side tasks that don't need the main conversation." The primary welcome is unchanged.
 
 When hidden, it shows `/side running`, `/side unread`, or `/side running • unread` at the top right as applicable. Reopening clears the unread flag.
 
