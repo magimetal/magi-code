@@ -158,6 +158,60 @@ fn alt(state: &mut MissionControlState, character: char) {
 }
 
 #[test]
+fn refresh_shortcut_preserves_prompt_draft_and_queued_save() {
+    let mut state = state();
+    state.set_prompt_text("Keep my prompt", 14);
+    let refresh = KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE);
+    assert!(owns_key(&state, refresh));
+    key(&mut state, KeyCode::F(5));
+    assert!(state.diff.full_refresh_requested);
+    state.diff.full_refresh_requested = false;
+    state.diff.open_line(true);
+    apply(&mut state, DiffCommand::Paste("Keep my draft".into()));
+    key(&mut state, KeyCode::F(5));
+    assert_eq!(
+        state.diff.dialog.as_ref().unwrap().editor.text(),
+        "Keep my draft"
+    );
+    alt(&mut state, 's');
+    key(&mut state, KeyCode::F(5));
+    assert!(state.diff.saving);
+    assert!(
+        matches!(&state.diff.pending, Some(CommentChange::Save { text, .. }) if text == "Keep my draft")
+    );
+    assert_eq!(state.prompt_plain_text(), "Keep my prompt");
+}
+
+#[test]
+fn refresh_button_is_drawn_and_clickable_without_a_snapshot() {
+    let mut state = state();
+    state.diff.snapshot = None;
+    state.diff.error = Some("scan failed".into());
+    let area = Rect::new(0, 0, 120, 35);
+    let body = super::super::layout::layout_for(area, &state).transcript;
+    let button = render::refresh_button_area(render::columns(body)[0]);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal.draw(|frame| draw(frame, body, &state)).unwrap();
+    let label: String = (button.x..button.right())
+        .map(|x| terminal.backend().buffer()[(x, button.y)].symbol())
+        .collect();
+    assert!(label.contains("Refresh"), "{label}");
+    apply(
+        &mut state,
+        DiffCommand::Mouse(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: button.x,
+                row: button.y,
+                modifiers: KeyModifiers::NONE,
+            },
+            area,
+        ),
+    );
+    assert!(state.diff.full_refresh_requested);
+}
+
+#[test]
 fn diff_focus_cycle_preserves_prompt_and_routes_comments() {
     let mut state = state();
     state.set_prompt_text("Keep my prompt", 14);

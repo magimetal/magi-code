@@ -2,25 +2,25 @@
 
 ## Where they appear
 
-On the first launch of a released version that reaches the Mission Control welcome screen, official notes appear below the rabbit. They introduce new features with directions for using them, followed by brief fixes and changes.
+On the first eligible Mission Control launch after an update, official notes appear below the rabbit. If you skipped releases, available approved notes appear oldest first, with a version heading for each release.
 
-Start `magi-code` in an interactive terminal without an initial prompt to reach the welcome screen. Notes are tracked as seen globally for the current application home (`MC_HOME`, otherwise `~/.magi-code`), not per repository or session. A version is marked seen only after its welcome notes are actually rendered. Subsequent launches do not automatically repeat that version's notes.
+Start `magi-code` in an interactive terminal without an initial prompt to reach the welcome screen. Reading progress is global for the current application home (`MC_HOME`, otherwise `~/.magi-code`), not per repository or session. A fresh installation shows only current-version notes. When migrating existing settings, the highest recorded seen version no newer than the running version supplies the baseline.
 
-Ordinary resumed conversations and launches with an initial prompt do not consume the notice. Normal launches remain eligible even though the CLI creates a session; explicit resume and continuation are excluded, including empty sessions.
+Mission Control initializes the unread baseline separately from acknowledgement, including ordinary resumed conversations and launches with an initial prompt. Those launches do not consume notes. The unread range survives skipped releases, partial reading, dismissal, and relaunch. Downgrades do not move the unread baseline backwards or display future notes. Normal launches remain eligible even though the CLI creates a session; explicit resume and continuation are excluded, including empty sessions.
 
 After `/update`, the relaunch preserves the exact session and uses an internal `--update-restart` marker. Unseen bundled notes temporarily replace the conversation view, without changing the restored history or provider input. Press **Esc** to reveal the conversation, or submit a prompt to dismiss the notes and continue. Dismissing partially read notes leaves the version unseen. Already-seen or missing notes leave the restored conversation visible. An initial `--prompt` still skips notes, even with the restart marker.
 
 Notes fill the available width and height below the rabbit, with a bordered container and scrollbar. The hotkey and command help and “Type a prompt below to begin” invitation are hidden while notes are shown. Scroll with the **mouse wheel over the notes** or **Alt+Up / Alt+Down**. Page Up and Page Down do not scroll release notes. Scrolling leaves the prompt unchanged and does not intercept controls while a modal or overlay is open. The container needs at least 12 text columns and one text row; smaller terminals must be enlarged.
 
-A version is marked seen only after all notes have reached a successful, uncovered terminal draw. Resizing the notes viewport restarts scrolling from the beginning. Opening a side conversation does not count the covered notes as viewed. The local seen-state write finishes during shutdown after terminal restoration; partial reading leaves the version unseen.
+The entire selected range is acknowledged only after all its notes have reached a successful, uncovered terminal draw. Resizing the notes viewport restarts scrolling from the beginning. Opening a side conversation does not count covered notes as viewed. The local settings write finishes during shutdown after terminal restoration; partial reading leaves the whole range unread for the next eligible launch.
 
 The Diff page hides welcome notes. Page Up and Page Down keep their Diff behavior there, and Diff draws do not mark notes as viewed.
 
 ## Source and version selection
 
-Official notes are bundled from `docs/features/release-notes/<VERSION>.md`, where `<VERSION>` exactly matches the Cargo package version, without a `v` prefix. The same approved file supplies the GitHub release body. The application does not fetch notes from GitHub or generate them from the changelog.
+Official notes are bundled from versioned `docs/features/release-notes/<VERSION>.md` files, without a `v` prefix, through the Cargo package version. Versions are sorted numerically using semantic version order, not filename order. Each file is limited to 16 KiB and the complete bundle to 1 MiB; exceeding either limit fails the build rather than silently dropping notes. Future versions and the template are excluded. The same approved current-version file supplies the GitHub release body. The application does not fetch notes from GitHub or generate them from the changelog.
 
-A missing approved file means no release-notes display. This is acceptable for development builds; there is no fallback to another version or to the template. Do not invent current-version notes or bump the version just to populate the welcome screen.
+Missing approved files are omitted. Missing current-version notes do not block available intermediate notes when an older baseline exists; a fresh installation without current notes shows none. This is acceptable for development builds. There is no fallback to the template or invented notes. Do not bump the version just to populate the welcome screen.
 
 ## Writing and approval
 

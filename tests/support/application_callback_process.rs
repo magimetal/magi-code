@@ -482,7 +482,7 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         fixture.root.join("settings.json"),
         json!({"schema_version":2,
             "agent":{"model":{"provider":"local-fixture","model":"test-model"}},
-            "providers":{"custom":{"local-fixture":{"label":"Fixture","base_url":url}}},
+            "providers":{"custom":{"local-fixture":{"label":"Fixture","base_url":url,"use_responses_endpoint":false}}},
             "sessions":{"titles":{"enabled":false}}
         })
         .to_string(),

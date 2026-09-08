@@ -74,10 +74,6 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         env!("CARGO_PKG_VERSION"),
         notes.trim()
     );
-    let paragraph = Paragraph::new(text)
-        .style(state.theme.pane())
-        .wrap(Wrap { trim: false });
-    let rows = paragraph.line_count(width);
     // Leave a small welcome mark above the full-width scroll container.
     let viewport = (width, notes_height);
     if state.release_notes_viewport.replace(viewport) != viewport {
@@ -85,6 +81,7 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         state.release_notes_viewed.set(0);
     }
     let offset = state.release_notes_offset.get();
+    let (paragraph, rows) = release_notes_page(&text, width, notes_height, offset);
     state.release_notes_total.set(rows);
     state
         .release_notes_page_end
@@ -100,7 +97,7 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         Rect::new(area.x, area.y, area.width, 3),
     );
     frame.render_widget(block, container);
-    frame.render_widget(paragraph.scroll((offset as u16, 0)), content);
+    frame.render_widget(paragraph.style(state.theme.pane()), content);
     super::super::render_scrollbar_with_theme(
         frame,
         Rect::new(container.x, content.y, container.width, content.height),
@@ -111,6 +108,40 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     );
     state.release_notes_area.set(container);
     state.release_notes_drawn.set(true);
+}
+
+fn release_notes_page(
+    text: &str,
+    width: u16,
+    height: u16,
+    offset: usize,
+) -> (Paragraph<'_>, usize) {
+    let mut rows = 0usize;
+    let mut page = Vec::new();
+    let mut skipped_rows = 0;
+    let page_end = offset.saturating_add(usize::from(height));
+    for line in text.lines() {
+        let line_rows = Paragraph::new(line)
+            .wrap(Wrap { trim: false })
+            .line_count(width);
+        let end = rows.saturating_add(line_rows);
+        if end > offset && rows < page_end {
+            if page.is_empty() {
+                // Each bundled file is capped at 16 KiB, so scrolling within
+                // one logical line fits u16 even when the bundle does not.
+                skipped_rows = u16::try_from(offset.saturating_sub(rows))
+                    .expect("release-note line fits the per-file byte limit");
+            }
+            page.push(Line::from(line));
+        }
+        rows = end;
+    }
+    (
+        Paragraph::new(page)
+            .wrap(Wrap { trim: false })
+            .scroll((skipped_rows, 0)),
+        rows,
+    )
 }
 
 fn draw_welcome_body(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -379,6 +410,74 @@ mod tests {
         theme::MissionControlTheme,
     };
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn release_notes_page_preserves_wrapped_rows() {
+        let text =
+            "Version 1.2.3\n\n  Indented notes with 界 and words that wrap across rows.\nLast note";
+        let area = Rect::new(0, 0, 12, 3);
+        let full = Paragraph::new(text).wrap(Wrap { trim: false });
+        for offset in 0..full.line_count(area.width) {
+            let (page, rows) = release_notes_page(text, area.width, area.height, offset);
+            assert_eq!(rows, full.line_count(area.width));
+            let mut actual = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            actual
+                .draw(|frame| frame.render_widget(page, area))
+                .unwrap();
+            let mut expected = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            expected
+                .draw(|frame| {
+                    frame.render_widget(full.clone().scroll((offset as u16, 0)), area);
+                })
+                .unwrap();
+            assert_eq!(actual.backend().buffer(), expected.backend().buffer());
+        }
+    }
+
+    #[test]
+    fn release_notes_render_and_acknowledge_tail_beyond_u16_rows() {
+        use crate::tui::release_notes::{confirm_draw, scroll_key};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let notes = format!(
+            "{}Actual release notes tail",
+            "Earlier note\n".repeat(65_540)
+        );
+        let state = MissionControlState {
+            release_notes: Some(Box::leak(notes.into_boxed_str())),
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(30, 11)).unwrap();
+        terminal
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        confirm_draw(&state);
+        assert!(!state.release_notes_displayed.get());
+
+        // Earlier pages have already been read; exercise the last scroll and draw.
+        let offset = state.release_notes_total.get() - 5;
+        assert!(offset > usize::from(u16::MAX));
+        state.release_notes_offset.set(offset);
+        state.release_notes_viewed.set(offset);
+        terminal
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        confirm_draw(&state);
+        assert!(!state.release_notes_displayed.get());
+        assert!(find_text(terminal.backend().buffer(), "Actual release notes tail").is_none());
+
+        assert!(scroll_key(
+            KeyEvent::new(KeyCode::Down, KeyModifiers::ALT),
+            &state,
+        ));
+        terminal
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        assert!(find_text(terminal.backend().buffer(), "Actual release notes tail").is_some());
+        assert!(!state.release_notes_displayed.get());
+        confirm_draw(&state);
+        assert!(state.release_notes_displayed.get());
+    }
 
     #[test]
     fn release_notes_scroll_to_end_and_resize_restarts_unseen_progress() {

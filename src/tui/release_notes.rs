@@ -4,6 +4,22 @@ use super::state::MissionControlState;
 use crate::config::{McPaths, release_notes};
 
 const BUNDLED_NOTES: &str = include_str!(concat!(env!("OUT_DIR"), "/welcome-release-notes.txt"));
+const BUNDLED_INDEX: &[(&str, usize, usize)] =
+    include!(concat!(env!("OUT_DIR"), "/welcome-release-notes-index.rs"));
+
+fn select_notes(
+    notes: &'static str,
+    index: &[(&str, usize, usize)],
+    unread: &release_notes::UnreadStart,
+    current: &str,
+) -> Option<&'static str> {
+    let mut selected = index
+        .iter()
+        .filter(|(version, _, _)| unread.contains(version, current));
+    let (_, start, first_end) = selected.next()?;
+    let end = selected.last().map_or(*first_end, |(_, _, end)| *end);
+    Some(&notes[*start..end])
+}
 
 pub(super) fn eligible_for_launch(
     resumed: bool,
@@ -36,27 +52,51 @@ impl WelcomeReleaseNotes {
     }
 
     pub(super) fn start(paths: McPaths, eligible: bool) -> Self {
-        Self::start_for_release(paths, eligible, env!("CARGO_PKG_VERSION"), BUNDLED_NOTES)
+        Self::start_with_index(
+            paths,
+            eligible,
+            env!("CARGO_PKG_VERSION"),
+            BUNDLED_NOTES,
+            BUNDLED_INDEX.to_vec(),
+        )
     }
 
+    #[cfg(test)]
     pub(in crate::tui) fn start_for_release(
         paths: McPaths,
         eligible: bool,
         version: &'static str,
         notes: &'static str,
     ) -> Self {
-        if !eligible || notes.trim().is_empty() {
-            return Self::default();
-        }
+        Self::start_with_index(
+            paths,
+            eligible,
+            version,
+            notes,
+            vec![(version, 0, notes.len())],
+        )
+    }
+
+    fn start_with_index(
+        paths: McPaths,
+        eligible: bool,
+        version: &'static str,
+        notes: &'static str,
+        index: Vec<(&'static str, usize, usize)>,
+    ) -> Self {
         let (loaded_tx, loaded) = bounded(1);
         let (displayed, displayed_rx) = bounded(1);
         let worker = std::thread::Builder::new()
             .name("welcome-release-notes".into())
             .spawn(move || {
-                // Unreadable settings never justify a destructive repair or a seen write.
-                let unseen = release_notes::has_seen(&paths, version).is_ok_and(|seen| !seen);
-                if loaded_tx.send(unseen.then_some(notes)).is_ok()
-                    && unseen
+                // Record even ineligible launches; unreadable settings are never repaired.
+                let unread = release_notes::record_launch(&paths, version)?;
+                let selected = eligible
+                    .then(|| select_notes(notes, &index, &unread, version))
+                    .flatten()
+                    .filter(|notes| !notes.trim().is_empty());
+                if loaded_tx.send(selected).is_ok()
+                    && selected.is_some()
                     && displayed_rx.recv().is_ok()
                 {
                     release_notes::mark_seen(&paths, version)?;
@@ -439,12 +479,15 @@ mod tests {
     }
 
     #[test]
-    fn release_notes_without_approved_content_do_not_touch_storage() {
+    fn release_notes_without_approved_content_track_launch_without_acknowledgement() {
         let temp = tempfile::tempdir().unwrap();
         let paths = McPaths::from_root(temp.path().to_owned());
-        let runtime = WelcomeReleaseNotes::start_for_release(paths.clone(), true, "1.2.3", "");
-        assert!(runtime.loaded.is_none());
-        assert!(!paths.settings_file.exists());
+        let mut runtime = WelcomeReleaseNotes::start_for_release(paths.clone(), true, "1.2.3", "");
+        assert!(runtime.cleanup().is_empty());
+        assert!(!release_notes::has_seen(&paths, "1.2.3").unwrap());
+        let unread = release_notes::record_launch(&paths, "1.2.5").unwrap();
+        assert!(unread.contains("1.2.4", "1.2.5"));
+        assert!(!unread.contains("1.2.2", "1.2.5"));
     }
     #[test]
     fn release_notes_acknowledgement_requires_display_and_retains_notes() {
@@ -473,11 +516,87 @@ mod tests {
     }
 
     #[test]
-    fn release_notes_skipped_launch_does_not_start_storage_work() {
+    fn release_notes_cumulative_range_survives_partial_dismissal_and_acknowledges_all() {
+        const NOTES: &str = "Version 1.2.9\nNine\nVersion 1.2.10\nTen\n";
+        let index = vec![("1.2.9", 0, 19), ("1.2.10", 19, NOTES.len())];
         let temp = tempfile::tempdir().unwrap();
-        let runtime = WelcomeReleaseNotes::start(McPaths::from_root(temp.path().to_owned()), false);
-        assert!(runtime.loaded.is_none());
-        assert!(runtime.displayed.is_none());
-        assert!(!temp.path().join("settings.json").exists());
+        let paths = McPaths::from_root(temp.path().to_owned());
+        release_notes::mark_seen(&paths, "1.2.8").unwrap();
+        // Current 1.2.11 has no notes: available intermediate releases still appear.
+        for acknowledge in [false, true] {
+            let mut runtime = WelcomeReleaseNotes::start_with_index(
+                paths.clone(),
+                true,
+                "1.2.11",
+                NOTES,
+                index.clone(),
+            );
+            let mut state = MissionControlState {
+                update_restart_welcome: true,
+                ..Default::default()
+            };
+            wait_until(|| runtime.poll(&mut state));
+            assert_eq!(state.release_notes, Some(NOTES));
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 18)).unwrap();
+            terminal
+                .draw(|frame| crate::tui::render::draw(frame, &state))
+                .unwrap();
+            confirm_draw(&state);
+            assert!(!state.release_notes_displayed.get());
+            if acknowledge {
+                for _ in 0..20 {
+                    scroll_rows(&state, true, 1);
+                    terminal
+                        .draw(|frame| crate::tui::render::draw(frame, &state))
+                        .unwrap();
+                    confirm_draw(&state);
+                    if state.release_notes_displayed.get() {
+                        break;
+                    }
+                }
+                assert!(state.release_notes_displayed.get());
+            }
+            runtime.dismiss_restart_welcome(&mut state);
+            assert!(runtime.cleanup().is_empty());
+            assert_eq!(
+                release_notes::has_seen(&paths, "1.2.11").unwrap(),
+                acknowledge
+            );
+        }
+        let unread = release_notes::record_launch(&paths, "1.2.11").unwrap();
+        assert!(select_notes(NOTES, &index, &unread, "1.2.11").is_none());
+    }
+
+    #[test]
+    fn release_notes_bundle_is_semantically_ordered_and_has_version_headings() {
+        let current = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        let mut previous = None;
+        for (version, start, end) in BUNDLED_INDEX {
+            let parsed = semver::Version::parse(version).unwrap();
+            assert!(parsed <= current);
+            assert!(previous.as_ref().is_none_or(|previous| previous < &parsed));
+            assert!(BUNDLED_NOTES[*start..*end].starts_with(&format!("## Version {version}\n")));
+            previous = Some(parsed);
+        }
+    }
+
+    #[test]
+    fn release_notes_ineligible_launch_retains_baseline_for_skipped_updates() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = McPaths::from_root(temp.path().to_owned());
+        let mut runtime =
+            WelcomeReleaseNotes::start_for_release(paths.clone(), false, "1.2.3", "Old notes");
+        let mut state = MissionControlState::default();
+        wait_until(|| {
+            runtime.poll(&mut state);
+            runtime.loaded.is_none()
+        });
+        assert!(state.release_notes.is_none());
+        assert!(runtime.cleanup().is_empty());
+        let unread = release_notes::record_launch(&paths, "1.2.10").unwrap();
+        assert!(unread.contains("1.2.3", "1.2.10"));
+        assert!(unread.contains("1.2.9", "1.2.10"));
+        assert!(!unread.contains("1.2.2", "1.2.10"));
     }
 }

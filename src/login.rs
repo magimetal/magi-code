@@ -839,7 +839,7 @@ mod tests {
         let mut settings = config::read_settings(&paths).unwrap();
         let provider = settings.custom_providers.get_mut("local").unwrap();
         provider.models_dev_provider = Some("models-dev".to_string());
-        provider.use_responses_endpoint = true;
+        provider.use_responses_endpoint = false;
         provider.reasoning_protocol = config::CustomReasoningProtocol::AnthropicLike;
         provider.extra_models = vec!["extra-model".to_string()];
         config::write_settings(&paths, &settings).unwrap();
@@ -852,7 +852,7 @@ mod tests {
         assert_eq!(provider.base_url, "http://two.test/v1");
         assert_eq!(provider.api_key_env_var.as_deref(), Some("NEW_KEY"));
         assert_eq!(provider.models_dev_provider.as_deref(), Some("models-dev"));
-        assert!(provider.use_responses_endpoint);
+        assert!(!provider.use_responses_endpoint);
         assert_eq!(
             provider.reasoning_protocol,
             config::CustomReasoningProtocol::AnthropicLike
@@ -871,7 +871,7 @@ mod tests {
         std::fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
         std::fs::write(
             &paths.project_settings_file,
-            r#"{"custom_providers":{"local":{"label":"Project","base_url":"http://project.test/v1","reasoning_protocol":"anthropic-like","use_responses_endpoint":true,"extra_models":["project-model"]}}}"#,
+            r#"{"custom_providers":{"local":{"label":"Project","base_url":"http://project.test/v1","reasoning_protocol":"anthropic-like","use_responses_endpoint":false,"extra_models":["project-model"]}}}"#,
         )
         .unwrap();
         configure_custom_provider(&paths, "local", "Updated", "http://two.test/v1", "KEY").unwrap();
@@ -886,7 +886,7 @@ mod tests {
             provider.reasoning_protocol,
             config::CustomReasoningProtocol::GptLike
         );
-        assert!(!provider.use_responses_endpoint);
+        assert!(provider.use_responses_endpoint);
         assert!(provider.extra_models.is_empty());
     }
 

@@ -1360,12 +1360,15 @@ mod tests {
             normalized_extra_models(&no_auth.custom_providers["local"].extra_models).unwrap(),
             vec!["glm-5.2".to_string()]
         );
-        assert!(!no_auth.custom_providers["local"].use_responses_endpoint);
+        assert!(no_auth.custom_providers["local"].use_responses_endpoint);
         let explicit_false: Settings = serde_json::from_str(
             r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":false}}}}"#,
         )
         .unwrap();
         assert!(!explicit_false.custom_providers["local"].use_responses_endpoint);
+        let serialized_false = serde_json::to_string(&explicit_false).unwrap();
+        let reloaded: Settings = serde_json::from_str(&serialized_false).unwrap();
+        assert!(!reloaded.custom_providers["local"].use_responses_endpoint);
         let explicit_true: Settings = serde_json::from_str(
             r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":true}}}}"#,
         )
@@ -1395,7 +1398,8 @@ mod tests {
         assert!(!serialized.contains("api_key_env_var"));
         assert!(serialized.contains("models_dev_provider"));
         assert!(serialized.contains("extra_models"));
-        assert!(!serialized.contains("use_responses_endpoint"));
+        let reloaded: Settings = serde_json::from_str(&serialized).unwrap();
+        assert!(reloaded.custom_providers["local"].use_responses_endpoint);
     }
 
     #[test]
@@ -1474,7 +1478,8 @@ mod tests {
         assert!(text.contains("custom"));
         assert!(text.contains("base_url"));
         assert!(text.contains("api_key_env_var"));
-        assert!(!text.contains("use_responses_endpoint"));
+        let reloaded: Settings = serde_json::from_str(&text).unwrap();
+        assert!(reloaded.custom_providers["local-provider"].use_responses_endpoint);
         assert!(!text.contains("catalog_path"));
     }
 

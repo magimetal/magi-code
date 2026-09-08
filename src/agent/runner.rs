@@ -1328,10 +1328,10 @@ mod primary_agent_tests {
         );
         let mut config = base_config(paths.clone(), &provider_id, "test-model");
         config.auth = Some(ProviderCredential::NoAuth);
-        config.custom_providers.insert(
-            provider_id.clone(),
-            crate::config::make_custom_provider_config("Local", base_url, "").unwrap(),
-        );
+        let mut custom = crate::config::make_custom_provider_config("Local", base_url, "").unwrap();
+        // This fixture serves Chat Completions responses.
+        custom.use_responses_endpoint = false;
+        config.custom_providers.insert(provider_id.clone(), custom);
         let settings = Settings {
             custom_providers: config.custom_providers.clone(),
             context: Some(crate::context::ContextBudget {

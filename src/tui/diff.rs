@@ -37,6 +37,7 @@ pub(crate) struct DiffPage {
     pub(crate) error: Option<String>,
     pub(crate) saving: bool,
     pub(crate) pending: Option<CommentChange>,
+    pub(crate) full_refresh_requested: bool,
 }
 
 #[derive(Default)]
@@ -462,7 +463,7 @@ pub(crate) fn owns_key(state: &MissionControlState, key: KeyEvent) -> bool {
             || (state.right_column_tab == RightColumnTab::Diff
                 && !(key.modifiers == KeyModifiers::ALT
                     && matches!(key.code, KeyCode::Char('1' | '2' | '3')))
-                && (matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+                && (matches!(key.code, KeyCode::Tab | KeyCode::BackTab | KeyCode::F(5))
                     || !state.is_prompt_focused())))
 }
 
@@ -477,6 +478,9 @@ pub(crate) fn apply(state: &mut MissionControlState, command: DiffCommand) {
             {
                 insert_comment_text(&mut dialog.editor, &text);
             }
+        }
+        DiffCommand::Key(key) if key.code == KeyCode::F(5) => {
+            state.diff.full_refresh_requested = true;
         }
         DiffCommand::Key(key) if state.diff.dialog.is_some() => state.diff.dialog_key(key),
         DiffCommand::Key(key) => match key.code {
@@ -516,6 +520,12 @@ fn mouse_input(state: &mut MissionControlState, mouse: MouseEvent, area: Rect) {
         return;
     }
     let columns = render::columns(super::layout::layout_for(area, state).transcript);
+    if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+        && render::refresh_button_area(columns[0]).contains((mouse.column, mouse.row).into())
+    {
+        state.diff.full_refresh_requested = true;
+        return;
+    }
     for (index, column) in columns.iter().enumerate() {
         if !column.contains((mouse.column, mouse.row).into()) {
             continue;

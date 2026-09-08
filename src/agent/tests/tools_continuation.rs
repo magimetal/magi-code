@@ -1586,8 +1586,7 @@ fn steering_boundary_injects_only_observed_batch_and_leaves_later_input_queued()
     assert_eq!(
         sink.prompts,
         vec![OutputEvent::SteeringInjected {
-            text: "Steering update from user while current run was active:\n\nprojected input"
-                .into(),
+            text: expected_provider_text.into(),
         }]
     );
     assert_eq!(steering.pending_count(), 1);
@@ -1614,6 +1613,7 @@ fn steering_diff_tag_is_expanded_before_provider_continuation_and_persisted() {
         .unwrap();
     let provider = ScriptedProvider::new(vec![text_done("first"), text_done("second")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
     let steering = AgentSteering::new();
     steering
         .try_enqueue("inspect #diff-changes".to_string())
@@ -1623,6 +1623,7 @@ fn steering_diff_tag_is_expanded_before_provider_continuation_and_persisted() {
             &provider,
             AgentRunRequest {
                 session: Some(&session),
+                output_sink: Some(&mut sink),
                 ..run_request("start", temp.path())
             },
             steering.clone(),
@@ -1649,6 +1650,9 @@ fn steering_diff_tag_is_expanded_before_provider_continuation_and_persisted() {
         .unwrap();
     assert_eq!(persisted.payload["text"], injected.content);
     assert_eq!(persisted.payload["origin"], "steering");
+    assert!(sink.outputs.contains(&OutputEvent::SteeringInjected {
+        text: injected.content.clone(),
+    }));
 }
 
 #[test]
