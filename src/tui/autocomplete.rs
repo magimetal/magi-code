@@ -232,11 +232,11 @@ pub(crate) fn recompute(
     input: &str,
     cursor: usize,
     autocomplete: &mut Option<AutocompleteState>,
-    dismissed_token: &Option<String>,
+    dismissed_token: &mut Option<String>,
     candidates: &[AutocompleteCandidate],
 ) {
     let Some(active) = active_token_range(input, cursor) else {
-        *autocomplete = None;
+        clear(autocomplete, dismissed_token);
         return;
     };
     let token = input[active.start..active.end].to_string();
@@ -244,6 +244,7 @@ pub(crate) fn recompute(
         *autocomplete = None;
         return;
     }
+    *dismissed_token = None;
     let query = &token[1..];
     let previous_name = autocomplete
         .as_ref()
@@ -628,7 +629,13 @@ mod tests {
             .map(|path| AutocompleteCandidate::file_tag(*path))
             .collect();
         let mut autocomplete = None;
-        recompute(input, input.len(), &mut autocomplete, &None, &candidates);
+        recompute(
+            input,
+            input.len(),
+            &mut autocomplete,
+            &mut None,
+            &candidates,
+        );
         autocomplete.map_or_else(Vec::new, |state| {
             state
                 .candidates
@@ -832,7 +839,7 @@ mod tests {
             "please use $rust",
             "please use $rust".len(),
             &mut autocomplete,
-            &None,
+            &mut None,
             &candidates,
         );
         let state = autocomplete.as_ref().unwrap();
@@ -861,7 +868,7 @@ mod tests {
             "please include #git",
             "please include #git".len(),
             &mut autocomplete,
-            &None,
+            &mut None,
             &candidates,
         );
         let state = autocomplete.as_ref().unwrap();
@@ -890,7 +897,7 @@ mod tests {
             "ask #unknown",
             "ask #unknown".len(),
             &mut autocomplete,
-            &None,
+            &mut None,
             &candidates,
         );
         assert!(autocomplete.is_none());
@@ -905,7 +912,7 @@ mod tests {
             input,
             "use $rust".len(),
             &mut autocomplete,
-            &None,
+            &mut None,
             &candidates,
         );
         assert!(autocomplete.is_some());
@@ -924,7 +931,7 @@ mod tests {
     fn slash_file_and_skill_tokens_do_not_cross_trigger() {
         let candidates = skill_candidates();
         let mut autocomplete = None;
-        recompute("/sk", 3, &mut autocomplete, &None, &candidates);
+        recompute("/sk", 3, &mut autocomplete, &mut None, &candidates);
         assert_eq!(
             autocomplete.as_ref().unwrap().candidates[0].kind,
             AutocompleteKind::SlashCommand
@@ -934,7 +941,7 @@ mod tests {
             "open @rust",
             "open @rust".len(),
             &mut autocomplete,
-            &None,
+            &mut None,
             &candidates,
         );
         assert_eq!(
@@ -946,7 +953,7 @@ mod tests {
             "open $rust",
             "open $rust".len(),
             &mut autocomplete,
-            &None,
+            &mut None,
             &candidates,
         );
         assert_eq!(
@@ -958,7 +965,7 @@ mod tests {
             "include #git",
             "include #git".len(),
             &mut autocomplete,
-            &None,
+            &mut None,
             &candidates,
         );
         assert_eq!(
@@ -975,7 +982,7 @@ mod tests {
             "$rust done",
             "$rust done".len(),
             &mut autocomplete,
-            &None,
+            &mut None,
             &candidates,
         );
         assert!(autocomplete.is_none());
@@ -992,13 +999,13 @@ mod tests {
             ])
             .collect::<Vec<_>>();
         let mut autocomplete = None;
-        recompute("$rust", 5, &mut autocomplete, &None, &candidates);
+        recompute("$rust", 5, &mut autocomplete, &mut None, &candidates);
         assert_eq!(
             names(&autocomplete.as_ref().unwrap().candidates[..3]),
             vec!["rust-dev", "development-rust", "ratatui-rust-development"]
         );
 
-        recompute("$", 1, &mut autocomplete, &None, &candidates);
+        recompute("$", 1, &mut autocomplete, &mut None, &candidates);
         let matches = &autocomplete.as_ref().unwrap().candidates;
         assert_eq!(matches.len(), MAX_AUTOCOMPLETE_MATCHES);
         assert_eq!(matches[0].name, "development-rust");
