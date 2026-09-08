@@ -1,146 +1,289 @@
 use super::super::*;
 use super::MissionControlApp;
 
+type AuthUpdate = Box<dyn FnOnce(&mut MissionControlApp, &mut state::MissionControlState) + Send>;
+
+pub(super) struct AuthWorker {
+    handle: thread::JoinHandle<Result<AuthUpdate, String>>,
+    writes: bool,
+    pending_read: Option<AuthUpdate>,
+}
+
+impl std::fmt::Debug for AuthWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthWorker")
+            .field("writes", &self.writes)
+            .finish_non_exhaustive()
+    }
+}
+
 impl MissionControlApp {
-    pub(crate) fn open_connect_provider(&mut self, ui_state: &mut state::MissionControlState) {
-        let mut auth_error = None;
+    fn start_auth_read(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        work: impl FnOnce(crate::config::McPaths) -> anyhow::Result<AuthUpdate> + Send + 'static,
+    ) {
+        if let Some(worker) = self.auth_worker.as_mut() {
+            if worker.writes {
+                ui_state.status = "authentication operation already running".into();
+                return;
+            }
+            // Keep only the newest follow-up read. A save check can wait behind
+            // picker status loading, but must not run after its form changes.
+            let expected = ui_state.modals.connect_provider.clone();
+            let logout = ui_state.modals.logout_picker.clone();
+            let confirmation = ui_state.modals.logout_confirmation.clone();
+            worker.pending_read = Some(Box::new(move |app, ui| {
+                if ui.modals.connect_provider == expected
+                    && ui.modals.logout_picker == logout
+                    && ui.modals.logout_confirmation == confirmation
+                {
+                    app.start_auth_read(ui, work);
+                }
+            }));
+            ui_state.status = "reading authentication settings…".into();
+            return;
+        }
+        let paths = self.config.paths.clone();
+        let sender = self.events.clone();
+        let connect = ui_state
+            .modals
+            .connect_provider
+            .as_ref()
+            .map(|connect| connect.stage);
+        let logout = ui_state.modals.logout_picker.is_some();
+        let confirmation = ui_state.modals.logout_confirmation.clone();
+        self.auth_worker = Some(AuthWorker {
+            writes: false,
+            pending_read: None,
+            handle: thread::spawn(move || {
+                let result = work(paths).map_err(|error| error.to_string());
+                let _ = sender.try_send(TuiEvent::WorkerOutcomeReady);
+                Ok(Box::new(
+                    move |app: &mut MissionControlApp, ui: &mut state::MissionControlState| {
+                        if ui
+                            .modals
+                            .connect_provider
+                            .as_ref()
+                            .map(|connect| connect.stage)
+                            != connect
+                            || ui.modals.logout_picker.is_some() != logout
+                            || ui.modals.logout_confirmation != confirmation
+                        {
+                            return;
+                        }
+                        match result {
+                            Ok(update) => update(app, ui),
+                            Err(error) => MissionControlApp::apply_ui_error(ui, error),
+                        }
+                    },
+                ) as AuthUpdate)
+            }),
+        });
+        ui_state.status = "reading authentication settings…".into();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poll_auth_until_idle(&mut self, ui: &mut state::MissionControlState) -> bool {
+        self.reap_auth_worker(ui);
+        self.auth_worker.is_none()
+    }
+
+    pub(super) fn reap_auth_worker(&mut self, ui: &mut state::MissionControlState) -> bool {
+        if !self
+            .auth_worker
+            .as_ref()
+            .is_some_and(|worker| worker.handle.is_finished())
+        {
+            return false;
+        }
+        let worker = self
+            .auth_worker
+            .take()
+            .expect("finished authentication worker");
+        if worker.writes {
+            self.active_run = false;
+        }
+        match worker.handle.join() {
+            Ok(Ok(update)) => update(self, ui),
+            Ok(Err(error)) => Self::apply_ui_error(ui, error),
+            Err(_) => Self::apply_ui_error(ui, "authentication worker panicked"),
+        }
+        if let Some(pending) = worker.pending_read {
+            pending(self, ui);
+        }
+        true
+    }
+
+    pub(super) fn join_auth_worker_for_cleanup(&mut self) -> Vec<String> {
+        let Some(worker) = self.auth_worker.take() else {
+            return Vec::new();
+        };
+        if !worker.writes && !worker.handle.is_finished() {
+            return Vec::new();
+        }
+        match worker.handle.join() {
+            Ok(Ok(_)) => Vec::new(),
+            Ok(Err(error)) => vec![error],
+            Err(_) => vec!["authentication worker panicked".into()],
+        }
+    }
+
+    pub(crate) fn open_connect_provider(&mut self, ui: &mut state::MissionControlState) {
+        if self.auth_worker.is_some() {
+            ui.status = "authentication operation already running".into();
+            return;
+        }
         let entries = crate::login::providers()
             .into_iter()
-            .map(|provider| {
-                let status = match crate::login::login_provider_status_label(
-                    &self.config.paths,
-                    provider.id,
-                ) {
-                    Ok(status) => status.to_string(),
-                    Err(error) => {
-                        auth_error.get_or_insert_with(|| error.to_string());
-                        "auth store error".to_string()
-                    }
-                };
-                state::LoginProviderEntry {
-                    id: provider.id.to_string(),
-                    label: provider.label.to_string(),
-                    description: provider.description.to_string(),
-                    status,
-                }
+            .map(|provider| state::LoginProviderEntry {
+                id: provider.id.into(),
+                label: provider.label.into(),
+                description: provider.description.into(),
+                status: "loading…".into(),
             })
             .collect();
-        ui_state.open_connect_provider(entries, None);
-        ui_state.status = auth_error
-            .map(|error| format!("login auth store error: {error}"))
-            .unwrap_or_else(|| "select login provider".to_string());
+        ui.open_connect_provider(entries, None);
+        self.start_auth_read(ui, |paths| {
+            let entries: anyhow::Result<Vec<_>> = crate::login::providers()
+                .into_iter()
+                .map(|provider| {
+                    Ok(state::LoginProviderEntry {
+                        id: provider.id.into(),
+                        label: provider.label.into(),
+                        description: provider.description.into(),
+                        status: crate::login::login_provider_status_label(&paths, provider.id)?
+                            .into(),
+                    })
+                })
+                .collect();
+            let entries = entries?;
+            Ok(Box::new(move |_, ui| {
+                ui.open_connect_provider(entries, None);
+                ui.status = "select login provider".into();
+            }))
+        });
     }
 
     pub(crate) fn open_logout_picker(
         &mut self,
-        ui_state: &mut state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
+        ui: &mut state::MissionControlState,
+        area: ratatui::layout::Rect,
     ) {
-        let entries_result: anyhow::Result<Vec<_>> = crate::login::providers()
-            .into_iter()
-            .map(|provider| {
-                Ok(state::LoginProviderEntry {
-                    id: provider.id.to_string(),
-                    label: provider.label.to_string(),
-                    description: provider.description.to_string(),
-                    status: crate::login::logout_provider_status(&self.config.paths, provider.id)?
-                        .label()
-                        .to_string(),
-                })
-            })
-            .collect();
-        match entries_result {
-            Ok(mut entries) => {
-                if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
-                    entries.extend(settings.custom_providers.into_iter().map(|(id, provider)| {
-                        state::LoginProviderEntry {
-                            id,
-                            label: provider.label,
-                            description: "custom provider metadata".to_string(),
-                            status: "configured".to_string(),
-                        }
-                    }));
-                }
-                ui_state.open_logout_picker(
-                    entries,
-                    None,
-                    logout_picker_visible_rows(terminal_area, false),
-                );
-                ui_state.status = "select logout provider".to_string();
-            }
-            Err(error) => {
-                Self::apply_ui_error(ui_state, error);
-            }
+        if self.auth_worker.is_some() {
+            ui.status = "authentication operation already running".into();
+            return;
         }
+        ui.open_logout_picker(Vec::new(), None, logout_picker_visible_rows(area, false));
+        self.start_auth_read(ui, move |paths| {
+            let mut entries = crate::login::providers()
+                .into_iter()
+                .map(|provider| {
+                    Ok(state::LoginProviderEntry {
+                        id: provider.id.into(),
+                        label: provider.label.into(),
+                        description: provider.description.into(),
+                        status: crate::login::logout_provider_status(&paths, provider.id)?
+                            .label()
+                            .into(),
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            entries.extend(
+                crate::config::read_settings(&paths)?
+                    .custom_providers
+                    .into_iter()
+                    .map(|(id, provider)| state::LoginProviderEntry {
+                        id,
+                        label: provider.label,
+                        description: "custom provider metadata".into(),
+                        status: "configured".into(),
+                    }),
+            );
+            Ok(Box::new(move |_, ui| {
+                ui.open_logout_picker(entries, None, logout_picker_visible_rows(area, false));
+                ui.status = "select logout provider".into();
+            }))
+        });
     }
 
     pub(crate) fn logout_provider(
         &mut self,
         provider_id: &str,
-        ui_state: &mut state::MissionControlState,
+        ui: &mut state::MissionControlState,
     ) {
         if self.active_run || self.worker.is_some() {
-            Self::apply_ui_error(ui_state, "cannot logout while a prompt is running");
+            Self::apply_ui_error(ui, "cannot logout while a prompt is running");
             return;
         }
-        if let Ok(settings) = crate::config::read_settings(&self.config.paths)
-            && let Some(provider) = settings.custom_providers.get(provider_id)
-        {
-            ui_state.open_logout_confirmation(provider_id.to_string(), provider.label.clone());
-            ui_state.status = format!("confirm removal for custom provider {provider_id}");
-            return;
-        }
-        let provider = match crate::login::validate_logout_provider(provider_id) {
-            Ok(provider) => provider,
-            Err(error) => {
-                Self::apply_ui_error(ui_state, error);
-                return;
-            }
-        };
-        match crate::login::logout_provider_status(&self.config.paths, provider.id) {
-            Ok(crate::login::LogoutProviderStatus::Missing) => {
-                ui_state.status = format!(
-                    "{} ({}) is not configured; credentials unchanged",
-                    provider.label, provider.id
-                );
-            }
-            Ok(_) => {
-                ui_state
-                    .open_logout_confirmation(provider.id.to_string(), provider.label.to_string());
-                ui_state.status =
-                    format!("confirm logout for {} ({})", provider.label, provider.id);
-            }
-            Err(error) => {
-                Self::apply_ui_error(ui_state, error);
-            }
-        }
+        let id = provider_id.to_string();
+        self.start_auth_read(ui, move |paths| {
+            let settings = crate::config::read_settings(&paths)?;
+            let label = if let Some(provider) = settings.custom_providers.get(&id) {
+                provider.label.clone()
+            } else {
+                let provider = crate::login::validate_logout_provider(&id)?;
+                if crate::login::logout_provider_status(&paths, &id)?
+                    == crate::login::LogoutProviderStatus::Missing
+                {
+                    return Ok(Box::new(
+                        move |_: &mut MissionControlApp, ui: &mut state::MissionControlState| {
+                            ui.status = format!("{id} is not configured; credentials unchanged");
+                        },
+                    ) as AuthUpdate);
+                }
+                provider.label.to_string()
+            };
+            Ok(Box::new(move |app, ui| {
+                if app.active_run || app.worker.is_some() {
+                    return;
+                }
+                ui.open_logout_confirmation(id.clone(), label);
+                ui.status = format!("confirm logout for {id}");
+            }))
+        });
     }
 
     pub(crate) fn remove_logout_provider(
         &mut self,
         provider_id: &str,
-        ui_state: &mut state::MissionControlState,
+        ui: &mut state::MissionControlState,
     ) {
-        match crate::commands::runtime::remove_logout_target(&self.config.paths, provider_id) {
-            Ok(removal) => {
-                if provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
-                    self.codex_quota.invalidate();
-                    ui_state.codex_quota_label = None;
-                }
-                if removal.removed() {
-                    crate::commands::runtime::reconcile_runtime_after_logout(
-                        &mut self.state,
-                        Some(&mut self.config),
-                        &removal,
-                    );
-                    ui_state.provider_ready = self.state.auth_state.is_ready();
-                }
-                ui_state.status = removal.message();
-            }
-            Err(error) => {
-                Self::apply_ui_error(ui_state, error);
-            }
+        if self.active_run || self.worker.is_some() || self.auth_worker.is_some() {
+            Self::apply_ui_error(ui, "cannot logout while another operation is running");
+            return;
         }
+        let paths = self.config.paths.clone();
+        let id = provider_id.to_string();
+        let sender = self.events.clone();
+        self.active_run = true;
+        self.auth_worker = Some(AuthWorker {
+            writes: true,
+            pending_read: None,
+            handle: thread::spawn(move || {
+                let result = crate::commands::runtime::remove_logout_target(&paths, &id)
+                    .map_err(|error| error.to_string());
+                let _ = sender.try_send(TuiEvent::WorkerOutcomeReady);
+                let removal = result?;
+                Ok(Box::new(
+                    move |app: &mut MissionControlApp, ui: &mut state::MissionControlState| {
+                        app.active_run = false;
+                        if id == crate::providers::OPENAI_CODEX_PROVIDER {
+                            app.codex_quota.invalidate();
+                            ui.codex_quota_label = None;
+                        }
+                        crate::commands::runtime::reconcile_runtime_after_logout(
+                            &mut app.state,
+                            Some(&mut app.config),
+                            &removal,
+                        );
+                        ui.provider_ready = app.state.auth_state.is_ready();
+                        ui.status = removal.message();
+                    },
+                ) as AuthUpdate)
+            }),
+        });
+        ui.status = "removing provider credentials…".into();
     }
 
     pub(crate) fn start_connect_provider(
@@ -154,6 +297,9 @@ impl MissionControlApp {
         }
         if ui_state.modals.connect_provider.is_none() {
             self.open_connect_provider(ui_state);
+            if ui_state.modals.connect_provider.is_none() {
+                return;
+            }
         }
         match provider_id {
             crate::login::CUSTOM_PROVIDER_LOGIN_ID | "custom" => {
@@ -287,35 +433,20 @@ impl MissionControlApp {
             active.error = None;
         }
 
-        let settings = match crate::config::read_settings(&self.config.paths) {
-            Ok(settings) => settings,
-            Err(error) => {
-                let message = format!("could not read provider settings: {error}");
-                ui_state.set_connect_provider_form_error(message.clone());
-                ui_state.status = message;
-                return;
-            }
-        };
-        if let Some(existing) = settings.custom_providers.get(&provider_id) {
-            ui_state.open_connect_provider_replacement_confirmation(
-                provider_id.clone(),
-                existing.label.clone(),
-                label,
-                base_url,
-                api_key_env_var,
-            );
-            ui_state.status = format!(
-                "custom provider '{provider_id}' already exists; press [Enter] to replace or [Esc] to cancel"
-            );
-            return;
-        }
-        self.start_custom_provider_save_worker(
-            provider_id,
-            label,
-            base_url,
-            api_key_env_var.unwrap_or_default(),
-            ui_state,
-        );
+        let expected = ui_state.modals.connect_provider.clone();
+        self.start_auth_read(ui_state, move |paths| {
+            let settings = crate::config::read_settings(&paths)?;
+            let existing = settings.custom_providers.get(&provider_id).map(|provider| provider.label.clone());
+            Ok(Box::new(move |app, ui| {
+                if ui.modals.connect_provider != expected { return; }
+                if let Some(existing) = existing {
+                    ui.open_connect_provider_replacement_confirmation(provider_id.clone(), existing, label, base_url, api_key_env_var);
+                    ui.status = format!("custom provider '{provider_id}' already exists; press [Enter] to replace or [Esc] to cancel");
+                } else {
+                    app.start_custom_provider_save_worker(provider_id, label, base_url, api_key_env_var.unwrap_or_default(), ui);
+                }
+            }))
+        });
     }
 
     fn start_custom_provider_save_worker(

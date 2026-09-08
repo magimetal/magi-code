@@ -30,8 +30,14 @@ enum ThemeWorkerKind {
 }
 
 #[derive(Debug)]
-struct ThemeWorkerResult {
-    delivery: Result<(), String>,
+enum ThemeWorkerResult {
+    Catalog(Result<crate::appearance::ThemeCatalog, String>),
+    CatalogDelivered,
+    Saved {
+        theme_id: String,
+        revision: u64,
+        result: Result<(), String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -414,6 +420,7 @@ impl MissionControlApp {
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
         redraw_requested |= self.reap_session_maintenance(ui_state);
+        redraw_requested |= self.reap_auth_worker(ui_state);
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
         if self.reap_settings_persistence_worker(ui_state) {
             refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);
@@ -735,6 +742,7 @@ pub(crate) struct MissionControlApp {
     theme_catalog_request_id: u64,
     theme_picker_runtime: Option<ThemePickerRuntime>,
     theme_workers: Vec<ThemeWorker>,
+    auth_worker: Option<auth::AuthWorker>,
     pending_theme_save: Option<PendingThemeSave>,
     next_theme_request_id: u64,
     theme_revision: u64,
@@ -889,6 +897,7 @@ impl MissionControlApp {
             theme_catalog_request_id: 0,
             theme_picker_runtime: None,
             theme_workers: Vec::new(),
+            auth_worker: None,
             pending_theme_save: None,
             next_theme_request_id: 0,
             theme_revision: 0,
@@ -4174,6 +4183,121 @@ pub(super) mod tests {
         assert!(app.worker.is_none());
     }
 
+    #[test]
+    fn auth_lock_does_not_block_picker_or_apply_after_cancel() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        app.config.paths.ensure_runtime_dirs().unwrap();
+        let lock =
+            crate::persistence::CrossProcessFileLock::acquire(&app.config.paths.auth_file).unwrap();
+        let mut ui = state::MissionControlState::default();
+        let start = Instant::now();
+        app.open_connect_provider(&mut ui);
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert!(ui.modals.connect_provider.is_some());
+        ui.modals.connect_provider = None;
+        ui.status = "cancelled".into();
+        drop(lock);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.auth_worker.is_some() && Instant::now() < deadline {
+            app.reap_auth_worker(&mut ui);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.auth_worker.is_none());
+        assert!(ui.modals.connect_provider.is_none());
+        assert_eq!(ui.status, "cancelled");
+    }
+
+    #[test]
+    fn auth_removal_lock_keeps_ui_responsive_and_reconciles_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        sender.try_send(TuiEvent::WorkerOutcomeReady).unwrap();
+        let mut app = test_app(&temp, sender);
+        app.config.paths.ensure_runtime_dirs().unwrap();
+        let lock =
+            crate::persistence::CrossProcessFileLock::acquire(&app.config.paths.auth_file).unwrap();
+        let mut ui = state::MissionControlState::default();
+        let start = Instant::now();
+        app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui);
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert!(app.active_run);
+        drop(lock);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.auth_worker.is_some() && Instant::now() < deadline {
+            app.reap_auth_worker(&mut ui);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.auth_worker.is_none());
+        assert!(!app.active_run);
+        assert_ne!(ui.status, "removing provider credentials…");
+        assert!(!app.reap_auth_worker(&mut ui));
+    }
+
+    #[test]
+    fn saturated_theme_save_reconciles_persistence_once() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        sender.try_send(TuiEvent::WorkerOutcomeReady).unwrap();
+        let mut app = test_app(&temp, sender);
+        let mut ui = state::MissionControlState::default();
+        app.open_theme_picker(&mut ui);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !app.theme_workers.is_empty() && Instant::now() < deadline {
+            app.reap_theme_workers(&mut ui);
+            thread::sleep(Duration::from_millis(1));
+        }
+        app.theme_cli_override = true;
+        let id = ui.theme_picker_selected_id().unwrap();
+        app.preview_theme(&id, &mut ui);
+        app.save_theme(&mut ui);
+        assert!(app.pending_theme_save.is_some());
+        while !app.theme_workers.is_empty() && Instant::now() < deadline {
+            app.reap_theme_workers(&mut ui);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.pending_theme_save.is_none());
+        assert!(!ui.theme_picker_visible());
+        assert!(!app.theme_cli_override);
+        assert_eq!(app.appearance.theme.id, id);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&app.config.paths.settings_file).unwrap())
+                .unwrap();
+        assert_eq!(saved["interface"]["appearance"]["theme"], id);
+        assert!(!app.reap_theme_workers(&mut ui));
+    }
+
+    #[test]
+    fn blocked_catalog_reopen_is_coalesced_and_shutdown_bounded() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let (release, blocked) = bounded::<()>(1);
+        let (finished, completion) = bounded::<()>(1);
+        app.theme_workers.push(ThemeWorker {
+            request_id: 1,
+            kind: ThemeWorkerKind::Catalog,
+            handle: thread::spawn(move || {
+                blocked.recv().unwrap();
+                finished.send(()).unwrap();
+                ThemeWorkerResult::Catalog(Err("cancelled read".into()))
+            }),
+        });
+        let mut ui = state::MissionControlState::default();
+        for _ in 0..30 {
+            app.open_theme_picker(&mut ui);
+            assert_eq!(app.theme_workers.len(), 1);
+            assert_eq!(ui.theme_picker_catalog_request_id(), Some(1));
+            app.cancel_theme(&mut ui);
+        }
+        let start = Instant::now();
+        assert!(app.join_theme_workers_for_cleanup().is_empty());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        release.send(()).unwrap();
+        completion.recv_timeout(Duration::from_secs(1)).unwrap();
+    }
+
     use std::sync::Mutex;
     #[test]
     fn cleanup_joins_theme_worker_after_terminal_restoration() {
@@ -4192,7 +4316,7 @@ pub(super) mod tests {
                     thread::yield_now();
                 }
                 worker_calls.lock().unwrap().push("theme worker ran");
-                ThemeWorkerResult { delivery: Ok(()) }
+                ThemeWorkerResult::Catalog(Err("test catalog".into()))
             }),
         });
         drop(guard);

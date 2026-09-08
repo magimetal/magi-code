@@ -76,6 +76,8 @@ impl<'a> AssistantChunkBatch<'a> {
             self.bytes = 0;
             return Ok(());
         }
+        // A failed append may already be durable, and tools can run after this error.
+        // Never retry chunks across that boundary; durable full text repairs replay.
         let chunks = std::mem::take(&mut self.chunks);
         self.bytes = 0;
         let text = chunks.concat();
@@ -86,5 +88,106 @@ impl<'a> AssistantChunkBatch<'a> {
             std::iter::once(json!({"text": text})),
         )
         .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fail_flush_with_unavailable_session(batch: &mut AssistantChunkBatch<'_>, session: &Session) {
+        let backup = session.path().with_extension("backup");
+        std::fs::rename(session.path(), &backup).unwrap();
+        std::fs::create_dir(session.path()).unwrap();
+        assert!(batch.flush().is_err());
+        std::fs::remove_dir(session.path()).unwrap();
+        std::fs::rename(backup, session.path()).unwrap();
+    }
+
+    #[test]
+    fn failed_chunk_flush_stays_before_tools_and_terminal_text_repairs_missing_tail() {
+        use crate::{
+            agent::session_persistence::SessionPersistence, context::build_conversation_replay,
+            providers::ProviderConversationItem, sessions::TurnStatus,
+        };
+
+        for status in [
+            TurnStatus::Complete,
+            TurnStatus::Cancelled,
+            TurnStatus::Failed,
+        ] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+            let session = manager.create().unwrap();
+            let mut persistence = SessionPersistence::new(Some(&session), temp.path());
+            let mut sink = None;
+            persistence
+                .record_required(SessionEventKind::UserInput, json!({"text": "question"}))
+                .unwrap();
+            let mut batch = AssistantChunkBatch::new(Some(&session), temp.path());
+            batch.push("Before tools λ.");
+            fail_flush_with_unavailable_session(&mut batch, &session);
+            for (kind, payload) in [
+                (
+                    SessionEventKind::AssistantOutput,
+                    json!({"text": "Before tools λ."}),
+                ),
+                (
+                    SessionEventKind::ToolCall,
+                    json!({"id": "call_1", "name": "read", "arguments": {}}),
+                ),
+                (
+                    SessionEventKind::ToolResult,
+                    json!({"call_id": "call_1", "result": {"tool_name": "read", "success": true, "content": "ok"}}),
+                ),
+            ] {
+                persistence.try_record(kind, payload, &mut sink).unwrap();
+            }
+            batch.push("After tools");
+            batch.flush().unwrap();
+            batch.push(" accepted tail λ.");
+            fail_flush_with_unavailable_session(&mut batch, &session);
+            batch.flush().unwrap();
+            persistence
+                .record_terminal_status(
+                    status,
+                    "Before tools λ.\n\nAfter tools accepted tail λ.",
+                    &mut sink,
+                )
+                .unwrap();
+
+            let events = session.read_events().unwrap();
+            let chunks: Vec<_> = events
+                .iter()
+                .filter(|event| event.kind() == Some(SessionEventKind::AssistantChunk))
+                .map(|event| event.payload["text"].as_str().unwrap())
+                .collect();
+            assert_eq!(chunks, ["After tools"]);
+            let replay = build_conversation_replay(Some(&session)).unwrap();
+            let ordered: Vec<_> = replay
+                .items
+                .iter()
+                .map(|item| match item {
+                    ProviderConversationItem::Message(message) => message.content.clone(),
+                    ProviderConversationItem::ResponseItem(item) => {
+                        format!("call:{}", item["call_id"].as_str().unwrap())
+                    }
+                    ProviderConversationItem::ToolResult(result) => {
+                        format!("result:{}", result.call_id)
+                    }
+                    other => panic!("unexpected replay item: {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                ordered,
+                [
+                    "question",
+                    "Before tools λ.",
+                    "call:call_1",
+                    "result:call_1",
+                    "After tools accepted tail λ."
+                ]
+            );
+        }
     }
 }

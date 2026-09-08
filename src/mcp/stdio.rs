@@ -1,3 +1,4 @@
+use crate::shell::child_pipe_writer::ChildPipeWriter;
 use crate::{
     config::McpStdioServerConfig,
     mcp::{
@@ -13,8 +14,8 @@ use crate::{
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, BufWriter, Write},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    io::{BufRead, BufReader},
+    process::{Child, ChildStdout, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -120,6 +121,7 @@ impl StdioConnection {
         params: Option<Value>,
         cancellation: Option<&crate::cancellation::AgentCancellation>,
     ) -> McpResult<Value> {
+        let started = std::time::Instant::now();
         if self.closed.load(Ordering::SeqCst) {
             return Err(McpError::Transport("MCP server is closed".to_string()));
         }
@@ -130,12 +132,21 @@ impl StdioConnection {
             .insert(id.clone(), sender);
         let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, params))
             .map_err(McpError::transport)?;
-        if let Err(error) = McpStdioTransport::write_message_to(&self.transport.writer(), &message)
-        {
+        if let Err(error) = self.transport.writer().write(
+            &encode_message(&message)?,
+            started + self.timeout,
+            cancellation,
+        ) {
             let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-            return Err(error);
+            self.close_after_inflight_failure();
+            return Err(if started.elapsed() >= self.timeout {
+                McpError::Timeout {
+                    seconds: self.timeout.as_secs(),
+                }
+            } else {
+                McpError::transport(error)
+            });
         }
-        let started = std::time::Instant::now();
         loop {
             if let Some(cancellation) = cancellation
                 && let Err(error) = cancellation.check()
@@ -169,7 +180,19 @@ impl StdioConnection {
     pub(crate) fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
         let message = serde_json::to_value(JsonRpcNotification::new(method, params))
             .map_err(McpError::transport)?;
-        McpStdioTransport::write_message_to(&self.transport.writer(), &message)
+        let result = self
+            .transport
+            .writer()
+            .write(
+                &encode_message(&message)?,
+                std::time::Instant::now() + self.timeout.min(Duration::from_secs(1)),
+                None,
+            )
+            .map_err(McpError::transport);
+        if result.is_err() {
+            self.close_after_inflight_failure();
+        }
+        result
     }
 
     fn close_after_inflight_failure(&self) {
@@ -219,7 +242,7 @@ fn fail_pending(pending: &PendingMap, error: McpError) {
 
 pub(crate) struct McpStdioTransport {
     child: Arc<Mutex<Child>>,
-    stdin: Arc<Mutex<BufWriter<ChildStdin>>>,
+    stdin: Arc<ChildPipeWriter>,
     stdout: Option<BufReader<ChildStdout>>,
     stderr_receiver: Option<PipeReaderHandle>,
 }
@@ -273,12 +296,19 @@ impl McpStdioTransport {
             .stderr
             .take()
             .ok_or_else(|| McpError::Transport("stdio stderr pipe unavailable".to_string()))?;
+        let stdin = match ChildPipeWriter::new(stdin) {
+            Ok(writer) => writer,
+            Err(error) => {
+                let _ = terminate_child_tree_and_wait(&mut child);
+                return Err(McpError::transport(error));
+            }
+        };
         let stderr_truncated = Arc::new(AtomicBool::new(false));
         let stderr_receiver =
             spawn_bounded_pipe_reader(stderr, MAX_MCP_STDERR_BYTES, Arc::clone(&stderr_truncated));
         Ok(Self {
             child: Arc::new(Mutex::new(child)),
-            stdin: Arc::new(Mutex::new(BufWriter::new(stdin))),
+            stdin: Arc::new(stdin),
             stdout: Some(BufReader::new(stdout)),
             stderr_receiver: Some(stderr_receiver),
         })
@@ -290,7 +320,7 @@ impl McpStdioTransport {
         }
     }
 
-    pub(crate) fn writer(&self) -> Arc<Mutex<BufWriter<ChildStdin>>> {
+    pub(crate) fn writer(&self) -> Arc<ChildPipeWriter> {
         Arc::clone(&self.stdin)
     }
 
@@ -298,18 +328,6 @@ impl McpStdioTransport {
         self.stdout
             .take()
             .ok_or_else(|| McpError::Transport("stdio stdout already taken".to_string()))
-    }
-
-    pub(crate) fn write_message_to(
-        writer: &Arc<Mutex<BufWriter<ChildStdin>>>,
-        msg: &Value,
-    ) -> McpResult<()> {
-        let mut writer = writer
-            .lock()
-            .map_err(|_| McpError::Transport("stdio writer lock poisoned".to_string()))?;
-        serde_json::to_writer(&mut *writer, msg).map_err(McpError::transport)?;
-        writer.write_all(b"\n").map_err(McpError::transport)?;
-        writer.flush().map_err(McpError::transport)
     }
 
     pub(crate) fn terminate(&self) {
@@ -337,6 +355,12 @@ impl Drop for McpStdioTransport {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn encode_message(message: &Value) -> McpResult<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(message).map_err(McpError::transport)?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 pub(crate) fn read_message(reader: &mut impl BufRead) -> McpResult<Value> {
@@ -440,6 +464,40 @@ mod tests {
         assert!(error.contains("exceeded"), "{error}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn writer_acquisition_is_in_request_deadline() {
+        let config = stdio_config("sh", vec!["-c".into(), "sleep 30".into()], Some(1));
+        let connection = StdioConnection::connect(&config).unwrap();
+        let writer = connection.transport.writer();
+        let _guard = writer.lock().unwrap();
+        let started = Instant::now();
+        assert!(matches!(
+            connection.send_request(RequestId::Number(1), "blocked", None, None),
+            Err(McpError::Timeout { .. })
+        ));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!connection.is_process_running());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipe_filling_notification_is_bounded_and_reaps_server() {
+        let config = stdio_config("sh", vec!["-c".into(), "sleep 30".into()], Some(30));
+        let connection = StdioConnection::connect(&config).unwrap();
+        let started = Instant::now();
+        assert!(
+            connection
+                .send_notification(
+                    "large",
+                    Some(serde_json::json!({"data": "x".repeat(2 * MAX_MCP_FRAME_BYTES)}))
+                )
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!connection.is_process_running());
+    }
+
     #[test]
     fn terminate_and_shutdown_do_not_wait_for_writer_lock() {
         let config = stdio_config(
@@ -474,6 +532,62 @@ mod tests {
             started.elapsed()
         );
         assert!(!transport.is_running());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipe_filling_request_times_out_and_reaps_server() {
+        let config = stdio_config(
+            "sh",
+            vec![
+                "-c".into(),
+                "read line; printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n'; sleep 30"
+                    .into(),
+            ],
+            Some(1),
+        );
+        let connection = StdioConnection::connect(&config).unwrap();
+        connection
+            .send_request(RequestId::Number(1), "initialize", None, None)
+            .unwrap();
+        let started = Instant::now();
+        let error = connection
+            .send_request(
+                RequestId::Number(2),
+                "large",
+                Some(serde_json::json!({"data": "x".repeat(2 * MAX_MCP_FRAME_BYTES)})),
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(error, McpError::Timeout { .. }), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!connection.is_process_running());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipe_filling_request_cancellation_reaps_server() {
+        let config = stdio_config("sh", vec!["-c".into(), "sleep 30".into()], Some(30));
+        let connection = StdioConnection::connect(&config).unwrap();
+        let (cancellation, handle) =
+            crate::cancellation::AgentCancellation::default().child_token();
+        let cancel = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            handle.cancel();
+        });
+        let started = Instant::now();
+        let error = connection
+            .send_request(
+                RequestId::Number(1),
+                "large",
+                Some(serde_json::json!({"data": "x".repeat(2 * MAX_MCP_FRAME_BYTES)})),
+                Some(&cancellation),
+            )
+            .unwrap_err();
+        cancel.join().unwrap();
+        assert!(error.to_string().contains("canceled"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!connection.is_process_running());
     }
 
     #[test]
