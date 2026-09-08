@@ -145,6 +145,10 @@ pub(crate) enum OutputEvent {
     UserPrompt {
         text: String,
     },
+    /// Steering accepted after required user-input persistence, never a queued preview.
+    SteeringInjected {
+        text: String,
+    },
     AutomaticUserPrompt {
         text: String,
     },

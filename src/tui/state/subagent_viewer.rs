@@ -926,6 +926,54 @@ mod tests {
     };
     use ratatui::text::{Line, Span};
 
+    #[test]
+    fn steering_card_is_child_scoped_and_between_assistant_segments() {
+        let (mut state, _, tasks) = viewer_state(2);
+        for (name, kind, label, text) in [
+            (
+                "before",
+                ActivityKind::Assistant,
+                "assistant",
+                "before steering",
+            ),
+            (
+                "steering",
+                ActivityKind::ProviderContextInjection,
+                "Steering injected",
+                "use a concise answer",
+            ),
+            (
+                "after",
+                ActivityKind::Assistant,
+                "assistant",
+                "after steering",
+            ),
+        ] {
+            let mut metadata = ActivityMetadata::new(label);
+            metadata.detail = Some(text.into());
+            state.apply_activity_event(ActivityEvent::Started {
+                id: tasks[0].child(name),
+                parent_id: Some(tasks[0].clone()),
+                kind,
+                status: ActivityStatus::Success,
+                metadata,
+            });
+        }
+        let text = subagent_viewer_visual_lines(&state, &tasks[0], 80)
+            .iter()
+            .map(|line| line.copy_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.find("before steering").unwrap() < text.find("Steering injected").unwrap());
+        assert!(text.find("use a concise answer").unwrap() < text.find("after steering").unwrap());
+        let other = subagent_viewer_visual_lines(&state, &tasks[1], 80);
+        assert!(
+            !other
+                .iter()
+                .any(|line| line.copy_text.contains("concise answer"))
+        );
+    }
+
     fn viewer_state(task_count: usize) -> (MissionControlState, ActivityId, Vec<ActivityId>) {
         assert!(task_count > 0);
         let mut state = MissionControlState::default();

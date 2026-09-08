@@ -2276,7 +2276,7 @@ mod primary_agent_tests {
         );
         assert!(sink.events.iter().any(|event| matches!(
             event,
-            OutputEvent::UserPrompt { text } if text == &expected
+            OutputEvent::SteeringInjected { text } if text == &expected
         )));
         let events = session.read_events().unwrap();
         let persisted = events
