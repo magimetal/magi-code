@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Show all available release notes for skipped updates in version order, retaining partially read notes across launches instead of showing only the newest release.
+
 ## [0.80.2] - 2026-09-08
 
 ### Added
