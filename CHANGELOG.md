@@ -34,6 +34,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Documented shared bounded I/O helpers, authentication/theme worker ownership, and service title cleanup.
+- Regenerated the agent-guide hierarchy, consolidated four smaller guides into parent guidance, and corrected stale paths and service contracts.
 
 ## [0.79.0] - 2026-09-07
 

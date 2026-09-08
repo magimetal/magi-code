@@ -1,7 +1,5 @@
 # LSP guide
 
-## Scope
-
 Manages language servers and collects diagnostics after document edits.
 
 ## Where to look
@@ -17,9 +15,9 @@ Manages language servers and collects diagnostics after document edits.
 
 ## Local rules
 
-- Reuse the manager's configured workspace/server routing. A diagnostic request must not expand the editing tool's file access.
-- Preserve document version tracking on full-document synchronization. Versioned diagnostics must meet the requested version; unversioned diagnostics must arrive after synchronization started.
-- Inject only selected error/warning diagnostics through the existing count/byte limits and redaction formatter.
-- Keep initialization/request waits and cancellation in the blocking transport/client path; do not wait for a language server on the UI thread.
-- Preserve idle shutdown and repeated-failure disabling in the manager. An unavailable server should not be presented as a successful clean diagnostic check.
-- Keep LSP Content-Length framing separate from MCP's newline-delimited stdio protocol; shutdown must still release child processes.
+- Reuse configured workspace/server routing; diagnostics cannot expand editing-tool file access.
+- Preserve document versions for full-document synchronization. Versioned diagnostics must meet the requested version; unversioned diagnostics must arrive after synchronization started.
+- Inject selected errors/warnings only through existing count/byte limits and the redaction formatter.
+- Keep initialization/request waits and cancellation in the blocking transport/client path, never the UI thread.
+- Preserve idle shutdown and repeated-failure disabling. Unavailable servers are not successful clean diagnostic checks.
+- LSP uses Content-Length framing, unlike MCP newline-delimited stdio. Shutdown must release child processes.
