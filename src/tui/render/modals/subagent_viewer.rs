@@ -447,10 +447,8 @@ mod tests {
             }
             let timeline = areas.timeline;
             let content_right = timeline.right() - 1;
-            // Header padding, title, header padding, body padding, output, body padding.
+            // Title, body padding, output, body padding.
             for (row, background) in [
-                theme.surface_panel_alt(),
-                theme.surface_panel_alt(),
                 theme.surface_panel_alt(),
                 theme.surface_panel(),
                 theme.surface_panel(),
@@ -462,7 +460,7 @@ mod tests {
                 let y = timeline.y + row as u16;
                 for x in timeline.x..content_right {
                     assert_eq!(buffer[(x, y)].bg, background, "card cell ({x}, {y})");
-                    if matches!(row, 0 | 2 | 3 | 5) {
+                    if matches!(row, 1 | 3) {
                         assert_eq!(buffer[(x, y)].symbol(), " ", "card padding ({x}, {y})");
                     }
                 }
@@ -470,13 +468,13 @@ mod tests {
             for y in timeline.y..timeline.bottom() {
                 assert_eq!(buffer[(content_right, y)].bg, theme.surface_background());
             }
-            for y in timeline.y + 6..timeline.bottom() {
+            for y in timeline.y + 4..timeline.bottom() {
                 for x in timeline.x..content_right {
                     assert_eq!(buffer[(x, y)].bg, theme.surface_background());
                 }
             }
             let output_row = (timeline.x..content_right)
-                .map(|x| buffer[(x, timeline.y + 4)].symbol())
+                .map(|x| buffer[(x, timeline.y + 2)].symbol())
                 .collect::<String>();
             assert!(output_row.contains("child output"));
             assert_ne!(buffer[(modal.x, modal.y)].symbol(), " ");
