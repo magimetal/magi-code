@@ -2,7 +2,6 @@ use super::state::{MissionControlState, RightColumnTab, TuiLayoutMode};
 use ratatui::layout::{Constraint, Direction, Flex, Layout, Rect};
 
 pub(crate) const RIGHT_COLUMN_RAIL_WIDTH: u16 = 5;
-pub(crate) const MIN_RIGHT_COLUMN_CONTENT_WIDTH: u16 = 20;
 const ACTIVITY_RAIL_LABEL: &str = "Activity";
 const SUMMARY_RAIL_LABEL: &str = "Summary";
 pub(crate) const RIGHT_COLUMN_TAB_VERTICAL_PADDING: u16 = 1;
@@ -63,22 +62,40 @@ impl TuiLayout {
     }
 
     pub(crate) fn right_column_tab_at(&self, column: u16, row: u16) -> Option<RightColumnTab> {
-        [RightColumnTab::Activity, RightColumnTab::Summary]
-            .into_iter()
-            .find(|&tab| {
-                self.right_column_tab_area(tab)
-                    .is_some_and(|area| contains(area, column, row))
-            })
+        [
+            RightColumnTab::Activity,
+            RightColumnTab::Summary,
+            RightColumnTab::Diff,
+        ]
+        .into_iter()
+        .find(|&tab| {
+            self.right_column_tab_area(tab)
+                .is_some_and(|area| contains(area, column, row))
+        })
     }
 
     pub(crate) fn right_column_tab_area(&self, tab: RightColumnTab) -> Option<Rect> {
         let rail = self.right_column_rail?;
+        if rail.height < right_column_rail_height() {
+            let index = match tab {
+                RightColumnTab::Activity => 0,
+                RightColumnTab::Summary => 1,
+                RightColumnTab::Diff => 2,
+            };
+            return (index < rail.height).then(|| Rect::new(rail.x, rail.y + index, rail.width, 1));
+        }
         let y = match tab {
             RightColumnTab::Activity => rail.y,
             RightColumnTab::Summary => rail
                 .y
                 .saturating_add(right_column_tab_height(RightColumnTab::Activity))
                 .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS),
+            RightColumnTab::Diff => {
+                rail.y
+                    + right_column_tab_height(RightColumnTab::Activity)
+                    + right_column_tab_height(RightColumnTab::Summary)
+                    + RIGHT_COLUMN_RAIL_SEPARATOR_ROWS * 2
+            }
         };
         Some(Rect::new(
             rail.x,
@@ -93,6 +110,7 @@ pub(crate) fn right_column_tab_label(tab: RightColumnTab) -> &'static str {
     match tab {
         RightColumnTab::Activity => ACTIVITY_RAIL_LABEL,
         RightColumnTab::Summary => SUMMARY_RAIL_LABEL,
+        RightColumnTab::Diff => "Diff",
     }
 }
 
@@ -105,12 +123,12 @@ fn right_column_tab_height(tab: RightColumnTab) -> u16 {
 fn right_column_rail_height() -> u16 {
     right_column_tab_height(RightColumnTab::Activity)
         .saturating_add(right_column_tab_height(RightColumnTab::Summary))
-        .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS)
+        .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS * 2)
+        .saturating_add(right_column_tab_height(RightColumnTab::Diff))
 }
 
 fn right_column_rail_usable(area: Rect) -> bool {
-    area.width >= RIGHT_COLUMN_RAIL_WIDTH.saturating_add(MIN_RIGHT_COLUMN_CONTENT_WIDTH)
-        && area.height >= right_column_rail_height()
+    area.width >= RIGHT_COLUMN_RAIL_WIDTH + 20 && area.height >= 3
 }
 
 fn split_body(area: Rect, constraints: [Constraint; 2]) -> [Rect; 2] {
@@ -133,7 +151,7 @@ fn split_body_with_optional_rail(
         area.height,
     );
     let body = split_body(content_area, constraints);
-    if body[1].width < MIN_RIGHT_COLUMN_CONTENT_WIDTH {
+    if body[1].width < 20 {
         return (split_body(area, constraints), None);
     }
 
@@ -152,8 +170,31 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
     let prompt_height = prompt_content_rows.saturating_add(2);
     let root = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(8), Constraint::Length(prompt_height)])
+        .constraints([Constraint::Min(3), Constraint::Length(prompt_height)])
         .split(area);
+    if state.right_column_tab == RightColumnTab::Diff {
+        let rail_width = RIGHT_COLUMN_RAIL_WIDTH.min(root[0].width);
+        let transcript = Rect::new(
+            root[0].x,
+            root[0].y,
+            root[0].width.saturating_sub(rail_width),
+            root[0].height,
+        );
+        return TuiLayout {
+            transcript,
+            activity_tree: None,
+            detail: None,
+            summary: None,
+            right_column_rail: Some(Rect::new(
+                transcript.right(),
+                root[0].y,
+                rail_width,
+                root[0].height,
+            )),
+            prompt: root[1],
+            help: state.show_help.then_some(centered_rect(70, 60, area)),
+        };
+    }
     let (transcript, activity_tree, detail, summary, right_column_rail) =
         if state.activity_column_visible() {
             let body_constraints = match state.layout_mode {
@@ -181,6 +222,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
                     )
                 }
                 RightColumnTab::Summary => (body[0], None, None, non_empty(right_content), rail),
+                RightColumnTab::Diff => unreachable!("diff layout returned above"),
             }
         } else {
             (root[0], None, None, None, None)
@@ -290,34 +332,29 @@ mod tests {
     }
 
     #[test]
-    fn right_column_rail_requires_minimum_content_and_label_height() {
-        let width = RIGHT_COLUMN_RAIL_WIDTH + MIN_RIGHT_COLUMN_CONTENT_WIDTH;
-        let height = right_column_rail_height();
-
+    fn right_column_rail_keeps_three_tabs_on_compact_screens() {
         assert!(!right_column_rail_usable(Rect::new(
             0,
             0,
-            width - 1,
-            height
+            RIGHT_COLUMN_RAIL_WIDTH,
+            3
         )));
-        assert!(right_column_rail_usable(Rect::new(0, 0, width, height)));
-        assert!(!right_column_rail_usable(Rect::new(
-            0,
-            0,
-            width,
-            height - 1
-        )));
+        assert!(!right_column_rail_usable(Rect::new(0, 0, 20, 2)));
+        assert!(!right_column_rail_usable(Rect::new(0, 0, 20, 3)));
+        assert!(right_column_rail_usable(Rect::new(0, 0, 25, 3)));
+        for area in [Rect::new(0, 0, 80, 30), Rect::new(0, 0, 100, 14)] {
+            let layout = layout_for(area, &MissionControlState::default());
+            let tab = layout
+                .right_column_tab_area(RightColumnTab::Diff)
+                .expect("Diff stays reachable");
+            assert!(tab.bottom() <= layout.prompt.y);
+        }
     }
 
     #[test]
     fn right_column_rail_falls_back_for_short_zero_and_tiny_layouts() {
         let state = MissionControlState::default();
-        for area in [
-            Rect::new(0, 0, 0, 0),
-            Rect::new(0, 0, 3, 30),
-            Rect::new(0, 0, 40, 30),
-            Rect::new(0, 0, 100, 14),
-        ] {
+        for area in [Rect::new(0, 0, 0, 0), Rect::new(0, 0, 3, 30)] {
             assert_eq!(
                 layout_for(area, &state).right_column_rail,
                 None,

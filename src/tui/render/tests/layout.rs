@@ -296,12 +296,49 @@ fn right_column_rail_is_far_right_and_does_not_overlap_content() {
 }
 
 #[test]
+fn compact_right_column_rail_keeps_all_three_tabs_visible_and_clickable() {
+    for height in [6, 20, 30] {
+        let area = Rect::new(0, 0, 100, height);
+        let state = MissionControlState {
+            right_column_tab: RightColumnTab::Diff,
+            ..Default::default()
+        };
+        let layout = layout_for(area, &state);
+        let rail = layout.right_column_rail.unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        for (index, tab) in [
+            RightColumnTab::Activity,
+            RightColumnTab::Summary,
+            RightColumnTab::Diff,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tab_area = layout.right_column_tab_area(tab).unwrap();
+            assert_eq!(
+                tab_area,
+                Rect::new(rail.x, rail.y + index as u16, rail.width, 1)
+            );
+            assert_eq!(layout.right_column_tab_at(rail.x, tab_area.y), Some(tab));
+            let label = crate::tui::layout::right_column_tab_label(tab);
+            assert_eq!(buffer[(rail.x, tab_area.y)].symbol(), &label[..1]);
+        }
+    }
+}
+
+#[test]
 fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
-    let area = Rect::new(0, 0, 100, 30);
+    let area = Rect::new(0, 0, 100, 31);
     let mut state = MissionControlState::default();
     let mut tab_areas = None;
 
-    for selected in [RightColumnTab::Activity, RightColumnTab::Summary] {
+    for selected in [
+        RightColumnTab::Activity,
+        RightColumnTab::Summary,
+        RightColumnTab::Diff,
+    ] {
         state.right_column_tab = selected;
         let layout = layout_for(area, &state);
         let rail = layout.right_column_rail.expect("right-column rail");
@@ -309,6 +346,7 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
         let current_areas = (
             layout.right_column_tab_area(RightColumnTab::Activity),
             layout.right_column_tab_area(RightColumnTab::Summary),
+            layout.right_column_tab_area(RightColumnTab::Diff),
         );
         if let Some(previous) = tab_areas {
             assert_eq!(current_areas, previous);
@@ -323,6 +361,7 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
         for (tab, label) in [
             (RightColumnTab::Activity, "Activity"),
             (RightColumnTab::Summary, "Summary"),
+            (RightColumnTab::Diff, "Diff"),
         ] {
             let tab_area = layout.right_column_tab_area(tab).expect("tab area");
             assert_eq!(
@@ -350,6 +389,21 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
                 );
                 for column in (rail.x + 1)..(rail.x + rail.width) {
                     assert_eq!(buffer[(column, row)].symbol(), " ");
+                }
+            }
+            for row in tab_area.y..tab_area.bottom() {
+                assert_eq!(layout.right_column_tab_at(rail.x + 2, row), Some(tab));
+            }
+            if tab != RightColumnTab::Diff {
+                let separator_row = tab_area.bottom();
+                for column in rail.x..rail.right() {
+                    assert_eq!(buffer[(column, separator_row)].symbol(), "─");
+                    assert_rendered_style(
+                        buffer[(column, separator_row)].style(),
+                        state.theme.right_column_rail_separator(),
+                        "tab separator",
+                    );
+                    assert_eq!(layout.right_column_tab_at(column, separator_row), None);
                 }
             }
         }
@@ -400,7 +454,7 @@ fn rendered_right_column_rail_styles(
     theme: MissionControlTheme,
     selected: RightColumnTab,
 ) -> RenderedRailStyles {
-    let area = Rect::new(0, 0, 100, 30);
+    let area = Rect::new(0, 0, 100, 40);
     let state = MissionControlState {
         right_column_tab: selected,
         theme,
@@ -417,13 +471,14 @@ fn rendered_right_column_rail_styles(
         let label = match tab {
             RightColumnTab::Activity => "A",
             RightColumnTab::Summary => "S",
+            RightColumnTab::Diff => "D",
         };
         find_text_in_area(buffer, tab_area, label).expect("right-column tab label")
     };
     let selected_position = tab_position(selected);
     let unselected_position = tab_position(match selected {
         RightColumnTab::Activity => RightColumnTab::Summary,
-        RightColumnTab::Summary => RightColumnTab::Activity,
+        RightColumnTab::Summary | RightColumnTab::Diff => RightColumnTab::Activity,
     });
     let activity_area = layout
         .right_column_tab_area(RightColumnTab::Activity)

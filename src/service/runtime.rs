@@ -30,12 +30,12 @@ pub(super) struct ServiceRuntime {
 }
 
 impl ServiceRuntime {
-    pub(super) fn load() -> Result<Self> {
-        Self::load_for_profile(false)
-    }
-
     pub(super) fn load_persistent() -> Result<Self> {
-        Self::load_for_profile(true)
+        let cwd = env::current_dir()?.canonicalize()?;
+        let paths = McPaths::resolve()?;
+        paths.ensure_runtime_dirs()?;
+        let paths = McPaths::from_root_and_project_dir(paths.root.canonicalize()?, cwd.clone());
+        Self::load_with_paths(cwd, paths)
     }
 
     /// Load adapter-owned paths without consulting cwd or MC_HOME for their values.
@@ -50,20 +50,6 @@ impl ServiceRuntime {
         let paths = McPaths::from_root_and_project_dir(state_root, cwd.clone());
         paths.ensure_runtime_dirs()?;
         let paths = McPaths::from_root_and_project_dir(paths.root.canonicalize()?, cwd.clone());
-        Self::load_with_paths(cwd, paths)
-    }
-
-    fn load_for_profile(canonical_paths: bool) -> Result<Self> {
-        let cwd = env::current_dir()?;
-        let paths = McPaths::resolve()?;
-        paths.ensure_runtime_dirs()?;
-        let (cwd, paths) = if canonical_paths {
-            let cwd = cwd.canonicalize()?;
-            let paths = McPaths::from_root_and_project_dir(paths.root.canonicalize()?, cwd.clone());
-            (cwd, paths)
-        } else {
-            (cwd, paths)
-        };
         Self::load_with_paths(cwd, paths)
     }
 

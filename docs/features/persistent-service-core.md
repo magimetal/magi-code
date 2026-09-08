@@ -2,7 +2,7 @@
 
 The library exports `PersistentService`, an in-process adapter boundary for [RFC-0002](../rfc/0002-persistent-service-protocol.md). It loads the normal runtime and runs one coordinator thread. Turns use the existing service turn manager and agent runner, not another execution loop.
 
-`PersistentService::start()` is transport-independent and reports no available transports. The separate [Unix daemon adapter](unix-daemon.md) provides socket framing, authenticated endpoints, lifetime locking, launch commands, and write deadlines. `magi-code --app service` still uses version 1 and cancels/drains on EOF.
+`PersistentService::start()` is transport-independent and reports no available transports. The [Unix adapter](unix-daemon.md) provides the sole frontend transport on macOS/Linux: socket framing, authenticated endpoints, lifetime locking, launch commands and write deadlines. Wire v2 is explicitly validated; stdio v1 and `--app service` are retired without fallback.
 
 Unix clients may select the single [application resources profile](application-resources.md). It uses the existing worker, secret-authenticated executor resume, bounded waits, captured tools/skills and a memory-only source registry. The guide documents shipped semantics and remaining manifest work; ordinary v2 is unchanged.
 
@@ -33,7 +33,7 @@ Credential status, readiness checks, and logout share one bounded worker slot; o
 
 ## Verification and remaining integration
 
-`cargo test --quiet --lib service::` exercises synthetic tool execution across disconnect, zero-client cleanup, late claim, explicit Stop after reclaim, independent sessions, lost acceptance, outcome retention/capacity, queue overflow, persistence failure, scoped login cancellation, settings completion, and unchanged stdio behavior. Tests use temporary stores and synthetic workers/providers.
+`cargo test --quiet --lib service::` exercises synthetic tool execution across disconnect, zero-client cleanup, late claim, explicit Stop after reclaim, independent sessions, lost acceptance, outcome retention/capacity, queue overflow, persistence failure, scoped login cancellation and settings completion. Tests use temporary stores and synthetic workers/providers; candidate results must be collected anew.
 
 Core tests alone do not establish socket permissions, singleton launch races, physical-terminal behavior, OS survival, signed-helper packaging, or consumer preflight compatibility. See the [Unix adapter verification limits](unix-daemon.md#verification-limits) for process tests and remaining platform gates.
 

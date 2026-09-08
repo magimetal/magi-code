@@ -57,7 +57,7 @@ fn accepted_manifest_survives_projection_takeover_and_expires_with_terminal() {
         request: start,
         accepted: false,
     };
-    coordinator.accept_legacy(
+    coordinator.accept_execution_result(
         &pending,
         &Ok(json!({"turn_id":"turn","application_manifest":manifest})),
         now,

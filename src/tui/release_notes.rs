@@ -118,6 +118,7 @@ pub(super) fn page_key(key: crossterm::event::KeyEvent, state: &MissionControlSt
         || !key.modifiers.is_empty()
         || state.release_notes.is_none()
         || !state.transcript.is_empty()
+        || state.right_column_tab == super::state::RightColumnTab::Diff
         || state.conversation_modal.is_some()
         || state.top_modal().is_some()
         || state.autocomplete.is_some()

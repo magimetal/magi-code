@@ -171,7 +171,8 @@ pub struct CliArgs {
         long,
         value_enum,
         value_name = "MODE",
-        help = "Run an app-scoped service mode (currently: service)"
+        hide = true,
+        help = "Removed stdio application service"
     )]
     pub app: Option<AppMode>,
 
@@ -217,7 +218,7 @@ pub struct CliArgs {
 #[derive(Debug, Subcommand)]
 pub enum CliCommand {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[command(about = "Manage a private workspace daemon")]
+    #[command(about = "Manage the persistent wire-v2 Unix service (macOS/Linux)")]
     Daemon {
         #[command(subcommand)]
         command: DaemonCommand,
@@ -363,9 +364,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         return runtime(crate::updates::run_update().map(|_| ()));
     }
     validate_app_launch(&args)?;
-    if args.app.is_some() {
-        return runtime(crate::service::run_stdio());
-    }
     validate_initial_prompt_launch(&args)?;
     if let Some(command) = &args.command {
         validate_subcommand_launch(&args)?;

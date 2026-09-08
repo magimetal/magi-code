@@ -351,6 +351,7 @@ pub(super) fn run(
             .map(|reservation| reservation.text())
             .unwrap_or("continue");
         let effective_candidate = match projected_candidate.as_ref() {
+            _ if observed_steering.is_none() => candidate.to_string(),
             Some((raw, effective)) if raw == candidate => effective.clone(),
             _ => {
                 let effective = AgentSession::effective_prompt_for_projection(
@@ -491,6 +492,7 @@ pub(super) fn run(
             .map(|reservation| reservation.text())
             .unwrap_or("continue");
         let effective_candidate = match projected_candidate.as_ref() {
+            _ if observed_steering.is_none() => candidate.to_string(),
             Some((raw, effective)) if raw == candidate => effective.clone(),
             _ => {
                 let effective = AgentSession::effective_prompt_for_projection(

@@ -2,6 +2,9 @@
 use super::*;
 use std::{net::TcpListener, thread, time::Instant};
 
+#[path = "baseline_v2_process.rs"]
+mod baseline_v2_process;
+
 struct Client {
     reader: BufReader<UnixStream>,
     identity: Value,
@@ -118,6 +121,15 @@ fn mock_provider_responses(
     request_count: usize,
     mut response: impl FnMut(usize, &Value) -> String + Send + 'static,
 ) -> (String, thread::JoinHandle<Vec<Value>>) {
+    mock_provider_http_responses(request_count, move |index, request| {
+        (200, response(index, request))
+    })
+}
+
+fn mock_provider_http_responses(
+    request_count: usize,
+    mut response: impl FnMut(usize, &Value) -> (u16, String) + Send + 'static,
+) -> (String, thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
@@ -173,8 +185,8 @@ fn mock_provider_responses(
             let mut body = vec![0; length.unwrap()];
             reader.read_exact(&mut body).unwrap();
             requests.push(serde_json::from_slice(&body).unwrap());
-            let payload = response(index, &requests[index]);
-            write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", payload.len(), payload).unwrap();
+            let (status, payload) = response(index, &requests[index]);
+            write!(reader.get_mut(), "HTTP/1.1 {status} Fixture\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", payload.len(), payload).unwrap();
         }
         if request_count == 1 {
             let deadline = Instant::now() + Duration::from_secs(4);

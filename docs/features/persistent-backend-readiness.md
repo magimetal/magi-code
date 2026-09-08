@@ -23,7 +23,7 @@ stores and synthetic workers. No live provider credentials are required.
 | Claim sequence and committed login handoff | `service::` includes [`handoff_tests`](../../src/service/persistent/handoff_tests.rs): `claim_snapshot_and_terminal_delivery_cover_both_sequence_boundaries` and `committed_login_survives_initiating_disconnect_and_lookup_reports_cleanup`. Login uses the production exchange/commit/completion helper with a fake exchange, pauses after durable commit, and verifies credentials survive disconnect. No live OAuth request is made. |
 | Production persistence-failure projection | `service::` includes [`persistence_failure_projects_failed_terminal_with_authoritative_assistant_text`](../../src/service/turns.rs): force a real terminal append failure and check failed status, persistence error, accepted text and sequence through the production terminal helper. Not a live provider turn. |
 | Automatic idle expiry | `service::` includes [`entrypoint` tests](../../src/service/persistent/entrypoint.rs): `automatic_idle_expiry_prioritizes_queued_admission`, `automatic_idle_expiry_rejects_admission_after_exit`, and `automatic_idle_expiry_waits_for_disconnected_accepted_settings_write`. Controlled idle clock and blocked local settings write, not OS suspend/logout evidence. |
-| Stdio v1 regression and consumer decoding | `service::` plus `cargo test --locked --quiet --test service_conformance`; [v1 fixture contract](../../tests/fixtures/application_service/README.md). The consumer suite is not a v2 adapter test. |
+| Independent consumer decoding and retirement | Verify migrated v2 conformance coverage for bounded extensions, complete-event preflight, required limits/types, correlation/reservations and first-rejection/end-of-trace checks. Historical Companion #11 schema-1 v1 traces are provenance only; require current v2 fixture/process provenance under Companion #25, not a v1 regression pass. |
 | V2 claim-before/after-terminal, uncertain outcomes, duplicate intent, stale grants, auth/settings expectations | `python3 tests/fixtures/application_service/persistent_v2/check_vectors.py`; [schema-2 vectors](../../tests/fixtures/application_service/persistent_v2/README.md). Structure and narrow consumer projection only; no server execution or Swift compatibility claim. |
 
 ### Candidate acceptance checklist
@@ -35,6 +35,7 @@ Complete this checklist anew for the exact candidate; no prior result carries fo
 - [ ] Collect distinct-user security and supported-launch/resource evidence below.
 - [ ] Require Linux OS evidence before claiming Linux readiness.
 - [ ] Record separate packaging and frontend evidence for any such release claims.
+- [ ] Verify backend #556 and Companion #25 together before shipping a v1-removing helper pin. After backend merge, align the tested artifact's source/packaging/helper revisions, verify release trust, and explicitly stage/select its digest. Never ship that pin to a still-v1-default app; no active upgrade, forced stop, incompatible parallel daemon or stored-version deletion.
 
 ### Fixture identity and artifacts
 

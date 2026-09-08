@@ -1,153 +1,34 @@
-# Application service protocol
+# Application service protocol v2
 
-[Feature docs index](README.md) · [Repository README](../../README.md)
-
-## Purpose
-
-The application service is the conversation interface for frontend clients. Terminal users launch Mission Control with `magi-code`. Two service interfaces are available:
-
-| Interface | Launch | Wire version | Frontend disconnect |
-| --- | --- | --- | --- |
-| Child-process stdio | `magi-code --app service` | `1` | EOF requests cancellation and drains workers before exit. |
-| Private Unix daemon (macOS/Linux) | `magi-code daemon start-or-connect` with the required launch arguments | `2` | Accepted turns continue; clients can reconnect and reclaim control. |
-
-Both use normal configuration and shared provider credentials. Neither is a plain-text one-shot prompt command. The [persistent service overview](#persistent-service-v2) below covers the newer interface; **all subsequent protocol details and JSON examples describe stdio v1 only**. Do not send v1 envelopes to the Unix socket or apply its disconnect behavior to stdio.
-
-Stdio version 1 supports service discovery, durable sessions, streamed agent turns and activity, authentication, and configuration:
-
-- `initialize`, `status`, and `capabilities` describe the service;
-- `session.list`, `session.create`, `session.open`, `session.replay`, and `session.close` manage sessions;
-- `turn.start` and `turn.cancel` run and cancel agent turns;
-- `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout` manage shared authentication;
-- `catalog.providers`, `catalog.models`, and `catalog.refresh` expose provider/model choices;
-- `config.get` and `config.set` read and persist frontend-controlled settings.
-
-The stdio service is not a persistent daemon or reconnect transport. Session, turn, login, and replay cursor IDs are opaque values returned by the service; durable replay cursors can be reused by a later service process.
-
-## Persistent service v2
-
-The [persistent coordinator](persistent-service-core.md) and [private Unix daemon](unix-daemon.md) implement the persistent interface specified in [RFC-0002](../rfc/0002-persistent-service-protocol.md). This is separate from the unchanged stdio v1 contract.
-
-- **Launch and discovery:** `daemon start-or-connect`, `daemon status`, `daemon stop`, and `daemon foreground` use a required workspace and an optional state root. The canonical workspace and state root identify one service. Start-or-connect returns JSON discovery, not a stdio conversation stream; the client opens the socket, completes its identity/version handshake, then initializes v2. Follow the [launch arguments and trusted executable requirements](unix-daemon.md#commands-and-identity).
-- **Session control:** v2 adds `session.active`, `session.claim`, and `session.detach` instead of v1's `session.open` and `session.close`. Claim returns a control grant and session snapshot. Turn start, cancellation, and detach require the current grant and generation. Detach releases control; it does not cancel a turn.
-- **Reconnect:** disconnect revokes that connection's grants and requests cancellation of its login. Accepted turns, logout, settings writes, and catalog refreshes continue. Reconnect uses the new connection identity, a fresh claim, snapshots, and durable `session.replay`; live activity is not replayed. Instance, connection, operation, and control identities are distinct from request IDs and durable replay cursors.
-- **Uncertain acceptance:** use `operation.lookup` with the original instance and operation ID, then reconcile the relevant snapshot, replay, settings, or auth state. Never automatically resend a prompt or callback. Outcome evidence is bounded and expires; an unknown outcome is not permission to repeat work.
-- **Writer ownership:** standalone Mission Control and the daemon share exclusive per-session writer leases. There is no forced takeover. A controlled idle session stays locked; an unowned session releases only after persistence and worker cleanup. Ownership hints are advisory, and independent sessions remain usable. See [ownership and handoff](unix-daemon.md#mission-control-ownership-and-handoff).
-- **Shutdown:** daemon stop refuses connected clients or admitted work. Disconnect is not shutdown; dropping the service owner cancels and drains workers. Persistence does not promise execution continuation after a crash, reboot, logout, or forced process/cgroup termination.
-
-Use the [core lifecycle and bounds](persistent-service-core.md) and [v2 wire specification](../rfc/0002-persistent-service-protocol.md) for implementation details, including admission-time settings capture and terminal persistence reporting. The [backend evidence matrix](persistent-backend-readiness.md) records tests and remaining Linux, cross-user, packaging, and Companion integration gates; implemented functionality does not establish release readiness. [V2/schema-2 consumer vectors](../../tests/fixtures/application_service/persistent_v2/README.md) are separate from the v1 conformance fixtures below.
-
-## Launch and streams
-
-Launch the service as a child process:
+The only application-service transport is the persistent private Unix socket on **macOS and Linux**. No Windows service transport is provided; non-service Windows behavior is unchanged. The daemon uses the normal runtime, configuration, credentials and durable sessions.
 
 ```sh
-magi-code --app service
+/trusted/magi-code daemon start-or-connect --workspace /absolute/project --executable /trusted/magi-code
 ```
 
-`--app service` cannot be combined with `--prompt`, provider, model, credential, theme, session-selection, or subcommand arguments. Startup may create the normal runtime directories and generated settings schema. Sessions are created or attached only through session operations or a valid `turn.start` request.
+Use a trusted absolute executable. Discovery is JSON, not a conversation stream. Follow the [Unix launch and identity handshake](unix-daemon.md), then initialize wire v2. The [v2 envelopes, operation catalogue, control, outcomes and lifecycle](../rfc/0002-persistent-service-protocol.md) and domain schemas below together define the normative contract without a v1 dependency. The optional [application resources profile](application-resources.md) is negotiated separately; `application_resources_v1` is not application wire v1.
 
-- **stdin:** newline-delimited JSON request records.
-- **stdout:** protocol JSONL only. Responses and events are flushed as they are ready. Progress appears only in structured events, never as banners, prompts, tool logs, or diagnostic text.
-- **stderr:** startup and I/O diagnostics only. Service activity exposes selected status and usage fields, not raw provider/tool details.
-- **EOF:** cancels active turns and login, drains their workers and any configuration worker, emits pending responses and terminal events when output is still available, and then ends the service.
-- **Session titles:** both stdio and persistent turns wait for background title work to stop before releasing the session's writer lease. Turn cleanup therefore includes title persistence, not just assistant output.
+## Retirement and release gate
 
-A record may use `LF` or `CRLF`. Blank and malformed records produce a structured error and do not stop the loop. An over-limit record is discarded through its newline, produces `record_too_large`, and the next record is still processed. The adapter writes each outbound batch before processing the next input record; streamed turn events can be written between later request responses.
+[#556](https://github.com/magimetal/magi-code/issues/556) approves retirement of stdio wire v1 without compatibility or a deprecation period. Legacy `--app service` is unsupported; use the daemon command above. This decision is not evidence about deployed consumers. Normal Mission Control and maintenance commands are unaffected.
 
-Before an outbound batch is written, the adapter validates and encodes every message in it. If a response or event is oversized, or an internal serialization failure occurs, the adapter stops with an I/O diagnostic and emits no replacement message. It never turns a correlated event into an uncorrelated response.
+Companion [#25](https://github.com/magimetal/magi-companion/issues/25) must migrate its known v1 source consumer and reusable conformance assertions. Do not ship a v1-removing helper pin with a still-v1-default Companion. After backend merge, verify both changes against the same tested artifact, align packaging/source revisions, verify the artifact and explicitly stage/select its digest. No automatic daemon upgrade, forced restart, incompatible parallel daemon or stored-version deletion. Frontend coordination, signed Release and authorized live checks are **not verified by this documentation change**; see the [release evidence gates](persistent-backend-readiness.md).
 
-## Envelope
+## Initialization and decoding
 
-The protocol version is `1`. Field names are fixed and are not JSON-RPC names.
-
-A request has this shape:
+After the Unix identity handshake, send:
 
 ```json
-{
-  "protocol_version": 1,
-  "kind": "request",
-  "request_id": "req-1",
-  "session_id": "opaque-session-1",
-  "method": "turn.start",
-  "payload": {}
-}
+{"protocol_version":2,"kind":"request","request_id":"init-1","instance_id":null,"connection_id":null,"session_id":null,"operation_id":null,"control":null,"method":"initialize","payload":{"supported_protocol_versions":[2],"requested_capabilities":[]}}
 ```
 
-`session_id` is optional. `request_id` and `method` are required. IDs are opaque strings; clients must not encode or infer filesystem paths, credentials, account identifiers, or session contents in them.
+`supported_protocol_versions` is required, nonempty, contains unsigned 16-bit integers and must include `2`. `requested_capabilities` defaults to `[]` when omitted, never when null. Each input list has at most eight entries. Requested operation names are requirements, not subscriptions or an allowlist. The ordinary profile advertises 22 operations and six events; advertisement arrays use the general 64-item bound.
 
-`request_id` is the correlation key and must be unique among requests currently in flight in this service process. Synchronous request IDs are released after their response is written. A `turn.start` or `auth.login.start` ID remains reserved through its terminal event. Reuse while reserved returns `duplicate_request_id`.
-For a parseable malformed record, duplicate checking takes precedence over decoder errors. An active safe `request_id` returns `duplicate_request_id`, preserves independently safe identity fields, and leaves the original reservation untouched. A fresh safe ID retains the decoder error and remains reserved until its response is written. Invalid JSON, record-too-large input, and records without a safe request ID are not correlated by `request_id`.
+Before any mutation, validate successful initialization, serving identities, expected workspace/state root, wire `2`, transport `unix`, required operations, the **entire advertised event set**, activity flags and required limits against independent local bounds. Never pipeline mutations before preflight. Unknown/unadvertised events or unknown envelope kinds invalidate trusted stream state, even when requested operations exist. Rendering recognized activity is optional; validating its correlation, sequence and replay instructions is not.
 
-A response always has this shape. Unused optional fields are `null`.
+Requests are UTF-8 JSONL objects with strict method-specific payloads and no duplicate keys. Record and recursive JSON limits apply before admission. Recoverable request errors receive bounded responses; framing timeout/socket failure disconnects. Disconnect revokes grants but does not cancel accepted turns/settings work. Only explicit `turn.cancel` means Stop; login cleanup is connection-scoped.
 
-```json
-{
-  "protocol_version": 1,
-  "kind": "response",
-  "request_id": "req-1",
-  "session_id": "opaque-session-1",
-  "method": "turn.start",
-  "payload": {},
-  "error": null
-}
-```
-
-A successful response has `payload` and `error: null`. An error response has `payload: null` and an error object. A response uses the server's current protocol version, including when it reports an unsupported request version. Identity fields that cannot be safely extracted are `null`.
-
-A service event has this shape:
-
-```json
-{
-  "protocol_version": 1,
-  "kind": "event",
-  "event_id": "event-1",
-  "request_id": "req-1",
-  "session_id": "opaque-session-1",
-  "event": "turn.assistant_delta",
-  "payload": {}
-}
-```
-
-Events are not responses and do not consume a request's response slot. `event_id`, `request_id`, and `session_id` are correlation values; clients must not interpret them as paths or durable filenames.
-
-## Initialization and negotiation
-
-The client must initialize before requesting status, capabilities, sessions, turns, authentication, catalogs, or configuration. Send:
-
-```json
-{
-  "protocol_version": 1,
-  "kind": "request",
-  "request_id": "init-1",
-  "method": "initialize",
-  "payload": {
-    "supported_protocol_versions": [1],
-    "requested_capabilities": []
-  }
-}
-```
-
-`supported_protocol_versions` is a required array of unsigned 16-bit integers; it must be non-empty and contain `1`. `requested_capabilities` is an optional array of operation-name strings: omission means `[]`, but `null` is invalid. Both input lists contain at most 8 items. Supported names are the operations listed above, not event names or activity flags. An unknown requested name returns `unsupported_capability`. An empty list discovers all operations without requesting each individually. Requested operations are requirements checked at initialization, not an allowlist restricting later calls.
-
-A successful response contains `protocol_version`, `server_name`, `server_version` (the installed package version), `limits`, and `capabilities`. Capabilities contain `protocol_versions`, `operations`, `events`, `transports`, `limits`, and the activity object below. The advertised sets are complete, not filtered by the request. Currently there are 20 operations and six events; the eight-entry input negotiation bound does **not** apply to advertised sets. Advertised arrays instead obey `max_array_items` (currently 64), name/string bounds, and overall payload/record bounds.
-
-Initialization is repeatable, with a fresh in-flight request ID. Success sets the process's initialized state; it does not reset sessions, workers, reservations, or configuration. Failure leaves that state unchanged: an initially uninitialized process stays uninitialized, but failure after success does **not** revoke the earlier success. A client must therefore stop affected requests itself after any failed renegotiation, rather than assume the server has disabled them.
-
-An unsupported envelope version or a version list without `1` returns `unsupported_version`; an empty or over-eight version list returns `limit_exceeded`. Malformed list types, `null`, and unknown initialization payload fields return `invalid_payload`. Unsupported requested operations return `unsupported_capability` (overlong names or lists return `limit_exceeded`). These failures do not start session/auth/config/turn work. Before the first successful initialization, those routes return `not_initialized` for otherwise valid requests. Request framing, validation, and duplicate-ID checks still apply first; initialization is not a bypass for them.
-
-### Client preflight: complete event set, no subscriptions
-
-Before issuing any session, auth, configuration, or turn mutation, the client must:
-
-1. Send `initialize` using a supported envelope version. Wait for a correlated successful response; do not pipeline mutations behind it.
-2. Validate the response, protocol selection, `stdio` transport, required operations, known capability fields, and limits against its own supported bounds. If more than eight operations are needed, discover with an empty request list and check the returned set locally; do not send an over-limit list.
-3. Verify it can safely consume the **entire advertised event set**: currently `turn.started`, `turn.assistant_delta`, `turn.activity`, `turn.terminal`, `auth.login.progress`, and `auth.login.terminal`. This includes identity, ordering, terminal, cleanup, and replay semantics, even if the UI does not display every event.
-4. On a missing required operation/flag, unknown event name, or unsafe bound/semantic mismatch, report a local incompatibility and send no mutations. This is **client preflight rejection**, not a server error response. Server initialization may already have succeeded; it cannot detect a client's decoder limitations.
-
-There is no event subscription or optional-event acceptance exchange. Requesting only `turn.start` does not suppress activity or auth events. No unknown or unadvertised event is safely ignorable under this contract: stop consuming the stream as trusted state, report a protocol mismatch, and stop further mutations. Likewise reject unknown message kinds. Do not fabricate completion, release an active start reservation as successful, or automatically resend accepted work. A closed/broken output stream can prevent terminal delivery; do not interpret disconnect as a successful terminal.
-
-Rendering recognized activity is optional, but consuming its correlation/sequence information is not. A client may omit its visual presentation only after validating the recognized payload and honoring compaction replay requests. Terminal text, status, drop counts, replay flags, auth cleanup, errors, and identities must never be discarded as optional metadata.
+Request IDs are reserved through response writing, not turn/login completion. Operation IDs reserve immutable mutation intent through authoritative settlement and retention/tombstone windows. Correlate responses to requests and events to instance, connection, session, operation, grant generation and turn/login. Claims provide atomic snapshots; reconnect never resends uncertain mutations automatically. Use lookup, claim and durable replay as specified in the lifecycle contract.
 
 ## Evolution and consumer decoding
 
@@ -156,10 +37,10 @@ These are consumer requirements and rules for future changes, not a new permissi
 ### Required, optional, absent, and null
 
 - **Required** means the field must be present with the documented JSON type and meaning. Do not default missing terminal status/text, IDs, sequences, booleans, counts, error semantics, or required capability/limit values. Counts are nonnegative integers within both the documented and locally representable range; strings are not numbers, and `0`/`1` are not booleans.
-- **Optional** means only a field explicitly documented as optional, conditionally emitted, or unavailable in a supported feature profile. Omission has only that field's documented meaning. For example, omitted request `session_id` and explicit `null` both mean no session identity; omitted `requested_capabilities` means an empty list, while `null` does not. An omitted activity `parent_activity_id` means no supplied parent; `null` is not a parent ID.
+- **Optional** means explicitly documented as optional or conditionally emitted. Omitted `requested_capabilities` means an empty list, while `null` does not. Required nullable v2 envelope slots must be present. Omitted activity `parent_activity_id` means no supplied parent; `null` is not a parent ID.
 - **Nullable** is separate from optional. Current output envelopes always include their shown fields, including nullable response identity, `payload`, and `error` slots. Activity `timed_out:null` means unknown, not `false`; nullable tool names and token counts must not become empty strings or zero. Missing a required nullable field is invalid. Do not treat absent and null as interchangeable globally.
 - Successful responses require a method-valid payload and `error:null`; errors require `payload:null` and a valid error object. Null identities are allowed only where the documented error/correlation rules permit them, not as a way to accept an unbound success or event. Validate envelope identities against pending requests and payload identities against the attached session/turn/login.
-- The initialization core fields and capability sets/limits above are required. The current server always emits `activity`. A client supporting a profile without advertised `turn.activity` may accept an absent activity object as unavailable, not as implicitly enabled; an activity-capable profile must have the object and validate its documented flags/bound. Advertising `turn.activity` without its capability object, or with `events:false`, is inconsistent. When activity is advertised, shared sequences and terminal activity/replay metadata are required, not optional additions to ignore. Supporting an earlier profile requires explicit rules and fixtures; this contract does not promise every historical v1 profile works.
+- Initialization fields, capability sets, limits and `activity` are required. Advertising `turn.activity` with `events:false` is inconsistent. Shared sequences and terminal activity/replay metadata are required.
 
 ### Unknown output fields and values
 
@@ -185,9 +66,9 @@ Examples (all acceptance cases remain subject to bounds and correlation):
 
 ### Protocol version versus package version
 
-`protocol_version` selects the wire contract; `server_version` identifies the package release and does not replace negotiation. A package change alone neither proves nor disproves client support. Fixture schema versions are also separate.
+Application `protocol_version:2` selects the wire contract. `server_version` and Unix discovery/handshake `version` are package strings; Unix admission requires an **exact package match** independently of wire negotiation. Fixture schema and optional profile versions are separate again. Fixture schema 1 does not imply wire 1. None of these checks substitutes for another.
 
-Within a supported protocol profile, bounded optional output members, additional unused operations, and additional limit keys may be added without a version bump when existing required meanings remain intact. Known fields cannot be removed, renamed, made newly required, retyped, given different units/meaning, or have null/default semantics changed as an optional extension. New semantic enum values require a defined fallback or a negotiated profile that understands them. New event names require complete-set preflight; a client unable to handle them must refuse mutations even when the numeric version is unchanged. This permits a coordinated v1 addition, not universal acceptance by old clients.
+Within a supported profile, bounded optional output members, unused operations and additional limit keys may be added while required meanings stay intact. Known fields cannot be removed, renamed, retyped or have null/unit semantics changed as optional extensions. Unknown semantic enums need an explicit fallback or negotiated profile. New events require complete-set preflight before mutation.
 
 A change to required semantics needs a new protocol version unless an explicit, bounded capability negotiation isolates the changed behavior and defines absence, rejection, and mismatch handling **before** affected work. Merely advertising a flag or accepting an operation name is not such isolation: current initialization does not select event delivery or alternate wire formats. Any future opt-in design must be documented and tested before it is relied upon. Unsupported approvals, steering, MCP server lifecycle, raw tool output, and activity replay remain explicitly `false`; do not advertise them in anticipation of implementation.
 
@@ -195,14 +76,7 @@ A change to required semantics needs a new protocol version unless an explicit, 
 
 ### `status`
 
-Payload must be `{}` and initialization must have succeeded. The result is deliberately small:
-
-```json
-{
-  "service": "ready",
-  "provider_auth_ready": false
-}
-```
+Payload must be `{}`. Required result fields are `service:"ready"`, `provider_auth_ready` (boolean), `instance_id`, `workspace_id`, `state_root_id` (opaque strings), and `connected_clients`, `admitted_operations` (nonnegative integer counts, including cleanup).
 
 `provider_auth_ready` reports whether the configured shared provider can prepare authentication, including a refreshable local Codex credential where applicable. It does not identify the provider and never returns a token, API key, bearer header, account ID, authorization code, provider response, path, or session data. `service: "ready"` describes the running service; it does not mean provider authentication is ready.
 
@@ -210,11 +84,11 @@ The value is evaluated from reloaded settings, current shared auth, and the proc
 
 ### `capabilities`
 
-Payload must be `{}` and initialization must have succeeded. The result lists the supported protocol version, operations, events (including `turn.activity`), stdio transport, fixed limits, and the `activity` capability object described below. Initialization returns the same activity capabilities.
+Payload must be `{}`. The result is initialization's complete capability object: `protocol_versions:[2]`, `transports:["unix"]`, operations, events, limits and activity. The in-process core alone advertises no transport.
 
 ### Authentication
 
-All auth requests require initialization and must omit `session_id`. Unknown payload fields are rejected. Auth uses the resolved `MC_HOME` shared store; clients never read or write the store themselves.
+All auth requests require initialization and `session_id:null`. Unknown payload fields are rejected. Auth uses the resolved `MC_HOME` shared store; clients never read or write it. Mutation IDs and disconnect lifetimes follow the v2 operation catalogue.
 
 #### `auth.status`
 
@@ -234,14 +108,16 @@ Every request reads current auth and environment readiness without refreshing or
 #### Codex login
 
 1. Send `auth.login.start` with `{"provider_id":"openai-codex"}`. Its response contains `login_id`, `provider_id`, and `status:"started"`. Only one login runs per service. Other providers return `provider_unavailable`; an active login returns `auth_busy`.
-2. Receive `auth.login.progress` events correlated to the **start request**, with `session_id:null`. Payloads contain `login_id`, `provider_id`, and `state`. The first state, `authorization_url`, also includes the bounded transient `url` and `open_browser:true`. This is a request for the client to offer browser opening, display, or copying; the service does not launch a browser itself.
+2. Receive `auth.login.progress` correlated to the **start operation**, with null session, grant generation and live sequence. Payloads contain `login_id`, `provider_id` and `state`. First state `authorization_url` also includes bounded transient `url` and `open_browser:true`. Offer browser opening, display or copying; the service does not launch a browser.
 3. `waiting` follows. The existing loopback listener waits up to five minutes. If loopback is unavailable, manual submission remains available. Submit `auth.login.callback` with `{"login_id":"<id>","input":"<final redirect URL or code>"}`. Input is nonempty, at most 4096 bytes, accepted once, and never echoed. A successful response says `status:"submitted"`; it does not mean the callback was valid.
+   Success payload is `{"login_id":"<id>","status":"submitted"}`; both fields are required.
 4. `callback_received` precedes callback validation; `callback_accepted` follows successful validation. Redirect URLs must match the attempt's OAuth state. Bare codes use the existing manual-code flow and remain tied to the selected login ID.
-5. Exactly one `auth.login.terminal` event ends the flow and releases the start request ID. It contains `cleanup_complete:true` after worker cleanup. Successful exchange and storage commit produce `state:"exchange_succeeded"`.
+5. One `auth.login.terminal` settles the login for its initiating connection when connected. It contains `login_id`, `provider_id`, `state` and `cleanup_complete:true` after worker cleanup. Successful exchange/storage produces `state:"exchange_succeeded"`. Lost terminal delivery requires lookup/auth-status reconciliation, not automatic restart.
 
 Terminal failures are fixed labels: `callback_timeout`, `callback_failed`, `exchange_failed`, `auth_changed`, `storage_failed`, or `internal_error`. No underlying provider response or callback text is included. A rejected callback ends that flow; start another login to retry.
 
 Send `auth.login.cancel` with `{"login_id":"<id>"}` to receive `status:"cancellation_requested"`. Wait for the terminal event, normally `state:"cancelled"`; cancellation is not itself a terminal outcome. A storage commit that already won the race may still finish successfully. An in-progress exchange finishes within its existing bounded network timeout before cleanup. Unknown or finished IDs return `unknown_login`; repeated callback submission returns `auth_busy` while the login remains active.
+Cancel success payload is `{"login_id":"<id>","status":"cancellation_requested"}`; both fields are required. Logout's `removed` is a required boolean, not a count.
 
 Auth events and callback requests are transient: never put them in client logs or durable session/settings data. The authorization URL is the sole URL-bearing auth event. Access tokens, refresh tokens, API keys, account IDs, authorization codes, raw callback URLs, bearer headers, raw provider responses, and auth-file paths/content are absent from all auth responses and events. Callback input is consumed only inside the login flow.
 
@@ -255,7 +131,7 @@ Protected auth writes retain permissions, atomic replacement, and cross-process 
 
 ### Catalogs and configuration (issue #467)
 
-These five routes require initialization, omit outer `session_id`, and reject unknown payload fields. They return one ordinary correlated response, with no progress or change events. One configuration worker handles all five routes; another catalog/config request while it is occupied returns `configuration_busy`. Turn output and cancellation remain available during catalog network work. Wait for the response before sending the next configuration request or starting a turn that depends on a settings write. Request IDs remain reserved through response writing; shutdown drains the worker rather than cancelling its write or refresh.
+These routes require initialization, `session_id:null` and strict payloads. They return one correlated response with no change events. One configuration worker bounds overlapping catalog/config work (`configuration_busy`). Wait for settings success before dependent turn admission. Accepted writes/refreshes finish after disconnect; reread effective and saved state after uncertain delivery, never blindly retry.
 
 #### Provider and model catalogs
 
@@ -333,7 +209,7 @@ Success is `{"persisted":true,"scope":"project","effective":<config.get projecti
 
 Global writes use the resolved shared settings scope; project writes use the service's launch project scope, not a session-specific path. They survive service restart and use the same settings as CLI/TUI. Higher-precedence project/environment values can mask a successful global write; inspect `effective` instead of assuming the requested value won. Writes do not change environment variables, credentials, provider definitions, tools, MCP, or session history.
 
-New turn workers reload selection, reasoning, and fast settings before provider execution. Already-running turns keep their captured settings; startup instructions, skills, and other runtime resources are not rebuilt. `status` also reloads effective selection, while auth operations retain startup provider definitions. There are no configuration push events: reread `config.get` after writes made elsewhere.
+Selection, reasoning and fast settings are captured under the shared configuration lock at turn admission. Running turns retain that capture; startup instructions, skills and provider definitions are not rebuilt. `status` rereads effective selection. There are no configuration push events.
 
 Catalog/config responses omit settings/cache paths, raw settings documents, provider URLs, headers, environment variable names/values, credentials, account identifiers, pricing, raw reasoning metadata, and underlying provider responses/errors. Labels and IDs are filtered display metadata, not access to private configuration. Clients must use these routes rather than inspect local settings or catalog files.
 
@@ -343,13 +219,11 @@ All session requests require initialization and reject unknown payload fields. I
 
 | Method | Outer `session_id` | Request payload | Success payload |
 | --- | --- | --- | --- |
-| `session.list` | Omit | `{"after":null,"limit":32}` | `{"sessions":[{"session_id":"<id>","title":null,"updated_at":"<RFC 3339 timestamp>"}],"next_after":null,"truncated":false,"incomplete":false}` |
-| `session.create` | Omit | `{}` | `{"session_id":"<id>","status":"open"}` |
-| `session.open` | Required | `{}` | `{"session_id":"<id>","status":"open"}` |
+| `session.list` | null | `{"after":null,"limit":32}` | `{"sessions":[{"session_id":"<id>","title":null,"updated_at":"<RFC 3339 timestamp>"}],"next_after":null,"truncated":false,"incomplete":false}` |
+| `session.create` | null | `{}` | `{"session_id":"<id>"}` |
 | `session.replay` | Required | `{"after":null,"limit":32}` | Replay page below |
-| `session.close` | Required | `{}` | `{"session_id":"<id>","status":"closed"}` or `status:"closing"` |
 
-`after` and `limit` are optional. The default limit is 32; valid limits are 1 to 32. Continuation strings are at most 128 bytes. `session.open` attaches an existing session; resume by sending `turn.start` with that ID. Create records the new session durably, even before its first user turn.
+`after` and `limit` are optional; default limit is 32, valid range 1..32. Continuations are at most 128 bytes. Create records durably but does not claim. Use `session.claim` for control; there is no `session.open` or `session.close`. Claim/detach and leases follow the v2 lifecycle contract.
 
 #### Listing
 
@@ -390,47 +264,6 @@ Each page has at most the requested item count and a complete encoded payload of
 
 Cursors survive process restart and append-only changes **when the projected prefix stays unchanged**. They are not live `event_id`, `sequence`, activity, or turn IDs. In-progress durable text may be replaced or regrouped as a turn settles, making a previously accepted prefix stale. Live `turn.assistant_delta` and `turn.activity` events are transient output, not durable replay notifications. Use `turn.terminal.assistant_text` to settle live display, then poll replay to reconcile durable history; do not concatenate live deltas onto replay items. Activity is not replayed, so replay cannot fill live activity gaps.
 
-#### Attachments, close, and conflicts
-
-Create/open acquires an exclusive service writer lease, distinct from the shared retention lease. Reopening in the same process reuses the attachment; opening a turn-created attachment makes it explicit. Another service cannot attach or start a turn on it while held (`session_busy`). List/replay do not consume attachment slots. At most 16 explicit or implicit attachments are held per process.
-
-Explicit attachments survive successful, cancelled, and failed turns until close or shutdown. A turn without an existing attachment acquires an implicit one; its lease is released after terminal output handling and worker cleanup, including failure/cancellation. Only one turn may be active per session. Reservations survive the terminal write attempt, not just worker completion.
-
-Closing an idle attachment releases it immediately and returns `closed`. Closing during a turn marks it closing, requests cancellation, and returns `closing`; repeated closes remain `closing` until cleanup. New opens/turns on that closing attachment return `session_busy`. Wait for the existing turn's terminal event, then repeat close to observe `closed`; there is no separate session-closed event. Completion that wins the cancellation race can still report `completed`.
-
-Close never deletes history or releases another process's lease. With no active local turn it is idempotent for any valid ID, including an unattached, missing, or previously removed session. EOF/output failure cancels and drains workers before releasing remaining attachments; output failure does not promise terminal delivery. Later processes may open the durable session again.
-
-### `turn.start`
-
-A start request uses the optional outer `session_id` and this payload:
-
-```json
-{
-  "prompt": "Read the fixture and summarize it.",
-  "options": {}
-}
-```
-
-`prompt` must contain non-whitespace text. `options` is currently optional and must be an empty object; unknown option fields are rejected. Prompt, identity, nesting, and total payload limits apply before a turn is started.
-
-Without `session_id`, the service creates a new durable session through the normal session manager. With an opaque existing `session_id`, it reuses this process's attachment or acquires an implicit one, then validates the existing bounded history before starting. Unsafe, unavailable, unreadable, conflicting, closing, or already-running sessions return a request error. Successful `session.open` or partial `session.replay` alone does not guarantee that history meets the stricter turn-admission read bounds.
-
-The successful response contains the assigned identities:
-
-```json
-{
-  "turn_id": "opaque-turn-1",
-  "session_id": "opaque-session-1",
-  "status": "accepted"
-}
-```
-
-The response is followed by one `turn.started` event. Its payload contains `turn_id`, `session_id`, `status: "started"`, and `sequence: 0`.
-
-After acceptance, the service runs the normal agent runtime: prompt preparation, configured provider selection, replay/context handling, configured built-in and MCP tools, skills, continuation behavior, cancellation checks, and durable session persistence. The service does not replace this path with a direct provider call. Alongside assistant deltas, `turn.activity` exposes selected runtime activity through the bounded projection below.
-
-Each worker reloads current selection, reasoning, and fast settings before provider execution. Wait for `config.set` success before starting a dependent turn; changes do not retarget an already-running turn. See [catalogs and configuration](#catalogs-and-configuration-issue-467) for persistence and startup-resource boundaries.
-
 ### `turn.assistant_delta`
 
 Each accepted assistant text delta is sent as an ordered event:
@@ -447,7 +280,7 @@ Deltas retain the runtime sink order. The service applies the advertised string 
 
 ### Structured activity (issue #468)
 
-`turn.activity` uses the normal event envelope with the originating `turn.start` request ID and session ID. Its payload is:
+`turn.activity` uses the v2 envelope with originating operation ID and current recipient's session/grant generation. Its payload is:
 
 ```json
 {
@@ -506,110 +339,72 @@ The `activity` object in initialization and capability responses currently conta
 
 These are feature flags, not operation names for `requested_capabilities`. There are no approval or steering routes/events, nor MCP server connection/start/stop lifecycle events. MCP **tool** activity and subagent activity are supported; raw tool output and durable activity replay are not.
 
-### `turn.cancel`
-
-Send a request identifying an active turn:
-
-```json
-{
-  "protocol_version": 1,
-  "kind": "request",
-  "request_id": "cancel-1",
-  "method": "turn.cancel",
-  "payload": {
-    "turn_id": "opaque-turn-1"
-  }
-}
-```
-
-Cancellation targets `payload.turn_id`; omit the outer `session_id`. The successful response payload is `{"turn_id":"opaque-turn-1","status":"cancellation_requested"}`, with the target session in the response envelope. The active worker then observes cancellation through provider streaming, tools, continuation, and completion cleanup. A cancel for an unknown or already-terminal turn returns `unknown_turn`.
-
 ## Turn completion and ordering
 
-Every started turn produces exactly one `turn.terminal` event, with one of these statuses:
+`turn.start` requires a claimed session, current control and operation ID, with `{"prompt":"nonempty text"}` (non-whitespace required). It returns `{"turn_id":"T","status":"accepted"}` before `turn.started`, whose payload is `{"turn_id":"T","session_id":"S","status":"started","sequence":0}`. Ordered deltas/activity follow, then one terminal after persistence and cleanup. A new claimant may instead receive an atomic running snapshot without the original started event. Turns use the full agent runtime, including built-in/MCP tools and continuation, not a separate provider-only loop.
 
-- `completed`: the full turn completed;
-- `cancelled`: explicit cancellation or stdio EOF stopped the turn; or
-- `failed`: the runtime could not complete the turn for another reason.
+`turn.cancel` requires session/current control, a new mutation ID and `{"turn_id":"T"}`; success is `{"turn_id":"T","session_id":"S","status":"cancellation_requested"}`. This is not completion. Disconnect/detach never implies Stop.
 
-The terminal payload always includes the authoritative assembled assistant text:
+All terminal fields below are required:
 
 ```json
-{
-  "turn_id": "opaque-turn-1",
-  "session_id": "opaque-session-1",
-  "status": "completed",
-  "assistant_text": "The complete answer.",
-  "sequence": 4,
-  "activity_dropped": 1,
-  "activity_replay_available": false,
-  "replay_required": true
-}
+{"turn_id":"T","session_id":"S","status":"completed","assistant_text":"The complete answer.","sequence":4,"activity_dropped":1,"activity_replay_available":false,"replay_required":true,"persistence":"committed","error":null}
 ```
 
-The service attempts to record the terminal outcome through the durable session boundary. Cancelled and failed turns retain the assistant text accepted before the stop, including partial text. Clients must use `assistant_text` as the final value; they must not require reconstructing it only by concatenating deltas. If terminal persistence fails, v1 emits `status:"failed"` with accepted text but no persistence-specific field. Replay may not contain that text; terminal delivery alone does not prove durable storage.
+Status is `completed`, `cancelled` or `failed`. Persistence is `committed` or `failed`. Error is null or a bounded error object. Failed persistence forces failed status, `persistence_failed` and replay required; replay may lack accepted text. Other failed terminals use `internal_error` or `output_limit_exceeded`. Terminal text replaces local assembled text, including accepted partial text; never truncate it or infer saved success from delivery alone.
 
-For one turn, ordering is:
-
-1. the `turn.start` acceptance response;
-2. `turn.started`;
-3. zero or more interleaved, ordered `turn.assistant_delta` and `turn.activity` events; and
-4. exactly one `turn.terminal` event.
-
-`sequence` is per-turn: started is `0`, each attempted activity or accepted assistant delta advances the shared counter, and terminal receives the next value. Child activity shares this order. Dropped activity consumes a sequence number. For example, started `0`, delta `1`, activity `2`, dropped activity `3`, terminal `4` produces the terminal payload above. Sequence gaps indicate omitted live progress, not missing durable conversation text. `event_id` remains an opaque envelope identity, not the ordering counter.
-
-Terminal `activity_dropped` is the authoritative count of activity enqueue failures, including drops after the last delivered progress event. Intentionally excluded runtime event kinds are not counted. `activity_replay_available:false` means these gaps cannot be recovered through replay. `replay_required:true` directs clients to reconcile durable conversation/compaction state through `session.replay`, not reconstruct activity. Terminal closes activity admission, including late child callbacks.
-
-No later event for that turn is emitted after `turn.terminal`. A cancellation response, when present, is a separate correlated response and does not replace the terminal event. If stdin closes, EOF itself produces no cancellation response. The service requests cancellation and drains active workers, delivering terminal events while output remains available. Completion may win the cancellation race, and failures may still report `failed`; EOF does not guarantee `cancelled`.
+Per-turn sequence starts at zero and strictly increases for attempted live events; dropped activity consumes sequence and increments `activity_dropped`. Gaps are allowed, regression/duplicates and post-terminal events are not. `live_sequence` independently orders session transitions across claims. Activity is not replayed. Terminal closes activity admission; cleanup, including title persistence, precedes lease release. Disconnected controllers have no terminal delivery guarantee; recover through claim/lookup/replay.
 
 ## Errors and validation
 
 Errors use an object with required string fields `code` and `message`, for example `{"code":"invalid_payload","message":"operation payload is invalid"}`. Codes are stable; messages are short, fixed, and bounded by `max_error_message_bytes`. Request data is never included in an error message.
 
-| Code | Meaning |
+| Code | Fixed message |
 | --- | --- |
-| `invalid_json` | The record is not valid JSON. |
-| `record_too_large` | The JSONL record exceeds the record limit. |
-| `invalid_request` | The envelope is missing, has an unknown field, or has an invalid field type/value. |
-| `payload_too_large` | The compact JSON payload exceeds its byte limit. |
-| `limit_exceeded` | A protocol limit, session/catalog page limit, attachment cap, or list scan budget was exceeded. |
-| `unsupported_version` | The request version or initialization version set is unsupported. |
-| `unsupported_capability` | Initialization requested an unsupported capability. |
-| `unsupported_operation` | The method is not implemented. |
-| `not_initialized` | Initialization has not completed successfully. |
-| `invalid_payload` | A known operation received an invalid payload shape. |
-| `duplicate_request_id` | The request ID is already used by an in-flight request. |
-| `too_many_active_turns` | The service has reached its active-turn limit. |
-| `session_busy` | A conflicting writer, active turn, closing attachment, or busy durable replay snapshot prevents the operation. |
-| `session_unavailable` | The requested session is missing, unsafe, unreadable, or outside the supported replay bounds. |
-| `invalid_session_id` | A session ID or list continuation fails session-ID validation. Envelope validation may reject unsafe identity fields earlier. |
-| `unknown_turn` | The turn ID is unknown or already terminal. |
-| `auth_busy` | A login is already active or its callback has already been submitted. |
-| `unknown_login` | The login ID is unknown or already terminal. |
-| `provider_unavailable` | The provider does not support this auth operation. |
-| `confirmation_required` | Logout needs explicit confirmation. |
-| `configuration_unavailable` | Settings or their safe effective projection could not be read. |
-| `configuration_busy` | A catalog/config request is running; retry after its response. |
-| `catalog_refresh_failed` | Discovery or cache refresh failed; check provider readiness and retry. |
-| `settings_write_failed` | The scoped settings update could not be validated/persisted; inspect local settings and retry. |
-| `invalid_scope` | The scope is unknown or a setting requires global scope. |
-| `invalid_selection` | The provider/model is unknown, unsafe, or disabled. |
-| `unsupported_reasoning` | The recognized reasoning choice is unsupported for the target model. |
-| `catalog_unavailable` | Selection/reasoning validation requires a usable catalog; refresh first. |
-| `catalog_stale` | Selection/reasoning validation requires a fresh catalog; refresh first. |
-| `internal_error` | A bounded service failure prevented handling the request. |
+| `invalid_json` | request is not valid JSON |
+| `record_too_large` | request record exceeds the maximum size |
+| `invalid_request` | request envelope is invalid |
+| `payload_too_large` | request payload exceeds the maximum size |
+| `limit_exceeded` | request exceeds a protocol limit |
+| `unsupported_version` | protocol version is not supported |
+| `unsupported_capability` | requested capability is not supported |
+| `unsupported_operation` | operation is not supported |
+| `not_initialized` | initialize must complete before this operation |
+| `invalid_payload` | operation payload is invalid |
+| `duplicate_request_id` | request_id is already in flight |
+| `too_many_active_turns` | the service has reached its active turn limit |
+| `session_busy` | session has a conflicting writer or is closing |
+| `session_unavailable` | session is unavailable |
+| `invalid_session_id` | session ID is invalid |
+| `unknown_turn` | turn is unknown or already terminal |
+| `auth_busy` | authentication operation is already running |
+| `unknown_login` | login is unknown or already terminal |
+| `provider_unavailable` | provider does not support this operation |
+| `confirmation_required` | logout requires explicit confirmation |
+| `configuration_unavailable` | configuration could not be read; check settings |
+| `configuration_busy` | a configuration operation is running; retry after its response |
+| `catalog_refresh_failed` | catalog refresh failed; check provider readiness and retry |
+| `settings_write_failed` | settings could not be persisted; check settings and retry |
+| `invalid_scope` | scope is invalid or the setting requires global scope |
+| `invalid_selection` | provider or model is unknown, disabled, or invalid |
+| `unsupported_reasoning` | reasoning choice is unsupported for this model |
+| `catalog_unavailable` | model catalog is unavailable; refresh it before selecting |
+| `catalog_stale` | model catalog is stale; refresh it before selecting |
+| `internal_error` | application service failed to handle the request |
 
-A rejected start request creates no worker and needs no terminal event. Once a turn or login start succeeds, its lifecycle ends through one terminal event. Errors on later callback or cancellation requests do not replace that active worker's terminal event.
+Messages containing “retry” do not authorize automatic mutation replay. Reconcile operation/settings/auth state after uncertainty and require new explicit user intent. Read-only replay may be retried after `session_busy`. The optional resources profile also defines `conflict` ("resource revision conflicts with current state") and `resource_not_found` ("resource is not registered").
+
+A rejected start creates no worker and needs no terminal. Accepted work stays reserved through persistence and cleanup; socket loss is not settlement. Later callback/cancel errors do not replace its terminal. Additional fencing/outcome errors and fixed messages are defined in the v2 lifecycle contract.
 
 Envelope and operation payloads reject unknown fields. Unsupported kinds, invalid types, malformed values, and unsupported methods fail with an error response rather than a panic. The adapter continues after request-level errors when framing can be recovered.
 
 ## Advertised limits
 
-These are the current implementation's limits, returned in `initialize.payload.limits`, `initialize.payload.capabilities.limits`, and `capabilities.payload.limits`. They are fixed for the running process, not a promise that every package using protocol `1` has the same limit keys or values:
+Required general limits appear identically in initialization's two maps and capability replies. The [persistent bounds](../rfc/0002-persistent-service-protocol.md#bounds-capacity-and-failure-policy) add required connection, operation, snapshot, queue and time limits. Values are fixed for the process, not inferred from package version.
 
 | Field | Value | Applies to |
 | --- | ---: | --- |
-| `max_record_bytes` | `65536` | One input record or encoded output line, including its newline at the stdio boundary. |
+| `max_record_bytes` | `65536` | Input JSON bytes before newline; encoded outbound record including newline. Oversized Unix frames close the socket. |
 | `max_payload_bytes` | `32768` | Compact UTF-8 JSON bytes for one payload. |
 | `max_error_message_bytes` | `512` | One UTF-8 error message. Current messages are shorter and fixed. |
 | `max_id_bytes` | `128` | Request, session, turn, and event correlation IDs. |
@@ -619,14 +414,12 @@ These are the current implementation's limits, returned in `initialize.payload.l
 | `max_array_items` | `64` | Items in any JSON array. |
 | `max_object_fields` | `64` | Fields in any JSON object. |
 | `max_negotiation_items` | `8` | Protocol-version and requested-capability lists during initialization. |
-| `max_session_attachments` | `16` | Explicit and implicit attachments held by one service. |
+| `max_session_attachments` | `16` | Daemon lease-held actors, including uncontrolled cleanup. |
 | `max_session_page_items` | `32` | Maximum/default list or replay page item count. |
 | `max_session_replay_page_bytes` | `16384` | Complete encoded replay payload, including events, cursors, flags, and JSON framing. |
 | `max_session_replay_window_bytes` | `2097152` | Recent durable replay read window. |
 | `max_session_list_scan_entries` | `20000` | Directory entries examined per list request. |
 | `max_catalog_page_items` | `32` | Maximum/default provider or model catalog page item count. |
-
-Stdio also permits at most four active turns across sessions, with one active turn per session. Additional starts at the process-wide cap return `too_many_active_turns`. This cap is not included in the advertised limits map.
 
 Request limits are checked before dispatch. Oversized input and assistant output are rejected rather than silently truncated; activity summaries use explicit truncation flags and activity queue overflow is reported through sequence gaps and the terminal counter. Session projections use explicit paging, text parts, and gap/resync flags. The service uses bounded input, turn-event, and provider-cleanup workers; cancellation cleanup has a bounded join grace period and a wall-clock limit for abandoned provider reads.
 
@@ -640,28 +433,13 @@ New keys and changed values are acceptable only when these checks still succeed 
 
 The client should depend only on this wire contract. It must not read `MC_HOME`, settings, auth files, session JSONL, provider payloads, or private runtime files to infer service state. Later service operations may provide other sanitized projections through this protocol.
 
-This section's contract is stdio v1 only; it has no persistent socket or reconnect transport. Those are implemented separately in [persistent v2](#persistent-service-v2). Destructive session operations, client tools, approvals, steering, and MCP server lifecycle remain unsupported. Frontend UI integration is a separate consumer responsibility, not established by backend tests.
+Destructive session operations, approvals, steering and MCP server lifecycle remain unsupported. Application tools/resources require their separately negotiated profile.
 
-## Conformance and Companion handoff (#497)
+## Conformance and Companion handoff
 
-The reusable consumer scenarios live in [`tests/fixtures/application_service/`](../../tests/fixtures/application_service/); its [README](../../tests/fixtures/application_service/README.md) defines fixture schema version, scenario IDs, expected outcomes, and opaque-ID binding. [`tests/service_conformance.rs`](../../tests/service_conformance.rs) is the reference harness. Keep fixture-schema, wire-protocol, and package versions distinct. Independent consumers, including Swift, should use the JSONL and expected behavioral outcomes without importing Rust implementation types.
+Use [v2 synthetic vectors](../../tests/fixtures/application_service/persistent_v2/README.md) and isolated actual daemon-process tests alongside independent consumer decoding. Preserve bounded extensions, required types/limits, full-event preflight, correlation, acceptance through authoritative terminals, first-rejection and end-of-trace checks. Synthetic stream checks alone prove neither backend lifecycle nor Swift compatibility. See the [candidate evidence matrix](persistent-backend-readiness.md) for commands and separate platform/packaging gates.
 
-Run the focused check from the repository root; it requires no credentials:
-
-```sh
-cargo test --quiet --test service_conformance
-```
-
-Use the fixture README to distinguish tests driving the service from synthetic server streams testing client consumption. These checks must use only synthetic data, isolated temporary state, and injected/local fake dependencies, never user stores, credentials, or live provider/OAuth requests. Passing synthetic decoder scenarios alone is not evidence of runtime lifecycle behavior or signed-helper packaging.
-
-[Companion #9](https://github.com/magimetal/magi-companion/issues/9) owns the Swift adapter and helper integration. Its handoff is:
-
-- Replace exact output-key/count checks with the bounded extension rules above while retaining strict known types, required fields, enums, nullability, and correlation. Keep request generation strict.
-- Add complete event-set preflight and typed activity capabilities, all six activity kinds, shared sequences, terminal drop/replay metadata, and authoritative text reconciliation. Preserve bounded, turn-local display and stale process/session/request rejection; activity is never durable replay.
-- Run these consumer fixtures in the Companion test suite, including safe optional-field additions and rejection before mutation for unsupported events/bounds. Resolve any contract discrepancy here and in the shared fixtures, rather than silently relaxing the Swift decoder.
-- Update parsing and the verified pinned, bundled, signed helper together. Record the selected backend revision and fixture-schema version in that integration; a package-version comparison or pin-only update is insufficient. Run Companion's own tests/build/signature checks from #9.
-
-This backend handoff makes no Swift edits, advances no helper pin, and claims no Companion or signed-bundle verification. It does not promise that all historical frontends accept this server.
+Historical Companion #11 schema-1 traces at `a6c4422253914a1228a2b9cf9a1149828d7f3e3c` contain wire v1. They are provenance, not the v2 contract; migrate reusable assertions with explicit v2 fixture/process provenance under Companion #25. Never use real credentials, user stores or live provider/OAuth traffic for synthetic checks.
 
 ---
 

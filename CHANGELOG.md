@@ -9,12 +9,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added bundled release notes below the welcome rabbit on the first eligible launch of each version. Use Page Up/Down for longer notes; global settings record the version only after every page is displayed. Resumed sessions and initial prompts leave notes unseen.
+- Added Mission Control's Diff tab with a changed-file tree, original and changed source, synchronized scrolling, themed syntax highlighting, and persistent line comments that can be resolved or deleted and remain available when stale.
+- Added explicit `#diff-changes` prompt context for unresolved review comments and their locations; comments are not included automatically, and the tag does not include code diffs or a file list.
 - Added the Unix-v2 `application_resources_v1` profile with session tools and skills, safe source capture, immutable revision authorization and manifests, authenticated reconnect, secret rotation, idle expiry, bounded evidence, and real-daemon tests. Linux and Companion delivery verification remain pending.
 - Added `/side` for an independent agent conversation with its own context, session ID, and provider/model settings. It keeps running when hidden and supports `/reset` without affecting the primary session.
 - Added a compact, transcript-only side modal using the shared cards, with a simplified welcome screen and a background activity indicator.
 - Added a steering prompt to the live subagent viewer using the main editor's styling and skill completion, without slash commands. Enter steers the selected subagent; Alt-C recalls queued input or cancels only that subagent. Each subagent keeps its own draft, and unprocessed steering remains recoverable after failure or cancellation.
 
 ### Changed
+
+- Retired application-service wire v1 and `--app service` without a compatibility shim. Frontends use persistent Unix wire v2 on macOS/Linux; no Windows service transport is added. Explicit wire validation, exact daemon package matching, reconnect/ownership rules and safe helper selection remain required. Shipping a v1-removing Companion helper pin is gated on coordinated verification with Companion #25, not established by backend-only checks.
 
 - Removed falling rain from the welcome screen while keeping the animated logo and welcome content.
 - Sized the subagent viewer to 60% of terminal width and height, with a single typing row and no gap below the prompt. Its dark background matches the transcript while preserving card header/body colors and spacing.
@@ -33,7 +37,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Added a release-notes template and an explicit proposal-and-approval step to the release process. Approved notes explain how to use new features, summarize fixes and changes, and supply both the bundled welcome text and GitHub release body.
+- Made the v2 service schema, domain DTOs, errors and limits independent of retired v1 documentation; updated launch examples and RFC-0002 with the retirement decision and separate release gates.
 - Documented shared bounded I/O helpers, authentication/theme worker ownership, and service title cleanup.
+- Regenerated the agent-guide hierarchy, consolidated four smaller guides into parent guidance, and corrected stale paths and service contracts.
 
 ## [0.79.0] - 2026-09-07
 

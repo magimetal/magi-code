@@ -494,7 +494,7 @@ impl Coordinator {
                         )
                 }
             }
-            _ => return self.legacy_request(connection, request, now),
+            _ => return self.dispatch_execution_request(connection, request, now),
         };
         Some(synchronous)
     }
@@ -588,7 +588,7 @@ impl Coordinator {
         if request.method == "turn.start" {
             return self.prepare_turn(connection, request, now);
         }
-        self.legacy_request(connection, request, now)
+        self.dispatch_execution_request(connection, request, now)
     }
 
     fn prepare_turn(
@@ -694,7 +694,7 @@ impl Coordinator {
                 Ok(runtime)
             });
         let response = match result {
-            Ok(runtime) => self.legacy_request_with_runtime(
+            Ok(runtime) => self.dispatch_execution_request_with_runtime(
                 &pending.connection,
                 &pending.request,
                 now,
@@ -747,16 +747,16 @@ impl Coordinator {
         Ok(())
     }
 
-    fn legacy_request(
+    fn dispatch_execution_request(
         &mut self,
         connection: &str,
         request: &Request,
         now: Instant,
     ) -> Option<Result<Value, Code>> {
-        self.legacy_request_with_runtime(connection, request, now, None)
+        self.dispatch_execution_request_with_runtime(connection, request, now, None)
     }
 
-    fn legacy_request_with_runtime(
+    fn dispatch_execution_request_with_runtime(
         &mut self,
         connection: &str,
         request: &Request,
@@ -777,10 +777,10 @@ impl Coordinator {
         {
             return Some(Err(code));
         }
-        let mut legacy = request.legacy(&request.method);
-        legacy.request_id = internal_id.clone();
+        let mut execution_request = request.execution_request(&request.method);
+        execution_request.request_id = internal_id.clone();
         if request.method == "turn.start" {
-            legacy.payload = json!({"prompt":request.payload["prompt"]});
+            execution_request.payload = json!({"prompt":request.payload["prompt"]});
         }
         let outbound = if request.method == "turn.start" {
             let live_sequence = request
@@ -809,12 +809,12 @@ impl Coordinator {
             }
             // Started consumes one live position; the worker reserves its final position for terminal.
             self.execution.dispatch_prepared_turn_request(
-                legacy,
+                execution_request,
                 wire::MAX_COUNTER - live_sequence - 1,
                 prepared_runtime,
             )
         } else {
-            self.execution.dispatch_request(legacy)
+            self.execution.dispatch_request(execution_request)
         };
         let mut correlation = request.clone();
         correlation.payload = application_manifest.map_or(
@@ -836,12 +836,12 @@ impl Coordinator {
             }
             return None;
         }
-        self.consume_legacy(outbound.messages(), now);
-        // consume_legacy enqueues the response before started and subsequent worker events.
+        self.consume_execution_output(outbound.messages(), now);
+        // Queue the response before started and subsequent worker events.
         None
     }
 
-    fn consume_legacy(&mut self, messages: &[ServiceMessage], now: Instant) {
+    fn consume_execution_output(&mut self, messages: &[ServiceMessage], now: Instant) {
         for message in messages {
             match message {
                 ServiceMessage::Response(response) => {
@@ -861,7 +861,7 @@ impl Coordinator {
                     {
                         payload["application_manifest"] = manifest.clone();
                     }
-                    self.accept_legacy(&pending, &result, now);
+                    self.accept_execution_result(&pending, &result, now);
                     if pending.accepted
                         && let Err(code) = result
                     {
@@ -912,7 +912,7 @@ impl Coordinator {
         }
     }
 
-    fn accept_legacy(
+    fn accept_execution_result(
         &mut self,
         pending: &PendingRequest,
         result: &Result<Value, Code>,
@@ -1261,7 +1261,7 @@ impl Coordinator {
                         }
                     }
                 } else {
-                    self.consume_legacy(output.outbound.messages(), now);
+                    self.consume_execution_output(output.outbound.messages(), now);
                 }
             }
         }
@@ -1283,7 +1283,7 @@ impl Coordinator {
                 break;
             };
             if let Some(output) = self.execution.auth_output(message) {
-                self.consume_legacy(output.messages(), now);
+                self.consume_execution_output(output.messages(), now);
             }
         }
     }

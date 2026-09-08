@@ -1,6 +1,6 @@
 # Hash-edit agent guide
 
-Anchored patches are parsed, prepared against snapshots, and committed through the tool filesystem policy.
+Anchored patches are parsed, prepared against snapshots, then committed through tool filesystem policy.
 
 ## Where to look
 
@@ -14,12 +14,13 @@ Anchored patches are parsed, prepared against snapshots, and committed through t
 
 ## Local contracts
 
-- Address all operations against the original tagged snapshot, not line numbers shifted by earlier operations. Preserve overlap/range validation and block-selection rules.
-- Prepare and validate sections before commit. Do not describe a multi-file patch as an all-or-nothing filesystem transaction: later commit failures can leave earlier sections written.
-- Preserve per-file statuses and changed-path reporting, including committed-but-undurable writes and moves whose destination was written but source retained.
-- Stale-tag recovery is intentional. Keep recovery tied to the existing snapshot/remapping checks and emit recovery warnings/metadata; do not add silent fuzzy matching.
-- Restore original file shape, including BOM and line-ending handling, through `tool.rs` rather than writing normalized snapshot text directly.
-- Keep mutation and cross-process locks, path checks, and atomic-write error handling on every write/move/remove route.
-- Recovery snapshots and diagnostic context must remain bounded. Syntax or recovery-marker changes also require matching schema/prompt coverage in the parent tool layer.
+- Address operations against the original tagged snapshot, not line numbers shifted by earlier operations. Preserve overlap/range validation and block-selection rules.
+- Resolve targets, reject duplicate targets, acquire mutation and cross-process locks, then prepare all sections before committing. Preparation failure must not write earlier sections.
+- Multi-file patches are not all-or-nothing transactions: a later commit failure can leave earlier sections written. Preserve per-file status, changed paths, and partial-commit metadata.
+- A failed result can still represent a mutation. Keep `committed_but_undurable` distinct from success and preserve `destination_written_source_retained` for undurable move destinations. Move removal/rollback failures also need accurate changed-path reporting.
+- Stale-tag recovery uses retained snapshots and checked remapping. Preserve recovery warnings and metadata; do not add silent fuzzy matching.
+- Restore BOM and line-ending shape through `tool.rs`; do not persist normalized snapshot text directly.
+- Preserve path checks, final-symlink rejection, locks, and atomic-write error handling on write/move/remove routes.
+- Keep recovery snapshots and diagnostics bounded. Syntax or recovery-marker changes require matching schema/prompt coverage in the parent layer.
 
-Use existing module tests and `../tests/edit_write.rs` for multi-operation addressing, stale recovery, and write-failure regressions.
+Use module tests and `../tests/edit_write.rs` for original-line addressing, stale recovery, and write-failure regressions.

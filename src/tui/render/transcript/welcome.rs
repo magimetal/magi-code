@@ -440,6 +440,47 @@ mod tests {
     }
 
     #[test]
+    fn release_notes_diff_page_does_not_page_or_acknowledge_hidden_notes() {
+        use crate::tui::{
+            release_notes::{confirm_draw, page_key},
+            state::RightColumnTab,
+        };
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut state = MissionControlState {
+            release_notes: Some("Approved improvement"),
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(120, 60)).unwrap();
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        assert!(state.release_notes_drawn.get());
+
+        state.right_column_tab = RightColumnTab::Diff;
+        for code in [KeyCode::PageUp, KeyCode::PageDown] {
+            assert!(!page_key(KeyEvent::new(code, KeyModifiers::NONE), &state));
+        }
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        confirm_draw(&state);
+        assert!(find_text(terminal.backend().buffer(), "Approved improvement").is_none());
+        assert!(!state.release_notes_drawn.get());
+        assert!(!state.release_notes_displayed.get());
+        assert_eq!(state.release_notes_viewed.get(), 0);
+        assert_eq!(state.release_notes_offset.get(), 0);
+
+        state.right_column_tab = RightColumnTab::Activity;
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        confirm_draw(&state);
+        assert!(find_text(terminal.backend().buffer(), "Approved improvement").is_some());
+        assert!(state.release_notes_displayed.get());
+    }
+
+    #[test]
     fn release_notes_require_a_complete_uncovered_welcome() {
         let state = MissionControlState {
             release_notes: Some("- Approved improvement\n- Approved fix"),

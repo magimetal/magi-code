@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-pub(crate) const PROTOCOL_VERSION: u16 = 1;
+pub(crate) const PROTOCOL_VERSION: u16 = 2;
 pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_PAYLOAD_BYTES: usize = 32 * 1024;
 pub(crate) const MAX_ERROR_MESSAGE_BYTES: usize = 512;
@@ -406,45 +406,6 @@ impl RequestIdentity {
             method: bounded_text(&request.method, MAX_NAME_BYTES),
         }
     }
-
-    fn from_value(value: &Value) -> Self {
-        let Some(object) = value.as_object() else {
-            return Self::default();
-        };
-        Self {
-            request_id: object
-                .get("request_id")
-                .and_then(Value::as_str)
-                .and_then(|value| bounded_text(value, MAX_ID_BYTES)),
-            session_id: object
-                .get("session_id")
-                .and_then(Value::as_str)
-                .and_then(|value| bounded_text(value, MAX_ID_BYTES)),
-            method: object
-                .get("method")
-                .and_then(Value::as_str)
-                .and_then(|value| bounded_text(value, MAX_NAME_BYTES)),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct DecodeError {
-    pub(crate) code: ServiceErrorCode,
-    pub(crate) identity: RequestIdentity,
-}
-
-impl DecodeError {
-    fn new(code: ServiceErrorCode) -> Self {
-        Self {
-            code,
-            identity: RequestIdentity::default(),
-        }
-    }
-
-    fn with_identity(code: ServiceErrorCode, identity: RequestIdentity) -> Self {
-        Self { code, identity }
-    }
 }
 
 #[derive(Debug)]
@@ -474,89 +435,6 @@ pub(crate) struct TurnStartParams {
 #[serde(deny_unknown_fields)]
 pub(crate) struct TurnCancelParams {
     pub(crate) turn_id: String,
-}
-
-pub(crate) fn decode_request(bytes: &[u8]) -> Result<ServiceRequest, DecodeError> {
-    if bytes.is_empty() {
-        return Err(DecodeError::new(ServiceErrorCode::InvalidJson));
-    }
-    if bytes.len() > MAX_RECORD_BYTES {
-        return Err(DecodeError::new(ServiceErrorCode::RecordTooLarge));
-    }
-    validate_json_nesting(bytes).map_err(DecodeError::new)?;
-
-    let value = serde_json::from_slice::<Value>(bytes)
-        .map_err(|_| DecodeError::new(ServiceErrorCode::InvalidJson))?;
-    let identity = RequestIdentity::from_value(&value);
-    validate_value_limits(&value)
-        .map_err(|code| DecodeError::with_identity(code, identity.clone()))?;
-
-    let Some(payload) = value.get("payload") else {
-        return Err(DecodeError::with_identity(
-            ServiceErrorCode::InvalidRequest,
-            identity,
-        ));
-    };
-    let payload_bytes = serde_json::to_vec(payload).map_err(|_| {
-        DecodeError::with_identity(ServiceErrorCode::InvalidRequest, identity.clone())
-    })?;
-    if payload_bytes.len() > MAX_PAYLOAD_BYTES {
-        return Err(DecodeError::with_identity(
-            ServiceErrorCode::PayloadTooLarge,
-            identity,
-        ));
-    }
-
-    let request = serde_json::from_value::<ServiceRequest>(value).map_err(|_| {
-        DecodeError::with_identity(ServiceErrorCode::InvalidRequest, identity.clone())
-    })?;
-    validate_request_fields(&request).map_err(|code| DecodeError::with_identity(code, identity))?;
-    Ok(request)
-}
-
-fn validate_json_nesting(bytes: &[u8]) -> Result<(), ServiceErrorCode> {
-    let mut depth: usize = 0;
-    let mut in_string = false;
-    let mut escaped = false;
-    for byte in bytes {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if *byte == b'\\' {
-                escaped = true;
-            } else if *byte == b'"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match *byte {
-            b'"' => in_string = true,
-            b'{' | b'[' => {
-                depth = depth
-                    .checked_add(1)
-                    .ok_or(ServiceErrorCode::LimitExceeded)?;
-                if depth > MAX_JSON_DEPTH {
-                    return Err(ServiceErrorCode::LimitExceeded);
-                }
-            }
-            b'}' | b']' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn validate_request_fields(request: &ServiceRequest) -> Result<(), ServiceErrorCode> {
-    validate_request_text(&request.request_id, MAX_ID_BYTES)?;
-    validate_request_text(&request.method, MAX_NAME_BYTES)?;
-    if let Some(session_id) = request.session_id.as_deref() {
-        validate_request_text(session_id, MAX_ID_BYTES)?;
-    }
-    Ok(())
-}
-
-fn validate_request_text(value: &str, max_bytes: usize) -> Result<(), ServiceErrorCode> {
-    validate_text(value, max_bytes, ServiceErrorCode::InvalidRequest)
 }
 
 pub(crate) fn validate_service_id(value: &str) -> Result<(), ServiceErrorCode> {
@@ -766,90 +644,6 @@ fn bounded_text(value: &str, max_bytes: usize) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn decode_rejects_unknown_envelope_fields_with_safe_correlation() {
-        let request = br#"{"protocol_version":1,"kind":"request","request_id":"req-1","method":"status","payload":{},"future":"secret-value"}"#;
-
-        let error = decode_request(request).unwrap_err();
-
-        assert_eq!(error.code, ServiceErrorCode::InvalidRequest);
-        assert_eq!(error.identity.request_id.as_deref(), Some("req-1"));
-        assert_eq!(error.identity.method.as_deref(), Some("status"));
-    }
-
-    #[test]
-    fn decode_rejects_deep_payload_with_a_bounded_error_code() {
-        let mut payload = json!({});
-        for _ in 0..(MAX_JSON_DEPTH + 1) {
-            payload = json!({"nested": payload});
-        }
-        let request = json!({
-            "protocol_version": PROTOCOL_VERSION,
-            "kind": "request",
-            "request_id": "deep",
-            "method": "status",
-            "payload": payload,
-        });
-
-        let error =
-            decode_request(serde_json::to_string(&request).unwrap().as_bytes()).unwrap_err();
-
-        assert_eq!(error.code, ServiceErrorCode::LimitExceeded);
-        assert!(error.identity.request_id.is_none());
-    }
-
-    #[test]
-    fn decode_rejects_overlong_request_identity_as_a_limit_error() {
-        let request = json!({
-            "protocol_version": PROTOCOL_VERSION,
-            "kind": "request",
-            "request_id": "r".repeat(MAX_ID_BYTES + 1),
-            "method": "status",
-            "payload": {},
-        });
-
-        let error =
-            decode_request(serde_json::to_string(&request).unwrap().as_bytes()).unwrap_err();
-
-        assert_eq!(error.code, ServiceErrorCode::LimitExceeded);
-        assert!(error.identity.request_id.is_none());
-    }
-
-    #[test]
-    fn decode_rejects_overlong_object_key_with_a_limit_error() {
-        let request = json!({
-            "protocol_version": PROTOCOL_VERSION,
-            "kind": "request",
-            "request_id": "key-limit",
-            "method": "status",
-            "payload": {"x".repeat(MAX_STRING_BYTES + 1): true},
-        });
-
-        let error =
-            decode_request(serde_json::to_string(&request).unwrap().as_bytes()).unwrap_err();
-
-        assert_eq!(error.code, ServiceErrorCode::LimitExceeded);
-        assert_eq!(error.identity.request_id.as_deref(), Some("key-limit"));
-    }
-
-    #[test]
-    fn decode_rejects_payload_after_compact_size_limit() {
-        let text = "x".repeat(MAX_STRING_BYTES);
-        let request = json!({
-            "protocol_version": PROTOCOL_VERSION,
-            "kind": "request",
-            "request_id": "payload-limit",
-            "method": "status",
-            "payload": {"values": [text.clone(), text.clone(), text]},
-        });
-
-        let error =
-            decode_request(serde_json::to_string(&request).unwrap().as_bytes()).unwrap_err();
-
-        assert_eq!(error.code, ServiceErrorCode::PayloadTooLarge);
-        assert_eq!(error.identity.request_id.as_deref(), Some("payload-limit"));
-    }
 
     #[test]
     fn encode_event_preserves_explicit_correlation_and_jsonl_shape() {
