@@ -254,3 +254,71 @@ fn submitted_skill_tags_remain_literal_prompt_text() {
     }
     assert!(state.autocomplete.is_none());
 }
+
+fn history_state(prefix: &str) -> MissionControlState {
+    MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new(prefix, prefix.len()),
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        prompt_history: serde_json::from_value(serde_json::json!({"entries": [
+            {"text": "check café tests", "count": 2, "last_used": 1},
+            {"text": "check $rust-dev tests", "count": 1, "last_used": 1}
+        ]}))
+        .unwrap(),
+        ..Default::default()
+    }
+}
+
+fn paint_history(state: &MissionControlState) {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|frame| crate::tui::render::draw(frame, state))
+        .unwrap();
+}
+
+#[test]
+fn prompt_history_right_accepts_only_painted_suggestion_at_draft_end() {
+    let mut state = history_state("check café ");
+    handle_key_with_candidates(key(KeyCode::Right), &mut state);
+    assert_eq!(state.prompt_plain_text(), "check café ");
+    paint_history(&state);
+    assert_eq!(state.visible_prompt_history_suffix(), Some("tests"));
+    handle_key_with_candidates(key(KeyCode::Left), &mut state);
+    handle_key_with_candidates(key(KeyCode::Right), &mut state);
+    assert_eq!(state.prompt_plain_text(), "check café ");
+    paint_history(&state);
+    handle_key_with_candidates(key(KeyCode::Right), &mut state);
+    assert_eq!(state.prompt_plain_text(), "check café tests");
+    state.undo_prompt_edit();
+    assert_eq!(state.prompt_plain_text(), "check café ");
+}
+
+#[test]
+fn prompt_history_escape_dismisses_until_edit_and_tab_enter_are_unchanged() {
+    let mut state = history_state("check café ");
+    paint_history(&state);
+    handle_key_with_candidates(key(KeyCode::Esc), &mut state);
+    paint_history(&state);
+    assert_eq!(state.visible_prompt_history_suffix(), None);
+    handle_key_with_candidates(key(KeyCode::Char('t')), &mut state);
+    paint_history(&state);
+    assert_eq!(state.visible_prompt_history_suffix(), Some("ests"));
+    handle_key_with_candidates(key(KeyCode::Tab), &mut state);
+    assert_eq!(state.prompt_plain_text(), "check café t");
+    let mut state = history_state("check café ");
+    paint_history(&state);
+    assert!(
+        matches!(handle_key_with_candidates(key(KeyCode::Enter), &mut state), InputAction::Submit(text) if text == "check café ")
+    );
+}
+
+#[test]
+fn prompt_history_yields_to_token_autocomplete() {
+    let mut state = history_state("check $ru");
+    let candidates = vec![AutocompleteCandidate::skill_tag("rust-dev")];
+    state.recompute_autocomplete(&candidates);
+    assert!(state.autocomplete_visible());
+    paint_history(&state);
+    assert_eq!(state.visible_prompt_history_suffix(), None);
+    handle_key_with_candidates(key(KeyCode::Right), &mut state);
+    assert_eq!(state.prompt_plain_text(), "check $ru");
+}

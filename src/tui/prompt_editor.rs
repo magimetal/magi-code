@@ -786,7 +786,6 @@ impl PromptEditor {
         Some(self.expanded_offset_for_visible_offset(visible, bias))
     }
 
-    #[cfg(test)]
     pub(crate) fn rendered_cursor_position(&self) -> Option<Position> {
         self.textarea.borrow().rendered_cursor_position()
     }

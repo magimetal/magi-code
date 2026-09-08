@@ -62,6 +62,36 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         state.is_prompt_focused() && !state.subagent_viewer_visible(),
         theme,
     );
+    state.visible_prompt_history_revision.set(None);
+    if let Some(suffix) = state.prompt_history_suffix() {
+        let area = pane_text_area(inner);
+        if let Some(cursor) = state
+            .prompt_editor
+            .rendered_cursor_position()
+            .filter(|position| area.contains(*position))
+        {
+            let ghost_area =
+                Rect::new(cursor.x, cursor.y, area.right().saturating_sub(cursor.x), 1);
+            let visible_suffix = suffix.trim_start();
+            let leading_width = suffix.width().saturating_sub(visible_suffix.width());
+            if visible_suffix
+                .graphemes(true)
+                .next()
+                .is_some_and(|first| leading_width + first.width() <= usize::from(ghost_area.width))
+            {
+                state
+                    .visible_prompt_history_revision
+                    .set(Some(state.prompt_content_revision()));
+                frame.render_widget(
+                    Paragraph::new(Line::from(vec![
+                        Span::styled(suffix, theme.muted(true).add_modifier(Modifier::DIM)),
+                        Span::styled(" →", Style::default().fg(theme.text_primary())),
+                    ])),
+                    ghost_area,
+                );
+            }
+        }
+    }
 }
 
 pub(super) fn draw_subagent_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {

@@ -224,7 +224,11 @@ fn final_enqueue_is_either_reserved_for_persistence_or_rejected_as_closed() {
             Ok(_) => {
                 let reservation = reservation.expect("accepted input must be reserved, not lost");
                 assert!(reservation.text().contains("late input"));
-                assert!(steering.acknowledge_reserved_prompt(reservation.text()));
+                assert!(
+                    steering
+                        .acknowledge_reserved_prompt(reservation.text())
+                        .is_some()
+                );
                 drop(reservation);
                 assert!(steering.reserve_collapsed_or_close().is_none());
             }

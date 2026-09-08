@@ -229,6 +229,13 @@ fn load_startup_decorative_data(
         .flatten();
     let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
     TuiStartupDecorative {
+        prompt_history: if crate::tui::prompt_history::enabled() {
+            crate::tui::prompt_history::store_path(&config.paths.state, &cwd)
+                .and_then(|path| crate::tui::prompt_history::PromptHistory::load(&path))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        },
         active_session_id,
         session_generation,
         active_latest_title,
@@ -541,6 +548,10 @@ impl MissionControlApp {
         loaded: TuiStartupDecorative,
         autocomplete_candidates: &mut Vec<state::AutocompleteCandidate>,
     ) {
+        if !ui_state.prompt_history_loaded {
+            ui_state.prompt_history = loaded.prompt_history;
+            ui_state.prompt_history_loaded = true;
+        }
         let startup_selection_is_current =
             loaded.provider == ui_state.provider && loaded.model == ui_state.model;
         let newer_catalog_has_current_selection =
@@ -1065,6 +1076,7 @@ mod tests {
 
     fn loaded_decorative(_temp: &tempfile::TempDir) -> TuiStartupDecorative {
         TuiStartupDecorative {
+            prompt_history: Default::default(),
             active_session_id: None,
             session_generation: 0,
             active_latest_title: Some("Loaded title".to_string()),

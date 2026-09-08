@@ -22,6 +22,7 @@ Mission Control connects terminal input, worker events, and display projections.
 | Child prompt editing and runtime controls | `controller/app/subagent_prompt.rs`, `../subagents/control.rs` |
 | Image previews | `images.rs`, `terminal/graphics.rs` |
 | Prompt editing, completion, selection | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
+| Repository-shared prompt suggestions | `prompt_history.rs`; load: `controller/app/startup.rs`; durable submission: `events/mod.rs` |
 | Initial agent screen | `screens/primary_agent_startup.rs` |
 | First-launch release notes and paging | `release_notes.rs`, `render/transcript/welcome.rs`, `../../docs/features/release-notes.md` |
 
@@ -36,5 +37,6 @@ Mission Control connects terminal input, worker events, and display projections.
 - `TranscriptEntries` owns row ids, timestamps, activity links, and revisions. Move the whole store during hydration and decode historical tool text at ingestion. History indexes are lazy and width-specific; streaming cache reuse must preserve final Markdown and width/theme/focus invalidation.
 - Image references are untrusted. The bounded preview worker reuses `tools.view_image` path policy with separate decode limits. Drawing records visible rows; the controller requests them. Kitty writes/cleanup belong to the terminal owner, never transcript or copy text; unsupported terminals and multiplexers remain text-only.
 - Child drafts stay separate from the primary prompt. The viewer uses skill-only completion, rejects slash commands, and treats `!` literally. Steering/cancellation use runtime controls. Completed children are read-only except pending-input recall; pending child steering blocks a new primary run.
+- Prompt history is local display data, never provider context. Filesystem work stays in startup/run workers; durable user-prompt and steering announcements record submissions, not automatic continuations. Child and side prompts remain excluded. Right Arrow accepts only a painted suggestion at draft end; token completion takes priority.
 - `perf.rs` measures scroll apply-to-successful-draw time, not input queue wait or physical display latency.
 - Terminal restoration must cover errors and panics. Use the owning module's existing tests and inherited verification commands.

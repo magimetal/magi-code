@@ -16,6 +16,7 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 
 - [Commands and interfaces](commands-and-interfaces.md): CLI flags, slash commands, and prompt tags.
 - [Mission Control](mission-control-tui.md): terminal interface, shortcuts, activity, and queued prompts.
+- [Prompt-history suggestions](prompt-history.md): repository-shared inline suggestions, acceptance, and privacy controls.
 - [Diff review](diff-review.md): inspect worktree changes, save line comments, and send review context.
 - [Side agent](side-agent.md): a separate conversation alongside primary work, with its own history and cancellation.
 - [Runtime theming](runtime-theming.md): choose colors and customize appearance.

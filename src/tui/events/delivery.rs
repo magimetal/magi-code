@@ -63,6 +63,7 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         TuiEvent::Output(event) => output_event_delivery(event),
         TuiEvent::Activity(event) => activity_event_delivery(event),
         TuiEvent::Error(_)
+        | TuiEvent::PromptHistoryLoaded(_)
         | TuiEvent::WorkerCompletionDeliveryFailed { .. }
         | TuiEvent::ModelCatalog { .. }
         | TuiEvent::ModelSelectionFinished { .. }

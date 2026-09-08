@@ -8,6 +8,7 @@ mod layout;
 pub(crate) mod modal_container;
 mod perf;
 mod prompt_editor;
+mod prompt_history;
 mod release_notes;
 pub(crate) mod render;
 mod screens;
@@ -69,6 +70,10 @@ use crate::{
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded};
 #[cfg(test)]
+pub(crate) use events::TuiOutputSink as PromptHistoryTestSink;
+#[cfg(test)]
+pub(crate) use prompt_history::{PromptHistory, PromptHistoryRecorder};
+#[cfg(test)]
 use std::fs;
 use std::{
     collections::VecDeque,
@@ -124,6 +129,7 @@ pub(crate) struct TuiStartupCritical {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TuiStartupDecorative {
+    pub(crate) prompt_history: prompt_history::PromptHistory,
     pub(crate) active_session_id: Option<String>,
     pub(crate) session_generation: u64,
     pub(crate) active_latest_title: Option<String>,
@@ -185,6 +191,7 @@ pub(crate) struct TuiExportWorkerResult {
 
 #[derive(Clone)]
 pub(crate) enum TuiEvent {
+    PromptHistoryLoaded(prompt_history::PromptHistory),
     /// Wake only; the owning runtime retains the result for reconciliation.
     WorkerOutcomeReady,
     Output(OutputEvent),
@@ -389,6 +396,10 @@ impl std::fmt::Debug for TuiEvent {
                 .field("worker_id", worker_id)
                 .field("provider_id", &"<redacted>")
                 .field("result", &debug_result_status(result))
+                .finish(),
+            Self::PromptHistoryLoaded(history) => formatter
+                .debug_tuple("PromptHistoryLoaded")
+                .field(history)
                 .finish(),
             Self::Done => formatter.write_str("TuiEvent::Done"),
             Self::RunCanceled { .. } => formatter

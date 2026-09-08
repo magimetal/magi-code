@@ -29,6 +29,7 @@ pub(crate) struct SteeringQueued {
 pub(crate) struct SteeringBatch {
     pub(crate) text: String,
     pub(crate) count: usize,
+    pub(crate) original_prompts: Vec<String>,
     generation: u64,
 }
 
@@ -117,6 +118,7 @@ impl AgentSteering {
         (queue.reserved.is_none() && !queue.messages.is_empty()).then(|| SteeringBatch {
             text: collapse_steering_messages(&queue.messages),
             count: queue.messages.len(),
+            original_prompts: queue.messages.clone(),
             generation: queue.generation,
         })
     }
@@ -147,6 +149,7 @@ impl AgentSteering {
         let batch = SteeringBatch {
             text: collapse_steering_messages(&queue.messages),
             count: queue.messages.len(),
+            original_prompts: queue.messages.clone(),
             generation: queue.generation,
         };
         queue.reserved = Some(batch.clone());
@@ -201,16 +204,14 @@ impl AgentSteering {
     }
 
     /// Called only after required initial-input persistence succeeds.
-    pub(crate) fn acknowledge_reserved_prompt(&self, text: &str) -> bool {
+    pub(crate) fn acknowledge_reserved_prompt(&self, text: &str) -> Option<Vec<String>> {
         let mut queue = self.lock_queue();
-        let Some(batch) = queue.reserved.as_ref().filter(|batch| batch.text == text) else {
-            return false;
-        };
+        let batch = queue.reserved.as_ref().filter(|batch| batch.text == text)?;
         let count = batch.count;
-        queue.messages.drain(..count);
+        let prompts = queue.messages.drain(..count).collect();
         queue.reserved = None;
         queue.generation += 1;
-        true
+        Some(prompts)
     }
 
     #[cfg(test)]
@@ -324,7 +325,11 @@ mod tests {
             Ok(true)
         );
         steering.try_enqueue("newer".into()).unwrap();
-        assert!(steering.acknowledge_reserved_prompt(reservation.text()));
+        assert!(
+            steering
+                .acknowledge_reserved_prompt(reservation.text())
+                .is_some()
+        );
         drop(reservation);
         assert_eq!(steering.pending_count(), 1);
         assert_eq!(
@@ -349,7 +354,11 @@ mod tests {
             Ok(false)
         );
         assert_eq!(steering.clear(), 0);
-        assert!(!steering.acknowledge_reserved_prompt("wrong prompt"));
+        assert!(
+            steering
+                .acknowledge_reserved_prompt("wrong prompt")
+                .is_none()
+        );
         drop(reservation);
         assert_eq!(
             steering.restore_pending_messages(|text| {
@@ -366,7 +375,10 @@ mod tests {
         let steering = AgentSteering::new();
         steering.try_enqueue("same text".into()).unwrap();
         let first = steering.reserve_collapsed().unwrap();
-        assert!(steering.acknowledge_reserved_prompt(first.text()));
+        assert_eq!(
+            steering.acknowledge_reserved_prompt(first.text()),
+            Some(vec!["same text".into()])
+        );
         steering.try_enqueue("same text".into()).unwrap();
         let second = steering.reserve_collapsed().unwrap();
         drop(first);

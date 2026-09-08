@@ -1448,7 +1448,14 @@ fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
 
     let persistence = SessionPersistence::new(Some(&session), temp.path());
     let mut turn_state = AgentTurnState::default();
-    let mut sink = CapturingOutputSink::default();
+    let history_path = temp.path().join("history.json");
+    let (sender, receiver) = crossbeam_channel::bounded(16);
+    let mut sink =
+        crate::tui::PromptHistoryTestSink::new(sender, std::sync::Arc::new(|_| {}), String::new());
+    sink.prompt_history_recorder = Some(crate::tui::PromptHistoryRecorder::new(
+        history_path.clone(),
+        "initial".into(),
+    ));
     let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut sink);
     let error = super::super::inject_steering_update_at_continuation_boundary(
         Some(&steering),
@@ -1462,7 +1469,11 @@ fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
     .to_string();
 
     std::fs::set_permissions(&sessions_root, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(sink.outputs.is_empty());
+    assert!(receiver.is_empty());
+    assert!(
+        !history_path.exists(),
+        "failed persistence must not record history"
+    );
     assert!(error.contains("failed to persist steering input before provider continuation"));
     assert_eq!(steering.pending_count(), 1);
     assert_eq!(
@@ -1475,6 +1486,68 @@ fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
             .unwrap()
             .iter()
             .any(|event| event.event_type == "user_input")
+    );
+}
+
+#[test]
+fn prompt_history_records_original_steering_only_after_real_boundary_acknowledgement() {
+    use crate::tui::{
+        PromptHistory, PromptHistoryRecorder, PromptHistoryTestSink as TuiOutputSink,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let path = temp.path().join("history.json");
+    let (sender, _receiver) = crossbeam_channel::bounded(64);
+    let mut sink = TuiOutputSink::new(sender, std::sync::Arc::new(|_| {}), String::new());
+    sink.prompt_history_recorder = Some(PromptHistoryRecorder::new(path.clone(), "initial".into()));
+    let steering = AgentSteering::new();
+    let persistence = SessionPersistence::new(Some(&session), temp.path());
+    let mut turn_state = AgentTurnState::default();
+    for prompts in [
+        vec!["check docs"],
+        vec!["check tests", "check formatting", "multiline\nexcluded"],
+    ] {
+        for prompt in &prompts {
+            steering.try_enqueue((*prompt).into()).unwrap();
+        }
+        let batch = steering.observe_collapsed().unwrap();
+        let before = PromptHistory::load(&path).unwrap();
+        for prompt in &prompts {
+            assert_eq!(before.suffix(&prompt[..prompt.len() - 1]), None);
+        }
+        let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut sink);
+        assert!(
+            super::super::inject_steering_update_at_continuation_boundary(
+                Some(&steering),
+                Some(batch.clone()),
+                &mut turn_state,
+                &persistence,
+                &mut output_sink,
+                |text| format!("{text}\n\nexpanded context"),
+            )
+            .unwrap()
+        );
+        assert_eq!(steering.pending_count(), 0);
+        assert!(
+            session
+                .read_events()
+                .unwrap()
+                .iter()
+                .any(|event| event.event_type == "user_input"
+                    && event.payload["text"] == format!("{}\n\nexpanded context", batch.text))
+        );
+    }
+    let history = PromptHistory::load(&path).unwrap();
+    assert_eq!(history.suffix("check doc"), Some("s"));
+    assert_eq!(history.suffix("check test"), Some("s"));
+    assert_eq!(history.suffix("check formattin"), Some("g"));
+    assert_eq!(history.suffix("multiline"), None);
+    assert_eq!(
+        history.suffix(crate::agent::steering::STEERING_HEADER),
+        None
     );
 }
 

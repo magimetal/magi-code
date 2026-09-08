@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added persistent inline prompt-history suggestions shared across sessions and linked Git worktrees. Right Arrow accepts the visible suggestion; a brighter display-only arrow hints at acceptance. Tab, Enter, and token completion keep their existing behavior.
+- Remember original steering messages only after durable saving and acknowledgement, excluding automatic continuations and failed submissions.
+
+### Documentation
+
+- Documented prompt-history storage, limits, privacy exclusions, and how to disable or clear suggestions.
 ### Changed
 
 - Unified Mission Control modal containers with Side-style plain borders and a shared primary background, names at the top left, state-aware Esc hints at the top right, and shortcuts on the bottom border. Normal modal sizes default to 60% × 60% and stay within 30–80% per dimension; diff comments use a compact 40% × 20% layout.

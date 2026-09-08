@@ -25,6 +25,7 @@ pub(crate) struct TuiOutputSink {
     pending_assistant_activity: String,
     pub(crate) usage_recorder: Option<std::sync::Arc<super::session_usage::SessionUsageRecorder>>,
     pub(crate) usage_source: &'static str,
+    pub(crate) prompt_history_recorder: Option<super::prompt_history::PromptHistoryRecorder>,
 }
 
 impl TuiOutputSink {
@@ -44,6 +45,7 @@ impl TuiOutputSink {
             pending_assistant_activity: String::new(),
             usage_recorder: None,
             usage_source: "primary",
+            prompt_history_recorder: None,
         }
     }
     fn emit_primary_reasoning_summary_lines(
@@ -295,12 +297,27 @@ fn namespace_output_event(event: OutputEvent, activity_namespace: &str) -> Outpu
 }
 
 impl AgentOutputSink for TuiOutputSink {
+    fn steering_prompts_acknowledged(&mut self, prompts: &[String]) {
+        let Some(recorder) = &self.prompt_history_recorder else {
+            return;
+        };
+        for prompt in prompts {
+            if let Ok(history) = recorder.record_steering_prompt(prompt) {
+                let _ = send_tui_event(&self.sender, TuiEvent::PromptHistoryLoaded(history));
+            }
+        }
+    }
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
         self.output_event(OutputEvent::AssistantDelta {
             text: text.to_string(),
         })
     }
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        if let Some(recorder) = &mut self.prompt_history_recorder
+            && let Ok(Some(history)) = recorder.record_event(&event)
+        {
+            let _ = send_tui_event(&self.sender, TuiEvent::PromptHistoryLoaded(history));
+        }
         if let OutputEvent::ContextUsage {
             request_sequence, ..
         } = &event
@@ -468,6 +485,76 @@ mod tests {
         assert!(
             matches!(event, OutputEvent::ToolResult { ref call, .. } if call.id == "run-7/call_1")
         );
+    }
+
+    #[test]
+    fn prompt_history_remembers_durable_input_but_not_automatic_or_wrapped_prompts() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("history.json");
+        let (sender, receiver) = crossbeam_channel::bounded(16);
+        let mut sink = TuiOutputSink::new(sender, std::sync::Arc::new(|_| {}), String::new());
+        sink.prompt_history_recorder =
+            Some(super::super::prompt_history::PromptHistoryRecorder::new(
+                path.clone(),
+                "check tests".into(),
+            ));
+        sink.output_event(OutputEvent::AutomaticUserPrompt {
+            text: "automatic".into(),
+        })
+        .unwrap();
+        assert!(
+            !path.exists(),
+            "drafts and automatic prompts must not be stored"
+        );
+        sink.output_event(OutputEvent::UserPrompt {
+            text: "check tests".into(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::UserPrompt {
+            text: "check automatic continuation".into(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::SteeringInjected {
+            text: format!(
+                "{}\n\nalso check docs",
+                crate::agent::steering::STEERING_HEADER
+            ),
+        })
+        .unwrap();
+        let history = super::super::prompt_history::PromptHistory::load(&path).unwrap();
+        assert_eq!(history.suffix("check "), Some("tests"));
+        assert_eq!(history.suffix("check automatic"), None);
+        assert_eq!(history.suffix("also check "), None);
+        assert_eq!(
+            receiver
+                .try_iter()
+                .filter(|event| matches!(event, TuiEvent::PromptHistoryLoaded(_)))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn prompt_history_storage_failure_does_not_block_user_prompt_delivery() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("history.json");
+        std::fs::write(&path, "invalid JSON").unwrap();
+        let (sender, receiver) = crossbeam_channel::bounded(4);
+        let mut sink = TuiOutputSink::new(sender, std::sync::Arc::new(|_| {}), String::new());
+        sink.prompt_history_recorder =
+            Some(super::super::prompt_history::PromptHistoryRecorder::new(
+                path.clone(),
+                "check tests".into(),
+            ));
+        sink.output_event(OutputEvent::UserPrompt {
+            text: "check tests".into(),
+        })
+        .unwrap();
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Output(OutputEvent::UserPrompt { .. })
+        ));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "invalid JSON");
     }
 
     #[test]
