@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Enabled automatic compaction by default at 80% of the model context window, with no fixed token threshold. Explicit settings overrides remain unchanged.
+
 ## [0.80.2] - 2026-09-08
 
 ### Added
