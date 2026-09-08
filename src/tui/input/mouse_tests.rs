@@ -29,6 +29,55 @@ fn mouse(
 }
 
 #[test]
+fn release_notes_mouse_scroll_is_scoped_and_clamped_to_confirmed_rows() {
+    use crossterm::event::MouseEventKind;
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState {
+        release_notes: Some("notes"),
+        ..Default::default()
+    };
+    state
+        .release_notes_area
+        .set(ratatui::layout::Rect::new(5, 8, 30, 5));
+    state.release_notes_viewport.set((28, 3));
+    state.release_notes_total.set(20);
+    state.release_notes_viewed.set(3);
+    let wheel = mouse(MouseEventKind::ScrollDown, 6, 9);
+    assert_eq!(
+        mouse_scroll_batch(wheel, area, &state).unwrap().target,
+        MouseScrollTarget::ReleaseNotes
+    );
+    assert!(handle_mouse_event_with_scroll_rows(wheel, area, &mut state, 100).changed);
+    assert_eq!(state.release_notes_offset.get(), 3);
+    assert!(!handle_mouse_event_with_scroll_rows(wheel, area, &mut state, 100).changed);
+    assert_eq!(state.release_notes_offset.get(), 3);
+    assert!(!crate::tui::release_notes::mouse_scroll_hit(
+        mouse(MouseEventKind::ScrollDown, 4, 9),
+        &state
+    ));
+    assert!(!crate::tui::release_notes::mouse_scroll_hit(
+        mouse(MouseEventKind::ScrollDown, 35, 9),
+        &state
+    ));
+    assert!(!crate::tui::release_notes::mouse_scroll_hit(
+        mouse(
+            MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            6,
+            9
+        ),
+        &state
+    ));
+    state.transcript_only_layout = true;
+    assert!(!crate::tui::release_notes::mouse_scroll_hit(wheel, &state));
+    state.transcript_only_layout = false;
+    state.right_column_tab = state::RightColumnTab::Diff;
+    assert!(!crate::tui::release_notes::mouse_scroll_hit(wheel, &state));
+    state.right_column_tab = state::RightColumnTab::Activity;
+    state.open_system_prompt_modal("system prompt".into());
+    assert!(!crate::tui::release_notes::mouse_scroll_hit(wheel, &state));
+}
+
+#[test]
 fn system_prompt_and_rewind_wheel_include_gutter_but_not_modal_edges() {
     use crossterm::event::MouseEventKind::{Down, Drag, ScrollDown, ScrollUp};
 
