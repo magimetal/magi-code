@@ -29,6 +29,29 @@ fn herdr_settings_default_enabled_and_unknown_fields() {
 fn auto_compaction_defaults_and_round_trips_json_shape() {
     let defaults: Settings = serde_json::from_str("{}").unwrap();
     assert_eq!(defaults.compaction.auto, AutoCompactionSettings::default());
+    assert!(defaults.compaction.auto.is_enabled());
+    assert_eq!(defaults.compaction.auto.threshold_percent, Some(80));
+    assert_eq!(defaults.compaction.auto.threshold_tokens, None);
+    assert!(!defaults.compaction.auto.triggered(799, 1000));
+    assert!(defaults.compaction.auto.triggered(800, 1000));
+    validate_settings(&defaults).unwrap();
+    for raw in [
+        r#"{"agent":{"compaction":{"auto":{}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"enabled":true}}}}"#,
+    ] {
+        let settings = parse_validated_settings(raw).unwrap();
+        assert_eq!(settings.compaction.auto, defaults.compaction.auto);
+    }
+
+    for raw in [
+        r#"{"agent":{"compaction":{"auto":{"enabled":false}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"threshold_percent":null,"threshold_tokens":1000}}}}"#,
+    ] {
+        let settings = parse_validated_settings(raw).unwrap();
+        let json = serde_json::to_value(&settings).unwrap();
+        let round_trip: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(round_trip, settings);
+    }
     assert!(matches!(
         defaults.compaction.auto.compaction_limit(),
         AutoCompactionLimit::Limited(limit)
@@ -103,7 +126,7 @@ fn auto_compaction_defaults_and_round_trips_json_shape() {
 #[test]
 fn auto_compaction_validation_requires_at_least_one_valid_threshold() {
     for raw in [
-        r#"{"agent":{"compaction":{"auto":{"enabled":true}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"enabled":true,"threshold_percent":null}}}}"#,
         r#"{"agent":{"compaction":{"auto":{"threshold_percent":0}}}}"#,
         r#"{"agent":{"compaction":{"auto":{"threshold_percent":101}}}}"#,
         r#"{"agent":{"compaction":{"auto":{"threshold_tokens":0}}}}"#,

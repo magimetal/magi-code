@@ -49,7 +49,7 @@ fn settings_editor_requires_explicit_save_and_confirms_discard() {
     editor.key(key(KeyCode::Enter));
     assert_eq!(
         editor.changes(),
-        vec![("agent.compaction.auto.enabled", json!(true))]
+        vec![("agent.compaction.auto.enabled", json!(false))]
     );
     assert!(matches!(
         editor.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
@@ -89,11 +89,11 @@ fn settings_editor_rejects_invalid_numbers_without_losing_text() {
     assert!(editor.editing.is_some());
     assert!(editor.notice.contains("whole number"));
     assert_eq!(editor.visible_fields()[1].value, original);
-    editor.editing.as_mut().unwrap().set_value("80");
+    editor.editing.as_mut().unwrap().set_value("75");
     editor.key(key(KeyCode::Enter));
     assert_eq!(
         editor.changes(),
-        vec![("agent.compaction.auto.threshold_percent", json!(80))]
+        vec![("agent.compaction.auto.threshold_percent", json!(75))]
     );
 }
 

@@ -113,7 +113,7 @@ fn inject_steering_update_at_continuation_boundary(
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.steering_prompts_acknowledged(&batch.original_prompts);
         sink.output_event(OutputEvent::SteeringInjected {
-            text: batch.text.clone(),
+            text: provider_text.clone(),
         })?;
     }
     turn_state.append_provider_context_items([ProviderConversationItem::Message(
@@ -1238,6 +1238,7 @@ impl AgentSession {
             .initial_conversation
             .session_read_diagnostics
             .clone();
+        let provider_prompt = std::mem::take(&mut prepared.provider_prompt);
         let mut state = self.start_print_turn_state(prepared, &run, title_guard, request_sequence);
         let mut ttsr_retry_count = 0_u8;
         let mut auto_continue_used = false;
@@ -1267,9 +1268,11 @@ impl AgentSession {
             };
         }
         terminal_try!(self.update_tool_checkpoint_context(&run));
-        terminal_try!(
-            self.emit_initial_user_prompt_and_replay_diagnostics(&mut run, &replay_diagnostics,)
-        );
+        terminal_try!(self.emit_initial_user_prompt_and_replay_diagnostics(
+            &mut run,
+            provider_prompt,
+            &replay_diagnostics,
+        ));
         loop {
             terminal_try!(cancellation.check());
             if staged_dangling_tool_recovery {
@@ -1762,20 +1765,21 @@ impl AgentSession {
     fn emit_initial_user_prompt_and_replay_diagnostics(
         &self,
         run: &mut AgentRunRequest<'_, '_>,
+        provider_prompt: String,
         diagnostics: &[SessionReadDiagnostic],
     ) -> anyhow::Result<()> {
         if let Some(sink) = run.output_sink.as_deref_mut() {
             let event = match run.prompt_origin {
                 crate::output::UserPromptOrigin::AutomaticCompaction => {
                     OutputEvent::AutomaticUserPrompt {
-                        text: run.prompt.to_string(),
+                        text: provider_prompt,
                     }
                 }
                 crate::output::UserPromptOrigin::Steering => OutputEvent::SteeringInjected {
-                    text: run.prompt.to_string(),
+                    text: provider_prompt,
                 },
                 crate::output::UserPromptOrigin::User => OutputEvent::UserPrompt {
-                    text: run.prompt.to_string(),
+                    text: provider_prompt,
                 },
             };
             sink.output_event(event)?;

@@ -22,6 +22,15 @@ pub(super) fn columns(area: Rect) -> [Rect; 3] {
     .areas(area)
 }
 
+pub(super) fn refresh_button_area(column: Rect) -> Rect {
+    Rect::new(
+        column.x.saturating_add(1),
+        column.bottom().saturating_sub(1),
+        column.width.saturating_sub(2).min(14),
+        u16::from(column.height > 0),
+    )
+}
+
 pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
     let page = &state.diff;
@@ -50,6 +59,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
             *column,
         );
     }
+    frame.render_widget(
+        Paragraph::new("[Refresh · F5]").style(theme.right_column_rail_active_tab()),
+        refresh_button_area(columns[0]),
+    );
     let Some(snapshot) = &page.snapshot else {
         frame.render_widget(
             Paragraph::new(sanitize_display_text(
@@ -176,7 +189,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
         );
     }
     if let Some(error) = &page.error {
-        footer(frame, area, error, theme);
+        footer(frame, columns[2], error, theme);
     }
 }
 

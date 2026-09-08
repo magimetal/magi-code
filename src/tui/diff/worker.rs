@@ -20,6 +20,8 @@ pub(crate) struct DiffWorker {
     task: Option<JoinHandle<Outcome>>,
     cancel: Option<AgentCancellationHandle>,
     refresh_invalidated: bool,
+    full_refresh_pending: bool,
+    mutation_in_flight: bool,
     cwd: PathBuf,
     next_refresh: Option<Instant>,
     cache: Arc<std::sync::Mutex<diff_review::SnapshotCache>>,
@@ -32,6 +34,21 @@ impl DiffWorker {
     }
     pub(crate) fn poll(&mut self, page: &mut DiffPage, cwd: &Path, active: bool) -> bool {
         let mut changed = false;
+        if std::mem::take(&mut page.full_refresh_requested) {
+            self.full_refresh_pending = true;
+            self.next_refresh = None;
+            if self.task.is_some() {
+                self.refresh_invalidated = true;
+                // A comment save must finish and be acknowledged, even when its
+                // accompanying snapshot has been superseded by a manual scan.
+                if !self.mutation_in_flight
+                    && let Some(cancel) = &self.cancel
+                {
+                    cancel.cancel();
+                }
+            }
+            changed = true;
+        }
         if !active
             && !page.saving
             && let Some(cancel) = &self.cancel
@@ -49,6 +66,7 @@ impl DiffWorker {
         if self.task.as_ref().is_some_and(|task| task.is_finished()) {
             let result = self.task.take().expect("finished worker").join();
             self.cancel = None;
+            self.mutation_in_flight = false;
             let refresh_invalidated = std::mem::take(&mut self.refresh_invalidated);
             if self.cwd == cwd {
                 match result {
@@ -115,6 +133,13 @@ impl DiffWorker {
         if page.pending.is_none() && self.next_refresh.is_some_and(|next| Instant::now() < next) {
             return changed;
         }
+        let full_refresh = std::mem::take(&mut self.full_refresh_pending);
+        if full_refresh {
+            // Replace caches only after joining old work. Never lock a cache
+            // held by a Git/highlighting worker on the UI thread.
+            self.cache = Arc::default();
+            self.projections = Arc::default();
+        }
         let change: Option<CommentChange> = page.pending.take();
         let mutation_requested = change.is_some();
         let path = cwd.to_path_buf();
@@ -150,7 +175,11 @@ impl DiffWorker {
                                 .map_err(|_| "Diff projection cache lock poisoned".to_owned())?;
                             let snapshot = PreparedSnapshot::prepare(
                                 source,
-                                previous.as_deref(),
+                                if full_refresh {
+                                    None
+                                } else {
+                                    previous.as_deref()
+                                },
                                 selected_path.as_deref(),
                                 &token,
                                 &mut projections,
@@ -165,8 +194,10 @@ impl DiffWorker {
             Ok(task) => {
                 self.task = Some(task);
                 self.cancel = Some(cancel);
+                self.mutation_in_flight = mutation_requested;
             }
             Err(error) => {
+                self.full_refresh_pending |= full_refresh;
                 page.saving = false;
                 page.error = Some(format!("Cannot start diff worker: {error}"));
                 self.next_refresh = Some(Instant::now() + Duration::from_secs(1));
@@ -282,6 +313,73 @@ mod tests {
             }
         }));
         release
+    }
+
+    #[test]
+    fn manual_refresh_cancels_old_scan_and_rebuilds_unchanged_projections() {
+        let env = crate::test_support::env::env_lock();
+        let (_storage, _saved_home) = isolate_review_storage(&env);
+        let directory = repository();
+        let mut worker = DiffWorker::default();
+        let mut page = DiffPage::default();
+        worker.poll(&mut page, directory.path(), true);
+        wait_for_task(&worker);
+        worker.poll(&mut page, directory.path(), true);
+        let old_snapshot = page.snapshot.clone().unwrap();
+        let old_cache = Arc::clone(&worker.cache);
+        let old_projections = Arc::clone(&worker.projections);
+        let release = blocked_refresh(&mut worker, directory.path());
+        page.full_refresh_requested = true;
+        worker.poll(&mut page, directory.path(), true);
+        release.send(()).unwrap();
+        wait_for_task(&worker);
+        worker.poll(&mut page, directory.path(), true);
+        assert!(page.error.is_none());
+        assert!(worker.is_pending());
+        assert!(!Arc::ptr_eq(&old_cache, &worker.cache));
+        assert!(!Arc::ptr_eq(&old_projections, &worker.projections));
+        wait_for_task(&worker);
+        worker.poll(&mut page, directory.path(), true);
+        let snapshot = page.snapshot.as_ref().unwrap();
+        assert_eq!(snapshot.files[0].current, "first change\n");
+        assert!(!Arc::ptr_eq(
+            &old_snapshot.files_display[0],
+            &snapshot.files_display[0]
+        ));
+    }
+
+    #[test]
+    fn manual_refresh_waits_for_comment_save_and_acknowledges_it() {
+        let env = crate::test_support::env::env_lock();
+        let (_storage, _saved_home) = isolate_review_storage(&env);
+        let directory = repository();
+        let mut worker = DiffWorker::default();
+        worker.cwd = directory.path().to_path_buf();
+        let mut page = DiffPage::default();
+        page.saving = true;
+        let (release, wait) = std::sync::mpsc::sync_channel(1);
+        let (token, cancel) = AgentCancellation::default().child_token();
+        worker.cancel = Some(cancel);
+        worker.mutation_in_flight = true;
+        worker.task = Some(thread::spawn(move || {
+            wait.recv_timeout(Duration::from_secs(10)).unwrap();
+            Outcome {
+                mutation: Some(token.check().map_err(|error| error.to_string())),
+                snapshot: Err("superseded snapshot must not be displayed".into()),
+            }
+        }));
+        page.full_refresh_requested = true;
+        worker.poll(&mut page, directory.path(), true);
+        assert!(page.saving);
+        release.send(()).unwrap();
+        wait_for_task(&worker);
+        worker.poll(&mut page, directory.path(), true);
+        assert!(!page.saving);
+        assert!(page.error.is_none(), "{:?}", page.error);
+        assert!(worker.is_pending());
+        wait_for_task(&worker);
+        worker.poll(&mut page, directory.path(), true);
+        assert_eq!(page.snapshot.unwrap().files[0].path, "first.txt");
     }
 
     #[test]
