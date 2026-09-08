@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.80.0] - 2026-09-08
+
 ### Added
 
 - Added bundled release notes below the welcome rabbit on the first eligible launch of each version. Use Page Up/Down for longer notes; global settings record the version only after every page is displayed. Resumed sessions and initial prompts leave notes unseen.
