@@ -15,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed falling rain from the welcome screen while keeping the animated logo and welcome content.
 - Sized the subagent viewer to 60% of terminal width and height, with a single typing row and no gap below the prompt. Its dark background matches the transcript while preserving card header/body colors and spacing.
 - Renamed the primary-agent config directory from `primary-agents` to `agents`. For the next few releases, launch automatically renames the old directory when `agents` is absent; existing destinations and legacy symlinks are left untouched.
 
