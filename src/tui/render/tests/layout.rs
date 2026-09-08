@@ -32,25 +32,28 @@ fn summary_tab_spinner_sits_above_label_and_tracks_summary_work() {
     }
 }
 #[test]
-fn modal_helpers_preserve_existing_centered_geometry() {
+fn modal_helpers_use_shared_centered_geometry() {
     let area = Rect::new(0, 0, 100, 30);
 
     assert_eq!(
         modal_rect(area, SYSTEM_PROMPT_MODAL),
-        Some(Rect::new(5, 3, 90, 24))
+        Some(Rect::new(10, 3, 80, 24))
     );
-    assert_eq!(system_prompt_text_area(area), Some(Rect::new(7, 6, 86, 19)));
+    assert_eq!(
+        system_prompt_text_area(area),
+        Some(Rect::new(12, 5, 76, 20))
+    );
     assert_eq!(
         sessions_modal_list_area(area),
-        Some(Rect::new(8, 7, 28, 17))
+        Some(Rect::new(13, 6, 24, 18))
     );
     assert_eq!(
         sessions_modal_preview_area(area),
-        Some(Rect::new(39, 7, 53, 17))
+        Some(Rect::new(40, 6, 47, 18))
     );
     assert_eq!(
         model_picker_list_area(area, true),
-        Some(Rect::new(12, 10, 76, 12))
+        Some(Rect::new(22, 10, 56, 12))
     );
     assert_eq!(modal_rect(Rect::new(0, 0, 10, 4), PICKER_MODAL), None);
 }
@@ -72,8 +75,8 @@ fn logout_confirmation_action_row_tracks_complete_target_geometry() {
         None
     );
     assert_eq!(
-        logout_confirmation_action_row_area(Rect::new(0, 0, 90, 7), label, provider_id),
-        Some(Rect::new(20, 4, 50, 1))
+        logout_confirmation_action_row_area(Rect::new(0, 0, 90, 20), label, provider_id),
+        Some(Rect::new(19, 12, 52, 1))
     );
     assert_eq!(
         logout_confirmation_action_row_area(

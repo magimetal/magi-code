@@ -352,7 +352,7 @@ fn picker_viewports_follow_each_modal_list_header() {
             .expect("subagents viewport")
             .visible_rows,
     ] {
-        assert_eq!(mcp_rows, rows.saturating_add(1));
+        assert_eq!(mcp_rows, rows);
     }
 }
 

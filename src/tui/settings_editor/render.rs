@@ -1,16 +1,19 @@
-use super::{FieldType, SettingsEditor, SettingsField, SettingsScope, TABS, value_text};
-use crate::tui::{activity::truncate_display_width, theme::MissionControlTheme};
+use super::{FieldType, SettingsEditor, SettingsField, TABS, value_text};
+use crate::tui::{
+    activity::truncate_display_width,
+    modal_container::{draw_modal_container, modal_area, modal_tab},
+    theme::MissionControlTheme,
+};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Margin, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, List, ListItem, ListState, Paragraph, Wrap},
 };
 
-const BROWSE_SHORTCUTS: &str =
-    "[Tab] Cycle tabs • [Enter] Edit field • [Ctrl-S] Save • [Esc] Close";
-const EDIT_SHORTCUTS: &str = "[Enter] Accept • [Esc] Cancel • Accept first, then [Ctrl-S] Save";
+const BROWSE_SHORTCUTS: &str = "[Ctrl-S] Save • [Enter] Edit • [Tab] tabs • [Ctrl-G] scope";
+const EDIT_SHORTCUTS: &str = "[Enter] Accept";
 
 fn wrapped_height(text: &str, width: u16) -> u16 {
     Paragraph::new(text)
@@ -19,15 +22,14 @@ fn wrapped_height(text: &str, width: u16) -> u16 {
         .min(usize::from(u16::MAX)) as u16
 }
 
-fn fit_rows(mut heights: [u16; 10], available: u16, editing: bool) -> [u16; 10] {
+fn fit_rows(mut heights: [u16; 8], available: u16, editing: bool) -> [u16; 8] {
     let mut excess = heights.iter().sum::<u16>().saturating_sub(available);
     // Drop whitespace and extra fields first; keep the selected field,
-    // description and complete shortcuts ahead of status and editor chrome.
+    // description ahead of status and editor chrome.
     for (index, minimum) in [
         (1, 0),
         (4, 0),
         (6, 0),
-        (8, 0),
         (2, 1),
         (3, if editing { 3 } else { 0 }),
         (7, 0),
@@ -35,10 +37,8 @@ fn fit_rows(mut heights: [u16; 10], available: u16, editing: bool) -> [u16; 10] 
         (3, 0),
         (5, 1),
         (0, 0),
-        (9, 1),
         (5, 0),
         (2, 0),
-        (9, 0),
     ] {
         let removed = heights[index].saturating_sub(minimum).min(excess);
         heights[index] -= removed;
@@ -47,12 +47,10 @@ fn fit_rows(mut heights: [u16; 10], available: u16, editing: bool) -> [u16; 10] 
     heights
 }
 
-fn modal_layout(area: Rect, editor: &SettingsEditor) -> (Rect, [u16; 10]) {
-    let width = area.width.saturating_sub(2).min(84);
-    let content_width = width.saturating_sub(4);
+fn modal_layout(area: Rect, editor: &SettingsEditor) -> (Rect, [u16; 8]) {
+    let default_area = modal_area(area, 60, 60);
+    let content_width = default_area.width.saturating_sub(4);
     let notice_height = 3;
-    let footer_height = wrapped_height(BROWSE_SHORTCUTS, content_width)
-        .max(wrapped_height(EDIT_SHORTCUTS, content_width));
     let description_height = editor
         .fields
         .iter()
@@ -82,20 +80,14 @@ fn modal_layout(area: Rect, editor: &SettingsEditor) -> (Rect, [u16; 10]) {
         description_height,
         1,
         notice_height,
-        0,
-        footer_height,
     ];
-    let height = heights
-        .iter()
-        .sum::<u16>()
-        .saturating_add(2)
-        .min(area.height.saturating_sub(2));
-    let area = Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
-    );
+    let needs_space = default_area.width < 76
+        || heights.iter().sum::<u16>().saturating_add(2) > default_area.height;
+    let area = if needs_space {
+        modal_area(area, 80, 80)
+    } else {
+        default_area
+    };
     (area, heights)
 }
 
@@ -145,32 +137,38 @@ pub(crate) fn draw(
     } else {
         ""
     };
-    let other_scope = match editor.scope {
-        SettingsScope::Global => SettingsScope::Project,
-        SettingsScope::Project => SettingsScope::Global,
+    let close_hint = if editor.busy {
+        None
+    } else if editor.editing.is_some() || editor.model_picker.is_some() {
+        Some("[Esc] cancel")
+    } else if editor.discard_armed {
+        Some("[Esc] discard")
+    } else if dirty {
+        Some("[Esc] confirm discard")
+    } else {
+        Some("[Esc] close")
     };
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .style(theme.panel_alt())
-        .border_style(theme.border(true))
-        .title(Line::from(vec![
-            Span::styled(
-                format!(" Settings • {}{status} ", editor.scope.label()),
-                Style::default()
-                    .fg(theme.text_title())
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!("[Ctrl-G] toggle to {} ", other_scope.label()),
-                Style::default().fg(theme.text_muted()),
-            ),
-        ]));
-    let inner = block.inner(area).inner(Margin {
+    let shortcuts = if editor.busy {
+        ""
+    } else if editor.editing.is_some() || editor.model_picker.is_some() {
+        EDIT_SHORTCUTS
+    } else if area.width < 56 {
+        "[Ctrl-S] Save [Enter] [Tab] [Ctrl-G]"
+    } else {
+        BROWSE_SHORTCUTS
+    };
+    let inner = draw_modal_container(
+        frame,
+        area,
+        format!("Settings • {}{status}", editor.scope.label()),
+        shortcuts,
+        theme,
+        close_hint,
+    )
+    .inner(Margin {
         horizontal: 1,
         vertical: 0,
     });
-    frame.render_widget(Clear, area);
-    frame.render_widget(block, area);
     let rows = content_rows(terminal_area, editor);
     frame.render_widget(
         Paragraph::new(tab_line(editor.tab, inner.width, theme)),
@@ -223,18 +221,6 @@ pub(crate) fn draw(
             )
             .wrap(Wrap { trim: true }),
         rows[7],
-    );
-    let shortcuts = if editor.editing.is_some() || editor.model_picker.is_some() {
-        EDIT_SHORTCUTS
-    } else {
-        BROWSE_SHORTCUTS
-    };
-    frame.render_widget(
-        Paragraph::new(shortcuts)
-            .centered()
-            .style(Style::default().fg(theme.text_primary()))
-            .wrap(Wrap { trim: true }),
-        rows[9],
     );
 }
 
@@ -296,18 +282,7 @@ fn tab_line(selected: usize, width: u16, theme: MissionControlTheme) -> Line<'st
     }
     let mut spans = vec![Span::raw(if start > 0 { "‹ " } else { "" })];
     for (index, name) in TABS.iter().enumerate().take(end).skip(start) {
-        let (label, style) = if index == selected {
-            (
-                format!("[{name}]"),
-                Style::default()
-                    .fg(theme.text_accent())
-                    .bg(theme.surface_selection())
-                    .add_modifier(Modifier::BOLD),
-            )
-        } else {
-            (format!(" {name} "), theme.muted(false))
-        };
-        spans.push(Span::styled(label, style));
+        spans.push(modal_tab(name, index == selected, theme));
         spans.push(Span::raw(" "));
     }
     if end < TABS.len() {

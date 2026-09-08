@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Unified Mission Control modal containers with Side-style plain borders and a shared primary background, names at the top left, state-aware Esc hints at the top right, and shortcuts on the bottom border. Normal modal sizes default to 60% × 60% and stay within 30–80% per dimension; diff comments use a compact 40% × 20% layout.
+- Shared Settings-style tabs with the subagent viewer and provider login flow; future login steps appear muted and cannot be skipped.
+
 ## [0.80.0] - 2026-09-08
 
 ### Added

@@ -1,5 +1,6 @@
 use super::super::*;
 use super::support::*;
+use crate::tui::state::ConnectProviderStage;
 
 #[test]
 fn connect_provider_exposes_oauth_copy_and_open_shortcuts_without_staging_fallback() {
@@ -242,11 +243,11 @@ fn logout_confirmation_requires_drawable_action_row_and_escape_always_closes() {
         ..Default::default()
     };
     state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
-    let area = ratatui::layout::Rect::new(0, 0, 90, 7);
+    let area = ratatui::layout::Rect::new(0, 0, 90, 20);
     let viewports = crate::tui::viewports::key_viewports(area, &state);
     assert_eq!(
         viewports.logout_confirmation_action_row,
-        Some(ratatui::layout::Rect::new(20, 4, 50, 1))
+        Some(ratatui::layout::Rect::new(19, 12, 52, 1))
     );
     assert!(matches!(
         handle_key_with_all_viewports(key(KeyCode::Enter), &mut state, viewports, &[]),
@@ -474,5 +475,24 @@ fn saving_connect_provider_ignores_escape_until_worker_finishes() {
     assert_eq!(
         state.modals.connect_provider.as_ref().unwrap().stage,
         crate::tui::state::ConnectProviderStage::Saving
+    );
+}
+
+#[test]
+fn login_step_tabs_do_not_allow_skipping_to_future_steps() {
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    for code in [KeyCode::Tab, KeyCode::Right, KeyCode::Char('3')] {
+        assert_eq!(handle_key(key(code), &mut state), InputAction::None);
+        assert_eq!(
+            state.modals.connect_provider.as_ref().unwrap().stage,
+            ConnectProviderStage::ChooseProvider
+        );
+    }
+    state.start_connect_oauth("openai-codex".into());
+    assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
+    assert_eq!(
+        state.modals.connect_provider.as_ref().unwrap().stage,
+        ConnectProviderStage::OAuth
     );
 }

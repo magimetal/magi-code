@@ -10,7 +10,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::Modifier,
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, Borders, Paragraph},
 };
 
 pub(super) fn columns(area: Rect) -> [Rect; 3] {
@@ -300,32 +300,11 @@ fn source_line<'a>(
 }
 
 fn dialog_area(area: Rect) -> Rect {
-    let width = area.width.min(96);
-    let height = area.height.min(9);
-    Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
-    )
+    crate::tui::modal_container::compact_modal_area(area, 40, 20)
 }
-pub(super) fn dialog_controls(area: Rect) -> (Rect, Rect) {
-    let inner = inner(dialog_area(area));
-    let action_height = inner.height.min(2);
-    (
-        Rect::new(
-            inner.x,
-            inner.y,
-            inner.width,
-            inner.height.saturating_sub(action_height + 1),
-        ),
-        Rect::new(
-            inner.x,
-            inner.bottom().saturating_sub(action_height),
-            inner.width,
-            action_height,
-        ),
-    )
+
+pub(super) fn dialog_text_area(area: Rect) -> Rect {
+    inner(dialog_area(area))
 }
 pub(crate) fn draw_dialog(frame: &mut Frame<'_>, state: &MissionControlState) {
     let Some(dialog) = &state.diff.dialog else {
@@ -333,7 +312,7 @@ pub(crate) fn draw_dialog(frame: &mut Frame<'_>, state: &MissionControlState) {
     };
     let area = dialog_area(frame.area());
     let theme = state.theme;
-    frame.render_widget(Clear, area);
+    let busy = state.diff.saving;
     let title = format!(
         "Comment {}:{} {}{}",
         sanitize_display_text(&dialog.path),
@@ -347,33 +326,30 @@ pub(crate) fn draw_dialog(frame: &mut Frame<'_>, state: &MissionControlState) {
             ""
         }
     );
-    frame.render_widget(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(title)
-            .style(theme.pane()),
-        area,
-    );
-    let (text, actions) = dialog_controls(frame.area());
-    dialog.editor.render_with_focus(frame, text, true, theme);
-    let mut hints = "[Alt-S] Save   [Esc] Cancel   [Alt-D] Discard".to_owned();
+    let mut hints = "[Alt-S] Save [Alt-D] Discard".to_owned();
     if dialog.id.is_some() {
         hints.push_str(if dialog.resolved {
-            "   [Alt-R] Reopen"
+            " [Alt-R] Reopen"
         } else {
-            "   [Alt-R] Resolve"
+            " [Alt-R] Resolve"
         });
     }
-    frame.render_widget(
-        Paragraph::new(hints)
-            .style(theme.pane().add_modifier(Modifier::DIM))
-            .alignment(ratatui::layout::Alignment::Center)
-            .wrap(Wrap { trim: true }),
-        actions,
-    );
-    if state.diff.saving {
-        footer(frame, area, "Saving…", theme);
+    let hotkeys = if busy {
+        "Saving…".to_owned()
     } else if let Some(error) = &state.diff.error {
-        footer(frame, area, error, theme);
-    }
+        sanitize_display_text(error)
+    } else {
+        hints
+    };
+    crate::tui::modal_container::draw_modal_container(
+        frame,
+        area,
+        title,
+        hotkeys,
+        theme,
+        (!busy).then_some("[Esc] close"),
+    );
+    dialog
+        .editor
+        .render_with_focus(frame, dialog_text_area(frame.area()), true, theme);
 }

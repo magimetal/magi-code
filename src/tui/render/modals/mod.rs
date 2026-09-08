@@ -1,11 +1,10 @@
 use super::super::theme::MissionControlTheme;
-use super::{
-    bordered_block, overlay_block_with_theme, overlay_text_area, render_overlay_fill_with_theme,
-};
+use super::{bordered_block, overlay_text_area};
+use crate::tui::modal_container::{draw_modal_container, modal_area};
 use ratatui::{
     Frame,
     layout::{Rect, Size},
-    widgets::{Clear, List, ListItem, ListState},
+    widgets::{List, ListItem, ListState},
 };
 use std::cell::RefCell;
 use tui_scrollview::ScrollView;
@@ -95,32 +94,31 @@ pub(in crate::tui::render) struct ModalSpec {
 #[derive(Debug, Clone, Copy)]
 pub(in crate::tui::render) enum ModalHeight {
     Ratio(u16, u16),
-    Fixed(u16),
 }
 
 pub(in crate::tui::render) const SYSTEM_PROMPT_MODAL: ModalSpec = ModalSpec {
     min_width: 12,
     min_height: 5,
-    width_ratio: (9, 10),
+    width_ratio: (4, 5),
     height: ModalHeight::Ratio(4, 5),
 };
 pub(super) const SESSIONS_MODAL: ModalSpec = ModalSpec {
     min_width: 12,
     min_height: 5,
-    width_ratio: (9, 10),
+    width_ratio: (4, 5),
     height: ModalHeight::Ratio(4, 5),
 };
 pub(in crate::tui::render) const PICKER_MODAL: ModalSpec = ModalSpec {
     min_width: 12,
     min_height: 5,
-    width_ratio: (4, 5),
+    width_ratio: (3, 5),
     height: ModalHeight::Ratio(3, 5),
 };
 pub(super) const CONFIRMATION_MODAL: ModalSpec = ModalSpec {
     min_width: 12,
     min_height: 5,
     width_ratio: (3, 5),
-    height: ModalHeight::Fixed(7),
+    height: ModalHeight::Ratio(3, 10),
 };
 pub(super) const CONNECT_PROVIDER_MODAL: ModalSpec = ModalSpec {
     min_width: 60,
@@ -133,25 +131,14 @@ pub(in crate::tui::render) fn modal_rect(area: Rect, spec: ModalSpec) -> Option<
     if area.width < spec.min_width || area.height < spec.min_height {
         return None;
     }
-    let width = area
-        .width
-        .saturating_mul(spec.width_ratio.0)
-        .saturating_div(spec.width_ratio.1)
-        .clamp(spec.min_width, area.width);
-    let height = match spec.height {
-        ModalHeight::Ratio(numerator, denominator) => area
-            .height
-            .saturating_mul(numerator)
-            .saturating_div(denominator)
-            .clamp(spec.min_height, area.height),
-        ModalHeight::Fixed(height) => height.min(area.height).max(spec.min_height),
+    let width_percent =
+        (u32::from(spec.width_ratio.0) * 100 / u32::from(spec.width_ratio.1)) as u16;
+    let height_percent = match spec.height {
+        ModalHeight::Ratio(numerator, denominator) => {
+            (u32::from(numerator) * 100 / u32::from(denominator)) as u16
+        }
     };
-    Some(Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    ))
+    Some(modal_area(area, width_percent, height_percent))
 }
 
 pub(super) fn modal_text_area(area: Rect, _title: &'static str, spec: ModalSpec) -> Option<Rect> {
@@ -159,19 +146,18 @@ pub(super) fn modal_text_area(area: Rect, _title: &'static str, spec: ModalSpec)
     Some(overlay_text_area(bordered_block().inner(modal)))
 }
 
-pub(super) fn draw_modal_panel(
+pub(super) fn draw_modal_panel_with_hotkeys(
     frame: &mut Frame<'_>,
     area: Rect,
     title: &'static str,
     spec: ModalSpec,
     theme: MissionControlTheme,
+    hotkeys: &str,
+    close_hint: Option<&str>,
 ) -> Option<Rect> {
     let modal = modal_rect(area, spec)?;
-    frame.render_widget(Clear, modal);
-    let block = overlay_block_with_theme(theme, title);
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    Some(render_overlay_fill_with_theme(frame, inner, theme))
+    let inner = draw_modal_container(frame, modal, title, hotkeys, theme, close_hint);
+    Some(overlay_text_area(inner))
 }
 
 pub(super) fn block_inner(area: Rect) -> Rect {

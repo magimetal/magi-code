@@ -1,4 +1,5 @@
 use super::*;
+use crate::tui::render::modals::modal_text_area;
 
 #[test]
 fn sessions_modal_renders_title_help_current_marker_and_selection() {
@@ -33,7 +34,10 @@ fn sessions_modal_renders_title_help_current_marker_and_selection() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(rendered.contains("Sessions"), "{rendered}");
-    assert!(rendered.contains("Mouse wheel scroll"), "{rendered}");
+    assert!(
+        rendered.contains("[Tab] focus • [↑/↓] move/scroll"),
+        "{rendered}"
+    );
     assert!(rendered.contains("● current abcd...efgh"), "{rendered}");
     assert!(rendered.contains(">           wxyz...lmno"), "{rendered}");
 }
@@ -104,7 +108,7 @@ fn skills_modal_renders_title_toggles_help_selection_and_empty_state() {
     assert!(rendered.contains("Skills"), "{rendered}");
     assert!(rendered.contains("[x] enabled-skill (test)"), "{rendered}");
     assert!(rendered.contains("[ ] disabled-skill (test)"), "{rendered}");
-    assert!(rendered.contains("[Up]/[Down] move"), "{rendered}");
+    assert!(rendered.contains("[↑/↓] move"), "{rendered}");
     assert!(
         rendered.contains("> [ ] disabled-skill (test)"),
         "{rendered}"
@@ -243,17 +247,17 @@ fn connect_provider_modal_stages_render_at_80x24_and_exact_minimum() {
         (
             crate::tui::state::ConnectProviderStage::ChooseProvider,
             "Choose a provider",
-            Some("[Up]/[Down] move"),
+            Some("[↑/↓] move"),
         ),
         (
             crate::tui::state::ConnectProviderStage::ConfigureCustom,
             "Configure custom provider metadata",
-            Some("[Tab] next field"),
+            Some("[Tab/Shift-Tab] field"),
         ),
         (
             crate::tui::state::ConnectProviderStage::AnthropicGuidance,
             "Anthropic uses an API key",
-            Some("[Enter] back to providers"),
+            Some("[Enter] providers"),
         ),
         (
             crate::tui::state::ConnectProviderStage::OAuth,
@@ -287,7 +291,7 @@ fn connect_provider_modal_stages_render_at_80x24_and_exact_minimum() {
             ratatui::layout::Rect::new(0, 0, 60, 18),
             CONNECT_PROVIDER_MODAL,
         ),
-        Some(ratatui::layout::Rect::new(0, 0, 60, 18))
+        Some(ratatui::layout::Rect::new(6, 2, 48, 14))
     );
 
     for (stage, content, controls) in cases {
@@ -312,6 +316,26 @@ fn connect_provider_modal_stages_render_at_80x24_and_exact_minimum() {
                 rendered.contains(content),
                 "stage={stage:?} size={width}x{height}: {rendered}"
             );
+            let modal = modal_rect(Rect::new(0, 0, width, height), CONNECT_PROVIDER_MODAL).unwrap();
+            let buffer = terminal.backend().buffer();
+            let row = |y| {
+                (modal.x..modal.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            assert_eq!(buffer[(modal.x, modal.y)].symbol(), "┌");
+            assert_eq!(
+                buffer[(modal.x + 1, modal.y + 1)].bg,
+                state.theme.app().bg.unwrap()
+            );
+            assert_eq!(
+                row(modal.y).contains("[Esc]"),
+                stage != crate::tui::state::ConnectProviderStage::Saving
+            );
+            if let Some(controls) = controls {
+                assert!(row(modal.bottom() - 1).contains(controls));
+                assert!((modal.y + 1..modal.bottom() - 1).all(|y| !row(y).contains(controls)));
+            }
             if let Some(controls) = controls {
                 assert!(
                     rendered.contains(controls),
@@ -384,11 +408,24 @@ fn connect_provider_oauth_modal_wraps_long_url_and_shows_keyboard_actions() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(rendered.contains("[Ctrl-Y] copy URL"));
-    assert!(rendered.contains("[Ctrl-O] open browser"));
+    assert!(rendered.contains("[Ctrl-O] browser"));
     assert!(rendered.contains("Manual fallback is transient and redacted."));
     assert!(rendered.contains("OAuth redirect or code"));
     assert!(rendered.contains("paste redirect URL or authorization code"));
-    assert!(rendered.contains("originator=pi"));
+    let text_area = modal_text_area(
+        Rect::new(0, 0, 80, 24),
+        "Connect Provider",
+        CONNECT_PROVIDER_MODAL,
+    )
+    .unwrap();
+    let lines = rendered_text_in_area(terminal.backend().buffer(), text_area);
+    let url_lines = lines
+        .lines()
+        .skip_while(|line| !line.starts_with("URL: "))
+        .take(3)
+        .map(str::trim_end)
+        .collect::<String>();
+    assert_eq!(url_lines, format!("URL: {url}"));
     assert_eq!(rendered.matches("https://auth.openai.com").count(), 1);
 }
 
@@ -514,21 +551,30 @@ fn render_logout_confirmation_requires_complete_target_before_action_row() {
     let provider_id = "openai-codex";
     state.open_logout_confirmation(provider_id.to_string(), label.to_string());
 
-    for (width, action_visible) in [(12, false), (89, false), (90, true)] {
-        let area = Rect::new(0, 0, width, 7);
+    for (width, height, action_visible) in [
+        (12, 7, false),
+        (89, 7, false),
+        (80, 20, true),
+        (90, 20, true),
+    ] {
+        let area = Rect::new(0, 0, width, height);
         let backend = TestBackend::new(area.width, area.height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
 
         let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
-        assert!(rendered.contains("Remove"), "{width}x7: {rendered}");
+        if action_visible {
+            assert!(rendered.contains("Remove"), "{width}x{height}: {rendered}");
+        }
         let action_area = logout_confirmation_action_row_area(area, label, provider_id);
         if action_visible {
             let action_area = action_area.expect("action row geometry at the visible boundary");
             assert!(
-                rendered_text_in_area(terminal.backend().buffer(), action_area).contains("[Enter]"),
-                "{width}x7: {rendered}"
+                rendered_text_in_area(terminal.backend().buffer(), action_area)
+                    .contains("[Enter] remove local auth"),
+                "{width}x{height}: {rendered}"
             );
+            assert!(rendered.contains("[Esc] cancel"));
         } else {
             assert!(action_area.is_none());
             assert!(!rendered.contains("[Enter] remove local auth"));

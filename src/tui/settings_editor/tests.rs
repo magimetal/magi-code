@@ -245,7 +245,14 @@ fn settings_editor_narrow_window_keeps_selected_tab_and_field_visible() {
             .collect();
         assert!(text.contains("[Agent settings]"), "{text}");
         assert!(text.contains("Subagent stream timeout"), "{text}");
-        assert!(text.contains("[Ctrl-S] Save"), "{text}");
+        assert!(
+            text.contains(if editing {
+                "[Enter] Accept"
+            } else {
+                "[Ctrl-S] Save"
+            }),
+            "{text}"
+        );
     }
 }
 
@@ -281,7 +288,7 @@ fn settings_editor_keeps_centered_bounds_across_tabs_editing_and_notices() {
                     let bottom = occupied.iter().map(|p| p.1).max().unwrap();
                     let bounds = (left, right, top, bottom);
                     assert_eq!(bounds, *expected_bounds.get_or_insert(bounds));
-                    assert_eq!(right - left + 1, (width - 2).min(84));
+                    assert!([width * 60 / 100, width * 80 / 100].contains(&(right - left + 1)));
                     assert!(bottom - top < height - 2);
                     assert_eq!(left, width - right - 1);
                     assert!((i32::from(top) - i32::from(height - bottom - 1)).abs() <= 1);
@@ -310,7 +317,8 @@ fn settings_editor_long_unicode_text_scrolls_with_edit_cursor() {
             .map(|cell| cell.symbol())
             .collect();
         assert!(text.contains(expected), "{text}");
-        assert!(text.contains("[Enter] Accept • [Esc] Cancel"), "{text}");
+        assert!(text.contains("[Enter] Accept"), "{text}");
+        assert!(text.contains("[Esc] cancel"), "{text}");
         assert!(text.contains("editing"), "{text}");
         let cursor =
             ratatui::backend::Backend::get_cursor_position(terminal.backend_mut()).unwrap();
@@ -347,7 +355,7 @@ fn settings_editor_every_tab_keeps_last_field_visible_when_short() {
         assert!(text.contains(&format!("[{name}]")), "{text}");
         assert!(text.contains(label), "{text}");
         assert!(text.contains("[Ctrl-S]"), "{text}");
-        assert!(text.contains("[Esc] Close"), "{text}");
+        assert!(text.contains("[Esc] close"), "{text}");
     }
 }
 
@@ -592,7 +600,7 @@ fn settings_editor_initial_notice_matches_scope() {
 }
 
 #[test]
-fn settings_editor_description_spacing_and_wrapped_shortcuts() {
+fn settings_editor_description_and_actions_stay_inside_shared_shell() {
     let editor = ready_editor();
     for width in [50, 88, 200] {
         let mut terminal = Terminal::new(TestBackend::new(width, 80)).unwrap();
@@ -600,97 +608,39 @@ fn settings_editor_description_spacing_and_wrapped_shortcuts() {
             .draw(|frame| draw(frame, frame.area(), &editor))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        let left = (width - width.saturating_sub(2).min(84)) / 2 + 2;
-        let right = width - left;
-        let lines: Vec<String> = (0..80)
-            .map(|y| {
-                (left..right)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-                    .trim()
-                    .to_owned()
-            })
+        let rows: Vec<String> = (0..80)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
             .collect();
-        let description = lines
+        let top = rows
             .iter()
-            .position(|line| line.contains(" Description"))
+            .position(|row| row.contains("Settings"))
             .unwrap();
+        let bottom = rows.iter().rposition(|row| row.contains('└')).unwrap();
+        assert!(rows[top].contains('┌'));
+        assert!(rows[top].contains("[Esc] close"));
+        assert!(rows[bottom].contains("[Ctrl-S] Save"));
         assert!(
-            lines[description]
-                .contains(&format!("{} Description", editor.visible_fields()[0].label))
-        );
-        assert!(
-            lines[description - 2..description]
+            rows[top + 1..bottom]
                 .iter()
-                .all(String::is_empty)
+                .all(|row| !row.contains("[Ctrl-S]"))
         );
-        let bottom = (description + 1..lines.len())
-            .find(|&row| lines[row].contains('└'))
-            .unwrap();
-        assert!(lines[bottom + 1].is_empty());
-        assert_eq!(lines[bottom + 2], "You are editing global settings.");
-        let footer = lines
-            .iter()
-            .position(|line| line.starts_with("[Tab] Cycle tabs"))
-            .unwrap();
-        assert_eq!(
-            footer,
-            bottom + 5,
-            "footer must immediately follow the three status rows"
+        assert!(
+            rows[top + 1..bottom]
+                .iter()
+                .any(|row| row.contains("Description"))
         );
-        let footer_text = lines[footer..]
-            .iter()
-            .take_while(|line| !line.starts_with('─'))
-            .filter(|line| !line.is_empty())
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert_eq!(
-            footer_text,
-            "[Tab] Cycle tabs • [Enter] Edit field • [Ctrl-S] Save • [Esc] Close"
-        );
-        for y in footer..footer + if width == 50 { 2 } else { 1 } {
-            let occupied: Vec<_> = (left..right)
-                .filter(|&x| buffer[(x, y as u16)].symbol() != " ")
-                .collect();
-            let start = occupied[0] - left;
-            let end = right - occupied.last().unwrap() - 1;
-            assert!(start.abs_diff(end) <= 1, "footer is not centered");
-        }
         let theme = crate::tui::state::MissionControlState::default().theme;
-        assert_eq!(buffer[(left, footer as u16)].fg, theme.text_primary());
         assert_eq!(
-            buffer[(left, footer as u16)].bg,
-            buffer[(left, (footer - 1) as u16)].bg
-        );
-        assert_eq!(
-            buffer[(left + 1, (description + 1) as u16)].bg,
-            buffer[(left, (description - 1) as u16)].bg
-        );
-        let modal_background = buffer[(left, (description - 1) as u16)].bg;
-        for y in description..=bottom {
-            for x in left..right {
-                assert_eq!(buffer[(x, y as u16)].bg, modal_background);
-            }
-        }
-        assert_eq!(
-            buffer[(left, description as u16)].fg,
-            theme.border_alternate()
-        );
-        assert_eq!(
-            buffer[(left + 1, description as u16)].fg,
-            theme.text_title()
+            buffer[(width / 2, (top + 1) as u16)].bg,
+            theme.app().bg.unwrap()
         );
     }
 }
 
 #[test]
-fn settings_editor_scope_shortcut_is_only_in_title() {
+fn settings_editor_scope_shortcut_is_only_in_bottom_border() {
     let mut editor = ready_editor();
-    for (scope, other) in [
-        (SettingsScope::Global, "Project"),
-        (SettingsScope::Project, "Global"),
-    ] {
+    for scope in [SettingsScope::Global, SettingsScope::Project] {
         assert_eq!(editor.scope, scope);
         let mut terminal = Terminal::new(TestBackend::new(100, 80)).unwrap();
         terminal.draw(|f| draw(f, f.area(), &editor)).unwrap();
@@ -701,27 +651,18 @@ fn settings_editor_scope_shortcut_is_only_in_title() {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(text.contains(&format!(
-            "Settings • {} [Ctrl-G] toggle to {other}",
-            scope.label()
-        )));
+        assert!(text.contains(&format!("Settings • {}", scope.label())));
         assert_eq!(text.matches("[Ctrl-G]").count(), 1);
         let buffer = terminal.backend().buffer();
-        let theme = crate::tui::state::MissionControlState::default().theme;
-        let hint_start = buffer
-            .content
-            .windows(8)
-            .position(|cells| {
-                cells.iter().map(|cell| cell.symbol()).collect::<String>() == "[Ctrl-G]"
+        let row = (0..80)
+            .map(|y| {
+                (0..100)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
             })
+            .find(|row| row.contains("[Ctrl-G]"))
             .unwrap();
-        for cell in
-            &buffer.content[hint_start..hint_start + format!("[Ctrl-G] toggle to {other}").len()]
-        {
-            assert_eq!(cell.fg, theme.text_muted());
-            assert_eq!(cell.bg, buffer.content[hint_start - 1].bg);
-            assert!(!cell.modifier.contains(ratatui::style::Modifier::BOLD));
-        }
+        assert!(row.contains('└'));
         let EditorRequest::Load(next) =
             editor.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL))
         else {
@@ -753,20 +694,20 @@ fn settings_editor_status_is_centered_with_semantic_foreground_and_modal_backgro
                     .contains(notice)
             })
             .unwrap();
-        let start = (10..90).find(|&x| buffer[(x, y)].symbol() != " ").unwrap();
-        let end = (10..90).rfind(|&x| buffer[(x, y)].symbol() != " ").unwrap();
-        assert!((start - 10).abs_diff(89 - end) <= 1);
+        let start = (11..89).find(|&x| buffer[(x, y)].symbol() != " ").unwrap();
+        let end = (11..89).rfind(|&x| buffer[(x, y)].symbol() != " ").unwrap();
+        assert!((start - 11).abs_diff(88 - end) <= 1);
         for x in start..=end {
             let cell = &buffer[(x, y)];
             assert_eq!(cell.fg, theme.text_status());
-            assert_eq!(cell.bg, theme.surface_panel_alt());
+            assert_eq!(cell.bg, theme.app().bg.unwrap());
             assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
         }
     }
 }
 
 #[test]
-fn settings_editor_tab_hint_starts_footer_and_preserves_active_tab_when_narrow() {
+fn settings_editor_save_hint_starts_footer_and_preserves_active_tab_when_narrow() {
     let mut editor = ready_editor();
     for width in [30, 50, 64, 80, 120] {
         for (tab, name) in TABS.iter().enumerate() {
@@ -787,15 +728,15 @@ fn settings_editor_tab_hint_starts_footer_and_preserves_active_tab_when_narrow()
             assert!(lines.iter().all(|line| !line.contains("Shift-Tab")));
             let footer = lines
                 .iter()
-                .position(|line| line.contains("[Tab] Cycle tabs"))
+                .position(|line| line.contains("[Ctrl-S] Save"))
                 .unwrap();
             assert!(footer > tab_row);
             assert!(
                 lines[footer]
-                    .trim_matches(|c: char| c.is_whitespace() || c == '│')
-                    .starts_with("[Tab] Cycle tabs")
+                    .trim_matches(|c: char| c.is_whitespace() || c == '└')
+                    .starts_with("[Ctrl-S] Save")
             );
-            if width >= 80 {
+            if width >= 120 {
                 for label in TABS {
                     assert!(lines[tab_row].contains(label));
                 }
@@ -962,4 +903,31 @@ fn models_settings_tab_entry_uses_cached_rows_without_refreshing() {
             EditorRequest::RefreshCatalog
         ));
     }
+}
+
+#[test]
+fn settings_escape_border_matches_busy_dirty_and_editing_actions() {
+    let mut editor = ready_editor();
+    let render = |editor: &SettingsEditor| {
+        let mut terminal = Terminal::new(TestBackend::new(140, 50)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, frame.area(), editor))
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+    assert!(render(&editor).contains("[Esc] close"));
+    editor.key(key(KeyCode::Enter));
+    assert!(render(&editor).contains("[Esc] confirm discard"));
+    editor.key(key(KeyCode::Esc));
+    assert!(render(&editor).contains("[Esc] discard"));
+    editor.editing = Some(SingleLineField::plain());
+    assert!(render(&editor).contains("[Esc] cancel"));
+    editor.busy = true;
+    assert!(!render(&editor).contains("[Esc]"));
 }

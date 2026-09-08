@@ -1,5 +1,6 @@
 use super::{
-    PICKER_MODAL, draw_modal_panel, picker_list_area, picker_modal_list_area, render_picker_list,
+    PICKER_MODAL, draw_modal_panel_with_hotkeys, picker_list_area, picker_modal_list_area,
+    render_picker_list,
 };
 use crate::tui::state::MissionControlState;
 use ratatui::{
@@ -20,19 +21,22 @@ pub(in crate::tui::render) fn draw_mcp_modal(
         return;
     };
     let theme = state.theme;
-    let Some(a) = draw_modal_panel(frame, area, "MCP Servers", PICKER_MODAL, theme) else {
+    let Some(a) = draw_modal_panel_with_hotkeys(
+        frame,
+        area,
+        "MCP Servers",
+        PICKER_MODAL,
+        theme,
+        "[↑/↓] move • [Enter] toggle next launch",
+        Some("[Esc] close"),
+    ) else {
         return;
     };
     if a.height == 0 {
         return;
     }
     frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "[Up]/[Down] • [Enter] toggle next launch • [Esc] close • default: off",
-            theme.muted(false),
-        ))
-        .style(theme.muted(false)),
+        Paragraph::new("default: off").style(theme.muted(false)),
         Rect::new(a.x, a.y, a.width, 1),
     );
     let Some(list_area) = picker_list_area(a, 1) else {

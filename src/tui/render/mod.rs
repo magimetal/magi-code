@@ -792,27 +792,6 @@ fn inset_when_space_allows(area: Rect, horizontal: u16, vertical: u16) -> Rect {
     })
 }
 
-#[cfg(test)]
-#[expect(dead_code)]
-pub(super) fn render_overlay_fill(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
-    render_overlay_fill_with_theme(frame, block_inner, MissionControlTheme::default())
-}
-
-pub(super) fn render_overlay_fill_with_theme(
-    frame: &mut Frame<'_>,
-    block_inner: Rect,
-    theme: MissionControlTheme,
-) -> Rect {
-    frame.render_widget(Block::default().style(theme.panel_alt()), block_inner);
-    overlay_text_area(block_inner)
-}
-
-#[cfg(test)]
-#[expect(dead_code)]
-pub(super) fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
-    render_overlay_fill_horizontal_with_theme(frame, block_inner, MissionControlTheme::default())
-}
-
 pub(super) fn render_overlay_fill_horizontal_with_theme(
     frame: &mut Frame<'_>,
     block_inner: Rect,

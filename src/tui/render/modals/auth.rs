@@ -1,9 +1,10 @@
 use super::{
-    CONFIRMATION_MODAL, CONNECT_PROVIDER_MODAL, PICKER_MODAL, draw_modal_panel, modal_text_area,
-    picker_modal_list_area,
+    CONFIRMATION_MODAL, CONNECT_PROVIDER_MODAL, PICKER_MODAL, draw_modal_panel_with_hotkeys,
+    modal_rect, modal_text_area, picker_modal_list_area,
 };
 use crate::tui::{
     PADDED_INLINE_SEPARATOR,
+    modal_container::modal_tab,
     single_line_field::SingleLineField,
     state::{ConnectProviderField, ConnectProviderStage, MissionControlState},
 };
@@ -14,8 +15,56 @@ use ratatui::{
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
 use tui_scrollview::ScrollView;
+fn connect_provider_text_area(area: Rect) -> Option<Rect> {
+    let mut area = modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)?;
+    area.y = area.y.saturating_add(1);
+    area.height = area.height.saturating_sub(1);
+    Some(area)
+}
+
+fn connect_provider_tabs(
+    connect: &crate::tui::state::ConnectProviderState,
+    theme: crate::tui::theme::MissionControlTheme,
+) -> Line<'static> {
+    use ConnectProviderStage::*;
+    let (labels, selected): (&[&str], usize) = match connect.stage {
+        ChooseProvider => (&["Provider", "Setup", "Result"], 0),
+        ConfigureCustom => (&["Provider", "Details", "Save", "Result"], 1),
+        ReplacementConfirmation => (&["Provider", "Details", "Replace", "Result"], 2),
+        Saving => (&["Provider", "Details", "Save", "Result"], 2),
+        AnthropicGuidance => (&["Provider", "Environment key"], 1),
+        OAuth => (&["Provider", "Authorize", "Result"], 1),
+        Success => (&["Provider", "Setup", "Connected"], 2),
+        Error => (&["Provider", "Setup", "Error"], 2),
+    };
+    Line::from(
+        labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| modal_tab(label, index == selected, theme))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn connect_provider_hints(stage: ConnectProviderStage) -> (&'static str, Option<&'static str>) {
+    use ConnectProviderStage::*;
+    match stage {
+        ChooseProvider => ("[↑/↓] move  [Enter] connect", Some("[Esc] close")),
+        ConfigureCustom => ("[Enter] save  [Tab/Shift-Tab] field", Some("[Esc] cancel")),
+        AnthropicGuidance => ("[Enter] providers", Some("[Esc] close")),
+        OAuth => (
+            "[Ctrl-Y] copy URL  [Ctrl-O] browser  [Enter] submit",
+            Some("[Esc] cancel"),
+        ),
+        ReplacementConfirmation => ("[Enter] replace", Some("[Esc] back to form")),
+        Saving => ("", None),
+        Success => ("[Enter] close", Some("[Esc] close")),
+        Error => ("[Enter] retry  [Backspace] back", Some("[Esc] close")),
+    }
+}
+
 pub(crate) fn connect_provider_modal_visible(area: Rect) -> bool {
-    modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL).is_some()
+    connect_provider_text_area(area).is_some_and(|area| area.height > 0 && area.width > 0)
 }
 
 pub(crate) fn connect_provider_custom_field_visible(area: Rect) -> bool {
@@ -23,7 +72,7 @@ pub(crate) fn connect_provider_custom_field_visible(area: Rect) -> bool {
 }
 
 fn connect_provider_custom_field_area(area: Rect) -> Option<Rect> {
-    let text_area = modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)?;
+    let text_area = connect_provider_text_area(area)?;
     if text_area.width == 0 || text_area.height < 3 {
         return None;
     }
@@ -40,16 +89,14 @@ fn connect_provider_custom_field_area(area: Rect) -> Option<Rect> {
 }
 
 pub(crate) fn connect_provider_oauth_controls_visible(area: Rect) -> bool {
-    modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)
+    connect_provider_text_area(area)
         .is_some_and(|text_area| text_area.width > 0 && text_area.height >= 2)
 }
 
 pub(crate) fn connect_provider_oauth_fallback_visible(area: Rect) -> bool {
-    modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)
+    connect_provider_text_area(area)
         .is_some_and(|text_area| text_area.width > 0 && text_area.height >= 6)
 }
-
-const LOGOUT_CONFIRMATION_SPACING_ROWS: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LogoutConfirmationLayout {
@@ -60,8 +107,8 @@ struct LogoutConfirmationLayout {
 /// Returns the drawable row for the logout confirmation action.
 ///
 /// The target is wrapped using the same paragraph geometry as the renderer.
-/// Confirmation stays disabled unless the complete target, spacing row, and
-/// action row fit in the modal text area.
+/// Confirmation stays disabled unless the complete target fits and the bottom
+/// border has room for the action hint.
 pub(crate) fn logout_confirmation_action_row_area(
     area: Rect,
     label: &str,
@@ -82,21 +129,16 @@ fn logout_confirmation_layout(
 
     let target = logout_confirmation_target_paragraph(label, provider_id);
     let target_rows = target.line_count(text_area.width);
-    let required_rows = target_rows
-        .saturating_add(usize::from(LOGOUT_CONFIRMATION_SPACING_ROWS))
-        .saturating_add(1);
-    if required_rows > usize::from(text_area.height) {
+    let modal = modal_rect(area, CONFIRMATION_MODAL)?;
+    if target_rows > usize::from(text_area.height) || modal.width < 28 {
         return None;
     }
 
     let target_height = target_rows as u16;
-    let action_y = text_area
-        .y
-        .saturating_add(target_height)
-        .saturating_add(LOGOUT_CONFIRMATION_SPACING_ROWS);
+    let action_y = modal.bottom().saturating_sub(1);
     Some(LogoutConfirmationLayout {
         target_area: Rect::new(text_area.x, text_area.y, text_area.width, target_height),
-        action_row_area: Rect::new(text_area.x, action_y, text_area.width, 1),
+        action_row_area: Rect::new(modal.x + 1, action_y, modal.width.saturating_sub(2), 1),
     })
 }
 
@@ -108,7 +150,7 @@ fn logout_confirmation_target_paragraph(label: &str, provider_id: &str) -> Parag
 }
 
 pub(crate) fn connect_provider_choice_list_area(area: Rect) -> Option<Rect> {
-    let text_area = modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)?;
+    let text_area = connect_provider_text_area(area)?;
     if text_area.height <= 2 {
         return None;
     }
@@ -129,13 +171,28 @@ pub(in crate::tui::render) fn draw_connect_provider(
         return;
     };
     let theme = state.theme;
-    let Some(text_area) = draw_modal_panel(
+    let (hotkeys, close_hint) = connect_provider_hints(connect.stage);
+    let Some(shell_text_area) = draw_modal_panel_with_hotkeys(
         frame,
         area,
         "Connect Provider",
         CONNECT_PROVIDER_MODAL,
         theme,
+        hotkeys,
+        close_hint,
     ) else {
+        return;
+    };
+    frame.render_widget(
+        Paragraph::new(connect_provider_tabs(connect, theme)),
+        Rect::new(
+            shell_text_area.x,
+            shell_text_area.y,
+            shell_text_area.width,
+            shell_text_area.height.min(1),
+        ),
+    );
+    let Some(text_area) = connect_provider_text_area(area) else {
         return;
     };
     if text_area.height == 0 {
@@ -162,7 +219,6 @@ pub(in crate::tui::render) fn draw_connect_provider(
             text_area,
             "Saving provider configuration…",
             "Saving is in progress. Please wait while provider metadata is written outside the UI thread.",
-            None,
             theme,
         ),
         ConnectProviderStage::Success => draw_connect_provider_message(
@@ -173,7 +229,6 @@ pub(in crate::tui::render) fn draw_connect_provider(
                 .success
                 .as_deref()
                 .unwrap_or("Provider configuration is ready."),
-            Some("[Enter] close  [Esc] close"),
             theme,
         ),
         ConnectProviderStage::Error => draw_connect_provider_message(
@@ -184,7 +239,6 @@ pub(in crate::tui::render) fn draw_connect_provider(
                 .error
                 .as_deref()
                 .unwrap_or("The provider could not be connected."),
-            Some("[Enter] retry  [Backspace] back  [Esc] close"),
             theme,
         ),
     }
@@ -198,12 +252,7 @@ fn draw_connect_provider_choice(
 ) {
     let theme = state.theme;
     frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "Choose a provider  [Up]/[Down] move  [Enter] connect  [Esc] cancel",
-            theme.pane(),
-        ))
-        .style(theme.pane()),
+        Paragraph::new("Choose a provider").style(theme.app()),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     if text_area.height < 3 {
@@ -302,16 +351,6 @@ fn draw_connect_provider_custom(
     if text_area.height < 2 {
         return;
     }
-    let footer_y = bottom.saturating_sub(1);
-    frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "[Tab] next field  [Shift-Tab] previous  [Enter] save  [Esc] cancel",
-            theme.pane(),
-        ))
-        .style(theme.pane()),
-        Rect::new(text_area.x, footer_y, text_area.width, 1),
-    );
     if text_area.height < 3 {
         return;
     }
@@ -412,12 +451,6 @@ fn draw_connect_provider_guidance(
             "Set/export the key, then reopen /login: {}",
             connect.instructions
         ))),
-        Line::from(Span::raw("")),
-        super::super::hotkey_line_with_theme(
-            theme,
-            "[Enter] back to providers  [Esc] close",
-            theme.pane(),
-        ),
     ];
     frame.render_widget(
         Paragraph::new(lines)
@@ -441,16 +474,6 @@ fn draw_connect_provider_oauth(
         );
         return;
     }
-    let footer_y = bottom.saturating_sub(1);
-    frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "[Ctrl-Y] copy URL  [Ctrl-O] open browser  [Esc] cancel",
-            theme.pane(),
-        ))
-        .style(theme.pane()),
-        Rect::new(text_area.x, footer_y, text_area.width, 1),
-    );
     if text_area.height < 6 {
         let lines = if connect.instructions.is_empty() {
             vec![Line::from(Span::raw("Waiting for OAuth instructions…"))]
@@ -465,16 +488,11 @@ fn draw_connect_provider_oauth(
             Paragraph::new(lines)
                 .style(theme.pane())
                 .wrap(Wrap { trim: false }),
-            Rect::new(
-                text_area.x,
-                text_area.y,
-                text_area.width,
-                footer_y.saturating_sub(text_area.y),
-            ),
+            Rect::new(text_area.x, text_area.y, text_area.width, text_area.height),
         );
         return;
     }
-    let field_y = bottom.saturating_sub(4);
+    let field_y = bottom.saturating_sub(3);
     let notice_y = field_y.saturating_sub(1);
     let mut lines = Vec::new();
     if connect.url.is_empty() {
@@ -486,10 +504,8 @@ fn draw_connect_provider_oauth(
         );
     } else {
         lines.extend([
-            Line::from(Span::raw("Open the URL in your browser, or use [Ctrl-O].")),
-            Line::from(Span::raw(
-                "If needed, paste the redirect URL or authorization code below.",
-            )),
+            Line::from(Span::raw("Open the URL in your browser.")),
+            Line::from(Span::raw("Paste a redirect URL or code below if needed.")),
         ]);
         lines.extend(wrapped_prefixed_lines(
             "URL: ",
@@ -546,12 +562,6 @@ fn draw_connect_provider_replacement(
                 .map(safe_api_key_env_var_display)
                 .unwrap_or("not required")
         ))),
-        Line::from(Span::raw("")),
-        super::super::hotkey_line_with_theme(
-            theme,
-            "[Enter] replace  [Esc] back to form",
-            theme.pane(),
-        ),
     ];
     frame.render_widget(
         Paragraph::new(lines)
@@ -566,31 +576,12 @@ fn draw_connect_provider_message(
     text_area: Rect,
     heading: &str,
     message: &str,
-    footer: Option<&str>,
     theme: crate::tui::theme::MissionControlTheme,
 ) {
     if text_area.height == 0 {
         return;
     }
-    let bottom = text_area.y.saturating_add(text_area.height);
-    let footer_y = bottom.saturating_sub(1);
-    let has_footer = footer.is_some() && text_area.height >= 2;
-    if has_footer {
-        frame.render_widget(
-            Paragraph::new(super::super::hotkey_line_with_theme(
-                theme,
-                footer.unwrap_or_default(),
-                theme.pane(),
-            ))
-            .style(theme.pane()),
-            Rect::new(text_area.x, footer_y, text_area.width, 1),
-        );
-    }
-    let body_height = if has_footer {
-        footer_y.saturating_sub(text_area.y)
-    } else {
-        text_area.height
-    };
+    let body_height = text_area.height;
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(Span::raw(heading)),
@@ -625,20 +616,22 @@ pub(in crate::tui::render) fn draw_logout_picker(
         return;
     };
     let theme = state.theme;
-    let Some(text_area) = draw_modal_panel(frame, area, "Logout Providers", PICKER_MODAL, theme)
-    else {
+    let Some(text_area) = draw_modal_panel_with_hotkeys(
+        frame,
+        area,
+        "Logout Providers",
+        PICKER_MODAL,
+        theme,
+        "[↑/↓] move  [Enter] remove local auth",
+        Some("[Esc] close"),
+    ) else {
         return;
     };
     if text_area.height == 0 {
         return;
     }
     frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "[Enter] remove local auth  [Esc] cancel",
-            theme.muted(false),
-        ))
-        .style(theme.muted(false)),
+        Paragraph::new("Choose a provider").style(theme.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     let mut list_y = text_area.y.saturating_add(1);
@@ -705,29 +698,29 @@ pub(in crate::tui::render) fn draw_logout_confirmation(
         return;
     };
     let theme = state.theme;
-    let Some(text_area) =
-        draw_modal_panel(frame, area, "Confirm Logout", CONFIRMATION_MODAL, theme)
-    else {
+    let layout = logout_confirmation_layout(area, &confirmation.label, &confirmation.provider_id);
+    let hotkeys = if layout.is_some() {
+        "[Enter] remove local auth"
+    } else {
+        ""
+    };
+    let Some(text_area) = draw_modal_panel_with_hotkeys(
+        frame,
+        area,
+        "Confirm Logout",
+        CONFIRMATION_MODAL,
+        theme,
+        hotkeys,
+        Some("[Esc] cancel"),
+    ) else {
         return;
     };
-    let layout = logout_confirmation_layout(area, &confirmation.label, &confirmation.provider_id);
     let target_area = layout.map(|layout| layout.target_area).unwrap_or(text_area);
     frame.render_widget(
         logout_confirmation_target_paragraph(&confirmation.label, &confirmation.provider_id)
             .style(theme.pane()),
         target_area,
     );
-    if let Some(layout) = layout {
-        frame.render_widget(
-            Paragraph::new(super::super::hotkey_line_with_theme(
-                theme,
-                "[Enter] remove local auth   [Esc] cancel",
-                theme.pane(),
-            ))
-            .style(theme.pane()),
-            layout.action_row_area,
-        );
-    }
 }
 
 fn wrapped_prefixed_lines(prefix: &str, text: &str, width: u16) -> Vec<Line<'static>> {
@@ -746,4 +739,68 @@ fn wrapped_prefixed_lines(prefix: &str, text: &str, width: u16) -> Vec<Line<'sta
         lines.push(Line::from(Span::raw(chunk)));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_tabs_follow_branches_and_future_steps_stay_muted() {
+        let mut state = MissionControlState::default();
+        state.open_connect_provider(Vec::new(), None);
+        let theme = state.theme;
+        let connect = state.modals.connect_provider.as_mut().unwrap();
+        for (stage, active, future) in [
+            (
+                ConnectProviderStage::ChooseProvider,
+                "[Provider]",
+                Some("Result"),
+            ),
+            (
+                ConnectProviderStage::ConfigureCustom,
+                "[Details]",
+                Some("Save"),
+            ),
+            (ConnectProviderStage::OAuth, "[Authorize]", Some("Result")),
+            (
+                ConnectProviderStage::AnthropicGuidance,
+                "[Environment key]",
+                None,
+            ),
+            (
+                ConnectProviderStage::ReplacementConfirmation,
+                "[Replace]",
+                Some("Result"),
+            ),
+            (ConnectProviderStage::Saving, "[Save]", Some("Result")),
+        ] {
+            connect.stage = stage;
+            let tabs = connect_provider_tabs(connect, theme);
+            assert!(tabs.spans.iter().any(|span| span.content == active));
+            if let Some(future) = future {
+                let span = tabs
+                    .spans
+                    .iter()
+                    .find(|span| span.content.trim() == future)
+                    .unwrap();
+                assert_eq!(span.style, theme.muted(false));
+            }
+            if stage == ConnectProviderStage::AnthropicGuidance {
+                assert_eq!(
+                    tabs.spans.len(),
+                    2,
+                    "environment guidance has no automatic completion step"
+                );
+            }
+        }
+        assert_eq!(
+            connect_provider_hints(ConnectProviderStage::Saving),
+            ("", None)
+        );
+        assert_eq!(
+            connect_provider_hints(ConnectProviderStage::ReplacementConfirmation).1,
+            Some("[Esc] back to form")
+        );
+    }
 }

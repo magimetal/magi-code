@@ -9,9 +9,10 @@
 | Activity tree/detail projection | `activity.rs` |
 | Prompt, cursor, selection, completion overlay | `prompt.rs` |
 | Header and prompt footer | `header.rs`, `prompt_footer.rs` |
-| Top-modal dispatch and shared geometry | `modals/mod.rs` |
+| Shared modal shell, sizing and tabs | `../modal_container.rs` |
+| Top-modal dispatch and content geometry | `modals/mod.rs` |
 | Subagent timeline and theme picker | `modals/subagent_viewer.rs`, `modals/theme.rs` |
-| Shared side-conversation renderer | `transcript_modal.rs` |
+| Side-conversation renderer | `transcript_modal.rs` |
 
 ## Local contracts
 

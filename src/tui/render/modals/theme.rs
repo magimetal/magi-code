@@ -1,4 +1,4 @@
-use super::{PICKER_MODAL, draw_modal_panel, modal_text_area};
+use super::{PICKER_MODAL, draw_modal_panel_with_hotkeys, modal_text_area};
 use crate::tui::state::{MissionControlState, ThemeSaveState};
 use ratatui::{
     Frame,
@@ -80,7 +80,20 @@ pub(in crate::tui::render) fn draw_theme_picker(
     let Some(picker) = &state.modals.theme_picker else {
         return;
     };
-    let Some(inner) = draw_modal_panel(frame, area, "Themes", PICKER_MODAL, state.theme) else {
+    let pending = matches!(picker.save_state, ThemeSaveState::Pending);
+    let Some(inner) = draw_modal_panel_with_hotkeys(
+        frame,
+        area,
+        "Themes",
+        PICKER_MODAL,
+        state.theme,
+        if pending {
+            "Saving theme…"
+        } else {
+            "[↑/↓] preview • [Enter] save"
+        },
+        if pending { None } else { Some("[Esc] close") },
+    ) else {
         return;
     };
     let Some(geometry) = theme_picker_geometry(area) else {
@@ -152,7 +165,7 @@ pub(in crate::tui::render) fn draw_theme_picker(
         );
     } else if let ThemeSaveState::Failed(error) = &picker.save_state {
         frame.render_widget(
-            Paragraph::new(format!("Save failed: {error} (Enter retry, Esc cancel)")),
+            Paragraph::new(format!("Save failed: {error}")),
             Rect::new(geometry.footer.x, footer_y, geometry.footer.width, 1),
         );
     }
