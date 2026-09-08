@@ -6,12 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-### Fixed
+## [0.80.2] - 2026-09-08
 
-- Show unseen release notes after `/update` restarts Mission Control while restoring the saved conversation. Press Esc or submit a prompt to return to the conversation; partially read notes remain unseen.
 ### Added
 
 - Show `(/update ready)` in a distinct color beside the version in the prompt footer when an update is available.
+
+### Fixed
+
+- Show unseen release notes after `/update` restarts Mission Control while restoring the saved conversation. Press Esc or submit a prompt to return to the conversation; partially read notes remain unseen.
 
 ### Changed
 
