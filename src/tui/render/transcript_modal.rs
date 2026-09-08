@@ -24,18 +24,7 @@ impl TranscriptModal {
     }
 
     fn modal_area(area: Rect) -> Rect {
-        let width = ((u32::from(area.width) * 60 / 100) as u16)
-            .max(40)
-            .min(area.width);
-        let height = ((u32::from(area.height) * 60 / 100) as u16)
-            .max(12)
-            .min(area.height);
-        Rect::new(
-            area.x + (area.width - width) / 2,
-            area.y + (area.height - height) / 2,
-            width,
-            height,
-        )
+        crate::tui::modal_container::modal_area(area, 60, 60)
     }
 
     pub(crate) fn content_area(area: Rect) -> Rect {
@@ -63,15 +52,15 @@ impl TranscriptModal {
             return;
         }
         let area = Self::modal_area(frame.area());
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Side · Esc close · Alt+C cancel · /reset ")
-                .style(self.state.theme.app()),
+        let content = crate::tui::modal_container::draw_modal_container(
+            frame,
             area,
+            "Side",
+            "[Alt+C] cancel · /reset",
+            self.state.theme,
+            Some("[Esc] close"),
         );
-        super::draw_in_area(frame, Self::content_area(frame.area()), &self.state);
+        super::draw_in_area(frame, content, &self.state);
     }
 }
 
@@ -123,8 +112,29 @@ mod tests {
         assert_eq!(layout.pane_at(content.x - 1, content.y), None);
         for (width, height) in [(0, 0), (1, 1), (5, 3), (20, 6), (39, 11)] {
             let area = Rect::new(0, 0, width, height);
-            assert_eq!(TranscriptModal::modal_area(area), area);
+            let modal = TranscriptModal::modal_area(area);
+            assert_eq!(modal.intersection(area), modal);
+            assert!(u32::from(modal.width) * 100 <= u32::from(width) * 80);
+            assert!(u32::from(modal.height) * 100 <= u32::from(height) * 80);
         }
+    }
+
+    #[test]
+    fn transcript_modal_shell_separates_close_from_worker_cancel() {
+        let modal = TranscriptModal::new(MissionControlState::default());
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| modal.draw(frame)).unwrap();
+        let area = TranscriptModal::modal_area(Rect::new(0, 0, 100, 30));
+        let buffer = terminal.backend().buffer();
+        let row = |y| {
+            (area.x..area.right())
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        assert!(row(area.y).starts_with("┌Side"));
+        assert!(row(area.y).contains("[Esc] close"));
+        assert!(!row(area.y).contains("cancel"));
+        assert!(row(area.bottom() - 1).contains("[Alt+C] cancel · /reset"));
     }
 
     #[test]
@@ -173,6 +183,16 @@ mod tests {
         let modal = TranscriptModal::new(ui);
         let mut actual = Terminal::new(TestBackend::new(100, 30)).unwrap();
         actual.draw(|frame| modal.draw(frame)).unwrap();
+        let rendered: String = actual
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(rendered.contains("Session:"), "{rendered}");
+        assert!(!rendered.contains("[Alt-A]"), "{rendered}");
+        assert!(!rendered.contains("Show/Hide Panel"), "{rendered}");
         let mut expected = Terminal::new(TestBackend::new(100, 30)).unwrap();
         expected
             .draw(|frame| {

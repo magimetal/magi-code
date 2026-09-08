@@ -1,5 +1,5 @@
 use super::state::{MissionControlState, RightColumnTab, TuiLayoutMode};
-use ratatui::layout::{Constraint, Direction, Flex, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
 
 pub(crate) const RIGHT_COLUMN_RAIL_WIDTH: u16 = 5;
 const ACTIVITY_RAIL_LABEL: &str = "Activity";
@@ -192,7 +192,9 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
                 root[0].height,
             )),
             prompt: root[1],
-            help: state.show_help.then_some(centered_rect(70, 60, area)),
+            help: state
+                .show_help
+                .then_some(super::modal_container::modal_area(area, 60, 60)),
         };
     }
     let (transcript, activity_tree, detail, summary, right_column_rail) =
@@ -234,22 +236,14 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
         summary,
         right_column_rail,
         prompt: root[1],
-        help: state.show_help.then_some(centered_rect(70, 60, area)),
+        help: state
+            .show_help
+            .then_some(super::modal_container::modal_area(area, 60, 60)),
     }
 }
 
 fn non_empty(area: Rect) -> Option<Rect> {
     (area.width > 0 && area.height > 0).then_some(area)
-}
-
-fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
-    let [vertical] = Layout::vertical([Constraint::Percentage(percent_y)])
-        .flex(Flex::Center)
-        .areas(area);
-    let [centered] = Layout::horizontal([Constraint::Percentage(percent_x)])
-        .flex(Flex::Center)
-        .areas(vertical);
-    centered
 }
 
 fn contains(area: Rect, column: u16, row: u16) -> bool {
@@ -291,20 +285,20 @@ mod tests {
     }
 
     #[test]
-    fn centered_rect_centers_overlay_within_area() {
-        let area = Rect::new(0, 0, 100, 30);
-        let centered = centered_rect(70, 60, area);
-
-        assert_eq!(centered.width, 70);
-        assert_eq!(centered.height, 18);
-
-        let left_margin = centered.x - area.x;
-        let right_margin = area.width - left_margin - centered.width;
-        let top_margin = centered.y - area.y;
-        let bottom_margin = area.height - top_margin - centered.height;
-
-        assert!(left_margin.abs_diff(right_margin) <= 1);
-        assert!(top_margin.abs_diff(bottom_margin) <= 1);
+    fn help_geometry_centers_overlay_and_matches_hit_testing() {
+        let area = Rect::new(3, 2, 100, 30);
+        let mut state = MissionControlState {
+            show_help: true,
+            ..Default::default()
+        };
+        for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
+            state.right_column_tab = tab;
+            let layout = layout_for(area, &state);
+            let help = layout.help.expect("help");
+            assert_eq!(help, Rect::new(23, 8, 60, 18));
+            assert_eq!(layout.pane_at(help.x, help.y), Some(TuiPane::Help));
+            assert_ne!(layout.pane_at(help.x - 1, help.y), Some(TuiPane::Help));
+        }
     }
 
     #[test]

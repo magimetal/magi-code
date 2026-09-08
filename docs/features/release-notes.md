@@ -10,9 +10,9 @@ Resumed conversations and launches with an initial prompt do not consume the not
 
 Normal launches remain eligible even though the CLI creates a session. Explicit resume and continuation of an existing session are excluded, including empty sessions.
 
-Notes wrap within a viewport up to 72 columns wide below the rabbit. Use **Page Down** and **Page Up** (without modifiers) to read long notes; the footer shows the visible row range. These keys leave the prompt unchanged and keep their usual behavior while a modal or other overlay is open. A viewport needs at least 12 text columns and one notes row below the welcome area; smaller terminals must be enlarged.
+Notes fill the available width and height below the rabbit, with a bordered container and scrollbar. The hotkey and command help and “Type a prompt below to begin” invitation are hidden while notes are shown. Scroll with the **mouse wheel over the notes** or **Alt+Up / Alt+Down**. Page Up and Page Down do not scroll release notes. Scrolling leaves the prompt unchanged and does not intercept controls while a modal or overlay is open. The container needs at least 12 text columns and one text row; smaller terminals must be enlarged.
 
-A version is marked seen only after every page has reached a successful, uncovered terminal draw. Resizing the notes viewport restarts paging from the beginning while unread. Opening a side conversation does not count the covered notes as viewed. The local seen-state write finishes during shutdown after terminal restoration; partial reading leaves the version unseen.
+A version is marked seen only after all notes have reached a successful, uncovered terminal draw. Resizing the notes viewport restarts scrolling from the beginning. Opening a side conversation does not count the covered notes as viewed. The local seen-state write finishes during shutdown after terminal restoration; partial reading leaves the version unseen.
 
 The Diff page hides welcome notes. Page Up and Page Down keep their Diff behavior there, and Diff draws do not mark notes as viewed.
 

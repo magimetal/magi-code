@@ -602,9 +602,8 @@ fn comment_dialog_is_compact_centered_and_reopens_resolved_comments() {
     dialog.id = Some("saved".into());
     dialog.resolved = true;
     let area = Rect::new(0, 0, 120, 35);
-    let (text, actions) = render::dialog_controls(area);
-    assert_eq!(text.height, 4);
-    assert_eq!(actions.x * 2 + actions.width, area.width);
+    let text = render::dialog_text_area(area);
+    assert_eq!(text, Rect::new(37, 15, 46, 5));
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     terminal.draw(|frame| draw_dialog(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
@@ -663,8 +662,8 @@ fn assert_compact_comment_cursor_visible(trailing_newline: bool) {
         }
         let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
         terminal.draw(|frame| draw_dialog(frame, &state)).unwrap();
-        let (text_area, _) = render::dialog_controls(Rect::new(0, 0, width, 20));
-        assert_eq!(text_area.height, 4);
+        let text_area = render::dialog_text_area(Rect::new(0, 0, width, 20));
+        assert_eq!(text_area.height, 2);
         let cursor =
             ratatui::backend::Backend::get_cursor_position(terminal.backend_mut()).unwrap();
         assert!(text_area.contains(cursor), "width {width}: {cursor:?}");
@@ -699,6 +698,34 @@ fn alt_d_discards_unsaved_draft_without_deleting_a_saved_comment() {
     assert!(state.diff.dialog.is_none());
     assert!(state.diff.pending.is_none());
     assert!(!state.diff.saving);
+}
+
+#[test]
+fn comment_dialog_busy_shell_does_not_offer_or_allow_close() {
+    for pending_taken in [false, true] {
+        let mut state = state();
+        state.diff.open_line(true);
+        apply(&mut state, DiffCommand::Paste("draft".into()));
+        alt(&mut state, 's');
+        assert!(state.diff.saving);
+        if pending_taken {
+            state.diff.pending.take();
+        }
+        let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+        terminal.draw(|frame| draw_dialog(frame, &state)).unwrap();
+        let output: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(output.contains("Saving…"));
+        assert!(!output.contains("[Esc]"));
+        assert!(!output.contains("[Alt-S]"));
+        key(&mut state, KeyCode::Esc);
+        assert!(state.diff.dialog.is_some());
+    }
 }
 
 #[test]

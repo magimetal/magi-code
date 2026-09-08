@@ -1,7 +1,4 @@
-use super::{
-    overlay_block_with_theme, render_overlay_fill_with_theme,
-    render_scroll_view_persistent_with_theme,
-};
+use super::render_scroll_view_persistent_with_theme;
 #[cfg(any(test, debug_assertions))]
 use crate::tui::PADDED_INLINE_SEPARATOR;
 use crate::tui::{input, state::MissionControlState};
@@ -9,7 +6,7 @@ use ratatui::{
     Frame,
     layout::Rect,
     text::{Line, Span},
-    widgets::{Clear, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 pub(super) fn branch_text(state: &MissionControlState) -> String {
@@ -41,11 +38,15 @@ pub(super) fn version_title(state: &MissionControlState) -> Line<'static> {
 
 pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    frame.render_widget(Clear, area);
-    let block = overlay_block_with_theme(theme, "Help");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = render_overlay_fill_with_theme(frame, inner, theme);
+    let inner = crate::tui::modal_container::draw_modal_container(
+        frame,
+        area,
+        "Help",
+        "[PgUp]/[PgDn] scroll",
+        theme,
+        Some("[Esc] close"),
+    );
+    let text_area = super::overlay_text_area(inner);
     let help_text = input::help_text();
     let wrap_width = super::scroll_view_content_width(text_area).max(1);
     let scroll = state.help_render_offset(text_area.height, wrap_width, help_text);
@@ -57,7 +58,7 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             help_text, wrap_width,
         )),
         Paragraph::new(help_text)
-            .style(theme.panel_alt())
+            .style(theme.app())
             .wrap(Wrap { trim: false }),
         &state.scroll_views.help,
         theme,
@@ -67,6 +68,30 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_shell_keeps_chrome_out_of_scroll_content() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let state = MissionControlState::default();
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let area = crate::tui::modal_container::modal_area(Rect::new(0, 0, 100, 30), 60, 60);
+        terminal
+            .draw(|frame| draw_help(frame, area, &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y| {
+            (area.x..area.right())
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        assert!(row(area.y).starts_with("┌Help"));
+        assert!(row(area.y).contains("[Esc] close"));
+        assert!(row(area.bottom() - 1).contains("[PgUp]/[PgDn] scroll"));
+        assert_eq!(
+            buffer[(area.x + 1, area.y + 1)].bg,
+            state.theme.app().bg.unwrap()
+        );
+    }
 
     #[test]
     fn branch_header_omits_directory() {

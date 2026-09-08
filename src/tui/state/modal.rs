@@ -591,14 +591,22 @@ pub(crate) struct RewindModalState {
 }
 
 impl RewindModalState {
-    pub(crate) fn display_text(&self) -> String {
+    pub(crate) fn hotkeys(&self) -> String {
         let help = if self.plan.is_some() || !self.plans.is_empty() {
-            "[Enter] apply rewind • [Esc] cancel • [Up]/[Down] select/scroll"
+            "[Enter] apply rewind • [Up]/[Down] select/scroll"
         } else {
-            "[Esc] close • [Up]/[Down] scroll"
+            "[Up]/[Down] scroll"
         };
+        if self.show_mode_choices {
+            format!("{help} • {}", crate::tui::input::REWIND_MODE_HELP)
+        } else {
+            help.to_owned()
+        }
+    }
+
+    pub(crate) fn body_text(&self) -> String {
         if !self.show_mode_choices {
-            return format!("{help}\n\n{}", self.content);
+            return self.content.clone();
         }
         let effect = match self.mode {
             crate::checkpoints::RewindMode::Conversation => {
@@ -624,8 +632,7 @@ impl RewindModalState {
             })
             .unwrap_or_default();
         format!(
-            "{help} • {}\n\nModes: conversation only | files only | both\nSelected: {}\n{effect}\nOriginal conversation remains in the session picker.\n\n{prefix}{}",
-            crate::tui::input::REWIND_MODE_HELP,
+            "Modes: conversation only | files only | both\nSelected: {}\n{effect}\nOriginal conversation remains in the session picker.\n\n{prefix}{}",
             self.mode.label(),
             self.content
         )
@@ -1784,7 +1791,7 @@ impl MissionControlState {
         let Some(modal) = &self.modals.rewind_modal else {
             return 0;
         };
-        transcript::ratatui_wrapped_visual_rows(&modal.display_text(), wrap_width.max(1))
+        transcript::ratatui_wrapped_visual_rows(&modal.body_text(), wrap_width.max(1))
             .saturating_sub(visible_rows.max(1) as usize)
     }
 

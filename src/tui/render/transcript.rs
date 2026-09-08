@@ -26,9 +26,13 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     let title_area = super::transcript_title_area_for_pane(area);
     let text_area = super::transcript_text_area_for_pane(area);
     if title_area.width > 0 && title_area.height > 0 {
-        let toggle_width = u16::try_from(PANEL_TOGGLE_LABEL.len())
-            .unwrap_or(u16::MAX)
-            .min(title_area.width);
+        let toggle_width = if state.transcript_only_layout {
+            0
+        } else {
+            u16::try_from(PANEL_TOGGLE_LABEL.len())
+                .unwrap_or(u16::MAX)
+                .min(title_area.width)
+        };
         let session_area = Rect::new(
             title_area.x,
             title_area.y,
@@ -45,10 +49,12 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             Paragraph::new(transcript_title(state)).style(theme.pane()),
             session_area,
         );
-        frame.render_widget(
-            Paragraph::new(panel_toggle_title(state)).style(theme.pane()),
-            toggle_area,
-        );
+        if toggle_width > 0 {
+            frame.render_widget(
+                Paragraph::new(panel_toggle_title(state)).style(theme.pane()),
+                toggle_area,
+            );
+        }
     }
     let branch_y = title_area.y.saturating_add(1);
     if branch_y < area.bottom() {

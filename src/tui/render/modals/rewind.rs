@@ -1,5 +1,5 @@
 use super::super::render_scroll_view_persistent_state_with_theme;
-use super::{SYSTEM_PROMPT_MODAL, draw_modal_panel, modal_text_area};
+use super::{SYSTEM_PROMPT_MODAL, draw_modal_panel_with_hotkeys, modal_text_area};
 use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
@@ -20,11 +20,19 @@ pub(in crate::tui::render) fn draw_rewind_modal(
         return;
     };
     let theme = state.theme;
-    let Some(text_area) = draw_modal_panel(frame, area, "Rewind", SYSTEM_PROMPT_MODAL, theme)
-    else {
+    let content = modal.body_text();
+    let hotkeys = modal.hotkeys();
+    let Some(text_area) = draw_modal_panel_with_hotkeys(
+        frame,
+        area,
+        "Rewind",
+        SYSTEM_PROMPT_MODAL,
+        theme,
+        &hotkeys,
+        Some("[Esc] close"),
+    ) else {
         return;
     };
-    let content = modal.display_text();
     let wrap_width = super::super::scroll_view_content_width(text_area).max(1);
     render_scroll_view_persistent_state_with_theme(
         frame,
@@ -87,5 +95,21 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered.contains("final preview line"));
+        assert!(state.scroll_rewind_up_by(1, area.height, width));
+        terminal
+            .draw(|frame| draw_rewind_modal(frame, frame.area(), &state))
+            .unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("preview row"));
+        assert!(
+            !rendered.contains("final preview line"),
+            "one upward scroll from the bottom must move the visible preview"
+        );
     }
 }

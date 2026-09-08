@@ -15,9 +15,10 @@ Mission Control connects terminal input, worker events, and display projections.
 | Session picker and hydration | `sessions/` |
 | Transcript storage, cards, selection projection | `transcript.rs`, `transcript_cards/`, `transcript_projection.rs` |
 | Diff page and refresh/save worker | `diff.rs`, `diff/render.rs`, `diff/worker.rs` |
-| Settings drafts and shared geometry | `settings_editor.rs`, `settings_editor/render.rs` |
+| Settings drafts and geometry | `settings_editor.rs`, `settings_editor/render.rs` |
+| Shared modal shell, sizing and tabs | `modal_container.rs` |
 | Usage recording and quota | `session_usage.rs`, `usage.rs`, `controller/app/codex_quota.rs` |
-| Side conversation and shared modal | `controller/app/side.rs`, `render/transcript_modal.rs` |
+| Side conversation | `controller/app/side.rs`, `render/transcript_modal.rs` |
 | Child prompt editing and runtime controls | `controller/app/subagent_prompt.rs`, `../subagents/control.rs` |
 | Image previews | `images.rs`, `terminal/graphics.rs` |
 | Prompt editing, completion, selection | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
@@ -26,6 +27,7 @@ Mission Control connects terminal input, worker events, and display projections.
 | First-launch release notes and paging | `release_notes.rs`, `render/transcript/welcome.rs`, `../../docs/features/release-notes.md` |
 
 ## Local contracts
+- Modal containers use `modal_container.rs`: plain border, `theme.app()` background, name at top left, truthful Esc hint at top right, shortcuts on the bottom border, and shared Settings-style tabs. Normal sizing defaults to 60% × 60% and stays within 30–80% per dimension; diff comments explicitly use compact 40% × 20% sizing. Drawing and input must use the same geometry.
 
 - The main event channel holds 1024 events. Best-effort previews reserve 64 slots when capacity permits; critical sends use bounded waits and report failure. Keep synchronous delivery and worker-outcome reconciliation when final delivery fails.
 - Record usage starts and snapshots before event delivery; reconcile worker usage before folding completed runs. Totals outlive transcript/activity retention.

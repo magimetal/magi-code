@@ -989,7 +989,6 @@ fn append_wide_card_lines(
     } else {
         header_spans = pad_full_width_spans(header_spans, width);
     }
-    push_styled_blank(lines, width, header_background);
     lines.push(TranscriptVisualLine {
         image_row: None,
         status_indicators: if status_visible
@@ -1017,7 +1016,6 @@ fn append_wide_card_lines(
         visual_copy_byte_boundaries: Vec::new(),
         hit_regions: Vec::new(),
     });
-    push_styled_blank(lines, width, header_background);
     push_body_blank(lines, card, width, theme);
     append_card_body_lines(lines, state, card, active, body_style, width);
     append_image_preview_rows(state, lines, card, width);

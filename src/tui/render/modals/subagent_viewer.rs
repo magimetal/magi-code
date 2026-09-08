@@ -1,45 +1,32 @@
 use super::super::render_scrollbar_with_theme;
-use super::{ModalHeight, ModalSpec, modal_rect, modal_text_area};
+use crate::tui::modal_container::{draw_modal_container, modal_area, modal_tab};
 use crate::tui::{state::MissionControlState, theme::MissionControlTheme};
 use ratatui::{
     Frame,
-    layout::{Alignment, Rect},
-    style::Modifier,
+    layout::{Alignment, Margin, Rect},
     widgets::{Block, Clear, Paragraph, Wrap},
-};
-
-// Viewer-only sizing; other modals retain their shared layout.
-const SUBAGENT_VIEWER_MODAL: ModalSpec = ModalSpec {
-    min_width: 12,
-    min_height: 5,
-    width_ratio: (3, 5),
-    height: ModalHeight::Ratio(3, 5),
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SubagentViewerModalAreas {
-    pub(crate) help: Rect,
     pub(crate) tabs: Rect,
     pub(crate) timeline: Rect,
     pub(crate) prompt: Rect,
 }
 
 pub(crate) fn subagent_viewer_modal_areas(area: Rect) -> Option<SubagentViewerModalAreas> {
-    let modal = modal_rect(area, SUBAGENT_VIEWER_MODAL)?;
-    let mut text_area = modal_text_area(area, "Subagent Viewer", SUBAGENT_VIEWER_MODAL)?;
-    // Preserve top/side padding, but place the prompt directly above the bottom border.
-    text_area.height = modal.bottom().saturating_sub(1).saturating_sub(text_area.y);
-    if text_area.height < 3 || text_area.width == 0 {
+    let text_area = modal_area(area, 60, 60).inner(Margin::new(1, 1));
+    if text_area.height == 0 || text_area.width == 0 {
         return None;
     }
-    let help = Rect::new(text_area.x, text_area.y, text_area.width, 1);
+    // Hide tabs before sacrificing the last live-output row.
     let tabs = Rect::new(
         text_area.x,
-        text_area.y.saturating_add(1),
+        text_area.y,
         text_area.width,
-        1,
+        u16::from(text_area.height > 1),
     );
-    let timeline_y = tabs.y.saturating_add(1);
+    let timeline_y = tabs.bottom();
     let remaining_height = text_area.bottom().saturating_sub(timeline_y);
     // Keep one live-output row on short terminals; reserve one typing row and borders.
     let prompt_height = remaining_height.saturating_sub(1).min(3);
@@ -57,7 +44,6 @@ pub(crate) fn subagent_viewer_modal_areas(area: Rect) -> Option<SubagentViewerMo
         prompt_height,
     );
     (timeline.height > 0).then_some(SubagentViewerModalAreas {
-        help,
         tabs,
         timeline,
         prompt,
@@ -101,33 +87,17 @@ pub(in crate::tui::render) fn draw_subagent_viewer_modal(
         return;
     }
     let theme = state.theme;
+    draw_modal_container(
+        frame,
+        modal_area(area, 60, 60),
+        "Subagent Viewer",
+        "[Tab]/[Shift-Tab] switch · [PgUp]/[PgDn] scroll",
+        theme,
+        Some("[Esc] close"),
+    );
     let Some(areas) = subagent_viewer_modal_areas(area) else {
         return;
     };
-    let Some(modal) = modal_rect(area, SUBAGENT_VIEWER_MODAL) else {
-        return;
-    };
-    frame.render_widget(Clear, modal);
-    frame.render_widget(
-        super::super::bordered_block()
-            .title(super::super::padded_title_text(
-                "Subagent Viewer",
-                theme.title(false),
-            ))
-            .border_style(theme.border_alt().bg(theme.surface_background()))
-            .style(theme.pane()),
-        modal,
-    );
-
-    frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "[Tab]/[Shift-Tab] switch • [PgUp]/[PgDn]/wheel scroll • [Esc] close",
-            theme.muted(false),
-        ))
-        .style(theme.muted(false)),
-        areas.help,
-    );
     draw_timeline(frame, areas.timeline, state, theme);
     draw_tabs(frame, areas.tabs, state, theme);
     // Keep the main prompt's editor styling as a distinct input surface.
@@ -180,18 +150,13 @@ fn draw_tabs(
         }
         let label_width = usize::from(visible_tab.area.width.saturating_sub(2)).max(1);
         let label = state.subagent_viewer_tab_label(task_id, label_width);
-        let style = if visible_tab.actual_index == selected {
-            theme
-                .selection()
-                .add_modifier(Modifier::BOLD)
-                .bg(theme.surface_selection())
-        } else {
-            theme.muted(false).bg(theme.surface_background())
-        };
         frame.render_widget(
-            Paragraph::new(label)
-                .alignment(Alignment::Center)
-                .style(style),
+            Paragraph::new(modal_tab(
+                &label,
+                visible_tab.actual_index == selected,
+                theme,
+            ))
+            .alignment(Alignment::Center),
             visible_tab.area,
         );
     }
@@ -414,7 +379,7 @@ mod tests {
             });
             let screen = Rect::new(0, 0, 200, 50);
             let modal = Rect::new(40, 10, 120, 30);
-            assert_eq!(modal_rect(screen, SUBAGENT_VIEWER_MODAL), Some(modal));
+            assert_eq!(modal_area(screen, 60, 60), modal);
             let areas = subagent_viewer_modal_areas(screen).unwrap();
             let selected_tab = visible_tab_areas(areas.tabs, 2, 0)[0].area;
             let mut terminal =
@@ -447,10 +412,8 @@ mod tests {
             }
             let timeline = areas.timeline;
             let content_right = timeline.right() - 1;
-            // Header padding, title, header padding, body padding, output, body padding.
+            // Title, body padding, output, body padding.
             for (row, background) in [
-                theme.surface_panel_alt(),
-                theme.surface_panel_alt(),
                 theme.surface_panel_alt(),
                 theme.surface_panel(),
                 theme.surface_panel(),
@@ -462,7 +425,7 @@ mod tests {
                 let y = timeline.y + row as u16;
                 for x in timeline.x..content_right {
                     assert_eq!(buffer[(x, y)].bg, background, "card cell ({x}, {y})");
-                    if matches!(row, 0 | 2 | 3 | 5) {
+                    if matches!(row, 1 | 3) {
                         assert_eq!(buffer[(x, y)].symbol(), " ", "card padding ({x}, {y})");
                     }
                 }
@@ -470,13 +433,13 @@ mod tests {
             for y in timeline.y..timeline.bottom() {
                 assert_eq!(buffer[(content_right, y)].bg, theme.surface_background());
             }
-            for y in timeline.y + 6..timeline.bottom() {
+            for y in timeline.y + 4..timeline.bottom() {
                 for x in timeline.x..content_right {
                     assert_eq!(buffer[(x, y)].bg, theme.surface_background());
                 }
             }
             let output_row = (timeline.x..content_right)
-                .map(|x| buffer[(x, timeline.y + 4)].symbol())
+                .map(|x| buffer[(x, timeline.y + 2)].symbol())
                 .collect::<String>();
             assert!(output_row.contains("child output"));
             assert_ne!(buffer[(modal.x, modal.y)].symbol(), " ");
@@ -484,9 +447,9 @@ mod tests {
                 buffer[(modal.right() - 1, modal.bottom() - 1)].symbol(),
                 " "
             );
-            assert_eq!(
-                buffer[(selected_tab.x, selected_tab.y)].bg,
-                theme.surface_selection()
+            assert!(
+                (selected_tab.x..selected_tab.right())
+                    .any(|x| buffer[(x, selected_tab.y)].bg == theme.surface_selection())
             );
             assert_eq!(areas.prompt.height, 3);
             assert_eq!(areas.prompt.bottom(), modal.bottom() - 1);
@@ -511,9 +474,8 @@ mod tests {
     }
 
     #[test]
-    fn viewer_geometry_reserves_help_tabs_timeline_and_prompt() {
+    fn viewer_geometry_reserves_tabs_timeline_and_prompt() {
         let areas = subagent_viewer_modal_areas(Rect::new(0, 0, 100, 30)).expect("areas");
-        assert_eq!(areas.help.height, 1);
         assert_eq!(areas.tabs.height, 1);
         assert_eq!(areas.timeline.y, areas.tabs.y + 1);
         assert!(areas.timeline.height > 0);
@@ -614,7 +576,12 @@ mod tests {
             Some(1)
         );
         assert_eq!(
-            subagent_viewer_tab_at(Rect::new(0, 0, 100, 30), &state, areas.help.x, areas.help.y),
+            subagent_viewer_tab_at(
+                Rect::new(0, 0, 100, 30),
+                &state,
+                areas.timeline.x,
+                areas.timeline.y
+            ),
             None
         );
     }

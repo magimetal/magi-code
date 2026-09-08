@@ -39,6 +39,7 @@ const SHORTCUTS: [(&str, &str); 10] = [
 ];
 
 pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    state.release_notes_area.set(Rect::default());
     let Some(notes) = state
         .release_notes
         .filter(|_| !state.transcript_only_layout)
@@ -46,8 +47,21 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         draw_welcome_body(frame, area, state);
         return;
     };
-    let width = area.width.saturating_sub(2).min(72);
-    if width == 0 {
+    let container = Rect::new(
+        area.x + 1,
+        area.y + 4,
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(5),
+    );
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(state.theme.muted(false))
+        .title_bottom(" Mouse wheel / Alt+↑↓ ");
+    let content = block.inner(container);
+    let width = content.width;
+    let notes_height = content.height;
+    if width < 12 || notes_height == 0 {
+        state.release_notes_viewport.set((0, 0));
         return;
     }
     let text = format!(
@@ -59,12 +73,7 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         .style(state.theme.pane())
         .wrap(Wrap { trim: false });
     let rows = paragraph.line_count(width);
-    // Keep the rabbit above a bounded, keyboard-accessible notes viewport.
-    let notes_height = area.height.saturating_sub(5).min(rows as u16);
-    if width < 12 || notes_height == 0 {
-        draw_welcome_body(frame, area, state);
-        return;
-    }
+    // Leave a small welcome mark above the full-width scroll container.
     let viewport = (width, notes_height);
     if state.release_notes_viewport.replace(viewport) != viewport {
         state.release_notes_offset.set(0);
@@ -75,48 +84,27 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     state
         .release_notes_page_end
         .set((offset + usize::from(notes_height)).min(rows));
-    let welcome_area = Rect {
-        height: area.height - notes_height - 1,
-        ..area
-    };
-    if welcome_area.height >= FULL_WELCOME_MIN_HEIGHT && area.width >= LOGO_WIDTH + 2 {
-        draw_welcome_body(frame, welcome_area, state);
-    } else {
-        frame.render_widget(
-            Paragraph::new(vec![
-                Line::from(r"(\_/)"),
-                Line::from(r"( •_•)"),
-                Line::from(r"/ >_ "),
-            ])
-            .centered()
-            .style(state.theme.muted(false)),
-            Rect::new(
-                welcome_area.x,
-                welcome_area.bottom() - 4,
-                welcome_area.width,
-                3,
-            ),
-        );
-    }
     frame.render_widget(
-        paragraph.scroll((offset as u16, 0)),
-        Rect::new(
-            area.x + (area.width - width) / 2,
-            welcome_area.bottom(),
-            width,
-            notes_height,
-        ),
+        Paragraph::new(vec![
+            Line::from(r"(\_/)"),
+            Line::from(r"( •_•)"),
+            Line::from(r"/ >_ "),
+        ])
+        .centered()
+        .style(state.theme.muted(false)),
+        Rect::new(area.x, area.y, area.width, 3),
     );
-    frame.render_widget(
-        Paragraph::new(format!(
-            "PgUp/PgDn  {}-{}/{}",
-            offset + 1,
-            state.release_notes_page_end.get(),
-            rows
-        ))
-        .style(state.theme.pane()),
-        Rect::new(area.x, area.bottom() - 1, area.width, 1),
+    frame.render_widget(block, container);
+    frame.render_widget(paragraph.scroll((offset as u16, 0)), content);
+    super::super::render_scrollbar_with_theme(
+        frame,
+        Rect::new(container.x, content.y, container.width, content.height),
+        rows.saturating_sub(usize::from(notes_height)) + 1,
+        offset,
+        usize::from(notes_height),
+        state.theme,
     );
+    state.release_notes_area.set(container);
     state.release_notes_drawn.set(true);
 }
 
@@ -388,8 +376,8 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
-    fn release_notes_pages_reach_the_end_and_resize_restarts_unseen_progress() {
-        use crate::tui::release_notes::{confirm_draw, page_key};
+    fn release_notes_scroll_to_end_and_resize_restarts_unseen_progress() {
+        use crate::tui::release_notes::{confirm_draw, scroll_key};
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let state = MissionControlState {
             release_notes: Some(
@@ -397,8 +385,8 @@ mod tests {
             ),
             ..Default::default()
         };
-        let mut terminal = Terminal::new(TestBackend::new(30, 9)).unwrap();
-        let next = KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE);
+        let mut terminal = Terminal::new(TestBackend::new(30, 11)).unwrap();
+        let next = KeyEvent::new(KeyCode::Down, KeyModifiers::ALT);
         terminal
             .draw(|frame| draw_welcome(frame, frame.area(), &state))
             .unwrap();
@@ -406,7 +394,7 @@ mod tests {
         let (_, rabbit_y) = find_text(buffer, r"(\_/)").unwrap();
         let (_, notes_y) = find_text(buffer, "What's new").unwrap();
         assert!(rabbit_y < notes_y);
-        page_key(next, &state);
+        scroll_key(next, &state);
         assert_eq!(
             state.release_notes_offset.get(),
             0,
@@ -414,8 +402,8 @@ mod tests {
         );
         confirm_draw(&state);
         assert!(!state.release_notes_displayed.get());
-        page_key(next, &state);
-        let mut resized = Terminal::new(TestBackend::new(25, 9)).unwrap();
+        scroll_key(next, &state);
+        let mut resized = Terminal::new(TestBackend::new(25, 11)).unwrap();
         resized
             .draw(|frame| draw_welcome(frame, frame.area(), &state))
             .unwrap();
@@ -427,7 +415,7 @@ mod tests {
             if state.release_notes_displayed.get() {
                 break;
             }
-            page_key(next, &state);
+            scroll_key(next, &state);
             resized
                 .draw(|frame| draw_welcome(frame, frame.area(), &state))
                 .unwrap();
@@ -435,14 +423,15 @@ mod tests {
         }
         assert!(state.release_notes_displayed.get());
         assert!(find_text(resized.backend().buffer(), "Last fixture line").is_some());
-        page_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE), &state);
-        assert_eq!(state.release_notes_offset.get(), 0);
+        let end_offset = state.release_notes_offset.get();
+        scroll_key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT), &state);
+        assert_eq!(state.release_notes_offset.get(), end_offset - 1);
     }
 
     #[test]
     fn release_notes_diff_page_does_not_page_or_acknowledge_hidden_notes() {
         use crate::tui::{
-            release_notes::{confirm_draw, page_key},
+            release_notes::{confirm_draw, scroll_key},
             state::RightColumnTab,
         };
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -458,8 +447,8 @@ mod tests {
         assert!(state.release_notes_drawn.get());
 
         state.right_column_tab = RightColumnTab::Diff;
-        for code in [KeyCode::PageUp, KeyCode::PageDown] {
-            assert!(!page_key(KeyEvent::new(code, KeyModifiers::NONE), &state));
+        for code in [KeyCode::Up, KeyCode::Down] {
+            assert!(!scroll_key(KeyEvent::new(code, KeyModifiers::ALT), &state));
         }
         terminal
             .draw(|frame| crate::tui::render::draw(frame, &state))
@@ -493,6 +482,11 @@ mod tests {
         assert!(state.release_notes_drawn.get());
         assert!(find_text(terminal.backend().buffer(), "Approved fix").is_some());
         assert!(!state.release_notes_displayed.get());
+        for hidden in ["/settings", "[Alt-A]", "Type a prompt below", "PgUp/PgDn"] {
+            assert!(find_text(terminal.backend().buffer(), hidden).is_none());
+        }
+        assert_eq!(state.release_notes_area.get(), Rect::new(1, 4, 98, 35));
+        assert_eq!(state.release_notes_viewport.get(), (96, 33));
 
         state.release_notes_drawn.set(false);
         let mut small = Terminal::new(TestBackend::new(20, 5)).unwrap();

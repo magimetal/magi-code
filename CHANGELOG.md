@@ -14,6 +14,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Documented prompt-history storage, limits, privacy exclusions, and how to disable or clear suggestions.
+### Changed
+
+- Unified Mission Control modal containers with Side-style plain borders and a shared primary background, names at the top left, state-aware Esc hints at the top right, and shortcuts on the bottom border. Normal modal sizes default to 60% × 60% and stay within 30–80% per dimension; diff comments use a compact 40% × 20% layout.
+- Shared Settings-style tabs with the subagent viewer and provider login flow; future login steps appear muted and cannot be skipped.
+### Fixed
+
+- Fixed `/`, `@`, `$`, and `#` autocomplete menus staying dismissed after Escape when their trigger text is edited or deleted and retyped.
+- Hid the disabled `[Alt-A] Show/Hide Panel` shortcut hint in the `/side` modal.
+
+### Changed
+
+- Expanded welcome release notes into a bordered, full-width scroll area with a scrollbar, hiding hotkey and command help and the prompt invitation while notes are shown. Scroll with the mouse wheel or Alt+Up/Down instead of Page Up/Down.
+- Reduced transcript card headers to one information row by removing their blank top and bottom rows; user cards and body spacing are unchanged.
 
 ## [0.80.0] - 2026-09-08
 

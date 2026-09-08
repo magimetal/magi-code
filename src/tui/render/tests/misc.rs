@@ -396,7 +396,7 @@ fn render_pane_text_uses_horizontal_padding_and_border_only_vertical() {
     let transcript_text = find_text(buffer, "padded transcript").unwrap();
 
     assert_eq!(transcript_text.0, text_area.x + 3);
-    assert_eq!(transcript_text.1, text_area.y + 4);
+    assert_eq!(transcript_text.1, text_area.y + 2);
     assert_eq!(
         buffer[transcript_text].bg,
         MissionControlTheme::default().surface_panel()
