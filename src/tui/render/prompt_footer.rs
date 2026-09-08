@@ -256,6 +256,31 @@ mod tests {
     }
 
     #[test]
+    fn footer_shows_update_ready_in_command_color_only_when_available() {
+        let mut state = footer_state();
+        let label = "(/update ready) ";
+        assert!(!footer_row(80, &state).contains(label));
+        state.available_update_version = Some("99.0.0".into());
+        for width in [80, 160] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 6)).unwrap();
+            terminal
+                .draw(|frame| super::super::draw_prompt(frame, frame.area(), &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let row: String = (0..width).map(|x| buffer[(x, 5)].symbol()).collect();
+            let suffix = format!("{label}MAGI-CODE v{}┘", env!("CARGO_PKG_VERSION"));
+            assert!(row.ends_with(&suffix), "{row}");
+            let label_x = row[..row.find(label).unwrap()].width() as u16;
+            let version_x = label_x + label.width() as u16;
+            assert_eq!(buffer[(label_x, 5)].fg, state.theme.text_command());
+            assert_eq!(buffer[(version_x, 5)].fg, state.theme.text_accent());
+            assert_ne!(buffer[(label_x, 5)].fg, buffer[(version_x, 5)].fg);
+        }
+        state.available_update_version = None;
+        assert!(!footer_row(80, &state).contains(label));
+    }
+
+    #[test]
     fn narrow_footer_reserves_version_space_and_clips_without_overlap() {
         let state = footer_state();
         let row = footer_row(80, &state);
