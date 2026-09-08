@@ -4,6 +4,7 @@ use ratatui::layout::Rect;
 use std::{collections::VecDeque, path::PathBuf, sync::Arc, thread::JoinHandle};
 
 pub(super) const PREVIEW_ROWS: u16 = 20;
+pub(super) const PREVIEW_PADDING: u16 = 1;
 const PREVIEW_COLUMNS: u16 = 120;
 const PREVIEW_MAX_PIXELS: u32 = 1280;
 const CACHE_ENTRIES: usize = 16;
@@ -191,7 +192,10 @@ impl TranscriptImages {
             return;
         }
         let layout = ImageLayout {
-            columns: area.width.min(PREVIEW_COLUMNS),
+            columns: area
+                .width
+                .saturating_sub(2 * PREVIEW_PADDING)
+                .min(PREVIEW_COLUMNS),
             cell_pixels: self.cell_pixels,
         };
         if self.layout.is_some_and(|previous| previous != layout) {
@@ -200,6 +204,9 @@ impl TranscriptImages {
             self.clear_frame();
         }
         self.layout = Some(layout);
+        if layout.columns == 0 {
+            return;
+        }
         if !self.visible_paths.contains(&row.path) {
             if self.visible_paths.len() >= CACHE_ENTRIES {
                 return;
@@ -276,7 +283,12 @@ fn image_row_placement(
     }
     let columns = image.width / cell_width;
     let rows = image.height / cell_height;
-    if columns > u32::from(area.width.min(PREVIEW_COLUMNS))
+    if columns
+        > u32::from(
+            area.width
+                .saturating_sub(2 * PREVIEW_PADDING)
+                .min(PREVIEW_COLUMNS),
+        )
         || rows > u32::from(PREVIEW_ROWS)
         || u32::from(row) >= rows
     {
@@ -285,7 +297,7 @@ fn image_row_placement(
     let source_y = u32::from(row) * cell_height;
     Some(ImagePlacement {
         image: Arc::clone(image),
-        area: Rect::new(area.x, area.y, columns as u16, 1),
+        area: Rect::new(area.x + PREVIEW_PADDING, area.y, columns as u16, 1),
         source_y,
         source_height: cell_height,
     })
@@ -306,6 +318,33 @@ impl Drop for ImageWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wide_preview_reserves_one_column_on_both_sides() {
+        let mut images = TranscriptImages {
+            cell_pixels: (10, 20),
+            ..TranscriptImages::default()
+        };
+        let row = ImageRow {
+            path: "wide.png".into(),
+            row: 0,
+        };
+        let area = Rect::new(4, 5, 12, 1);
+        images.place_row(&row, area);
+        let image = prepare_pixels(
+            image::DynamicImage::new_rgba8(1000, 100),
+            images.layout.unwrap(),
+        )
+        .unwrap();
+        images
+            .cache
+            .push_back((row.path.clone(), Some(Arc::new(image))));
+        images.place_row(&row, area);
+        assert_eq!(images.placements.len(), 1);
+        let placement = &images.placements[0];
+        assert_eq!(placement.area, Rect::new(5, 5, 10, 1));
+        assert_eq!(placement.area.right(), area.right() - 1);
+    }
+
     #[test]
     fn worker_prepares_real_pixels_and_keeps_only_one_request_in_flight() {
         let directory = tempfile::tempdir().unwrap();
@@ -358,7 +397,7 @@ mod tests {
         assert_eq!((image.width, image.height), (320, 400));
         let image = Arc::new(image);
         let last_row = image_row_placement(&image, 19, Rect::new(0, 19, 120, 1), (10, 20)).unwrap();
-        assert_eq!(last_row.area, Rect::new(0, 19, 32, 1));
+        assert_eq!(last_row.area, Rect::new(1, 19, 32, 1));
         assert_eq!(last_row.source_y + last_row.source_height, image.height);
         assert!(image_row_placement(&image, 20, Rect::new(0, 20, 120, 1), (10, 20)).is_none());
     }
@@ -453,7 +492,7 @@ mod tests {
             encoded: String::new(),
         });
         let crop = image_row_placement(&image, 3, Rect::new(2, 5, 60, 1), (10, 20)).unwrap();
-        assert_eq!(crop.area, Rect::new(2, 5, 16, 1));
+        assert_eq!(crop.area, Rect::new(3, 5, 16, 1));
         assert_eq!((crop.source_y, crop.source_height), (60, 20));
         assert!(image_row_placement(&image, 8, Rect::new(2, 5, 60, 1), (10, 20)).is_none());
         assert!(image_row_placement(&image, 0, Rect::default(), (10, 20)).is_none());
@@ -474,11 +513,15 @@ mod tests {
             )
             .unwrap(),
         );
-        let crop = image_row_placement(&image, 0, Rect::new(0, 0, 1, 1), (10, 20)).unwrap();
+        let crop = image_row_placement(&image, 0, Rect::new(0, 0, 3, 1), (10, 20)).unwrap();
         assert_eq!(crop.area.width, 1);
+        assert_eq!(crop.area.x, 1);
+        for width in 0..=2 {
+            assert!(image_row_placement(&image, 0, Rect::new(0, 0, width, 1), (10, 20)).is_none());
+        }
         assert_eq!((crop.source_y, crop.source_height), (0, 20));
         assert_eq!((image.width, image.height), (10, 20));
-        assert!(image_row_placement(&image, 1, Rect::new(0, 0, 1, 1), (10, 20)).is_none());
+        assert!(image_row_placement(&image, 1, Rect::new(0, 0, 3, 1), (10, 20)).is_none());
     }
     #[test]
     fn changed_policy_discards_prior_session_pixels() {

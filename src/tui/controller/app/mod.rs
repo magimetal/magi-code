@@ -335,7 +335,6 @@ where
     };
     let focused = state.focused_conversation_mut();
     if focused.images.borrow().enabled() {
-        terminal::graphics::clear_placements()?;
         focused.images.borrow_mut().cell_pixels =
             terminal::graphics::current_cell_pixels().unwrap_or_default();
     }
@@ -361,6 +360,8 @@ where
     let focused = state.focused_conversation_mut();
     if focused.images.borrow().enabled() {
         terminal::graphics::draw_images(&focused.images.borrow().placements)?;
+    } else {
+        terminal::graphics::draw_images(&[])?;
     }
     focused.images.borrow_mut().start_next_request();
     redraw_intent.clear();

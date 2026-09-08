@@ -25,10 +25,35 @@ fn draw(state: &MissionControlState, width: u16, height: u16) {
     terminal.draw(|frame| render::draw(frame, state)).unwrap();
 }
 
+fn assert_preview_vertical_padding(lines: &[crate::tui::transcript_cards::TranscriptVisualLine]) {
+    let first = lines
+        .iter()
+        .position(|line| line.image_row.is_some())
+        .unwrap();
+    let last = lines
+        .iter()
+        .rposition(|line| line.image_row.is_some())
+        .unwrap();
+    for padding in [&lines[first - 1], &lines[last + 1]] {
+        assert!(padding.image_row.is_none());
+        assert!(!padding.copyable);
+        assert!(padding.copy_text.is_empty());
+        assert!(
+            padding
+                .line
+                .spans
+                .iter()
+                .all(|span| span.content.trim().is_empty())
+        );
+        assert_eq!(padding.line.style.bg, lines[first].line.style.bg);
+    }
+}
+
 #[test]
 fn markdown_images_have_scroll_rows_but_no_copyable_graphics_codes() {
     let state = image_state();
     let lines = transcript_projection::uncached_transcript_visual_lines(&state, 60);
+    assert_preview_vertical_padding(&lines);
     let rows: Vec<_> = lines
         .iter()
         .filter_map(|line| line.image_row.as_ref())
@@ -145,6 +170,7 @@ fn view_image_uses_parameter_reference_not_display_metadata_as_authority() {
         },
     });
     let lines = transcript_projection::uncached_transcript_visual_lines(&state, 60);
+    assert_preview_vertical_padding(&lines);
     let rows: Vec<_> = lines
         .iter()
         .filter_map(|line| line.image_row.as_ref())

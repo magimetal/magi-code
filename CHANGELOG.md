@@ -20,6 +20,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Reduced image-card redraw work by retaining unchanged placements and combining adjacent image rows during scrolling; added one-cell padding around previews.
 - Show a child-scoped “Steering injected” card after steering is persisted, between the subagent's responses.
 - Recovered missing streamed text from durable assistant records while preserving tool order, kept service session ownership through title cleanup, and synced failed-append rollbacks before reporting success.
 - Bounded MCP/LSP child-stdin writes by deadlines and cancellation; rejected special files and oversized input in local reads and lock inspection.
