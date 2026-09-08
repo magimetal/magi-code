@@ -1,6 +1,9 @@
 //! Shared callback execution for the limited inline and session profiles, not full RFC-0003.
+#[path = "application_evidence.rs"]
+mod evidence;
 #[path = "application_registry.rs"]
 mod registry;
+pub(super) use evidence::EVIDENCE_METHOD;
 #[cfg(test)]
 #[path = "application_tests.rs"]
 mod tests;
@@ -163,6 +166,7 @@ pub(super) struct ApplicationState {
     events: VecDeque<CallbackEvent>,
     turns: HashMap<String, String>,
     pub registry: registry::Registry,
+    evidence: HashMap<String, evidence::TurnEvidence>,
 }
 pub(super) type SharedApplicationState = Arc<Mutex<ApplicationState>>;
 
@@ -440,6 +444,11 @@ impl ApplicationState {
             metadata: json!({"application_call_id":params.call_id,"external_effects":"reported"}),
             display: ToolResultDisplay::default(),
         });
+        self.update_call_evidence(
+            &params.call_id,
+            if success { "succeeded" } else { "failed" },
+            "reported",
+        );
         Ok(json!({"call_id":params.call_id,"status":"accepted"}))
     }
     pub fn disconnect(&mut self, connection: &str, now: Instant) {
@@ -578,6 +587,13 @@ impl InlineTurn {
             {
                 return failure("application call limit or duplicate identity", false);
             }
+            if state.reserve_call_evidence(session, turn, &id, json!({
+                "call_id":id,"provider_call_id":provider_call_id,"name":name,
+                "executor_id":self.executor_id,"executor_generation":self.executor_generation,
+                "revision_sha256":revision,"status":"pending","external_effects":"not_dispatched"
+            })).is_err() {
+                return failure("application evidence capacity exhausted", false);
+            }
             state.calls.insert(
                 id.clone(),
                 Call {
@@ -622,9 +638,22 @@ impl InlineTurn {
                     };
                     let result = failure(reason, call.dispatched);
                     call.outcome = Some(result.clone());
-                    if call.dispatched
-                        && let Some((connection, _)) = attachment
-                    {
+                    let effects = if call.dispatched {
+                        "uncertain"
+                    } else {
+                        "not_dispatched"
+                    };
+                    let dispatched = call.dispatched;
+                    state.update_call_evidence(
+                        &id,
+                        if reason == "cancelled" {
+                            "cancelled"
+                        } else {
+                            "failed"
+                        },
+                        effects,
+                    );
+                    if dispatched && let Some((connection, _)) = attachment {
                         state.events.push_back(CallbackEvent {
                             connection,
                             session: session.into(),
@@ -640,6 +669,7 @@ impl InlineTurn {
                 {
                     call.dispatched = true;
                     call.deadline = now + Duration::from_millis(self.tool.timeout_ms);
+                    state.update_call_evidence(&id, "pending", "uncertain");
                     state.events.push_back(CallbackEvent { connection, session: session.into(), name: "turn.application_tool_call", payload: json!({"turn_id":turn,"call_id":id,"provider_call_id":provider_call_id,"executor_id":self.executor_id,"executor_generation":generation,"revision_sha256":revision,"name":name,"arguments":arguments,"timeout_ms":self.tool.timeout_ms}) });
                 }
             }

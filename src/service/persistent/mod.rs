@@ -165,7 +165,7 @@ impl Coordinator {
             .map(|(id, _)| id.clone())
             .collect();
         for id in sessions {
-            self.detach(&id);
+            self.detach(&id, Instant::now());
         }
         if self
             .login
@@ -176,7 +176,7 @@ impl Coordinator {
         }
     }
 
-    fn detach(&mut self, session: &str) {
+    fn detach(&mut self, session: &str, now: Instant) {
         if let Some(actor) = self.actors.get_mut(session) {
             if actor.controller.take().is_some() {
                 // Every successful claim reserved room for its eventual revocation.
@@ -187,6 +187,7 @@ impl Coordinator {
             }
         }
         self.execution.detach_session(session);
+        self.expire_idle_registries(now);
     }
 
     fn queue(&mut self, connection: &str, message: Value, activity: bool) -> bool {
@@ -291,6 +292,12 @@ impl Coordinator {
         request: &Request,
         now: Instant,
     ) -> Option<Result<Value, Code>> {
+        self.expire_idle_registries(now);
+        self.operations.expire(now);
+        self.application
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain_evidence(|operation| self.operations.retained(operation));
         if let Err(code) = self.validate_connection(connection, request) {
             return Some(Err(code));
         }
@@ -430,9 +437,9 @@ impl Coordinator {
                 "turn_id":actor.turn.as_ref().map(|turn| &turn["turn_id"])
             })).collect::<Vec<_>>()})
             }),
-            "session.claim" => self.claim(connection, request),
+            "session.claim" => self.claim(connection, request, now),
             "session.detach" => empty(request).map(|()| {
-                self.detach(request.session_id.as_deref().unwrap_or_default());
+                self.detach(request.session_id.as_deref().unwrap_or_default(), now);
                 json!({"status":"detached"})
             }),
             "operation.lookup" => self.lookup(request),
@@ -444,6 +451,21 @@ impl Coordinator {
                     .is_some_and(|(owner, _)| owner == connection) =>
             {
                 Err(Code::UnknownLogin)
+            }
+            super::application::EVIDENCE_METHOD => {
+                if !self.connections[connection].session_application_profile {
+                    Err(Code::UnsupportedCapability)
+                } else {
+                    self.validate_grant(connection, request).and_then(|()| {
+                        self.application
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .read_evidence(
+                                request.session_id.as_deref().expect("validated session"),
+                                &request.payload,
+                            )
+                    })
+                }
             }
             method if super::application::RESOURCE_METHODS.contains(&method) => {
                 if !self.connections[connection].session_application_profile {
@@ -508,7 +530,7 @@ impl Coordinator {
             "phase":actor.phase,"turn":actor.turn,"terminal":actor.terminal,"activity_replay_available":false})
     }
 
-    fn claim(&mut self, connection: &str, request: &Request) -> Result<Value, Code> {
+    fn claim(&mut self, connection: &str, request: &Request, now: Instant) -> Result<Value, Code> {
         empty(request)?;
         let session = request.session_id.as_deref().ok_or(Code::InvalidPayload)?;
         if self
@@ -545,6 +567,7 @@ impl Coordinator {
                 delivery_dropped: 0,
             });
         actor.controller = Some((connection.to_owned(), control.clone()));
+        self.expire_idle_registries(now);
         let snapshot = self.snapshot(session, &self.actors[session]);
         Ok(json!({"grant_id":control.grant_id,"generation":control.generation,"snapshot":snapshot}))
     }
@@ -774,6 +797,22 @@ impl Coordinator {
             if live_sequence >= wire::MAX_COUNTER - 1 {
                 return Some(Err(Code::LimitExceeded));
             }
+            if let Some(manifest) = &application_manifest
+                && let Err(code) = self
+                    .application
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .reserve_evidence(
+                        request
+                            .operation_id
+                            .as_deref()
+                            .expect("validated operation"),
+                        request.session_id.as_deref().expect("validated session"),
+                        manifest,
+                    )
+            {
+                return Some(Err(code));
+            }
             // Started consumes one live position; the worker reserves its final position for terminal.
             self.execution.dispatch_prepared_turn_request(
                 legacy,
@@ -885,6 +924,18 @@ impl Coordinator {
         result: &Result<Value, Code>,
         now: Instant,
     ) {
+        if pending.request.method == "turn.start" {
+            self.application
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .bind_evidence(
+                    pending.request.operation_id.as_deref().unwrap_or_default(),
+                    result
+                        .as_ref()
+                        .ok()
+                        .and_then(|payload| payload["turn_id"].as_str()),
+                );
+        }
         let Ok(payload) = result else { return };
         let request = &pending.request;
         let operation = request.operation_id.as_deref().unwrap_or_default();
@@ -1085,7 +1136,26 @@ impl Coordinator {
             "grant_generation":null,"live_sequence":null,"event":event.event,"payload":event.payload}), false);
     }
 
+    fn expire_idle_registries(&mut self, now: Instant) {
+        let preparing = self
+            .turn_preparation
+            .as_ref()
+            .and_then(|pending| pending.request.session_id.as_deref());
+        self.application
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .registry
+            .expire_idle(now, |session| {
+                preparing == Some(session)
+                    || self
+                        .actors
+                        .get(session)
+                        .is_some_and(|actor| actor.controller.is_some() || actor.phase != "idle")
+            });
+    }
+
     fn tick(&mut self, now: Instant) {
+        self.expire_idle_registries(now);
         let events = self
             .application
             .lock()
@@ -1100,6 +1170,10 @@ impl Coordinator {
         self.finish_turn_preparation(now);
         self.finish_auth_work(now);
         self.operations.expire(now);
+        self.application
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain_evidence(|operation| self.operations.retained(operation));
         self.terminals
             .retain(|_, terminal| self.operations.retained(&terminal.operation_id));
         for actor in self.actors.values_mut() {
@@ -1174,6 +1248,7 @@ impl Coordinator {
                 self.turn_event(&event, now);
             }
         }
+        self.expire_idle_registries(now);
         for _ in 0..16 {
             let Ok(message) = self.execution.auth_receiver().try_recv() else {
                 break;
@@ -1221,6 +1296,13 @@ impl Coordinator {
                 value["operations"]
                     .as_array_mut()
                     .expect("operations array")
+                    .push(json!(super::application::EVIDENCE_METHOD));
+                value["application_callbacks"]["reconnect_evidence"] = json!({
+                    "method":super::application::EVIDENCE_METHOD,"max_turns":256,
+                    "max_payload_bytes":30720,"max_calls_per_turn":32,"retention_ms":600000});
+                value["operations"]
+                    .as_array_mut()
+                    .expect("operations array")
                     .extend(
                         super::application::RESOURCE_METHODS
                             .iter()
@@ -1235,6 +1317,7 @@ impl Coordinator {
                 value["application_callbacks"]["max_retained_bytes"] = json!(8388608);
                 value["application_callbacks"]["max_retained_resources"] = json!(1024);
                 value["application_callbacks"]["max_registry_sessions"] = json!(256);
+                value["application_callbacks"]["registry_idle_timeout_ms"] = json!(900_000);
             }
         }
         value

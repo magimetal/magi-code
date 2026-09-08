@@ -466,6 +466,11 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     for (method, operation, payload) in [
         ("session.resources.list", None, json!({})),
         (
+            "turn.application_evidence",
+            None,
+            json!({"turn_id":"unknown"}),
+        ),
+        (
             "session.resources.clear",
             Some("foreign-clear"),
             json!({"expected_registry_revision":revision}),
@@ -546,6 +551,26 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         let call = client.event("turn.application_tool_call");
         names.push(call["payload"]["name"].as_str().unwrap().to_owned());
         assert_eq!(call["payload"]["arguments"], json!({"name":"Ada"}));
+        let evidence = client.call(
+            "turn.application_evidence",
+            session.clone(),
+            control.clone(),
+            None,
+            json!({"turn_id":accepted["payload"]["turn_id"]}),
+        );
+        assert!(evidence["error"].is_null(), "{evidence}");
+        assert_eq!(
+            evidence["payload"]["application_manifest"],
+            accepted["payload"]["application_manifest"]
+        );
+        let pending = evidence["payload"]["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["call_id"] == call["payload"]["call_id"])
+            .unwrap();
+        assert_eq!(pending["status"], "pending");
+        assert_eq!(pending["external_effects"], "uncertain");
         let result = client.call("turn.application_tool_result", session.clone(), Value::Null, Some(&format!("result-{}", names.len())), json!({
             "executor_id":executor,"executor_generation":1,"turn_id":call["payload"]["turn_id"],"call_id":call["payload"]["call_id"],
             "revision_sha256":call["payload"]["revision_sha256"],"outcome":{"status":"success","value":{"name":"original-schema-result"}}}));
@@ -555,6 +580,33 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     assert_eq!(names, ["client_first", "client_second"]);
     let terminal = client.event("turn.terminal");
     assert_eq!(terminal["payload"]["status"], "completed", "{terminal}");
+    let evidence = client.call(
+        "turn.application_evidence",
+        session.clone(),
+        control.clone(),
+        None,
+        json!({"turn_id":accepted["payload"]["turn_id"]}),
+    );
+    assert!(evidence["error"].is_null(), "{evidence}");
+    assert_eq!(
+        evidence["payload"]["application_manifest"],
+        accepted["payload"]["application_manifest"]
+    );
+    assert_eq!(evidence["payload"]["calls"].as_array().unwrap().len(), 2);
+    for call in evidence["payload"]["calls"].as_array().unwrap() {
+        assert_eq!(call["status"], "succeeded");
+        assert_eq!(call["external_effects"], "reported");
+        assert_eq!(call["executor_generation"], 1);
+        assert_eq!(call.as_object().unwrap().len(), 8);
+    }
+    for secret in [
+        "original-schema-result",
+        "ORIGINAL_CAPTURED_INSTRUCTIONS",
+        "resume_secret",
+        "arguments",
+    ] {
+        assert!(!evidence.to_string().contains(secret));
+    }
     let later = client.call(
         "turn.start",
         session.clone(),
@@ -594,6 +646,46 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         json!({"expected_registry_revision":revision}),
     );
     assert!(cleared["error"].is_null(), "{cleared}");
+    let rotated = client.call(
+        "executor.rotate",
+        Value::Null,
+        Value::Null,
+        Some("rotate-evidence"),
+        json!({"executor_id":executor,"executor_generation":1}),
+    );
+    assert!(rotated["error"].is_null(), "{rotated}");
+    let confirmed = client.call("executor.rotate_confirm", Value::Null, Value::Null, Some("confirm-evidence"),
+        json!({"executor_id":executor,"executor_generation":1,"resume_secret":rotated["payload"]["resume_secret"]}));
+    assert!(confirmed["error"].is_null(), "{confirmed}");
+    let detached = client.call(
+        "session.detach",
+        session.clone(),
+        control.clone(),
+        Some("detach-evidence"),
+        json!({}),
+    );
+    assert!(detached["error"].is_null(), "{detached}");
+    drop(client);
+    let mut client = Client::connect_profile(&context, "application_callbacks_session_v1");
+    let reclaimed = client.call(
+        "session.claim",
+        session.clone(),
+        Value::Null,
+        Some("reclaim-evidence"),
+        json!({}),
+    );
+    assert!(reclaimed["error"].is_null(), "{reclaimed}");
+    let control = json!({"grant_id":reclaimed["payload"]["grant_id"],"generation":reclaimed["payload"]["generation"]});
+    // Controller-only reconnect reads the original turn without resuming its executor.
+    let reconnected = client.call(
+        "turn.application_evidence",
+        session.clone(),
+        control.clone(),
+        None,
+        json!({"turn_id":accepted["payload"]["turn_id"]}),
+    );
+    assert!(reconnected["error"].is_null(), "{reconnected}");
+    assert_eq!(reconnected["payload"], evidence["payload"]);
     let listed = client.call("session.resources.list", session, control, None, json!({}));
     assert_eq!(listed["payload"]["entries"], json!([]));
     let requests = provider.join().unwrap();

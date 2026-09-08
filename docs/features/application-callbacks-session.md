@@ -32,7 +32,7 @@ Resources have these shapes:
 
 Tools use the inline profile's schema and timeout rules. Skills are plain captured instruction text, not executable packages. Names share one namespace and use the inline profile's syntax and built-in/MCP/discovered-skill/disabled-tool collision checks. Registration and turn preparation check the loaded catalog. Skills are combined in name order, separated by newlines.
 
-Nothing is installed or restored after daemon restart. Registries remain until explicitly cleared, emptied, or the daemon exits; there is no idle expiry in this profile. Operation lookup follows ordinary v2 mutation reconciliation; it does not retain resource bodies.
+Nothing is installed or restored after daemon restart. Unclaimed idle registries expire after 15 minutes. A current controller, turn preparation, or accepted work through worker cleanup prevents expiry; the idle timer starts only after these protections end. Reclaim resets the timer. At the deadline, expiry wins over a new claim. Expiry removes future eligibility without extending accepted-outcome retention. Registry tables hold no session writer lease and do not prevent daemon idle shutdown. Operation lookup follows ordinary v2 mutation reconciliation; it does not retain resource bodies.
 
 ## Accept the complete snapshot
 
@@ -56,6 +56,16 @@ The acceptance response and durable user record contain `application_manifest:{p
 
 Execution uses the existing main-turn dispatcher. Tools are not inherited by subagents. Application instructions, schemas, arguments, and results reach the provider; keep credentials out of them. The inline profile's persistence-before-dispatch, no-redispatch, timeout, cancellation, disconnect, resume, generation fencing, and original-result rules remain unchanged. A registry change never transfers executor authority.
 
+## Reconnect evidence
+
+After negotiating this session profile and claiming control, call `turn.application_evidence` with the session ID, current control token, null operation ID, and `{turn_id:ID}`. Executor attachment or result authority alone does not authorize reads. Ordinary v2 and the inline profile cannot use this method.
+
+The response is `{turn_id,application_manifest,calls}`. The manifest is the accepted descriptor/tool manifest, unaffected by unregister, replacement, or executor rotation. Calls contain only `call_id`, `provider_call_id`, `name`, accepted `executor_id`/`executor_generation`, `revision_sha256`, `status`, and `external_effects`. Status is `pending`, `succeeded`, `failed`, or `cancelled`. Effects are `not_dispatched` before dispatch, `uncertain` after dispatch without a reported outcome (including timeout/cancellation), or `reported` after an accepted success/error result. Reported failure does not imply rollback. Reads never redispatch work or expose arguments, result bodies, schemas, instructions, or resume secrets.
+
+This deliberately differs from RFC-0003 snapshots: evidence has its own response budget, not fields added to assistant-bearing claim/terminal envelopes. Existing assistant-text reservation remains unchanged. Evidence reserves at most 30 KiB encoded payload per turn (including worst-case status and turn identity), leaving envelope space within the 64 KiB record limit. At most 256 turns and 32 calls per turn are retained; byte limits may reject earlier. Turn capacity is checked before worker admission and call capacity before callback acceptance/dispatch. Exhausted call evidence capacity fails the tool without dispatch.
+
+Evidence remains memory-only while its turn operation is retained: active work does not expire; settled evidence expires with the existing 600-second outcome, not the registry's 900-second idle timer. Reads do not extend retention. Unknown, expired, or foreign-session turn IDs return `unknown_turn` after controller authorization. Retained descriptors do not keep resource bodies or writer leases alive. Daemon restart loses this evidence.
+
 ## Bounds
 
 The capability response advertises:
@@ -65,6 +75,7 @@ The capability response advertises:
 - 16 KiB combined skill text, including reserved newline separators;
 - 256 retained snapshots, 1,024 retained resource entries, and 8 MiB retained bytes (normalized snapshots plus combined instruction text) across the daemon;
 - 256 nonempty registry sessions;
+- 900,000 ms unclaimed registry idle timeout (`registry_idle_timeout_ms`);
 - the existing inline name, description, schema, value, executor, callback-count, and timeout bounds.
 
 Old snapshots held by preparation or active workers remain charged after replacement or clear. A replacement reserves its whole snapshot in addition to the previous one; shared snapshot references count once. Clearing frees the table slot but not pinned capacity. Snapshot copies used for validation are synchronous and bounded by the request/snapshot limits. Existing 32 KiB payload, 64 KiB record, and operation/connection limits still apply. Saturation rejects with `limit_exceeded`; it does not evict accepted resources.
@@ -73,7 +84,7 @@ Immutable contracts and combined instructions are shared across captures and cal
 
 ## Not implemented
 
-Workspace-file capture, exact-source hashing, RFC resource/revision IDs and attribution, per-resource execution authorization arrays, registry idle expiry, full disabled-resource catalog discovery, profile-specific claim/terminal call snapshots, and full RFC/Companion consumer preflight remain unsupported. This profile deliberately uses whole-registry revision checks and the existing callback envelopes/error codes.
+Workspace-file capture, exact-source hashing, RFC resource/revision IDs and attribution, per-resource execution authorization arrays, full disabled-resource catalog discovery, profile-specific claim/terminal call snapshots, and full RFC/Companion consumer preflight remain unsupported. This profile deliberately uses whole-registry revision checks and the existing callback envelopes/error codes.
 
 ## Verification
 
@@ -84,5 +95,7 @@ cargo test --quiet --test unix_daemon_process application_callback_
 ```
 
 The independent JSON process fixture runs the shipped daemon with a local HTTP provider. A channel gate holds the first provider response after turn acceptance while the controller unregisters both tools and the skill, then registers replacements. Both original callbacks still execute and accept original-schema results. Provider continuation retains the original instructions and definitions; later turns see replacements; a subsequent skill-only turn has no application tools. The test also checks foreign-controller rejection, list/clear, and omission of instructions/secrets from durable records. Existing process fixtures cover timeout and reconnect without redispatch. Unit tests check snapshot retention/capacity release, collision and revision rejection, aggregate instruction limits, and profile isolation.
+
+Fake-time tests check exact registry expiry, reclaim reset, old captured instructions after replacement, disconnected preparation and worker cleanup protection, writer-lease release, and independent 600-second terminal-outcome expiry.
 
 Executed on macOS. Linux and a separate Companion application remain unverified.

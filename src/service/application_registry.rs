@@ -12,6 +12,7 @@ pub(in crate::service) const RESOURCE_METHODS: [&str; 4] = [
 const MAX_SNAPSHOTS: usize = 256;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES: usize = 32768;
+const REGISTRY_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -48,6 +49,7 @@ struct Snapshot {
 pub(in crate::service) struct Registry {
     sessions: HashMap<String, Arc<Snapshot>>,
     retained: Vec<Weak<Snapshot>>,
+    idle_since: HashMap<String, Instant>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +192,20 @@ pub(super) fn validate_resource_name(name: &str) -> Result<(), Code> {
     Ok(())
 }
 impl Registry {
+    /// Only the coordinator knows whether an older revision is pinned by work.
+    pub fn expire_idle(&mut self, now: Instant, protected: impl Fn(&str) -> bool) {
+        self.sessions.retain(|session, _| {
+            if protected(session) {
+                self.idle_since.remove(session);
+                return true;
+            }
+            let since = self.idle_since.entry(session.clone()).or_insert(now);
+            now.saturating_duration_since(*since) < REGISTRY_IDLE_TIMEOUT
+        });
+        self.idle_since
+            .retain(|session, _| self.sessions.contains_key(session));
+        self.retained.retain(|snapshot| snapshot.strong_count() > 0);
+    }
     pub fn nonempty(&self, session: &str) -> bool {
         self.sessions
             .get(session)
@@ -260,6 +276,7 @@ impl Registry {
         }
         if resources.is_empty() {
             self.sessions.remove(session);
+            self.idle_since.remove(session);
             return Ok(json!({"registry_revision":null}));
         }
         let bytes = serde_json::to_vec(&resources)

@@ -60,9 +60,22 @@ fn submit(
     }), Instant::now())
 }
 
+fn reserve_test_evidence(state: &SharedApplicationState, turn: &InlineTurn) {
+    state
+        .lock()
+        .unwrap()
+        .reserve_evidence(
+            "operation",
+            "session",
+            &json!({"profile":SESSION_PROFILE,"tools":[turn.manifest()]}),
+        )
+        .unwrap();
+}
+
 #[test]
 fn resume_fences_old_socket_and_preserves_deadline_without_redispatch() {
     let (state, turn, proof) = setup();
+    reserve_test_evidence(&state, &turn);
     let worker = start(Arc::clone(&state), &turn, Arc::new(AtomicBool::new(false)));
     wait_for_call(&state, true);
     {
@@ -81,6 +94,15 @@ fn resume_fences_old_socket_and_preserves_deadline_without_redispatch() {
     }
     assert!(worker.join().unwrap().success);
     assert!(state.lock().unwrap().drain_events().is_empty());
+    let mut state = state.lock().unwrap();
+    state.finish_turn("turn");
+    let evidence = state
+        .read_evidence("session", &json!({"turn_id":"turn"}))
+        .unwrap();
+    assert_eq!(evidence["calls"][0]["executor_generation"], 1);
+    assert_eq!(evidence["calls"][0]["status"], "succeeded");
+    assert_eq!(evidence["calls"][0]["external_effects"], "reported");
+    assert!(!evidence.to_string().contains("retained result"));
 }
 
 #[test]
@@ -118,6 +140,7 @@ fn callback_need_starts_availability_wait_and_resume_allows_first_dispatch() {
 fn availability_and_execution_expiry_close_calls_and_reject_late_results() {
     for dispatched in [false, true] {
         let (state, turn, _) = setup();
+        reserve_test_evidence(&state, &turn);
         if !dispatched {
             state.lock().unwrap().disconnect("first", Instant::now());
         }
@@ -146,6 +169,16 @@ fn availability_and_execution_expiry_close_calls_and_reject_late_results() {
             } else {
                 "not_dispatched"
             }
+        );
+        let evidence = state
+            .lock()
+            .unwrap()
+            .read_evidence("session", &json!({"turn_id":"turn"}))
+            .unwrap();
+        assert_eq!(evidence["calls"][0]["status"], "failed");
+        assert_eq!(
+            evidence["calls"][0]["external_effects"],
+            result.metadata["external_effects"]
         );
         let events = state.lock().unwrap().drain_events();
         if dispatched {

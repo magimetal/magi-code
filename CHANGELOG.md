@@ -8,7 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Added limited Unix-v2 application callback profiles with multiple session-scoped tools and skills, immutable accepted resources, authenticated reconnect, secret rotation, bounded waits, and real-daemon tests; full RFC resource semantics remain incomplete.
+- Added limited Unix-v2 application callback profiles with multiple session-scoped tools and skills, immutable accepted resources, authenticated reconnect, secret rotation, idle registry expiry, bounded turn evidence, and real-daemon tests; full RFC resource semantics remain incomplete.
 - Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
 - Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
 - Added Codex-backed `web` search using the active `openai-codex` model and existing login; other providers continue to use Exa.

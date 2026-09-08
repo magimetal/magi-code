@@ -168,7 +168,7 @@ fn prepared_turn_rechecks_grant_deadline_and_settings_failure() {
             .unwrap();
         let expected = match failure {
             "grant" => {
-                coordinator.detach(&session);
+                coordinator.detach(&session, Instant::now());
                 claim(&mut coordinator, &connection, &session);
                 "stale_grant"
             }

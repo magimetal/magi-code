@@ -75,6 +75,7 @@ impl Request {
             self.method.as_str(),
             "session.detach" | "turn.start" | "turn.cancel"
         ) || super::super::application::RESOURCE_METHODS.contains(&self.method.as_str())
+            || self.method == super::super::application::EVIDENCE_METHOD
     }
 
     pub(super) fn validate(&self) -> Result<(), ServiceErrorCode> {
@@ -99,6 +100,7 @@ impl Request {
         if !OPERATIONS.contains(&self.method.as_str())
             && !super::super::application::METHODS.contains(&self.method.as_str())
             && !super::super::application::RESOURCE_METHODS.contains(&self.method.as_str())
+            && self.method != super::super::application::EVIDENCE_METHOD
         {
             return Err(ServiceErrorCode::UnsupportedOperation);
         }

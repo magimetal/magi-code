@@ -461,3 +461,355 @@ fn session_registry_global_resource_count_includes_removed_pins() {
             .is_ok()
     );
 }
+
+#[test]
+fn registry_idle_expiry_uses_exact_deadline_and_reclaim_resets_timer() {
+    let temp = TempDir::new().unwrap();
+    let mut coordinator = Coordinator::new(runtime(&temp)).unwrap();
+    let connection = connect(&mut coordinator);
+    let session = create(&mut coordinator, &connection);
+    claim(&mut coordinator, &connection, &session);
+    coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({
+        "expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","content":"original"}
+    }), &coordinator.runtime).unwrap();
+    let now = Instant::now();
+    let lifetime = Duration::from_secs(900);
+    coordinator.tick(now + lifetime);
+    assert!(
+        coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+    coordinator.detach(&session, now + lifetime);
+    assert!(!coordinator.actors.contains_key(&session));
+    // A registry alone must not keep the session writer lease.
+    let lease = coordinator
+        .runtime
+        .session_manager
+        .open_existing(&session)
+        .unwrap();
+    let writer = lease
+        .try_daemon_writer()
+        .unwrap()
+        .expect("registry holds no writer lease");
+    drop(writer);
+    let reclaim = request(
+        &coordinator,
+        &connection,
+        "session.claim",
+        Some(&session),
+        None,
+        Some("reclaim"),
+        json!({}),
+    );
+    assert!(
+        coordinator
+            .admit(
+                &connection,
+                &reclaim,
+                now + lifetime * 2 - Duration::from_nanos(1)
+            )
+            .unwrap()
+            .is_ok()
+    );
+    coordinator.tick(now + lifetime * 3);
+    let idle = now + lifetime * 3;
+    coordinator.detach(&session, idle);
+    coordinator.tick(idle + lifetime - Duration::from_nanos(1));
+    assert!(
+        coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+    let reclaim_at_expiry = request(
+        &coordinator,
+        &connection,
+        "session.claim",
+        Some(&session),
+        None,
+        Some("reclaim_at_expiry"),
+        json!({}),
+    );
+    assert!(
+        coordinator
+            .admit(&connection, &reclaim_at_expiry, idle + lifetime)
+            .unwrap()
+            .is_ok()
+    );
+    assert!(
+        !coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+}
+
+#[test]
+fn registry_expiry_defers_for_old_snapshot_work_until_cleanup() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime(&temp);
+    let mut state = super::super::super::application::ApplicationState::default();
+    let registered = state.registry.route("session", "session.resources.register", &json!({
+        "expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","content":"original"}
+    }), &runtime).unwrap();
+    let captured = state.capture_session("connection", "session", &json!({
+        "expected_registry_revision":registered["registry_revision"],"executor_id":null,"executor_generation":null
+    })).unwrap();
+    state.registry.route("session", "session.resources.register", &json!({
+        "expected_registry_revision":registered["registry_revision"],"resource":{"kind":"skill","name":"instructions","description":"","content":"replacement"}
+    }), &runtime).unwrap();
+    let now = Instant::now();
+    let lifetime = Duration::from_secs(900);
+    state.registry.expire_idle(now, |_| true);
+    state.registry.expire_idle(now + lifetime * 2, |_| true);
+    assert!(state.registry.nonempty("session"));
+    assert_eq!(captured.skill.as_deref(), Some("original"));
+    drop(captured);
+    state.registry.expire_idle(now + lifetime * 2, |_| false);
+    state
+        .registry
+        .expire_idle(now + lifetime * 3 - Duration::from_nanos(1), |_| false);
+    assert!(state.registry.nonempty("session"));
+    state.registry.expire_idle(now + lifetime * 3, |_| false);
+    assert!(!state.registry.nonempty("session"));
+}
+
+#[test]
+fn coordinator_defers_registry_expiry_through_disconnected_preparation() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime(&temp);
+    let mut coordinator = Coordinator::new(Arc::clone(&runtime)).unwrap();
+    let connection = connect(&mut coordinator);
+    coordinator
+        .connections
+        .get_mut(&connection)
+        .unwrap()
+        .application_profile = true;
+    coordinator
+        .connections
+        .get_mut(&connection)
+        .unwrap()
+        .session_application_profile = true;
+    let session = create(&mut coordinator, &connection);
+    let grant = claim(&mut coordinator, &connection, &session);
+    let registered = coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({
+        "expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","content":"original"}
+    }), &runtime).unwrap();
+    let lock =
+        crate::persistence::CrossProcessFileLock::acquire(&runtime.config.paths.settings_file)
+            .unwrap();
+    let start = request(
+        &coordinator,
+        &connection,
+        "turn.start",
+        Some(&session),
+        Some(grant),
+        Some("prepare"),
+        json!({
+            "prompt":"hello","application":{"expected_registry_revision":registered["registry_revision"],"executor_id":null,"executor_generation":null}
+        }),
+    );
+    coordinator
+        .submit(
+            &connection,
+            &serde_json::to_vec(&start).unwrap(),
+            Instant::now(),
+        )
+        .unwrap();
+    assert!(coordinator.turn_preparation.is_some());
+    coordinator.disconnect(&connection);
+    let now = Instant::now();
+    coordinator.tick(now + Duration::from_secs(1800));
+    assert!(coordinator.turn_preparation.is_some());
+    assert!(
+        coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+    drop(lock);
+    run_until(&mut coordinator, |state| state.turn_preparation.is_none());
+    let settled = Instant::now();
+    coordinator.tick(settled + Duration::from_secs(899));
+    assert!(
+        coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+    coordinator.tick(settled + Duration::from_secs(900));
+    assert!(
+        !coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+}
+
+#[test]
+fn coordinator_defers_registry_expiry_through_disconnected_worker_cleanup() {
+    let temp = TempDir::new().unwrap();
+    std::fs::write(temp.path().join("evidence.txt"), "synthetic evidence").unwrap();
+    let runtime = runtime(&temp);
+    let mut coordinator = Coordinator::new(Arc::clone(&runtime)).unwrap();
+    let (release, wait) = bounded(1);
+    let (cleanup, cleanup_wait) = bounded(1);
+    install_tool_worker(
+        &mut coordinator,
+        wait,
+        Arc::new(AtomicUsize::new(0)),
+        cleanup_wait,
+    );
+    let connection = connect(&mut coordinator);
+    let session = create(&mut coordinator, &connection);
+    let grant = claim(&mut coordinator, &connection, &session);
+    let start = request(
+        &coordinator,
+        &connection,
+        "turn.start",
+        Some(&session),
+        Some(grant),
+        Some("active"),
+        json!({"prompt":"Read the fixture"}),
+    );
+    assert_eq!(
+        invoke(&mut coordinator, &connection, start)["payload"]["status"],
+        "accepted"
+    );
+    // Registry changes during an accepted ordinary turn must also wait for cleanup.
+    coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({
+        "expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","content":"later turn"}
+    }), &runtime).unwrap();
+    coordinator.disconnect(&connection);
+    coordinator.tick(Instant::now() + Duration::from_secs(1800));
+    assert!(
+        coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+    release.send(()).unwrap();
+    run_until(&mut coordinator, |state| {
+        state.actors[&session].phase == "cleaning"
+    });
+    coordinator.tick(Instant::now() + Duration::from_secs(3600));
+    assert!(
+        coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+    cleanup.send(()).unwrap();
+    run_until(&mut coordinator, |state| {
+        !state.actors.contains_key(&session)
+    });
+    let settled = Instant::now();
+    coordinator.tick(settled + Duration::from_secs(600));
+    assert!(
+        !coordinator.terminals.contains_key(&session),
+        "registry retention must not extend outcome evidence"
+    );
+    assert!(
+        coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+    coordinator.tick(settled + Duration::from_secs(900));
+    assert!(
+        !coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .nonempty(&session)
+    );
+}
+
+#[test]
+fn evidence_reads_require_profile_and_controller_and_do_not_extend_outcomes() {
+    let temp = TempDir::new().unwrap();
+    let mut coordinator = Coordinator::new(runtime(&temp)).unwrap();
+    let connection = connect(&mut coordinator);
+    let session = create(&mut coordinator, &connection);
+    let control = claim(&mut coordinator, &connection, &session);
+    let read = request(
+        &coordinator,
+        &connection,
+        "turn.application_evidence",
+        Some(&session),
+        Some(control.clone()),
+        None,
+        json!({"turn_id":"turn"}),
+    );
+    assert_eq!(
+        invoke(&mut coordinator, &connection, read.clone())["error"]["code"],
+        "unsupported_capability"
+    );
+    coordinator
+        .connections
+        .get_mut(&connection)
+        .unwrap()
+        .session_application_profile = true;
+    let now = Instant::now();
+    let start = request(
+        &coordinator,
+        &connection,
+        "turn.start",
+        Some(&session),
+        Some(control),
+        Some("evidence-operation"),
+        json!({"prompt":"test"}),
+    );
+    coordinator.operations.reserve(&start, now).unwrap();
+    coordinator.operations.update(
+        "evidence-operation",
+        "terminal",
+        Value::Null,
+        Value::Null,
+        now,
+    );
+    {
+        let mut state = coordinator.application.lock().unwrap();
+        state
+            .reserve_evidence(
+                "evidence-operation",
+                &session,
+                &json!({"profile":"application_callbacks_session_v1","resources":[],"tools":[]}),
+            )
+            .unwrap();
+        state.bind_evidence("evidence-operation", Some("turn"));
+    }
+    assert!(
+        coordinator
+            .admit(&connection, &read, now + Duration::from_secs(599))
+            .unwrap()
+            .is_ok()
+    );
+    assert_eq!(
+        coordinator
+            .admit(&connection, &read, now + Duration::from_secs(600))
+            .unwrap(),
+        Err(Code::UnknownTurn)
+    );
+}
