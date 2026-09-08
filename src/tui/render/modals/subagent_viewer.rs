@@ -13,6 +13,7 @@ pub(crate) struct SubagentViewerModalAreas {
     pub(crate) help: Rect,
     pub(crate) tabs: Rect,
     pub(crate) timeline: Rect,
+    pub(crate) prompt: Rect,
 }
 
 pub(crate) fn subagent_viewer_modal_areas(area: Rect) -> Option<SubagentViewerModalAreas> {
@@ -28,24 +29,38 @@ pub(crate) fn subagent_viewer_modal_areas(area: Rect) -> Option<SubagentViewerMo
         1,
     );
     let timeline_y = tabs.y.saturating_add(1);
+    let remaining_height = text_area.bottom().saturating_sub(timeline_y);
+    // Keep one live-output row on short terminals; reserve three editor rows.
+    let prompt_height = remaining_height.saturating_sub(1).min(5);
+    let prompt_height = if prompt_height >= 3 { prompt_height } else { 0 };
     let timeline = Rect::new(
         text_area.x,
         timeline_y,
         text_area.width,
-        text_area
-            .y
-            .saturating_add(text_area.height)
-            .saturating_sub(timeline_y),
+        remaining_height.saturating_sub(prompt_height),
+    );
+    let prompt = Rect::new(
+        text_area.x,
+        timeline.bottom(),
+        text_area.width,
+        prompt_height,
     );
     (timeline.height > 0).then_some(SubagentViewerModalAreas {
         help,
         tabs,
         timeline,
+        prompt,
     })
 }
 
 pub(crate) fn subagent_viewer_timeline_area(area: Rect) -> Option<Rect> {
     subagent_viewer_modal_areas(area).map(|areas| areas.timeline)
+}
+
+pub(crate) fn subagent_viewer_prompt_area(area: Rect) -> Option<Rect> {
+    subagent_viewer_modal_areas(area)
+        .map(|areas| areas.prompt)
+        .filter(|area| area.height >= 3 && area.width > 2)
 }
 
 pub(crate) fn subagent_viewer_tab_at(
@@ -85,7 +100,7 @@ pub(in crate::tui::render) fn draw_subagent_viewer_modal(
     frame.render_widget(
         Paragraph::new(super::super::hotkey_line_with_theme(
             theme,
-            "[Tab]/[Shift-Tab]/[Left]/[Right] switch • [Up]/[Down]/[PgUp]/[PgDn]/[Home]/[End]/wheel scroll • [Esc] close",
+            "[Tab]/[Shift-Tab] switch • [PgUp]/[PgDn]/wheel scroll • [Esc] close",
             theme.muted(false),
         ))
         .style(theme.muted(false)),
@@ -93,6 +108,28 @@ pub(in crate::tui::render) fn draw_subagent_viewer_modal(
     );
     draw_tabs(frame, areas.tabs, state, theme);
     draw_timeline(frame, areas.timeline, state, theme);
+    if areas.prompt.height >= 3 && areas.prompt.width > 2 {
+        super::super::prompt::draw_subagent_prompt(frame, areas.prompt, state);
+        if state.subagent_prompt_editable()
+            && let Some(autocomplete) = state
+                .selected_subagent_prompt()
+                .and_then(|draft| draft.autocomplete.as_ref())
+        {
+            let completion_bounds = Rect::new(
+                areas.timeline.x,
+                areas.timeline.y,
+                areas.timeline.width,
+                areas.timeline.height + areas.prompt.height,
+            );
+            super::super::prompt::draw_prompt_autocomplete(
+                frame,
+                completion_bounds,
+                areas.prompt,
+                autocomplete,
+                theme,
+            );
+        }
+    }
 }
 
 fn draw_tabs(
@@ -329,12 +366,82 @@ mod tests {
     }
 
     #[test]
-    fn viewer_geometry_reserves_help_tabs_and_timeline() {
+    fn viewer_geometry_reserves_help_tabs_timeline_and_prompt() {
         let areas = subagent_viewer_modal_areas(Rect::new(0, 0, 100, 30)).expect("areas");
         assert_eq!(areas.help.height, 1);
         assert_eq!(areas.tabs.height, 1);
         assert_eq!(areas.timeline.y, areas.tabs.y + 1);
         assert!(areas.timeline.height > 0);
+        assert_eq!(areas.prompt.height, 5);
+        assert_eq!(areas.timeline.bottom(), areas.prompt.y);
+        let viewport =
+            crate::tui::viewports::key_viewports(Rect::new(0, 0, 100, 30), &viewer_state())
+                .subagent_prompt
+                .unwrap();
+        let editor_area = super::super::super::content_text_area_for_pane(
+            super::super::super::TuiPane::Prompt,
+            areas.prompt,
+        );
+        assert_eq!(viewport.visible_rows, editor_area.height);
+        assert_eq!(
+            viewport.wrap_width,
+            super::super::super::scroll_view_content_width(editor_area)
+        );
+    }
+
+    #[test]
+    fn viewer_prompt_renders_selected_draft_and_local_rejection_notice() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut state = viewer_state();
+        state.set_prompt_text("primary draft must not leak", 0);
+        state.with_selected_subagent_prompt(|state| {
+            state.set_prompt_text("selected child draft", 0);
+            state.status = "Slash commands are not available for subagents".into();
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| draw_subagent_viewer_modal(frame, frame.area(), &state))
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("selected child draft"));
+        assert!(text.contains("Slash commands are not available for subagents"));
+        assert!(text.contains("Read-only"));
+        assert!(!text.contains("primary draft must not leak"));
+        state.select_subagent_viewer_tab(1);
+        terminal
+            .draw(|frame| draw_subagent_viewer_modal(frame, frame.area(), &state))
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(!text.contains("selected child draft"));
+        assert!(!text.contains("Slash commands are not available for subagents"));
+    }
+
+    #[test]
+    fn viewer_prompt_small_terminal_layout_does_not_overlap_output() {
+        use ratatui::{Terminal, backend::TestBackend};
+        for (width, height) in [(1, 1), (12, 8), (12, 12), (40, 15)] {
+            let area = Rect::new(0, 0, width, height);
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| draw_subagent_viewer_modal(frame, area, &viewer_state()))
+                .unwrap();
+            if let Some(areas) = subagent_viewer_modal_areas(area) {
+                assert!(areas.timeline.bottom() <= areas.prompt.y);
+                assert!(areas.prompt.bottom() <= area.bottom());
+            }
+        }
     }
 
     #[test]

@@ -1829,6 +1829,7 @@ fn subagents_final_result_is_sent_to_parent_continuation() {
     let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let base_tools = ToolRuntime::new(temp.path()).unwrap();
     let subagent_config = crate::subagents::SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
         provider_override: None,
@@ -1905,6 +1906,7 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
     let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let base_tools = ToolRuntime::new(temp.path()).unwrap();
     let subagent_config = crate::subagents::SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
         provider_override: None,
@@ -2014,6 +2016,7 @@ fn inherited_child_hook_context_stays_child_local() {
     )
     .unwrap();
     let subagent_config = crate::subagents::SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
         provider_override: None,
@@ -2138,6 +2141,7 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
     )
     .unwrap();
     let subagent_config = crate::subagents::SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
         provider_override: None,

@@ -651,6 +651,7 @@ fn run_turn_worker(job: TurnWorkerJob) {
             &runtime.instructions,
             &runtime.skills,
             agent::runner::ProviderRunOptions {
+                subagent_controls: None,
                 settings: Some(runtime.settings.clone()),
                 prompt: &job.prompt,
                 session: Some(&job.session),

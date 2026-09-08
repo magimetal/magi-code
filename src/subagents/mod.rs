@@ -1,5 +1,6 @@
 pub(super) mod activity;
 pub(super) mod config;
+pub(crate) mod control;
 pub(super) mod cwd;
 pub(super) mod dto;
 pub(super) mod output_schema;

@@ -498,6 +498,7 @@ impl Provider for TokenUsageProvider {
 
 pub(super) fn config(provider: Arc<dyn Provider>, cwd: &Path) -> SubagentRunConfig {
     SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default()),
         provider,
         provider_override: None,

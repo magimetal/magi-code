@@ -2024,6 +2024,7 @@ fn bash_mode_runner_emits_transient_tool_events_without_auth_or_session_persiste
         &config,
         &skills,
         runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(crate::config::Settings::default()),
             prompt: "!printf hi",
             session: Some(&session),
@@ -2100,6 +2101,7 @@ fn bash_mode_runner_failure_stays_transient_to_session() {
         &config,
         &skills,
         runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(crate::config::Settings::default()),
             prompt: "!printf err >&2; exit 7",
             session: Some(&session),
@@ -2184,6 +2186,7 @@ fn bash_mode_hook_diagnostic_stays_transient_to_session() {
         &config,
         &skills,
         runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(settings),
             prompt: "!printf hi",
             session: Some(&session),
@@ -2237,6 +2240,7 @@ fn bash_mode_initial_cancellation_reports_cancelled_without_running() {
         &config,
         &SkillDiscovery::default(),
         runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(crate::config::Settings::default()),
             prompt: "!printf hi",
             session: None,
@@ -2287,6 +2291,7 @@ fn bash_mode_cancellation_during_tool_is_cancelled() {
             &config,
             &SkillDiscovery::default(),
             runner::ProviderRunOptions {
+                subagent_controls: None,
                 settings: Some(crate::config::Settings::default()),
                 prompt: "!printf hi",
                 session: None,
@@ -2335,6 +2340,7 @@ fn bash_mode_parse_failure_reports_blocked_without_running() {
         &config,
         &SkillDiscovery::default(),
         runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(crate::config::Settings::default()),
             prompt: "not bash",
             session: None,
@@ -2380,6 +2386,7 @@ fn bash_mode_output_setup_failure_reports_blocked_without_running() {
         &config,
         &SkillDiscovery::default(),
         runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(crate::config::Settings::default()),
             prompt: "!printf hi",
             session: None,
@@ -2567,6 +2574,7 @@ fn bash_mode_subagent_invocation_is_silent_to_herdr() {
         &config,
         &SkillDiscovery::default(),
         runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(crate::config::Settings::default()),
             prompt: "!printf hi",
             session: None,

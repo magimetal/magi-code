@@ -11,6 +11,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
+#[derive(Debug, Default)]
+pub(crate) struct SubagentPromptDraft {
+    pub(crate) editor: super::PromptEditor,
+    pub(crate) autocomplete: Option<super::AutocompleteState>,
+    pub(crate) dismissed_token: Option<String>,
+    pub(crate) notice: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SubagentViewerTimelineKey {
     task_id: ActivityId,
@@ -96,6 +104,65 @@ impl Default for SubagentViewerTabState {
 }
 
 impl MissionControlState {
+    pub(crate) fn selected_subagent_control(
+        &self,
+    ) -> Option<crate::subagents::control::SubagentControl> {
+        let id = self.subagent_viewer_selected_task_id()?;
+        if self.subagent_control_namespace.is_empty() {
+            return None;
+        }
+        let raw = id.as_str().strip_prefix(&self.subagent_control_namespace)?;
+        self.subagent_controls.get(&ActivityId::new(raw))
+    }
+
+    pub(crate) fn subagent_prompt_editable(&self) -> bool {
+        self.selected_subagent_control()
+            .is_some_and(|control| control.is_active())
+    }
+
+    pub(crate) fn selected_subagent_prompt(&self) -> Option<&SubagentPromptDraft> {
+        self.subagent_prompt_drafts
+            .get(&self.subagent_viewer_selected_task_id()?)
+    }
+
+    pub(crate) fn set_subagent_prompt_notice(&mut self, notice: String) {
+        if let Some(id) = self.subagent_viewer_selected_task_id() {
+            self.subagent_prompt_drafts.entry(id).or_default().notice = notice;
+        }
+    }
+
+    // Temporarily lend the selected draft to the shared editor machinery. Workers
+    // never observe this scope, and the primary editor and focus are restored.
+    pub(crate) fn with_selected_subagent_prompt<R>(
+        &mut self,
+        edit: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let id = self.subagent_viewer_selected_task_id()?;
+        let mut draft = self.subagent_prompt_drafts.remove(&id).unwrap_or_default();
+        std::mem::swap(&mut self.prompt_editor, &mut draft.editor);
+        std::mem::swap(&mut self.autocomplete, &mut draft.autocomplete);
+        std::mem::swap(
+            &mut self.autocomplete_dismissed_token,
+            &mut draft.dismissed_token,
+        );
+        let focus = self.focus_pane;
+        self.focus_pane = super::TuiFocusPane::Prompt;
+        let previous_status = self.status.clone();
+        let result = edit(self);
+        if self.status != previous_status {
+            draft.notice = self.status.clone();
+        }
+        self.focus_pane = focus;
+        std::mem::swap(&mut self.prompt_editor, &mut draft.editor);
+        std::mem::swap(&mut self.autocomplete, &mut draft.autocomplete);
+        std::mem::swap(
+            &mut self.autocomplete_dismissed_token,
+            &mut draft.dismissed_token,
+        );
+        self.subagent_prompt_drafts.insert(id, draft);
+        Some(result)
+    }
+
     pub(super) fn invalidate_subagent_viewer_tabs(&mut self) {
         self.subagent_viewer_timeline_cache.get_mut().tabs_key = None;
     }
@@ -177,6 +244,7 @@ impl MissionControlState {
 
         let mut tab_states = HashMap::with_capacity(tabs.len());
         for tab in tabs {
+            self.subagent_prompt_drafts.entry(tab.clone()).or_default();
             tab_states.insert(tab, SubagentViewerTabState::default());
         }
         self.modals.subagent_viewer = Some(SubagentViewerState {
@@ -885,6 +953,59 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(state.open_subagent_viewer(batch.clone(), tasks[0].clone()));
         (state, batch, tasks)
+    }
+
+    #[test]
+    fn subagent_prompt_drafts_keep_primary_and_tab_edit_history_independent() {
+        let (mut state, batch, tasks) = viewer_state(2);
+        state.set_prompt_text("primary", 7);
+        state.with_selected_subagent_prompt(|state| {
+            state.insert_prompt_str("first child", 3, 40);
+        });
+        assert_eq!(state.prompt_plain_text(), "primary");
+        state.select_subagent_viewer_tab(1);
+        state.with_selected_subagent_prompt(|state| {
+            assert!(state.prompt_is_empty());
+            state.insert_prompt_str("second child", 3, 40);
+        });
+        state.select_subagent_viewer_tab(0);
+        assert_eq!(
+            state.selected_subagent_prompt().unwrap().editor.text(),
+            "first child"
+        );
+        state.with_selected_subagent_prompt(|state| {
+            state.undo_prompt_edit();
+        });
+        assert!(state.selected_subagent_prompt().unwrap().editor.is_empty());
+        state.close_subagent_viewer();
+        assert_eq!(state.prompt_plain_text(), "primary");
+        state.open_subagent_viewer(batch, tasks[1].clone());
+        assert_eq!(
+            state.selected_subagent_prompt().unwrap().editor.text(),
+            "second child"
+        );
+    }
+
+    #[test]
+    fn viewer_alt_c_never_targets_primary_and_escape_only_closes() {
+        use crate::tui::input::{self, InputAction};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (mut state, _, _) = viewer_state(1);
+        state.start_running_prompt("primary run".into());
+        let (action, _) = input::classify_key_with_all_viewports(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT),
+            &state,
+            Default::default(),
+            &[],
+        )
+        .into_parts();
+        assert_eq!(action, InputAction::CancelSelectedSubagent);
+        assert_eq!(
+            input::handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut state),
+            InputAction::None
+        );
+        assert!(!state.subagent_viewer_visible());
+        assert!(state.running_prompt_cancelable());
     }
 
     fn add_diagnostic(
