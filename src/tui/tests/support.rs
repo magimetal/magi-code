@@ -17,6 +17,10 @@ pub(super) fn reap_owned_worker(
     }
 }
 
+pub(super) fn reap_auth_workers(app: &mut MissionControlApp, ui: &mut state::MissionControlState) {
+    reap_owned_worker(app, ui, MissionControlApp::poll_auth_until_idle);
+}
+
 pub(super) fn reap_provider_worker(
     app: &mut MissionControlApp,
     ui_state: &mut state::MissionControlState,

@@ -278,7 +278,7 @@ struct ConversationReplayBuilder {
     legacy_lossy_events: Vec<String>,
     replay_diagnostics: Vec<String>,
     pending_assistant: String,
-    assistant_chunks_in_current_response: bool,
+    assistant_segment_start: usize,
     exact_provider_call_ids: std::collections::HashSet<String>,
     pending_tool_call_ids: std::collections::HashSet<String>,
     active_turn: Option<ReplayTurn>,
@@ -327,35 +327,27 @@ impl ConversationReplayBuilder {
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
                     if !text.trim().is_empty() {
                         self.pending_assistant.push_str(text);
-                        self.assistant_chunks_in_current_response = true;
-                    }
-                } else {
-                    self.push_legacy_note(event);
-                }
-            }
-            Some(SessionEventKind::AssistantOutput)
-                if !self.assistant_chunks_in_current_response =>
-            {
-                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
-                    if let Some(turn) = self.active_turn.as_mut() {
-                        turn.saw_completed_assistant = true;
-                    }
-                    if !text.trim().is_empty() {
-                        self.push_message(ChatMessage::assistant(text));
                     }
                 } else {
                     self.push_legacy_note(event);
                 }
             }
             Some(SessionEventKind::AssistantOutput) => {
-                if let Some(turn) = self.active_turn.as_mut() {
-                    turn.saw_completed_assistant = true;
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    if let Some(turn) = self.active_turn.as_mut() {
+                        turn.saw_completed_assistant = true;
+                    }
+                    self.reconcile_assistant_text(text, self.assistant_segment_start, false);
+                    self.start_assistant_segment();
+                } else {
+                    self.push_legacy_note(event);
                 }
             }
             Some(SessionEventKind::UserInput) => {
                 self.flush_assistant_chunks();
-                self.assistant_chunks_in_current_response = false;
+                self.assistant_segment_start = 0;
                 if self.user_input_continues_active_turn(event) {
+                    self.start_assistant_segment();
                     if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
                         self.push_message(ChatMessage::user(text));
                     } else {
@@ -406,6 +398,7 @@ impl ConversationReplayBuilder {
                             self.push_legacy_note(event);
                             return;
                         }
+                        self.start_assistant_segment();
                     }
                     if provider_response_item_is_success_completion(&item)
                         && let Some(turn) = self.active_turn.as_mut()
@@ -424,6 +417,7 @@ impl ConversationReplayBuilder {
             Some(SessionEventKind::ToolResult) => {
                 self.flush_assistant_chunks();
                 self.push_tool_result(event);
+                self.start_assistant_segment();
             }
             Some(SessionEventKind::ProviderContextItem) => {
                 self.flush_assistant_chunks();
@@ -478,17 +472,14 @@ impl ConversationReplayBuilder {
                         }
                         TurnStatus::Complete => {
                             turn.saw_turn_complete_marker = true;
-                            false
+                            true
                         }
                     };
                     if restore_assistant_text
-                        && !self.assistant_chunks_in_current_response
-                        && self.pending_assistant.trim().is_empty()
                         && let Some(text) = payload.assistant_text.as_deref()
                         && !text.trim().is_empty()
                     {
-                        self.pending_assistant.push_str(text);
-                        self.assistant_chunks_in_current_response = true;
+                        self.reconcile_assistant_text(text, 0, true);
                     }
                 }
             }
@@ -702,6 +693,56 @@ impl ConversationReplayBuilder {
         } else {
             self.items.push(item);
         }
+    }
+
+    fn start_assistant_segment(&mut self) {
+        self.assistant_segment_start = self
+            .active_turn
+            .as_ref()
+            .map_or(self.items.len(), |turn| turn.items.len());
+    }
+
+    // Full output covers one provider segment; terminal text covers the entire turn.
+    // Only cumulative terminal text includes the producer's inter-segment separator.
+    fn reconcile_assistant_text(&mut self, text: &str, start: usize, cumulative: bool) {
+        if text.trim().is_empty() {
+            return;
+        }
+        // Pending chunks belong after the most recent tool boundary. Materialize them
+        // before matching cumulative text so an earlier message cannot absorb them.
+        self.flush_assistant_chunks();
+        let items = self
+            .active_turn
+            .as_mut()
+            .map_or(&mut self.items, |turn| &mut turn.items);
+        let mut remaining = text;
+        let item_count = items.len();
+        for (index, item) in items.iter_mut().enumerate().skip(start) {
+            if let ProviderConversationItem::Message(message) = item
+                && message.role == crate::providers::MessageRole::Assistant
+            {
+                let Some(suffix) = remaining.strip_prefix(&message.content) else {
+                    // Conflicting durable text cannot safely be assigned across tool boundaries.
+                    return;
+                };
+                if index + 1 == item_count {
+                    message.content = remaining.to_string();
+                    remaining = "";
+                } else {
+                    remaining = if cumulative {
+                        suffix.strip_prefix("\n\n").unwrap_or(suffix)
+                    } else {
+                        suffix
+                    };
+                }
+            }
+        }
+        if let Some(turn) = self.active_turn.as_mut() {
+            turn.provider_visible_chars = turn.items.iter().map(replay_item_visible_chars).sum();
+            turn.original_provider_visible_chars = turn.provider_visible_chars;
+        }
+        self.pending_assistant = remaining.to_string();
+        self.flush_assistant_chunks();
     }
 
     fn flush_assistant_chunks(&mut self) {

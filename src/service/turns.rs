@@ -525,7 +525,7 @@ impl ServiceTurnSink {
 
 impl AgentOutputSink for ServiceTurnSink {
     fn wait_for_session_title_worker(&self) -> bool {
-        self.persistent
+        true
     }
 
     fn assistant_delta(&mut self, text: &str) -> Result<()> {
@@ -914,6 +914,17 @@ mod tests {
             cwd: temp.path().to_path_buf(),
             mcp: None,
         })
+    }
+
+    #[test]
+    fn all_service_turns_require_title_worker_cleanup() {
+        for persistent in [false, true] {
+            let (sender, _receiver) = bounded(4);
+            let mut sink =
+                ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+            sink.persistent = persistent;
+            assert!(sink.wait_for_session_title_worker());
+        }
     }
 
     #[test]
