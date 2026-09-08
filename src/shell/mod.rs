@@ -1,3 +1,4 @@
+pub(crate) mod child_pipe_writer;
 mod compact;
 pub(crate) mod runtime;
 

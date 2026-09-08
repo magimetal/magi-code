@@ -117,6 +117,67 @@ fn side_cancel_recalls_steering_before_canceling_worker() {
 }
 
 #[test]
+fn side_nested_subagent_input_never_cancels_or_edits_parent_conversations() {
+    use crate::output::{
+        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus,
+    };
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let (mut app, mut ui) = ready_app(&temp);
+    ui.set_prompt_text("primary draft", 13);
+    let side = app.side.conversation.as_mut().unwrap();
+    let (worker, release, cancel) = controlled_worker(side.events.clone());
+    side.worker = Some(worker);
+    side.active_run = true;
+    let modal = ui.conversation_modal.as_mut().unwrap();
+    modal.state.set_prompt_text("side draft", 10);
+    let batch = ActivityId::new("run/outer/child/nested-batch");
+    let task = batch.child("nested-child");
+    for (id, parent_id, kind) in [
+        (batch.clone(), None, ActivityKind::SubagentBatch),
+        (
+            task.clone(),
+            Some(batch.clone()),
+            ActivityKind::SubagentTask,
+        ),
+    ] {
+        modal.state.apply_activity_event(ActivityEvent::Started {
+            id,
+            parent_id,
+            kind,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("nested child"),
+        });
+    }
+    assert!(modal.state.open_subagent_viewer(batch, task));
+    // A child without a live control is read-only; input must still route to it,
+    // not escape to the side parent or the primary conversation.
+    key(&mut app, &mut ui, KeyCode::Char('x'), KeyModifiers::NONE);
+    key(&mut app, &mut ui, KeyCode::Enter, KeyModifiers::NONE);
+    app.handle_side_input(
+        TerminalInputEvent::Event(Event::Paste("child paste".into())),
+        &mut ui,
+        ratatui::layout::Rect::new(0, 0, 100, 30),
+        &mut Clipboard::default(),
+        &[],
+    );
+    key(&mut app, &mut ui, KeyCode::Char('c'), KeyModifiers::ALT);
+    let modal = ui.conversation_modal.as_ref().unwrap();
+    assert_eq!(modal.state.prompt_plain_text(), "side draft");
+    assert_eq!(ui.prompt_plain_text(), "primary draft");
+    assert!(!modal.state.status.contains("Only /reset"));
+    assert!(!cancel.load(Ordering::SeqCst));
+    assert!(app.side.conversation.as_ref().unwrap().active_run);
+
+    key(&mut app, &mut ui, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ui.conversation_modal.as_ref().unwrap().visible);
+    key(&mut app, &mut ui, KeyCode::Char('c'), KeyModifiers::ALT);
+    assert!(cancel.load(Ordering::SeqCst));
+    release.send(()).unwrap();
+    app.cleanup_after_run().unwrap();
+}
+
+#[test]
 fn side_escape_dismisses_autocomplete_before_closing_conversation() {
     let temp = tempfile::TempDir::new().unwrap();
     let (mut app, mut ui) = ready_app(&temp);

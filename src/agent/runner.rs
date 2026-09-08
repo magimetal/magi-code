@@ -29,6 +29,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
     pub(crate) cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) subagent_controls: Option<crate::subagents::control::SubagentControls>,
     pub(crate) session_title_notifier: Option<crate::session_titles::SessionTitleNotifier>,
     pub(crate) herdr_reporter: Option<crate::herdr::HerdrReporter>,
 
@@ -794,6 +795,7 @@ mod primary_agent_tests {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let calls_for_exchange = std::sync::Arc::clone(&calls);
         let mut options = ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(Settings::default()),
             prompt: "hello",
             session: None,
@@ -890,6 +892,7 @@ mod primary_agent_tests {
             .create()
             .unwrap();
         let mut options = ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(Settings::default()),
             prompt: "first",
             session: Some(&session),
@@ -1382,6 +1385,7 @@ mod primary_agent_tests {
         cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
     ) -> anyhow::Result<crate::agent::AgentRunOutput> {
         let options = ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(settings),
             prompt,
             session: Some(session),
@@ -1434,6 +1438,7 @@ mod primary_agent_tests {
             &[],
             &skills,
             ProviderRunOptions {
+                subagent_controls: None,
                 settings: Some(settings),
                 prompt: "side question #git-status",
                 session: Some(&side),
@@ -1564,6 +1569,7 @@ mod primary_agent_tests {
             &[],
             &crate::skills::SkillDiscovery::default(),
             ProviderRunOptions {
+                subagent_controls: None,
                 settings: Some(settings),
                 prompt: "finish current task",
                 session: Some(session),
@@ -2224,6 +2230,7 @@ mod primary_agent_tests {
         invocation_mode: InvocationMode,
     ) -> anyhow::Result<crate::agent::AgentRunOutput> {
         let options = ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(settings),
             prompt: "finish current task",
             session: Some(session),
@@ -2352,7 +2359,7 @@ mod primary_agent_tests {
         );
         assert!(sink.events.iter().any(|event| matches!(
             event,
-            OutputEvent::UserPrompt { text } if text == &expected
+            OutputEvent::SteeringInjected { text } if text == &expected
         )));
         let events = session.read_events().unwrap();
         let persisted = events

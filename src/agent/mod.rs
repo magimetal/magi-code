@@ -109,7 +109,7 @@ fn inject_steering_update_at_continuation_boundary(
         return Ok(false);
     }
     if let Some(sink) = output_sink.as_deref_mut() {
-        sink.output_event(OutputEvent::UserPrompt {
+        sink.output_event(OutputEvent::SteeringInjected {
             text: batch.text.clone(),
         })?;
     }
@@ -166,6 +166,7 @@ pub trait AgentOutputSink {
             )),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::SteeringInjected { .. }
             | OutputEvent::AutomaticUserPrompt { .. }
             | OutputEvent::CompactionTriggered { .. }
             | OutputEvent::CompactionStarted
@@ -1715,8 +1716,10 @@ impl AgentSession {
                         text: run.prompt.to_string(),
                     }
                 }
-                crate::output::UserPromptOrigin::User
-                | crate::output::UserPromptOrigin::Steering => OutputEvent::UserPrompt {
+                crate::output::UserPromptOrigin::Steering => OutputEvent::SteeringInjected {
+                    text: run.prompt.to_string(),
+                },
+                crate::output::UserPromptOrigin::User => OutputEvent::UserPrompt {
                     text: run.prompt.to_string(),
                 },
             };

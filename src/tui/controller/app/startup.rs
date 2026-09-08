@@ -347,6 +347,7 @@ impl MissionControlApp {
         let decorative_worker = self.startup_decorative_worker.take();
         let provider_worker = self.worker.take();
         let mut errors = theme_worker_errors;
+        errors.extend(self.join_auth_worker_for_cleanup());
         errors.extend(rewind_worker_errors);
         errors.extend(model_selection_worker_errors);
         errors.extend(export_worker_errors);

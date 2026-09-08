@@ -25,6 +25,14 @@ The tool waits for completion and returns results in input order. Children inher
 
 At the depth limit, child schemas omit `subagents` and dispatch rejects direct recursive calls. Activity metadata includes depth so Mission Control can show nesting.
 
+### Viewer layout
+
+The Mission Control subagent viewer is centered at 60% of the terminal width and 60% of its height, subject to minimum dimensions. Its prompt has one visible typing row between two border rows, with no empty row between its bottom border and the modal border. Short terminals preserve an output row and hide the prompt if it cannot fit.
+
+The viewer uses the same dark background as the main transcript and prompt (`surface_background`) for its border, padding, and scrollbar. Timeline cards retain their header and body colors and spacing. The selected tab remains highlighted, and the prompt retains the main editor's input styling.
+
+Steering appears in the selected child's timeline as a **Steering injected** user card only after it is saved to the child session. Queued input is not marked injected. The card separates assistant output before and after the injection, including reserved follow-ups after a completed response. It never adds an ordinary user card to the primary transcript. Display text is sanitized, redacted, and bounded; older cards follow the viewer's existing retention limits.
+
 ### Create an identity profile
 
 Put profiles in `~/.magi-code/subagents/*.md` or `$MC_HOME/subagents/*.md`. The filename stem is the stable ID, limited to ASCII letters, digits, `_`, and `-`. Files must be UTF-8 Markdown, no more than 64 KiB, with non-empty frontmatter `name`/`description` and a non-empty prompt body. Direct profile symlinks are rejected.

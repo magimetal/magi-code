@@ -1,9 +1,9 @@
 use super::super::*;
-use super::display_reducer;
 use super::{
     MissionControlApp, PendingSessionSwitch,
     actions::{ActionContext, AppControlFlow},
 };
+use super::{display_reducer, subagent_prompt};
 
 impl MissionControlApp {
     pub(super) fn start_session_switch_worker(
@@ -203,6 +203,26 @@ impl MissionControlApp {
                 if let Some(editor) = &mut ui_state.modals.settings_editor {
                     editor.insert_paste(&text.into_inner());
                 }
+            }
+            input::InputAction::SubagentPromptKey(key, viewport) => {
+                self.edit_subagent_prompt(key, viewport, ui_state, context);
+            }
+            input::InputAction::SubagentPromptPaste(text, viewport) => {
+                if ui_state.subagent_prompt_editable() {
+                    let candidates =
+                        subagent_prompt::skill_candidates(context.autocomplete_candidates);
+                    ui_state.with_selected_subagent_prompt(|state| {
+                        state.insert_prompt_str(
+                            &text.into_inner(),
+                            viewport.visible_rows,
+                            viewport.wrap_width,
+                        );
+                        state.recompute_autocomplete(&candidates);
+                    });
+                }
+            }
+            input::InputAction::CancelSelectedSubagent => {
+                subagent_prompt::cancel_or_recall_selected(ui_state);
             }
             input::InputAction::Submit(prompt) => {
                 if self.submit(prompt, ui_state, context.receiver, context.last_area)

@@ -128,6 +128,13 @@ pub(crate) fn key_viewports(
         model_picker: model_picker_viewport,
         sessions_modal: session_picker_viewport_value,
         subagent_viewer: subagent_viewer_viewport,
+        subagent_prompt: render::subagent_viewer_prompt_area(terminal_area).map(|area| {
+            let text_area = render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+            input::PromptViewport {
+                visible_rows: text_area.height.max(1),
+                wrap_width: render::scroll_view_content_width(text_area).max(1),
+            }
+        }),
         skills_modal: skills_modal_viewport,
         skills_scope_visible,
         mcp_modal: mcp_modal_viewport,

@@ -59,9 +59,66 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     state.prompt_editor.render_with_focus(
         frame,
         pane_text_area(inner),
-        state.is_prompt_focused(),
+        state.is_prompt_focused() && !state.subagent_viewer_visible(),
         theme,
     );
+}
+
+pub(super) fn draw_subagent_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let theme = state.theme;
+    let editable = state.subagent_prompt_editable();
+    let pending = state
+        .selected_subagent_control()
+        .and_then(|control| control.steering.try_pending_count())
+        .unwrap_or(0);
+    let status = if pending > 0 {
+        format!(" {pending} steering queued • [Alt-C] recall ")
+    } else if editable {
+        " [Alt-C] cancel ".to_owned()
+    } else {
+        " Read-only ".to_owned()
+    };
+    let name = state
+        .subagent_viewer_selected_task_id()
+        .map(|id| {
+            state.subagent_viewer_tab_label(
+                &id,
+                usize::from(area.width.saturating_sub(2)).saturating_sub(status.len() + 3),
+            )
+        })
+        .unwrap_or_default();
+    let notice = state
+        .selected_subagent_prompt()
+        .map(|draft| draft.notice.as_str())
+        .filter(|notice| !notice.is_empty());
+    let name = Line::styled(format!(" {name} "), theme.muted(editable));
+    let block = prompt_block(theme, editable, false)
+        .title(footer::truncate_line(
+            super::hotkey_line_with_theme(theme, &status, theme.muted(editable)),
+            usize::from(area.width.saturating_sub(2)).saturating_sub(name.width() + 1),
+        ))
+        .title(name.alignment(Alignment::Right))
+        .title_bottom(footer::truncate_line(
+            super::hotkey_line_with_theme(
+                theme,
+                if let Some(notice) = notice {
+                    notice
+                } else if editable {
+                    " [Enter] steer • $ skills • no slash commands "
+                } else {
+                    " Subagent is not accepting input "
+                },
+                theme.muted(editable),
+            ),
+            usize::from(area.width.saturating_sub(2)),
+        ));
+    let inner = pane_text_area(block.inner(area));
+    frame.render_widget(block, area);
+    if let Some(draft) = state.selected_subagent_prompt() {
+        draft
+            .editor
+            .render_with_focus(frame, inner, editable, theme);
+    }
 }
 
 fn prompt_block(theme: MissionControlTheme, active: bool, is_bash_mode: bool) -> Block<'static> {
@@ -268,10 +325,19 @@ pub(super) fn draw_autocomplete(
     let Some(autocomplete) = &state.autocomplete else {
         return;
     };
+    draw_prompt_autocomplete(frame, terminal_area, prompt_area, autocomplete, state.theme);
+}
+
+pub(super) fn draw_prompt_autocomplete(
+    frame: &mut Frame<'_>,
+    terminal_area: Rect,
+    prompt_area: Rect,
+    autocomplete: &crate::tui::state::AutocompleteState,
+    theme: MissionControlTheme,
+) {
     if autocomplete.candidates.is_empty() || terminal_area.width == 0 || terminal_area.height == 0 {
         return;
     }
-    let theme = state.theme;
 
     let visible_count = autocomplete
         .candidates

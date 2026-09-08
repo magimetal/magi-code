@@ -271,6 +271,9 @@ impl FastDisplayState {
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     pub(crate) conversation_modal: Option<Box<super::render::TranscriptModal>>,
+    pub(crate) subagent_controls: crate::subagents::control::SubagentControls,
+    pub(crate) subagent_control_namespace: String,
+    pub(crate) subagent_prompt_drafts: HashMap<ActivityId, subagent_viewer::SubagentPromptDraft>,
     // layout/activity tree
     pub(crate) layout_mode: TuiLayoutMode,
     /// Fixed display policy, independent of the primary pane visibility preference.

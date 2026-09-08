@@ -411,7 +411,8 @@ impl MissionControlApp {
                 && !modal.state.autocomplete_visible());
         let cancel = matches!(&event, TerminalInputEvent::Event(Event::Key(key))
             if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::ALT)
-                && key.kind != KeyEventKind::Release);
+                && key.kind != KeyEventKind::Release
+                && modal.state.modals.subagent_viewer.is_none());
         if close {
             modal.visible = false;
             modal.unread = false;
@@ -472,6 +473,29 @@ impl MissionControlApp {
         clipboard: &mut impl input::clipboard::ClipboardWriter,
     ) {
         let (action, display) = command.into_parts();
+        if matches!(
+            action,
+            input::InputAction::SubagentPromptKey(..)
+                | input::InputAction::SubagentPromptPaste(..)
+                | input::InputAction::CancelSelectedSubagent
+        ) {
+            if let Some(mut side) = self.side.conversation.take() {
+                let receiver = side.receiver.clone();
+                let mut candidates = candidates.to_vec();
+                let mut context = super::actions::ActionContext {
+                    receiver: &receiver,
+                    autocomplete_candidates: &mut candidates,
+                    clipboard,
+                    // Child actions carry their own prompt viewport.
+                    last_area: ratatui::layout::Rect::default(),
+                };
+                side.with_app(self, |app| {
+                    app.apply_input_action(action, &mut modal.state, &mut context);
+                });
+                self.side.conversation = Some(side);
+            }
+            return;
+        }
         let action = if action == input::InputAction::Exit
             && modal
                 .state

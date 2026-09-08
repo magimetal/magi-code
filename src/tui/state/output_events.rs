@@ -47,7 +47,7 @@ impl MissionControlState {
                     crate::tui::normalize_inline_separators(&cwd)
                 )));
             }
-            OutputEvent::UserPrompt { text } => {
+            OutputEvent::UserPrompt { text } | OutputEvent::SteeringInjected { text } => {
                 self.pending_compaction_transcript_index = None;
                 self.finish_hard_stream_boundary();
                 self.reset_context_for_new_prompt();
@@ -935,5 +935,24 @@ impl MissionControlState {
             usage.source = ContextUsageSource::FallbackEstimate;
             usage.request_sequence = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod steering_tests {
+    use super::*;
+
+    #[test]
+    fn steering_injection_creates_one_user_card() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::SteeringInjected {
+            text: "change direction".into(),
+        });
+        assert_eq!(state.transcript.len(), 1);
+        let mut ordinary = MissionControlState::default();
+        ordinary.apply_output_event(&OutputEvent::UserPrompt {
+            text: "change direction".into(),
+        });
+        assert_eq!(state.transcript[0], ordinary.transcript[0]);
     }
 }

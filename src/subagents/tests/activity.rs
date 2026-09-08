@@ -1447,3 +1447,66 @@ fn usage_accumulator_clears_latest_only_for_new_requests() {
         })
     );
 }
+
+#[test]
+fn persisted_child_steering_splits_assistant_activity_without_forwarding_user_prompts() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let mut sink = SubagentActivitySink {
+        parent_id: ActivityId::new("task-g1"),
+        activity_sender: Some(Arc::new(move |event| captured.lock().unwrap().push(event))),
+        assistant_id: ActivityId::new("task-g1/assistant"),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: None,
+        cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
+        compaction_sequence: 0,
+        usage_by_request: UsageAccumulator::default(),
+        active_compaction: None,
+    };
+    sink.output_event(OutputEvent::UserPrompt {
+        text: "initial task".into(),
+    })
+    .unwrap();
+    assert!(events.lock().unwrap().is_empty());
+    sink.assistant_delta("before steering").unwrap();
+    sink.output_event(OutputEvent::SteeringInjected {
+        text: format!(
+            "{}\n\nuse a concise answer\u{1b}[31m",
+            crate::agent::steering::STEERING_HEADER
+        ),
+    })
+    .unwrap();
+    sink.assistant_delta("after steering").unwrap();
+    let events = events.lock().unwrap();
+    let starts = events
+        .iter()
+        .filter_map(|event| match event {
+            ActivityEvent::Started {
+                id,
+                parent_id,
+                kind,
+                metadata,
+                ..
+            } => Some((id, parent_id, kind, metadata)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(starts.len(), 3);
+    assert_eq!(*starts[0].2, ActivityKind::Assistant);
+    assert_eq!(*starts[1].2, ActivityKind::ProviderContextInjection);
+    assert_eq!(starts[1].3.label, "Steering injected");
+    assert_eq!(starts[1].3.detail.as_deref(), Some("use a concise answer"));
+    assert_eq!(*starts[2].2, ActivityKind::Assistant);
+    assert_ne!(starts[0].0, starts[2].0);
+    assert!(
+        starts
+            .iter()
+            .all(|(_, parent, _, _)| parent.as_ref() == Some(&sink.parent_id))
+    );
+    assert!(events.iter().any(|event| matches!(event,
+        ActivityEvent::Finished { id, status: ActivityStatus::Success, .. } if id == starts[0].0
+    )));
+}

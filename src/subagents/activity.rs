@@ -250,6 +250,43 @@ impl SubagentActivitySink {
         });
     }
 
+    fn steering_injected(&mut self, text: &str) -> anyhow::Result<()> {
+        self.close_reasoning_summary_group();
+        self.finish_assistant(ActivityStatus::Success);
+        let sequence = uuid::Uuid::new_v4();
+        self.assistant_id = self.parent_id.child(format!("assistant/{sequence}"));
+        let text = text
+            .strip_prefix(crate::agent::steering::STEERING_HEADER)
+            .unwrap_or(text)
+            .trim();
+        let mut text =
+            crate::output::sanitize_display_controls(&crate::output::redact_sensitive_text(text));
+        const MAX_STEERING_PREVIEW_BYTES: usize = 32 * 1024;
+        if text.len() > MAX_STEERING_PREVIEW_BYTES {
+            let mut end = MAX_STEERING_PREVIEW_BYTES;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            text.push_str("\n… steering preview truncated …");
+        }
+        let mut metadata = ActivityMetadata::new("Steering injected");
+        metadata.detail = Some(text);
+        // This event follows required persistence, so retain it even if cancel
+        // arrives between persistence and display delivery. No primary output
+        // event is forwarded from a child sink.
+        if let Some(sender) = &self.activity_sender {
+            sender(ActivityEvent::Started {
+                id: self.parent_id.child(format!("steering/{sequence}")),
+                parent_id: Some(self.parent_id.clone()),
+                kind: ActivityKind::ProviderContextInjection,
+                status: ActivityStatus::Success,
+                metadata,
+            });
+        }
+        Ok(())
+    }
+
     fn start_compaction(
         &mut self,
         current_tokens: Option<usize>,
@@ -442,6 +479,9 @@ impl AgentOutputSink for SubagentActivitySink {
     }
 
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        if let OutputEvent::SteeringInjected { text } = &event {
+            return self.steering_injected(text);
+        }
         if self.cancellation.is_canceled()
             && !matches!(
                 event,
@@ -570,6 +610,7 @@ impl AgentOutputSink for SubagentActivitySink {
                 self.close_reasoning_summary_group();
                 Ok(())
             }
+            OutputEvent::SteeringInjected { .. } => unreachable!("handled before cancellation"),
             OutputEvent::BashCommand { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::Diagnostic { .. }

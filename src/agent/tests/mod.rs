@@ -39,6 +39,7 @@ impl AgentOutputSink for CapturingOutputSink {
             OutputEvent::AssistantDelta { text } => self.text.push_str(text),
             OutputEvent::BashCommand { .. }
             | OutputEvent::AutomaticUserPrompt { .. }
+            | OutputEvent::SteeringInjected { .. }
             | OutputEvent::CompactionTriggered { .. }
             | OutputEvent::CompactionStarted
             | OutputEvent::CompactionCompleted { .. }

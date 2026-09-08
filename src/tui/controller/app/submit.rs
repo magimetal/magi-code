@@ -408,12 +408,28 @@ impl MissionControlApp {
                         Self::apply_ui_error(ui_state, message);
                         return false;
                     }
+                    Err(SteeringRejected::Closed) => {
+                        Self::restore_prompt_input(ui_state, prompt);
+                        ui_state.status = "active run no longer accepts steering".into();
+                        return false;
+                    }
+                    Err(SteeringRejected::Busy) => {
+                        Self::restore_prompt_input(ui_state, prompt);
+                        ui_state.status = "Steering is being saved; try again".into();
+                        return false;
+                    }
                     Err(SteeringRejected::Empty) => {
                         Self::restore_prompt_input(ui_state, prompt);
                         return false;
                     }
                 }
             }
+        }
+        if ui_state.subagent_controls.has_pending_input() {
+            Self::restore_prompt_input(ui_state, prompt);
+            ui_state.status =
+                "Recall pending subagent steering with Alt-C before starting another run".into();
+            return false;
         }
         if self.worker.is_some() {
             Self::restore_prompt_input(ui_state, prompt);
@@ -502,6 +518,9 @@ impl MissionControlApp {
         let worker_steering = steering.clone();
         self.steering = steering.clone();
         let thread_steering = steering.clone();
+        let subagent_controls = crate::subagents::control::SubagentControls::default();
+        ui_state.subagent_controls = subagent_controls.clone();
+        ui_state.subagent_control_namespace = activity_namespace.clone();
         let session_active_time = ui_state.session_active_time.clone();
         let handle = thread::spawn(move || {
             #[cfg(test)]
@@ -594,6 +613,7 @@ impl MissionControlApp {
                     &run_config,
                     &skills,
                     ProviderRunOptions {
+                        subagent_controls: Some(subagent_controls.clone()),
                         settings: Some(settings.clone()),
                         prompt: &prompt,
                         session: session.as_ref(),
@@ -617,6 +637,7 @@ impl MissionControlApp {
                     &instructions,
                     &skills,
                     ProviderRunOptions {
+                        subagent_controls: Some(subagent_controls.clone()),
                         settings: Some(settings.clone()),
                         prompt: &prompt,
                         session: session.as_ref(),

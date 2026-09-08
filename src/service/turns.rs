@@ -540,7 +540,7 @@ impl ServiceTurnSink {
 
 impl AgentOutputSink for ServiceTurnSink {
     fn wait_for_session_title_worker(&self) -> bool {
-        self.persistent
+        true
     }
 
     fn assistant_delta(&mut self, text: &str) -> Result<()> {
@@ -666,6 +666,7 @@ fn run_turn_worker(job: TurnWorkerJob) {
             &runtime.instructions,
             &runtime.skills,
             agent::runner::ProviderRunOptions {
+                subagent_controls: None,
                 settings: Some(runtime.settings.clone()),
                 prompt: &job.prompt,
                 session: Some(&job.session),
@@ -963,6 +964,17 @@ mod tests {
         }
         for prompt in ["/sideways", "explain /side", "/new"] {
             assert!(validate_service_prompt(prompt).is_ok());
+        }
+    }
+
+    #[test]
+    fn all_service_turns_require_title_worker_cleanup() {
+        for persistent in [false, true] {
+            let (sender, _receiver) = bounded(4);
+            let mut sink =
+                ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+            sink.persistent = persistent;
+            assert!(sink.wait_for_session_title_worker());
         }
     }
 

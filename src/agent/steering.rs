@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{
+    Arc, Mutex, MutexGuard, TryLockError,
+    atomic::{AtomicBool, Ordering},
+};
 
 const MAX_PENDING_STEERING_MESSAGES: usize = 16;
 pub(crate) const STEERING_HEADER: &str = "Steering update from user while current run was active:";
@@ -6,6 +9,7 @@ pub(crate) const STEERING_HEADER: &str = "Steering update from user while curren
 #[derive(Clone, Debug)]
 pub(crate) struct AgentSteering {
     inner: Arc<Mutex<SteeringQueue>>,
+    closed: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Default)]
@@ -53,22 +57,46 @@ impl Drop for SteeringReservation {
 pub(crate) enum SteeringRejected {
     Empty,
     Full { capacity: usize },
+    Closed,
+    Busy,
 }
 
 impl AgentSteering {
     pub(crate) fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(SteeringQueue::default())),
+            closed: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub(crate) fn try_enqueue(&self, text: String) -> Result<SteeringQueued, SteeringRejected> {
+        self.enqueue_with_queue(text, self.lock_queue())
+    }
+
+    pub(crate) fn try_enqueue_nonblocking(
+        &self,
+        text: String,
+    ) -> Result<SteeringQueued, SteeringRejected> {
+        let queue = match self.inner.try_lock() {
+            Ok(queue) => queue,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return Err(SteeringRejected::Busy),
+        };
+        self.enqueue_with_queue(text, queue)
+    }
+
+    fn enqueue_with_queue(
+        &self,
+        text: String,
+        mut queue: MutexGuard<'_, SteeringQueue>,
+    ) -> Result<SteeringQueued, SteeringRejected> {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Err(SteeringRejected::Empty);
         }
-
-        let mut queue = self.lock_queue();
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(SteeringRejected::Closed);
+        }
         if queue.messages.len() >= MAX_PENDING_STEERING_MESSAGES {
             return Err(SteeringRejected::Full {
                 capacity: MAX_PENDING_STEERING_MESSAGES,
@@ -96,8 +124,24 @@ impl AgentSteering {
     /// Atomically selects the current batch and excludes it from editor recall.
     /// Dropping the owner releases unpersisted input on every early-return path.
     pub(crate) fn reserve_collapsed(&self) -> Option<SteeringReservation> {
+        self.reserve_or_close(false)
+    }
+
+    /// Atomically claims late input or closes admission at child completion.
+    pub(crate) fn reserve_collapsed_or_close(&self) -> Option<SteeringReservation> {
+        self.reserve_or_close(true)
+    }
+
+    pub(crate) fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn reserve_or_close(&self, close_when_empty: bool) -> Option<SteeringReservation> {
         let mut queue = self.lock_queue();
         if queue.reserved.is_some() || queue.messages.is_empty() {
+            if close_when_empty && queue.messages.is_empty() {
+                self.close();
+            }
             return None;
         }
         let batch = SteeringBatch {
@@ -177,6 +221,16 @@ impl AgentSteering {
             .then_some(batch.text)
     }
 
+    /// Display snapshot; None means persistence is busy, never an empty queue.
+    pub(crate) fn try_pending_count(&self) -> Option<usize> {
+        let queue = match self.inner.try_lock() {
+            Ok(queue) => queue,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        Some(queue.messages.len() - queue.reserved.as_ref().map_or(0, |batch| batch.count))
+    }
+
     pub(crate) fn pending_count(&self) -> usize {
         let queue = self.lock_queue();
         queue.messages.len() - queue.reserved.as_ref().map_or(0, |batch| batch.count)
@@ -223,6 +277,33 @@ fn collapse_steering_messages(messages: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn busy_persistence_does_not_block_enqueue_close_or_snapshot() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("accepted".into()).unwrap();
+        let batch = steering.observe_collapsed().unwrap();
+        let result = steering.persist_and_acknowledge(&batch, || {
+            assert_eq!(
+                steering.try_enqueue_nonblocking("retry".into()),
+                Err(SteeringRejected::Busy)
+            );
+            assert_eq!(steering.try_pending_count(), None);
+            steering.close();
+            Err::<(), _>("disk failed")
+        });
+        assert_eq!(result, Err("disk failed"));
+        assert_eq!(
+            steering.try_enqueue("too late".into()),
+            Err(SteeringRejected::Closed)
+        );
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                assert_eq!(text, "accepted");
+                true
+            }),
+            Ok(true)
+        );
+    }
 
     #[test]
     fn reservation_excludes_only_preparing_prefix_from_recall_until_persisted() {

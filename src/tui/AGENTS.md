@@ -26,6 +26,7 @@ Mission Control is the default conversation interface. It connects blocking work
 | Local transcript image worker and Kitty writes | `images.rs`, `terminal/graphics.rs` |
 | Bounded transcript store, typed entries, sanitizing, and caches | `transcript.rs` |
 | Editable text and completion models | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
+| Selected-subagent prompt editing, submission, recall/cancel | `controller/app/subagent_prompt.rs`, `state/subagent_viewer.rs`, `../subagents/control.rs` |
 | Initial primary-agent screen | `screens/primary_agent_startup.rs` |
 
 ## Event delivery
@@ -50,6 +51,7 @@ Mission Control is the default conversation interface. It connects blocking work
 - Transcript history indexes are lazy and width-specific. Streaming reuses completed formatted/wrapped lines only after whole-input sanitization; preserve final Markdown and width/theme/focus invalidation.
 - Image references are untrusted: the sole bounded worker reuses `tools.view_image` path policy with separate preview decode limits. Render only records visible rows; the controller starts requests. Kitty writes and cleanup belong to the terminal owner; never put escape codes into transcript/copy text. Native placements avoid Unicode-placeholder support and are disabled in multiplexers or unknown terminals.
 - The subagent viewer caches tabs, selected-subtree cards, and row offsets. Invalidate old and new ancestry on reparenting; render only visible rows and retain bounded card projections.
+- Keep per-child drafts separate from the primary prompt. The viewer reuses keyboard editing with skill-only completion; reject slash commands and treat `!` literally. Route steering and child-only cancellation through runtime controls, never display events. Completed children are read-only except pending-input recall; block a new primary run while child steering remains pending.
 - Scroll timing in `perf.rs` measures application apply-to-draw completion, not queue wait or physical display latency. Run synthetic scenarios with `cargo test --quiet --lib profile_scroll_ -- --ignored --nocapture --test-threads=1`.
 - Use existing local tests and root verification commands. Do not add guides under test directories.
 - Terminal restoration and cleanup must cover errors and panics. Backend layout tests do not establish physical-terminal behavior.
