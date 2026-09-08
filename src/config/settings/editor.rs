@@ -37,6 +37,8 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "agent.summarizer.model",
     "agent.summarizer.provider",
     "agent.summarizer.reasoning",
+    "agent.side.provider",
+    "agent.side.model",
     "automation.integrations.herdr.enabled",
     "capabilities.tools.output_compression.enabled",
     "capabilities.tools.view_image.absolute_paths",

@@ -28,6 +28,7 @@ fn model_picker_all_pairs_cancel_accept_and_clear_without_refresh() {
     for path in [
         "agent.compaction.model",
         "agent.summarizer.model",
+        "agent.side.model",
         "sessions.titles.model",
         "capabilities.tools.view_image.vision_model.model",
     ] {
@@ -194,4 +195,50 @@ fn model_picker_persistence_pins_both_leaves_and_preserves_unknown_fields() {
     );
     assert_eq!(raw.pointer("/agent/compaction/future"), Some(&json!(42)));
     assert_eq!(raw.pointer("/future/enabled"), Some(&json!(true)));
+}
+
+#[test]
+fn side_model_picker_keeps_pair_and_scope_until_saved() {
+    let mut editor = ready_editor();
+    let settings = Settings {
+        side: crate::config::SideAgentSettings {
+            provider: Some("anthropic".into()),
+            model: Some("shared-model".into()),
+        },
+        ..Settings::default()
+    };
+    editor.loaded(&settings);
+    editor.set_catalog(&catalog(vec![ModelCatalogEntry::new(
+        "openai-codex",
+        "shared-model",
+    )]));
+    select_field(&mut editor, "agent.side.model");
+    assert!(
+        !editor
+            .visible_fields()
+            .iter()
+            .any(|field| field.path == "agent.side.provider")
+    );
+    assert_eq!(
+        editor.model_selection_label(editor.visible_fields()[editor.selected]),
+        "anthropic · shared-model"
+    );
+    editor.key(key(KeyCode::Enter));
+    editor.key(key(KeyCode::End));
+    editor.key(key(KeyCode::Enter));
+    let changes = editor.changes();
+    assert_eq!(changes.len(), 2);
+    assert!(changes.contains(&("agent.side.provider", json!("openai-codex"))));
+    assert!(changes.contains(&("agent.side.model", json!("shared-model"))));
+    editor.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+    assert_eq!(editor.scope, SettingsScope::Global);
+    editor.set_catalog(&catalog(vec![]));
+    assert_eq!(editor.changes(), changes);
+    assert!(matches!(
+        editor.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
+        EditorRequest::Save
+    ));
+    editor.mark_saved();
+    assert!(editor.restart_required);
+    assert!(editor.changes().is_empty());
 }

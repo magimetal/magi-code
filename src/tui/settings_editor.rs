@@ -534,6 +534,23 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         1,
+        "agent.side.model",
+        "Side model",
+        Model,
+        s.side.model,
+        "Choose an enabled model, or inherit the primary provider/model when a side session starts.",
+        "Side agent"
+    );
+    field!(
+        1,
+        "agent.side.provider",
+        "Side provider",
+        Hidden,
+        s.side.provider,
+        ""
+    );
+    field!(
+        1,
         "agent.summarizer.auto_start",
         "Start summarizer automatically",
         Boolean,

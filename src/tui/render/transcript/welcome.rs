@@ -24,6 +24,7 @@ const LOGO: [&str; 10] = [
 ];
 const LOGO_WIDTH: u16 = 96;
 const FULL_WELCOME_MIN_HEIGHT: u16 = 33;
+const SIDE_WELCOME: &str = "This session has no context from the main session. It keeps running in the background when closed. Use it for side tasks that don't need the main conversation.";
 const SHORTCUTS: [(&str, &str); 10] = [
     ("[Alt-A]", "Show/hide right panel"),
     ("[Tab/Shift-Tab]", "Next / previous pane"),
@@ -56,9 +57,23 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     }) {
         let (update_notice, update_height) = welcome_update_notice(width, state);
         let welcome_height = area.height.saturating_sub(update_height);
-        let compact = width < LOGO_WIDTH || welcome_height < FULL_WELCOME_MIN_HEIGHT;
+        let compact = if state.transcript_only_layout {
+            let body_height = Paragraph::new(SIDE_WELCOME)
+                .wrap(Wrap { trim: true })
+                .line_count(width);
+            width < 15 || usize::from(welcome_height) < LOGO.len() + 1 + body_height
+        } else {
+            width < LOGO_WIDTH || welcome_height < FULL_WELCOME_MIN_HEIGHT
+        };
         let mut lines = welcome_lines(width, compact, welcome_height, state);
-        let height = (lines.len() as u16).min(welcome_height);
+        let height = if state.transcript_only_layout {
+            Paragraph::new(lines.clone())
+                .wrap(Wrap { trim: true })
+                .line_count(width) as u16
+        } else {
+            lines.len() as u16
+        }
+        .min(welcome_height);
         let logo_height = if compact { 1 } else { LOGO.len() as u16 };
         // Short update layouts can remove the logo to retain the invitation.
         let logo_height = if update_notice.is_some() {
@@ -75,7 +90,13 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
             compact,
             logo_phase,
             logo: Paragraph::new(lines).style(theme.pane()),
-            body: Paragraph::new(body).style(theme.pane()),
+            body: if state.transcript_only_layout {
+                Paragraph::new(body)
+                    .style(theme.pane())
+                    .wrap(Wrap { trim: true })
+            } else {
+                Paragraph::new(body).style(theme.pane())
+            },
             height,
             logo_height,
         });
@@ -131,6 +152,15 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
 }
 
 fn welcome_logo_lines(compact: bool, state: &MissionControlState) -> Vec<Line<'static>> {
+    if state.transcript_only_layout {
+        return if compact {
+            vec![logo_line("M", state).centered()]
+        } else {
+            LOGO.iter()
+                .map(|row| logo_line(&row.chars().take(15).collect::<String>(), state).centered())
+                .collect()
+        };
+    }
     if compact {
         vec![logo_line("MAGI CODE", state).centered()]
     } else {
@@ -148,6 +178,9 @@ fn welcome_update_notice(
     width: u16,
     state: &MissionControlState,
 ) -> (Option<Paragraph<'static>>, u16) {
+    if state.transcript_only_layout {
+        return (None, 0);
+    }
     let theme = state.theme;
     let update_lines = state.available_update_version.as_ref().map(|version| {
         vec![
@@ -195,6 +228,12 @@ fn welcome_lines(
     welcome_height: u16,
     state: &MissionControlState,
 ) -> Vec<Line<'static>> {
+    if state.transcript_only_layout {
+        let mut lines = welcome_logo_lines(compact, state);
+        lines.push(Line::default());
+        lines.push(Line::styled(SIDE_WELCOME, state.theme.muted(false)).centered());
+        return lines;
+    }
     let theme = state.theme;
     let accent = Style::default().fg(theme.text_accent());
     let command = Style::default()
@@ -309,6 +348,77 @@ mod tests {
         state::MissionControlState,
     };
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn side_welcome_keeps_mark_and_explanation_without_help_wordmark_or_animation() {
+        for (width, height, mark) in [(100, 40, LOGO[0]), (46, 9, "M")] {
+            let mut state = MissionControlState {
+                transcript_only_layout: true,
+                color_enabled: true,
+                reduced_motion: false,
+                available_update_version: Some("99.0.0".into()),
+                ..Default::default()
+            };
+            assert!(!state.welcome_animation_active());
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| draw_welcome(frame, frame.area(), &state))
+                .unwrap();
+            let first = terminal.backend().buffer().clone();
+            assert!(find_text(&first, mark).is_some());
+            let text = (0..height)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| first[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(normalized.contains(SIDE_WELCOME), "{normalized}");
+            for absent in [
+                "MAGI CODE",
+                "Useful",
+                "/settings",
+                "[Alt-A]",
+                "is available.",
+                "██╔══██╗",
+            ] {
+                assert!(find_text(&first, absent).is_none(), "unexpected {absent}");
+            }
+            state.welcome_animation_phase = 19;
+            terminal
+                .draw(|frame| draw_welcome(frame, frame.area(), &state))
+                .unwrap();
+            assert_eq!(&first, terminal.backend().buffer());
+            state.color_enabled = false;
+            terminal
+                .draw(|frame| draw_welcome(frame, frame.area(), &state))
+                .unwrap();
+            assert_eq!(&first, terminal.backend().buffer());
+        }
+    }
+
+    #[test]
+    fn primary_welcome_still_has_wordmark_help_and_animation() {
+        let state = MissionControlState {
+            color_enabled: true,
+            reduced_motion: false,
+            ..Default::default()
+        };
+        assert!(state.welcome_animation_active());
+        for (width, height, mark) in [(100, 40, LOGO[2]), (80, 30, "MAGI CODE")] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| draw_welcome(frame, frame.area(), &state))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            for text in [mark, "Useful hotkeys", "Useful Commands", "/settings"] {
+                assert!(find_text(buffer, text).is_some(), "missing {text}");
+            }
+            assert!(find_text(buffer, "This session has no context").is_none());
+        }
+    }
 
     // The original single-paragraph composition, without either optimization.
     fn draw_fresh_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {

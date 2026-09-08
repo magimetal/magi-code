@@ -3,6 +3,8 @@ mod header;
 mod modals;
 mod prompt;
 pub(in crate::tui) mod transcript;
+mod transcript_modal;
+pub(crate) use transcript_modal::TranscriptModal;
 
 #[cfg(test)]
 pub(crate) use super::layout::RIGHT_COLUMN_RAIL_WIDTH;
@@ -334,10 +336,17 @@ pub(super) fn render_scroll_view_persistent_state_with_theme<W: Widget>(
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
+    draw_in_area(frame, frame.area(), state);
+    if let Some(modal) = &state.conversation_modal {
+        modal.draw(frame);
+    }
+}
+
+pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     state.images.borrow_mut().clear_frame();
-    let layout = layout_for(frame.area(), state);
+    let layout = layout_for(area, state);
     let theme = state.theme;
-    frame.render_widget(Block::default().style(theme.app()), frame.area());
+    frame.render_widget(Block::default().style(theme.app()), area);
     transcript::draw_transcript(frame, layout.transcript, state);
     if let Some(area) = layout.right_column_rail {
         draw_right_column_rail(frame, area, state);
@@ -359,13 +368,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     }
 
     prompt::draw_prompt(frame, layout.prompt, state);
-    prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);
+    prompt::draw_autocomplete(frame, area, layout.prompt, state);
 
     if let Some(help) = layout.help {
         header::draw_help(frame, help, state);
     }
-    modals::draw_top_modal(frame, frame.area(), state);
-    draw_toast(frame, frame.area(), state);
+    modals::draw_top_modal(frame, area, state);
+    draw_toast(frame, area, state);
     // Native graphics sit above text. Hide them while any overlay is open,
     // rather than allowing an image to cover an interactive control.
     if state.top_modal().is_some() || state.autocomplete.is_some() || state.toast.is_some() {

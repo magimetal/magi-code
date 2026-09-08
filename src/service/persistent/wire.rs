@@ -120,9 +120,7 @@ impl Request {
             }
             let params: TurnPrompt = serde_json::from_value(self.payload.clone())
                 .map_err(|_| ServiceErrorCode::InvalidPayload)?;
-            if params.prompt.trim().is_empty() {
-                return Err(ServiceErrorCode::InvalidPayload);
-            }
+            crate::service::turns::validate_service_prompt(&params.prompt)?;
         }
         Ok(())
     }

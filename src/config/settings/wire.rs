@@ -83,6 +83,12 @@ struct AgentSettingsSchema {
     summarizer: super::agent::SummarizerSettings,
     #[serde(
         default,
+        skip_serializing_if = "super::agent::SideAgentSettings::is_default"
+    )]
+    #[schemars(!skip_serializing_if)]
+    side: super::agent::SideAgentSettings,
+    #[serde(
+        default,
         skip_serializing_if = "AgentSubagentsSettingsSchema::is_default"
     )]
     subagents: AgentSubagentsSettingsSchema,
@@ -356,6 +362,7 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
             context: settings.context.clone(),
             compaction: settings.compaction.clone(),
             summarizer: settings.summarizer.clone(),
+            side: settings.side.clone(),
             subagents: AgentSubagentsSettingsSchema {
                 settings: settings.subagents.clone(),
                 execution: settings.tools.subagents.clone(),
@@ -522,6 +529,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
         session_titles: sessions.titles,
         compaction: agent.compaction,
         summarizer: agent.summarizer,
+        side: agent.side,
         tools,
         subagents: agent.subagents.settings,
         models: providers.catalog,

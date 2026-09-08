@@ -5,6 +5,33 @@ use std::{collections::BTreeMap, num::NonZeroUsize, path::PathBuf};
 use super::helpers::is_false;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct SideAgentSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl SideAgentSettings {
+    pub(crate) fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.provider.is_some() == self.model.is_some(),
+            "agent.side.provider and agent.side.model must both be configured, or both omitted to inherit the primary provider/model"
+        );
+        for (field, value) in [("provider", &self.provider), ("model", &self.model)] {
+            if let Some(value) = value {
+                super::tools::validate_model_identifier(&format!("agent.side.{field}"), value)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SubagentsSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled: Vec<String>,

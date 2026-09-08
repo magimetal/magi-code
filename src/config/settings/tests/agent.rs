@@ -306,3 +306,46 @@ fn summarizer_project_merge_and_mutations_preserve_unknown_fields() {
         "Updated global prompt"
     );
 }
+
+#[test]
+fn side_settings_wire_validation_and_project_reset() {
+    let wire = json!({"schema_version": 2, "agent": {"side": {
+        "provider": "anthropic", "model": "org/model"
+    }}});
+    let settings = parse_validated_settings(&wire.to_string()).unwrap();
+    assert_eq!(serde_json::to_value(&settings).unwrap(), wire);
+    for side in [
+        json!({"provider": "anthropic"}),
+        json!({"model": "model"}),
+        json!({"provider": "bad provider", "model": "model"}),
+        json!({"provider": "anthropic", "model": "sk-secret-looking"}),
+    ] {
+        assert!(parse_validated_settings(&json!({"agent": {"side": side}}).to_string()).is_err());
+    }
+    let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+    assert!(schema["$defs"]["AgentSettingsSchema"]["properties"]["side"].is_object());
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, local) = paths_with_local_settings(&temp);
+    fs::write(&paths.settings_file, wire.to_string()).unwrap();
+    fs::write(
+        &local,
+        json!({"agent": {"side": {"future": true}}}).to_string(),
+    )
+    .unwrap();
+    update_settings_for_scope_preserving_unknown_top_level_fields(
+        &paths,
+        SettingsScope::Project,
+        |settings| settings.side = SideAgentSettings::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        read_settings(&paths).unwrap().side,
+        SideAgentSettings::default()
+    );
+    let project: serde_json::Value = serde_json::from_slice(&fs::read(local).unwrap()).unwrap();
+    assert_eq!(
+        project["agent"]["side"],
+        json!({"provider": null, "model": null, "future": true})
+    );
+    assert_eq!(read_settings_value(&paths), wire);
+}

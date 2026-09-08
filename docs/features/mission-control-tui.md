@@ -42,7 +42,13 @@ After readiness, an input fence checks for later queue decisions before running 
 
 `/settings` opens five tabs (Context, Agent settings, Models, Tools, Other) for Global or Project settings. Changes stay in a draft until `Ctrl-S`; restart magi-code after saving. `Tab` switches tabs, not scope; use `Ctrl-G` for scope. Models shows cached rows without refreshing on entry. Its **Refresh catalog** button above the scrollable checkbox list refreshes only when clicked or selected with Up/Down and activated with Enter. See [Configuration](configuration.md#edit-settings-in-mission-control) for all controls and editable groups.
 
-Compaction, Summary, Session titles, and View image each use one model picker backed by paired provider/model settings. It offers enabled cached models, including unsaved availability changes. Enter accepts into the draft; Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. No catalog refresh occurs on entry.
+Compaction, Side agent, Summary, Session titles, and View image each use one model picker backed by paired provider/model settings. It offers enabled cached models, including unsaved availability changes. Enter accepts into the draft; Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. No catalog refresh occurs on entry.
+
+### Side conversation
+
+`/side` opens an independent conversation, even during primary work. It uses the same transcript cards, prompt editor, and activity inspection, with separate history and display state. `Esc` hides it without stopping work; `/side` reopens it. `Alt-C` cancels only side work. Hidden work shows running/unread status at the top right.
+
+Only `/reset` is available inside the modal. Reset retains the old history and waits for worker/MCP cleanup before creating a new UUID session. The live conversation lasts only for this process; its files live under `sessions/side/`, outside primary session selection. It is disabled with `--no-session`. See [Side agent](side-agent.md) for tools, shared-file risks, settings, and lifetime details.
 
 ### Prompt editing and paste
 

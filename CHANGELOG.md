@@ -8,20 +8,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added `/side` for an independent agent conversation with its own context, session ID, and provider/model settings. It keeps running when hidden and supports `/reset` without affecting the primary session.
+- Added a compact, transcript-only side modal using the shared cards, with a simplified welcome screen and a background activity indicator.
 - Added a steering prompt to the live subagent viewer using the main editor's styling and skill completion, without slash commands. Enter steers the selected subagent; Alt-C recalls queued input or cancels only that subagent. Each subagent keeps its own draft, and unprocessed steering remains recoverable after failure or cancellation.
 
 ### Changed
 
 - Sized the subagent viewer to 60% of terminal width and height, with a single typing row and no gap below the prompt. Its dark background matches the transcript while preserving card header/body colors and spacing.
+- Renamed the primary-agent config directory from `primary-agents` to `agents`. For the next few releases, launch automatically renames the old directory when `agents` is absent; existing destinations and legacy symlinks are left untouched.
 
 ### Fixed
 
 - Show a child-scoped “Steering injected” card after steering is persisted, between the subagent's responses.
-### Changed
-
-- Renamed the primary-agent config directory from `primary-agents` to `agents`. For the next few releases, launch automatically renames the old directory when `agents` is absent; existing destinations and legacy symlinks are left untouched.
-### Fixed
-
 - Recovered missing streamed text from durable assistant records while preserving tool order, kept service session ownership through title cleanup, and synced failed-append rollbacks before reporting success.
 - Bounded MCP/LSP child-stdin writes by deadlines and cancellation; rejected special files and oversized input in local reads and lock inspection.
 - Opened Windows MCP login URLs without a command shell, sanitized remote terminal controls in MCP diagnostics, and repaired insecure session files even beneath private directories.

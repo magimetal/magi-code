@@ -50,7 +50,7 @@ fn join_critical_or_provider_worker(worker: JoinHandle<()>, worker_name: &str) -
         .map(|_| format!("{worker_name} panicked"))
 }
 
-fn join_provider_worker(worker: WorkerState) -> Option<String> {
+pub(super) fn join_provider_worker(worker: WorkerState) -> Option<String> {
     match worker.shutdown_policy {
         WorkerShutdownPolicy::Cancel => {
             join_critical_or_provider_worker(worker.handle, "provider worker")
@@ -322,7 +322,7 @@ impl MissionControlApp {
     }
 
     pub(crate) fn cleanup_after_run(&mut self) -> anyhow::Result<()> {
-        self.summarizer.shutdown();
+        self.side.request_shutdown();
         self.startup_cancel.store(true, Ordering::SeqCst);
         self.fast_mode_persistence.request_shutdown();
         if let Some(worker) = self.worker.as_ref()
@@ -334,6 +334,7 @@ impl MissionControlApp {
         self.cancel_rewind_workers();
         self.cancel_model_selection_workers();
         self.cancel_export_workers();
+        self.summarizer.shutdown();
 
         let theme_worker_errors = self.join_theme_workers_for_cleanup();
         let rewind_worker_errors = self.join_rewind_workers_for_cleanup();
@@ -354,6 +355,7 @@ impl MissionControlApp {
         errors.extend(self.settings_persistence.cleanup());
         errors.extend(self.session_maintenance.cleanup());
         errors.extend(self.system_prompt.cleanup());
+        errors.extend(self.side.cleanup());
         errors.extend(self.codex_quota.cleanup());
         if let Some(worker) = self.footer_git_branch_worker.take() {
             let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;

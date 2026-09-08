@@ -12,6 +12,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 | Home/project paths and storage | `paths.rs`, `settings_storage.rs` |
 | Settings exports | `settings.rs` |
 | Models and defaults | `settings/core.rs`, `settings/agent.rs`, `settings/providers.rs`, `settings/services.rs`, `settings/tools.rs` |
+| Side conversation provider/model pair | `settings/agent.rs`, `../../docs/features/side-agent.md` |
 | Mutations and scoped writes | `settings/mutations.rs`, `settings/persistence.rs`, `settings/json.rs` |
 | `/settings` allowed fields, scoped loading and validated batch saves | `settings/editor.rs`, `settings/tests/editor.rs` |
 | Validation and wire representation | `settings/validation.rs`, `settings/wire.rs` |
@@ -26,6 +27,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 - `settings.json` is non-secret. Credential readiness checks and token refresh are different operations; do not make inspection unexpectedly refresh credentials.
 - Preserve unknown fields through the settings mutation helpers instead of serializing a fresh typed settings object over the file.
 - `/settings` accepts only its allowed paths and patches changed fields into the latest scoped JSON under storage locks. Validate the complete merged result before writing; image provider/model changes must save together. Global editing excludes project overrides; project editing includes inherited values.
+- `agent.side.provider` and `agent.side.model` must be both set or both unset; validate the merged pair and save picker changes together. Unset means inherit at side-session creation, not per turn. Settings edits require restart; side reset is not a settings reload.
 - The Models tab saves `providers.catalog.disabled` as a draft list in the selected scope. Preserve explicit empty project lists (they override global exclusions), unknown catalog fields, and exclusions for models absent from the current catalog.
 - Fast settings (`fast`) and theme appearance (`interface.appearance`) are global-only; `/settings` Appearance fields use `interface.tui` and support project overrides. Consult `settings/persistence.rs` and merge tests.
 - MCP definitions load from `root/.mcp.json` then exact-cwd `.mcp.json`; project entries replace whole same-name servers. Discovery parses structural fields for all definitions; only enabled entries expand `${VAR}` / `${VAR:-default}` once and validate runtime fields. Missing variables in disabled entries do not block loading, but structural errors can. Old settings definitions are ignored, never migrated automatically.

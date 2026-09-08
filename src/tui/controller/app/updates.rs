@@ -33,6 +33,7 @@ impl MissionControlApp {
         }
         if self.active_run
             || self.worker.is_some()
+            || self.side.is_pending()
             || self.pending_session_switch.is_some()
             || self.pending_rewind.is_some()
             || self.pending_export.is_some()

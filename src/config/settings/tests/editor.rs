@@ -410,3 +410,73 @@ fn settings_editor_model_exclusions_save_in_selected_scope_and_preserve_unknown_
         json!(["provider/new"])
     );
 }
+
+#[test]
+fn settings_editor_side_pair_validates_and_clears_inherited_values() {
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, local) = paths_with_local_settings(&temp);
+    fs::write(
+        &paths.settings_file,
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "agent": {"side": {"future": "keep"}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let original = fs::read(&paths.settings_file).unwrap();
+    for changes in [
+        vec![("agent.side.model", json!("model"))],
+        vec![("agent.side.provider", json!("anthropic"))],
+        vec![
+            ("agent.side.provider", json!("anthropic")),
+            ("agent.side.model", json!("bad model")),
+        ],
+        vec![
+            ("agent.side.provider", json!(" ")),
+            ("agent.side.model", json!("model")),
+        ],
+    ] {
+        assert!(save_settings_editor(&paths, SettingsScope::Global, &changes).is_err());
+        assert_eq!(fs::read(&paths.settings_file).unwrap(), original);
+    }
+    let saved = save_settings_editor(
+        &paths,
+        SettingsScope::Global,
+        &[
+            ("agent.side.provider", json!("anthropic")),
+            ("agent.side.model", json!("org/model")),
+        ],
+    )
+    .unwrap();
+    assert_eq!(saved.side.model.as_deref(), Some("org/model"));
+    assert_eq!(
+        serde_json::to_value(&saved).unwrap()["agent"]["side"]["provider"],
+        "anthropic"
+    );
+    assert_eq!(
+        read_settings_value(&paths)["agent"]["side"]["future"],
+        "keep"
+    );
+    let cleared = save_settings_editor(
+        &paths,
+        SettingsScope::Project,
+        &[
+            ("agent.side.provider", Value::Null),
+            ("agent.side.model", Value::Null),
+        ],
+    )
+    .unwrap();
+    assert!(cleared.side.provider.is_none() && cleared.side.model.is_none());
+    assert_eq!(
+        load_settings_editor(&paths, SettingsScope::Global)
+            .unwrap()
+            .side,
+        saved.side
+    );
+    let raw: Value = serde_json::from_slice(&fs::read(local).unwrap()).unwrap();
+    assert_eq!(
+        raw["agent"]["side"],
+        json!({"provider": null, "model": null})
+    );
+}
