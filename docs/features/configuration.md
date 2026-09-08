@@ -407,7 +407,7 @@ All global paths below use `$MC_HOME` when set. Config/auth diagnostics name the
 | `prompts/*.md` | Optional bundled-fragment overrides, including `compact.md` for `/compact` summaries. |
 | `skills/<skill-name>/SKILL.md` or `skills/<folder>/<skill-name>/SKILL.md` | User skills, optionally grouped one folder deep. |
 | `subagents/<identity-id>.md` | Discoverable child identity profiles. |
-| `primary-agents/<agent-id>.md` | Discoverable Mission Control main-assistant profiles. |
+| `agents/<agent-id>.md` | Discoverable Mission Control main-assistant profiles. |
 | `cache` | Local context/cache data, including sanitized catalogs. |
 | `sessions` | JSONL session artifacts. |
 | `state` | Runtime state. |
@@ -415,6 +415,8 @@ All global paths below use `$MC_HOME` when set. Config/auth diagnostics name the
 Each global/project settings file, generated schema, and `auth.json` has a 1,048,576-byte limit. Startup/updates reject oversize files before parsing or rewriting, with a path-specific error. Settings writes share one absolute 30-second deadline across the per-file in-process mutex and cross-process file-lock acquisition; it does not cover filesystem work after both locks are held.
 
 Startup creates missing global settings with `$schema: "./state/settings.schema.json"` and generates the editor schema. Existing settings files are validated but not rewritten. Settings updates preserve custom `$schema`, unknown top-level fields, and unchanged unknown fields in supported nested objects. `$schema` is editor metadata ignored by the parser: it does not validate auth, replace runtime validation, or permit credentials in settings.
+
+On runtime launch, an ordinary `primary-agents` directory under the resolved config root is renamed to `agents` only when `agents` does not exist. If both exist, both are preserved and only `agents` is used; manually merge any profiles you want to keep from `primary-agents`. Migration does not follow legacy directory symlinks. This temporary migration remains available for the next few releases; no removal version is set.
 
 ### Settings schema
 
