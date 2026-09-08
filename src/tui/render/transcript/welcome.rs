@@ -20,15 +20,16 @@ const LOGO: [&str; 10] = [
     "╚═╝         ╚═╝",
 ];
 const LOGO_WIDTH: u16 = 96;
-const FULL_WELCOME_MIN_HEIGHT: u16 = 33;
+const FULL_WELCOME_MIN_HEIGHT: u16 = 34;
 const SIDE_WELCOME: &str = "This session has no context from the main session. It keeps running in the background when closed. Use it for side tasks that don't need the main conversation.";
-const SHORTCUTS: [(&str, &str); 10] = [
+const SHORTCUTS: [(&str, &str); 11] = [
     ("[Alt-A]", "Show/hide right panel"),
     ("[Tab/Shift-Tab]", "Next / previous pane"),
     ("[Alt-P]", "Cycle primary agent"),
     ("[Alt-1/2]", "Activity / Summary tab"),
     ("/skills", "Manage global / project skills"),
     ("/settings", "Edit settings / model availability"),
+    ("/side", "Open side-chat agent"),
     (
         "/summarize-start | /summarize-stop",
         "Start / stop Summary agent",
@@ -598,7 +599,13 @@ mod tests {
                 .draw(|frame| draw_welcome(frame, frame.area(), &state))
                 .unwrap();
             let buffer = terminal.backend().buffer();
-            for text in [mark, "Useful hotkeys", "Useful Commands", "/settings"] {
+            for text in [
+                mark,
+                "Useful hotkeys",
+                "Useful Commands",
+                "/settings",
+                "/side  Open side-chat agent",
+            ] {
                 assert!(find_text(buffer, text).is_some(), "missing {text}");
             }
             assert!(find_text(buffer, "This session has no context").is_none());
