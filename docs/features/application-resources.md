@@ -1,6 +1,6 @@
 # Application resources (Unix v2)
 
-The Unix daemon negotiates one profile, `application_resources_v1`, for source-only session resources and application-executed callbacks. Both retired `application_callbacks_inline_v1` and `application_callbacks_session_v1` tokens reject initialization. The old inline `application:{tool,skill,...}` turn shape is rejected. Stdio v1 and ordinary v2 are unchanged. This guide is the normative shipped contract; [RFC-0003](../rfc/0003-session-client-resources.md) records the approved decisions and remaining delivery proof.
+The Unix daemon negotiates one profile, `application_resources_v1`, for source-only session resources and application-executed callbacks. Both retired `application_callbacks_inline_v1` and `application_callbacks_session_v1` tokens reject initialization. The old inline `application:{tool,skill,...}` turn shape is rejected. Stdio wire v1 is retired; ordinary wire v2 remains unchanged by profile negotiation. This guide is the normative shipped contract; [RFC-0003](../rfc/0003-session-client-resources.md) records the approved decisions and remaining delivery proof.
 
 ## Negotiate and claim
 

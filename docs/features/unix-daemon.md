@@ -1,8 +1,8 @@
 # Private Unix daemon launch contract
 
-macOS and Linux use the existing `magi-code` binary. Stdio remains a separate,
-cancel-on-EOF interface. Unix connections use persistent protocol v2; accepted
-work belongs to the service, not the connection.
+macOS and Linux use the existing `magi-code` binary. Persistent Unix wire v2 is
+the only application service; stdio v1 is retired with no fallback. No Windows
+service transport is added. Accepted work belongs to the daemon, not its client.
 
 The optional [application resources profile](application-resources.md) adds source-only session resources and application-executed tools with separate executor authority. Ordinary v2 negotiation remains unchanged.
 

@@ -24,8 +24,8 @@
 ## Local conventions
 
 - The intentional public surface is documented in `lib.rs`: process entrypoints, config/context/session modules, and shared message, usage, and thinking types. Keep changes to those exports explicit.
-- `PersistentService` is an intentional transport-independent public adapter boundary. It owns the persistent coordinator thread; `service/unix.rs` adds the private Unix daemon adapter and `daemon` CLI commands.
-- CLI code chooses Mission Control (default), application service, or maintenance subcommands and validates flags; provider, tool, auth, session, and TUI policy stays with its owner. There is no text REPL or print conversation path.
+- `PersistentService` is the intentional transport-independent public wire-v2 adapter boundary. It owns the persistent coordinator thread; `service/unix.rs` provides the sole frontend transport on macOS/Linux through `daemon` CLI commands. Stdio wire v1 is retired.
+- CLI code chooses Mission Control (default), daemon commands, or maintenance subcommands and validates flags; provider, tool, auth, session, and TUI policy stays with its owner. There is no text REPL or print conversation path.
 - Keep extracted implementations behind their owning facade, including `agent/runner/`, `config/settings/`, and tool-output measurement children.
 - Keep shared runtime helpers neutral. Avoid dependencies from cancellation/path utilities back into an individual subsystem.
 - Reuse `persistence::open_regular_file` and `read_regular_file_bounded` for protected file reads. The open checks the file handle and rejects final symlinks and Unix FIFOs; callers still own parent-path containment and byte limits. Lock renewal checks ownership and updates time through the same handle.

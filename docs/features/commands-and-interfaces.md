@@ -22,12 +22,12 @@ magi-code --version               # print the installed magi-code version and ex
 magi-code --update                # update this Cargo installation without starting a session
 magi-code --theme <THEME>         # appearance theme for this run
 magi-code --prompt "Prompt"       # Mission Control with an initial prompt
-magi-code --app service           # app-service JSONL protocol over stdin/stdout
+/trusted/magi-code daemon start-or-connect --workspace /absolute/project --executable /trusted/magi-code
 ```
 
 Mission Control requires TTY stdin/stdout. `--prompt` supplies its initial prompt and rejects whitespace-only text. For non-interactive clients, use the JSONL application service, not a plain-text prompt pipe. `--tui`, `--print`, positional prompts, and `--color` are no longer accepted.
 
-`--app service` writes only versioned protocol JSONL to stdout; startup and I/O diagnostics go to stderr. It supports `initialize`, `status`, `capabilities`, `turn.start`, `turn.cancel`, `auth.status`, `auth.login.start`, `auth.login.callback`, `auth.login.cancel`, and `auth.logout`. Turns use the full agent runtime and can create or attach sessions; authentication uses the protected shared store without exposing credentials. See [Application service](application-service.md) for protocol details and limits.
+Frontend service clients on macOS/Linux use persistent wire v2 over a private Unix socket. Start-or-connect returns discovery JSON, not a stdio conversation stream. Open the socket, validate the identity/exact package handshake, then initialize v2 before mutations. Accepted turns survive disconnect; Stop is explicit. `--app service` is retired without fallback. See [Application service](application-service.md) and [trusted daemon launch](unix-daemon.md). No Windows service transport is provided.
 
 `--resume` rejects invalid IDs as usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1), without exposing paths or persisted content. `--continue` resumes the latest eligible session or creates one if none exists. Neither attachment flag can be combined with `--no-session`.
 

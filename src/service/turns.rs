@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::{
     dispatcher::ServiceDispatcher,
-    protocol::{ASSISTANT_DELTA_EVENT, TURN_TERMINAL_EVENT, terminal_text_fits},
+    protocol::{ASSISTANT_DELTA_EVENT, TURN_TERMINAL_EVENT},
 };
 use super::{
     dispatcher::{RequestIdGuard, ServiceOutbound},
@@ -29,8 +29,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) const MAX_ACTIVE_TURNS: usize = 4;
-pub(crate) const INPUT_QUEUE_CAPACITY: usize = 32;
+pub(crate) const MAX_ACTIVE_TURNS: usize = 16;
 pub(crate) const TURN_EVENT_QUEUE_CAPACITY: usize = 128;
 
 pub(super) fn validate_service_prompt(prompt: &str) -> Result<(), ServiceErrorCode> {
@@ -65,7 +64,6 @@ pub(crate) enum TurnWorkerMessage {
 
 pub(super) struct TurnWorkerJob {
     pub(super) runtime: Arc<ServiceRuntime>,
-    pub(super) settings_captured_at_admission: bool,
     pub(super) maximum_sequence: u64,
     pub(super) session: Session,
     pub(super) prompt: String,
@@ -87,6 +85,7 @@ struct ActiveTurn {
 }
 
 pub(crate) struct ServiceTurnManager {
+    #[cfg(test)]
     runtime: Arc<ServiceRuntime>,
     sender: Sender<TurnWorkerMessage>,
     worker: TurnWorker,
@@ -98,6 +97,7 @@ impl ServiceTurnManager {
     pub(crate) fn new(runtime: Arc<ServiceRuntime>, sender: Sender<TurnWorkerMessage>) -> Self {
         Self {
             sessions: super::sessions::ServiceSessions::new(Arc::clone(&runtime)),
+            #[cfg(test)]
             runtime,
             sender,
             worker: Arc::new(run_turn_worker),
@@ -140,20 +140,24 @@ impl ServiceTurnManager {
         guard: RequestIdGuard,
         initialized: bool,
     ) -> ServiceOutbound {
-        self.start_with_settings_capture(request, guard, initialized, None, u64::MAX)
+        self.start_with_settings_capture(
+            request,
+            guard,
+            initialized,
+            Arc::clone(&self.runtime),
+            u64::MAX,
+        )
     }
 
-    /// Supports admission-time capture for persistent coordination; stdio retains its
-    /// worker-start reload. Both choices execute the same worker and agent runtime.
+    /// Run with the settings snapshot captured by persistent turn admission.
     pub(crate) fn start_with_settings_capture(
         &mut self,
         request: ServiceRequest,
         guard: RequestIdGuard,
         initialized: bool,
-        prepared_runtime: Option<Arc<ServiceRuntime>>,
+        runtime: Arc<ServiceRuntime>,
         maximum_sequence: u64,
     ) -> ServiceOutbound {
-        let capture_settings_at_admission = prepared_runtime.is_some();
         let identity = super::protocol::RequestIdentity::from_request(&request);
         if !initialized {
             return guarded_error(identity, guard, ServiceErrorCode::NotInitialized);
@@ -167,16 +171,9 @@ impl ServiceTurnManager {
         if let Err(code) = validate_service_prompt(&params.prompt) {
             return guarded_error(identity, guard, code);
         }
-        let max_active = if capture_settings_at_admission {
-            16
-        } else {
-            MAX_ACTIVE_TURNS
-        };
-        if self.active.len() >= max_active {
+        if self.active.len() >= MAX_ACTIVE_TURNS {
             return guarded_error(identity, guard, ServiceErrorCode::TooManyActiveTurns);
         }
-
-        let runtime = prepared_runtime.unwrap_or_else(|| Arc::clone(&self.runtime));
 
         let (session, baseline_replay_generation) =
             match self.session_for_request(request.session_id.as_deref()) {
@@ -192,7 +189,6 @@ impl ServiceTurnManager {
         let cancellation = Arc::new(AtomicBool::new(false));
         let job = TurnWorkerJob {
             runtime,
-            settings_captured_at_admission: capture_settings_at_admission,
             session,
             prompt: params.prompt,
             turn_id: turn_id.clone(),
@@ -492,7 +488,6 @@ pub(super) struct ServiceTurnSink {
     turn_id: String,
     assistant_text: String,
     activity: ServiceActivitySender,
-    persistent: bool,
     persistent_assistant_budget: usize,
     output_limit_exceeded: bool,
 }
@@ -517,7 +512,6 @@ impl ServiceTurnSink {
             session_id,
             turn_id,
             assistant_text: String::new(),
-            persistent: false,
             persistent_assistant_budget: 20_000,
             output_limit_exceeded: false,
         }
@@ -567,9 +561,7 @@ impl AgentOutputSink for ServiceTurnSink {
             anyhow::bail!("assistant output exceeds the service terminal envelope limit");
         }
         // Admission reserves the immutable manifest in this same encoded snapshot budget.
-        if self.persistent
-            && serde_json::to_vec(&candidate)?.len() > self.persistent_assistant_budget
-        {
+        if serde_json::to_vec(&candidate)?.len() > self.persistent_assistant_budget {
             self.output_limit_exceeded = true;
             anyhow::bail!("assistant output exceeds the service snapshot limit");
         }
@@ -646,17 +638,14 @@ fn run_turn_worker(job: TurnWorkerJob) {
         session_id.clone(),
         turn_id.clone(),
     );
-    sink.persistent = job.settings_captured_at_admission;
-    if sink.persistent {
-        let manifest = job
-            .runtime
-            .application
-            .as_ref()
-            .map(|(captured, _)| captured.manifest());
-        sink.persistent_assistant_budget =
-            super::protocol::persistent_assistant_budget(manifest.as_ref())
-                .expect("persistent manifest budget checked before turn admission");
-    }
+    let manifest = job
+        .runtime
+        .application
+        .as_ref()
+        .map(|(captured, _)| captured.manifest());
+    sink.persistent_assistant_budget =
+        super::protocol::persistent_assistant_budget(manifest.as_ref())
+            .expect("persistent manifest budget checked before turn admission");
     {
         let mut order = sink
             .activity
@@ -667,13 +656,7 @@ fn run_turn_worker(job: TurnWorkerJob) {
         order.cancellation = Some(Arc::clone(&job.cancellation));
     }
     let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let reloaded;
-        let runtime = if job.settings_captured_at_admission {
-            &job.runtime
-        } else {
-            reloaded = Arc::new(job.runtime.reloaded()?);
-            &reloaded
-        };
+        let runtime = &job.runtime;
         let application = runtime.application.as_ref().map(|(captured, state)| {
             captured.tools(Arc::clone(state), session_id.clone(), turn_id.clone())
         });
@@ -706,11 +689,9 @@ fn run_turn_worker(job: TurnWorkerJob) {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .closed = true;
-    if job.settings_captured_at_admission {
-        let _ = job.sender.send(TurnWorkerMessage::Persisting {
-            turn_id: turn_id.clone(),
-        });
-    }
+    let _ = job.sender.send(TurnWorkerMessage::Persisting {
+        turn_id: turn_id.clone(),
+    });
 
     let status = match run_result {
         Ok(Ok(_)) => TurnTerminalStatus::Completed,
@@ -770,26 +751,24 @@ fn persist_and_emit_terminal(
         assistant_text,
     );
     sink.finish(&mut terminal);
-    if job.settings_captured_at_admission {
-        terminal.payload["persistence"] = serde_json::json!(if persistence_failed {
-            "failed"
-        } else {
-            "committed"
-        });
-        let code = if persistence_failed {
-            Some(ServiceErrorCode::PersistenceFailed)
-        } else if sink.output_limit_exceeded {
-            Some(ServiceErrorCode::OutputLimitExceeded)
-        } else if status == TurnTerminalStatus::Failed {
-            Some(ServiceErrorCode::InternalError)
-        } else {
-            None
-        };
-        terminal.payload["error"] = code.map_or(
-            serde_json::Value::Null,
-            |code| serde_json::json!({"code":code,"message":code.message()}),
-        );
-    }
+    terminal.payload["persistence"] = serde_json::json!(if persistence_failed {
+        "failed"
+    } else {
+        "committed"
+    });
+    let code = if persistence_failed {
+        Some(ServiceErrorCode::PersistenceFailed)
+    } else if sink.output_limit_exceeded {
+        Some(ServiceErrorCode::OutputLimitExceeded)
+    } else if status == TurnTerminalStatus::Failed {
+        Some(ServiceErrorCode::InternalError)
+    } else {
+        None
+    };
+    terminal.payload["error"] = code.map_or(
+        serde_json::Value::Null,
+        |code| serde_json::json!({"code":code,"message":code.message()}),
+    );
     let _ = job.sender.send(TurnWorkerMessage::Terminal {
         turn_id,
         event: terminal,
@@ -916,19 +895,6 @@ mod tests {
         }
     }
 
-    fn largest_encoded_terminal_text(request_id: &str, session_id: &str, turn_id: &str) -> String {
-        let mut low = 0;
-        let mut high = super::super::protocol::MAX_STRING_BYTES;
-        while low < high {
-            let middle = (low + high).div_ceil(2);
-            if terminal_text_fits(request_id, session_id, turn_id, &"\"".repeat(middle)) {
-                low = middle;
-            } else {
-                high = middle - 1;
-            }
-        }
-        "\"".repeat(low)
-    }
     use tempfile::TempDir;
 
     fn runtime(temp: &TempDir) -> Arc<ServiceRuntime> {
@@ -963,7 +929,6 @@ mod tests {
         let (sender, receiver) = bounded(4);
         let mut sink =
             ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
-        sink.persistent = true;
         sink.persistent_assistant_budget = budget;
         // Quotes cost two encoded bytes each, unlike ordinary UTF-8 characters.
         let accepted = "\"".repeat((budget - 2) / 2);
@@ -1017,13 +982,9 @@ mod tests {
 
     #[test]
     fn all_service_turns_require_title_worker_cleanup() {
-        for persistent in [false, true] {
-            let (sender, _receiver) = bounded(4);
-            let mut sink =
-                ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
-            sink.persistent = persistent;
-            assert!(sink.wait_for_session_title_worker());
-        }
+        let (sender, _receiver) = bounded(4);
+        let sink = ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+        assert!(sink.wait_for_session_title_worker());
     }
 
     #[test]
@@ -1031,7 +992,6 @@ mod tests {
         let (sender, receiver) = bounded(4);
         let mut sink =
             ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
-        sink.persistent = true;
         let accepted = "\"".repeat(9_999);
         sink.assistant_delta(&accepted).unwrap();
         assert!(sink.assistant_delta("\"").is_err());
@@ -1135,7 +1095,7 @@ mod tests {
             ),
             dispatcher.begin_request("captured").unwrap(),
             true,
-            Some(Arc::new(runtime.capture_turn_settings().unwrap())),
+            Arc::new(runtime.capture_turn_settings().unwrap()),
             u64::MAX,
         );
         let (turn_id, _) = accepted_turn_identity(&outbound);
@@ -1220,7 +1180,6 @@ mod tests {
                 session_id.clone(),
                 "turn".into(),
             );
-            sink.persistent = true;
             sink.assistant_delta("accepted ").unwrap();
             sink.assistant_delta("answer λ").unwrap();
             sink.output_limit_exceeded = output_limit_exceeded;
@@ -1229,7 +1188,6 @@ mod tests {
             std::fs::create_dir(session.path()).unwrap();
             let job = TurnWorkerJob {
                 runtime,
-                settings_captured_at_admission: true,
                 maximum_sequence: u64::MAX,
                 session: session.clone(),
                 prompt: "prompt".into(),
@@ -1505,22 +1463,18 @@ mod tests {
         drop(started);
         worker_ready_receiver.recv().unwrap();
 
-        let malformed = br#"{"protocol_version":1,"kind":"request","request_id":"request-1","session_id":"session-1","method":"status","payload":{},"future":"malformed-secret"}"#;
-        let error = super::super::protocol::decode_request(malformed).unwrap_err();
-        assert_eq!(error.code, ServiceErrorCode::InvalidRequest);
-        let duplicate_outbound = dispatcher.error_outbound(error.identity, error.code);
+        let duplicate_outbound = dispatcher.error_outbound(
+            super::super::protocol::RequestIdentity {
+                request_id: Some("request-1".into()),
+                session_id: Some("session-1".into()),
+                method: Some("status".into()),
+            },
+            ServiceErrorCode::InvalidRequest,
+        );
         let duplicate = response_value(&duplicate_outbound);
         assert_eq!(duplicate["error"]["code"], "duplicate_request_id");
         assert_eq!(duplicate["request_id"], "request-1");
         assert_eq!(duplicate["method"], "status");
-        let encoded_duplicate =
-            super::super::protocol::encode_message(duplicate_outbound.messages().first().unwrap())
-                .unwrap();
-        assert!(
-            !String::from_utf8(encoded_duplicate)
-                .unwrap()
-                .contains("malformed-secret")
-        );
         drop(duplicate_outbound);
         release_sender.send(()).unwrap();
 
@@ -1619,15 +1573,16 @@ mod tests {
         accepted_turn_ids.push(distinct_turn_id);
         drop(distinct);
 
-        for request_id in ["turn-4", "turn-5"] {
+        for index in 4..=MAX_ACTIVE_TURNS + 1 {
+            let request_id = format!("turn-{index}");
             let accepted = manager.start(
                 request(
-                    request_id,
+                    &request_id,
                     super::super::protocol::TURN_START_METHOD,
                     json!({"prompt": request_id, "options": {}}),
                     None,
                 ),
-                dispatcher.begin_request(request_id).unwrap(),
+                dispatcher.begin_request(&request_id).unwrap(),
                 true,
             );
             let (turn_id, _) = accepted_turn_identity(&accepted);
@@ -1638,12 +1593,12 @@ mod tests {
 
         let rejected = manager.start(
             request(
-                "turn-6",
+                "over-limit",
                 super::super::protocol::TURN_START_METHOD,
                 json!({"prompt": "over limit", "options": {}}),
                 None,
             ),
-            dispatcher.begin_request("turn-6").unwrap(),
+            dispatcher.begin_request("over-limit").unwrap(),
             true,
         );
         assert_eq!(error_code(&rejected), ServiceErrorCode::TooManyActiveTurns);
@@ -1792,27 +1747,14 @@ mod tests {
     }
 
     #[test]
-    fn continuation_separator_is_rejected_before_exceeding_encoded_terminal_limit() {
+    fn continuation_separator_is_rejected_before_exceeding_encoded_snapshot_limit() {
         let temp = TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "tool result").unwrap();
         let session = SessionManager::new(temp.path().join("sessions"))
             .create()
             .unwrap();
         let session_id = session.id().to_string();
-        let segment = largest_encoded_terminal_text("request-1", &session_id, "turn-1");
-        assert!(!segment.is_empty());
-        assert!(terminal_text_fits(
-            "request-1",
-            &session_id,
-            "turn-1",
-            &segment,
-        ));
-        assert!(!terminal_text_fits(
-            "request-1",
-            &session_id,
-            "turn-1",
-            &format!("{segment}\n\n"),
-        ));
+        let segment = "\"".repeat(9_999);
 
         let provider = SegmentedProvider::new(segment.clone());
         let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
@@ -1836,7 +1778,7 @@ mod tests {
             )
             .unwrap_err()
             .to_string();
-        assert!(error.contains("service terminal envelope limit"), "{error}");
+        assert!(error.contains("service snapshot limit"), "{error}");
         assert_eq!(sink.assistant_text(), segment);
         assert_eq!(provider.request_count(), 2);
         let messages = receiver.try_iter().filter(|message| matches!(message, TurnWorkerMessage::Delta { event, .. } if event.event == ASSISTANT_DELTA_EVENT)).collect::<Vec<_>>();
@@ -1870,7 +1812,7 @@ mod tests {
             let initialized = coordinator.dispatch_request(request(
                 "init",
                 "initialize",
-                json!({"supported_protocol_versions": [1]}),
+                json!({"supported_protocol_versions": [2]}),
                 None,
             ));
             assert!(response_value(&initialized)["error"].is_null());

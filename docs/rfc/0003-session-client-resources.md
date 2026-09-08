@@ -23,6 +23,7 @@ Approval and backend completion do not close the cross-application delivery requ
 
 [RFC-0002](0002-persistent-service-protocol.md) supplies persistent-service envelopes, control fencing, persistence and reconciliation.
 This decision extends its original no-injected-tools boundary only through the negotiated Unix v2 profile.
+Forward update (#556): stdio wire v1 is retired; RFC-0002 and its v2 domain guide are self-contained. The profile suffix `_v1` still identifies the optional resources profile, not the retired wire version. Companion #25's helper-pin gate remains separate from callback delivery verification.
 It adds no remote transport, installation, settings mutation or restored execution permission.
 
 ## Adopted implementation decisions

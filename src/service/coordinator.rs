@@ -31,7 +31,7 @@ pub(crate) struct ServiceWorkerOutput {
 }
 
 impl ServiceCoordinator {
-    /// Select the connection-owned stdio lifecycle. Persistent adapters use `persistent`.
+    /// Shared worker coordination; connection lifetime belongs to the persistent core.
     pub(crate) fn new(
         runtime: Arc<ServiceRuntime>,
         transport_capabilities: ServiceTransportCapabilities,
@@ -55,12 +55,12 @@ impl ServiceCoordinator {
     pub(super) fn persistent(runtime: Arc<ServiceRuntime>) -> Self {
         let mut coordinator = Self::new(runtime, ServiceTransportCapabilities::new(vec![]));
         coordinator.dispatch_request(ServiceRequest {
-            protocol_version: 1,
+            protocol_version: super::protocol::PROTOCOL_VERSION,
             kind: super::protocol::MessageKind::Request,
             request_id: uuid::Uuid::new_v4().to_string(),
             session_id: None,
             method: "initialize".into(),
-            payload: serde_json::json!({"supported_protocol_versions":[1]}),
+            payload: serde_json::json!({"supported_protocol_versions":[2]}),
         });
         coordinator
     }
@@ -123,14 +123,6 @@ impl ServiceCoordinator {
             | "auth.logout" => self.dispatch_turn_request(request, u64::MAX),
             _ => self.dispatcher.dispatch(request),
         }
-    }
-
-    pub(crate) fn error_outbound(
-        &mut self,
-        identity: RequestIdentity,
-        code: ServiceErrorCode,
-    ) -> ServiceOutbound {
-        self.dispatcher.error_outbound(identity, code)
     }
 
     pub(super) fn configuration_busy(&self) -> bool {
@@ -231,13 +223,24 @@ impl ServiceCoordinator {
                 self.turns
                     .dispatch_session(request, guard, self.dispatcher.is_initialized())
             }
-            super::protocol::TURN_START_METHOD => self.turns.start_with_settings_capture(
-                request,
-                guard,
-                self.dispatcher.is_initialized(),
-                prepared_runtime,
-                maximum_sequence,
-            ),
+            super::protocol::TURN_START_METHOD => {
+                let Some(runtime) = prepared_runtime else {
+                    return ServiceOutbound::guarded(
+                        vec![ServiceMessage::response(ServiceResponse::error(
+                            identity,
+                            ServiceErrorCode::InternalError,
+                        ))],
+                        guard,
+                    );
+                };
+                self.turns.start_with_settings_capture(
+                    request,
+                    guard,
+                    self.dispatcher.is_initialized(),
+                    runtime,
+                    maximum_sequence,
+                )
+            }
             super::protocol::TURN_CANCEL_METHOD => {
                 self.turns
                     .cancel(request, guard, self.dispatcher.is_initialized())
@@ -314,9 +317,5 @@ impl ServiceCoordinator {
         }
         self.turns.join_all();
         Ok(None)
-    }
-
-    pub(crate) fn join_all(&mut self) {
-        self.turns.join_all();
     }
 }

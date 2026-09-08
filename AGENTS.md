@@ -7,7 +7,7 @@ Read `AGENTS_CUSTOM.MD` before changing this repository. Keep its manual invaria
 
 `magi-code` is a repository-aware coding-agent CLI using Rust 2024 / Rust 1.88. It ships one binary, `magi-code`. `src/lib.rs` exposes `run_from_env()` and `run_from_env_with_exit_code()` as process entrypoints.
 
-Conversation interfaces are Mission Control (default, TTY stdin/stdout required) and `--app service` (JSONL for frontend clients). `--prompt` queues an initial Mission Control prompt. There is no text REPL, print mode, positional prompt, `--tui`, or `--color`; MCP diagnostics and session repair/measurement subcommands remain separate maintenance routes.
+Conversation interfaces are Mission Control (default, TTY stdin/stdout required) and the persistent wire-v2 Unix service for frontend clients on macOS/Linux (`daemon start-or-connect`). `--app service` and stdio wire v1 are retired without fallback. `--prompt` queues an initial Mission Control prompt. There is no text REPL, print mode, positional prompt, `--tui`, or `--color`; MCP diagnostics and session repair/measurement subcommands remain separate maintenance routes.
 
 The runtime uses blocking provider HTTP, worker threads, crossbeam channels, bounded tools, and JSONL sessions. MCP HTTP GET-SSE notification handling uses an isolated Tokio current-thread runtime; do not introduce another general async execution path.
 

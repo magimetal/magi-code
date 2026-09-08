@@ -144,9 +144,9 @@ impl Request {
         Ok(())
     }
 
-    pub(super) fn legacy(&self, method: &str) -> protocol::ServiceRequest {
+    pub(super) fn execution_request(&self, method: &str) -> protocol::ServiceRequest {
         protocol::ServiceRequest {
-            protocol_version: 1,
+            protocol_version: protocol::PROTOCOL_VERSION,
             kind: protocol::MessageKind::Request,
             request_id: self.request_id.clone(),
             session_id: self.session_id.clone(),
