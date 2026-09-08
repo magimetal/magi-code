@@ -72,6 +72,10 @@
           "$ref": "#/$defs/TtsrSettings",
           "default": {}
         },
+        "side": {
+          "$ref": "#/$defs/SideAgentSettings",
+          "default": {}
+        },
         "subagents": {
           "$ref": "#/$defs/AgentSubagentsSettingsSchema"
         },
@@ -1031,6 +1035,23 @@
           "default": {
             "enabled": false
           }
+        }
+      }
+    },
+    "SideAgentSettings": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

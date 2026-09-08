@@ -39,6 +39,42 @@ fn v2_turn_payload_rejects_options_and_unknown_fields_before_execution() {
 }
 
 #[test]
+fn side_is_rejected_before_preparation_or_session_mutation() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime(&temp);
+    let mut coordinator = Coordinator::new(Arc::clone(&runtime)).unwrap();
+    coordinator
+        .execution
+        .set_turn_worker(Arc::new(|_| panic!("side turn executed")));
+    let connection = connect(&mut coordinator);
+    let session = create(&mut coordinator, &connection);
+    let grant = claim(&mut coordinator, &connection, &session);
+    let session_path = runtime
+        .config
+        .paths
+        .sessions
+        .join(format!("{session}.jsonl"));
+    let before = std::fs::read(&session_path).unwrap();
+    for prompt in ["/side", " /side question ", "/side\nquestion"] {
+        let start = request(
+            &coordinator,
+            &connection,
+            "turn.start",
+            Some(&session),
+            Some(grant.clone()),
+            Some(&uuid::Uuid::new_v4().to_string()),
+            json!({"prompt": prompt}),
+        );
+        assert_eq!(
+            invoke(&mut coordinator, &connection, start)["error"]["code"],
+            "unsupported_operation"
+        );
+        assert!(coordinator.turn_preparation.is_none());
+        assert_eq!(std::fs::read(&session_path).unwrap(), before);
+    }
+}
+
+#[test]
 fn held_settings_lock_allows_cancel_disconnect_and_terminal_drain() {
     let temp = TempDir::new().unwrap();
     let runtime = runtime(&temp);
@@ -168,7 +204,7 @@ fn prepared_turn_rechecks_grant_deadline_and_settings_failure() {
             .unwrap();
         let expected = match failure {
             "grant" => {
-                coordinator.detach(&session);
+                coordinator.detach(&session, Instant::now());
                 claim(&mut coordinator, &connection, &session);
                 "stale_grant"
             }

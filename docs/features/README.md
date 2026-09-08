@@ -17,6 +17,7 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [Commands and interfaces](commands-and-interfaces.md): CLI flags, slash commands, and prompt tags.
 - [Mission Control](mission-control-tui.md): terminal interface, shortcuts, activity, and queued prompts.
 - [Diff review](diff-review.md): inspect worktree changes, save line comments, and send review context.
+- [Side agent](side-agent.md): a separate conversation alongside primary work, with its own history and cancellation.
 - [Runtime theming](runtime-theming.md): choose colors and customize appearance.
 - [Sessions, context, and cache](sessions-context-cache.md): resume, compact, export, and clean up sessions.
 - [Session summarizer](session-summarizer.md): optional progress summaries, per-session controls, and provider settings.
@@ -32,6 +33,7 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [Tool output compression](tool-output-compression.md): send shorter tool results to the provider while keeping raw results locally.
 - [Application service](application-service.md): connect a frontend through the JSONL protocol.
 - [Private Unix daemon](unix-daemon.md): launch, discover, and safely stop a persistent workspace service on macOS/Linux.
+- [Application resources](application-resources.md): normative Unix v2 contract for captured session tools, skills, executor authority and reconnect evidence.
 
 ## Internals and maintainer references
 

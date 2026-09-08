@@ -16,6 +16,7 @@ pub enum BuiltInCommand {
     Theme,
     Settings,
     New,
+    Side,
     Changes,
     Rewind,
     Export,
@@ -52,7 +53,7 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Help,
         Self::Update,
         Self::Login,
@@ -64,6 +65,7 @@ impl BuiltInCommand {
         Self::Theme,
         Self::Settings,
         Self::New,
+        Self::Side,
         Self::Changes,
         Self::Rewind,
         Self::Export,
@@ -92,6 +94,7 @@ impl BuiltInCommand {
             Self::Theme => "theme",
             Self::Settings => "settings",
             Self::New => "new",
+            Self::Side => "side",
             Self::Changes => "changes",
             Self::Rewind => "rewind",
             Self::Export => "export",
@@ -117,6 +120,7 @@ impl BuiltInCommand {
             Self::Logout => "remove provider auth or custom provider metadata",
             Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
+            Self::Side => "open an isolated side conversation",
             Self::Fast => "toggle global Fast mode",
             Self::SummarizeStart => "start the session summary",
             Self::SummarizeStop => "stop the session summary",
@@ -352,6 +356,7 @@ mod tests {
                 "rewind",
                 "sessions",
                 "settings",
+                "side",
                 "skills",
                 "subagents",
                 "summarize-start",
@@ -362,6 +367,13 @@ mod tests {
                 "update",
                 "usage"
             ]
+        );
+        assert_eq!(
+            parse_slash_command("/side", &registry),
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::Side,
+                arg: None
+            }
         );
         assert_eq!(
             registry.get("/export").map(|command| command.command),

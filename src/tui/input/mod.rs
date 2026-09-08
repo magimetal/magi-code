@@ -184,6 +184,9 @@ impl fmt::Debug for RedactedInputText {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InputAction {
     None,
+    SubagentPromptKey(KeyEvent, PromptViewport),
+    SubagentPromptPaste(RedactedInputText, PromptViewport),
+    CancelSelectedSubagent,
     SettingsEditorKey(crossterm::event::KeyEvent),
     SettingsEditorMouse(crossterm::event::MouseEvent, ratatui::layout::Rect),
     SettingsEditorPaste(RedactedInputText),
@@ -588,6 +591,7 @@ pub(crate) struct KeyViewports {
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
     pub(crate) subagent_viewer: Option<SystemPromptViewport>,
+    pub(crate) subagent_prompt: Option<PromptViewport>,
     pub(crate) skills_modal: Option<PickerViewport>,
     pub(crate) skills_scope_visible: bool,
     pub(crate) mcp_modal: Option<PickerViewport>,
@@ -664,6 +668,9 @@ fn classify_key_inner_at(
         return InputCommand::display(DisplayCommand::Diff(super::diff::DiffCommand::Key(key)));
     }
     if standalone_ctrl {
+        if state.subagent_viewer_visible() {
+            return InputCommand::None;
+        }
         return InputCommand::display(DisplayCommand::StandaloneCtrl {
             kind: key.kind,
             now,
@@ -729,6 +736,28 @@ fn classify_key_inner_at(
         theme_query_visible: viewports.theme_query_visible,
     };
 
+    if state.top_modal() == Some(super::state::ModalKind::SubagentViewer) {
+        if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::ALT {
+            return InputCommand::action(InputAction::CancelSelectedSubagent);
+        }
+        let completion_visible = state
+            .selected_subagent_prompt()
+            .is_some_and(|draft| super::autocomplete::visible(&draft.autocomplete));
+        let navigation = matches!(
+            key.code,
+            KeyCode::Esc | KeyCode::BackTab | KeyCode::PageUp | KeyCode::PageDown
+        ) || (key.code == KeyCode::Tab && !completion_visible);
+        if state.subagent_prompt_editable()
+            && !navigation
+            && let Some(viewport) = viewports.subagent_prompt
+        {
+            return InputCommand::action(InputAction::SubagentPromptKey(key, viewport));
+        }
+        return prepend_non_standalone_clear(
+            key,
+            modal::classify_modal_key(key, state, modal_viewports).unwrap_or(InputCommand::None),
+        );
+    }
     let is_alt_c = key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::ALT;
     if is_alt_c {
         if state.running_prompt_cancelable() {
@@ -1322,6 +1351,18 @@ pub(crate) fn classify_paste_with_all_viewports(
             text.to_string(),
         )));
     }
+    if state.top_modal() == Some(super::state::ModalKind::SubagentViewer) {
+        return if state.subagent_prompt_editable()
+            && let Some(viewport) = viewports.subagent_prompt
+        {
+            InputCommand::action(InputAction::SubagentPromptPaste(
+                RedactedInputText::new(text.to_string()),
+                viewport,
+            ))
+        } else {
+            InputCommand::None
+        };
+    }
     if state.modals.settings_editor.is_some() {
         return InputCommand::action(InputAction::SettingsEditorPaste(RedactedInputText::new(
             text.to_string(),
@@ -1348,7 +1389,7 @@ pub(crate) fn classify_oversized_paste(state: &MissionControlState) -> InputComm
         InputCommand::display(DisplayCommand::SetStatus(
             "pasted modal input is too large".to_string(),
         ))
-    } else if prompt_accepts_paste(state) {
+    } else if input_accepts_paste(state) {
         InputCommand::display(DisplayCommand::SetStatus(
             super::state::PROMPT_TOO_LARGE_STATUS.to_string(),
         ))
@@ -1375,6 +1416,9 @@ pub(crate) fn modal_field_accepts_paste(state: &MissionControlState) -> bool {
 }
 
 pub(crate) fn input_accepts_paste(state: &MissionControlState) -> bool {
+    if state.top_modal() == Some(super::state::ModalKind::SubagentViewer) {
+        return state.subagent_prompt_editable();
+    }
     modal_field_accepts_paste(state) || prompt_accepts_paste(state)
 }
 

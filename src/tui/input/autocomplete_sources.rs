@@ -223,6 +223,7 @@ mod tests {
                 "rewind",
                 "sessions",
                 "settings",
+                "side",
                 "skills",
                 "subagents",
                 "summarize-start",

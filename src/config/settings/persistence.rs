@@ -301,6 +301,11 @@ pub(super) fn update_raw_from_settings(
         )?;
     }
     if scope == SettingsScope::Project {
+        if !before.side.is_default() && after.side.is_default() {
+            for field in ["provider", "model"] {
+                set_path(&mut updated, &["agent", "side", field], Value::Null)?;
+            }
+        }
         for (field, cleared) in [
             (
                 "provider",

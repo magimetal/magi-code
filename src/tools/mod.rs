@@ -5,6 +5,7 @@ pub(crate) use crate::config::{
 };
 pub(crate) use crate::config::{ToolOutputCompressionSettings, ToolSettings};
 
+pub(crate) mod application;
 mod args;
 mod ast_grep;
 mod bash;

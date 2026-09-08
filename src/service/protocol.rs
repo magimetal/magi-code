@@ -14,6 +14,20 @@ pub(crate) const MAX_ARRAY_ITEMS: usize = 64;
 pub(crate) const MAX_OBJECT_FIELDS: usize = 64;
 pub(crate) const MAX_NEGOTIATION_ITEMS: usize = 8;
 
+/// Shared admission/worker budget: retain the existing 4 KiB snapshot envelope reserve.
+/// Charge JSON encoding, including the field name, not raw manifest/string bytes.
+pub(super) fn persistent_assistant_budget(
+    manifest: Option<&Value>,
+) -> Result<usize, ServiceErrorCode> {
+    let reserved = serde_json::to_vec(&json!({"application_manifest":manifest}))
+        .map_err(|_| ServiceErrorCode::InternalError)?
+        .len();
+    if reserved > 18_000 {
+        return Err(ServiceErrorCode::LimitExceeded);
+    }
+    Ok(20_000 - reserved)
+}
+
 pub(crate) const TURN_START_METHOD: &str = "turn.start";
 pub(crate) const TURN_CANCEL_METHOD: &str = "turn.cancel";
 pub(crate) const TURN_STARTED_EVENT: &str = "turn.started";
@@ -275,6 +289,8 @@ pub(crate) enum ServiceErrorCode {
     UnsupportedOperation,
     NotInitialized,
     InvalidPayload,
+    Conflict,
+    ResourceNotFound,
     DuplicateRequestId,
     TooManyActiveTurns,
     SessionBusy,
@@ -322,6 +338,8 @@ impl ServiceErrorCode {
             Self::UnsupportedOperation => "operation is not supported",
             Self::NotInitialized => "initialize must complete before this operation",
             Self::InvalidPayload => "operation payload is invalid",
+            Self::Conflict => "resource revision conflicts with current state",
+            Self::ResourceNotFound => "resource is not registered",
             Self::DuplicateRequestId => "request_id is already in flight",
             Self::TooManyActiveTurns => "the service has reached its active turn limit",
             Self::SessionBusy => "session has a conflicting writer or is closing",

@@ -10,6 +10,30 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added Mission Control's Diff tab with a changed-file tree, original and changed source, synchronized scrolling, themed syntax highlighting, and persistent line comments that can be resolved or deleted and remain available when stale.
 - Added explicit `#diff-changes` prompt context for unresolved review comments and their locations; comments are not included automatically, and the tag does not include code diffs or a file list.
+- Added the Unix-v2 `application_resources_v1` profile with session tools and skills, safe source capture, immutable revision authorization and manifests, authenticated reconnect, secret rotation, idle expiry, bounded evidence, and real-daemon tests. Linux and Companion delivery verification remain pending.
+- Added `/side` for an independent agent conversation with its own context, session ID, and provider/model settings. It keeps running when hidden and supports `/reset` without affecting the primary session.
+- Added a compact, transcript-only side modal using the shared cards, with a simplified welcome screen and a background activity indicator.
+- Added a steering prompt to the live subagent viewer using the main editor's styling and skill completion, without slash commands. Enter steers the selected subagent; Alt-C recalls queued input or cancels only that subagent. Each subagent keeps its own draft, and unprocessed steering remains recoverable after failure or cancellation.
+
+### Changed
+
+- Removed falling rain from the welcome screen while keeping the animated logo and welcome content.
+- Sized the subagent viewer to 60% of terminal width and height, with a single typing row and no gap below the prompt. Its dark background matches the transcript while preserving card header/body colors and spacing.
+- Renamed the primary-agent config directory from `primary-agents` to `agents`. For the next few releases, launch automatically renames the old directory when `agents` is absent; existing destinations and legacy symlinks are left untouched.
+
+### Fixed
+
+- Reduced image-card redraw work by retaining unchanged placements and combining adjacent image rows during scrolling; added one-cell padding around previews.
+- Show a child-scoped “Steering injected” card after steering is persisted, between the subagent's responses.
+- Recovered missing streamed text from durable assistant records while preserving tool order, kept service session ownership through title cleanup, and synced failed-append rollbacks before reporting success.
+- Bounded MCP/LSP child-stdin writes by deadlines and cancellation; rejected special files and oversized input in local reads and lock inspection.
+- Opened Windows MCP login URLs without a command shell, sanitized remote terminal controls in MCP diagnostics, and repaired insecure session files even beneath private directories.
+- Handled fragmented OAuth callbacks and unrelated connections without losing valid login attempts; reported state-validated authorization denials promptly.
+- Moved login/logout storage work off the UI thread, preserved theme-save results when event delivery fails, and limited concurrent theme catalog loads and read-worker shutdown waits.
+
+### Documentation
+
+- Documented shared bounded I/O helpers, authentication/theme worker ownership, and service title cleanup.
 
 ## [0.79.0] - 2026-09-07
 
@@ -63,6 +87,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Published the application-resource wire contract and updated RFC-0003 with implemented decisions, limits, and remaining cross-application verification.
 - Updated the application-service guide with persistent Unix v2 launch, reconnect, control, and ownership behavior; clarified stdio v1 cancellation, persistence failures, errors, and turn limits.
 - Corrected feature documentation for settings, replay limits, tool safety, hooks, retries, direct shell commands, provider logout, daemon versions, and color behavior; repaired benchmark commands, artifact guidance, and feature index coverage.
 - Recorded release-build CPU, memory, input-to-terminal-output, and mixed-session rendering baselines with website-ready JSON, loading costs, and measurement limits.

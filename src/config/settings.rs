@@ -14,7 +14,6 @@ mod tools;
 mod validation;
 mod wire;
 
-pub use agent::SummarizerSettings;
 pub(crate) use agent::{AutoCompactionLimit, DEFAULT_TUI_SUBAGENT_CARD_ROWS};
 #[allow(unused_imports)]
 pub use agent::{
@@ -26,6 +25,7 @@ pub use agent::{
 pub(crate) use agent::{
     DEFAULT_AUTO_COMPACTIONS_PER_RUN, DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES,
 };
+pub use agent::{SideAgentSettings, SummarizerSettings};
 #[cfg(test)]
 pub(crate) use core::SessionSettings;
 pub use core::{

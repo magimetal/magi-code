@@ -1,5 +1,107 @@
 use super::*;
 
+struct PersistedPromptSink<'a> {
+    session: &'a crate::sessions::Session,
+    expected_persisted_text: Option<&'a str>,
+    prompts: Vec<OutputEvent>,
+}
+
+impl AgentOutputSink for PersistedPromptSink<'_> {
+    fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        if let OutputEvent::UserPrompt { text } | OutputEvent::SteeringInjected { text } = &event {
+            let expected_persisted_text = self.expected_persisted_text.unwrap_or(text);
+            assert!(
+                self.session.read_events()?.iter().any(|record| {
+                    record.event_type == "user_input"
+                        && record.payload["text"] == expected_persisted_text
+                }),
+                "prompt event must follow persistence"
+            );
+            self.prompts.push(event);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn initial_user_and_steering_events_follow_persistence_without_duplicates() {
+    use crate::output::UserPromptOrigin;
+    for origin in [UserPromptOrigin::User, UserPromptOrigin::Steering] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let mut sink = PersistedPromptSink {
+            session: &session,
+            expected_persisted_text: None,
+            prompts: Vec::new(),
+        };
+        let provider = ScriptedProvider::new(vec![text_done("done")]);
+        AgentSession::new("model", &[], &SkillDiscovery::default())
+            .run_print_with_tools_streaming_output_cancellable_with_deferred_steering(
+                &provider,
+                AgentRunRequest {
+                    prompt_origin: origin,
+                    session: Some(&session),
+                    output_sink: Some(&mut sink),
+                    ..run_request("plain text without a steering prefix", temp.path())
+                },
+                AgentSteering::new(),
+            )
+            .unwrap();
+        let text = "plain text without a steering prefix".to_string();
+        let expected = match origin {
+            UserPromptOrigin::User => OutputEvent::UserPrompt { text },
+            UserPromptOrigin::Steering => OutputEvent::SteeringInjected { text },
+            UserPromptOrigin::AutomaticCompaction => unreachable!(),
+        };
+        assert_eq!(sink.prompts, vec![expected]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn initial_user_and_steering_persistence_failure_emits_no_prompt() {
+    use crate::output::UserPromptOrigin;
+    use std::os::unix::fs::PermissionsExt;
+    for origin in [UserPromptOrigin::User, UserPromptOrigin::Steering] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let session = crate::sessions::SessionManager::new(root.clone())
+            .create()
+            .unwrap();
+        let provider = ScriptedProvider::new(vec![text_done("unused")]);
+        let mut sink = CapturingOutputSink::default();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let result = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .run_print_with_tools_streaming_output_cancellable_with_deferred_steering(
+                &provider,
+                AgentRunRequest {
+                    prompt_origin: origin,
+                    session: Some(&session),
+                    output_sink: Some(&mut sink),
+                    ..run_request("must persist", temp.path())
+                },
+                AgentSteering::new(),
+            );
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.is_err());
+        assert!(provider.requests().is_empty());
+        assert!(!sink.outputs.iter().any(|event| matches!(
+            event,
+            OutputEvent::UserPrompt { .. } | OutputEvent::SteeringInjected { .. }
+        )));
+    }
+}
+
 #[test]
 fn steering_without_prior_tools_attributes_the_next_edit_to_the_accepted_prompt() {
     for first_response in [
@@ -1288,7 +1390,9 @@ fn steering_update_injects_after_tool_result_and_persists_as_user_input() {
         .outputs
         .iter()
         .filter_map(|event| match event {
-            OutputEvent::UserPrompt { text } => Some(text.as_str()),
+            OutputEvent::UserPrompt { text } | OutputEvent::SteeringInjected { text } => {
+                Some(text.as_str())
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1307,7 +1411,7 @@ fn steering_update_injects_after_tool_result_and_persists_as_user_input() {
     let steering_prompt_event = sink
         .outputs
         .iter()
-        .position(|event| matches!(event, OutputEvent::UserPrompt { text } if text.contains("prefer concise answer")))
+        .position(|event| matches!(event, OutputEvent::SteeringInjected { text } if text.contains("prefer concise answer")))
         .expect("steering prompt event");
     assert!(tool_result_event < steering_prompt_event);
 
@@ -1344,7 +1448,8 @@ fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
 
     let persistence = SessionPersistence::new(Some(&session), temp.path());
     let mut turn_state = AgentTurnState::default();
-    let mut output_sink = None;
+    let mut sink = CapturingOutputSink::default();
+    let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut sink);
     let error = super::super::inject_steering_update_at_continuation_boundary(
         Some(&steering),
         steering.observe_collapsed(),
@@ -1357,6 +1462,7 @@ fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
     .to_string();
 
     std::fs::set_permissions(&sessions_root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(sink.outputs.is_empty());
     assert!(error.contains("failed to persist steering input before provider continuation"));
     assert_eq!(steering.pending_count(), 1);
     assert_eq!(
@@ -1384,7 +1490,13 @@ fn steering_boundary_injects_only_observed_batch_and_leaves_later_input_queued()
     steering.try_enqueue("later input".to_string()).unwrap();
     let persistence = SessionPersistence::new(Some(&session), temp.path());
     let mut turn_state = AgentTurnState::default();
-    let mut output_sink = None;
+    let expected_provider_text = "Steering update from user while current run was active:\n\nprojected input\n\nUnresolved Diff review comment: fix the guard";
+    let mut sink = PersistedPromptSink {
+        session: &session,
+        expected_persisted_text: Some(expected_provider_text),
+        prompts: Vec::new(),
+    };
+    let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut sink);
 
     assert!(
         super::super::inject_steering_update_at_continuation_boundary(
@@ -1398,6 +1510,13 @@ fn steering_boundary_injects_only_observed_batch_and_leaves_later_input_queued()
         .unwrap()
     );
 
+    assert_eq!(
+        sink.prompts,
+        vec![OutputEvent::SteeringInjected {
+            text: "Steering update from user while current run was active:\n\nprojected input"
+                .into(),
+        }]
+    );
     assert_eq!(steering.pending_count(), 1);
     assert_eq!(
         steering.observe_collapsed().unwrap().text,
@@ -1405,10 +1524,7 @@ fn steering_boundary_injects_only_observed_batch_and_leaves_later_input_queued()
     );
     let persisted = session.read_events().unwrap();
     assert_eq!(persisted.len(), 1);
-    assert_eq!(
-        persisted[0].payload["text"],
-        "Steering update from user while current run was active:\n\nprojected input\n\nUnresolved Diff review comment: fix the guard"
-    );
+    assert_eq!(persisted[0].payload["text"], expected_provider_text);
     assert_eq!(
         turn_state.request_items_slice(),
         &[ProviderConversationItem::Message(ChatMessage::user(
@@ -1581,7 +1697,7 @@ fn text_only_steering_continues_after_assistant_action() {
     let steering_prompt = sink
         .outputs
         .iter()
-        .position(|event| matches!(event, OutputEvent::UserPrompt { text } if text.starts_with("Steering update from user")))
+        .position(|event| matches!(event, OutputEvent::SteeringInjected { text } if text.contains("prefer concise answer")))
         .expect("steering prompt");
     assert!(first_complete < steering_prompt);
 
@@ -1882,6 +1998,7 @@ fn subagents_final_result_is_sent_to_parent_continuation() {
     let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let base_tools = ToolRuntime::new(temp.path()).unwrap();
     let subagent_config = crate::subagents::SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
         provider_override: None,
@@ -1958,6 +2075,7 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
     let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let base_tools = ToolRuntime::new(temp.path()).unwrap();
     let subagent_config = crate::subagents::SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
         provider_override: None,
@@ -2067,6 +2185,7 @@ fn inherited_child_hook_context_stays_child_local() {
     )
     .unwrap();
     let subagent_config = crate::subagents::SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
         provider_override: None,
@@ -2191,6 +2310,7 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
     )
     .unwrap();
     let subagent_config = crate::subagents::SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
         provider_override: None,

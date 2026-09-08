@@ -1,4 +1,5 @@
 mod activity;
+mod application;
 mod auth;
 mod configuration;
 mod coordinator;

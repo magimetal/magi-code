@@ -4,6 +4,8 @@ The library exports `PersistentService`, an in-process adapter boundary for [RFC
 
 `PersistentService::start()` is transport-independent and reports no available transports. The separate [Unix daemon adapter](unix-daemon.md) provides socket framing, authenticated endpoints, lifetime locking, launch commands, and write deadlines. `magi-code --app service` still uses version 1 and cancels/drains on EOF.
 
+Unix clients may select the single [application resources profile](application-resources.md). It uses the existing worker, secret-authenticated executor resume, bounded waits, captured tools/skills and a memory-only source registry. The guide documents shipped semantics and remaining manifest work; ordinary v2 is unchanged.
+
 ## Adapter lifecycle
 
 1. `PersistentService::start()` loads startup resources.

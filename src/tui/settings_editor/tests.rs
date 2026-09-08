@@ -359,6 +359,7 @@ fn settings_editor_agent_settings_merges_fields_and_tab_navigation() {
     let expected = [
         "agent.subagents.execution.absolute_paths",
         "agent.subagents.execution.max_depth",
+        "agent.side.model",
         "agent.summarizer.auto_start",
         "agent.summarizer.model",
         "agent.summarizer.reasoning",
@@ -389,7 +390,13 @@ fn settings_editor_agent_settings_merges_fields_and_tab_navigation() {
     for field in editor.visible_fields() {
         assert!(text.contains(field.label), "missing {}", field.label);
     }
-    for heading in ["Subagents", "Summary agent", "Session titles", "Streaming"] {
+    for heading in [
+        "Subagents",
+        "Side agent",
+        "Summary agent",
+        "Session titles",
+        "Streaming",
+    ] {
         assert!(text.contains(heading), "missing {heading}");
     }
     for name in ["Models", "Tools", "Other", "Context"] {

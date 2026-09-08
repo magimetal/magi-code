@@ -3,7 +3,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 impl MissionControlState {
     pub(crate) fn activity_column_visible(&self) -> bool {
-        !self.activity_column_hidden
+        !self.transcript_only_layout && !self.activity_column_hidden
     }
 
     pub(crate) fn show_activity_column(&mut self) {
@@ -71,6 +71,14 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_next_primary_pane(&mut self) {
+        if self.transcript_only_layout {
+            if self.is_prompt_focused() {
+                self.focus_transcript();
+            } else {
+                self.focus_prompt();
+            }
+            return;
+        }
         match (self.right_column_tab, self.focus_pane) {
             (_, TuiFocusPane::Prompt) => self.focus_transcript(),
             (RightColumnTab::Activity, TuiFocusPane::Transcript) => self.focus_activity_tree(),
@@ -83,6 +91,10 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_previous_primary_pane(&mut self) {
+        if self.transcript_only_layout {
+            self.focus_next_primary_pane();
+            return;
+        }
         match (self.right_column_tab, self.focus_pane) {
             (RightColumnTab::Activity, TuiFocusPane::Prompt) => self.focus_activity_tree(),
             (RightColumnTab::Summary, TuiFocusPane::Prompt) => {
@@ -98,6 +110,9 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_activity_tree(&mut self) {
+        if self.transcript_only_layout {
+            return;
+        }
         self.show_activity_column();
         self.right_column_tab = RightColumnTab::Activity;
         self.last_activity_focus = ActivityFocusPane::Tree;
@@ -106,6 +121,9 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_activity_detail(&mut self) {
+        if self.transcript_only_layout {
+            return;
+        }
         self.show_activity_column();
         self.right_column_tab = RightColumnTab::Activity;
         self.last_activity_focus = ActivityFocusPane::Detail;
@@ -114,6 +132,9 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_summary(&mut self) {
+        if self.transcript_only_layout {
+            return;
+        }
         self.remember_current_activity_focus();
         self.show_activity_column();
         self.right_column_tab = RightColumnTab::Summary;

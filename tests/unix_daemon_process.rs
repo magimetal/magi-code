@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "support/application_callback_process.rs"]
+mod application_callback_process;
+
 use serde_json::{Value, json};
 use std::{
     fs,

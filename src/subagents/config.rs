@@ -111,6 +111,7 @@ pub struct SubagentRunConfig {
     pub parent_tools: ToolRuntime,
     pub parent_cwd: PathBuf,
     pub cancellation: AgentCancellation,
+    pub(crate) subagent_controls: Option<super::control::SubagentControls>,
     pub profiles: BTreeMap<String, profiles::SubagentProfile>,
     pub subagent_profiles_prompt: Option<String>,
     pub sessions_root: Option<PathBuf>,

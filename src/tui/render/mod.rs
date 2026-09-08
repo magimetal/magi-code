@@ -3,6 +3,8 @@ mod header;
 mod modals;
 mod prompt;
 pub(in crate::tui) mod transcript;
+mod transcript_modal;
+pub(crate) use transcript_modal::TranscriptModal;
 
 #[cfg(test)]
 pub(crate) use super::layout::RIGHT_COLUMN_RAIL_WIDTH;
@@ -19,10 +21,10 @@ pub(crate) use modals::{
     connect_provider_oauth_fallback_visible, logout_confirmation_action_row_area,
     logout_picker_list_area, mcp_modal_list_area, model_picker_list_area, rewind_modal_text_area,
     sessions_modal_areas, sessions_modal_list_area, sessions_modal_preview_area,
-    settings_scope_visible, skills_modal_list_area, subagent_viewer_tab_at,
-    subagent_viewer_timeline_area, subagents_modal_list_area, system_prompt_text_area,
-    theme_picker_list_area, theme_picker_query_visible, tools_modal_list_area,
-    usage_modal_text_area,
+    settings_scope_visible, skills_modal_list_area, subagent_viewer_prompt_area,
+    subagent_viewer_tab_at, subagent_viewer_timeline_area, subagents_modal_list_area,
+    system_prompt_text_area, theme_picker_list_area, theme_picker_query_visible,
+    tools_modal_list_area, usage_modal_text_area,
 };
 use ratatui::{
     Frame,
@@ -334,10 +336,17 @@ pub(super) fn render_scroll_view_persistent_state_with_theme<W: Widget>(
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
+    draw_in_area(frame, frame.area(), state);
+    if let Some(modal) = &state.conversation_modal {
+        modal.draw(frame);
+    }
+}
+
+pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     state.images.borrow_mut().clear_frame();
-    let layout = layout_for(frame.area(), state);
+    let layout = layout_for(area, state);
     let theme = state.theme;
-    frame.render_widget(Block::default().style(theme.app()), frame.area());
+    frame.render_widget(Block::default().style(theme.app()), area);
     if state.right_column_tab == RightColumnTab::Diff {
         super::diff::draw(frame, layout.transcript, state);
     } else {
@@ -364,7 +373,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     }
 
     prompt::draw_prompt(frame, layout.prompt, state);
-    prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);
+    prompt::draw_autocomplete(frame, area, layout.prompt, state);
 
     if let Some(help) = layout.help {
         header::draw_help(frame, help, state);
@@ -372,8 +381,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     if state.top_modal().is_none() {
         super::diff::draw_dialog(frame, state);
     }
-    modals::draw_top_modal(frame, frame.area(), state);
-    draw_toast(frame, frame.area(), state);
+    modals::draw_top_modal(frame, area, state);
+    draw_toast(frame, area, state);
     // Native graphics sit above text. Hide them while any overlay is open,
     // rather than allowing an image to cover an interactive control.
     if state.top_modal().is_some() || state.autocomplete.is_some() || state.toast.is_some() {

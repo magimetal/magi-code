@@ -65,14 +65,17 @@ impl Request {
                 | "auth.logout"
                 | "catalog.refresh"
                 | "config.set"
-        )
+        ) || super::super::application::METHODS.contains(&self.method.as_str())
+            || (super::super::application::RESOURCE_METHODS.contains(&self.method.as_str())
+                && self.method != "session.resources.list")
     }
 
     pub(super) fn needs_control(&self) -> bool {
         matches!(
             self.method.as_str(),
             "session.detach" | "turn.start" | "turn.cancel"
-        )
+        ) || super::super::application::RESOURCE_METHODS.contains(&self.method.as_str())
+            || self.method == super::super::application::EVIDENCE_METHOD
     }
 
     pub(super) fn validate(&self) -> Result<(), ServiceErrorCode> {
@@ -94,11 +97,18 @@ impl Request {
             return Err(ServiceErrorCode::InvalidRequest);
         }
         protocol::payload_is_bounded(&self.payload)?;
-        if !OPERATIONS.contains(&self.method.as_str()) {
+        if !OPERATIONS.contains(&self.method.as_str())
+            && !super::super::application::METHODS.contains(&self.method.as_str())
+            && !super::super::application::RESOURCE_METHODS.contains(&self.method.as_str())
+            && self.method != super::super::application::EVIDENCE_METHOD
+        {
             return Err(ServiceErrorCode::UnsupportedOperation);
         }
         let needs_session = self.needs_control()
-            || matches!(self.method.as_str(), "session.claim" | "session.replay");
+            || matches!(
+                self.method.as_str(),
+                "session.claim" | "session.replay" | "turn.application_tool_result"
+            );
         if needs_session != self.session_id.is_some()
             || self.needs_control() != self.control.is_some()
             || self.mutation() != self.operation_id.is_some()
@@ -117,12 +127,19 @@ impl Request {
             #[serde(deny_unknown_fields)]
             struct TurnPrompt {
                 prompt: String,
+                #[serde(default)]
+                application: Option<Value>,
             }
             let params: TurnPrompt = serde_json::from_value(self.payload.clone())
                 .map_err(|_| ServiceErrorCode::InvalidPayload)?;
-            if params.prompt.trim().is_empty() {
+            if params
+                .application
+                .as_ref()
+                .is_some_and(|application| !application.is_object())
+            {
                 return Err(ServiceErrorCode::InvalidPayload);
             }
+            crate::service::turns::validate_service_prompt(&params.prompt)?;
         }
         Ok(())
     }
@@ -139,7 +156,7 @@ impl Request {
     }
 }
 
-pub(super) fn valid_id(value: &str) -> bool {
+pub(in crate::service) fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128
 }
 
@@ -243,6 +260,11 @@ impl<'de> Deserialize<'de> for UniqueJson {
     }
 }
 
+pub(in crate::service) fn parse_unique_json(bytes: &[u8]) -> Result<Value, ServiceErrorCode> {
+    serde_json::from_slice::<UniqueJson>(bytes)
+        .map(|value| value.0)
+        .map_err(|_| ServiceErrorCode::InvalidPayload)
+}
 pub(super) fn decode(bytes: &[u8]) -> Result<Request, ServiceErrorCode> {
     if bytes.len() > protocol::MAX_RECORD_BYTES {
         return Err(ServiceErrorCode::RecordTooLarge);

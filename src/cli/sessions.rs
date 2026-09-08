@@ -67,19 +67,19 @@ fn run_with_io<R: BufRead, W: Write, E: Write>(
     if metadata.uid() != unsafe { libc::geteuid() } {
         anyhow::bail!("session root owner is not current user: {}", root.display());
     }
-    if metadata.mode() & 0o077 == 0 {
-        writeln!(
-            stdout,
-            "Session permissions already secure; nothing to repair."
-        )?;
-        return Ok(());
-    }
     let plan = discover_repair_plan(root).map_err(|_| {
         anyhow::anyhow!(
             "session layout is unsafe, unreadable, or unrecognized; inspect {} manually",
             root.display()
         )
     })?;
+    if plan.permissions_are_secure()? {
+        writeln!(
+            stdout,
+            "Session permissions already secure; nothing to repair."
+        )?;
+        return Ok(());
+    }
     let count = plan.target_count();
     if dry_run {
         writeln!(
@@ -257,6 +257,47 @@ mod tests {
         )
         .unwrap();
         temp
+    }
+
+    #[test]
+    fn private_root_repairs_children_and_rejects_unsafe_retry() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let temp = broad_root();
+        let root = temp.path().join("sessions");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut output = Vec::new();
+        let mut run = || {
+            run_with_io(
+                &root,
+                true,
+                false,
+                &mut Cursor::new(Vec::new()),
+                &mut output,
+                &mut Vec::new(),
+                TerminalState {
+                    stdin_is_tty: false,
+                    stderr_is_tty: false,
+                },
+            )
+        };
+        run().unwrap();
+        assert_eq!(
+            std::fs::metadata(root.join("id.jsonl")).unwrap().mode() & 0o777,
+            0o600
+        );
+        symlink(temp.path().join("outside"), root.join("unsafe.jsonl")).unwrap();
+        assert!(run().unwrap_err().to_string().contains("unsafe"));
+        std::fs::remove_file(root.join("unsafe.jsonl")).unwrap();
+        std::fs::set_permissions(
+            root.join("id.jsonl"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        run().unwrap();
+        assert_eq!(
+            std::fs::metadata(root.join("id.jsonl")).unwrap().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]

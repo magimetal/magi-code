@@ -332,6 +332,7 @@ fn launched_child_is_discovered_during_provider_execution() {
             observed: std::sync::atomic::AtomicBool::new(false),
         });
         let run = crate::subagents::SubagentRunConfig {
+            subagent_controls: None,
             parent_agent: crate::agent::AgentSession::new(
                 "model",
                 &[],

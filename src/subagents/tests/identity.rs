@@ -31,6 +31,7 @@ fn child_prompt_reuses_parent_agents_and_filtered_skills_without_tool_inventory(
         },
     );
     let cfg = SubagentRunConfig {
+        subagent_controls: None,
         parent_agent: agent,
         provider: provider.clone(),
         provider_override: None,

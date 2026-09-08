@@ -27,7 +27,7 @@ use crate::{
     context::ContextBudget,
     fast::FastWorkload,
     instructions::InstructionFile,
-    output::OutputEvent,
+    output::{InvocationMode, OutputEvent},
     providers::{
         OPENAI_CODEX_PROVIDER, Provider, ProviderSelection,
         provider_from_selection_with_settings_for_workload,
@@ -123,6 +123,11 @@ fn prepare_with_codex_auth<'config>(
         .take()
         .map(Ok)
         .unwrap_or_else(|| crate::config::read_settings(&config.paths))?;
+    let mut settings = settings;
+    if options.invocation_mode == InvocationMode::Side {
+        // Reset retires the side session; no detached title writer may survive it.
+        settings.session_titles.enabled = false;
+    }
     let disabled_tools = options.disabled_tools.clone().unwrap_or_else(|| {
         Arc::new(Mutex::new(
             crate::config::disabled_tool_names_from_settings(&settings)
@@ -276,6 +281,13 @@ fn prepare_with_codex_auth<'config>(
         parent_agent_for_provider,
         options.selected_primary_agent.as_ref(),
     );
+    let parent_agent_for_provider = if options.invocation_mode == InvocationMode::Side {
+        parent_agent_for_provider.with_appended_system_prompt(
+            "<Side-Conversation>\nThis is an isolated side conversation, separate from the primary session. The only available slash command is /reset, which clears this side conversation. Do not offer primary-session slash commands here. Tools, skills, and context remain available.\n</Side-Conversation>",
+        )
+    } else {
+        parent_agent_for_provider
+    };
     if let Some(sink) = options.output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::SessionHeader {
             session_id: options.session.map(|session| session.id().to_string()),
@@ -400,6 +412,7 @@ fn prepare_with_codex_auth<'config>(
         parent_tools: base_tools.clone(),
         parent_cwd: options.cwd.to_path_buf(),
         cancellation: cancellation.clone(),
+        subagent_controls: options.subagent_controls.clone(),
         profiles: enabled_subagent_profile_discovery.profiles,
         subagent_profiles_prompt: subagent_profiles_prompt.clone(),
         sessions_root: options

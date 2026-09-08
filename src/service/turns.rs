@@ -33,6 +33,21 @@ pub(crate) const MAX_ACTIVE_TURNS: usize = 4;
 pub(crate) const INPUT_QUEUE_CAPACITY: usize = 32;
 pub(crate) const TURN_EVENT_QUEUE_CAPACITY: usize = 128;
 
+pub(super) fn validate_service_prompt(prompt: &str) -> Result<(), ServiceErrorCode> {
+    use crate::commands::{
+        BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command,
+    };
+
+    match parse_slash_command(prompt, &CommandRegistry::mvp()) {
+        ParsedSlashCommand::Empty => Err(ServiceErrorCode::InvalidPayload),
+        ParsedSlashCommand::BuiltIn {
+            command: BuiltInCommand::Side,
+            ..
+        } => Err(ServiceErrorCode::UnsupportedOperation),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) enum TurnWorkerMessage {
     Configuration(super::dispatcher::ServiceOutbound),
     Persisting {
@@ -149,8 +164,8 @@ impl ServiceTurnManager {
             Ok(params) => params,
             Err(_) => return guarded_error(identity, guard, ServiceErrorCode::InvalidPayload),
         };
-        if params.prompt.trim().is_empty() {
-            return guarded_error(identity, guard, ServiceErrorCode::InvalidPayload);
+        if let Err(code) = validate_service_prompt(&params.prompt) {
+            return guarded_error(identity, guard, code);
         }
         let max_active = if capture_settings_at_admission {
             16
@@ -478,6 +493,7 @@ pub(super) struct ServiceTurnSink {
     assistant_text: String,
     activity: ServiceActivitySender,
     persistent: bool,
+    persistent_assistant_budget: usize,
     output_limit_exceeded: bool,
 }
 
@@ -502,6 +518,7 @@ impl ServiceTurnSink {
             turn_id,
             assistant_text: String::new(),
             persistent: false,
+            persistent_assistant_budget: 20_000,
             output_limit_exceeded: false,
         }
     }
@@ -525,7 +542,7 @@ impl ServiceTurnSink {
 
 impl AgentOutputSink for ServiceTurnSink {
     fn wait_for_session_title_worker(&self) -> bool {
-        self.persistent
+        true
     }
 
     fn assistant_delta(&mut self, text: &str) -> Result<()> {
@@ -549,9 +566,10 @@ impl AgentOutputSink for ServiceTurnSink {
             self.output_limit_exceeded = true;
             anyhow::bail!("assistant output exceeds the service terminal envelope limit");
         }
-        // Reserve 4 KiB for worst-case identities, counters and enclosing snapshot fields.
-        // Escaped text, not raw UTF-8 size, determines the remaining snapshot budget.
-        if self.persistent && serde_json::to_vec(&candidate)?.len() > 20_000 {
+        // Admission reserves the immutable manifest in this same encoded snapshot budget.
+        if self.persistent
+            && serde_json::to_vec(&candidate)?.len() > self.persistent_assistant_budget
+        {
             self.output_limit_exceeded = true;
             anyhow::bail!("assistant output exceeds the service snapshot limit");
         }
@@ -629,6 +647,16 @@ fn run_turn_worker(job: TurnWorkerJob) {
         turn_id.clone(),
     );
     sink.persistent = job.settings_captured_at_admission;
+    if sink.persistent {
+        let manifest = job
+            .runtime
+            .application
+            .as_ref()
+            .map(|(captured, _)| captured.manifest());
+        sink.persistent_assistant_budget =
+            super::protocol::persistent_assistant_budget(manifest.as_ref())
+                .expect("persistent manifest budget checked before turn admission");
+    }
     {
         let mut order = sink
             .activity
@@ -646,11 +674,15 @@ fn run_turn_worker(job: TurnWorkerJob) {
             reloaded = Arc::new(job.runtime.reloaded()?);
             &reloaded
         };
-        agent::runner::run_provider_once_streaming(
+        let application = runtime.application.as_ref().map(|(captured, state)| {
+            captured.tools(Arc::clone(state), session_id.clone(), turn_id.clone())
+        });
+        agent::runner::run_provider_with_application_tools(
             &runtime.config,
             &runtime.instructions,
             &runtime.skills,
             agent::runner::ProviderRunOptions {
+                subagent_controls: None,
                 settings: Some(runtime.settings.clone()),
                 prompt: &job.prompt,
                 session: Some(&job.session),
@@ -666,6 +698,7 @@ fn run_turn_worker(job: TurnWorkerJob) {
                 subagent_profile_discovery: None,
                 mcp: job.runtime.mcp.clone(),
             },
+            application,
         )
     }));
     sink.activity
@@ -686,6 +719,12 @@ fn run_turn_worker(job: TurnWorkerJob) {
         }
         Ok(Err(_)) | Err(_) => TurnTerminalStatus::Failed,
     };
+    if let Some((_, state)) = &job.runtime.application {
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish_turn(&turn_id);
+    }
     persist_and_emit_terminal(job, &mut sink, status);
 }
 
@@ -896,6 +935,7 @@ mod tests {
         let paths =
             McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().to_owned());
         Arc::new(ServiceRuntime {
+            application: None,
             config: EffectiveConfig {
                 provider: Some("test".to_string()),
                 model: Some("test-model".to_string()),
@@ -909,10 +949,81 @@ mod tests {
             settings: Settings::default(),
             instructions: Vec::new(),
             skills: SkillDiscovery::default(),
+            discovered_skill_names: Vec::new(),
             session_manager: SessionManager::new(paths.sessions),
             cwd: temp.path().to_path_buf(),
             mcp: None,
         })
+    }
+
+    #[test]
+    fn persistent_manifest_reservation_rejects_delta_without_losing_accepted_text() {
+        let manifest = serde_json::json!({"resources":[{"name":"x".repeat(17_000)}]});
+        let budget = super::super::protocol::persistent_assistant_budget(Some(&manifest)).unwrap();
+        let (sender, receiver) = bounded(4);
+        let mut sink =
+            ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+        sink.persistent = true;
+        sink.persistent_assistant_budget = budget;
+        // Quotes cost two encoded bytes each, unlike ordinary UTF-8 characters.
+        let accepted = "\"".repeat((budget - 2) / 2);
+        sink.assistant_delta(&accepted).unwrap();
+        assert!(sink.assistant_delta("\"").is_err());
+        assert_eq!(sink.assistant_text(), accepted);
+        assert_eq!(receiver.len(), 1);
+        assert!(
+            super::super::protocol::persistent_assistant_budget(Some(
+                &serde_json::json!({"resources":"\u{0000}".repeat(3_000)})
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn side_is_rejected_before_session_creation_or_worker_start() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let (sender, receiver) = bounded(4);
+        let mut manager = ServiceTurnManager::new_with_worker(
+            Arc::clone(&runtime),
+            sender,
+            Arc::new(|_| panic!("side turn executed")),
+        );
+        let dispatcher = service_dispatcher();
+        for prompt in ["/side", " /side explain this ", "/side\nquestion"] {
+            let outbound = manager.start(
+                request(
+                    "side",
+                    super::super::protocol::TURN_START_METHOD,
+                    json!({"prompt": prompt}),
+                    None,
+                ),
+                dispatcher.begin_request("side").unwrap(),
+                true,
+            );
+            assert_eq!(
+                error_code(&outbound),
+                ServiceErrorCode::UnsupportedOperation
+            );
+            assert_eq!(outbound.messages().len(), 1);
+            assert!(manager.is_empty());
+            assert!(receiver.is_empty());
+            assert!(!runtime.config.paths.sessions.exists());
+        }
+        for prompt in ["/sideways", "explain /side", "/new"] {
+            assert!(validate_service_prompt(prompt).is_ok());
+        }
+    }
+
+    #[test]
+    fn all_service_turns_require_title_worker_cleanup() {
+        for persistent in [false, true] {
+            let (sender, _receiver) = bounded(4);
+            let mut sink =
+                ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+            sink.persistent = persistent;
+            assert!(sink.wait_for_session_title_worker());
+        }
     }
 
     #[test]

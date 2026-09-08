@@ -35,6 +35,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Fast(FastModeCommand),
     FastUsage,
     Summarize { enabled: bool, arg: Option<&'a str> },
+    Side(Option<&'a str>),
     Quit,
     Unsupported(&'a str),
     None,
@@ -90,6 +91,7 @@ impl TuiSubmitCommand<'_> {
             Self::Fast(FastModeCommand::Status) | Self::FastUsage => None,
             Self::SystemPrompt
             | Self::Summarize { .. }
+            | Self::Side(_)
             | Self::Changes
             | Self::Help
             | Self::Quit
@@ -113,6 +115,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Logout => TuiSubmitCommand::Logout(arg),
             BuiltInCommand::Compact => TuiSubmitCommand::Compact(arg),
             BuiltInCommand::SummarizeStart => TuiSubmitCommand::Summarize { enabled: true, arg },
+            BuiltInCommand::Side => TuiSubmitCommand::Side(arg),
             BuiltInCommand::SummarizeStop => TuiSubmitCommand::Summarize {
                 enabled: false,
                 arg,
@@ -161,6 +164,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Compact => "/compact",
             BuiltInCommand::Fast => "/fast",
             BuiltInCommand::SummarizeStart => "/summarize-start",
+            BuiltInCommand::Side => "/side",
             BuiltInCommand::SummarizeStop => "/summarize-stop",
             BuiltInCommand::Theme => "/theme",
             BuiltInCommand::Settings => "/settings",

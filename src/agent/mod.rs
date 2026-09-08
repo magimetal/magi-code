@@ -111,7 +111,7 @@ fn inject_steering_update_at_continuation_boundary(
         return Ok(false);
     }
     if let Some(sink) = output_sink.as_deref_mut() {
-        sink.output_event(OutputEvent::UserPrompt {
+        sink.output_event(OutputEvent::SteeringInjected {
             text: batch.text.clone(),
         })?;
     }
@@ -168,6 +168,7 @@ pub trait AgentOutputSink {
             )),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::SteeringInjected { .. }
             | OutputEvent::AutomaticUserPrompt { .. }
             | OutputEvent::CompactionTriggered { .. }
             | OutputEvent::CompactionStarted
@@ -515,7 +516,7 @@ pub(crate) fn next_request_sequence(owner: &AtomicU64) -> u64 {
 fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
     matches!(
         invocation_mode,
-        InvocationMode::Print | InvocationMode::MissionControl
+        InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side
     )
 }
 
@@ -546,7 +547,7 @@ fn prompt_cache_key_for_run(
                 run.session
                     .map(|session| prompt_cache_key_for_session_id(session.id()))
             }),
-        InvocationMode::Print | InvocationMode::MissionControl => run
+        InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side => run
             .session
             .map(|session| prompt_cache_key_for_session_id(session.id())),
     }
@@ -572,6 +573,11 @@ fn finish_title_generation_for_mode(
         InvocationMode::Print => {
             if !join_title_if_finished(title_handle) {
                 let _ = title_handle.take();
+            }
+        }
+        InvocationMode::Side => {
+            if let Some(handle) = title_handle.take() {
+                let _ = handle.join();
             }
         }
         InvocationMode::MissionControl | InvocationMode::Subagent => {
@@ -1685,6 +1691,9 @@ impl AgentSession {
     ) -> anyhow::Result<()> {
         let mut payload =
             json!({"text": prepared.provider_prompt, "origin": run.prompt_origin.label()});
+        if let Some(application) = run.tools.and_then(|tools| tools.application.as_ref()) {
+            payload["application_manifest"] = application.manifest.clone();
+        }
         if self.reasoning_updates_enabled {
             payload["reasoning_selection"] = self.reasoning_selection_payload();
         }
@@ -1756,8 +1765,10 @@ impl AgentSession {
                         text: run.prompt.to_string(),
                     }
                 }
-                crate::output::UserPromptOrigin::User
-                | crate::output::UserPromptOrigin::Steering => OutputEvent::UserPrompt {
+                crate::output::UserPromptOrigin::Steering => OutputEvent::SteeringInjected {
+                    text: run.prompt.to_string(),
+                },
+                crate::output::UserPromptOrigin::User => OutputEvent::UserPrompt {
                     text: run.prompt.to_string(),
                 },
             };

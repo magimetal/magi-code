@@ -175,6 +175,14 @@ pub(crate) fn project_activity_card(
             "Hook",
             activity_preview_or_label(node),
         ),
+        ActivityKind::ProviderContextInjection if node.metadata.label == "Steering injected" => {
+            basic_card(
+                id,
+                TranscriptCardRole::UserPrompt,
+                "Steering injected",
+                activity_detail_or_preview(node),
+            )
+        }
         ActivityKind::ProviderContextInjection => basic_card(
             id,
             TranscriptCardRole::Diagnostic,

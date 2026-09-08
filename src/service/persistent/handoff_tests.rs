@@ -10,7 +10,9 @@ fn queued_messages(coordinator: &Coordinator, connection: &str) -> Vec<Value> {
 
 #[test]
 fn claim_snapshot_and_terminal_delivery_cover_both_sequence_boundaries() {
-    for terminal_before_claim in [false, true] {
+    for (terminal_before_claim, selected) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
         let temp = TempDir::new().unwrap();
         std::fs::write(temp.path().join("evidence.txt"), "synthetic evidence").unwrap();
         let mut coordinator = Coordinator::new(runtime(&temp)).unwrap();
@@ -23,6 +25,11 @@ fn claim_snapshot_and_terminal_delivery_cover_both_sequence_boundaries() {
             cleanup_wait,
         );
         let first = connect(&mut coordinator);
+        coordinator
+            .connections
+            .get_mut(&first)
+            .unwrap()
+            .application_profile = selected;
         let session = create(&mut coordinator, &first);
         let grant = claim(&mut coordinator, &first, &session);
         let start = request(
@@ -36,6 +43,10 @@ fn claim_snapshot_and_terminal_delivery_cover_both_sequence_boundaries() {
         );
         let accepted = invoke(&mut coordinator, &first, start);
         assert_eq!(accepted["payload"]["status"], "accepted");
+        assert_eq!(
+            accepted["payload"].get("application_manifest"),
+            selected.then_some(&Value::Null)
+        );
         coordinator.disconnect(&first);
         release.send(()).unwrap();
         run_until(&mut coordinator, |state| {
@@ -48,6 +59,11 @@ fn claim_snapshot_and_terminal_delivery_cover_both_sequence_boundaries() {
             });
         }
         let second = connect(&mut coordinator);
+        coordinator
+            .connections
+            .get_mut(&second)
+            .unwrap()
+            .application_profile = selected;
         let claim_request = request(
             &coordinator,
             &second,
@@ -87,7 +103,11 @@ fn claim_snapshot_and_terminal_delivery_cover_both_sequence_boundaries() {
             );
             assert_eq!(snapshot["phase"], "idle");
             assert!(snapshot["turn"].is_null());
-            assert_eq!(snapshot["terminal"], terminal.payload);
+            let mut expected = terminal.payload.clone();
+            if selected {
+                expected["application_manifest"] = Value::Null;
+            }
+            assert_eq!(snapshot["terminal"], expected);
             assert_eq!(boundary, terminal.sequence);
         } else {
             assert_eq!(
@@ -104,11 +124,23 @@ fn claim_snapshot_and_terminal_delivery_cover_both_sequence_boundaries() {
             assert_eq!(event["grant_generation"], reply["payload"]["generation"]);
             assert_eq!(event["payload"]["turn_id"], snapshot["turn"]["turn_id"]);
             assert_eq!(
+                snapshot["turn"].get("application_manifest"),
+                selected.then_some(&Value::Null)
+            );
+            assert_eq!(
+                event["payload"].get("application_manifest"),
+                selected.then_some(&Value::Null)
+            );
+            assert_eq!(
                 event["payload"]["assistant_text"],
                 "before tool\n\nafter tool"
             );
             assert_eq!(event["payload"]["status"], "completed");
         }
+        // Retained terminal and manifest expire together on the coordinator clock.
+        coordinator.tick(Instant::now() + Duration::from_secs(601));
+        assert!(!coordinator.terminals.contains_key(&session));
+        assert!(coordinator.actors[&session].terminal.is_none());
         coordinator.disconnect(&second);
     }
 }
