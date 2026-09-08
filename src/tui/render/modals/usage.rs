@@ -1,5 +1,5 @@
 use super::super::render_scroll_view_persistent_state_with_theme;
-use super::{ModalHeight, ModalSpec, draw_modal_panel, modal_text_area};
+use super::{ModalHeight, ModalSpec, draw_modal_panel_with_hotkeys, modal_text_area};
 use crate::tui::{
     state::MissionControlState,
     usage::{
@@ -18,7 +18,7 @@ use tui_scrollview::ScrollView;
 const USAGE_MODAL: ModalSpec = ModalSpec {
     min_width: 24,
     min_height: 8,
-    width_ratio: (9, 10),
+    width_ratio: (4, 5),
     height: ModalHeight::Ratio(4, 5),
 };
 
@@ -48,7 +48,15 @@ pub(in crate::tui::render) fn draw_usage_modal(
         return;
     };
     let theme = state.theme;
-    let Some(text_area) = draw_modal_panel(frame, area, "Usage", USAGE_MODAL, theme) else {
+    let Some(text_area) = draw_modal_panel_with_hotkeys(
+        frame,
+        area,
+        "Usage",
+        USAGE_MODAL,
+        theme,
+        "[↑/↓] scroll • [PgUp/PgDn] page • [q] close",
+        Some("[Esc] close"),
+    ) else {
         return;
     };
     if text_area.height == 0 {
@@ -57,15 +65,6 @@ pub(in crate::tui::render) fn draw_usage_modal(
     let Some(body) = body_area(text_area) else {
         return;
     };
-    frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "[Esc]/[q] close • [Up]/[Down] scroll • [PgUp]/[PgDn] page",
-            theme.muted(false),
-        ))
-        .style(theme.muted(false)),
-        Rect::new(text_area.x, text_area.y, text_area.width, 1),
-    );
     if let Some(text) = usage_text_content(modal_state.loading, modal_state.result.as_ref()) {
         let wrap_width = super::super::scroll_view_content_width(body).max(1);
         render_scroll_view_persistent_state_with_theme(
@@ -129,12 +128,7 @@ pub(in crate::tui::render) fn draw_usage_modal(
 }
 
 fn body_area(text_area: Rect) -> Option<Rect> {
-    let y = text_area.y.saturating_add(1);
-    let height = text_area
-        .y
-        .saturating_add(text_area.height)
-        .saturating_sub(y);
-    (height > 0).then_some(Rect::new(text_area.x, y, text_area.width, height))
+    (text_area.height > 0).then_some(text_area)
 }
 
 fn usage_rows(result: Option<&UsageLoadResult>) -> Vec<UsageRenderRow> {

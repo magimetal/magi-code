@@ -1,5 +1,5 @@
 use super::super::render_scroll_view_persistent_state_with_theme;
-use super::{SESSIONS_MODAL, block_inner, draw_modal_panel, modal_text_area};
+use super::{SESSIONS_MODAL, block_inner, draw_modal_panel_with_hotkeys, modal_text_area};
 use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
@@ -10,7 +10,6 @@ use ratatui::{
 use tui_scrollview::ScrollView;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SessionModalAreas {
-    pub(crate) help: Rect,
     pub(crate) list: Rect,
     pub(crate) preview: Option<Rect>,
 }
@@ -20,13 +19,7 @@ pub(crate) fn sessions_modal_areas(area: Rect) -> Option<SessionModalAreas> {
     if text_area.height < 2 {
         return None;
     }
-    let help = Rect::new(text_area.x, text_area.y, text_area.width, 1);
-    let content = Rect::new(
-        text_area.x,
-        text_area.y.saturating_add(1),
-        text_area.width,
-        text_area.height.saturating_sub(1),
-    );
+    let content = text_area;
     if content.height == 0 {
         return None;
     }
@@ -43,7 +36,6 @@ pub(crate) fn sessions_modal_areas(area: Rect) -> Option<SessionModalAreas> {
         let preview = block_inner(columns[2]);
         if list.width > 0 && list.height > 0 && preview.width > 0 && preview.height > 0 {
             return Some(SessionModalAreas {
-                help,
                 list,
                 preview: Some(preview),
             });
@@ -54,7 +46,6 @@ pub(crate) fn sessions_modal_areas(area: Rect) -> Option<SessionModalAreas> {
         return None;
     }
     Some(SessionModalAreas {
-        help,
         list,
         preview: None,
     })
@@ -77,29 +68,21 @@ pub(in crate::tui::render) fn draw_sessions_modal(
         return;
     };
     let theme = state.theme;
-    let Some(text_area) =
-        draw_modal_panel(frame, area, "Sessions • Preview", SESSIONS_MODAL, theme)
-    else {
+    let Some(text_area) = draw_modal_panel_with_hotkeys(
+        frame,
+        area,
+        "Sessions • Preview",
+        SESSIONS_MODAL,
+        theme,
+        "[Tab] focus • [↑/↓] move/scroll • [Enter] switch",
+        Some("[Esc] close"),
+    ) else {
         return;
     };
     let Some(areas) = sessions_modal_areas(area) else {
         return;
     };
-    frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "[Tab] focus • [Up]/[Down] move/scroll • Mouse wheel scroll • [Enter] switch • [Esc] close",
-            theme.muted(false),
-        ))
-        .style(theme.muted(false)),
-        areas.help,
-    );
-    let content_area = Rect::new(
-        text_area.x,
-        text_area.y.saturating_add(1),
-        text_area.width,
-        text_area.height.saturating_sub(1),
-    );
+    let content_area = text_area;
     let list_block_area = if areas.preview.is_some() {
         Rect::new(
             areas.list.x.saturating_sub(1),

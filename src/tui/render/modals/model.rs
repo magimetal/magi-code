@@ -1,5 +1,6 @@
 use super::{
-    PICKER_MODAL, draw_modal_panel, picker_list_area, picker_modal_list_area, render_picker_list,
+    PICKER_MODAL, draw_modal_panel_with_hotkeys, picker_list_area, picker_modal_list_area,
+    render_picker_list,
 };
 use crate::tui::state::MissionControlState;
 use ratatui::{
@@ -23,7 +24,15 @@ pub(in crate::tui::render) fn draw_model_picker(
         return;
     };
     let theme = state.theme;
-    let Some(text_area) = draw_modal_panel(frame, area, "Model Picker", PICKER_MODAL, theme) else {
+    let Some(text_area) = draw_modal_panel_with_hotkeys(
+        frame,
+        area,
+        "Model Picker",
+        PICKER_MODAL,
+        theme,
+        "[↑/↓] move • [Enter] select",
+        Some("[Esc] close"),
+    ) else {
         return;
     };
     if text_area.height == 0 {
