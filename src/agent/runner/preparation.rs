@@ -400,6 +400,7 @@ fn prepare_with_codex_auth<'config>(
         parent_tools: base_tools.clone(),
         parent_cwd: options.cwd.to_path_buf(),
         cancellation: cancellation.clone(),
+        subagent_controls: options.subagent_controls.clone(),
         profiles: enabled_subagent_profile_discovery.profiles,
         subagent_profiles_prompt: subagent_profiles_prompt.clone(),
         sessions_root: options

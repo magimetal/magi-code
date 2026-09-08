@@ -434,6 +434,7 @@ fn herdr_runner_setup_failure_is_blocked_before_provider_request() {
         &[],
         &SkillDiscovery::default(),
         crate::agent::runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(crate::config::Settings::default()),
             prompt: "setup failure",
             session: None,

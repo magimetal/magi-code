@@ -183,6 +183,7 @@ fn apply_output_event_to_state(
     if matches!(
         event,
         OutputEvent::UserPrompt { .. }
+            | OutputEvent::SteeringInjected { .. }
             | OutputEvent::AutomaticUserPrompt { .. }
             | OutputEvent::AssistantDelta { .. }
             | OutputEvent::AssistantComplete { .. }

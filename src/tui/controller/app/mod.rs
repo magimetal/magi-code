@@ -1,3 +1,4 @@
+mod subagent_prompt;
 use super::*;
 
 #[derive(Debug)]

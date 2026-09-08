@@ -1,4 +1,5 @@
 mod activity;
+mod control;
 mod cwd;
 #[cfg(unix)]
 mod hooks;

@@ -70,7 +70,9 @@ pub(crate) use sessions::{
 pub(super) use skills::draw_skills_modal;
 pub(crate) use skills::skills_modal_list_area;
 pub(super) use subagent_viewer::draw_subagent_viewer_modal;
-pub(crate) use subagent_viewer::{subagent_viewer_tab_at, subagent_viewer_timeline_area};
+pub(crate) use subagent_viewer::{
+    subagent_viewer_prompt_area, subagent_viewer_tab_at, subagent_viewer_timeline_area,
+};
 pub(super) use subagents::draw_subagents_modal;
 pub(crate) use subagents::subagents_modal_list_area;
 pub(super) use system_prompt::draw_system_prompt_modal;

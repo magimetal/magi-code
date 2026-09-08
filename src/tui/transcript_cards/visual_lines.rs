@@ -1306,7 +1306,12 @@ fn append_user_prompt_lines(
                 ));
                 spans.push(UserPromptVisualSpan::styled(" | ", timestamp_style, false));
             }
-            spans.push(UserPromptVisualSpan::styled("User: ", body_style, true));
+            let label = if card.title == "Steering injected" {
+                "Steering injected: "
+            } else {
+                "User: "
+            };
+            spans.push(UserPromptVisualSpan::styled(label, body_style, true));
         }
         if !body_line.is_empty() {
             spans.push(UserPromptVisualSpan::styled(body_line, body_style, true));

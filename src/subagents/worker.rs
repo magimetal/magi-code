@@ -67,6 +67,16 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         finisher,
     } = input;
     let task_activity_id = batch_id.child(&id);
+    let (cancellation, cancel_handle) = cancellation.child_token();
+    let steering = crate::agent::steering::AgentSteering::new();
+    let _control_registration = config.subagent_controls.as_ref().and_then(|controls| {
+        controls.register(
+            task_activity_id.clone(),
+            steering.clone(),
+            cancel_handle,
+            cancellation.clone(),
+        )
+    });
     finisher.try_start(config, || ActivityEvent::Started {
         id: task_activity_id.clone(),
         parent_id: Some(batch_id.clone()),
@@ -215,6 +225,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         parent_tools: tools.clone(),
         parent_cwd: cwd.clone(),
         cancellation: cancellation.clone(),
+        subagent_controls: config.subagent_controls.clone(),
         profiles: config.profiles.clone(),
         subagent_profiles_prompt: if tools.subagents_schema_enabled() {
             config.subagent_profiles_prompt.clone()
@@ -234,7 +245,17 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     tools = tools.with_subagents(move |arguments, context| {
         let mut config = child_config.clone();
         config.parent_session_id = context.hook_context.session_id;
-        config.parent_activity_id = context.parent_activity_id;
+        // Tool execution uses a local activity ID; activity delivery scopes it
+        // through the child sink. Register nested controls under that same ID.
+        config.parent_activity_id =
+            context
+                .parent_activity_id
+                .map(|id| match child_config.parent_activity_id.as_ref() {
+                    Some(parent) if id != *parent && !id.is_path_descendant_of(parent) => {
+                        parent.child(id.as_str())
+                    }
+                    _ => id,
+                });
         config.activity_sender = context.activity_sender;
         dispatch_subagents(arguments, config)
     });
@@ -279,12 +300,16 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     let mut provider_retry_attempt = 0_u64;
     let mut auto_compaction_state = ChildAutoCompactionState::default();
     let mut prompt = prompt;
+    let mut prompt_origin = crate::output::UserPromptOrigin::User;
+    let mut steering_reservation = None;
     let mut result = loop {
         let run_result = run_child_turn_with_auto_compaction(ChildTurnRun {
             agent: &request_agent,
             original_task: &task,
             provider: child_run.provider.as_ref(),
             prompt: &prompt,
+            prompt_origin,
+            steering: steering.clone(),
             tools: &tools,
             hooks: child_hooks.as_ref(),
             session: session.as_ref(),
@@ -298,10 +323,23 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             auto_compaction_state: &mut auto_compaction_state,
         });
         match run_result {
+            // Preparation has acknowledged any reserved prompt; release the owner
+            // before selecting a final batch.
             Ok(mut output) => {
                 output.total_tokens = child_sink.usage_by_request.totals.total();
-                if let Some(schema) = &output_schema {
-                    match validate_schema_bound_output(schema, &output.text) {
+                drop(steering_reservation.take());
+                let schema_result = output_schema
+                    .as_ref()
+                    .map(|schema| validate_schema_bound_output(schema, &output.text));
+                let final_output = schema_result.as_ref().is_none_or(Result::is_ok);
+                if final_output && let Some(reservation) = steering.reserve_collapsed_or_close() {
+                    prompt = reservation.text().to_string();
+                    prompt_origin = crate::output::UserPromptOrigin::Steering;
+                    steering_reservation = Some(reservation);
+                    continue;
+                }
+                if let Some(schema_result) = schema_result {
+                    match schema_result {
                         Ok(structured_output) => {
                             child_sink.finish_assistant(ActivityStatus::Success);
                             finisher.finish(config, task_activity_id, ActivityStatus::Success);
@@ -317,6 +355,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                         }
                         Err(errors) if attempt < max_schema_retries => {
                             attempt = attempt.saturating_add(1);
+                            prompt_origin = crate::output::UserPromptOrigin::User;
                             prompt = schema_validation_feedback_prompt(
                                 attempt,
                                 max_schema_retries,
@@ -392,6 +431,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 } else {
                     error
                 };
+                finisher.finish(config, task_activity_id.clone(), finish_status);
                 let mut result = finish_failed_subagent(FailedSubagentInput {
                     config,
                     task_activity_id,
@@ -464,6 +504,8 @@ struct ChildTurnRun<'a> {
     provider: &'a dyn Provider,
     original_task: &'a SubagentTask,
     prompt: &'a str,
+    prompt_origin: crate::output::UserPromptOrigin,
+    steering: crate::agent::steering::AgentSteering,
     tools: &'a ToolRuntime,
     hooks: Option<&'a HookRuntime>,
     session: Option<&'a Session>,
@@ -481,41 +523,28 @@ fn run_child_turn_with_auto_compaction(
     mut run: ChildTurnRun<'_>,
 ) -> anyhow::Result<AgentRunOutput> {
     let initial_prompt = run.prompt.to_string();
+    let initial_origin = run.prompt_origin;
     let Some(session) = run.session else {
-        return run_child_agent_once(
-            &mut run,
-            &initial_prompt,
-            crate::output::UserPromptOrigin::User,
-            None,
-        );
+        return run_child_agent_once(&mut run, &initial_prompt, initial_origin, None);
     };
     let Some(compaction) = run.compaction else {
-        return run_child_agent_once(
-            &mut run,
-            &initial_prompt,
-            crate::output::UserPromptOrigin::User,
-            None,
-        );
+        return run_child_agent_once(&mut run, &initial_prompt, initial_origin, None);
     };
     let auto = &compaction.settings.compaction.auto;
     let Some(auto_policy) = (auto.is_enabled() && run.agent.context_enabled())
         .then(|| crate::agent::runner::auto_compaction_policy(auto, run.agent.context_max_tokens()))
         .flatten()
     else {
-        return run_child_agent_once(
-            &mut run,
-            &initial_prompt,
-            crate::output::UserPromptOrigin::User,
-            None,
-        );
+        return run_child_agent_once(&mut run, &initial_prompt, initial_origin, None);
     };
 
     let compaction_limit: AutoCompactionLimit = auto.compaction_limit();
 
     let mut prompt = initial_prompt;
-    let mut prompt_origin = crate::output::UserPromptOrigin::User;
+    let mut prompt_origin = initial_origin;
     let mut combined = AgentRunOutput::default();
     let mut combined_segments = 0_usize;
+    let mut steering_reservation = None;
 
     run.cancellation.check()?;
     let static_tokens = run
@@ -562,6 +591,7 @@ fn run_child_turn_with_auto_compaction(
         let policy = (compaction_limit.allows(run.auto_compaction_state.count))
             .then_some(auto_policy.clone());
         let output_result = run_child_agent_once(&mut run, &prompt, prompt_origin, policy);
+        drop(steering_reservation.take());
         let mut continuation_overflow = None;
         let output = match output_result {
             Ok(output) => output,
@@ -626,6 +656,8 @@ fn run_child_turn_with_auto_compaction(
             &mut combined.text,
         )?;
         run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
+        let reserved = run.steering.reserve_collapsed();
+        let continuation_prompt = reserved.as_ref().map_or("continue", |batch| batch.text());
         let projected_tokens =
             run.agent
                 .project_prompt_input_tokens(continuation_prompt, session, Some(run.tools))?;
@@ -654,7 +686,12 @@ fn run_child_turn_with_auto_compaction(
         }
         run.cancellation.check()?;
         prompt = continuation_prompt.to_string();
-        prompt_origin = crate::output::UserPromptOrigin::AutomaticCompaction;
+        prompt_origin = if reserved.is_some() {
+            crate::output::UserPromptOrigin::Steering
+        } else {
+            crate::output::UserPromptOrigin::AutomaticCompaction
+        };
+        steering_reservation = reserved;
     }
 }
 
@@ -686,7 +723,7 @@ fn run_child_agent_once(
                 ttsr: crate::config::TtsrSettings::default(),
                 continuation_auto_compaction_policy,
             },
-            None,
+            Some(run.steering.clone()),
             false,
             Arc::clone(&run.request_sequence),
         )
