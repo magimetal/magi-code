@@ -39,6 +39,88 @@ const SHORTCUTS: [(&str, &str); 10] = [
 ];
 
 pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(notes) = state
+        .release_notes
+        .filter(|_| !state.transcript_only_layout)
+    else {
+        draw_welcome_body(frame, area, state);
+        return;
+    };
+    let width = area.width.saturating_sub(2).min(72);
+    if width == 0 {
+        return;
+    }
+    let text = format!(
+        "What's new in {}\n\n{}",
+        env!("CARGO_PKG_VERSION"),
+        notes.trim()
+    );
+    let paragraph = Paragraph::new(text)
+        .style(state.theme.pane())
+        .wrap(Wrap { trim: false });
+    let rows = paragraph.line_count(width);
+    // Keep the rabbit above a bounded, keyboard-accessible notes viewport.
+    let notes_height = area.height.saturating_sub(5).min(rows as u16);
+    if width < 12 || notes_height == 0 {
+        draw_welcome_body(frame, area, state);
+        return;
+    }
+    let viewport = (width, notes_height);
+    if state.release_notes_viewport.replace(viewport) != viewport {
+        state.release_notes_offset.set(0);
+        state.release_notes_viewed.set(0);
+    }
+    let offset = state.release_notes_offset.get();
+    state.release_notes_total.set(rows);
+    state
+        .release_notes_page_end
+        .set((offset + usize::from(notes_height)).min(rows));
+    let welcome_area = Rect {
+        height: area.height - notes_height - 1,
+        ..area
+    };
+    if welcome_area.height >= FULL_WELCOME_MIN_HEIGHT && area.width >= LOGO_WIDTH + 2 {
+        draw_welcome_body(frame, welcome_area, state);
+    } else {
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(r"(\_/)"),
+                Line::from(r"( •_•)"),
+                Line::from(r"/ >_ "),
+            ])
+            .centered()
+            .style(state.theme.muted(false)),
+            Rect::new(
+                welcome_area.x,
+                welcome_area.bottom() - 4,
+                welcome_area.width,
+                3,
+            ),
+        );
+    }
+    frame.render_widget(
+        paragraph.scroll((offset as u16, 0)),
+        Rect::new(
+            area.x + (area.width - width) / 2,
+            welcome_area.bottom(),
+            width,
+            notes_height,
+        ),
+    );
+    frame.render_widget(
+        Paragraph::new(format!(
+            "PgUp/PgDn  {}-{}/{}",
+            offset + 1,
+            state.release_notes_page_end.get(),
+            rows
+        ))
+        .style(state.theme.pane()),
+        Rect::new(area.x, area.bottom() - 1, area.width, 1),
+    );
+    state.release_notes_drawn.set(true);
+}
+
+fn draw_welcome_body(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     if area.is_empty() {
         return;
     }
@@ -304,6 +386,159 @@ mod tests {
         theme::MissionControlTheme,
     };
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn release_notes_pages_reach_the_end_and_resize_restarts_unseen_progress() {
+        use crate::tui::release_notes::{confirm_draw, page_key};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let state = MissionControlState {
+            release_notes: Some(
+                "First fixture line\nSecond fixture line\nThird fixture line\nFourth fixture line\nLast fixture line",
+            ),
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(30, 9)).unwrap();
+        let next = KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE);
+        terminal
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let (_, rabbit_y) = find_text(buffer, r"(\_/)").unwrap();
+        let (_, notes_y) = find_text(buffer, "What's new").unwrap();
+        assert!(rabbit_y < notes_y);
+        page_key(next, &state);
+        assert_eq!(
+            state.release_notes_offset.get(),
+            0,
+            "cannot skip an unconfirmed page"
+        );
+        confirm_draw(&state);
+        assert!(!state.release_notes_displayed.get());
+        page_key(next, &state);
+        let mut resized = Terminal::new(TestBackend::new(25, 9)).unwrap();
+        resized
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        assert_eq!(state.release_notes_offset.get(), 0);
+        assert_eq!(state.release_notes_viewed.get(), 0);
+        assert_eq!(state.prompt_editor.text(), "");
+        confirm_draw(&state);
+        for _ in 0..10 {
+            if state.release_notes_displayed.get() {
+                break;
+            }
+            page_key(next, &state);
+            resized
+                .draw(|frame| draw_welcome(frame, frame.area(), &state))
+                .unwrap();
+            confirm_draw(&state);
+        }
+        assert!(state.release_notes_displayed.get());
+        assert!(find_text(resized.backend().buffer(), "Last fixture line").is_some());
+        page_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE), &state);
+        assert_eq!(state.release_notes_offset.get(), 0);
+    }
+
+    #[test]
+    fn release_notes_diff_page_does_not_page_or_acknowledge_hidden_notes() {
+        use crate::tui::{
+            release_notes::{confirm_draw, page_key},
+            state::RightColumnTab,
+        };
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut state = MissionControlState {
+            release_notes: Some("Approved improvement"),
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(120, 60)).unwrap();
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        assert!(state.release_notes_drawn.get());
+
+        state.right_column_tab = RightColumnTab::Diff;
+        for code in [KeyCode::PageUp, KeyCode::PageDown] {
+            assert!(!page_key(KeyEvent::new(code, KeyModifiers::NONE), &state));
+        }
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        confirm_draw(&state);
+        assert!(find_text(terminal.backend().buffer(), "Approved improvement").is_none());
+        assert!(!state.release_notes_drawn.get());
+        assert!(!state.release_notes_displayed.get());
+        assert_eq!(state.release_notes_viewed.get(), 0);
+        assert_eq!(state.release_notes_offset.get(), 0);
+
+        state.right_column_tab = RightColumnTab::Activity;
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        confirm_draw(&state);
+        assert!(find_text(terminal.backend().buffer(), "Approved improvement").is_some());
+        assert!(state.release_notes_displayed.get());
+    }
+
+    #[test]
+    fn release_notes_require_a_complete_uncovered_welcome() {
+        let state = MissionControlState {
+            release_notes: Some("- Approved improvement\n- Approved fix"),
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        terminal
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        assert!(state.release_notes_drawn.get());
+        assert!(find_text(terminal.backend().buffer(), "Approved fix").is_some());
+        assert!(!state.release_notes_displayed.get());
+
+        state.release_notes_drawn.set(false);
+        let mut small = Terminal::new(TestBackend::new(20, 5)).unwrap();
+        small
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        assert!(!state.release_notes_drawn.get());
+        assert!(find_text(small.backend().buffer(), "Approved fix").is_none());
+    }
+
+    #[test]
+    fn release_notes_are_not_acknowledged_under_an_overlay_or_in_side_welcome() {
+        let mut state = MissionControlState {
+            release_notes: Some("Approved improvement"),
+            transcript_only_layout: true,
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(120, 60)).unwrap();
+        terminal
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        assert!(!state.release_notes_drawn.get());
+        assert!(find_text(terminal.backend().buffer(), "Approved improvement").is_none());
+        state.transcript_only_layout = false;
+        state.toast = Some(crate::tui::toast::ToastState::new(
+            "Notice",
+            crate::tui::toast::ToastSeverity::Success,
+            std::time::Instant::now(),
+        ));
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        assert!(!state.release_notes_drawn.get());
+        state.toast = None;
+        state.conversation_modal = Some(Box::new(
+            crate::tui::render::transcript_modal::TranscriptModal::new(
+                MissionControlState::default(),
+            ),
+        ));
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        crate::tui::release_notes::confirm_draw(&state);
+        assert!(!state.release_notes_drawn.get());
+        assert!(!state.release_notes_displayed.get());
+    }
 
     #[test]
     fn side_welcome_keeps_mark_and_explanation_without_help_wordmark_or_animation() {

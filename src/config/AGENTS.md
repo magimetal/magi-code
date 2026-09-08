@@ -17,6 +17,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 | MCP definitions, expansion and approvals | `settings/mcp.rs` |
 | Credential storage and Codex refresh | `auth.rs`, `codex_auth.rs` |
 | Hooks and custom endpoints | `hooks.rs`, `custom_provider_config.rs` |
+| Global release-note seen versions | `release_notes.rs` (`welcome_release_notes_seen` in global settings) |
 
 ## Local rules
 

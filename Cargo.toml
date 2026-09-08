@@ -10,7 +10,7 @@ homepage = "https://github.com/magimetal/magi-code"
 readme = "README.md"
 keywords = ["cli", "coding-agent", "terminal", "developer-tools"]
 categories = ["command-line-utilities", "development-tools"]
-include = ["/src/**", "/prompts/**", "/docs/features/**", "/scripts/fixtures/cpu_profiling/**", "/LICENSE", "/README.md", "/logo.png", "/Cargo.toml", "/Cargo.lock"]
+include = ["/build.rs", "/src/**", "/prompts/**", "/docs/features/**", "/scripts/fixtures/cpu_profiling/**", "/LICENSE", "/README.md", "/logo.png", "/Cargo.toml", "/Cargo.lock"]
 
 [lib]
 name = "magi_code"

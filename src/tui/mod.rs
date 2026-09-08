@@ -7,6 +7,7 @@ mod input;
 mod layout;
 mod perf;
 mod prompt_editor;
+mod release_notes;
 pub(crate) mod render;
 mod screens;
 mod selection;
@@ -95,6 +96,7 @@ pub(crate) struct TuiSessionConfig {
     pub(crate) commands: CommandRegistry,
     pub(crate) manager: SessionManager,
     pub(crate) active_session: Option<Session>,
+    pub(crate) resumed_session: bool,
     pub(crate) cwd: PathBuf,
     pub(crate) initial_prompt: Option<String>,
     pub(crate) herdr_reporter: Option<crate::herdr::HerdrReporter>,

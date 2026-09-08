@@ -16,6 +16,7 @@ description: Use when executing or planning a normal magi-code crates.io release
   <Inputs-And-Evidence>
     - Require exact `VERSION=X.Y.Z`; derive `TAG=v${VERSION}` and `CRATE=magi-code`. If VERSION is missing, ask one targeted question and stop.
     - Read [docs/release.md](../../../docs/release.md), [ADR-0054](../../../docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md), and the current changelog. For an unpublished CRATE, also read the [first-publication runbook](../../../docs/archive/first-publication.md).
+    - Read the [release-notes guide](../../../docs/features/release-notes.md) and [template](../../../docs/features/release-notes/TEMPLATE.md). The approved `docs/features/release-notes/${VERSION}.md` is the single source for bundled welcome notes and GitHub release text.
     - Label evidence observed, supplied, or inferred. Never infer legal, business, account, ownership, authentication, release-instruction, or crates.io-acceptance facts.
     - Preserve the controlling user instruction verbatim for the active run. Record its exact VERSION, CRATE/TAG, requested irreversible actions, intended shipped scope, and release-note basis.
     - Keep technical candidate evidence separate from instruction scope. `COMMIT` and `ARCHIVE_SHA256` identify the current candidate package; neither grants, expands, or invalidates the requested action set by itself.
@@ -30,7 +31,7 @@ description: Use when executing or planning a normal magi-code crates.io release
     - If harmless pre-publish remediation changes COMMIT or archive hash without changing VERSION, requested action-scope, substantive shipped scope, or release-note substance, record the replacement, invalidate the old evidence, rerun every affected gate, archive inspection, and dry-run, and continue under the same instruction without asking for confirmation.
     - Stop before the next irreversible action only for a missing initial execution instruction, user revocation, VERSION/CRATE/TAG change, any material requested action-scope change, or material shipped-scope, note, license, security, or compatibility change. After revocation, execution remains stopped unless the user later supplies a new explicit instruction. For any changed scope, require an updated explicit instruction covering the changed scope before continuing; do not seek abstract approval.
     - Dirty/non-main state, collisions, archive contents, license presentation, current ownership, authentication readiness, external acceptance, and draft alignment are resolved with evidence and remediation, not a confirmation prompt. A failed gate still stops the release until it is fixed and rerun.
-    - The instruction never waives gates, evidence requirements, reviewed notes, collision checks, ownership checks, or stop conditions. For a normal existing-crate release, this exact execution instruction satisfies the general approval wording in docs/release.md; no later confirmation is due. A separate legal/business checkpoint is asked for only when the user explicitly requests that checkpoint.
+    - The instruction never waives gates, evidence requirements, explicit agreement on proposed official notes, collision checks, ownership checks, or stop conditions. A general release instruction does not approve unwritten notes. Once the proposed text is explicitly agreed in phase 1, this exact execution instruction satisfies the publication approval wording in docs/release.md; no later duplicate confirmation is due. A separate legal/business checkpoint is asked for only when the user explicitly requests that checkpoint.
   </Release-Execution-Contract>
   <Hard-Rules>
     - crates.io is normal distribution. `main` is development-only; stable installs use exact crate versions or immutable tags.
@@ -56,10 +57,15 @@ description: Use when executing or planning a normal magi-code crates.io release
       git branch --show-current
       git rev-parse HEAD
       ```
-      Confirm no VERSION/TAG/GitHub Release collision and correct crate, current-owner, and authentication state. Review merged changes and SemVer classification. Update required release metadata in Cargo.toml, Cargo.lock, CHANGELOG.md, README.md, and docs/release.md per authoritative docs. Non-empty VERSION changelog section stays below `Unreleased`. Review diff, `git diff --check`, commit metadata, and record candidate `COMMIT=git rev-parse HEAD`. A harmless fix may create an amended or replacement candidate under the same instruction; replace the recorded COMMIT and invalidate its downstream evidence.
+      Confirm no VERSION/TAG/GitHub Release collision and correct crate, current-owner, and authentication state. Review merged changes and SemVer classification. Update required release metadata in Cargo.toml, Cargo.lock, CHANGELOG.md, README.md, and docs/release.md per authoritative docs. Non-empty VERSION changelog section stays below `Unreleased`.
+      Before any release gates or packaging, present a complete official-notes proposal for VERSION based on reviewed shipped changes. Follow the release-notes guide/template: new features first with exact commands, settings, or workflow steps to access and use them, then brief fixes and other changes. Ask for explicit user agreement on that text and record the proposal and approval in the active release record. Silence, generated summaries, changelog review, and a general release instruction are not approval. A single reply may approve the presented notes and authorize exact release actions; notes approval alone authorizes no irreversible action.
+      Save only agreed text to `NOTES_FILE="docs/features/release-notes/${VERSION}.md"`, using the exact Cargo package version without a `v` prefix. Keep unapproved proposals outside that versioned bundle path. Missing notes are acceptable in development and mean no welcome display, but block release. Never fabricate current-version notes or bump a version just to populate the welcome screen.
+      Review diff, `git diff --check`, commit metadata and approved notes only when authorized, and record candidate `COMMIT=git rev-parse HEAD`. Formatting/grammar-only corrections before publication may proceed under the same approval; record the final text and rerun affected gates. Substantive note changes require renewed agreement and an updated execution instruction for changed scope. A harmless fix may create an amended or replacement candidate under the same instruction; replace the recorded COMMIT and invalidate its downstream evidence.
     </Phase>
     <Phase name="2-full-locked-gate" reversible="true">
       ```sh
+      NOTES_FILE="docs/features/release-notes/${VERSION}.md"
+      test -s "$NOTES_FILE"
       cargo fmt --check
       cargo check --locked
       cargo check --release --locked
@@ -69,6 +75,7 @@ description: Use when executing or planning a normal magi-code crates.io release
       cargo run --locked --bin magi-code -- --version
       ```
       Require `magi-code VERSION`, no `--update`, clean tree, and no unexplained lockfile changes. If remediation changes the candidate commit, rerun this complete phase and all later affected evidence without asking.
+      Require VERSION to equal the Cargo package version and NOTES_FILE to contain the agreed text, not whitespace, placeholders, or a proposal. A nonempty file alone is not approval evidence.
     </Phase>
     <Phase name="3-archive-inspection-dry-run" reversible="true">
       Run from the same clean candidate commit. Archive remains at `target/package/${CRATE}-${VERSION}.crate`; extraction MUST use a temporary directory outside repository:
@@ -161,6 +168,7 @@ description: Use when executing or planning a normal magi-code crates.io release
       fi
       ```
       Manually classify every match. The cleanup trap remains active during this pause. Assigned secret-shaped value is a stop condition; documented names, `REDACTED`, empty assignments, and examples are allowed only after classification. Confirm required source/runtime inputs, LICENSE, README, prompts, docs/features, and applicable assets; exclude credentials, private fixtures, ignored files, and unrelated artifacts.
+      Require the extracted `docs/features/release-notes/${VERSION}.md` to be nonempty and byte-for-byte equal to NOTES_FILE from the approved candidate. Confirm the exact-version notes are bundled; another version, the template, or generated notes cannot substitute.
       In the same shell, after that pause and before cleanup, install from the exact extracted package source in Cargo's default release mode. Do not add `--debug` or `--update`; use isolated install and target directories, and verify help and the exact version:
       ```sh
       INSTALL_ROOT="$(mktemp -d 2>/dev/null)"
@@ -273,10 +281,10 @@ description: Use when executing or planning a normal magi-code crates.io release
       git push origin main
       git push origin "$TAG"
       ```
-      Build non-empty notes from the reviewed VERSION changelog section. Create a draft with `gh release create "$TAG" --draft --notes-file ...`; inspect exact title, tag, body, and status against the reviewed basis. Formatting or grammar corrections that preserve note substance may proceed under the same instruction without another prompt; any material requested action-scope change or material shipped-scope, note, license, security, or compatibility change requires an updated explicit instruction covering the changed scope before continuing, and do not seek abstract approval. A revocation stops execution unless the user later supplies a new explicit instruction. Never use `--generate-notes`.
+      Reuse `NOTES_FILE="docs/features/release-notes/${VERSION}.md"` from the accepted archive without changing it. Create a draft with `gh release create "$TAG" --draft --title "magi-code $TAG" --notes-file "$NOTES_FILE"`; inspect exact title, tag, body, and status against the approved bundled text. Never compose a fresh summary or use `--generate-notes`. Published notes are immutable, including formatting; corrections belong in a later release. Repair draft-body differences by restoring the bundled approved file, not rewriting it. Any material requested action-scope change or material shipped-scope, note, license, security, or compatibility change requires an updated explicit instruction covering the changed scope before continuing. A revocation stops execution unless the user later supplies a new explicit instruction.
     </Phase>
     <Phase name="8-draft-validation-final-alignment" irreversible="true">
-      Compare the inspected draft with the exact VERSION/TAG, release scope, and reviewed note basis. Repair formatting-only or grammar-only differences within the same scope, then, when aligned, run `gh release edit "$TAG" --draft=false` under the same end-to-end instruction without another prompt. A material requested action-scope change or material shipped-scope, note, license, security, or compatibility change requires stopping; require an updated explicit instruction covering the changed scope before continuing, and do not seek abstract approval. After revocation, execution remains stopped unless the user later supplies a new explicit instruction. Verify clean tree, HEAD/tag/published COMMIT equality, remote TAG, crates.io VERSION, and published stable GitHub URL/status. Perform backup-owner follow-up only with the supplied exact identity or report it deferred when none was supplied. Report evidence and unknowns.
+      Compare the inspected draft with the exact VERSION/TAG, release scope, and approved bundled NOTES_FILE. Restore any body differences from that file with `gh release edit "$TAG" --notes-file "$NOTES_FILE"`; do not change published notes. Then, when aligned, run `gh release edit "$TAG" --draft=false` under the same end-to-end instruction without another prompt. A material requested action-scope change or material shipped-scope, note, license, security, or compatibility change requires stopping; require an updated explicit instruction covering the changed scope before continuing, and do not seek abstract approval. After revocation, execution remains stopped unless the user later supplies a new explicit instruction. Verify clean tree, HEAD/tag/published COMMIT equality, remote TAG, crates.io VERSION, and published stable GitHub URL/status. Perform backup-owner follow-up only with the supplied exact identity or report it deferred when none was supplied. Report evidence and unknowns.
     </Phase>
   </Release-State-Machine>
   <Incident-Handling>
@@ -289,11 +297,13 @@ description: Use when executing or planning a normal magi-code crates.io release
   </Incident-Handling>
   <References>
     - [docs/release.md](../../../docs/release.md): authoritative current release procedure.
+    - [Release notes](../../../docs/features/release-notes.md) and [template](../../../docs/features/release-notes/TEMPLATE.md): proposal, approval, bundled welcome display, and content format.
     - [First-publication archive](../../../docs/archive/first-publication.md): runbook when observed crates.io state shows CRATE is unpublished; external state overrides historical wording.
     - [ADR-0054](../../../docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md): license wording.
     - [LICENSE](../../../LICENSE): license text.
   </References>
   <Output-Contract>
     Return VERSION, TAG, CRATE, published commit, crates.io URL/version/status, tag target, pushed refs, GitHub URL/status, verification evidence, final tree state, ownership follow-up, and skipped/unverified steps. Distinguish observed/supplied/inferred evidence. Never include credentials or secret-bearing output.
+    Include the official NOTES_FILE path, explicit user-agreement evidence, and confirmation that the archived notes and GitHub body match it.
   </Output-Contract>
 </Magi-Code-Release-Process>

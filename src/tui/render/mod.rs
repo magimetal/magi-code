@@ -338,11 +338,13 @@ pub(super) fn render_scroll_view_persistent_state_with_theme<W: Widget>(
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     draw_in_area(frame, frame.area(), state);
     if let Some(modal) = &state.conversation_modal {
+        state.release_notes_drawn.set(false);
         modal.draw(frame);
     }
 }
 
 pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    state.release_notes_drawn.set(false);
     state.images.borrow_mut().clear_frame();
     let layout = layout_for(area, state);
     let theme = state.theme;
@@ -387,6 +389,7 @@ pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     // rather than allowing an image to cover an interactive control.
     if state.top_modal().is_some() || state.autocomplete.is_some() || state.toast.is_some() {
         state.images.borrow_mut().clear_frame();
+        state.release_notes_drawn.set(false);
     }
 }
 

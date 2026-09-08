@@ -357,6 +357,7 @@ where
         }
     }
     draw_result?;
+    crate::tui::release_notes::confirm_draw(state);
     let focused = state.focused_conversation_mut();
     if focused.images.borrow().enabled() {
         terminal::graphics::draw_images(&focused.images.borrow().placements)?;
@@ -688,6 +689,8 @@ impl MissionControlApp {
 }
 pub(crate) struct MissionControlApp {
     side: side::SideRuntime,
+    release_notes: crate::tui::release_notes::WelcomeReleaseNotes,
+    release_notes_eligible: bool,
     update_checks: crate::updates::UpdateChecks,
     pub(crate) update_restart: Option<crate::updates::RestartContext>,
     pub(crate) config: EffectiveConfig,
@@ -840,6 +843,8 @@ impl MissionControlApp {
         .with_config(config.config.clone())
         .with_herdr_reporter(herdr_reporter);
         Self {
+            release_notes: Default::default(),
+            release_notes_eligible: !config.resumed_session && config.initial_prompt.is_none(),
             update_checks: crate::updates::UpdateChecks::default(),
             update_restart: None,
             summarizer: crate::summarizer::SummarizerRuntime::new(
@@ -1216,6 +1221,10 @@ impl MissionControlApp {
         // The first frame must not touch the Fast catalog. The decorative
         // startup worker supplies capability evidence after this frame.
         let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
+        self.release_notes = crate::tui::release_notes::WelcomeReleaseNotes::start(
+            self.config.paths.clone(),
+            self.release_notes_eligible,
+        );
         let mut last_area = draw_initial_frame(&mut terminal, &mut state)?;
         self.initialize_startup_prompt_queue(true);
         let startup_request_id = self.start_startup_loader();
@@ -1236,6 +1245,9 @@ impl MissionControlApp {
         let mut input_priority_turn = false;
         let mut diff_worker = crate::tui::diff::worker::DiffWorker::default();
         loop {
+            if self.release_notes.poll(&mut state) {
+                redraw_intent.request_immediate();
+            }
             if let Some(version) = self.update_checks.poll(Instant::now()) {
                 state.available_update_version = Some(version.to_string());
                 redraw_intent.request_immediate();
@@ -1415,6 +1427,9 @@ impl MissionControlApp {
                         )
                     },
                 )?;
+                if self.release_notes.poll(&mut state) {
+                    redraw_intent.request_immediate();
+                }
                 self.mark_pending_startup_prompt_painted();
                 if continue_after_pending_draw {
                     continue;
@@ -1643,6 +1658,10 @@ impl MissionControlApp {
             };
             match input_event {
                 crossterm::event::Event::Key(key) => {
+                    if crate::tui::release_notes::page_key(key, &state) {
+                        redraw_intent.request_immediate();
+                        continue;
+                    }
                     let prompt_revision_before = state.prompt_content_revision();
                     let command = input::classify_key_with_all_viewports(
                         key,
@@ -2275,6 +2294,78 @@ pub(super) mod tests {
         paths
     }
 
+    #[test]
+    fn release_notes_normal_session_launch_loads_notes() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, _) = bounded(4);
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap()
+            .admit_standalone_writer()
+            .unwrap();
+        let mut app = test_app_with_launch(&temp, sender, None, Some(session), false);
+        assert!(app.state.active_session_id().is_some());
+        app.release_notes = crate::tui::release_notes::WelcomeReleaseNotes::start_for_release(
+            app.config.paths.clone(),
+            app.release_notes_eligible,
+            "1.2.3",
+            "Fixture notes",
+        );
+        let mut state = state::MissionControlState::default();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !app.release_notes.poll(&mut state) {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(state.release_notes, Some("Fixture notes"));
+        app.cleanup_after_run().unwrap();
+    }
+
+    #[test]
+    fn release_notes_resumed_empty_session_and_initial_prompt_are_ineligible() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for (prompt, resumed) in [(None, true), (Some("hello".into()), false)] {
+            let (sender, _) = bounded(4);
+            let app = test_app_with_launch(&temp, sender, prompt, Some(session.clone()), resumed);
+            assert!(!app.release_notes_eligible);
+        }
+    }
+
+    #[test]
+    fn release_notes_cleanup_joins_worker_after_terminal_restoration() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, _) = bounded(4);
+        let mut app = test_app(&temp, sender);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let guard =
+            crate::tui::terminal::test_guard_with_restore_probe(Arc::clone(&calls)).unwrap();
+        let worker_calls = Arc::clone(&calls);
+        app.release_notes = crate::tui::release_notes::WelcomeReleaseNotes::with_test_worker(
+            thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while !worker_calls.lock().unwrap().contains(&"terminal restored") {
+                    assert!(Instant::now() < deadline);
+                    thread::yield_now();
+                }
+                worker_calls
+                    .lock()
+                    .unwrap()
+                    .push("release notes worker finished");
+                Ok(())
+            }),
+        );
+        drop(guard);
+        app.cleanup_after_run().unwrap();
+        assert!(
+            calls
+                .lock()
+                .unwrap()
+                .ends_with(&["terminal restored", "release notes worker finished"])
+        );
+    }
+
     pub(super) fn test_app(
         temp: &tempfile::TempDir,
         sender: Sender<TuiEvent>,
@@ -2286,6 +2377,16 @@ pub(super) mod tests {
         temp: &tempfile::TempDir,
         sender: Sender<TuiEvent>,
         initial_prompt: Option<String>,
+    ) -> MissionControlApp {
+        test_app_with_launch(temp, sender, initial_prompt, None, false)
+    }
+
+    fn test_app_with_launch(
+        temp: &tempfile::TempDir,
+        sender: Sender<TuiEvent>,
+        initial_prompt: Option<String>,
+        active_session: Option<crate::sessions::Session>,
+        resumed_session: bool,
     ) -> MissionControlApp {
         let mut app = MissionControlApp::new(
             TuiSessionConfig {
@@ -2308,7 +2409,8 @@ pub(super) mod tests {
                 skills: SkillDiscovery::default(),
                 commands: CommandRegistry::mvp(),
                 manager: SessionManager::new(temp.path().join("sessions")),
-                active_session: None,
+                active_session,
+                resumed_session,
                 cwd: temp.path().to_path_buf(),
                 herdr_reporter: None,
             },

@@ -241,6 +241,7 @@ pub(super) fn test_app_with_active_session(
             commands: CommandRegistry::mvp(),
             manager: SessionManager::new(temp.path().join("sessions")),
             active_session,
+            resumed_session: false,
             cwd: temp.path().to_path_buf(),
             herdr_reporter: None,
         },

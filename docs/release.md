@@ -9,7 +9,7 @@ Version-specific plans, incidents, and superseded checklists live in the [releas
 - Require an exact `VERSION=X.Y.Z`, `CRATE=magi-code`, and `TAG=v${VERSION}`. Verify actual crates.io and repository state; do not infer it from old records. If the crate is genuinely unpublished, review the [historical first-publication runbook](archive/first-publication.md) and its separate checkpoints before proceeding.
 - Release only from clean, merged `main`. Never use `--allow-dirty`, force-push, or move, delete, reuse, or retag a published version/tag.
 - Before irreversible work, retain the explicit user instruction naming the exact version and requested actions. Preparation alone authorizes no publication, push, tag, or GitHub draft. Cargo-only and GitHub-only instructions do not authorize each other.
-- One exact end-to-end instruction can cover one Cargo publication attempt and the matching GitHub flow, including draft review and stable publication. No repeated confirmation is needed while that instruction and its scope remain unchanged. It never waives a failed gate.
+- One exact end-to-end instruction can cover one Cargo publication attempt and the matching GitHub flow, including draft review and stable publication. Official notes also require explicit agreement on the proposed text in step 1; a general release instruction does not approve unwritten notes. Once both are recorded, no repeated confirmation is needed while scope and note substance remain unchanged. Neither approval waives a failed gate.
 - Record the intended shipped scope and release-note basis separately from candidate commit/archive evidence. Harmless fixes may replace the candidate under the same instruction: invalidate old evidence and rerun affected checks. Stop for revocation or material changes to version, action scope, shipped scope, notes, license, security, or compatibility; require an updated explicit instruction before continuing. Ask a separate legal/business checkpoint only when explicitly requested.
 - Never inspect or expose Cargo credentials, tokens, account identifiers, or provider secrets. Verify ownership and secure authentication without reading credential files.
 
@@ -31,7 +31,17 @@ git rev-parse HEAD
 
 Confirm the crate exists, its current owner is correct, authentication is ready, and the exact crates.io version, local/remote tag, and GitHub Release are unused. A failed lookup is not proof of absence; resolve network/authentication errors. An existing crate is expected; an existing version/tag/release is a collision.
 
-Review merged changes and SemVer classification. Update `Cargo.toml`, the package version in `Cargo.lock`, the dated non-empty changelog section below an empty `Unreleased` heading, and README exact-version installation references. Explain unrelated lockfile changes. Review the diff, run `git diff --check`, and commit the release metadata only when authorized. Record the clean candidate `COMMIT` from `git rev-parse HEAD`.
+Review merged changes and SemVer classification. Update `Cargo.toml`, the package version in `Cargo.lock`, the dated non-empty changelog section below an empty `Unreleased` heading, and README exact-version installation references. Explain unrelated lockfile changes.
+
+### Propose and agree on official notes
+
+Before the release gates or packaging, draft the exact-version notes using the [release-notes guide](features/release-notes.md) and [template](features/release-notes/TEMPLATE.md). Base claims on reviewed shipped changes. Put new features first, explaining exactly how to access and use each one: commands, settings, or workflow steps and any prerequisites. Follow with brief fixes and other changes. Omit empty sections and unsupported claims.
+
+Present the complete proposal to the user and ask for explicit agreement on that text for `VERSION`. Record the proposal and the user's approval in the active release record. A generated summary, changelog review, silence, or general instruction to release is not approval of the notes. The same user reply may approve the presented text and authorize exact release actions; approval of notes alone authorizes no publication.
+
+Only after agreement, save the official text as `docs/features/release-notes/${VERSION}.md` (no `v` prefix; exact Cargo package version). Keep unapproved proposals outside that versioned bundle path. Do not fabricate a current-version file or bump a version just to make notes appear. Missing notes are acceptable during development and produce no welcome display, but block a release.
+
+Review the diff, run `git diff --check`, and commit the metadata and approved notes only when authorized. Record the clean candidate `COMMIT` from `git rev-parse HEAD`. Formatting/grammar-only corrections before publication may remain under the same approval; record the final file and rerun affected gates. Substantive changes require renewed agreement on the text and an updated execution instruction where scope changes.
 
 Preserve **Apache License 2.0 plus Commons Clause License Condition v1.0**, source-available and non-OSI wording. Modification, free redistribution, and free sublicensing remain allowed with required notices; internal commercial use remains allowed. Selling magi-code or a paid product/service whose value derives entirely or substantially from its functionality is prohibited under the condition. Cargo must use `license-file = "LICENSE"`, not a combined SPDX expression. See [LICENSE](../LICENSE) and [ADR-0054](adr/0054-apache-2-with-commons-clause-for-magi-code.md).
 
@@ -40,6 +50,8 @@ Preserve **Apache License 2.0 plus Commons Clause License Condition v1.0**, sour
 Run every gate from the same clean candidate commit:
 
 ```sh
+NOTES_FILE="docs/features/release-notes/${VERSION}.md"
+test -s "$NOTES_FILE"
 cargo fmt --check
 cargo check --locked
 cargo check --release --locked
@@ -52,6 +64,8 @@ cargo package --locked
 ```
 
 Require exact `magi-code VERSION`, `--update` in help, a clean tree, and no unexplained lockfile changes. Do not run an actual update during release verification. If the candidate changes, rerun the complete gate and replace downstream package evidence.
+
+Verify `VERSION` exactly matches the Cargo package version and `NOTES_FILE` contains the agreed text, not whitespace, placeholders, or a proposal. File existence alone does not establish approval. The bundled welcome notes and GitHub release must use this same file.
 
 ## 3. Archive inspection and dry-run
 
@@ -68,6 +82,8 @@ shasum -a 256 "$ARCHIVE" # or: sha256sum "$ARCHIVE"
 Record the archive path and 64-character SHA-256 digest alongside `COMMIT`. Extract into a newly created temporary directory **outside the repository**. Create separate temporary install-root and target directories. Arrange cleanup on success and failure before extraction; safely remove only those exact temporary directories and report cleanup failures. The release skill provides guarded shell examples; the requirements here control the procedure.
 
 Inspect the extracted files before installation. Require the intended source/runtime inputs, `LICENSE`, README, prompts, `docs/features`, and applicable packaged assets. Exclude credentials, private fixtures, ignored workspace files, and unrelated artifacts. Scan for secrets and manually classify every match without exposing secret-bearing output. Assigned secret-shaped values stop the release unless they satisfy the synthetic-fixture exception below; documented names, redacted placeholders, empty assignments, and examples are allowed only after classification. Scanner failure is not a clean result.
+
+Require the extracted `docs/features/release-notes/${VERSION}.md` to be nonempty and byte-for-byte equal to the approved candidate file. Confirm it is bundled for that exact package version; a template, another version, or a newly generated summary is not a substitute.
 
 ### Synthetic test-fixture exception
 
@@ -137,14 +153,14 @@ git push origin main
 git push origin "$TAG"
 ```
 
-Prepare a non-empty notes file from the reviewed exact-version changelog section. Set `NOTES_FILE` to that file, then:
+Reuse the exact approved file shipped in the accepted archive; do not compose another summary after publication. Set `NOTES_FILE="docs/features/release-notes/${VERSION}.md"`, verify it still matches the archive, then:
 
 ```sh
 gh release create "$TAG" --draft --title "magi-code $TAG" --notes-file "$NOTES_FILE"
 gh release view "$TAG" --json tagName,name,body,isDraft,isPrerelease,url
 ```
 
-Inspect title, tag, body, draft status, and stable-release intent against the approved scope and notes. Never use `--generate-notes`. Formatting/grammar-only fixes may proceed under the same instruction; material changes require an updated instruction. Once aligned:
+Inspect title, tag, body, draft status, and stable-release intent against the approved scope and exact bundled notes. Never use `--generate-notes`. Repair a mismatched draft body by restoring it from `--notes-file "$NOTES_FILE"`, not by editing the official text. Published notes are immutable, including formatting: corrections belong in a later release, not a rewritten file or a divergent GitHub body. Material scope changes require an updated instruction. Once aligned:
 
 ```sh
 gh release edit "$TAG" --draft=false

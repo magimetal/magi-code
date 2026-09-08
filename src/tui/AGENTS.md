@@ -22,6 +22,7 @@ Mission Control connects terminal input, worker events, and display projections.
 | Image previews | `images.rs`, `terminal/graphics.rs` |
 | Prompt editing, completion, selection | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
 | Initial agent screen | `screens/primary_agent_startup.rs` |
+| First-launch release notes and paging | `release_notes.rs`, `render/transcript/welcome.rs`, `../../docs/features/release-notes.md` |
 
 ## Local contracts
 
