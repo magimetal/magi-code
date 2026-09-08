@@ -1658,7 +1658,7 @@ impl MissionControlApp {
             };
             match input_event {
                 crossterm::event::Event::Key(key) => {
-                    if crate::tui::release_notes::page_key(key, &state) {
+                    if crate::tui::release_notes::scroll_key(key, &state) {
                         redraw_intent.request_immediate();
                         continue;
                     }

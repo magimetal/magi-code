@@ -112,40 +112,109 @@ pub(super) fn confirm_draw(state: &MissionControlState) {
     }
 }
 
-pub(super) fn page_key(key: crossterm::event::KeyEvent, state: &MissionControlState) -> bool {
-    use crossterm::event::{KeyCode, KeyEventKind};
+fn accepts_scroll(state: &MissionControlState) -> bool {
+    state.release_notes.is_some()
+        && state.transcript.is_empty()
+        && !state.transcript_only_layout
+        && state.right_column_tab != super::state::RightColumnTab::Diff
+        && state.conversation_modal.is_none()
+        && state.top_modal().is_none()
+        && state.autocomplete.is_none()
+        && state.toast.is_none()
+        && state.release_notes_viewport.get().1 > 0
+}
+
+pub(super) fn scroll_key(key: crossterm::event::KeyEvent, state: &MissionControlState) -> bool {
+    use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
     if key.kind == KeyEventKind::Release
-        || !key.modifiers.is_empty()
-        || state.release_notes.is_none()
-        || !state.transcript.is_empty()
-        || state.right_column_tab == super::state::RightColumnTab::Diff
-        || state.conversation_modal.is_some()
-        || state.top_modal().is_some()
-        || state.autocomplete.is_some()
-        || state.toast.is_some()
+        || key.modifiers != KeyModifiers::ALT
+        || !accepts_scroll(state)
     {
         return false;
     }
-    let height = usize::from(state.release_notes_viewport.get().1);
-    let offset = state.release_notes_offset.get();
-    let next = match key.code {
-        KeyCode::PageDown => {
-            let end = state.release_notes_page_end.get();
-            if end >= state.release_notes_total.get() || end > state.release_notes_viewed.get() {
-                return true;
-            }
-            end
-        }
-        KeyCode::PageUp => offset.saturating_sub(height),
+    let down = match key.code {
+        KeyCode::Down => true,
+        KeyCode::Up => false,
         _ => return false,
     };
-    state.release_notes_offset.set(next);
+    scroll_rows(state, down, 1);
     true
+}
+
+pub(super) fn mouse_scroll_hit(
+    mouse: crossterm::event::MouseEvent,
+    state: &MissionControlState,
+) -> bool {
+    use crossterm::event::MouseEventKind;
+    accepts_scroll(state)
+        && matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        )
+        && state
+            .release_notes_area
+            .get()
+            .contains((mouse.column, mouse.row).into())
+}
+
+pub(super) fn scroll_rows(state: &MissionControlState, down: bool, rows: u16) -> bool {
+    if !accepts_scroll(state) {
+        return false;
+    }
+    let offset = state.release_notes_offset.get();
+    let height = usize::from(state.release_notes_viewport.get().1);
+    let maximum = state.release_notes_total.get().saturating_sub(height);
+    let next = if down {
+        // Only successful draws confirm rows. Batched input must not jump over unseen rows.
+        offset
+            .saturating_add(usize::from(rows))
+            .min(state.release_notes_viewed.get())
+    } else {
+        offset.saturating_sub(usize::from(rows))
+    }
+    .min(maximum);
+    state.release_notes_offset.set(next);
+    next != offset
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_notes_scroll_keys_move_one_row_without_skipping_unconfirmed_rows() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let state = MissionControlState {
+            release_notes: Some("notes"),
+            ..Default::default()
+        };
+        state.release_notes_viewport.set((40, 3));
+        state.release_notes_total.set(10);
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::ALT);
+        assert!(scroll_key(down, &state));
+        assert_eq!(state.release_notes_offset.get(), 0);
+        state.release_notes_viewed.set(3);
+        assert!(scroll_key(down, &state));
+        assert_eq!(state.release_notes_offset.get(), 1);
+        for _ in 0..20 {
+            scroll_key(down, &state);
+        }
+        assert_eq!(state.release_notes_offset.get(), 3);
+        state.release_notes_viewed.set(10);
+        scroll_rows(&state, true, u16::MAX);
+        assert_eq!(state.release_notes_offset.get(), 7);
+        assert!(scroll_key(
+            KeyEvent::new(KeyCode::Up, KeyModifiers::ALT),
+            &state
+        ));
+        assert_eq!(state.release_notes_offset.get(), 6);
+        for code in [KeyCode::PageUp, KeyCode::PageDown, KeyCode::Down] {
+            assert!(!scroll_key(KeyEvent::new(code, KeyModifiers::NONE), &state));
+        }
+        for code in [KeyCode::PageUp, KeyCode::PageDown] {
+            assert!(!scroll_key(KeyEvent::new(code, KeyModifiers::ALT), &state));
+        }
+    }
 
     fn wait_until(mut ready: impl FnMut() -> bool) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
