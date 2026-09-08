@@ -94,6 +94,17 @@ impl RepairPlan {
     pub(crate) fn target_count(&self) -> usize {
         self.targets.len()
     }
+
+    pub(crate) fn permissions_are_secure(&self) -> std::io::Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        for target in &self.targets {
+            let metadata = fs::symlink_metadata(self.root.join(&target.relative))?;
+            if metadata.mode() & 0o777 != target_mode(target.is_dir) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 #[cfg(unix)]

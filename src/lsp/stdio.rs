@@ -1,3 +1,4 @@
+use crate::shell::child_pipe_writer::ChildPipeWriter;
 use crate::{
     cancellation::AgentCancellation,
     config::LspServerConfig,
@@ -15,9 +16,9 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, BufWriter, Write},
+    io::{BufRead, BufReader, Write},
     path::Path,
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -34,7 +35,7 @@ const MAX_LSP_STDERR_BYTES: usize = 8192;
 type PendingMap = Arc<Mutex<HashMap<RequestId, SyncSender<anyhow::Result<Value>>>>>;
 
 pub(crate) struct LspStdioTransport {
-    writer: Arc<Mutex<BufWriter<ChildStdin>>>,
+    writer: Arc<ChildPipeWriter>,
     child: Arc<Mutex<Child>>,
     reader: Option<JoinHandle<()>>,
     reader_done: Option<Receiver<()>>,
@@ -93,8 +94,14 @@ impl LspStdioTransport {
         let stdin = child.stdin.take().context("LSP stdin pipe unavailable")?;
         let stdout = child.stdout.take().context("LSP stdout pipe unavailable")?;
         let stderr = child.stderr.take().context("LSP stderr pipe unavailable")?;
+        let writer = match ChildPipeWriter::new(stdin) {
+            Ok(writer) => Arc::new(writer),
+            Err(error) => {
+                let _ = terminate_child_tree_and_wait(&mut child);
+                return Err(error.into());
+            }
+        };
         let child = Arc::new(Mutex::new(child));
-        let writer = Arc::new(Mutex::new(BufWriter::new(stdin)));
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let (notification_sender, notifications) = mpsc::sync_channel(256);
         let (reader_done_sender, reader_done) = mpsc::sync_channel(1);
@@ -123,7 +130,12 @@ impl LspStdioTransport {
                 if value.get("method").is_some() && value.get("id").is_some() {
                     match serde_json::from_value::<JsonRpcRequest>(value) {
                         Ok(request) => {
-                            let _ = respond_to_server_request(&reader_writer, request);
+                            if let Err(error) = respond_to_server_request(&reader_writer, request) {
+                                reader_closed.store(true, Ordering::SeqCst);
+                                fail_pending(&reader_pending, error);
+                                cleanup.terminate();
+                                break;
+                            }
                             continue;
                         }
                         Err(error) => {
@@ -171,7 +183,12 @@ impl LspStdioTransport {
                         let _ = notification_sender.try_send(notification);
                     }
                     JsonRpcMessage::Request(request) => {
-                        let _ = respond_to_server_request(&reader_writer, request);
+                        if let Err(error) = respond_to_server_request(&reader_writer, request) {
+                            reader_closed.store(true, Ordering::SeqCst);
+                            fail_pending(&reader_pending, error);
+                            cleanup.terminate();
+                            break;
+                        }
                     }
                 }
             }
@@ -203,6 +220,7 @@ impl LspStdioTransport {
         timeout: Duration,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<Value> {
+        let started = Instant::now();
         if self.closed.load(Ordering::SeqCst) {
             bail!("LSP server is closed");
         }
@@ -217,12 +235,19 @@ impl LspStdioTransport {
             id: id.clone(),
         };
         let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, Some(params)))?;
-        self.write_value(&message)?;
-        let started = Instant::now();
+        if let Err(error) = self.write_value_until(&message, started + timeout, Some(cancellation))
+        {
+            self.terminate();
+            return Err(error);
+        }
         loop {
-            cancellation.check()?;
+            if let Err(error) = cancellation.check() {
+                self.terminate();
+                return Err(error);
+            }
             let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
+                self.terminate();
                 bail!("LSP request timed out after {}ms", timeout.as_millis());
             }
             match receiver.recv_timeout(remaining.min(Duration::from_millis(50))) {
@@ -236,7 +261,12 @@ impl LspStdioTransport {
     }
     pub(crate) fn notify(&self, method: &str, params: Value) -> anyhow::Result<()> {
         let message = serde_json::to_value(JsonRpcNotification::new(method, Some(params)))?;
-        self.write_value(&message)
+        let result =
+            self.write_value_until(&message, Instant::now() + Duration::from_secs(1), None);
+        if result.is_err() {
+            self.terminate();
+        }
+        result
     }
 
     pub(crate) fn try_recv_notification(&self) -> Option<JsonRpcNotification> {
@@ -249,8 +279,19 @@ impl LspStdioTransport {
 
     pub(crate) fn shutdown(&mut self, timeout: Duration) {
         let cancellation = AgentCancellation::default();
-        let _ = self.request("shutdown", Value::Null, timeout, &cancellation);
-        let _ = self.notify("exit", Value::Null);
+        if self
+            .request("shutdown", Value::Null, timeout, &cancellation)
+            .is_ok()
+        {
+            let message = serde_json::to_value(JsonRpcNotification::new("exit", None));
+            if let Ok(message) = message {
+                let _ = self.write_value_until(
+                    &message,
+                    Instant::now() + timeout.min(Duration::from_millis(100)),
+                    None,
+                );
+            }
+        }
         self.terminate();
         if let Some(handle) = self.reader.take()
             && let Some(done) = self.reader_done.take()
@@ -267,15 +308,19 @@ impl LspStdioTransport {
         }
     }
 
-    fn write_value(&self, value: &Value) -> anyhow::Result<()> {
-        let mut writer = self
-            .writer
-            .lock()
-            .map_err(|_| anyhow::anyhow!("LSP writer lock poisoned"))?;
-        write_lsp_message(&mut *writer, value)
+    fn write_value_until(
+        &self,
+        value: &Value,
+        deadline: Instant,
+        cancellation: Option<&AgentCancellation>,
+    ) -> anyhow::Result<()> {
+        let mut bytes = Vec::new();
+        write_lsp_message(&mut bytes, value)?;
+        self.writer.write(&bytes, deadline, cancellation)
     }
 
     fn terminate(&self) {
+        self.closed.store(true, Ordering::SeqCst);
         if let Ok(mut child) = self.child.lock() {
             let _ = terminate_child_tree_and_wait(&mut child);
         }
@@ -298,7 +343,7 @@ impl Drop for LspStdioTransport {
 }
 
 fn respond_to_server_request(
-    writer: &Arc<Mutex<BufWriter<ChildStdin>>>,
+    writer: &Arc<ChildPipeWriter>,
     request: JsonRpcRequest,
 ) -> anyhow::Result<()> {
     let value = if matches!(
@@ -317,10 +362,9 @@ fn respond_to_server_request(
             },
         })?
     };
-    let mut writer = writer
-        .lock()
-        .map_err(|_| anyhow::anyhow!("LSP writer lock poisoned"))?;
-    write_lsp_message(&mut *writer, &value)
+    let mut bytes = Vec::new();
+    write_lsp_message(&mut bytes, &value)?;
+    writer.write(&bytes, Instant::now() + Duration::from_secs(1), None)
 }
 
 fn fail_pending(pending: &PendingMap, error: anyhow::Error) {
@@ -408,6 +452,48 @@ mod tests {
             command: command.to_string(),
             args,
             enabled: true,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipe_filling_request_deadline_and_cancellation_reap_server() {
+        for cancel_request in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let config = lsp_config("sh", vec!["-c".into(), "sleep 30".into()]);
+            let transport = LspStdioTransport::spawn(&config, dir.path()).unwrap();
+            let (cancellation, handle) = AgentCancellation::default().child_token();
+            let cancel = thread::spawn(move || {
+                if cancel_request {
+                    thread::sleep(Duration::from_millis(100));
+                    handle.cancel();
+                }
+            });
+            let started = Instant::now();
+            let timeout = if cancel_request {
+                Duration::from_secs(30)
+            } else {
+                Duration::from_millis(200)
+            };
+            let error = transport
+                .request(
+                    "large",
+                    json!({"data": "x".repeat(2 * MAX_LSP_BODY_BYTES)}),
+                    timeout,
+                    &cancellation,
+                )
+                .unwrap_err();
+            cancel.join().unwrap();
+            assert!(
+                error.to_string().contains(if cancel_request {
+                    "canceled"
+                } else {
+                    "timed out"
+                }),
+                "{error}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(3));
+            assert!(!transport.is_process_running());
         }
     }
 
@@ -563,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn canceled_request_removes_pending_entry_and_server_stays_usable() {
+    fn canceled_request_removes_pending_entry_and_reaps_server() {
         let transport = LspStdioTransport::spawn(
             &lsp_config(
                 "python3",
@@ -604,18 +690,8 @@ mod tests {
             assert_eq!(error.to_string(), "prompt canceled");
         });
         assert!(pending.lock().unwrap().is_empty());
-        thread::sleep(Duration::from_millis(1100));
-        assert!(transport.lock().unwrap().is_process_running());
-        transport
-            .lock()
-            .unwrap()
-            .request(
-                "initialize",
-                json!({"rootUri":"file:///tmp"}),
-                Duration::from_secs(1),
-                &AgentCancellation::default(),
-            )
-            .unwrap();
+        assert!(!transport.lock().unwrap().is_process_running());
+        assert!(transport.lock().unwrap().is_closed());
     }
 
     fn wait_for_notification(

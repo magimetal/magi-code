@@ -307,6 +307,49 @@ fn stale_lock_recovery_guard_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.recovery"))
 }
 
+/// Open without following a final symlink or blocking on a Unix FIFO.
+pub(crate) fn open_regular_file(path: &Path, write: bool) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(write);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err(std::io::Error::other("expected a regular file"));
+        }
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::other("expected a regular file"));
+    }
+    Ok(file)
+}
+
+pub(crate) fn read_regular_file_bounded(file: &fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
+    if file.metadata()?.len() > limit {
+        return Err(std::io::Error::other(format!(
+            "file exceeds read limit of {limit} bytes"
+        )));
+    }
+    let mut contents = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut contents)?;
+    if contents.len() as u64 > limit {
+        return Err(std::io::Error::other(format!(
+            "file exceeds read limit of {limit} bytes"
+        )));
+    }
+    Ok(contents)
+}
+
+const MAX_LOCK_BYTES: u64 = 4096;
+
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LockSnapshot {
@@ -326,22 +369,24 @@ struct LockSnapshot {
 #[cfg(unix)]
 impl LockSnapshot {
     fn read(path: &Path) -> anyhow::Result<Option<Self>> {
-        use std::os::unix::fs::MetadataExt;
-
-        let mut file = match fs::File::open(path) {
+        let file = match open_regular_file(path, false) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
+        Self::from_file(&file).map(Some)
+    }
+
+    fn from_file(file: &fs::File) -> anyhow::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
         let metadata = file.metadata()?;
-        let mut contents = Vec::new();
-        file.read_to_end(&mut contents)?;
-        Ok(Some(Self {
+        let contents = read_regular_file_bounded(file, MAX_LOCK_BYTES)?;
+        Ok(Self {
             dev: metadata.dev(),
             ino: metadata.ino(),
             modified: metadata.modified().ok(),
             contents,
-        }))
+        })
     }
 
     fn is_older_than(&self, max_age: Duration) -> bool {
@@ -358,18 +403,21 @@ impl LockSnapshot {
 #[cfg(not(unix))]
 impl LockSnapshot {
     fn read(path: &Path) -> anyhow::Result<Option<Self>> {
-        let mut file = match fs::File::open(path) {
+        let file = match open_regular_file(path, false) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
+        Self::from_file(&file).map(Some)
+    }
+
+    fn from_file(file: &fs::File) -> anyhow::Result<Self> {
         let metadata = file.metadata()?;
-        let mut contents = Vec::new();
-        file.read_to_end(&mut contents)?;
-        Ok(Some(Self {
+        let contents = read_regular_file_bounded(file, MAX_LOCK_BYTES)?;
+        Ok(Self {
             modified: metadata.modified().ok(),
             contents,
-        }))
+        })
     }
 
     fn is_older_than(&self, max_age: Duration) -> bool {
@@ -473,17 +521,20 @@ fn renew_loop(path: PathBuf, owner: LockSnapshot, stop: Arc<AtomicBool>) {
         if stop.load(Ordering::Acquire) {
             break;
         }
-        // Only renew while we still own this exact lock file; stop silently if replaced.
-        let Ok(Some(current)) = LockSnapshot::read(&path) else {
+        if renew_owned_lock(&path, &owner).is_err() {
             break;
-        };
-        if !current.same_file_and_contents(&owner) {
-            break;
-        }
-        if let Ok(file) = fs::OpenOptions::new().write(true).open(&path) {
-            let _ = file.set_modified(SystemTime::now());
         }
     }
+}
+
+fn renew_owned_lock(path: &Path, owner: &LockSnapshot) -> anyhow::Result<()> {
+    let file = open_regular_file(path, true)?;
+    let current = LockSnapshot::from_file(&file)?;
+    if !current.same_file_and_contents(owner) {
+        anyhow::bail!("lock ownership changed");
+    }
+    file.set_modified(SystemTime::now())?;
+    Ok(())
 }
 
 impl Drop for LeaseRenewer {
@@ -1122,5 +1173,55 @@ mod tests {
                 .expect("recover")
         );
         assert!(!lock.exists(), "unrenewed lock must be recovered");
+    }
+}
+
+#[cfg(test)]
+mod bounded_lock_tests {
+    use super::*;
+
+    #[test]
+    fn oversized_lock_is_rejected_without_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lock");
+        fs::write(&path, vec![b'x'; MAX_LOCK_BYTES as usize + 1]).unwrap();
+        assert!(LockSnapshot::read(&path).is_err());
+        assert!(recover_stale_lock(&path).is_err());
+        assert!(path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_and_symlink_replacements_do_not_block_or_renew() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lock");
+        fs::write(&path, "pid=1\ntoken=original\n").unwrap();
+        let owner = LockSnapshot::read(&path).unwrap().unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let started = Instant::now();
+        assert!(LockSnapshot::read(&path).is_err());
+        assert!(renew_owned_lock(&path, &owner).is_err());
+        assert!(remove_owned_lock_file(&path, &owner).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        fs::remove_file(&path).unwrap();
+        let target = dir.path().join("target");
+        fs::write(&target, "untouched").unwrap();
+        let modified = fs::metadata(&target).unwrap().modified().unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(LockSnapshot::read(&path).is_err());
+        assert!(renew_owned_lock(&path, &owner).is_err());
+        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, "replacement").unwrap();
+        assert!(renew_owned_lock(&path, &owner).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "replacement");
     }
 }
