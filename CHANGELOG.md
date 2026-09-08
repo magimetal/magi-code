@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Show expanded prompt-tag content, including `#diff-changes` comments or expansion errors, in submitted transcript cards for initial and mid-run messages.
+
 ## [0.80.2] - 2026-09-08
 
 ### Added

@@ -203,11 +203,13 @@ fn diff_tag_without_tools_reaches_provider_and_persistence_with_explicit_error()
         .unwrap();
     let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
     agent
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 session: Some(&session),
+                output_sink: Some(&mut sink),
                 ..run_request("inspect #diff-changes", temp.path())
             },
         )
@@ -218,6 +220,133 @@ fn diff_tag_without_tools_reaches_provider_and_persistence_with_explicit_error()
     assert!(prompt.contains("Diff comments unavailable: Not a Git worktree"));
     assert!(!prompt.contains("tools are disabled"));
     assert_eq!(session.read_events().unwrap()[0].payload["text"], *prompt);
+    assert_eq!(
+        sink.outputs[0],
+        OutputEvent::UserPrompt {
+            text: prompt.clone()
+        }
+    );
+}
+
+#[test]
+fn saved_diff_comments_match_live_transcript_provider_and_session() {
+    use crate::diff_review::{CommentChange, ReviewSide};
+    use crate::output::UserPromptOrigin;
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let base = std::fs::canonicalize(temp.path()).unwrap();
+    let env = crate::test_support::env::env_lock();
+    let _home = env.save("MC_HOME");
+    env.set_var("MC_HOME", base.join("home"));
+    let root = base.join("repo");
+    std::fs::create_dir(&root).unwrap();
+    let result = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result);
+    std::fs::write(root.join("guard.rs"), "guard();\n").unwrap();
+    let snapshot = crate::diff_review::load_snapshot(
+        &root,
+        &AgentCancellation::default(),
+        &mut crate::diff_review::SnapshotCache::default(),
+    )
+    .unwrap();
+    crate::diff_review::save_comment(
+        &root,
+        CommentChange::Save {
+            id: None,
+            path: "guard.rs".into(),
+            side: ReviewSide::Changed,
+            line: 1,
+            text: "Check the guard\nbefore continuing".into(),
+            anchor: crate::diff_review::ReviewAnchor::capture(
+                snapshot
+                    .files
+                    .iter()
+                    .find(|file| file.path == "guard.rs")
+                    .unwrap(),
+                ReviewSide::Changed,
+                1,
+            ),
+        },
+        &AgentCancellation::default(),
+    )
+    .unwrap();
+
+    for (origin, mid_turn) in [
+        (UserPromptOrigin::User, false),
+        (UserPromptOrigin::Steering, false),
+        (UserPromptOrigin::Steering, true),
+    ] {
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let provider = ScriptedProvider::new(vec![text_done("first"), text_done("second")]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+        let steering = AgentSteering::new();
+        if mid_turn {
+            steering
+                .try_enqueue("inspect #diff-changes".into())
+                .unwrap();
+        }
+        agent
+            .run_print_with_tools_streaming_output_cancellable_with_steering(
+                &provider,
+                AgentRunRequest {
+                    session: Some(&session),
+                    output_sink: Some(&mut sink),
+                    prompt_origin: if mid_turn {
+                        UserPromptOrigin::User
+                    } else {
+                        origin
+                    },
+                    ..run_request(
+                        if mid_turn {
+                            "start"
+                        } else {
+                            "inspect #diff-changes"
+                        },
+                        &root,
+                    )
+                },
+                steering,
+            )
+            .unwrap();
+        let events = session.read_events().unwrap();
+        let persisted = events
+            .iter()
+            .filter(|event| event.event_type == "user_input")
+            .nth(usize::from(mid_turn))
+            .unwrap();
+        let expanded = persisted.payload["text"].as_str().unwrap();
+        assert!(expanded.contains("guard.rs Changed:1"), "{expanded}");
+        assert!(
+            expanded.contains("Check the guard\nbefore continuing"),
+            "{expanded}"
+        );
+        assert_eq!(expanded.matches("Check the guard").count(), 1);
+        let expected_event = match origin {
+            UserPromptOrigin::User => OutputEvent::UserPrompt {
+                text: expanded.into(),
+            },
+            _ => OutputEvent::SteeringInjected {
+                text: expanded.into(),
+            },
+        };
+        assert!(sink.outputs.contains(&expected_event));
+        assert!(
+            provider
+                .requests()
+                .last()
+                .unwrap()
+                .messages()
+                .iter()
+                .any(|message| message.content == expanded)
+        );
+    }
 }
 
 #[test]

@@ -43,7 +43,7 @@ Address these review notes. #diff-changes
 
 The tag uses the review backend, not a bash command. It loads saved comments and reanchors their files without scanning the worktree's changed-file list. Selecting autocomplete only inserts the tag. Tag failures report an error. Subagent and internal prompts do not expand this tag or load worktree comments.
 
-Expanded prompts are persisted in session history. Resolving or deleting a comment does **not** remove copies already sent to the provider or saved in earlier session messages. Avoid putting secrets in comments or their source anchors.
+Submitted transcript cards show the expanded prompt, including comments or expansion errors, for both initial input and steering. The same text is sent to the provider and persisted in session history. Resolving or deleting a comment does **not** remove copies already sent to the provider or saved in earlier session messages. Avoid putting secrets in comments or their source anchors.
 
 ## Limits and notices
 
