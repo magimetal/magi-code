@@ -185,6 +185,13 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "select Summary tab",
     },
     KeyBinding {
+        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Diff),
+        context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('3'), KeyModifiers::ALT),
+        label: "Alt-3",
+        description: "select Diff tab",
+    },
+    KeyBinding {
         action: KeyCommand::FocusPrompt,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Esc, KeyModifiers::NONE),
@@ -533,7 +540,7 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files; [Shift-Tab] cycles panes backwards. Tabs: [Alt-1] Activity, [Alt-2] Summary; selecting Activity preserves focus unless Summary is focused; selecting Summary keeps focus on Prompt."
+        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files; [Shift-Tab] cycles panes backwards. Tabs: [Alt-1] Activity, [Alt-2] Summary, [Alt-3] Diff; selecting Activity preserves focus unless Summary is focused; selecting Summary or Diff keeps focus on Prompt."
             .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Running prompt: [Alt-C] restores queued steering to the editor, joined by newlines; with none queued, it cancels the run.".to_string(),
@@ -604,6 +611,7 @@ mod tests {
             "[Alt-P]",
             "[Alt-1]",
             "[Alt-2]",
+            "[Alt-3]",
             "[Ctrl-T]",
             "[Alt-M]",
             "[Alt-T]",
@@ -612,12 +620,11 @@ mod tests {
             assert!(help.contains(label), "missing {label}");
         }
         assert!(help.contains("[Tab] cycles Prompt, Transcript"));
-        assert!(help.contains("[Alt-1] Activity, [Alt-2] Summary"));
+        assert!(help.contains("[Alt-1] Activity, [Alt-2] Summary, [Alt-3] Diff"));
         assert!(help.contains("including the Activity/Summary rail"));
         assert!(help.contains("  [Enter]"));
         assert!(!help.contains("[Ctrl-P] Prompt"));
         assert!(!help.contains("[Ctrl Ctrl] Prompt"));
-        assert!(!help.contains("[Alt-3]"));
         assert!(!help.contains("focus transcript pane"));
     }
 

@@ -752,6 +752,22 @@ impl MissionControlTheme {
 
     pub(crate) fn display_role(self, role: DisplayRole) -> Style {
         match role {
+            DisplayRole::Macro => self.display_role(DisplayRole::Function),
+            DisplayRole::Attribute => self.display_role(DisplayRole::Number),
+            DisplayRole::Lifetime => self.display_role(DisplayRole::Type),
+            DisplayRole::Field => self.display_role(DisplayRole::String),
+            DisplayRole::Strong => self
+                .pane()
+                .fg(self.text_accent())
+                .add_modifier(Modifier::BOLD),
+            DisplayRole::Emphasis => self
+                .pane()
+                .fg(self.text_accent())
+                .add_modifier(Modifier::ITALIC),
+            DisplayRole::Link => self
+                .pane()
+                .fg(self.text_accent())
+                .add_modifier(Modifier::UNDERLINED),
             DisplayRole::Plain => self.pane(),
             DisplayRole::Heading => self.heading_style(),
             DisplayRole::ListMarker => Style::new()
@@ -981,6 +997,44 @@ mod tests {
                 theme.fast_mode_rainbow_color(0),
                 lower_color(fast[0], depth)
             );
+        }
+    }
+
+    #[test]
+    fn source_roles_use_existing_theme_colors_and_markdown_modifiers() {
+        let appearance = RuntimeAppearance::default();
+        // Rebind existing semantic colors to other palette entries, not fixed RGB values.
+        let mut alternate = (*appearance.theme).clone();
+        alternate.roles.syntax_function = alternate.roles.syntax_keyword;
+        alternate.roles.syntax_number = alternate.roles.syntax_type;
+        alternate.roles.syntax_string = alternate.roles.syntax_function;
+        for appearance in [
+            appearance.clone(),
+            appearance.with_resolved_theme(alternate),
+        ] {
+            let theme = MissionControlTheme::from_runtime_appearance(&appearance, 1);
+            for (role, existing) in [
+                (DisplayRole::Macro, DisplayRole::Function),
+                (DisplayRole::Attribute, DisplayRole::Number),
+                (DisplayRole::Lifetime, DisplayRole::Type),
+                (DisplayRole::Field, DisplayRole::String),
+            ] {
+                assert_eq!(theme.display_role(role), theme.display_role(existing));
+                assert_ne!(
+                    theme.display_role(role).fg,
+                    theme.display_role(DisplayRole::FallbackCode).fg
+                );
+            }
+            for (role, modifier) in [
+                (DisplayRole::Strong, Modifier::BOLD),
+                (DisplayRole::Emphasis, Modifier::ITALIC),
+                (DisplayRole::Link, Modifier::UNDERLINED),
+            ] {
+                let style = theme.display_role(role);
+                assert_eq!(style.fg, Some(theme.text_accent()));
+                assert!(style.add_modifier.contains(modifier));
+                assert_ne!(style, theme.display_role(DisplayRole::FallbackCode));
+            }
         }
     }
 

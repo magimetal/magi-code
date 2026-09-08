@@ -1611,7 +1611,7 @@ fn subagent_card_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
 
 #[test]
 fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
-    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let area = ratatui::layout::Rect::new(0, 0, 100, 35);
     let mut state = state::MissionControlState::default();
     state.focus_activity_detail();
     let layout = render::layout_for(area, &state);
@@ -1622,6 +1622,7 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
     for tab in [
         crate::tui::state::RightColumnTab::Activity,
         crate::tui::state::RightColumnTab::Summary,
+        crate::tui::state::RightColumnTab::Diff,
     ] {
         let tab_area = layout.right_column_tab_area(tab).expect("tab area");
         for (column, row) in [

@@ -1,8 +1,6 @@
 # Shared rendering guide
 
-## Scope
-
-Converts text into semantic display lines; terminal layout and state belong to callers.
+Converts text into semantic display lines; callers own terminal layout and state.
 
 ## Where to look
 
@@ -15,9 +13,9 @@ Converts text into semantic display lines; terminal layout and state belong to c
 
 ## Local rules
 
-- Return `DisplayLine`/`DisplaySpan` with `DisplayRole`, not terminal colors or backend widgets. Mission Control maps roles to its presentation.
-- Markdown uses pulldown-cmark events. Code blocks delegate to shared rendering/highlighting rather than embedding another highlighter.
+- Return `DisplayLine`/`DisplaySpan` with `DisplayRole`, not terminal colors/backend widgets. Mission Control maps roles to presentation.
+- Markdown uses pulldown-cmark events. Code blocks delegate to shared rendering/highlighting, not another embedded highlighter.
 - Syntax assets are lazily shared through `OnceLock`. Unknown languages and oversized code use fallback roles.
-- Preserve the highlighter limits: 400 lines and 64 KiB. These limit highlighting work, not total rendered output.
-- Diff rendering classifies text only; it neither validates nor applies a patch. File headers must be classified before ordinary added/removed lines.
-- These helpers do not enforce general output byte limits, redaction, or width wrapping. Callers must sanitize and bound display input and handle terminal layout.
+- Highlighter limits are 400 lines and 64 KiB; these bound highlighting work, not total rendered output.
+- Diff rendering classifies text without validating/applying patches. Classify file headers before ordinary added/removed lines.
+- Helpers do not enforce general byte limits, redaction or width wrapping. Callers sanitize/bound input and handle terminal layout.

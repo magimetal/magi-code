@@ -74,9 +74,11 @@ Movement is character-based, not guaranteed grapheme-safe. Logical text, cursor,
 
 ### Follow activity
 
-The right column is visible by default. Its far-right rail, when space allows, selects Activity or Summary. Activity contains the tree and Selected Activity Detail; Summary contains the summary log and Session files. `Alt-1` selects Activity without moving focus, unless Summary is focused; then it restores the last Activity pane's focus because Summary is now hidden. `Alt-2` selects Summary and returns focus to the prompt when visible. Clicking a rail label does the same. `Alt-A` hides/shows the entire column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
+The right column is visible by default. Its far-right rail, when space allows, selects Activity, Summary, or Diff. Activity contains the tree and Selected Activity Detail; Summary contains the summary log and Session files. Diff replaces the body with worktree review while retaining Prompt and the rail. `Alt-1` selects Activity without moving focus, unless Summary is focused; then it restores the last Activity pane's focus because Summary is now hidden. `Alt-2` selects Summary and returns focus to the prompt when visible. Clicking a rail label selects that view. `Alt-A` hides/shows the conversation's column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
 
 Normal `Tab` cycles Prompt, Transcript, and Activity Tree, or Prompt, Transcript, Summary, and Session files when Summary is selected, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
+
+In Diff, `Tab` cycles Prompt, Files, Original, and Diff; `Shift-Tab` reverses the order. See [Diff review](diff-review.md) for line comments, refresh behavior, storage, and provider visibility.
 
 The prompt border shows running/cancel status and Bash Mode upper-left, with provider/model/thinking controls and agent selection upper-right. Lower-left shows `Session: 14m18s •  123k(in)│  18k(out)│ 76%(cache) • Current Ctx: 62% [######..|.] 200k • Compact at 80%`. Session usage fields have fixed widths and theme colors; unknown context shows `—% [..........] —`. Session totals include primary and subagent activity and persist across resume and compaction. Cache share is total cached input divided by total input. While usage is incomplete, the display retains this session's last known cache percentage; `—` appears only before a known value. There is no partial indicator. Older history cannot recover usage that was never recorded.
 
@@ -96,7 +98,7 @@ Selected Activity Detail has `Status`, `Tool • <actual name> • <label>`, `Me
 
 Detail retains all submitted parameters and result-metadata fields with recursive credential redaction and terminal-control sanitization. Output is complete up to each tool's native capture limit; expanded metadata retains truncation details. Parent `subagents` output is not compacted here. Applied diffs are display-only and absent after session hydration. Provider-visible compression is unchanged.
 
-There is no separate Git list/diff pane. Generic diffs remain in activity detail; branch status, `#git-status`, and Git-aware autocomplete remain available.
+The rail's [Diff page](diff-review.md) reviews current worktree changes against `HEAD`. Tool-specific diffs remain in activity detail; branch status, `#git-status`, and Git-aware autocomplete remain available.
 
 #### Follow subagents
 
@@ -128,7 +130,7 @@ Submit `!command` with `!` as the first character to run immediately through gua
 - `/` as the first character suggests slash commands, including `/help`, `/login`, `/logout`, `/fast`, `/model`, `/settings`, `/skills`, `/sessions`, `/system-prompt`, `/new`, `/export`, and `/quit`.
 - `@` anywhere suggests regular files under cwd and inserts slash-normalized relative tags such as `@src/lib.rs`.
 - `$` anywhere suggests enabled skills and inserts literal tags such as `$rust-dev`. Tags do not auto-load skills or add provider/session metadata.
-- `#` anywhere suggests `#tree` and `#git-status`. Acceptance only inserts text; it does not run commands or submit. After top-level submission in Mission Control, exact tags expand through guarded bash in cwd into bounded context, including failures. See [prompt context](commands-and-interfaces.md#add-prompt-context).
+- `#` anywhere suggests `#tree`, `#git-status`, and `#diff-changes`. Acceptance only inserts text; it does not run commands or submit. After root user submission, `#tree` and `#git-status` expand through guarded bash; `#diff-changes` uses the review backend to add only unresolved comments, without changed code or a file list. See [prompt context](commands-and-interfaces.md#add-prompt-context) and [Diff review](diff-review.md).
 
 ### Updates
 
@@ -176,7 +178,7 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Alt-A` | Hide/show right column and rail; hiding moves its focus to Transcript, showing keeps focus. Not persisted. |
 | `Alt-P` | Cycle primary agent selection. |
 | `Esc` | Focus Prompt, close help/modal, or cancel a modal action; provider Saving cannot be cancelled. |
-| `Tab` | Cycle Prompt/Transcript/Activity Tree or Prompt/Transcript/Summary/Session files, revealing the column if hidden; accept autocomplete; move modal focus. |
+| `Tab` | Cycle Prompt/Transcript/Activity Tree or Prompt/Transcript/Summary/Session files; in Diff, Prompt/Files/Original/Diff; accept autocomplete; move modal focus. |
 | `Alt-1` / `Alt-2` | Select Activity/Summary; Activity preserves focus unless leaving focused Summary, Summary returns focus to Prompt. |
 | `Shift-Tab` | Cycle panes backwards, reversing Tab's pane order and revealing the column if hidden; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
 | `Ctrl-T` | Focus Activity Tree. |
