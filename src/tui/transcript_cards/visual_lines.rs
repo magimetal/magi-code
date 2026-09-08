@@ -780,13 +780,17 @@ fn append_image_preview_rows(
         .into_iter()
         .filter(|path| crate::tools::is_local_image_reference(path))
     {
-        for row in 0..crate::tui::images::PREVIEW_ROWS {
+        use crate::tui::images::{ImageRow, PREVIEW_PADDING, PREVIEW_ROWS};
+        for padded_row in 0..PREVIEW_ROWS + 2 * PREVIEW_PADDING {
             let mut line = transcript_gap_visual_line(width, state.theme);
             line.copyable = false;
-            line.image_row = Some(crate::tui::images::ImageRow {
-                path: path.clone(),
-                row,
-            });
+            line.image_row = padded_row
+                .checked_sub(PREVIEW_PADDING)
+                .filter(|row| *row < PREVIEW_ROWS)
+                .map(|row| ImageRow {
+                    path: path.clone(),
+                    row,
+                });
             // Replace the gap spans as well as the line style: span backgrounds
             // otherwise override the card background. Keep image rows text-free.
             line.line = Line::styled(
