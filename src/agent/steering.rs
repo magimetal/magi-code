@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{
+    Arc, Mutex, MutexGuard, TryLockError,
+    atomic::{AtomicBool, Ordering},
+};
 
 const MAX_PENDING_STEERING_MESSAGES: usize = 16;
 pub(crate) const STEERING_HEADER: &str = "Steering update from user while current run was active:";
@@ -6,11 +9,14 @@ pub(crate) const STEERING_HEADER: &str = "Steering update from user while curren
 #[derive(Clone, Debug)]
 pub(crate) struct AgentSteering {
     inner: Arc<Mutex<SteeringQueue>>,
+    closed: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Default)]
 struct SteeringQueue {
     messages: Vec<String>,
+    generation: u64,
+    reserved: Option<SteeringBatch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,28 +29,74 @@ pub(crate) struct SteeringQueued {
 pub(crate) struct SteeringBatch {
     pub(crate) text: String,
     pub(crate) count: usize,
+    generation: u64,
+}
+
+/// Owns a queued prefix until preparation persists it or the follow-up is abandoned.
+pub(crate) struct SteeringReservation {
+    steering: AgentSteering,
+    batch: SteeringBatch,
+}
+
+impl SteeringReservation {
+    pub(crate) fn text(&self) -> &str {
+        &self.batch.text
+    }
+}
+
+impl Drop for SteeringReservation {
+    fn drop(&mut self) {
+        let mut queue = self.steering.lock_queue();
+        if queue.reserved.as_ref() == Some(&self.batch) {
+            queue.reserved = None;
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SteeringRejected {
     Empty,
     Full { capacity: usize },
+    Closed,
+    Busy,
 }
 
 impl AgentSteering {
     pub(crate) fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(SteeringQueue::default())),
+            closed: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub(crate) fn try_enqueue(&self, text: String) -> Result<SteeringQueued, SteeringRejected> {
+        self.enqueue_with_queue(text, self.lock_queue())
+    }
+
+    pub(crate) fn try_enqueue_nonblocking(
+        &self,
+        text: String,
+    ) -> Result<SteeringQueued, SteeringRejected> {
+        let queue = match self.inner.try_lock() {
+            Ok(queue) => queue,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return Err(SteeringRejected::Busy),
+        };
+        self.enqueue_with_queue(text, queue)
+    }
+
+    fn enqueue_with_queue(
+        &self,
+        text: String,
+        mut queue: MutexGuard<'_, SteeringQueue>,
+    ) -> Result<SteeringQueued, SteeringRejected> {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Err(SteeringRejected::Empty);
         }
-
-        let mut queue = self.lock_queue();
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(SteeringRejected::Closed);
+        }
         if queue.messages.len() >= MAX_PENDING_STEERING_MESSAGES {
             return Err(SteeringRejected::Full {
                 capacity: MAX_PENDING_STEERING_MESSAGES,
@@ -55,50 +107,143 @@ impl AgentSteering {
         queue.messages.push(text);
         Ok(SteeringQueued {
             position,
-            pending_count: queue.messages.len(),
+            pending_count: queue.messages.len()
+                - queue.reserved.as_ref().map_or(0, |batch| batch.count),
         })
     }
 
     pub(crate) fn observe_collapsed(&self) -> Option<SteeringBatch> {
         let queue = self.lock_queue();
-        (!queue.messages.is_empty()).then(|| SteeringBatch {
+        (queue.reserved.is_none() && !queue.messages.is_empty()).then(|| SteeringBatch {
             text: collapse_steering_messages(&queue.messages),
             count: queue.messages.len(),
+            generation: queue.generation,
         })
     }
 
-    pub(crate) fn acknowledge(&self, count: usize) {
-        let mut queue = self.lock_queue();
-        let acknowledged = count.min(queue.messages.len());
-        queue.messages.drain(..acknowledged);
+    /// Atomically selects the current batch and excludes it from editor recall.
+    /// Dropping the owner releases unpersisted input on every early-return path.
+    pub(crate) fn reserve_collapsed(&self) -> Option<SteeringReservation> {
+        self.reserve_or_close(false)
     }
 
-    pub(crate) fn acknowledge_collapsed(&self, text: &str) -> bool {
+    /// Atomically claims late input or closes admission at child completion.
+    pub(crate) fn reserve_collapsed_or_close(&self) -> Option<SteeringReservation> {
+        self.reserve_or_close(true)
+    }
+
+    pub(crate) fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn reserve_or_close(&self, close_when_empty: bool) -> Option<SteeringReservation> {
         let mut queue = self.lock_queue();
-        let Some(count) = (1..=queue.messages.len())
-            .find(|count| collapse_steering_messages(&queue.messages[..*count]) == text)
-        else {
+        if queue.reserved.is_some() || queue.messages.is_empty() {
+            if close_when_empty && queue.messages.is_empty() {
+                self.close();
+            }
+            return None;
+        }
+        let batch = SteeringBatch {
+            text: collapse_steering_messages(&queue.messages),
+            count: queue.messages.len(),
+            generation: queue.generation,
+        };
+        queue.reserved = Some(batch.clone());
+        Some(SteeringReservation {
+            steering: self.clone(),
+            batch,
+        })
+    }
+
+    /// Restores raw queued input without waiting for an in-progress persistence write.
+    /// The callback runs under the queue lock and must not access this queue.
+    pub(crate) fn restore_pending_messages(
+        &self,
+        restore: impl FnOnce(&str) -> bool,
+    ) -> Result<bool, ()> {
+        let mut queue = match self.inner.try_lock() {
+            Ok(queue) => queue,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return Err(()),
+        };
+        let reserved_count = queue.reserved.as_ref().map_or(0, |batch| batch.count);
+        if queue.messages.len() == reserved_count {
+            return Ok(false);
+        }
+        if restore(&queue.messages[reserved_count..].join("\n")) {
+            queue.messages.truncate(reserved_count);
+            queue.generation += 1;
+        }
+        Ok(true)
+    }
+
+    /// Persists and removes only a still-current observed prefix. The callback must
+    /// not access this queue; recall stays nonblocking while persistence holds the lock.
+    pub(crate) fn persist_and_acknowledge<E>(
+        &self,
+        batch: &SteeringBatch,
+        persist: impl FnOnce() -> Result<(), E>,
+    ) -> Result<bool, E> {
+        let mut queue = self.lock_queue();
+        if queue.generation != batch.generation
+            || queue.reserved.is_some()
+            || batch.count == 0
+            || batch.count > queue.messages.len()
+            || collapse_steering_messages(&queue.messages[..batch.count]) != batch.text
+        {
+            return Ok(false);
+        }
+        persist()?;
+        queue.messages.drain(..batch.count);
+        queue.generation += 1;
+        Ok(true)
+    }
+
+    /// Called only after required initial-input persistence succeeds.
+    pub(crate) fn acknowledge_reserved_prompt(&self, text: &str) -> bool {
+        let mut queue = self.lock_queue();
+        let Some(batch) = queue.reserved.as_ref().filter(|batch| batch.text == text) else {
             return false;
         };
+        let count = batch.count;
         queue.messages.drain(..count);
+        queue.reserved = None;
+        queue.generation += 1;
         true
     }
 
     #[cfg(test)]
     pub(crate) fn drain_collapsed(&self) -> Option<String> {
         let batch = self.observe_collapsed()?;
-        self.acknowledge(batch.count);
-        Some(batch.text)
+        self.persist_and_acknowledge(&batch, || Ok::<_, std::convert::Infallible>(()))
+            .expect("infallible persistence")
+            .then_some(batch.text)
+    }
+
+    /// Display snapshot; None means persistence is busy, never an empty queue.
+    pub(crate) fn try_pending_count(&self) -> Option<usize> {
+        let queue = match self.inner.try_lock() {
+            Ok(queue) => queue,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        Some(queue.messages.len() - queue.reserved.as_ref().map_or(0, |batch| batch.count))
     }
 
     pub(crate) fn pending_count(&self) -> usize {
-        self.lock_queue().messages.len()
+        let queue = self.lock_queue();
+        queue.messages.len() - queue.reserved.as_ref().map_or(0, |batch| batch.count)
     }
 
     pub(crate) fn clear(&self) -> usize {
         let mut queue = self.lock_queue();
-        let count = queue.messages.len();
-        queue.messages.clear();
+        let reserved_count = queue.reserved.as_ref().map_or(0, |batch| batch.count);
+        let count = queue.messages.len() - reserved_count;
+        queue.messages.truncate(reserved_count);
+        if count > 0 {
+            queue.generation += 1;
+        }
         count
     }
 
@@ -132,6 +277,210 @@ fn collapse_steering_messages(messages: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn busy_persistence_does_not_block_enqueue_close_or_snapshot() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("accepted".into()).unwrap();
+        let batch = steering.observe_collapsed().unwrap();
+        let result = steering.persist_and_acknowledge(&batch, || {
+            assert_eq!(
+                steering.try_enqueue_nonblocking("retry".into()),
+                Err(SteeringRejected::Busy)
+            );
+            assert_eq!(steering.try_pending_count(), None);
+            steering.close();
+            Err::<(), _>("disk failed")
+        });
+        assert_eq!(result, Err("disk failed"));
+        assert_eq!(
+            steering.try_enqueue("too late".into()),
+            Err(SteeringRejected::Closed)
+        );
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                assert_eq!(text, "accepted");
+                true
+            }),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn reservation_excludes_only_preparing_prefix_from_recall_until_persisted() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("preparing".into()).unwrap();
+        let reservation = steering.reserve_collapsed().unwrap();
+        assert_eq!(steering.pending_count(), 0);
+        assert_eq!(
+            steering.restore_pending_messages(|_| panic!("reserved input cannot be recalled")),
+            Ok(false)
+        );
+        steering.try_enqueue("later".into()).unwrap();
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                assert_eq!(text, "later");
+                true
+            }),
+            Ok(true)
+        );
+        steering.try_enqueue("newer".into()).unwrap();
+        assert!(steering.acknowledge_reserved_prompt(reservation.text()));
+        drop(reservation);
+        assert_eq!(steering.pending_count(), 1);
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                assert_eq!(text, "newer");
+                true
+            }),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn abandoned_preparation_releases_unpersisted_input_for_recall() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("retry after failure".into()).unwrap();
+        let observed = steering.observe_collapsed().unwrap();
+        let reservation = steering.reserve_collapsed().unwrap();
+        assert_eq!(
+            steering.persist_and_acknowledge(&observed, || -> Result<(), ()> {
+                panic!("another consumer cannot persist reserved input")
+            }),
+            Ok(false)
+        );
+        assert_eq!(steering.clear(), 0);
+        assert!(!steering.acknowledge_reserved_prompt("wrong prompt"));
+        drop(reservation);
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                assert_eq!(text, "retry after failure");
+                true
+            }),
+            Ok(true)
+        );
+        assert!(steering.reserve_collapsed().is_none());
+    }
+
+    #[test]
+    fn old_reservation_drop_does_not_release_a_new_follow_up() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("same text".into()).unwrap();
+        let first = steering.reserve_collapsed().unwrap();
+        assert!(steering.acknowledge_reserved_prompt(first.text()));
+        steering.try_enqueue("same text".into()).unwrap();
+        let second = steering.reserve_collapsed().unwrap();
+        drop(first);
+        assert_eq!(
+            steering.restore_pending_messages(|_| panic!("new batch remains reserved")),
+            Ok(false)
+        );
+        drop(second);
+        assert_eq!(
+            steering.restore_pending_messages(|text| text == "same text"),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn recalled_batch_cannot_persist_or_remove_identical_new_messages() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("first".into()).unwrap();
+        steering.try_enqueue("second\nline".into()).unwrap();
+        let batch = steering.observe_collapsed().unwrap();
+        let mut restored = String::new();
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                restored = text.to_owned();
+                true
+            }),
+            Ok(true)
+        );
+        assert_eq!(restored, "first\nsecond\nline");
+        assert_eq!(steering.pending_count(), 0);
+        steering.try_enqueue("first".into()).unwrap();
+        steering.try_enqueue("second\nline".into()).unwrap();
+        assert_eq!(
+            steering.persist_and_acknowledge(&batch, || -> Result<(), ()> {
+                panic!("recalled input must not be persisted")
+            }),
+            Ok(false)
+        );
+        assert_eq!(steering.pending_count(), 2);
+    }
+
+    #[test]
+    fn editor_rejection_preserves_pending_batch_for_injection() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("keep this".into()).unwrap();
+        let batch = steering.observe_collapsed().unwrap();
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                assert_eq!(text, "keep this");
+                false
+            }),
+            Ok(true)
+        );
+        assert_eq!(steering.observe_collapsed(), Some(batch.clone()));
+        assert_eq!(
+            steering.persist_and_acknowledge(&batch, || Ok::<_, ()>(())),
+            Ok(true)
+        );
+        assert_eq!(steering.pending_count(), 0);
+    }
+
+    #[test]
+    fn persistence_failure_preserves_batch_and_recall_does_not_wait_for_write() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("retry this".into()).unwrap();
+        let batch = steering.observe_collapsed().unwrap();
+        assert_eq!(
+            steering.persist_and_acknowledge(&batch, || {
+                assert_eq!(
+                    steering.restore_pending_messages(|_| panic!("queue is busy")),
+                    Err(())
+                );
+                Err("write failed")
+            }),
+            Err("write failed")
+        );
+        assert_eq!(steering.observe_collapsed(), Some(batch.clone()));
+        assert_eq!(
+            steering.persist_and_acknowledge(&batch, || Ok::<_, ()>(())),
+            Ok(true)
+        );
+        assert_eq!(steering.pending_count(), 0);
+        assert_eq!(
+            steering.restore_pending_messages(|_| panic!("queue is empty")),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn changed_prefix_or_removed_batch_is_not_persisted_twice() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("one".into()).unwrap();
+        let batch = steering.observe_collapsed().unwrap();
+        let mut mismatched = batch.clone();
+        mismatched.text = "different input".into();
+        assert_eq!(
+            steering.persist_and_acknowledge(&mismatched, || -> Result<(), ()> {
+                panic!("mismatched input must not be persisted")
+            }),
+            Ok(false)
+        );
+        assert_eq!(
+            steering.persist_and_acknowledge(&batch, || Ok::<_, ()>(())),
+            Ok(true)
+        );
+        steering.try_enqueue("one".into()).unwrap();
+        assert_eq!(
+            steering.persist_and_acknowledge(&batch, || -> Result<(), ()> {
+                panic!("already consumed input must not be persisted")
+            }),
+            Ok(false)
+        );
+        assert_eq!(steering.pending_count(), 1);
+    }
 
     #[test]
     fn enqueue_single_message_drain_returns_header_and_message() {
@@ -231,7 +580,10 @@ mod tests {
         let batch = steering.observe_collapsed().unwrap();
 
         steering.try_enqueue("later".to_string()).unwrap();
-        steering.acknowledge(batch.count);
+        assert_eq!(
+            steering.persist_and_acknowledge(&batch, || Ok::<_, ()>(())),
+            Ok(true)
+        );
 
         assert_eq!(steering.pending_count(), 1);
         assert_eq!(

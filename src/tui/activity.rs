@@ -76,6 +76,32 @@ pub(crate) struct ActivityReasoningSummary {
     pub(crate) latest: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SubagentDisplayState {
+    pub(crate) context: Option<crate::tui::state::ContextUsageState>,
+    pub(crate) started: Option<std::time::Instant>,
+    pub(crate) elapsed: std::time::Duration,
+    pub(crate) finished: bool,
+}
+
+impl SubagentDisplayState {
+    pub(crate) fn observe_status(&mut self, status: ActivityStatus, now: std::time::Instant) {
+        if self.finished {
+            return;
+        }
+        if matches!(status, ActivityStatus::Running | ActivityStatus::Writing) {
+            self.started.get_or_insert(now);
+        }
+        if let Some(started) = self.started {
+            self.elapsed = now.saturating_duration_since(started);
+        }
+        self.finished = matches!(
+            status,
+            ActivityStatus::Success | ActivityStatus::Failed | ActivityStatus::Canceled
+        );
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ActivityNode {
     pub(crate) id: ActivityId,
@@ -93,6 +119,7 @@ pub(crate) struct ActivityNode {
     pub(crate) tool_detail: Option<crate::output::ToolActivityDetail>,
     pub(crate) hash_edit_tree_summary: Option<HashEditActivityTreeSummary>,
     pub(crate) metadata: ActivityMetadata,
+    pub(crate) subagent_display: SubagentDisplayState,
     pub(crate) usage: Option<crate::output::NormalizedUsageAggregate>,
     /// Display-only fallback; never changes the reported usage.
     pub(crate) last_known_cache_percent: Option<u64>,
@@ -1080,6 +1107,7 @@ mod tests {
             own_update_sequence: 0,
             preview: String::new(),
             preview_truncated: false,
+            subagent_display: SubagentDisplayState::default(),
             usage: None,
             last_known_cache_percent: None,
             last_known_latest_cache_percent: None,

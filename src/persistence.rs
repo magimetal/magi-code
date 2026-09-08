@@ -1,11 +1,10 @@
-use anyhow::Context;
 #[cfg(unix)]
 use std::os::raw::c_int;
 use std::{
     collections::HashMap,
     error::Error,
     fmt, fs,
-    io::{self, ErrorKind, Read, Write},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, TryLockError, Weak,
@@ -308,6 +307,49 @@ fn stale_lock_recovery_guard_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.recovery"))
 }
 
+/// Open without following a final symlink or blocking on a Unix FIFO.
+pub(crate) fn open_regular_file(path: &Path, write: bool) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(write);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err(std::io::Error::other("expected a regular file"));
+        }
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::other("expected a regular file"));
+    }
+    Ok(file)
+}
+
+pub(crate) fn read_regular_file_bounded(file: &fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
+    if file.metadata()?.len() > limit {
+        return Err(std::io::Error::other(format!(
+            "file exceeds read limit of {limit} bytes"
+        )));
+    }
+    let mut contents = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut contents)?;
+    if contents.len() as u64 > limit {
+        return Err(std::io::Error::other(format!(
+            "file exceeds read limit of {limit} bytes"
+        )));
+    }
+    Ok(contents)
+}
+
+const MAX_LOCK_BYTES: u64 = 4096;
+
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LockSnapshot {
@@ -327,22 +369,24 @@ struct LockSnapshot {
 #[cfg(unix)]
 impl LockSnapshot {
     fn read(path: &Path) -> anyhow::Result<Option<Self>> {
-        use std::os::unix::fs::MetadataExt;
-
-        let mut file = match fs::File::open(path) {
+        let file = match open_regular_file(path, false) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
+        Self::from_file(&file).map(Some)
+    }
+
+    fn from_file(file: &fs::File) -> anyhow::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
         let metadata = file.metadata()?;
-        let mut contents = Vec::new();
-        file.read_to_end(&mut contents)?;
-        Ok(Some(Self {
+        let contents = read_regular_file_bounded(file, MAX_LOCK_BYTES)?;
+        Ok(Self {
             dev: metadata.dev(),
             ino: metadata.ino(),
             modified: metadata.modified().ok(),
             contents,
-        }))
+        })
     }
 
     fn is_older_than(&self, max_age: Duration) -> bool {
@@ -359,18 +403,21 @@ impl LockSnapshot {
 #[cfg(not(unix))]
 impl LockSnapshot {
     fn read(path: &Path) -> anyhow::Result<Option<Self>> {
-        let mut file = match fs::File::open(path) {
+        let file = match open_regular_file(path, false) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
+        Self::from_file(&file).map(Some)
+    }
+
+    fn from_file(file: &fs::File) -> anyhow::Result<Self> {
         let metadata = file.metadata()?;
-        let mut contents = Vec::new();
-        file.read_to_end(&mut contents)?;
-        Ok(Some(Self {
+        let contents = read_regular_file_bounded(file, MAX_LOCK_BYTES)?;
+        Ok(Self {
             modified: metadata.modified().ok(),
             contents,
-        }))
+        })
     }
 
     fn is_older_than(&self, max_age: Duration) -> bool {
@@ -474,17 +521,20 @@ fn renew_loop(path: PathBuf, owner: LockSnapshot, stop: Arc<AtomicBool>) {
         if stop.load(Ordering::Acquire) {
             break;
         }
-        // Only renew while we still own this exact lock file; stop silently if replaced.
-        let Ok(Some(current)) = LockSnapshot::read(&path) else {
+        if renew_owned_lock(&path, &owner).is_err() {
             break;
-        };
-        if !current.same_file_and_contents(&owner) {
-            break;
-        }
-        if let Ok(file) = fs::OpenOptions::new().write(true).open(&path) {
-            let _ = file.set_modified(SystemTime::now());
         }
     }
+}
+
+fn renew_owned_lock(path: &Path, owner: &LockSnapshot) -> anyhow::Result<()> {
+    let file = open_regular_file(path, true)?;
+    let current = LockSnapshot::from_file(&file)?;
+    if !current.same_file_and_contents(owner) {
+        anyhow::bail!("lock ownership changed");
+    }
+    file.set_modified(SystemTime::now())?;
+    Ok(())
 }
 
 impl Drop for LeaseRenewer {
@@ -670,210 +720,6 @@ fn atomic_write_with_permissions_and_parent_sync(
         source: error,
     })?;
     Ok(())
-}
-/// Writes a file without replacing an existing path. An existing regular file is reused only
-/// when its bytes match exactly and, on Unix, its permission mode matches `unix_mode`; symlinks
-/// and other non-regular paths are conflicts.
-pub(crate) fn atomic_write_no_clobber_with_permissions(
-    path: &Path,
-    bytes: &[u8],
-    #[allow(unused_variables)] unix_mode: Option<u32>,
-) -> anyhow::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("target path has no parent: {}", path.display()))?;
-    fs::create_dir_all(parent)?;
-
-    match fs::symlink_metadata(path) {
-        Ok(_) => return reuse_no_clobber_file(path, bytes, parent, unix_mode),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to inspect existing file {}", path.display()));
-        }
-    }
-
-    let temp = temp_path(path);
-    let mut temp_guard = TempFileCleanupGuard::new(temp.clone());
-    #[cfg(unix)]
-    let target_mode = unix_mode;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(target_mode.unwrap_or(0o666));
-    }
-    let mut file = options
-        .open(&temp)
-        .with_context(|| format!("failed to create temporary file {}", temp.display()))?;
-    file.write_all(bytes)
-        .with_context(|| format!("failed to write temporary file {}", temp.display()))?;
-    file.flush()
-        .with_context(|| format!("failed to flush temporary file {}", temp.display()))?;
-    #[cfg(unix)]
-    if let Some(mode) = target_mode {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(mode))?;
-    }
-    file.sync_all()
-        .with_context(|| format!("failed to sync temporary file {}", temp.display()))?;
-    drop(file);
-
-    match fs::hard_link(&temp, path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            return finish_no_clobber_collision(
-                &temp,
-                path,
-                bytes,
-                parent,
-                unix_mode,
-                &mut temp_guard,
-            );
-        }
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to publish no-clobber file {}", path.display()));
-        }
-    }
-
-    fs::remove_file(&temp)
-        .with_context(|| format!("failed to remove temporary file {}", temp.display()))?;
-    sync_parent_dir(parent).with_context(|| {
-        format!(
-            "failed to sync parent directory {} after publishing {}",
-            parent.display(),
-            path.display()
-        )
-    })?;
-    temp_guard.disarm();
-    Ok(())
-}
-
-fn finish_no_clobber_collision(
-    temp: &Path,
-    path: &Path,
-    bytes: &[u8],
-    parent: &Path,
-    unix_mode: Option<u32>,
-    temp_guard: &mut TempFileCleanupGuard,
-) -> anyhow::Result<()> {
-    let reuse_result = reuse_no_clobber_file(path, bytes, parent, unix_mode);
-    let cleanup_result = match fs::remove_file(temp) {
-        Ok(()) => {
-            let sync_result = sync_parent_dir(parent).with_context(|| {
-                format!(
-                    "failed to sync parent directory {} after cleaning temporary file for {}",
-                    parent.display(),
-                    path.display()
-                )
-            });
-            temp_guard.disarm();
-            sync_result
-        }
-        Err(error) => Err(error)
-            .with_context(|| format!("failed to remove temporary file {}", temp.display())),
-    };
-
-    match reuse_result {
-        Err(error) => Err(error),
-        Ok(()) => cleanup_result,
-    }
-}
-
-fn reuse_no_clobber_file(
-    path: &Path,
-    bytes: &[u8],
-    parent: &Path,
-    #[allow(unused_variables)] unix_mode: Option<u32>,
-) -> anyhow::Result<()> {
-    let metadata = fs::symlink_metadata(path).with_context(|| {
-        format!(
-            "failed to inspect existing no-clobber file {}",
-            path.display()
-        )
-    })?;
-    if !metadata.file_type().is_file() {
-        anyhow::bail!(
-            "cannot reuse no-clobber file {}: existing path is not a regular file",
-            path.display()
-        );
-    }
-
-    let mut file = open_existing_file_without_following_symlink(path)
-        .with_context(|| format!("failed to open existing no-clobber file {}", path.display()))?;
-    let current = fs::symlink_metadata(path).with_context(|| {
-        format!(
-            "failed to recheck existing no-clobber file {}",
-            path.display()
-        )
-    })?;
-    if !current.file_type().is_file() {
-        anyhow::bail!(
-            "cannot reuse no-clobber file {}: existing path is not a regular file",
-            path.display()
-        );
-    }
-    #[cfg(unix)]
-    if let Some(expected_mode) = unix_mode {
-        use std::os::unix::fs::PermissionsExt;
-        let expected_mode = expected_mode & 0o777;
-        let actual_mode = current.permissions().mode() & 0o777;
-        if actual_mode != expected_mode {
-            anyhow::bail!(
-                "cannot reuse no-clobber file {}: existing regular file has different permissions (expected {expected_mode:04o}, found {actual_mode:04o})",
-                path.display()
-            );
-        }
-    }
-    if !file.metadata()?.is_file() {
-        anyhow::bail!(
-            "cannot reuse no-clobber file {}: existing path is not a regular file",
-            path.display()
-        );
-    }
-
-    let mut existing = Vec::new();
-    file.read_to_end(&mut existing)
-        .with_context(|| format!("failed to read existing no-clobber file {}", path.display()))?;
-    if existing != bytes {
-        anyhow::bail!(
-            "cannot reuse no-clobber file {}: existing regular file has different contents",
-            path.display()
-        );
-    }
-    file.sync_all()
-        .with_context(|| format!("failed to sync existing no-clobber file {}", path.display()))?;
-    sync_parent_dir(parent).with_context(|| {
-        format!(
-            "failed to sync parent directory {} for existing no-clobber file {}",
-            parent.display(),
-            path.display()
-        )
-    })?;
-    Ok(())
-}
-
-fn open_existing_file_without_following_symlink(path: &Path) -> io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(no_follow_flag());
-    }
-    options.open(path)
-}
-
-#[cfg(all(unix, target_os = "linux"))]
-fn no_follow_flag() -> i32 {
-    0x20000
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn no_follow_flag() -> i32 {
-    0x100
 }
 
 #[cfg(unix)]
@@ -1078,33 +924,6 @@ mod tests {
             assert!(guard_path.exists());
         }
         assert!(!guard_path.exists());
-    }
-
-    #[test]
-    fn no_clobber_collision_reuses_existing_file_and_cleans_temp() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("settings.json");
-        let temp = dir.path().join(".settings.tmp");
-        let bytes = b"existing settings";
-        fs::write(&path, bytes).expect("write existing target");
-        fs::write(&temp, bytes).expect("write temporary file");
-        let mut temp_guard = TempFileCleanupGuard::new(temp.clone());
-
-        finish_no_clobber_collision(&temp, &path, bytes, dir.path(), None, &mut temp_guard)
-            .expect("matching target should be reused");
-
-        assert_eq!(fs::read(&path).expect("read target"), bytes);
-        assert!(
-            !temp.exists(),
-            "collision cleanup left an orphaned temp file"
-        );
-
-        fs::write(&temp, b"not an orphan").expect("write sentinel");
-        drop(temp_guard);
-        assert_eq!(
-            fs::read(&temp).expect("disarmed guard leaves sentinel"),
-            b"not an orphan"
-        );
     }
 
     #[test]
@@ -1354,5 +1173,55 @@ mod tests {
                 .expect("recover")
         );
         assert!(!lock.exists(), "unrenewed lock must be recovered");
+    }
+}
+
+#[cfg(test)]
+mod bounded_lock_tests {
+    use super::*;
+
+    #[test]
+    fn oversized_lock_is_rejected_without_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lock");
+        fs::write(&path, vec![b'x'; MAX_LOCK_BYTES as usize + 1]).unwrap();
+        assert!(LockSnapshot::read(&path).is_err());
+        assert!(recover_stale_lock(&path).is_err());
+        assert!(path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_and_symlink_replacements_do_not_block_or_renew() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lock");
+        fs::write(&path, "pid=1\ntoken=original\n").unwrap();
+        let owner = LockSnapshot::read(&path).unwrap().unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let started = Instant::now();
+        assert!(LockSnapshot::read(&path).is_err());
+        assert!(renew_owned_lock(&path, &owner).is_err());
+        assert!(remove_owned_lock_file(&path, &owner).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        fs::remove_file(&path).unwrap();
+        let target = dir.path().join("target");
+        fs::write(&target, "untouched").unwrap();
+        let modified = fs::metadata(&target).unwrap().modified().unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(LockSnapshot::read(&path).is_err());
+        assert!(renew_owned_lock(&path, &owner).is_err());
+        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, "replacement").unwrap();
+        assert!(renew_owned_lock(&path, &owner).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "replacement");
     }
 }

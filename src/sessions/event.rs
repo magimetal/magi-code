@@ -30,6 +30,7 @@ pub(crate) enum SessionEventKind {
     SubdirInstructionLoad,
     TtsrInjection,
     SessionUsage,
+    SessionActiveTime,
 }
 
 impl SessionEventKind {
@@ -59,6 +60,7 @@ impl SessionEventKind {
             Self::SubdirInstructionLoad => "subdir_instruction_load",
             Self::TtsrInjection => "ttsr_injection",
             Self::SessionUsage => "session_usage",
+            Self::SessionActiveTime => "session_active_time",
         }
     }
 
@@ -88,6 +90,7 @@ impl SessionEventKind {
             "subdir_instruction_load" => Some(Self::SubdirInstructionLoad),
             "ttsr_injection" => Some(Self::TtsrInjection),
             "session_usage" => Some(Self::SessionUsage),
+            "session_active_time" => Some(Self::SessionActiveTime),
             _ => None,
         }
     }
@@ -110,6 +113,7 @@ impl SessionEventKind {
                 | Self::SubdirInstructionLoad
                 | Self::TtsrInjection
                 | Self::SessionUsage
+                | Self::SessionActiveTime
         )
     }
 }

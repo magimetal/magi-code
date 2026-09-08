@@ -1,6 +1,116 @@
 use super::*;
 
 #[test]
+fn durable_full_text_repairs_missing_chunks_across_tool_continuations() {
+    for status in ["complete", "cancelled", "failed"] {
+        for lost_output in [false, true] {
+            for final_chunk in ["", "first", "first segment. again λ\n\nFinal paragraph."] {
+                let temp = TempDir::new().unwrap();
+                let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+                let session = manager.create().unwrap();
+                append_test_event(
+                    &session,
+                    temp.path(),
+                    "user_input",
+                    json!({"text":"question"}),
+                );
+                for (call_id, text) in [("call_1", "first segment."), ("call_2", "second segment.")]
+                {
+                    append_test_event(
+                        &session,
+                        temp.path(),
+                        "assistant_chunk",
+                        json!({"text": if lost_output { text } else { "" }}),
+                    );
+                    if !lost_output {
+                        // A full segment record can survive a failed chunk append.
+                        append_test_event(
+                            &session,
+                            temp.path(),
+                            "assistant_output",
+                            json!({"text":text}),
+                        );
+                    }
+                    append_test_event(
+                        &session,
+                        temp.path(),
+                        "tool_call",
+                        json!({
+                            "id":call_id, "name":"read", "arguments":{}
+                        }),
+                    );
+                    append_test_event(
+                        &session,
+                        temp.path(),
+                        "tool_result",
+                        json!({
+                            "call_id":call_id,
+                            "result":{"tool_name":"read", "success":true, "content":"ok"}
+                        }),
+                    );
+                }
+                append_test_event(
+                    &session,
+                    temp.path(),
+                    "assistant_chunk",
+                    json!({"text":final_chunk}),
+                );
+                let final_text = "first segment. again λ\n\nFinal paragraph.";
+                if !lost_output {
+                    append_test_event(
+                        &session,
+                        temp.path(),
+                        "assistant_output",
+                        json!({"text":final_text}),
+                    );
+                }
+                // provider_stream adds separators to cumulative output, not durable chunks.
+                append_test_event(
+                    &session,
+                    temp.path(),
+                    "turn_status",
+                    json!({
+                        "status":status,
+                        "assistant_text":format!("first segment.\n\nsecond segment.\n\n{final_text}")
+                    }),
+                );
+                let replay = build_conversation_replay(Some(&session)).unwrap();
+                let ordered: Vec<_> = replay
+                    .items
+                    .iter()
+                    .map(|item| match item {
+                        ProviderConversationItem::Message(message) => {
+                            format!("{:?}:{}", message.role, message.content)
+                        }
+                        ProviderConversationItem::ResponseItem(item) => {
+                            format!("call:{}", item["call_id"].as_str().unwrap())
+                        }
+                        ProviderConversationItem::ToolResult(result) => {
+                            format!("result:{}:{}", result.call_id, result.output)
+                        }
+                        other => panic!("unexpected replay item: {other:?}"),
+                    })
+                    .collect();
+                assert_eq!(
+                    ordered,
+                    [
+                        "User:question",
+                        "Assistant:first segment.",
+                        "call:call_1",
+                        "result:call_1:ok",
+                        "Assistant:second segment.",
+                        "call:call_2",
+                        "result:call_2:ok",
+                        "Assistant:first segment. again λ\n\nFinal paragraph.",
+                    ],
+                    "{status}, lost_output={lost_output}, final_chunk={final_chunk:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn conversation_replay_drops_incomplete_marked_user_only_turn() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -59,7 +169,7 @@ fn full_conversation_replay_reads_all_provider_visible_events_in_order() {
             json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file contents"}}),
         ),
         ("assistant_chunk", json!({"text":"Found it."})),
-        ("assistant_output", json!({"text":"I'll read.Found it."})),
+        ("assistant_output", json!({"text":"Found it."})),
         ("user_input", json!({"text":"next request"})),
     ] {
         session
@@ -118,10 +228,7 @@ fn auto_recovery_continue_replays_inside_active_turn() {
             json!({"text":"Continue", "auto_recovery": true, "reason":"incomplete_semantic_progress_timeout"}),
         ),
         ("assistant_chunk", json!({"text":" final answer"})),
-        (
-            "assistant_output",
-            json!({"text":"partial answer final answer"}),
-        ),
+        ("assistant_output", json!({"text":" final answer"})),
     ] {
         append_test_event(&session, temp.path(), event_type, payload);
     }
@@ -258,7 +365,7 @@ fn mid_run_steering_user_input_preserves_preceding_tool_lifecycle_on_replay() {
             json!({"text":"Steering update from user while current run was active:\n\nstay focused"}),
         ),
         ("assistant_chunk", json!({"text":"Done."})),
-        ("assistant_output", json!({"text":"I'll read.Done."})),
+        ("assistant_output", json!({"text":"Done."})),
     ] {
         append_test_event(&session, temp.path(), event_type, payload);
     }
@@ -327,7 +434,7 @@ fn normal_user_input_after_completed_tool_turn_still_starts_new_replay_turn() {
             "tool_result",
             json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file contents"}}),
         ),
-        ("assistant_output", json!({"text":"I'll read. Done."})),
+        ("assistant_output", json!({"text":" Done."})),
         ("user_input", json!({"text":"next normal request"})),
     ] {
         append_test_event(&session, temp.path(), event_type, payload);
@@ -342,6 +449,7 @@ fn normal_user_input_after_completed_tool_turn_still_starts_new_replay_turn() {
             assistant_message("I'll read."),
             ProviderConversationItem::ResponseItem(call_item),
             tool_result("call_1", "read", "file contents"),
+            assistant_message(" Done."),
             user_message("next normal request"),
         ]
     );
@@ -383,10 +491,7 @@ fn multiple_mid_run_steering_inputs_across_tool_boundaries_replay_in_provider_or
             json!({"text":"Steering update from user while current run was active:\n\nsteering two"}),
         ),
         ("assistant_chunk", json!({"text":"Finished."})),
-        (
-            "assistant_output",
-            json!({"text":"Read first.Run command.Finished."}),
-        ),
+        ("assistant_output", json!({"text":"Finished."})),
     ] {
         append_test_event(&session, temp.path(), event_type, payload);
     }

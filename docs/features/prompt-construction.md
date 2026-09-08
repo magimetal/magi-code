@@ -157,7 +157,7 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 - Override prompt fragments in `$MC_HOME/prompts/<fragment>.md`.
 - Add skills under `$MC_HOME/skills`, configured absolute paths, or repo `.agents/skills`.
 - Add subagent identity profiles under `$MC_HOME/subagents`.
-- Add primary-agent profiles under `$MC_HOME/primary-agents`; the selected primary-agent body is appended only to the main assistant system prompt, not child subagent prompts.
+- Add primary-agent profiles under `$MC_HOME/agents`; the selected primary-agent body is appended only to the main assistant system prompt, not child subagent prompts.
 
 ## Invariants
 

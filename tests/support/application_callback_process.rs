@@ -1042,7 +1042,7 @@ fn application_callback_source_capture_rejects_unsafe_files_and_keeps_exact_iden
     fs::write(
         fixture.root.join("settings.json"),
         json!({"schema_version":2,
-        "skills":{"disabled":["catalog_skill", "absent_skill"]}})
+        "knowledge":{"skills":{"disabled":["catalog_skill", "absent_skill"]}}})
         .to_string(),
     )
     .unwrap();

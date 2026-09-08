@@ -70,6 +70,22 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         transcript_scroll_view_content_width(text_area).max(1),
         text_area.height,
     );
+    for (row, image_row) in &visible.image_rows {
+        if *row >= visible.scroll_offset {
+            let y = row - visible.scroll_offset;
+            if y < usize::from(text_area.height) {
+                state.images.borrow_mut().place_row(
+                    image_row,
+                    Rect::new(
+                        text_area.x,
+                        text_area.y + y as u16,
+                        transcript_scroll_view_content_width(text_area),
+                        1,
+                    ),
+                );
+            }
+        }
+    }
     // Projection uses reverse tail distance; widget state uses top-origin offset
     // within bounded projection. Keep these authorities separate.
     state
@@ -943,6 +959,7 @@ mod tests {
         let keyboard = "\u{2328}\u{FE0F}";
         let copy_text = format!("x{family}{keyboard}e\u{0301}z");
         let visual_line = crate::tui::transcript_cards::TranscriptVisualLine {
+            image_row: None,
             status_indicators: Vec::new(),
             line: Line::from(vec![Span::styled(
                 copy_text.clone(),

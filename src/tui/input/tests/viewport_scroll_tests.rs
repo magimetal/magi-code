@@ -351,10 +351,6 @@ fn picker_viewports_follow_each_modal_list_header() {
             .subagents_modal
             .expect("subagents viewport")
             .visible_rows,
-        viewports
-            .models_modal
-            .expect("models viewport")
-            .visible_rows,
     ] {
         assert_eq!(mcp_rows, rows.saturating_add(1));
     }
@@ -369,7 +365,6 @@ fn picker_viewports_are_safe_at_and_below_modal_minimum() {
     assert!(below_minimum.mcp_modal.is_none());
     assert!(below_minimum.tools_modal.is_none());
     assert!(below_minimum.subagents_modal.is_none());
-    assert!(below_minimum.models_modal.is_none());
 
     let usable =
         crate::tui::viewports::key_viewports(ratatui::layout::Rect::new(0, 0, 12, 12), &state);
@@ -378,7 +373,6 @@ fn picker_viewports_are_safe_at_and_below_modal_minimum() {
         usable.mcp_modal,
         usable.tools_modal,
         usable.subagents_modal,
-        usable.models_modal,
     ] {
         assert!(viewport.is_some_and(|viewport| viewport.visible_rows > 0));
     }
@@ -394,7 +388,6 @@ fn picker_viewports_match_rendered_list_area_at_minimum_sizes() {
         exact_minimum.mcp_modal,
         exact_minimum.tools_modal,
         exact_minimum.subagents_modal,
-        exact_minimum.models_modal,
         exact_minimum.theme_picker,
     ] {
         assert!(viewport.is_none());
@@ -402,12 +395,11 @@ fn picker_viewports_match_rendered_list_area_at_minimum_sizes() {
 
     type ListArea = fn(ratatui::layout::Rect) -> Option<ratatui::layout::Rect>;
 
-    let cases: [(&str, ListArea); 5] = [
+    let cases: [(&str, ListArea); 4] = [
         ("skills", crate::tui::render::skills_modal_list_area),
         ("mcp", crate::tui::render::mcp_modal_list_area),
         ("tools", crate::tui::render::tools_modal_list_area),
         ("subagents", crate::tui::render::subagents_modal_list_area),
-        ("models", crate::tui::render::models_modal_list_area),
     ];
     for (name, list_area) in cases {
         let (first_height, rendered_area) = (5..=40)
@@ -428,7 +420,6 @@ fn picker_viewports_match_rendered_list_area_at_minimum_sizes() {
             "mcp" => viewports.mcp_modal,
             "tools" => viewports.tools_modal,
             "subagents" => viewports.subagents_modal,
-            "models" => viewports.models_modal,
             _ => unreachable!(),
         };
         assert_eq!(

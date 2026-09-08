@@ -14,6 +14,45 @@ Use `$MC_HOME/settings.json` (otherwise `~/.magi-code/settings.json`) for global
 
 Keep API keys, OAuth/refresh tokens, account ids, bearer headers, auth metadata, and primary-agent prompt bodies out of settings. See [Provider authentication](provider-authentication.md) for login and credential storage.
 
+## Edit settings in Mission Control
+
+Run `/settings` to open the editor. It starts in **Global** scope; **Project** shows project overrides together with inherited global values. The paths above apply. Only changed fields are written, and only after an explicit save. Restart magi-code to apply saved changes; they do not refresh the running session.
+
+| Tab | Settings |
+| --- | --- |
+| Context | **Compaction:** automatic compaction, auto-compact thresholds, subagent auto compact limit, and compaction provider/model overrides. **Fallback context:** fallback context budgets. **Skill directories:** additional skill directories. |
+| Agent settings | **Subagents:** outside-project access and nesting depth. **Side agent:** separate conversation provider/model. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
+| Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
+| Tools | **Output compression:** compress tool output. **View image:** image access/size limits and image provider/model. |
+| Other | **Integrations:** Herdr. **Appearance:** subagent card rows and whether file autocomplete respects gitignore. |
+
+Category headings are not selectable. The modal keeps the same height across tabs and value edits, sized for the longest tab including heading rows and limited by terminal height. Short terminals scroll the field list to keep the selection visible.
+
+Opening Models shows the existing cached catalog without requesting a refresh. If no models are cached, the empty list prompts you to use **Refresh catalog**. Only Enter on that button or a click requests a refresh from this tab. The application's separate startup catalog loading is unchanged.
+
+In Models, Up/Down selects the refresh button or a model; Enter activates it. Clicking the button refreshes through the existing catalog path without discarding drafts. Click a model to toggle its draft checkbox, or use the mouse wheel to scroll. Refresh is disabled while its worker runs; failures and stale-cache notices appear below the list. Model counts never enlarge the modal.
+
+| Key | Action |
+| --- | --- |
+| `Tab` | Next tab. Shift-Tab is ignored. |
+| `Up` / `Down` | Select a field. |
+| `Enter` / `Space` | Toggle a checkbox, edit a value, or open a model picker. |
+| `Enter` while editing | Accept the value into the draft; does not save. |
+| `Esc` while editing | Cancel that value edit. |
+| `Ctrl-S` outside a value edit | Validate and save all changed fields across tabs. |
+| `Ctrl-G` outside a value edit | Switch Global / Project; blocked while changes are unsaved. |
+| `Esc` outside a value edit | Close; with unsaved changes, press again to discard. Any other key cancels discard confirmation. |
+
+Field help gives valid values and blank-value behavior. Separate skill directories with semicolons; blank clears the list. Invalid settings are not saved. Credentials and arbitrary JSON are not editable here; use `/login` for authentication, `/theme` for colors, and the settings file for fields not listed.
+
+Compaction, Side agent, Summary, Session titles, and View image each have one model picker. Up/Down selects one enabled cached model; Home/End jumps to the first/last choice. Enter accepts into the draft, then Ctrl-S saves both provider and model together. Esc cancels; Tab or Ctrl-G cancels the unaccepted choice before navigating. Choices respect the current scope's unsaved Models-tab toggles, without refreshing on entry. Existing disabled or missing selections still display their stored values but are not selectable options.
+
+Compaction and Summary offer **Use active conversation model**; Side agent offers **Use primary provider/model**; View image offers **No image model override**. Title selection can be cleared only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** is the automatic compaction count cap per run, including main-agent runs; blank uses 4 and 0 removes the cap.
+
+The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Both default unset, inheriting the primary provider/model when a side session is created, not on every turn. Saved changes require restart, including before a later `/reset` uses them.
+
+## Settings file example
+
 A small global settings file:
 
 ```json
@@ -44,10 +83,11 @@ Highest priority first:
 Exceptions:
 
 - `agent.fast` and `interface.appearance` are global-only. Project values cannot override them in either direction.
+- MCP definitions come from `.mcp.json`, not settings. `capabilities.mcp_approvals` is global-only; project settings cannot grant approval.
 - Color follows `interface.no_color` > `NO_COLOR` > terminal detection. Unicode and animation settings are separate from color.
 - Codex requires its OAuth record and ignores API keys. Anthropic checks `ANTHROPIC_API_KEY`, then its saved API-key record; it ignores `--api-key`, `MC_API_KEY`, and OpenAI keys. A custom provider with `api_key_env_var` reads only that named variable.
 
-Objects merge recursively; arrays and scalars replace existing values. `capabilities.mcp` and `providers.custom` combine their keys, with the project value winning for the same key. For example:
+Objects merge recursively; arrays and scalars replace existing values. `providers.custom` combines keys with project values taking precedence. MCP definitions follow a separate whole-server replacement rule below. For example:
 
 Global settings:
 
@@ -77,7 +117,7 @@ Project settings:
 
 The result uses `openai-codex/repo-model`, keeps global Fast on and Bash absolute paths enabled, disables shell expansion, and clears the disabled-subagent list for this cwd.
 
-Startup does not create project settings. In Mission Control, `/skills`, `/tools`, `/subagents`, and `/models` use `Tab` to select Global or Project scope and create the project file on its first mutation. Most other settings/CLI writes remain global. Invalid project JSON fails startup with the local file path.
+Startup does not create project settings. In Mission Control, `/skills`, `/tools`, and `/subagents` use `Tab` to select Global or Project scope; `/settings` uses `Ctrl-G`. The project file is created on its first saved change. Most other settings/CLI writes remain global. Invalid project JSON fails startup with the local file path.
 
 ## Model and provider options
 
@@ -86,9 +126,10 @@ Startup does not create project settings. In Mission Control, `/skills`, `/tools
 | `agent.model.thinking_level` | JSON values: `default`, `low`, `medium`, `high`, `x_high`, `max`; available levels depend on the model. Unsupported selections clamp to `default`, which sends no explicit reasoning-effort parameter. |
 | `agent.fast.enabled` | Boolean, default `false`, global-only. `/fast` saves it while preserving unrelated/unknown fields. Applies to eligible primary turns, subagents, and blocking manual/automatic compaction; excludes session titles. |
 | `providers.openai_codex.text_verbosity` | `low` (default), `medium`, `high`; Codex-only legacy `text.verbosity` hint. |
+| `providers.openai_codex.experimental_reasoning_updates` | Boolean, default `false`. Opts primary `gpt-6-astra` conversations into experimental in-history reasoning updates. Codex support is unverified; disable if rejected. |
 | `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`; overrides the legacy Codex value. Custom Responses providers require this value and both Responses/verbosity capabilities or omit the field. |
 | `providers.anthropic.cache_ttl` | Optional `"5m"` or `"1h"`; omission sends no cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
-| `providers.catalog.disabled` | Canonical `provider/model` ids, usually saved by `/models`. `/setmodel` marks and blocks these models without switching the active one; CLI `--model` bypasses the list. |
+| `providers.catalog.disabled` | Canonical `provider/model` ids, saved by `/settings` → Models. After restart, `/model` filters and blocks these models without switching the active one; CLI `--model` bypasses the list. |
 | `agent.primary_agent` | Profile id selected in Mission Control, or `null` for `None`; never the prompt body. |
 
 Thinking controls effort, not access to hidden reasoning, encrypted reasoning, chain-of-thought, or raw provider payloads. Known model profiles protect supported levels from generic catalog booleans:
@@ -99,6 +140,16 @@ Thinking controls effort, not access to hidden reasoning, encrypted reasoning, c
 - Exact catalog `reasoning.efforts` metadata can provide custom-provider levels; legacy boolean reasoning metadata gives generic `default|low|medium|high` only for otherwise unknown models. Anthropic `high`/`max` maps to Messages API thinking budgets; `default` omits thinking.
 
 Verbosity affects visible detail, output size, latency, and cost, not reasoning effort, tool calls, hard output-token limits, or exact length. It does not reveal hidden/encrypted reasoning. See [Provider authentication](provider-authentication.md#fast-mode) for Fast tier selection and entitlement limits.
+
+### Reasoning changes during a conversation
+
+For primary `gpt-6-astra` conversations, changing an explicit effort keeps the original request-level effort and inserts a `configuration_update` before the next user message. This avoids changing the earlier reasoning configuration in the cached prefix; cache hits are not guaranteed.
+
+Automatic support requires a custom provider with `base_url: "https://api.openai.com/v1"`, `use_responses_endpoint: true`, and the default `gpt-like` reasoning protocol. Other models, proxies, Chat Completions, subagents, and auxiliary requests keep ordinary request-level effort behavior. Codex requires the separate experimental opt-in above, also limited to `gpt-6-astra`.
+
+Selections are saved with user messages in session JSONL. Resume reconstructs each provider/model baseline and ordered changes; unchanged effort and tool continuations add no update. Local compaction starts a new baseline at the retained prefix while keeping the selected effort for the next request. Returning to `default` also resets the baseline and removes earlier updates from the outgoing history, sacrificing that cache continuity rather than guessing a provider default. Older sessions establish their first baseline on the next recorded selection.
+
+The [OpenAI reasoning guide](https://developers.openai.com/api/docs/guides/reasoning.md#change-reasoning-mid-conversation) documents this input format and disallows adjacent updates, automatic API compaction/truncation, and standalone `/responses/compact`. This implementation uses local compaction, not those API features. Codex support has not been established by that documentation or live testing.
 
 ### Custom providers
 
@@ -265,36 +316,31 @@ Use `EXA_API_KEY` only for Exa-backed `web` operations. Never put it in settings
 
 ### MCP servers
 
-`capabilities.mcp` supports stdio and Streamable HTTP tool servers:
+Define servers under `mcpServers` in `CONFIG_DIR/.mcp.json` (resolved `MC_HOME`, default `~/.magi-code`), then `cwd/.mcp.json`. Only these locations are loaded; a same-name project server replaces the whole global definition. This is the Claude `.mcp.json` convention, not a universal MCP specification.
 
 ```json
 {
-  "capabilities": { "mcp": {
+  "mcpServers": {
     "filesystem": {
-      "type": "stdio", "command": "node", "args": ["/path/to/server.js"],
-      "env": { "MCP_ROOT": "/tmp/mcp-root" }, "enabled": true, "timeout": 30
+      "command": "node", "args": ["${MCP_SERVER_DIR}/server.js"],
+      "env": { "MCP_ROOT": "${MCP_ROOT:-/tmp/mcp-root}" }
     },
     "remote_search": {
       "type": "http", "url": "https://mcp.example.com/mcp",
-      "headers": { "Authorization": "{env:MCP_REMOTE_SEARCH_TOKEN}", "X-Team": "platform" },
-      "enabled": true, "timeout": 30
-    },
-    "oauth_search": {
-      "type": "http", "url": "https://mcp.example.com/mcp",
-      "oauth": { "client_id": "your-client-id", "scopes": ["read", "tools"], "authorization_server": "https://auth.example.com" },
-      "enabled": true, "timeout": 30
+      "headers": { "Authorization": "Bearer ${MCP_REMOTE_SEARCH_TOKEN}" }
     }
-  } }
+  }
 }
 ```
 
-- Stdio accepts `type`, `command`, optional `args`, non-secret `env`, `enabled`, and `timeout`. Children receive `PATH` plus the Windows startup baseline, then the explicit overlay. Do not put credentials in `env`.
-- HTTP accepts `type: "http"`, `url`, optional `headers`/`oauth`, `enabled`, and `timeout`. Remote server/OAuth URLs require HTTPS; HTTP is limited to `localhost`, `127.0.0.0/8`, and `[::1]`. URL userinfo and redirects are rejected.
-- Sensitive header names (`Authorization`, `Proxy-Authorization`, or names containing `token`, `secret`, or `api-key`) require `{env:VAR_NAME}`. Non-sensitive headers may use literals; all header values are redacted in output.
-- OAuth settings contain public/placeholder `client_id`, `scopes`, and optional `authorization_server`. OAuth excludes static `Authorization`/`Proxy-Authorization`. `magi-code mcp login <server>` stores protected tokens in `$MC_HOME/mcp-tokens/<server>.json`, not settings. Never store client secrets, access/refresh tokens, auth codes, PKCE verifier/state, or bearer headers in settings.
-- Qualified tool names are exactly `mcp__<server>__<tool>`, at most 64 UTF-8 bytes. Both components are nonempty ASCII letters/digits/`_`/`-`, with no `__`; server ids cannot end in `_`, but tool names may.
+- `type` defaults to `stdio`; `http` means Streamable HTTP. Legacy `sse` is explicitly rejected.
+- Discovery parses structural fields for all definitions. Only enabled entries expand `${VAR}` / `${VAR:-default}` in command, args, env values, URL, and headers, then validate runtime fields. Missing variables without defaults fail loading only for enabled entries. Structural errors can still block loading for disabled entries. Keep secrets in environment variables, not files.
+- All servers default disabled. `/mcp` saves global `capabilities.mcp_approvals[canonical_source_path][name]` booleans; project settings and definition `enabled` fields cannot approve servers. Enabling expands and validates the definition before saving approval. Toggles apply next launch, not after `/new`.
+- Approval is path/name-based, not fingerprint-bound: definition edits at the same canonical path and name retain approval. Review edits before the next launch.
+- Old settings definitions (`capabilities.mcp` and legacy `mcp_servers`) are ignored, with no automatic migration. Move definitions to `.mcp.json` and approve them explicitly.
+- Remote HTTP/OAuth endpoints require HTTPS; loopback HTTP is allowed. URL credentials and redirects are rejected. All header values are redacted; OAuth excludes static `Authorization`/`Proxy-Authorization` headers. OAuth tokens remain in `$MC_HOME/mcp-tokens/<server>.json`.
 
-Diagnose with `magi-code mcp list` and `magi-code mcp test <server>`. Client Credentials, Device Code, legacy SSE, WebSocket, resources, and prompts are unsupported. See [MCP stdio and HTTP tools](mcp-stdio-tools.md).
+Diagnose with `magi-code mcp list` and `magi-code mcp test <server>`. See [MCP stdio and HTTP tools](mcp-stdio-tools.md) for fields, approval examples, and limits.
 
 ### Reminders, hooks, and output compression
 
@@ -356,28 +402,27 @@ All global paths below use `$MC_HOME` when set. Config/auth diagnostics name the
 | Path under `~/.magi-code` | Purpose |
 | --- | --- |
 | `settings.json` | Non-secret settings. |
+| `.mcp.json` | Global MCP definitions; exact-cwd `.mcp.json` can replace same-name servers. Approval is separate in global settings. |
 | `auth.json` | Provider-keyed credentials and internal `revision`/`provider_generations`; private, owner-only on Unix. Do not edit metadata. |
 | `state/settings.schema.json` | Generated non-secret schema from Rust settings structs; safe to regenerate. |
 | `AGENTS.md` | User instructions. |
 | `prompts/*.md` | Optional bundled-fragment overrides, including `compact.md` for `/compact` summaries. |
 | `skills/<skill-name>/SKILL.md` or `skills/<folder>/<skill-name>/SKILL.md` | User skills, optionally grouped one folder deep. |
 | `subagents/<identity-id>.md` | Discoverable child identity profiles. |
-| `primary-agents/<agent-id>.md` | Discoverable Mission Control main-assistant profiles. |
+| `agents/<agent-id>.md` | Discoverable Mission Control main-assistant profiles. |
 | `cache` | Local context/cache data, including sanitized catalogs. |
 | `sessions` | JSONL session artifacts. |
 | `state` | Runtime state. |
 
 Each global/project settings file, generated schema, and `auth.json` has a 1,048,576-byte limit. Startup/updates reject oversize files before parsing or rewriting, with a path-specific error. Settings writes share one absolute 30-second deadline across the per-file in-process mutex and cross-process file-lock acquisition; it does not cover filesystem work after both locks are held.
 
-Startup adds `$schema: "./state/settings.schema.json"` when settings are missing or valid. It preserves custom `$schema`, unknown top-level fields, and unchanged unknown fields in supported nested objects. Malformed JSON, non-object JSON, serde-invalid settings, and invalid custom providers are not rewritten. `$schema` is editor metadata ignored by the parser: it does not validate auth, replace runtime validation, or permit credentials in settings.
+Startup creates missing global settings with `$schema: "./state/settings.schema.json"` and generates the editor schema. Existing settings files are validated but not rewritten. Settings updates preserve custom `$schema`, unknown top-level fields, and unchanged unknown fields in supported nested objects. `$schema` is editor metadata ignored by the parser: it does not validate auth, replace runtime validation, or permit credentials in settings.
 
-### Settings schema and migration
+On runtime launch, an ordinary `primary-agents` directory under the resolved config root is renamed to `agents` only when `agents` does not exist. If both exist, both are preserved and only `agents` is used; manually merge any profiles you want to keep from `primary-agents`. Migration does not follow legacy directory symlinks. This temporary migration remains available for the next few releases; no removal version is set.
 
-Current schema is `2`. Mission Control startup migrates unversioned/v1 global settings and any existing exact-cwd project file, then persists v2. Early `--help`/`--version` routes may normalize only in memory. Migration neither searches parents nor creates a project file. Unsupported versions fail locally without rewriting.
+### Settings schema
 
-Before replacing a pre-v2 file, migration creates adjacent `<filename>.pre-v2.bak`, preserving exact bytes and Unix rwx bits. Backups are never overwritten: an identical regular backup with matching Unix bits is reused; differing content/mode, symlink, or nonregular collisions block replacement. Non-Unix backup modes are not compared. Migration locks against other magi-code settings writes; do not manually edit the same file concurrently.
-
-Unrelated fields are preserved where possible. Legacy flat `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` still load; canonical writes use `agent.model`, `automation.integrations.herdr`, and `knowledge.skills.disabled` instead.
+Current schema is `2`. Settings are read using the current grouped keys; legacy flat keys are no longer converted. Explicit unsupported versions fail locally without rewriting. Startup and settings updates do not create migration `.bak` files. Existing backups are left untouched.
 
 Existing `~/.mc` migrates on first launch only if `MC_HOME` is unset and `~/.magi-code` does not exist. When both exist, no migration occurs and `~/.magi-code` wins.
 
@@ -391,7 +436,7 @@ Existing `~/.mc` migrates on first launch only if `MC_HOME` is unset and `~/.mag
 | `MC_API_KEY` | Secret process credential where applicable; never settings, never Codex or Anthropic. |
 | `ANTHROPIC_API_KEY` | Anthropic credential, before its saved API-key record. |
 | Custom `api_key_env_var` name | Secret custom-provider value read only at runtime. |
-| MCP `{env:VAR_NAME}` reference | Runtime HTTP header value; settings store only the reference. |
+| MCP `${VAR}` / `${VAR:-default}` references | Expanded once when loading `.mcp.json` command, args, env, URL, and headers. |
 | `EXA_API_KEY` | Secret process credential for non-Codex web search. URL open needs no API key. |
 | `HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH` | Optional local Herdr reporting. |
 

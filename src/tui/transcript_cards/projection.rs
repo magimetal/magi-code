@@ -114,6 +114,7 @@ pub(crate) struct TranscriptCardChild {
     pub(crate) identity: Option<String>,
     pub(crate) agent: Option<String>,
     pub(crate) model_line: Option<String>,
+    pub(crate) subagent_display: crate::tui::activity::SubagentDisplayState,
     pub(crate) usage: Option<crate::output::NormalizedUsageAggregate>,
     pub(crate) last_known_cache_percent: Option<u64>,
     pub(crate) last_known_latest_cache_percent: Option<u64>,
@@ -174,6 +175,14 @@ pub(crate) fn project_activity_card(
             "Hook",
             activity_preview_or_label(node),
         ),
+        ActivityKind::ProviderContextInjection if node.metadata.label == "Steering injected" => {
+            basic_card(
+                id,
+                TranscriptCardRole::UserPrompt,
+                "Steering injected",
+                activity_detail_or_preview(node),
+            )
+        }
         ActivityKind::ProviderContextInjection => basic_card(
             id,
             TranscriptCardRole::Diagnostic,

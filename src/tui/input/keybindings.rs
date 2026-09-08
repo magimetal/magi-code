@@ -49,7 +49,7 @@ pub(crate) enum KeyCommand {
     ExtendPromptSelectionDown,
     SelectAllPrompt,
     CycleThinkingLevel,
-    OpenSetModel,
+    OpenModel,
     ToggleSummary,
     ScrollSummaryUp,
     ScrollSummaryDown,
@@ -164,11 +164,11 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "focus activity tree pane",
     },
     KeyBinding {
-        action: KeyCommand::FocusPrompt,
+        action: KeyCommand::CyclePrimaryAgent,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('p'), KeyModifiers::ALT),
         label: "Alt-P",
-        description: "focus prompt and close help",
+        description: "cycle primary agent selection",
     },
     KeyBinding {
         action: KeyCommand::SelectRightColumnTab(RightColumnTab::Activity),
@@ -192,13 +192,6 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "focus prompt and close help",
     },
     KeyBinding {
-        action: KeyCommand::CyclePrimaryAgent,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::BackTab, KeyModifiers::SHIFT),
-        label: "Shift-Tab",
-        description: "cycle primary agent selection",
-    },
-    KeyBinding {
         action: KeyCommand::CycleThinkingLevel,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('t'), KeyModifiers::ALT),
@@ -206,7 +199,7 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "cycle reasoning level",
     },
     KeyBinding {
-        action: KeyCommand::OpenSetModel,
+        action: KeyCommand::OpenModel,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('m'), KeyModifiers::ALT),
         label: "Alt-M",
@@ -540,14 +533,15 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files. Tabs: [Alt-1] Activity, [Alt-2] Summary; selecting Activity preserves focus unless Summary is focused; selecting Summary keeps focus on Prompt."
+        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files; [Shift-Tab] cycles panes backwards. Tabs: [Alt-1] Activity, [Alt-2] Summary; selecting Activity preserves focus unless Summary is focused; selecting Summary keeps focus on Prompt."
             .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
+        "Running prompt: [Alt-C] restores queued steering to the editor, joined by newlines; with none queued, it cancels the run.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
         "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel.".to_string(),
-        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles reasoning level; [Alt-M] opens the model picker when no prompt is running."
+        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Shortcuts: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Alt-P] cycles primary agent selection; [Alt-T] cycles reasoning level; [Alt-M] opens the model picker when no prompt is running."
             .to_string(),
         "Layout: [Alt-A] hide/show the entire right column, including the Activity/Summary rail; [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them."
             .to_string(),
@@ -555,7 +549,7 @@ fn build_help_text() -> String {
         "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
         "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),
         "Sessions modal: two columns when space permits; [Tab]/[Shift-Tab] focus list or preview; [Up]/[Down] moves list or scrolls preview; mouse wheel scrolls hovered column; [Enter] switches; [Esc] closes. [Shift-Tab] depends on terminal delivery.".to_string(),
-        "TUI slash commands: /help opens this overlay; /theme opens the runtime theme picker; /login openai-codex authenticates; /logout openai-codex removes local auth; /setmodel selects models; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the preview session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
+        "TUI slash commands: /help opens this overlay; /theme opens the runtime theme picker; /login openai-codex authenticates; /logout openai-codex removes local auth; /model selects cached models; /settings manages settings and refreshes model catalogs; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the preview session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
         "Mouse: wheel follows the hovered scrollable pane; the Prompt editor is not mouse-scrollable; click activity items to select, click selected parents to expand/collapse.".to_string(),
         "".to_string(),
     ];
@@ -659,7 +653,7 @@ mod tests {
                 KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT),
                 KeyContext::ActivityTree
             ),
-            Some(KeyCommand::FocusPrompt)
+            Some(KeyCommand::CyclePrimaryAgent)
         );
         assert_eq!(
             action_for_key(

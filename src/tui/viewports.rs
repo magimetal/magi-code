@@ -95,8 +95,6 @@ pub(crate) fn key_viewports(
         picker_viewport(render::subagents_modal_list_area(terminal_area));
     let subagents_scope_visible = render::settings_scope_visible(terminal_area);
     let session_picker_viewport_value = session_picker_viewport(terminal_area);
-    let models_modal_viewport = picker_viewport(render::models_modal_list_area(terminal_area));
-    let models_scope_visible = render::settings_scope_visible(terminal_area);
     let theme_picker_viewport = picker_viewport(render::theme_picker_list_area(terminal_area));
     let theme_query_visible = render::theme_picker_query_visible(terminal_area);
     input::KeyViewports {
@@ -130,6 +128,13 @@ pub(crate) fn key_viewports(
         model_picker: model_picker_viewport,
         sessions_modal: session_picker_viewport_value,
         subagent_viewer: subagent_viewer_viewport,
+        subagent_prompt: render::subagent_viewer_prompt_area(terminal_area).map(|area| {
+            let text_area = render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+            input::PromptViewport {
+                visible_rows: text_area.height.max(1),
+                wrap_width: render::scroll_view_content_width(text_area).max(1),
+            }
+        }),
         skills_modal: skills_modal_viewport,
         skills_scope_visible,
         mcp_modal: mcp_modal_viewport,
@@ -137,8 +142,6 @@ pub(crate) fn key_viewports(
         tools_scope_visible,
         subagents_modal: subagents_modal_viewport,
         subagents_scope_visible,
-        models_modal: models_modal_viewport,
-        models_scope_visible,
         theme_picker: theme_picker_viewport,
         theme_query_visible,
     }

@@ -168,12 +168,7 @@ fn submit_model_picker_rejects_fresh_codex_cache_when_active_provider_is_openai(
         ..Default::default()
     };
 
-    app.submit(
-        "/setmodel".to_string(),
-        &mut ui_state,
-        &receiver,
-        test_area(),
-    );
+    app.submit("/model".to_string(), &mut ui_state, &receiver, test_area());
 
     assert!(ui_state.status.contains("loading model catalogs"));
     assert!(ui_state.modals.model_picker.is_none());
@@ -286,7 +281,7 @@ fn tui_direct_model_switch_reconciles_authoritative_result_after_runtime_state_c
 }
 
 #[test]
-fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
+fn tui_direct_model_rejects_disabled_model_without_changing_selection() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
@@ -316,7 +311,7 @@ fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
     };
 
     app.submit(
-        "/setmodel openai-codex/gpt-next".to_string(),
+        "/model openai-codex/gpt-next".to_string(),
         &mut ui_state,
         &receiver,
         test_area(),

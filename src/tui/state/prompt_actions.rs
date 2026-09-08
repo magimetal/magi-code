@@ -229,6 +229,8 @@ impl MissionControlState {
     pub(crate) fn reset_for_new_session(&mut self) {
         self.session_files = Default::default();
         self.session_usage = Default::default();
+        self.session_active_time = Default::default();
+        self.displayed_session_active_seconds = 0;
         self.last_known_session_cache_percent = None;
         self.pending_compaction_transcript_index = None;
         self.nodes.clear();
@@ -267,6 +269,9 @@ impl MissionControlState {
         self.modals.skills_modal = None;
         self.modals.session_picker = None;
         self.modals.subagent_viewer = None;
+        self.subagent_prompt_drafts.clear();
+        self.subagent_controls = Default::default();
+        self.subagent_control_namespace.clear();
         self.selection = None;
         self.toast = None;
         self.clear_autocomplete();

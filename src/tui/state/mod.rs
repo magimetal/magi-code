@@ -65,8 +65,8 @@ pub(crate) use modal::SessionPickerState;
 pub(crate) use modal::SkillsModalState;
 pub(crate) use modal::{
     ConnectProviderField, ConnectProviderStage, ConnectProviderState, LoginProviderEntry,
-    McpServerToggleRow, ModalKind, ModelToggleRow, PreviewMessage, SessionPickerFocus,
-    SessionPickerRow, SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
+    McpServerToggleRow, ModalKind, PreviewMessage, SessionPickerFocus, SessionPickerRow,
+    SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
     SubagentProfileToggleRow, ThemeSaveState, ToolToggleRow,
 };
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
@@ -177,10 +177,24 @@ pub(crate) struct ScrollViewStates {
     pub(crate) mcp_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) tools_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) subagents_modal: RefCell<tui_scrollview::ScrollViewState>,
-    pub(crate) models_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) rewind_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) usage_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) theme_modal: RefCell<tui_scrollview::ScrollViewState>,
+}
+
+/// One welcome layout and its current logo; never part of session history.
+#[derive(Debug)]
+pub(crate) struct WelcomeRenderCache {
+    pub(crate) key: (MissionControlTheme, u16, u16),
+    pub(crate) update_version: Option<String>,
+    pub(crate) update_notice: Option<ratatui::widgets::Paragraph<'static>>,
+    pub(crate) update_height: u16,
+    pub(crate) compact: bool,
+    pub(crate) logo_phase: Option<usize>,
+    pub(crate) logo: ratatui::widgets::Paragraph<'static>,
+    pub(crate) body: ratatui::widgets::Paragraph<'static>,
+    pub(crate) height: u16,
+    pub(crate) logo_height: u16,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -256,8 +270,14 @@ impl FastDisplayState {
 
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
+    pub(crate) conversation_modal: Option<Box<super::render::TranscriptModal>>,
+    pub(crate) subagent_controls: crate::subagents::control::SubagentControls,
+    pub(crate) subagent_control_namespace: String,
+    pub(crate) subagent_prompt_drafts: HashMap<ActivityId, subagent_viewer::SubagentPromptDraft>,
     // layout/activity tree
     pub(crate) layout_mode: TuiLayoutMode,
+    /// Fixed display policy, independent of the primary pane visibility preference.
+    pub(crate) transcript_only_layout: bool,
     pub(crate) activity_column_hidden: bool,
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) summary: summary::SummaryDisplay,
@@ -267,6 +287,7 @@ pub(crate) struct MissionControlState {
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: TranscriptEntries,
+    pub(crate) images: RefCell<super::images::TranscriptImages>,
     pub(crate) transcript_timestamp_context: Option<DateTime<Local>>,
     pub(crate) subagent_card_selection: HashMap<ActivityId, SubagentCardSelection>,
     pub(crate) activity_update_sequence: u64,
@@ -306,6 +327,8 @@ pub(crate) struct MissionControlState {
     pub(crate) active_thinking_transcript_index: Option<usize>,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) session_usage: super::session_usage::SessionUsageLedger,
+    pub(crate) session_active_time: crate::sessions::active_time::SessionActiveTime,
+    pub(crate) displayed_session_active_seconds: u64,
     // Display-only fallback while session usage is incomplete or cache data is unknown.
     pub(crate) last_known_session_cache_percent: Option<u64>,
     // Display-only configured policy; usage totals are tracked independently.
@@ -328,6 +351,9 @@ pub(crate) struct MissionControlState {
     pub(crate) fast_mode_rainbow_phase: usize,
     // Display-only clock for the empty-transcript welcome screen.
     pub(crate) welcome_animation_phase: usize,
+    pub(crate) welcome_render_cache: RefCell<Option<WelcomeRenderCache>>,
+    // Display-only update notice; never part of session history.
+    pub(crate) available_update_version: Option<String>,
     pub(crate) activity_motion: activity_motion::ActivityMotion,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) activity_follow_tail: bool,
@@ -630,7 +656,10 @@ impl MissionControlState {
     }
 
     pub(crate) fn welcome_animation_active(&self) -> bool {
-        self.transcript.is_empty() && self.color_enabled && !self.reduced_motion
+        !self.transcript_only_layout
+            && self.transcript.is_empty()
+            && self.color_enabled
+            && !self.reduced_motion
     }
 
     pub(crate) fn fast_mode_rainbow_active(&self) -> bool {

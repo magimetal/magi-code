@@ -8,15 +8,17 @@ fn tui_subagent_card_rows_defaults_parses_and_validates_bounds() {
         DEFAULT_TUI_SUBAGENT_CARD_ROWS
     );
 
-    let explicit: Settings = serde_json::from_str(r#"{"tui":{"subagent_card_rows":12}}"#).unwrap();
+    let explicit: Settings =
+        serde_json::from_str(r#"{"interface":{"tui":{"subagent_card_rows":12}}}"#).unwrap();
     assert_eq!(explicit.tui.subagent_card_rows(), 12);
-    assert!(parse_validated_settings(r#"{"tui":{"subagent_card_rows":1}}"#).is_ok());
-    assert!(parse_validated_settings(r#"{"tui":{"subagent_card_rows":50}}"#).is_ok());
+    assert!(parse_validated_settings(r#"{"interface":{"tui":{"subagent_card_rows":1}}}"#).is_ok());
+    assert!(parse_validated_settings(r#"{"interface":{"tui":{"subagent_card_rows":50}}}"#).is_ok());
     for rows in [0, 51] {
-        let error =
-            parse_validated_settings(&format!(r#"{{"tui":{{"subagent_card_rows":{rows}}}}}"#))
-                .unwrap_err()
-                .to_string();
+        let error = parse_validated_settings(&format!(
+            r#"{{"interface":{{"tui":{{"subagent_card_rows":{rows}}}}}}}"#
+        ))
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("tui.subagent_card_rows"));
     }
 
@@ -68,14 +70,14 @@ fn subagents_schema_retry_settings_default_bounds_and_update_preservation() {
         DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES
     );
 
-    let too_high = parse_validated_settings(r#"{"subagents":{"schema_validation_max_retries":6}}"#)
-        .unwrap_err()
-        .to_string();
+    let too_high =
+        parse_validated_settings(r#"{"agent":{"subagents":{"schema_validation_max_retries":6}}}"#)
+            .unwrap_err()
+            .to_string();
     assert!(too_high.contains("subagents.schema_validation_max_retries"));
 
     let mut raw = json!({
-        "subagents": {"schema_validation_max_retries": 5},
-        "selected_primary_agent": "old"
+        "agent": {"subagents": {"schema_validation_max_retries": 5}, "primary_agent": "old"}
     });
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
     let before = settings.clone();
@@ -95,30 +97,32 @@ fn settings_ttsr_defaults_disabled_and_explicit_true_survives() {
     let default_settings: Settings = serde_json::from_str("{}").unwrap();
     assert!(!default_settings.ttsr.enabled);
 
-    let explicit_enabled: Settings = serde_json::from_str(r#"{"ttsr":{"enabled":true}}"#).unwrap();
+    let explicit_enabled: Settings =
+        serde_json::from_str(r#"{"agent":{"reminders":{"enabled":true}}}"#).unwrap();
     assert!(explicit_enabled.ttsr.enabled);
 }
 
 #[test]
 fn settings_ttsr_rejects_invalid_regex_and_empty_reminder() {
-    let invalid_regex =
-        parse_validated_settings(r#"{"ttsr":{"rules":[{"pattern":"(","reminder":"stop"}]}}"#)
-            .unwrap_err()
-            .to_string();
+    let invalid_regex = parse_validated_settings(
+        r#"{"agent":{"reminders":{"rules":[{"pattern":"(","reminder":"stop"}]}}}"#,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(invalid_regex.contains("ttsr.rules[0].pattern"));
 
-    let empty_reminder =
-        parse_validated_settings(r#"{"ttsr":{"rules":[{"pattern":"danger","reminder":"  "}]}}"#)
-            .unwrap_err()
-            .to_string();
+    let empty_reminder = parse_validated_settings(
+        r#"{"agent":{"reminders":{"rules":[{"pattern":"danger","reminder":"  "}]}}}"#,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(empty_reminder.contains("ttsr.rules[0].reminder"));
 }
 
 #[test]
 fn ttsr_settings_survive_update_raw_from_settings() {
     let mut raw = json!({
-        "ttsr": {"rules": [{"pattern": "danger", "reminder": "stop"}]},
-        "selected_primary_agent": "old"
+        "agent": {"reminders": {"rules": [{"pattern": "danger", "reminder": "stop"}]}, "primary_agent": "old"}
     });
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
     let before = settings.clone();
@@ -144,7 +148,7 @@ fn provider_stream_settings_defaults_parse_validate_and_resolve() {
     );
 
     let configured: Settings = serde_json::from_str(
-        r#"{"provider_stream":{"semantic_progress_timeout_seconds":90,"subagent_semantic_progress_timeout_seconds":180}}"#,
+        r#"{"providers":{"streaming":{"semantic_progress_timeout_seconds":90,"subagent_semantic_progress_timeout_seconds":180}}}"#,
     )
     .unwrap();
     validate_settings(&configured).unwrap();
@@ -159,14 +163,15 @@ fn provider_stream_settings_defaults_parse_validate_and_resolve() {
         Duration::from_secs(180)
     );
 
-    let too_low =
-        parse_validated_settings(r#"{"provider_stream":{"semantic_progress_timeout_seconds":0}}"#)
-            .unwrap_err()
-            .to_string();
+    let too_low = parse_validated_settings(
+        r#"{"providers":{"streaming":{"semantic_progress_timeout_seconds":0}}}"#,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(too_low.contains("provider_stream.semantic_progress_timeout_seconds"));
 
     let too_high = parse_validated_settings(
-        r#"{"provider_stream":{"subagent_semantic_progress_timeout_seconds":601}}"#,
+        r#"{"providers":{"streaming":{"subagent_semantic_progress_timeout_seconds":601}}}"#,
     )
     .unwrap_err()
     .to_string();
@@ -181,7 +186,7 @@ fn fast_settings_parse_default_invalid_and_schema() {
     assert!(serde_json::to_value(&absent).unwrap().get("fast").is_none());
 
     let enabled: Settings = serde_json::from_str(
-        r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"medium"}}"#,
+        r#"{"agent":{"fast":{"enabled":true}},"providers":{"openai_codex":{"text_verbosity":"medium"}}}"#,
     )
     .unwrap();
     assert!(enabled.fast.enabled);
@@ -195,7 +200,7 @@ fn fast_settings_parse_default_invalid_and_schema() {
         "medium"
     );
 
-    let error = serde_json::from_str::<Settings>(r#"{"fast":{"enabled":"yes"}}"#)
+    let error = serde_json::from_str::<Settings>(r#"{"agent":{"fast":{"enabled":"yes"}}}"#)
         .unwrap_err()
         .to_string();
     assert!(error.contains("boolean"), "{error}");
@@ -243,7 +248,7 @@ fn custom_provider_fast_mode_schema_matches_runtime_constraints() {
     };
     let is_runtime_valid = |models: Vec<String>| {
         let instance = json!({
-            "custom_providers": {
+            "providers": {"custom": {
                 "provider": {
                     "label": "Provider",
                     "base_url": "https://example.test",
@@ -252,7 +257,7 @@ fn custom_provider_fast_mode_schema_matches_runtime_constraints() {
                         "models": models,
                     },
                 },
-            },
+            }},
         });
         parse_validated_settings(&instance.to_string()).is_ok()
     };
@@ -354,17 +359,19 @@ fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
     );
 
     let medium: Settings =
-        serde_json::from_str(r#"{"openai_codex":{"text_verbosity":"medium"}}"#).unwrap();
+        serde_json::from_str(r#"{"providers":{"openai_codex":{"text_verbosity":"medium"}}}"#)
+            .unwrap();
     assert_eq!(medium.openai_codex.text_verbosity, TextVerbosity::Medium);
     assert_eq!(
         serde_json::to_value(&medium).unwrap()["providers"]["openai_codex"]["text_verbosity"],
         "medium"
     );
 
-    let error =
-        serde_json::from_str::<Settings>(r#"{"openai_codex":{"text_verbosity":"verbose"}}"#)
-            .unwrap_err()
-            .to_string();
+    let error = serde_json::from_str::<Settings>(
+        r#"{"providers":{"openai_codex":{"text_verbosity":"verbose"}}}"#,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("expected one of"), "{error}");
 
     let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
@@ -394,10 +401,10 @@ fn checked_in_settings_schema_contains_fast_enabled_boolean_default() {
 #[test]
 fn openai_responses_text_verbosity_resolves_shared_and_capability_rules() {
     let mut settings: Settings = serde_json::from_str(
-        r#"{
+        r#"{"providers": {
             "openai_responses": {"text_verbosity": "medium"},
             "openai_codex": {"text_verbosity": "high"},
-            "custom_providers": {
+            "custom": {
                 "capable": {
                     "label": "Capable",
                     "base_url": "http://localhost:8080/v1",
@@ -410,7 +417,7 @@ fn openai_responses_text_verbosity_resolves_shared_and_capability_rules() {
                     "use_responses_endpoint": true
                 }
             }
-        }"#,
+        }}"#,
     )
     .unwrap();
     assert_eq!(
@@ -433,7 +440,8 @@ fn openai_responses_text_verbosity_resolves_shared_and_capability_rules() {
 
 #[test]
 fn anthropic_cache_ttl_settings_parse_serialize_and_validate_schema() {
-    let settings: Settings = serde_json::from_str(r#"{"anthropic_cache_ttl":"1h"}"#).unwrap();
+    let settings: Settings =
+        serde_json::from_str(r#"{"providers":{"anthropic":{"cache_ttl":"1h"}}}"#).unwrap();
     assert_eq!(
         settings.anthropic_cache_ttl,
         Some(AnthropicCacheTtl::OneHour)
@@ -444,7 +452,7 @@ fn anthropic_cache_ttl_settings_parse_serialize_and_validate_schema() {
     );
 
     let five_minute_settings: Settings =
-        serde_json::from_str(r#"{"anthropic_cache_ttl":"5m"}"#).unwrap();
+        serde_json::from_str(r#"{"providers":{"anthropic":{"cache_ttl":"5m"}}}"#).unwrap();
     assert_eq!(
         five_minute_settings.anthropic_cache_ttl,
         Some(AnthropicCacheTtl::FiveMinutes)
@@ -469,7 +477,7 @@ fn anthropic_cache_ttl_settings_parse_serialize_and_validate_schema() {
 #[test]
 fn context_model_overrides_parse_serialize_and_validate_keys() {
     let settings: Settings = serde_json::from_str(
-        r#"{"context":{"max_tokens":128000,"model_overrides":{"openai-codex/gpt-5.5":{"max_tokens":400000,"reserve_tokens":32768},"zai/Qwen/Qwen3":{"keep_recent_tokens":50000}}}}"#,
+        r#"{"agent":{"context":{"max_tokens":128000,"model_overrides":{"openai-codex/gpt-5.5":{"max_tokens":400000,"reserve_tokens":32768},"zai/Qwen/Qwen3":{"keep_recent_tokens":50000}}}}}"#,
     )
     .unwrap();
     let budget = settings.context.as_ref().unwrap();
@@ -492,11 +500,11 @@ fn context_model_overrides_parse_serialize_and_validate_keys() {
     );
 
     for raw in [
-        r#"{"context":{"model_overrides":{"missing-slash":{"max_tokens":1}}}}"#,
-        r#"{"context":{"model_overrides":{"/missing-provider":{"max_tokens":1}}}}"#,
-        r#"{"context":{"model_overrides":{"provider/":{"max_tokens":1}}}}"#,
-        r#"{"context":{"model_overrides":{"provider /model":{"max_tokens":1}}}}"#,
-        r#"{"context":{"model_overrides":{"provider/model":{}}}}"#,
+        r#"{"agent":{"context":{"model_overrides":{"missing-slash":{"max_tokens":1}}}}}"#,
+        r#"{"agent":{"context":{"model_overrides":{"/missing-provider":{"max_tokens":1}}}}}"#,
+        r#"{"agent":{"context":{"model_overrides":{"provider/":{"max_tokens":1}}}}}"#,
+        r#"{"agent":{"context":{"model_overrides":{"provider /model":{"max_tokens":1}}}}}"#,
+        r#"{"agent":{"context":{"model_overrides":{"provider/model":{}}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
     }
@@ -505,7 +513,7 @@ fn context_model_overrides_parse_serialize_and_validate_keys() {
 #[test]
 fn instructions_settings_deserialize_additional_markdown_paths() {
     let settings: Settings = serde_json::from_str(
-        r#"{"instructions":{"additional_markdown_paths":["/opt/team.md","/Users/test/review.md"]}}"#,
+        r#"{"knowledge":{"instructions":{"additional_markdown_paths":["/opt/team.md","/Users/test/review.md"]}}}"#,
     )
     .unwrap();
 
@@ -525,7 +533,8 @@ fn instructions_settings_deserialize_subdir_discovery() {
     assert!(!default_settings.instructions.subdir_discovery);
 
     let enabled: Settings =
-        serde_json::from_str(r#"{"instructions":{"subdir_discovery":true}}"#).unwrap();
+        serde_json::from_str(r#"{"knowledge":{"instructions":{"subdir_discovery":true}}}"#)
+            .unwrap();
     assert!(enabled.instructions.subdir_discovery);
     let serialized = serde_json::to_value(&enabled).unwrap();
     assert_eq!(
@@ -540,7 +549,7 @@ fn instructions_settings_deserialize_subdir_discovery() {
 #[test]
 fn skills_settings_deserialize_additional_paths() {
     let settings: Settings = serde_json::from_str(
-        r#"{"skills":{"additional_paths":["/opt/magi-skills","/Users/test/skills"]}}"#,
+        r#"{"knowledge":{"skills":{"additional_paths":["/opt/magi-skills","/Users/test/skills"]}}}"#,
     )
     .unwrap();
 

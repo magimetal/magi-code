@@ -23,10 +23,12 @@
 
 - Drain at most 128 events or 2ms per pass. Preserve `DrainResult` as the handoff from event application to app effects.
 - Preserve input-to-paint barriers and redraw decisions when draining backlog; input feedback must not wait behind another unbounded drain.
-- Normal loop joins poll `is_finished()` first. Shutdown uses explicit bounded join policies; do not turn cleanup into an indefinite wait.
+- Normal loop joins poll `is_finished()` first. Shutdown bounds read-only waits; auth removal and theme persistence workers must finish before their owner exits.
 - Reconcile worker outcomes and matching completion identities before replacing the active worker; queued completion markers can outlive a worker.
 - Settings persistence and session maintenance each own one worker and poll its join result. Keep the result until reconciled; event delivery must not be the sole record of completion.
 - Footer branch refresh owns a completion mailbox and polls its result even when the shared wake queue is full or disconnected. Keep its worker until finished, then allow the next refresh.
+- Auth picker/status reads and confirmed removal share one `app/auth.rs` worker. Poll its join result independently of wake delivery; apply reads only when captured modal state still matches. Removal blocks prompt admission until reconciled. Shutdown may detach unfinished reads but joins removal.
+- Theme picker reopen reuses one in-flight catalog worker; allow at most one save worker. Retain save results and failed catalog deliveries for join reconciliation, matching request ids and theme revisions. Shutdown waits at most 100ms for each catalog read, then detaches it; persistence is joined.
 - Session switching retains at most one 1024-event snapshot. Drain it before the live channel under the same 128-event/2ms budget; never send retained events back into the UI channel.
 - Session-switch results must match the pending request and session generation. Rewind, export, and model-selection results also validate their captured session context.
 - Separate critical startup readiness from decorative loads. A queued initial prompt needs both the painted-frame barrier and input flush fence before launch.

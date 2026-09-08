@@ -58,7 +58,7 @@ pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String
     let provider = auth_state.provider();
     if provider != providers::OPENAI_CODEX_PROVIDER {
         return Err(format!(
-            "/setmodel requires active provider '{}'; current provider is '{provider}'",
+            "/model requires active provider '{}'; current provider is '{provider}'",
             providers::OPENAI_CODEX_PROVIDER
         ));
     }
@@ -235,6 +235,27 @@ fn load_aggregated_catalog_with_models_dev(
     }
 }
 
+fn load_cached_catalog(cached: Option<cache::CachedCatalog>, provider: &str) -> CatalogLoadResult {
+    let Some(cached) = cached else {
+        return CatalogLoadResult {
+            entries: Vec::new(),
+            source: CatalogSource::FreshCache,
+        };
+    };
+    CatalogLoadResult {
+        entries: cached.entries,
+        source: if cached.expires_at <= Utc::now() {
+            CatalogSource::StaleCache {
+                diagnostic: format!(
+                    "Using stale {provider} model catalog; refresh catalog to update."
+                ),
+            }
+        } else {
+            CatalogSource::FreshCache
+        },
+    }
+}
+
 fn custom_provider_catalog_api_key(
     provider: &str,
     credential: Option<&ProviderCredential>,
@@ -278,7 +299,14 @@ fn load_custom_provider_catalog_with_models_dev(
             format!("custom provider '{provider}' has invalid extra_models: {error}")
         })?;
     let api_key = custom_provider_catalog_api_key(provider, credential)?;
-    if let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom)
+    if preference == CachePreference::CacheOnly {
+        return Ok(load_cached_catalog(
+            read_custom_provider_catalog_cache(paths, provider, custom),
+            provider,
+        ));
+    }
+    if preference != CachePreference::RefreshAllowStale
+        && let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom)
         && cached.expires_at > Utc::now()
     {
         return Ok(CatalogLoadResult {
@@ -322,9 +350,7 @@ fn load_custom_provider_catalog_with_models_dev(
         }
 
         Err(error) => {
-            if preference == CachePreference::AllowStale
-                && let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom)
-            {
+            if let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom) {
                 return Ok(CatalogLoadResult {
                     entries: cached.entries,
                     source: CatalogSource::StaleCache {
@@ -354,7 +380,14 @@ fn load_openai_codex_catalog_with_models_dev(
     models_dev: Option<&SharedModelsDevLookup>,
 ) -> Result<CatalogLoadResult, String> {
     validate_openai_codex_active(auth_state)?;
-    if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
+    if preference == CachePreference::CacheOnly {
+        return Ok(load_cached_catalog(
+            read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER),
+            providers::OPENAI_CODEX_PROVIDER,
+        ));
+    }
+    if preference != CachePreference::RefreshAllowStale
+        && let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
         && cached.expires_at > Utc::now()
     {
         return Ok(CatalogLoadResult {
@@ -381,8 +414,7 @@ fn load_openai_codex_catalog_with_models_dev(
             entries,
         }),
         Err(error) => {
-            if preference == CachePreference::AllowStale
-                && let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
+            if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
                 && !cached.entries.is_empty()
             {
                 return Ok(CatalogLoadResult {
@@ -395,7 +427,7 @@ fn load_openai_codex_catalog_with_models_dev(
                 });
             }
             Err(format!(
-                "openai-codex model discovery unavailable: {error}; run /login openai-codex and retry /setmodel when network access is available"
+                "openai-codex model discovery unavailable: {error}; run /login openai-codex then /settings → Models → Refresh catalog when network access is available"
             ))
         }
     }
@@ -473,7 +505,14 @@ pub fn load_anthropic_catalog(
     auth_state: &AuthState,
     preference: CachePreference,
 ) -> Result<CatalogLoadResult, String> {
-    if let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
+    if preference == CachePreference::CacheOnly {
+        return Ok(load_cached_catalog(
+            read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER),
+            providers::ANTHROPIC_PROVIDER,
+        ));
+    }
+    if preference != CachePreference::RefreshAllowStale
+        && let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
         && cached.expires_at > Utc::now()
     {
         return Ok(CatalogLoadResult {
@@ -492,8 +531,7 @@ pub fn load_anthropic_catalog(
             source: CatalogSource::Live,
         }),
         Err(error) => {
-            if preference == CachePreference::AllowStale
-                && let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
+            if let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
                 && !cached.entries.is_empty()
             {
                 return Ok(CatalogLoadResult {
@@ -506,7 +544,7 @@ pub fn load_anthropic_catalog(
                 });
             }
             Err(format!(
-                "anthropic model discovery unavailable: {error}; set ANTHROPIC_API_KEY and retry /setmodel when network access is available"
+                "anthropic model discovery unavailable: {error}; set ANTHROPIC_API_KEY then use /settings → Models → Refresh catalog when network access is available"
             ))
         }
     }
@@ -528,7 +566,9 @@ pub(crate) fn cached_model_thinking_metadata(
     model: &str,
 ) -> Option<crate::thinking::CatalogThinkingMetadata> {
     let cache = read_catalog_cache_for_configured_provider(paths, provider)?;
-    if cache.expires_at <= Utc::now() {
+    // Codex capability metadata remains useful after discovery expires: dropping it
+    // silently resets assigned subagent reasoning until the shared catalog refreshes.
+    if provider != providers::OPENAI_CODEX_PROVIDER && cache.expires_at <= Utc::now() {
         return None;
     }
     cache
@@ -738,10 +778,10 @@ fn switch_model_internal(
             &settings.custom_providers,
         );
         if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
-            load_openai_codex_catalog(paths, &target_auth_state, CachePreference::AllowStale)
+            load_openai_codex_catalog(paths, &target_auth_state, CachePreference::CacheOnly)
                 .map_err(|e| anyhow::anyhow!(e))?
         } else if model_id.provider() == providers::ANTHROPIC_PROVIDER {
-            load_anthropic_catalog(paths, &target_auth_state, CachePreference::AllowStale)
+            load_anthropic_catalog(paths, &target_auth_state, CachePreference::CacheOnly)
                 .map_err(|e| anyhow::anyhow!(e))?
         } else if let Some(custom) = settings.custom_providers.get(model_id.provider()) {
             load_custom_provider_catalog(
@@ -749,7 +789,7 @@ fn switch_model_internal(
                 model_id.provider(),
                 custom,
                 target_credential.as_ref(),
-                CachePreference::AllowStale,
+                CachePreference::CacheOnly,
             )
             .map_err(|e| anyhow::anyhow!(e))?
         } else {
@@ -764,11 +804,13 @@ fn switch_model_internal(
         .iter()
         .any(|entry| entry.provider == model_id.provider() && entry.model == model_id.model())
     {
-        anyhow::bail!("model '{model_id}' is not available in the discovered provider catalog");
+        anyhow::bail!(
+            "model '{model_id}' is not available in the cached provider catalog; use /settings → Models → Refresh catalog"
+        );
     }
     Ok((model_id, catalog))
 }
 
 pub fn model_usage() -> &'static str {
-    "usage: /setmodel <provider>/<model-name> (examples: /setmodel openai-codex/<model-name>, /setmodel anthropic/<model-name>, /setmodel custom-local/<model-name>)"
+    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model custom-local/<model-name>)"
 }

@@ -353,7 +353,7 @@ fn rotate_session_history_with_injected_failure(
         SessionEventKind::Compaction,
         session.id.to_string(),
         cwd.to_path_buf(),
-        serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({})), "session_usage": usage_checkpoint["session_usage"], "primary_usage_since_output": usage_checkpoint["primary_usage_since_output"]}),
+        serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({})), "session_usage": usage_checkpoint["session_usage"], "primary_usage_since_output": usage_checkpoint["primary_usage_since_output"], "session_active_ms": usage_checkpoint["session_active_ms"]}),
     );
     let history_parent = parent.join(".history");
     ensure_directory_or_create(&history_parent)?;
@@ -722,7 +722,7 @@ fn serialize_session_event_line(event: &SessionEvent) -> anyhow::Result<Vec<u8>>
 }
 
 fn rollback_session_append(writer: &mut dyn DurableSessionWriter, pre_append_len: u64) -> bool {
-    writer.set_len_durable(pre_append_len).is_ok()
+    writer.set_len_durable(pre_append_len).is_ok() && writer.sync_data_durable().is_ok()
 }
 
 fn append_event_line_durably(
@@ -1525,6 +1525,49 @@ mod tests {
     }
 
     #[test]
+    fn rollback_syncs_truncation_before_reporting_rolled_back() {
+        struct Writer {
+            operations: Vec<&'static str>,
+            sync_fails: bool,
+        }
+        impl DurableSessionWriter for Writer {
+            fn write_all_durable(&mut self, _: &[u8]) -> std::io::Result<()> {
+                self.operations.push("write");
+                Err(std::io::Error::other("partial write"))
+            }
+            fn flush_durable(&mut self) -> std::io::Result<()> {
+                panic!("failed write must not flush");
+            }
+            fn set_len_durable(&mut self, len: u64) -> std::io::Result<()> {
+                assert_eq!(len, 4);
+                self.operations.push("truncate");
+                Ok(())
+            }
+            fn sync_data_durable(&mut self) -> std::io::Result<()> {
+                self.operations.push("sync");
+                if self.sync_fails {
+                    Err(std::io::Error::other("rollback sync"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        for sync_fails in [false, true] {
+            let mut writer = Writer {
+                operations: Vec::new(),
+                sync_fails,
+            };
+            let error = append_event_line_durably(&mut writer, b"new\n", 4).unwrap_err();
+            assert_eq!(writer.operations, ["write", "truncate", "sync"]);
+            if sync_fails {
+                assert!(matches!(error, SessionAppendError::Uncertain(_)));
+            } else {
+                assert!(matches!(error, SessionAppendError::RolledBack(_)));
+            }
+        }
+    }
+
+    #[test]
     fn session_append_reports_each_durability_stage_and_preserves_bytes() {
         #[derive(Clone, Copy)]
         enum Failure {
@@ -1577,7 +1620,7 @@ mod tests {
         for (failure, stage, rollback_fail, expected) in [
             (Failure::Write, "write", false, ExpectedError::RolledBack),
             (Failure::Flush, "flush", false, ExpectedError::RolledBack),
-            (Failure::Sync, "sync", false, ExpectedError::RolledBack),
+            (Failure::Sync, "sync", false, ExpectedError::Uncertain),
             (Failure::Write, "write", true, ExpectedError::Uncertain),
         ] {
             let mut fake = Fake {
@@ -1596,7 +1639,11 @@ mod tests {
                 ExpectedError::Uncertain => {
                     assert!(matches!(&error, SessionAppendError::Uncertain(_)));
                     assert!(error.to_string().contains("on-disk state uncertain"));
-                    assert_eq!(fake.bytes, b"old\nne".to_vec());
+                    if rollback_fail {
+                        assert_eq!(fake.bytes, b"old\nne".to_vec());
+                    } else {
+                        assert_eq!(fake.bytes, original);
+                    }
                 }
             }
         }

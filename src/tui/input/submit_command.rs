@@ -21,7 +21,6 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Login(Option<&'a str>),
     Logout(Option<&'a str>),
     Model(Option<&'a str>),
-    Models(Option<&'a str>),
     Usage(Option<&'a str>),
     Mcp(Option<&'a str>),
     Tools(Option<&'a str>),
@@ -29,12 +28,14 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Skills,
     Sessions(Option<&'a str>),
     Theme(Option<&'a str>),
+    Settings,
     SystemPrompt,
     New,
     PruneSessions(Option<&'a str>),
     Fast(FastModeCommand),
     FastUsage,
     Summarize { enabled: bool, arg: Option<&'a str> },
+    Side(Option<&'a str>),
     Quit,
     Unsupported(&'a str),
     None,
@@ -51,7 +52,6 @@ impl TuiSubmitCommand<'_> {
                 | Self::Login(_)
                 | Self::Logout(_)
                 | Self::Model(_)
-                | Self::Models(_)
                 | Self::Usage(_)
                 | Self::Mcp(_)
                 | Self::Tools(_)
@@ -59,6 +59,7 @@ impl TuiSubmitCommand<'_> {
                 | Self::Skills
                 | Self::Sessions(_)
                 | Self::Theme(_)
+                | Self::Settings
                 | Self::PruneSessions(_)
                 | Self::New
                 | Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off)
@@ -74,7 +75,6 @@ impl TuiSubmitCommand<'_> {
             Self::Login(_) => Some("cannot start login while a prompt is running"),
             Self::Logout(_) => Some("cannot logout while a prompt is running"),
             Self::Model(_) => Some("cannot change model while a prompt is running"),
-            Self::Models(_) => Some("cannot manage models while a prompt is running"),
             Self::Usage(_) => Some("wait for the active run to finish before opening usage"),
             Self::Mcp(_) => Some("cannot manage MCP servers while a prompt is running"),
             Self::Tools(_) => Some("cannot manage tools while a prompt is running"),
@@ -82,6 +82,7 @@ impl TuiSubmitCommand<'_> {
             Self::Skills => Some("cannot manage skills while a prompt is running"),
             Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
             Self::Theme(_) => Some("cannot change theme while a prompt is running"),
+            Self::Settings => Some("cannot edit settings while a prompt is running"),
             Self::PruneSessions(_) => Some("cannot prune sessions while a prompt is running"),
             Self::New => Some("cannot start a new session while a prompt is running"),
             Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off) => {
@@ -90,6 +91,7 @@ impl TuiSubmitCommand<'_> {
             Self::Fast(FastModeCommand::Status) | Self::FastUsage => None,
             Self::SystemPrompt
             | Self::Summarize { .. }
+            | Self::Side(_)
             | Self::Changes
             | Self::Help
             | Self::Quit
@@ -113,6 +115,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Logout => TuiSubmitCommand::Logout(arg),
             BuiltInCommand::Compact => TuiSubmitCommand::Compact(arg),
             BuiltInCommand::SummarizeStart => TuiSubmitCommand::Summarize { enabled: true, arg },
+            BuiltInCommand::Side => TuiSubmitCommand::Side(arg),
             BuiltInCommand::SummarizeStop => TuiSubmitCommand::Summarize {
                 enabled: false,
                 arg,
@@ -121,12 +124,12 @@ pub(in crate::tui) fn tui_submit_command<'a>(
                 .map(TuiSubmitCommand::Fast)
                 .unwrap_or(TuiSubmitCommand::FastUsage),
             BuiltInCommand::Theme => TuiSubmitCommand::Theme(arg),
+            BuiltInCommand::Settings => TuiSubmitCommand::Settings,
             BuiltInCommand::Changes => TuiSubmitCommand::Changes,
             BuiltInCommand::Export => TuiSubmitCommand::Export(arg),
             BuiltInCommand::Rewind => TuiSubmitCommand::Rewind(arg),
             BuiltInCommand::New => TuiSubmitCommand::New,
             BuiltInCommand::Model => TuiSubmitCommand::Model(arg),
-            BuiltInCommand::Models => TuiSubmitCommand::Models(arg),
             BuiltInCommand::Usage => TuiSubmitCommand::Usage(arg),
             BuiltInCommand::Mcp => TuiSubmitCommand::Mcp(arg),
             BuiltInCommand::Tools => TuiSubmitCommand::Tools(arg),
@@ -161,14 +164,15 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Compact => "/compact",
             BuiltInCommand::Fast => "/fast",
             BuiltInCommand::SummarizeStart => "/summarize-start",
+            BuiltInCommand::Side => "/side",
             BuiltInCommand::SummarizeStop => "/summarize-stop",
             BuiltInCommand::Theme => "/theme",
+            BuiltInCommand::Settings => "/settings",
             BuiltInCommand::Changes => "/changes",
             BuiltInCommand::Export => "/export",
             BuiltInCommand::Rewind => "/rewind",
             BuiltInCommand::New => "/new",
-            BuiltInCommand::Model => "/setmodel",
-            BuiltInCommand::Models => "/models",
+            BuiltInCommand::Model => "/model",
             BuiltInCommand::Usage => "/usage",
             BuiltInCommand::Mcp => "/mcp",
             BuiltInCommand::Tools => "/tools",

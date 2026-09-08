@@ -1,3 +1,4 @@
+mod subagent_prompt;
 use super::*;
 
 #[derive(Debug)]
@@ -30,8 +31,14 @@ enum ThemeWorkerKind {
 }
 
 #[derive(Debug)]
-struct ThemeWorkerResult {
-    delivery: Result<(), String>,
+enum ThemeWorkerResult {
+    Catalog(Result<crate::appearance::ThemeCatalog, String>),
+    CatalogDelivered,
+    Saved {
+        theme_id: String,
+        revision: u64,
+        result: Result<(), String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +130,26 @@ struct DrainLoopBudgetState {
 impl DrainLoopBudgetState {
     fn should_drain_at_loop_top(&self) -> bool {
         !self.draw_before_next_drain
+    }
+
+    fn defer_animation_draw_for_queued_input(
+        &mut self,
+        animation_only: bool,
+        input_queued: bool,
+        startup_paint_pending: bool,
+    ) -> bool {
+        if !animation_only
+            || !input_queued
+            || startup_paint_pending
+            || self.draw_before_next_drain
+            || self.input_paint_barrier
+        {
+            return false;
+        }
+        // Reuse the next-loop paint barrier without recording input latency:
+        // even an ignored event must paint before another drain or input turn.
+        self.input_paint_barrier = true;
+        true
     }
 
     fn request_input_paint(
@@ -295,7 +322,9 @@ where
 {
     #[cfg(any(test, debug_assertions))]
     let input_paint_started = drain_budget_state.take_input_paint_started();
-    state.begin_final_assistant_plain_first_paint();
+    state
+        .focused_conversation_mut()
+        .begin_final_assistant_plain_first_paint();
     #[cfg(any(test, debug_assertions))]
     let draw_started = if state.perf.enabled() {
         state.perf.set_backlog_before_draw(_receiver.len());
@@ -304,6 +333,12 @@ where
     } else {
         None
     };
+    let focused = state.focused_conversation_mut();
+    if focused.images.borrow().enabled() {
+        terminal::graphics::clear_placements()?;
+        focused.images.borrow_mut().cell_pixels =
+            terminal::graphics::current_cell_pixels().unwrap_or_default();
+    }
     let draw_result = terminal.draw(|frame| {
         *last_area = frame.area();
         render::draw(frame, state);
@@ -323,9 +358,16 @@ where
         }
     }
     draw_result?;
+    let focused = state.focused_conversation_mut();
+    if focused.images.borrow().enabled() {
+        terminal::graphics::draw_images(&focused.images.borrow().placements)?;
+    }
+    focused.images.borrow_mut().start_next_request();
     redraw_intent.clear();
     let continue_after_pending_draw = drain_budget_state.after_draw();
-    let final_plain_refresh = state.finish_final_assistant_plain_first_paint();
+    let final_plain_refresh = state
+        .focused_conversation_mut()
+        .finish_final_assistant_plain_first_paint();
     if final_plain_refresh {
         redraw_intent.request_immediate();
     }
@@ -385,6 +427,7 @@ impl MissionControlApp {
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
         redraw_requested |= self.reap_session_maintenance(ui_state);
+        redraw_requested |= self.reap_auth_worker(ui_state);
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
         if self.reap_settings_persistence_worker(ui_state) {
             refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);
@@ -609,8 +652,7 @@ struct PendingExport {
 }
 
 enum PendingModelCatalogConsumer {
-    SetModelPicker,
-    ModelsModal,
+    ModelPicker,
 }
 
 impl MissionControlApp {
@@ -644,6 +686,7 @@ impl MissionControlApp {
     }
 }
 pub(crate) struct MissionControlApp {
+    side: side::SideRuntime,
     update_checks: crate::updates::UpdateChecks,
     pub(crate) update_restart: Option<crate::updates::RestartContext>,
     pub(crate) config: EffectiveConfig,
@@ -707,6 +750,7 @@ pub(crate) struct MissionControlApp {
     theme_catalog_request_id: u64,
     theme_picker_runtime: Option<ThemePickerRuntime>,
     theme_workers: Vec<ThemeWorker>,
+    auth_worker: Option<auth::AuthWorker>,
     pending_theme_save: Option<PendingThemeSave>,
     next_theme_request_id: u64,
     theme_revision: u64,
@@ -751,6 +795,7 @@ mod export;
 mod modals;
 mod reducer;
 mod rewind;
+mod side;
 mod startup;
 mod submit;
 mod theme;
@@ -775,6 +820,10 @@ impl MissionControlApp {
             None => (None, false),
         };
         let herdr_reporter = config.herdr_reporter;
+        let side = side::SideRuntime::new(
+            config.settings.side.clone(),
+            config.active_session.is_some(),
+        );
         let model = config
             .config
             .model
@@ -808,6 +857,7 @@ impl MissionControlApp {
             commands: config.commands,
             state,
             events,
+            side,
             active_run: false,
             last_steering_pending_count: 0,
             worker: None,
@@ -861,6 +911,7 @@ impl MissionControlApp {
             theme_catalog_request_id: 0,
             theme_picker_runtime: None,
             theme_workers: Vec::new(),
+            auth_worker: None,
             pending_theme_save: None,
             next_theme_request_id: 0,
             theme_revision: 0,
@@ -1093,6 +1144,7 @@ impl MissionControlApp {
         }
     }
     pub(crate) fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
+        let image_cell_pixels = terminal::graphics::detect_cell_pixels();
         // The reader is ready before terminal takeover. Declaring it first
         // makes TerminalGuard restore the terminal before the bridge joins its
         // reader thread on every return path.
@@ -1141,8 +1193,19 @@ impl MissionControlApp {
                 .as_ref()
                 .map(|session| session.id().to_string()),
             footer_cwd: self.state.cwd.display().to_string(),
+            images: std::cell::RefCell::new(
+                image_cell_pixels
+                    .map(crate::tui::images::TranscriptImages::start)
+                    .unwrap_or_default(),
+            ),
             ..Default::default()
         };
+        state.images.borrow_mut().sync_policy(
+            &self.state.cwd,
+            self.settings.tools.view_image.absolute_paths,
+            self.settings.tools.view_image.max_image_bytes,
+            self.state.active_session_id(),
+        );
         #[cfg(any(test, debug_assertions))]
         {
             state.perf = crate::tui::perf::TuiPerfCounters::with_enabled(self.tui_perf_enabled);
@@ -1172,21 +1235,36 @@ impl MissionControlApp {
         let mut input_priority_turn = false;
         loop {
             if let Some(version) = self.update_checks.poll(Instant::now()) {
-                state.apply_output_event(&OutputEvent::Diagnostic {
-                    level: "info".into(),
-                    message: format!("magi-code {version} is available. Run /update to install with Cargo and reopen this idle session."),
-                });
+                state.available_update_version = Some(version.to_string());
+                redraw_intent.request_immediate();
+            }
+            let image_policy_changed = state.images.borrow_mut().sync_policy(
+                &self.state.cwd,
+                self.settings.tools.view_image.absolute_paths,
+                self.settings.tools.view_image.max_image_bytes,
+                self.state.active_session_id(),
+            );
+            if image_policy_changed && state.images.borrow().enabled() {
+                terminal::graphics::cleanup();
+                redraw_intent.request_immediate();
+            }
+            if state.images.borrow_mut().poll() {
                 redraw_intent.request_immediate();
             }
             self.sync_startup_prompt_signal(&mut state);
             if drain_budget_state.input_paint_barrier_pending() {
-                draw_frame(
-                    &mut terminal,
-                    &mut state,
-                    &mut last_area,
-                    &receiver,
-                    &mut redraw_intent,
-                    &mut drain_budget_state,
+                terminal::synchronized_output::draw_synchronized(
+                    &mut std::io::stdout().lock(),
+                    |_| {
+                        draw_frame(
+                            &mut terminal,
+                            &mut state,
+                            &mut last_area,
+                            &receiver,
+                            &mut redraw_intent,
+                            &mut drain_budget_state,
+                        )
+                    },
                 )?;
                 self.mark_pending_startup_prompt_painted();
                 continue;
@@ -1263,6 +1341,9 @@ impl MissionControlApp {
             if post_drain.flow == PostDrainFlow::Exit {
                 break;
             }
+            if self.poll_side(&mut state) {
+                redraw_intent.request_immediate();
+            }
             let now = Instant::now();
             if self.poll_codex_quota(&mut state, now) {
                 redraw_intent.request_immediate();
@@ -1270,10 +1351,17 @@ impl MissionControlApp {
             let rainbow_advanced =
                 tick_fast_mode_rainbow(&mut state, &mut last_fast_mode_rainbow, now);
             let activity_advanced = state.tick_activity_motion(now);
-            if rainbow_advanced || activity_advanced {
+            let elapsed_seconds = state.session_active_time.elapsed(now).as_secs();
+            let session_time_advanced = elapsed_seconds != state.displayed_session_active_seconds;
+            if session_time_advanced {
+                state.displayed_session_active_seconds = elapsed_seconds;
                 redraw_intent.request_immediate();
             }
-            if post_drain.skip_loop && !rainbow_advanced && !activity_advanced {
+            if post_drain.skip_loop
+                && !rainbow_advanced
+                && !activity_advanced
+                && !session_time_advanced
+            {
                 continue;
             }
             if now.duration_since(last_footer_git_branch_refresh)
@@ -1290,14 +1378,33 @@ impl MissionControlApp {
                 last_prompt_cursor_blink = Instant::now();
                 redraw_intent.request_immediate();
             }
-            if should_draw_frame(redraw_intent) {
-                let continue_after_pending_draw = draw_frame(
-                    &mut terminal,
-                    &mut state,
-                    &mut last_area,
-                    &receiver,
-                    &mut redraw_intent,
-                    &mut drain_budget_state,
+            let animation_advanced = rainbow_advanced || activity_advanced;
+            let animation_only = animation_advanced && redraw_intent == RedrawIntent::None;
+            if animation_advanced {
+                redraw_intent.request_immediate();
+            }
+            // This loop is the only input consumer, so queued input remains
+            // available for the nonblocking receive below. Do not wait for input.
+            let defer_animation_draw = drain_budget_state.defer_animation_draw_for_queued_input(
+                animation_only,
+                !pending_input_events.is_empty() || !input_events.receiver.is_empty(),
+                self.pending_startup_prompt
+                    .as_ref()
+                    .is_some_and(|pending| !pending.painted),
+            );
+            if should_draw_frame(redraw_intent) && !defer_animation_draw {
+                let continue_after_pending_draw = terminal::synchronized_output::draw_synchronized(
+                    &mut std::io::stdout().lock(),
+                    |_| {
+                        draw_frame(
+                            &mut terminal,
+                            &mut state,
+                            &mut last_area,
+                            &receiver,
+                            &mut redraw_intent,
+                            &mut drain_budget_state,
+                        )
+                    },
                 )?;
                 self.mark_pending_startup_prompt_painted();
                 if continue_after_pending_draw {
@@ -1332,6 +1439,8 @@ impl MissionControlApp {
                     || self.session_maintenance.is_pending()
                     || self.system_prompt.is_pending()
                     || self.footer_git_branch_worker.is_some()
+                    || self.side.is_pending()
+                    || state.images.borrow().is_pending()
                 {
                     Some(
                         timeout
@@ -1427,6 +1536,29 @@ impl MissionControlApp {
                 }
             };
             input_priority_turn = false;
+            if state
+                .conversation_modal
+                .as_ref()
+                .is_some_and(|modal| modal.visible)
+                && !matches!(
+                    input_event,
+                    TerminalInputEvent::Event(crossterm::event::Event::Resize(..))
+                )
+            {
+                self.handle_side_input(
+                    input_event,
+                    &mut state,
+                    last_area,
+                    &mut clipboard,
+                    &autocomplete_candidates,
+                );
+                drain_budget_state.request_input_paint(
+                    &mut redraw_intent,
+                    tui_perf_enabled(&state),
+                    input_received_at,
+                );
+                continue;
+            }
             let input_event = match input_event {
                 TerminalInputEvent::KeyBurst(text) => {
                     let prompt_revision_before = state.prompt_content_revision();
@@ -1583,9 +1715,7 @@ impl MissionControlApp {
                     self.consume_startup_input_boundary_events(coalesced_events);
                     let scroll_only = mouse_scroll_batch(mouse, last_area, &state).is_some();
                     let command =
-                        input::mouse::classify_mouse_event(mouse, last_area, &state, scroll_rows)
-                            .map(input::InputCommand::display)
-                            .unwrap_or(input::InputCommand::None);
+                        input::mouse::classify_mouse_input(mouse, last_area, &state, scroll_rows);
                     let prompt_revision_before = state.prompt_content_revision();
                     #[cfg(any(test, debug_assertions))]
                     let scroll_measurement = (scroll_only && state.perf.enabled()).then(|| {
@@ -1637,6 +1767,7 @@ impl MissionControlApp {
             }
         }
         self.startup_cancel.store(true, Ordering::SeqCst);
+        self.side.request_shutdown();
         let _ = self.request_cancel_active_worker(&mut state);
         Ok(())
     }
@@ -1713,6 +1844,117 @@ impl MissionControlApp {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn animation_draw_coalesces_one_queued_input_turn_even_when_ignored() {
+        for text in ["x", ""] {
+            let mut ui_state = state::MissionControlState {
+                focus_pane: state::TuiFocusPane::Prompt,
+                color_enabled: true,
+                ..Default::default()
+            };
+            let now = Instant::now();
+            let mut last_tick = Some(now - FAST_MODE_RAINBOW_FRAME_INTERVAL);
+            assert!(tick_fast_mode_rainbow(&mut ui_state, &mut last_tick, now));
+            let phase = ui_state.welcome_animation_phase;
+            let mut redraw = RedrawIntent::Immediate;
+            let mut budget = DrainLoopBudgetState::default();
+            let (input_sender, input_receiver) = bounded(2);
+            input_sender
+                .send(TerminalInputEvent::KeyBurst(text.to_string()))
+                .unwrap();
+            input_sender
+                .send(TerminalInputEvent::KeyBurst("later".to_string()))
+                .unwrap();
+            assert!(budget.defer_animation_draw_for_queued_input(
+                true,
+                !input_receiver.is_empty(),
+                false,
+            ));
+            let temp = tempfile::TempDir::new().unwrap();
+            let (sender, receiver) = bounded(1);
+            let mut app = test_app(&temp, sender.clone());
+            let area = test_area();
+            let mut candidates = Vec::new();
+            let mut clipboard = TestClipboard {
+                succeed: true,
+                copied: Vec::new(),
+            };
+            sender.send(TuiEvent::Done).unwrap();
+            let revision = ui_state.prompt_content_revision();
+            if let Some(command) = classify_prompt_key_burst_event(
+                input_receiver.try_recv().unwrap(),
+                &ui_state,
+                area,
+                &candidates,
+            ) {
+                app.reduce_input_command(
+                    command,
+                    &mut ui_state,
+                    &mut actions::ActionContext {
+                        receiver: &receiver,
+                        autocomplete_candidates: &mut candidates,
+                        clipboard: &mut clipboard,
+                        last_area: area,
+                    },
+                    revision,
+                );
+            }
+            // The next loop must paint, including the classifier's early-continue
+            // path, before either queued input or control work can run again.
+            assert!(budget.input_paint_barrier_pending());
+            assert!(!budget.defer_animation_draw_for_queued_input(true, true, false));
+            assert_eq!(budget.input_paint_started, None);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+                    .unwrap();
+            let mut last_area = area;
+            draw_frame(
+                &mut terminal,
+                &mut ui_state,
+                &mut last_area,
+                &receiver,
+                &mut redraw,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(ui_state.prompt_plain_text(), text);
+            assert_eq!(ui_state.welcome_animation_phase, phase);
+            assert_eq!(input_receiver.len(), 1);
+            assert_eq!(receiver.len(), 1);
+            assert!(!budget.input_paint_barrier_pending());
+            assert!(!should_draw_frame(redraw));
+        }
+    }
+
+    #[test]
+    fn animation_coalescing_preserves_existing_draw_and_startup_barriers() {
+        let mut budget = DrainLoopBudgetState::default();
+        assert!(!budget.defer_animation_draw_for_queued_input(false, true, false));
+        assert!(!budget.defer_animation_draw_for_queued_input(true, false, false));
+        assert!(!budget.defer_animation_draw_for_queued_input(true, true, true));
+        assert!(!budget.input_paint_barrier_pending());
+
+        let outcome = DrainOutcome {
+            exhausted: true,
+            result: DrainResult {
+                changed: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(budget.apply_outcome(&outcome));
+        assert!(!budget.defer_animation_draw_for_queued_input(true, true, false));
+        assert!(!budget.should_drain_at_loop_top());
+        assert!(budget.after_draw());
+
+        let mut redraw = RedrawIntent::None;
+        let received = Instant::now();
+        budget.request_input_paint_at(&mut redraw, received);
+        assert!(!budget.defer_animation_draw_for_queued_input(true, true, false));
+        assert_eq!(budget.input_paint_started, Some(received));
+        assert!(budget.input_paint_barrier_pending());
+    }
 
     struct TestClipboard {
         succeed: bool,
@@ -3570,11 +3812,8 @@ pub(super) mod tests {
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
-        let result = app.apply_input_action(
-            input::InputAction::OpenSetModel,
-            &mut ui_state,
-            &mut context,
-        );
+        let result =
+            app.apply_input_action(input::InputAction::OpenModel, &mut ui_state, &mut context);
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
         assert!(app.model_catalog_loading);
@@ -3593,11 +3832,8 @@ pub(super) mod tests {
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
-        let result = app.apply_input_action(
-            input::InputAction::OpenSetModel,
-            &mut ui_state,
-            &mut context,
-        );
+        let result =
+            app.apply_input_action(input::InputAction::OpenModel, &mut ui_state, &mut context);
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
         assert!(!app.model_catalog_loading);
@@ -3676,6 +3912,143 @@ pub(super) mod tests {
             assert!(Instant::now() < deadline, "settings worker did not finish");
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn settings_editor_load_failure_allows_dismissal_and_blocks_overlapping_loads() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        drop(receiver);
+        std::fs::create_dir_all(&app.config.paths.settings_file).unwrap();
+        let mut ui = state::MissionControlState::default();
+        app.load_settings_editor(crate::config::SettingsScope::Global, &mut ui);
+        app.load_settings_editor(crate::config::SettingsScope::Project, &mut ui);
+        assert_eq!(
+            ui.modals.settings_editor.as_ref().unwrap().scope,
+            crate::config::SettingsScope::Global
+        );
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_ref().unwrap();
+        assert!(!editor.busy);
+        assert!(editor.notice.contains("failed"), "{}", editor.notice);
+        assert!(!editor.notice.to_lowercase().contains("restart"));
+        app.handle_settings_editor_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            &mut ui,
+        );
+        assert!(ui.modals.settings_editor.is_none());
+    }
+
+    #[test]
+    fn settings_editor_worker_saves_only_draft_changes_without_hot_reload() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        drop(receiver);
+        let opening = app.settings.clone();
+        let mut ui = state::MissionControlState::default();
+        app.load_settings_editor(crate::config::SettingsScope::Global, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_mut().unwrap();
+        assert!(!editor.busy);
+        assert!(!editor.notice.to_lowercase().contains("restart"));
+        let field = editor
+            .fields
+            .iter_mut()
+            .find(|f| f.path == "sessions.titles.enabled")
+            .unwrap();
+        let enabled = !field.value.as_bool().unwrap();
+        field.value = serde_json::json!(enabled);
+        for (path, value) in [
+            ("sessions.titles.provider", "openai-codex"),
+            ("sessions.titles.model", "gpt-5.4"),
+        ] {
+            editor
+                .fields
+                .iter_mut()
+                .find(|field| field.path == path)
+                .unwrap()
+                .value = serde_json::json!(value);
+        }
+        app.handle_settings_editor_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('s'),
+                crossterm::event::KeyModifiers::CONTROL,
+            ),
+            &mut ui,
+        );
+        finish_settings_save(&mut app, &mut ui);
+        assert_eq!(
+            crate::config::read_settings(&app.config.paths)
+                .unwrap()
+                .session_titles
+                .enabled,
+            enabled
+        );
+        assert_eq!(app.settings, opening);
+        assert!(
+            ui.modals
+                .settings_editor
+                .as_ref()
+                .unwrap()
+                .changes()
+                .is_empty()
+        );
+        assert!(ui.status.contains("Restart"));
+    }
+
+    #[test]
+    fn settings_editor_worker_validation_error_keeps_draft_for_retry() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(temp.path().join("project")).unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        drop(receiver);
+        let mut ui = state::MissionControlState::default();
+        app.load_settings_editor(crate::config::SettingsScope::Project, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_mut().unwrap();
+        editor
+            .fields
+            .iter_mut()
+            .find(|f| f.path == "interface.tui.subagent_card_rows")
+            .unwrap()
+            .value = serde_json::json!(900);
+        let save = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('s'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+        app.handle_settings_editor_key(save, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_mut().unwrap();
+        assert!(!editor.busy);
+        assert!(!editor.changes().is_empty());
+        assert!(editor.notice.contains("failed"));
+        assert!(!editor.notice.to_lowercase().contains("restart"));
+        assert!(!ui.status.to_lowercase().contains("restart"));
+        editor
+            .fields
+            .iter_mut()
+            .find(|f| f.path == "interface.tui.subagent_card_rows")
+            .unwrap()
+            .value = serde_json::json!(12);
+        app.handle_settings_editor_key(save, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        assert!(
+            ui.modals
+                .settings_editor
+                .as_ref()
+                .unwrap()
+                .changes()
+                .is_empty(),
+            "{}",
+            ui.status
+        );
+        assert!(app.config.paths.project_settings_file.exists());
     }
 
     #[test]
@@ -3758,23 +4131,21 @@ pub(super) mod tests {
         let mut app = test_app(&temp, sender);
         app.config.paths.settings_file = temp.path().to_path_buf();
         let mut ui = state::MissionControlState::default();
-        ui.open_models_modal_scoped(
-            vec![state::ModelToggleRow {
-                id: "openai-codex/gpt-a".into(),
-                provider: "openai-codex".into(),
-                display_name: "gpt-a".into(),
+        ui.open_tools_modal_scoped(
+            vec![state::ToolToggleRow {
+                name: "read".into(),
+                kind: "built-in".into(),
                 enabled: false,
             }],
             5,
             crate::config::SettingsScope::Global,
             "Global".into(),
-            false,
         );
-        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui);
+        app.set_tool_enabled("read", false, &mut ui);
         finish_settings_save(&mut app, &mut ui);
-        assert!(ui.modals.models_modal.as_ref().unwrap().rows[0].enabled);
+        assert!(ui.modals.tools_modal.as_ref().unwrap().rows[0].enabled);
         assert!(ui.status.contains("failed to save setting"));
-        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui);
+        app.set_tool_enabled("read", false, &mut ui);
         assert!(ui.status.contains("restart Mission Control"));
         assert!(!app.settings_persistence.is_pending());
         assert!(app.cleanup_after_run().is_err());
@@ -3854,6 +4225,121 @@ pub(super) mod tests {
         assert!(app.worker.is_none());
     }
 
+    #[test]
+    fn auth_lock_does_not_block_picker_or_apply_after_cancel() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        app.config.paths.ensure_runtime_dirs().unwrap();
+        let lock =
+            crate::persistence::CrossProcessFileLock::acquire(&app.config.paths.auth_file).unwrap();
+        let mut ui = state::MissionControlState::default();
+        let start = Instant::now();
+        app.open_connect_provider(&mut ui);
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert!(ui.modals.connect_provider.is_some());
+        ui.modals.connect_provider = None;
+        ui.status = "cancelled".into();
+        drop(lock);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.auth_worker.is_some() && Instant::now() < deadline {
+            app.reap_auth_worker(&mut ui);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.auth_worker.is_none());
+        assert!(ui.modals.connect_provider.is_none());
+        assert_eq!(ui.status, "cancelled");
+    }
+
+    #[test]
+    fn auth_removal_lock_keeps_ui_responsive_and_reconciles_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        sender.try_send(TuiEvent::WorkerOutcomeReady).unwrap();
+        let mut app = test_app(&temp, sender);
+        app.config.paths.ensure_runtime_dirs().unwrap();
+        let lock =
+            crate::persistence::CrossProcessFileLock::acquire(&app.config.paths.auth_file).unwrap();
+        let mut ui = state::MissionControlState::default();
+        let start = Instant::now();
+        app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui);
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert!(app.active_run);
+        drop(lock);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.auth_worker.is_some() && Instant::now() < deadline {
+            app.reap_auth_worker(&mut ui);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.auth_worker.is_none());
+        assert!(!app.active_run);
+        assert_ne!(ui.status, "removing provider credentials…");
+        assert!(!app.reap_auth_worker(&mut ui));
+    }
+
+    #[test]
+    fn saturated_theme_save_reconciles_persistence_once() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        sender.try_send(TuiEvent::WorkerOutcomeReady).unwrap();
+        let mut app = test_app(&temp, sender);
+        let mut ui = state::MissionControlState::default();
+        app.open_theme_picker(&mut ui);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !app.theme_workers.is_empty() && Instant::now() < deadline {
+            app.reap_theme_workers(&mut ui);
+            thread::sleep(Duration::from_millis(1));
+        }
+        app.theme_cli_override = true;
+        let id = ui.theme_picker_selected_id().unwrap();
+        app.preview_theme(&id, &mut ui);
+        app.save_theme(&mut ui);
+        assert!(app.pending_theme_save.is_some());
+        while !app.theme_workers.is_empty() && Instant::now() < deadline {
+            app.reap_theme_workers(&mut ui);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.pending_theme_save.is_none());
+        assert!(!ui.theme_picker_visible());
+        assert!(!app.theme_cli_override);
+        assert_eq!(app.appearance.theme.id, id);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&app.config.paths.settings_file).unwrap())
+                .unwrap();
+        assert_eq!(saved["interface"]["appearance"]["theme"], id);
+        assert!(!app.reap_theme_workers(&mut ui));
+    }
+
+    #[test]
+    fn blocked_catalog_reopen_is_coalesced_and_shutdown_bounded() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let (release, blocked) = bounded::<()>(1);
+        let (finished, completion) = bounded::<()>(1);
+        app.theme_workers.push(ThemeWorker {
+            request_id: 1,
+            kind: ThemeWorkerKind::Catalog,
+            handle: thread::spawn(move || {
+                blocked.recv().unwrap();
+                finished.send(()).unwrap();
+                ThemeWorkerResult::Catalog(Err("cancelled read".into()))
+            }),
+        });
+        let mut ui = state::MissionControlState::default();
+        for _ in 0..30 {
+            app.open_theme_picker(&mut ui);
+            assert_eq!(app.theme_workers.len(), 1);
+            assert_eq!(ui.theme_picker_catalog_request_id(), Some(1));
+            app.cancel_theme(&mut ui);
+        }
+        let start = Instant::now();
+        assert!(app.join_theme_workers_for_cleanup().is_empty());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        release.send(()).unwrap();
+        completion.recv_timeout(Duration::from_secs(1)).unwrap();
+    }
+
     use std::sync::Mutex;
     #[test]
     fn cleanup_joins_theme_worker_after_terminal_restoration() {
@@ -3872,7 +4358,7 @@ pub(super) mod tests {
                     thread::yield_now();
                 }
                 worker_calls.lock().unwrap().push("theme worker ran");
-                ThemeWorkerResult { delivery: Ok(()) }
+                ThemeWorkerResult::Catalog(Err("test catalog".into()))
             }),
         });
         drop(guard);
@@ -4161,54 +4647,6 @@ pub(super) mod tests {
         app.cleanup_after_run().unwrap();
     }
 
-    fn catalog(
-        entries: Vec<crate::model_catalog::ModelCatalogEntry>,
-    ) -> crate::model_catalog::CatalogForUi {
-        crate::model_catalog::CatalogForUi {
-            entries,
-            stale: false,
-            notice: None,
-        }
-    }
-
-    #[test]
-    fn open_models_modal_with_cached_catalog_shows_rows_immediately() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.model_catalog_cache = Some(catalog(vec![
-            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
-        ]));
-        let mut ui_state = state::MissionControlState::default();
-
-        app.open_models_modal(&mut ui_state, test_area());
-
-        let modal = ui_state.modals.models_modal.as_ref().unwrap();
-        assert!(!modal.loading);
-        assert_eq!(modal.rows[0].id, "openai-codex/gpt-a");
-        assert_eq!(ui_state.status, "showing models: global settings");
-    }
-
-    #[test]
-    fn open_models_modal_without_catalog_shows_loading() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState::default();
-
-        app.open_models_modal(&mut ui_state, test_area());
-
-        let modal = ui_state.modals.models_modal.as_ref().unwrap();
-        assert!(modal.loading);
-        assert!(modal.rows.is_empty());
-        assert!(app.model_catalog_loading);
-        assert!(matches!(
-            app.pending_model_catalog_consumer,
-            Some(PendingModelCatalogConsumer::ModelsModal)
-        ));
-        assert_eq!(ui_state.status, "loading models");
-    }
-
     #[test]
     fn pending_global_save_blocks_scope_switch_until_inherited_rows_are_current() {
         use crate::config::SettingsScope;
@@ -4260,133 +4698,6 @@ pub(super) mod tests {
         assert!(app.reap_session_maintenance(&mut ui));
         assert_eq!(ui.status, "select session");
         assert!(app.session_maintenance.cleanup().is_empty());
-    }
-
-    #[test]
-    fn toggle_models_scope_rebuilds_rows_for_new_scope() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.model_catalog_cache = Some(catalog(vec![
-            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
-            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-b"),
-        ]));
-        std::fs::create_dir_all(temp.path().join("project")).unwrap();
-        crate::config::set_model_disabled_for_scope(
-            &app.config.paths,
-            crate::config::SettingsScope::Project,
-            "openai-codex/gpt-b",
-            true,
-        )
-        .unwrap();
-        let mut ui_state = state::MissionControlState::default();
-        app.open_models_modal(&mut ui_state, test_area());
-
-        app.toggle_models_settings_scope(&mut ui_state, test_area());
-
-        let modal = ui_state.modals.models_modal.as_ref().unwrap();
-        assert_eq!(modal.settings_scope, crate::config::SettingsScope::Project);
-        assert!(
-            modal
-                .rows
-                .iter()
-                .find(|row| row.id == "openai-codex/gpt-a")
-                .unwrap()
-                .enabled
-        );
-        assert!(
-            !modal
-                .rows
-                .iter()
-                .find(|row| row.id == "openai-codex/gpt-b")
-                .unwrap()
-                .enabled
-        );
-    }
-
-    #[test]
-    fn persist_model_enable_disable_writes_selected_scope_settings() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        std::fs::create_dir_all(temp.path().join("project")).unwrap();
-        let mut ui_state = state::MissionControlState::default();
-        ui_state.open_models_modal_scoped(
-            vec![state::ModelToggleRow {
-                id: "openai-codex/gpt-a".to_string(),
-                provider: "openai-codex".to_string(),
-                display_name: "gpt-a".to_string(),
-                enabled: false,
-            }],
-            5,
-            crate::config::SettingsScope::Project,
-            "Project".to_string(),
-            false,
-        );
-
-        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui_state);
-        finish_settings_save(&mut app, &mut ui_state);
-
-        let global = crate::config::read_settings_for_scope(
-            &app.config.paths,
-            crate::config::SettingsScope::Global,
-        )
-        .unwrap_or_default();
-        let project = crate::config::read_settings_for_scope(
-            &app.config.paths,
-            crate::config::SettingsScope::Project,
-        )
-        .unwrap_or_default();
-        assert!(global.models.disabled.is_empty());
-        assert_eq!(project.models.disabled, vec!["openai-codex/gpt-a"]);
-        assert!(ui_state.status.contains("project settings"));
-    }
-
-    #[test]
-    fn catalog_event_populates_open_models_modal_and_closed_modal_is_ignored() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState::default();
-        ui_state.open_models_modal_scoped(
-            Vec::new(),
-            5,
-            crate::config::SettingsScope::Global,
-            "Global".to_string(),
-            true,
-        );
-        app.pending_model_catalog_consumer = Some(PendingModelCatalogConsumer::ModelsModal);
-        let mut drain = DrainResult::default();
-        ui_state.provider = crate::providers::OPENAI_CODEX_PROVIDER.to_string();
-        ui_state.model = "gpt-a".to_string();
-        let mut enriched = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a");
-        enriched.supports_reasoning = Some(true);
-        drain
-            .model_catalog_loaded
-            .push((1, Ok(catalog(vec![enriched])), 5));
-
-        assert!(app.handle_model_catalog_drain(&mut ui_state, &drain));
-        let modal = ui_state.modals.models_modal.as_ref().unwrap();
-        assert!(!modal.loading);
-        assert_eq!(modal.rows[0].id, "openai-codex/gpt-a");
-        assert!(ui_state.thinking_levels.len() > 1);
-
-        ui_state.close_models_modal();
-        app.pending_model_catalog_consumer = Some(PendingModelCatalogConsumer::ModelsModal);
-        let mut drain = DrainResult::default();
-        drain.model_catalog_loaded.push((
-            2,
-            Ok(catalog(vec![
-                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-b"),
-            ])),
-            5,
-        ));
-        assert!(app.handle_model_catalog_drain(&mut ui_state, &drain));
-        assert!(!ui_state.models_modal_visible());
-        assert_eq!(
-            app.model_catalog_cache.as_ref().unwrap().entries[0].id,
-            "openai-codex/gpt-b"
-        );
     }
 
     #[test]
@@ -4610,5 +4921,54 @@ pub(super) mod tests {
         assert_eq!(transition["params"]["session_start_source"], "new");
         assert_eq!(clear["method"], "pane.report_metadata");
         assert_eq!(clear["params"]["clear_title"], true);
+    }
+    #[test]
+    fn settings_models_save_draft_in_project_without_changing_runtime_or_global() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        std::fs::create_dir_all(temp.path().join("project")).unwrap();
+        app.model_catalog_cache = Some(crate::model_catalog::CatalogForUi {
+            entries: vec![crate::model_catalog::ModelCatalogEntry::new_codex("model")],
+            stale: false,
+            notice: None,
+        });
+        let mut ui = state::MissionControlState::default();
+        app.load_settings_editor(crate::config::SettingsScope::Project, &mut ui);
+        finish_settings_save(&mut app, &mut ui);
+        let editor = ui.modals.settings_editor.as_mut().unwrap();
+        editor.tab = crate::tui::settings_editor::MODELS_TAB;
+        editor.selected = 1;
+        editor.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(!editor.model_enabled("openai-codex/model"));
+        let global = std::fs::read(&app.config.paths.settings_file).ok();
+        app.handle_settings_editor_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('s'),
+                crossterm::event::KeyModifiers::CONTROL,
+            ),
+            &mut ui,
+        );
+        finish_settings_save(&mut app, &mut ui);
+        assert_eq!(
+            crate::config::read_settings(&app.config.paths)
+                .unwrap()
+                .models
+                .disabled,
+            vec!["openai-codex/model"]
+        );
+        assert!(app.settings.models.disabled.is_empty());
+        assert_eq!(std::fs::read(&app.config.paths.settings_file).ok(), global);
+        assert!(
+            ui.modals
+                .settings_editor
+                .as_ref()
+                .unwrap()
+                .changes()
+                .is_empty()
+        );
     }
 }

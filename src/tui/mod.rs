@@ -1,6 +1,7 @@
 mod activity;
 mod autocomplete;
 mod events;
+mod images;
 mod input;
 mod layout;
 mod perf;
@@ -10,6 +11,7 @@ mod screens;
 mod selection;
 mod session_usage;
 mod sessions;
+mod settings_editor;
 mod single_line_field;
 pub(crate) mod state;
 pub(crate) mod terminal;
@@ -520,7 +522,7 @@ pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
 }
 
 pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<Option<crate::updates::RestartContext>> {
-    install_terminal_restore_panic_hook();
+    let _panic_hook = terminal::panic_hook::TerminalPanicHook::install();
     let (sender, receiver) = bounded::<TuiEvent>(1024);
     let mut app = MissionControlApp::new(config, sender);
     run_with_cleanup(
@@ -548,14 +550,6 @@ pub(crate) fn run_with_cleanup(
             "Mission Control run failed: {run_error}; cleanup failed: {cleanup_error}"
         )),
     }
-}
-
-fn install_terminal_restore_panic_hook() {
-    let previous_hook = panic::take_hook();
-    panic::set_hook(Box::new(move |panic_info| {
-        terminal::restore_terminal_best_effort();
-        previous_hook(panic_info);
-    }));
 }
 
 mod controller;

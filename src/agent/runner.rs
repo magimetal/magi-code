@@ -29,6 +29,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
     pub(crate) cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) subagent_controls: Option<crate::subagents::control::SubagentControls>,
     pub(crate) session_title_notifier: Option<crate::session_titles::SessionTitleNotifier>,
     pub(crate) herdr_reporter: Option<crate::herdr::HerdrReporter>,
 
@@ -115,7 +116,7 @@ fn auto_compaction_eligible(
         && has_session
         && matches!(
             invocation_mode,
-            InvocationMode::Print | InvocationMode::MissionControl
+            InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side
         )
 }
 
@@ -818,6 +819,7 @@ mod primary_agent_tests {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let calls_for_exchange = std::sync::Arc::clone(&calls);
         let mut options = ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(Settings::default()),
             prompt: "hello",
             session: None,
@@ -914,6 +916,7 @@ mod primary_agent_tests {
             .create()
             .unwrap();
         let mut options = ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(Settings::default()),
             prompt: "first",
             session: Some(&session),
@@ -1071,7 +1074,11 @@ mod primary_agent_tests {
 
     #[test]
     fn auto_compaction_eligibility_requires_opt_in_context_session_and_primary_mode() {
-        for mode in [InvocationMode::Print, InvocationMode::MissionControl] {
+        for mode in [
+            InvocationMode::Print,
+            InvocationMode::MissionControl,
+            InvocationMode::Side,
+        ] {
             assert!(auto_compaction_eligible(true, true, true, mode));
         }
         assert!(!auto_compaction_eligible(
@@ -1133,6 +1140,7 @@ mod primary_agent_tests {
         #[cfg(unix)]
         make_session_read_only_on_tool_result: Option<PathBuf>,
         enqueue_steering_on_completed: Option<(AgentSteering, String)>,
+        recall_reserved_on_completed: Option<AgentSteering>,
     }
 
     impl crate::agent::AgentOutputSink for AutoCompactSink {
@@ -1159,6 +1167,15 @@ mod primary_agent_tests {
                 }
             }
             if matches!(event, OutputEvent::CompactionCompleted { .. }) {
+                if let Some(steering) = self.recall_reserved_on_completed.take() {
+                    assert_eq!(steering.pending_count(), 0);
+                    assert_eq!(
+                        steering.restore_pending_messages(|_| {
+                            panic!("projected follow-up must remain reserved until persistence")
+                        }),
+                        Ok(false)
+                    );
+                }
                 #[cfg(unix)]
                 if let Some(path) = self.make_session_read_only_on_completed.as_ref() {
                     use std::os::unix::fs::PermissionsExt;
@@ -1392,6 +1409,7 @@ mod primary_agent_tests {
         cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
     ) -> anyhow::Result<crate::agent::AgentRunOutput> {
         let options = ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(settings),
             prompt,
             session: Some(session),
@@ -1415,6 +1433,85 @@ mod primary_agent_tests {
             options,
         )
     }
+    #[test]
+    fn side_provider_request_has_isolated_history_tools_skills_and_reset_guidance() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(vec![Ok("done")], false);
+        let (config, mut settings, primary) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 30_000, 100);
+        settings.session_titles.enabled = true;
+        let manager = crate::sessions::SessionManager::new(config.paths.sessions.clone());
+        let side = manager.create().unwrap();
+        let primary_events = primary.read_events().unwrap().len();
+        let skill_dir = config.paths.skills.join("side-check");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: side-check\ndescription: Side skill marker\n---\nCheck side files.\n",
+        )
+        .unwrap();
+        let skills = crate::skills::discover_skills(&crate::skills::SkillRoots {
+            mc_skills: config.paths.skills.clone(),
+            repo_skills: temp.path().join("absent-repo-skills"),
+            legacy_agents_skills: temp.path().join("absent-legacy-skills"),
+            additional_paths: Vec::new(),
+        });
+        let mut sink = AutoCompactSink::default();
+        run_provider_once_streaming(
+            &config,
+            &[],
+            &skills,
+            ProviderRunOptions {
+                subagent_controls: None,
+                settings: Some(settings),
+                prompt: "side question #git-status",
+                session: Some(&side),
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                selected_primary_agent: None,
+                cancellation: None,
+                session_title_notifier: None,
+                herdr_reporter: None,
+                invocation_mode: InvocationMode::Side,
+                disabled_tools: None,
+                disabled_subagent_profiles: None,
+                subagent_profile_discovery: None,
+                mcp: None,
+            },
+        )
+        .unwrap();
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 1, "side must not launch title requests");
+        let raw_request = String::from_utf8_lossy(&requests[0]);
+        let (_, body) = raw_request.split_once("\r\n\r\n").unwrap();
+        let request: serde_json::Value = serde_json::from_str(body).unwrap();
+        let messages = request["messages"].as_array().unwrap();
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.contains("only available slash command is /reset"));
+        assert!(!system.contains("/help"));
+        assert!(!system.contains("/new"));
+        assert!(system.contains("side-check"));
+        assert!(
+            request["tools"]
+                .as_array()
+                .is_some_and(|tools| !tools.is_empty())
+        );
+        let user = messages.last().unwrap()["content"].as_str().unwrap();
+        assert!(user.contains("<context_injections>"));
+        assert!(
+            !messages
+                .iter()
+                .any(|message| message["content"] == "old answer")
+        );
+        assert_eq!(primary.read_events().unwrap().len(), primary_events);
+        assert!(
+            side.read_events()
+                .unwrap()
+                .iter()
+                .any(|event| event.event_type == "assistant_output")
+        );
+    }
+
     #[test]
     fn auto_compaction_forwards_title_job_before_primary_provider_error() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -1496,6 +1593,7 @@ mod primary_agent_tests {
             &[],
             &crate::skills::SkillDiscovery::default(),
             ProviderRunOptions {
+                subagent_controls: None,
                 settings: Some(settings),
                 prompt: "finish current task",
                 session: Some(session),
@@ -2156,6 +2254,7 @@ mod primary_agent_tests {
         invocation_mode: InvocationMode,
     ) -> anyhow::Result<crate::agent::AgentRunOutput> {
         let options = ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(settings),
             prompt: "finish current task",
             session: Some(session),
@@ -2249,7 +2348,10 @@ mod primary_agent_tests {
             .try_enqueue("prioritize deterministic tests #git-status".to_string())
             .unwrap();
         let expected = steering.observe_collapsed().unwrap().text;
-        let mut sink = AutoCompactSink::default();
+        let mut sink = AutoCompactSink {
+            recall_reserved_on_completed: Some(steering.clone()),
+            ..AutoCompactSink::default()
+        };
 
         let output = run_auto_compact_fixture(
             &temp,
@@ -2263,6 +2365,7 @@ mod primary_agent_tests {
         .unwrap();
 
         let requests = server.join().unwrap().unwrap();
+        assert!(sink.recall_reserved_on_completed.is_none());
         assert_eq!(requests.len(), 3);
         let request = String::from_utf8_lossy(&requests[2]);
         assert!(request.contains("prioritize deterministic tests #git-status"));
@@ -2280,7 +2383,7 @@ mod primary_agent_tests {
         );
         assert!(sink.events.iter().any(|event| matches!(
             event,
-            OutputEvent::UserPrompt { text } if text == &expected
+            OutputEvent::SteeringInjected { text } if text == &expected
         )));
         let events = session.read_events().unwrap();
         let persisted = events
@@ -2294,26 +2397,28 @@ mod primary_agent_tests {
 
     #[test]
     fn auto_compaction_runs_through_mission_control_shared_orchestration() {
-        let mode = InvocationMode::MissionControl;
-        let temp = tempfile::TempDir::new().unwrap();
-        let (base_url, server) = start_auto_compact_server(
-            vec![Ok("first done"), Ok("summary"), Ok("continued done")],
-            false,
-        );
-        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
-        let mut sink = AutoCompactSink::default();
+        for mode in [InvocationMode::MissionControl, InvocationMode::Side] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (base_url, server) = start_auto_compact_server(
+                vec![Ok("first done"), Ok("summary"), Ok("continued done")],
+                false,
+            );
+            let (config, settings, session) =
+                prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+            let mut sink = AutoCompactSink::default();
 
-        let output = run_auto_compact_fixture_in_mode(
-            &temp, &config, settings, &session, &mut sink, None, None, mode,
-        )
-        .unwrap();
+            let output = run_auto_compact_fixture_in_mode(
+                &temp, &config, settings, &session, &mut sink, None, None, mode,
+            )
+            .unwrap();
 
-        assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
-        assert!(output.text.contains("continued done"), "{mode:?}");
-        assert!(sink.events.iter().any(|event| matches!(
-            event,
-            OutputEvent::AutomaticUserPrompt { text } if text == "continue"
-        )));
+            assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
+            assert!(output.text.contains("continued done"), "{mode:?}");
+            assert!(sink.events.iter().any(|event| matches!(
+                event,
+                OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+            )));
+        }
     }
 
     #[test]
@@ -2364,6 +2469,7 @@ mod primary_agent_tests {
             make_session_read_only_on_completed: Some(session.path().to_path_buf()),
             make_session_read_only_on_tool_result: None,
             enqueue_steering_on_completed: Some((steering.clone(), "later steering".to_string())),
+            recall_reserved_on_completed: Some(steering.clone()),
         };
 
         let error = run_auto_compact_fixture(
@@ -2387,6 +2493,13 @@ mod primary_agent_tests {
         assert!(error.contains("no provider continuation was sent"));
         assert_eq!(server.join().unwrap().unwrap().len(), 2);
         assert_eq!(steering.pending_count(), 2);
+        assert_eq!(
+            steering.restore_pending_messages(|text| {
+                assert_eq!(text, "first steering\nlater steering");
+                true
+            }),
+            Ok(true)
+        );
         assert!(sink.events.iter().any(|event| matches!(
             event,
             OutputEvent::Diagnostic { level, message }

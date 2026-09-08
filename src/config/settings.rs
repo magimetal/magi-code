@@ -1,7 +1,9 @@
 mod agent;
 mod core;
+mod editor;
 mod helpers;
 mod json;
+mod mcp;
 mod mutations;
 mod persistence;
 mod providers;
@@ -12,7 +14,6 @@ mod tools;
 mod validation;
 mod wire;
 
-pub use agent::SummarizerSettings;
 pub(crate) use agent::{AutoCompactionLimit, DEFAULT_TUI_SUBAGENT_CARD_ROWS};
 #[allow(unused_imports)]
 pub use agent::{
@@ -24,6 +25,7 @@ pub use agent::{
 pub(crate) use agent::{
     DEFAULT_AUTO_COMPACTIONS_PER_RUN, DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES,
 };
+pub use agent::{SideAgentSettings, SummarizerSettings};
 #[cfg(test)]
 pub(crate) use core::SessionSettings;
 pub use core::{
@@ -31,6 +33,8 @@ pub use core::{
     TextVerbosity,
 };
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
+#[allow(unused_imports)]
+pub(crate) use editor::{EDITABLE_SETTINGS_PATHS, load_settings_editor, save_settings_editor};
 #[cfg(test)]
 pub(crate) use providers::{
     DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS,
@@ -87,7 +91,7 @@ pub(crate) use validation::{
     validate_mcp_servers_settings, validate_settings,
 };
 #[allow(unused_imports)]
-pub(crate) use wire::{SettingsDocument, migrate_settings_value};
+pub(crate) use wire::{SettingsDocument, validate_settings_schema_version};
 
 #[cfg(test)]
 pub(crate) use mutations::{disabled_skill_names, selected_primary_agent, set_skill_disabled};

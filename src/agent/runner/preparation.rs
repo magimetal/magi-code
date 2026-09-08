@@ -1,3 +1,21 @@
+fn reasoning_updates_enabled(
+    selection: &crate::providers::ProviderSelection,
+    custom: Option<&crate::config::CustomProviderConfig>,
+    settings: &crate::config::Settings,
+) -> bool {
+    if selection.model != "gpt-6-astra" {
+        return false;
+    }
+    if selection.provider == crate::providers::OPENAI_CODEX_PROVIDER {
+        return settings.openai_codex.experimental_reasoning_updates;
+    }
+    custom.is_some_and(|custom| {
+        custom.use_responses_endpoint
+            && custom.reasoning_protocol == crate::config::CustomReasoningProtocol::GptLike
+            && custom.base_url.trim_end_matches('/') == "https://api.openai.com/v1"
+    })
+}
+
 use super::{
     ProviderRunOptions, append_primary_agent_to_main_prompt, auto_compaction_eligible,
     auto_compaction_policy,
@@ -9,7 +27,7 @@ use crate::{
     context::ContextBudget,
     fast::FastWorkload,
     instructions::InstructionFile,
-    output::OutputEvent,
+    output::{InvocationMode, OutputEvent},
     providers::{
         OPENAI_CODEX_PROVIDER, Provider, ProviderSelection,
         provider_from_selection_with_settings_for_workload,
@@ -105,6 +123,11 @@ fn prepare_with_codex_auth<'config>(
         .take()
         .map(Ok)
         .unwrap_or_else(|| crate::config::read_settings(&config.paths))?;
+    let mut settings = settings;
+    if options.invocation_mode == InvocationMode::Side {
+        // Reset retires the side session; no detached title writer may survive it.
+        settings.session_titles.enabled = false;
+    }
     let disabled_tools = options.disabled_tools.clone().unwrap_or_else(|| {
         Arc::new(Mutex::new(
             crate::config::disabled_tool_names_from_settings(&settings)
@@ -248,11 +271,23 @@ fn prepare_with_codex_auth<'config>(
         skills,
         subagent_profiles_prompt.as_deref(),
     )?
-    .with_config(agent_config);
+    .with_config(agent_config)
+    .with_reasoning_updates(reasoning_updates_enabled(
+        &selection,
+        selected_custom_provider,
+        &settings,
+    ));
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
         parent_agent_for_provider,
         options.selected_primary_agent.as_ref(),
     );
+    let parent_agent_for_provider = if options.invocation_mode == InvocationMode::Side {
+        parent_agent_for_provider.with_appended_system_prompt(
+            "<Side-Conversation>\nThis is an isolated side conversation, separate from the primary session. The only available slash command is /reset, which clears this side conversation. Do not offer primary-session slash commands here. Tools, skills, and context remain available.\n</Side-Conversation>",
+        )
+    } else {
+        parent_agent_for_provider
+    };
     if let Some(sink) = options.output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::SessionHeader {
             session_id: options.session.map(|session| session.id().to_string()),
@@ -377,6 +412,7 @@ fn prepare_with_codex_auth<'config>(
         parent_tools: base_tools.clone(),
         parent_cwd: options.cwd.to_path_buf(),
         cancellation: cancellation.clone(),
+        subagent_controls: options.subagent_controls.clone(),
         profiles: enabled_subagent_profile_discovery.profiles,
         subagent_profiles_prompt: subagent_profiles_prompt.clone(),
         sessions_root: options
@@ -429,4 +465,53 @@ fn prepare_with_codex_auth<'config>(
         auto_policy,
         herdr_reporter,
     })
+}
+
+#[cfg(test)]
+mod reasoning_update_tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_updates_enable_only_documented_route_or_codex_opt_in() {
+        let mut settings = Settings::default();
+        let mut selection = crate::providers::ProviderSelection {
+            provider: "openai-codex".into(),
+            model: "gpt-6-astra".into(),
+        };
+        assert!(!reasoning_updates_enabled(&selection, None, &settings));
+        settings.openai_codex.experimental_reasoning_updates = true;
+        assert!(reasoning_updates_enabled(&selection, None, &settings));
+        selection.model = "gpt-5.5".into();
+        assert!(!reasoning_updates_enabled(&selection, None, &settings));
+        selection.model = "gpt-6-astra".into();
+        selection.provider = "official-openai".into();
+        let mut custom: crate::config::CustomProviderConfig = serde_json::from_value(serde_json::json!({
+            "label": "OpenAI", "base_url": "https://api.openai.com/v1", "use_responses_endpoint": true
+        })).unwrap();
+        assert!(reasoning_updates_enabled(
+            &selection,
+            Some(&custom),
+            &settings
+        ));
+        custom.use_responses_endpoint = false;
+        assert!(!reasoning_updates_enabled(
+            &selection,
+            Some(&custom),
+            &settings
+        ));
+        custom.use_responses_endpoint = true;
+        custom.base_url = "https://proxy.example/v1".into();
+        assert!(!reasoning_updates_enabled(
+            &selection,
+            Some(&custom),
+            &settings
+        ));
+        custom.base_url = "https://api.openai.com/v1".into();
+        custom.reasoning_protocol = crate::config::CustomReasoningProtocol::AnthropicLike;
+        assert!(!reasoning_updates_enabled(
+            &selection,
+            Some(&custom),
+            &settings
+        ));
+    }
 }

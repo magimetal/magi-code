@@ -80,7 +80,7 @@ impl McPaths {
             skills: root.join("skills"),
             prompts: root.join("prompts"),
             subagents: root.join("subagents"),
-            primary_agents: root.join("primary-agents"),
+            primary_agents: root.join("agents"),
             user_agents: root.join("AGENTS.md"),
             settings_file: root.join("settings.json"),
             project_settings_file,
@@ -121,6 +121,9 @@ fn resolve_storage_root(mode: RootResolutionMode) -> anyhow::Result<PathBuf> {
         }
     };
     validate_storage_root(&root, mode)?;
+    if matches!(mode, RootResolutionMode::Runtime) {
+        migrate_primary_agents_directory(&root)?;
+    }
     Ok(root)
 }
 
@@ -167,6 +170,29 @@ fn validate_read_only_mc_home(root: &Path) -> anyhow::Result<()> {
         Ok(_) => anyhow::bail!("{MC_HOME_ENV} must point to a directory"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => anyhow::bail!("{MC_HOME_ENV} could not be inspected"),
+    }
+}
+
+// Temporary compatibility for the primary-agents -> agents transition (introduced in 0.79).
+// Keep for the next few releases, then remove this helper and its runtime call.
+fn migrate_primary_agents_directory(root: &Path) -> anyhow::Result<()> {
+    let legacy = root.join("primary-agents");
+    let destination = root.join("agents");
+    match fs::symlink_metadata(&legacy) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Ok(()), // Never follow a legacy directory symlink.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("could not inspect primary-agents directory"),
+    }
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => return Ok(()), // Preserve both paths, including dangling symlinks.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("could not inspect agents directory"),
+    }
+    match fs::rename(&legacy, &destination) {
+        Ok(()) => Ok(()),
+        Err(_) if migration_already_completed(&legacy, &destination) => Ok(()),
+        Err(error) => Err(error).context("could not migrate primary-agents directory to agents"),
     }
 }
 
@@ -303,6 +329,73 @@ mod tests {
                 None => env.remove_var(self.key),
             }
         }
+    }
+
+    #[test]
+    fn runtime_resolution_migrates_primary_agents_but_read_only_does_not() {
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
+        let temp = TempDir::new().unwrap();
+        env_guard.set_var("MC_HOME", temp.path());
+        let legacy = temp.path().join("primary-agents");
+        fs::create_dir(&legacy).unwrap();
+        let profile = "---\nname: Reviewer\ndescription: Reviews code\n---\nReview carefully.\n";
+        fs::write(legacy.join("reviewer.md"), profile).unwrap();
+
+        McPaths::resolve_read_only().unwrap();
+        assert!(legacy.is_dir());
+        assert!(!temp.path().join("agents").exists());
+
+        let paths = McPaths::resolve().unwrap();
+        assert!(!legacy.exists());
+        assert_eq!(
+            fs::read_to_string(paths.primary_agents.join("reviewer.md")).unwrap(),
+            profile
+        );
+        McPaths::resolve().unwrap();
+        assert_eq!(
+            fs::read_to_string(paths.primary_agents.join("reviewer.md")).unwrap(),
+            profile
+        );
+    }
+
+    #[test]
+    fn primary_agents_migration_preserves_both_existing_directories() {
+        let temp = TempDir::new().unwrap();
+        for (directory, body) in [("primary-agents", "old"), ("agents", "new")] {
+            fs::create_dir(temp.path().join(directory)).unwrap();
+            fs::write(temp.path().join(directory).join("reviewer.md"), body).unwrap();
+        }
+        migrate_primary_agents_directory(temp.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(temp.path().join("primary-agents/reviewer.md")).unwrap(),
+            "old"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("agents/reviewer.md")).unwrap(),
+            "new"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn primary_agents_migration_preserves_symlinks() {
+        use std::os::unix::fs::symlink;
+        let temp = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let legacy = temp.path().join("primary-agents");
+        let destination = temp.path().join("agents");
+        symlink(outside.path(), &legacy).unwrap();
+        migrate_primary_agents_directory(temp.path()).unwrap();
+        assert!(fs::symlink_metadata(&legacy).unwrap().is_symlink());
+        assert!(!destination.exists());
+
+        fs::remove_file(&legacy).unwrap();
+        fs::create_dir(&legacy).unwrap();
+        symlink(outside.path().join("missing"), &destination).unwrap();
+        migrate_primary_agents_directory(temp.path()).unwrap();
+        assert!(legacy.is_dir());
+        assert!(fs::symlink_metadata(&destination).unwrap().is_symlink());
     }
 
     #[test]

@@ -38,6 +38,9 @@ pub(crate) fn next_ui_timer_timeout(
     if let Some(timeout) = state.activity_motion_timeout(now) {
         next_due = next_due.min(now + timeout);
     }
+    if state.session_active_time.is_active() {
+        next_due = next_due.min(now + Duration::from_secs(1));
+    }
     Some(next_due.saturating_duration_since(now))
 }
 
@@ -516,6 +519,22 @@ mod tests {
             assert!(coalesced <= queued.min(SCROLL_COALESCE_MAX_EVENTS));
             assert_eq!(receiver.len() + pending.len() + coalesced, queued);
         }
+    }
+
+    #[test]
+    fn active_session_timer_wakes_without_animation_or_cursor_blink() {
+        let state = state::MissionControlState {
+            reduced_motion: true,
+            focus_pane: state::TuiFocusPane::ActivityTree,
+            ..Default::default()
+        };
+        let guard = state
+            .session_active_time
+            .start(None, std::path::PathBuf::from("."), |_| {});
+        let now = Instant::now();
+        assert_eq!(timeout(&state, now), Duration::from_secs(1));
+        drop(guard);
+        assert_eq!(timeout(&state, now), FOOTER_GIT_BRANCH_REFRESH_INTERVAL);
     }
 
     fn rainbow_state() -> state::MissionControlState {

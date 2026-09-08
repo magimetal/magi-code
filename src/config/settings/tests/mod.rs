@@ -10,7 +10,6 @@ use std::{
 use super::super::settings_storage::{
     MAX_SETTINGS_FILE_BYTES, SETTINGS_SCHEMA_RELATIVE_REF, deep_merge_json, settings_file_lock,
     update_settings_json, with_settings_file_lock, write_file_if_changed,
-    write_migrated_file_if_snapshot_matches,
 };
 use super::super::{CliConfigOverrides, CustomProviderConfig, McPaths};
 use super::persistence::{
@@ -40,6 +39,7 @@ fn paths_with_local_settings(temp: &tempfile::TempDir) -> (McPaths, PathBuf) {
 }
 
 mod agent;
+mod editor;
 mod merge;
 mod models;
 mod persistence;

@@ -131,6 +131,10 @@ fn print_mode_title_guard_skips_join_when_canceled() {
 #[test]
 fn exclusive_writer_title_cleanup_waits_even_after_cancellation() {
     for canceled in [false, true] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let writer = session.try_frontend_writer().unwrap().unwrap();
         let (release_sender, worker_done, worker) = blocked_worker();
         let (entered_sender, entered_receiver) = mpsc::channel();
         let (receiver, operation) = run_operation(move || {
@@ -142,12 +146,19 @@ fn exclusive_writer_title_cleanup_waits_even_after_cancellation() {
             );
             entered_sender.send(()).unwrap();
             drop(guard);
+            drop(writer);
         });
         entered_receiver.recv_timeout(OPERATION_TIMEOUT).unwrap();
         let before_cleanup = receiver.recv_timeout(Duration::from_millis(25));
+        let competing_writer = session.try_frontend_writer().unwrap();
         release_sender.send(()).unwrap();
         operation.join().unwrap();
         worker_done.recv_timeout(OPERATION_TIMEOUT).unwrap();
+        assert!(
+            competing_writer.is_none(),
+            "title worker still owns the session"
+        );
+        assert!(session.try_frontend_writer().unwrap().is_some());
         assert!(matches!(
             before_cleanup,
             Err(mpsc::RecvTimeoutError::Timeout)
@@ -423,6 +434,7 @@ fn herdr_runner_setup_failure_is_blocked_before_provider_request() {
         &[],
         &SkillDiscovery::default(),
         crate::agent::runner::ProviderRunOptions {
+            subagent_controls: None,
             settings: Some(crate::config::Settings::default()),
             prompt: "setup failure",
             session: None,

@@ -92,6 +92,9 @@ impl OpenAiResponsesSettings {
 pub struct OpenAiCodexSettings {
     #[serde(default)]
     pub text_verbosity: TextVerbosity,
+    /// Unverified Codex support; disabled unless explicitly requested.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub experimental_reasoning_updates: bool,
 }
 
 impl OpenAiCodexSettings {
@@ -169,6 +172,7 @@ pub struct Settings {
     pub context: Option<crate::context::ContextBudget>,
     pub session_titles: SessionTitleSettings,
     pub summarizer: super::agent::SummarizerSettings,
+    pub side: super::agent::SideAgentSettings,
     pub compaction: CompactionSettings,
     pub tools: ToolSettings,
     pub subagents: SubagentsSettings,
@@ -178,6 +182,8 @@ pub struct Settings {
     pub skills: SkillsSettings,
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     pub mcp_servers: McpServersSettings,
+    /// Global-only approvals keyed by canonical .mcp.json source path, then server name.
+    pub mcp_approvals: BTreeMap<String, BTreeMap<String, bool>>,
     pub lsp: LspSettings,
     pub integrations: IntegrationsSettings,
     pub tui: TuiSettings,
@@ -200,6 +206,7 @@ impl Default for Settings {
             context: None,
             session_titles: SessionTitleSettings::default(),
             summarizer: super::agent::SummarizerSettings::default(),
+            side: super::agent::SideAgentSettings::default(),
             compaction: CompactionSettings::default(),
             tools: ToolSettings::default(),
             subagents: SubagentsSettings::default(),
@@ -209,6 +216,7 @@ impl Default for Settings {
             skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
             mcp_servers: BTreeMap::new(),
+            mcp_approvals: BTreeMap::new(),
             lsp: LspSettings::default(),
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),

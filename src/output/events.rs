@@ -145,6 +145,10 @@ pub(crate) enum OutputEvent {
     UserPrompt {
         text: String,
     },
+    /// Steering accepted after required user-input persistence, never a queued preview.
+    SteeringInjected {
+        text: String,
+    },
     AutomaticUserPrompt {
         text: String,
     },
@@ -410,6 +414,7 @@ pub(crate) type ActivitySender = std::sync::Arc<dyn Fn(ActivityEvent) + Send + S
 pub(crate) enum InvocationMode {
     Print,
     MissionControl,
+    Side,
     Subagent,
 }
 
@@ -418,6 +423,7 @@ impl InvocationMode {
         match self {
             Self::Print => "print",
             Self::MissionControl => "mission_control",
+            Self::Side => "side",
             Self::Subagent => "subagent",
         }
     }

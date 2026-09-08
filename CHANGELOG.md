@@ -9,21 +9,77 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added the Unix-v2 `application_resources_v1` profile with session tools and skills, safe source capture, immutable revision authorization and manifests, authenticated reconnect, secret rotation, idle expiry, bounded evidence, and real-daemon tests. Linux and Companion delivery verification remain pending.
-- Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
-- Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
-- Added Codex-backed `web` search using the active `openai-codex` model and existing login; other providers continue to use Exa.
+- Added `/side` for an independent agent conversation with its own context, session ID, and provider/model settings. It keeps running when hidden and supports `/reset` without affecting the primary session.
+- Added a compact, transcript-only side modal using the shared cards, with a simplified welcome screen and a background activity indicator.
+- Added a steering prompt to the live subagent viewer using the main editor's styling and skill completion, without slash commands. Enter steers the selected subagent; Alt-C recalls queued input or cancels only that subagent. Each subagent keeps its own draft, and unprocessed steering remains recoverable after failure or cancellation.
 
 ### Changed
 
-- Moved direct URL fetching from `read` to `web open`, removing the Exa key requirement for opening pages while retaining cached references.
-- Removed the `web find` operation and its `offset` argument. Codex search returns cited summaries and does not support domain or date filters.
+- Sized the subagent viewer to 60% of terminal width and height, with a single typing row and no gap below the prompt. Its dark background matches the transcript while preserving card header/body colors and spacing.
+- Renamed the primary-agent config directory from `primary-agents` to `agents`. For the next few releases, launch automatically renames the old directory when `agents` is absent; existing destinations and legacy symlinks are left untouched.
 
 ### Fixed
 
+- Show a child-scoped “Steering injected” card after steering is persisted, between the subagent's responses.
+- Recovered missing streamed text from durable assistant records while preserving tool order, kept service session ownership through title cleanup, and synced failed-append rollbacks before reporting success.
+- Bounded MCP/LSP child-stdin writes by deadlines and cancellation; rejected special files and oversized input in local reads and lock inspection.
+- Opened Windows MCP login URLs without a command shell, sanitized remote terminal controls in MCP diagnostics, and repaired insecure session files even beneath private directories.
+- Handled fragmented OAuth callbacks and unrelated connections without losing valid login attempts; reported state-validated authorization denials promptly.
+- Moved login/logout storage work off the UI thread, preserved theme-save results when event delivery fails, and limited concurrent theme catalog loads and read-worker shutdown waits.
+
+### Documentation
+
+- Documented shared bounded I/O helpers, authentication/theme worker ownership, and service title cleanup.
+
+## [0.79.0] - 2026-09-07
+
+### Added
+
+- Added `/settings` with grouped Global/Project settings, validated drafts, explicit saving, and model availability controls. Saved changes require a restart.
+
+### Changed
+
+- Renamed `/setmodel` to `/model` and replaced `/models` with `/settings` → Models.
+- Made model selection cache-only; use **Refresh catalog** in settings to fetch models. Startup catalog loading is unchanged.
+
+### Fixed
+
+- Fixed OAuth MCP notification workers calling blocking authentication code inside the async runtime, which could panic and disrupt TUI typing. Background worker panics now preserve terminal input modes and report their source location after cleanup.
+
+## [0.78.0] - 2026-09-07
+
+### Added
+
+- Added cache-preserving reasoning-effort changes for primary OpenAI Responses `gpt-6-astra` conversations, with durable session replay and a disabled-by-default experimental Codex opt-in for the same model.
+- Added local-only Kitty graphics previews for `view_image` cards and completed assistant Markdown in Kitty and Ghostty, with bounded background loading and text fallback on other terminals.
+- Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
+- Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
+- Added Codex-backed `web` search using the active `openai-codex` model and existing login; other providers continue to use Exa.
+- Added context usage and elapsed time to subagent cards, plus session active time in the prompt footer; completed session intervals are restored on resume, and idle time and overlapping children are not counted twice.
+
+### Changed
+
+- Removed legacy `settings.json` schema migration and `.pre-v2.bak` creation; existing settings and backups are no longer rewritten at startup.
+- Changed Alt-C during a run to restore queued steering to the prompt for editing, joined by newlines and preserving any existing draft; with no steering queued, Alt-C cancels as before.
+- Moved primary-agent cycling to Alt-P and made Shift-Tab cycle panes backward; Esc still focuses the prompt and Alt-A still toggles the right column.
+- Moved MCP server definitions from `settings.json` to global and project `.mcp.json` files, with environment expansion and project overrides. Servers now require explicit approval through `/mcp`; approvals stay in global settings and apply next launch. Existing definitions require manual migration.
+- Replaced the welcome-screen artwork with a larger MAGI-CODE logo while preserving its color shimmer and compact title on smaller panes.
+- Moved direct URL fetching from `read` to `web open`, removing the Exa key requirement for opening pages while retaining cached references.
+- Removed the `web find` operation and its `offset` argument. Codex search returns cited summaries and does not support domain or date filters.
+- Reduced welcome-screen redraw work by caching text and logo frames, skipping hidden rain cells, and combining animation-only draws with queued input without changing the animation's appearance or speed.
+- Moved update notices out of the transcript into a themed box below the welcome screen's prompt invitation.
+
+### Fixed
+
+- Enlarged transcript image previews, matched their background to the card body, and removed the label overlapping image pixels.
+- Grouped terminal frame updates to prevent intermediate cursor positions flashing as white blocks during welcome-screen animation.
+- Preserved cached Codex reasoning capabilities after catalog expiry so assigned subagent reasoning levels no longer silently fall back to default until `/models` is run.
+- Added a trailing space after right-aligned card-header timestamps without wrapping narrow headers.
 - Improved `@` file suggestions with filename-first ranking, explicit dotfolder targeting, shared tool ignore rules, and ordinary-file collection before dotfolder contents; always exclude `.git` internals.
 - Render Markdown tables in cards with aligned columns, bold headers, cell wrapping, and a vertical fallback for narrow cards.
 - Disabled MCP GET/SSE redirects so notification requests cannot forward configured headers or session identifiers to redirected destinations; added regression coverage.
 - Replaced `/usage`'s quota-axi dependency and Claude Code quota integration with direct Codex API requests using magi-code's login, bounded requests, and no stale-data fallback.
+- Fixed `/update` to close idle Mission Control automatically before installation and session relaunch, without requiring a manual quit.
 
 ### Documentation
 

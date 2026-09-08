@@ -292,6 +292,7 @@ impl Default for AnthropicBodyBuildState {
 impl AnthropicBodyBuildState {
     fn append_conversation_item(&mut self, item: &ProviderConversationItem) {
         match item {
+            ProviderConversationItem::ReasoningSelection { .. } => {}
             ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
                 self.push_message(
                     message.role.as_api_str(),

@@ -39,6 +39,7 @@ impl AgentOutputSink for CapturingOutputSink {
             OutputEvent::AssistantDelta { text } => self.text.push_str(text),
             OutputEvent::BashCommand { .. }
             | OutputEvent::AutomaticUserPrompt { .. }
+            | OutputEvent::SteeringInjected { .. }
             | OutputEvent::CompactionTriggered { .. }
             | OutputEvent::CompactionStarted
             | OutputEvent::CompactionCompleted { .. }
@@ -981,6 +982,7 @@ mod cancellation;
 mod hooks_redaction;
 mod misc;
 mod prompt_context;
+mod reasoning_updates;
 mod session_replay;
 mod titles_herdr;
 mod tools_continuation;

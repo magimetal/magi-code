@@ -139,9 +139,7 @@ impl Request {
             {
                 return Err(ServiceErrorCode::InvalidPayload);
             }
-            if params.prompt.trim().is_empty() {
-                return Err(ServiceErrorCode::InvalidPayload);
-            }
+            crate::service::turns::validate_service_prompt(&params.prompt)?;
         }
         Ok(())
     }

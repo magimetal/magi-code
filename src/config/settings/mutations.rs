@@ -23,7 +23,7 @@ use super::{
         update_settings_preserving_unknown_top_level_fields,
     },
     validation::{validate_mcp_server_name, validate_settings},
-    wire::migrate_settings_value,
+    wire::validate_settings_schema_version,
 };
 
 fn validate_global_appearance(raw: &serde_json::Value) -> anyhow::Result<()> {
@@ -266,9 +266,8 @@ pub(crate) fn scope_has_disabled_list(
     scope: SettingsScope,
     kind: SettingsListKind,
 ) -> anyhow::Result<bool> {
-    let raw = migrate_settings_value(read_settings_json_or_empty(&settings_path_for_scope(
-        paths, scope,
-    ))?)?;
+    let raw = read_settings_json_or_empty(&settings_path_for_scope(paths, scope))?;
+    validate_settings_schema_version(&raw)?;
     Ok(match kind {
         SettingsListKind::Skills => has_path(raw.as_object(), &["knowledge", "skills", "disabled"]),
         SettingsListKind::Tools => {
@@ -289,18 +288,7 @@ pub(crate) fn set_mcp_server_enabled(
     enabled: bool,
 ) -> anyhow::Result<()> {
     validate_mcp_server_name(name)?;
-    let name = name.to_string();
-    let mut found = false;
-    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
-        if let Some(config) = settings.mcp_servers.get_mut(&name) {
-            config.set_enabled(enabled);
-            found = true;
-        }
-    })?;
-    if !found {
-        anyhow::bail!("mcp server not found: {name}");
-    }
-    Ok(())
+    super::mcp::set_server_approval(paths, name, enabled)
 }
 
 pub(crate) fn set_selected_model(

@@ -17,6 +17,7 @@ fn logout_custom_provider_opens_confirmation_and_removes_metadata() {
     let mut ui_state = state::MissionControlState::default();
 
     app.logout_provider("local-ai", &mut ui_state);
+    reap_auth_workers(&mut app, &mut ui_state);
 
     assert!(matches!(
         ui_state.modals.logout_confirmation.as_ref(),
@@ -24,6 +25,7 @@ fn logout_custom_provider_opens_confirmation_and_removes_metadata() {
     ));
     ui_state.close_logout_confirmation();
     app.remove_logout_provider("local-ai", &mut ui_state);
+    reap_auth_workers(&mut app, &mut ui_state);
 
     assert!(ui_state.status.contains("removed custom provider local-ai"));
     assert!(
@@ -62,11 +64,16 @@ fn logout_direct_provider_opens_confirmation_without_worker_or_prompt() {
         &receiver,
         test_area(),
     );
+    reap_auth_workers(&mut app, &mut ui_state);
 
     assert!(ui_state.modals.logout_confirmation.is_some());
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(receiver.try_recv().is_err());
+    assert!(
+        receiver
+            .try_iter()
+            .all(|event| matches!(event, TuiEvent::WorkerOutcomeReady))
+    );
     assert!(
         crate::config::read_auth(&app.config.paths)
             .unwrap()
@@ -86,6 +93,7 @@ fn logout_confirmation_removes_auth_and_clears_runtime_state() {
     };
 
     app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
+    reap_auth_workers(&mut app, &mut ui_state);
 
     assert!(
         !crate::config::read_auth(&app.config.paths)
@@ -152,6 +160,7 @@ fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_pro
         &receiver,
         test_area(),
     );
+    reap_auth_workers(&mut app, &mut ui_state);
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
@@ -160,7 +169,11 @@ fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_pro
             .status
             .contains("unsupported logout provider 'bad-provider'")
     );
-    assert!(receiver.try_recv().is_err());
+    assert!(
+        receiver
+            .try_iter()
+            .all(|event| matches!(event, TuiEvent::WorkerOutcomeReady))
+    );
 
     std::fs::write(&app.config.paths.auth_file, b"not json").unwrap();
     app.submit(
@@ -169,6 +182,7 @@ fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_pro
         &receiver,
         test_area(),
     );
+    reap_auth_workers(&mut app, &mut ui_state);
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
@@ -176,7 +190,11 @@ fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_pro
         ui_state.status.contains("expected ident")
             || ui_state.status.contains("key must be a string")
     );
-    assert!(receiver.try_recv().is_err());
+    assert!(
+        receiver
+            .try_iter()
+            .all(|event| matches!(event, TuiEvent::WorkerOutcomeReady))
+    );
     assert!(ui_state.modals.logout_confirmation.is_none());
 }
 
@@ -201,6 +219,7 @@ fn logout_unsafe_auth_file_failure_does_not_start_worker_or_submit_prompt() {
         &receiver,
         test_area(),
     );
+    reap_auth_workers(&mut app, &mut ui_state);
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
@@ -209,7 +228,11 @@ fn logout_unsafe_auth_file_failure_does_not_start_worker_or_submit_prompt() {
             .status
             .contains("auth.json permissions must be private")
     );
-    assert!(receiver.try_recv().is_err());
+    assert!(
+        receiver
+            .try_iter()
+            .all(|event| matches!(event, TuiEvent::WorkerOutcomeReady))
+    );
     assert!(ui_state.modals.logout_confirmation.is_none());
 }
 
@@ -224,6 +247,7 @@ fn post_logout_prompt_starts_worker_and_finishes_with_relogin_error() {
     };
 
     app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
+    reap_auth_workers(&mut app, &mut ui_state);
     assert!(app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
     assert!(app.worker.is_some());
     assert!(app.active_run);
@@ -259,6 +283,7 @@ fn post_logout_model_discovery_requires_relogin() {
     };
 
     app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
+    reap_auth_workers(&mut app, &mut ui_state);
     app.open_model_picker(&mut ui_state, test_area());
 
     assert!(ui_state.modals.model_picker.is_none());

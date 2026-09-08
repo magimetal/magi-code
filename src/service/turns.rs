@@ -33,6 +33,21 @@ pub(crate) const MAX_ACTIVE_TURNS: usize = 4;
 pub(crate) const INPUT_QUEUE_CAPACITY: usize = 32;
 pub(crate) const TURN_EVENT_QUEUE_CAPACITY: usize = 128;
 
+pub(super) fn validate_service_prompt(prompt: &str) -> Result<(), ServiceErrorCode> {
+    use crate::commands::{
+        BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command,
+    };
+
+    match parse_slash_command(prompt, &CommandRegistry::mvp()) {
+        ParsedSlashCommand::Empty => Err(ServiceErrorCode::InvalidPayload),
+        ParsedSlashCommand::BuiltIn {
+            command: BuiltInCommand::Side,
+            ..
+        } => Err(ServiceErrorCode::UnsupportedOperation),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) enum TurnWorkerMessage {
     Configuration(super::dispatcher::ServiceOutbound),
     Persisting {
@@ -149,8 +164,8 @@ impl ServiceTurnManager {
             Ok(params) => params,
             Err(_) => return guarded_error(identity, guard, ServiceErrorCode::InvalidPayload),
         };
-        if params.prompt.trim().is_empty() {
-            return guarded_error(identity, guard, ServiceErrorCode::InvalidPayload);
+        if let Err(code) = validate_service_prompt(&params.prompt) {
+            return guarded_error(identity, guard, code);
         }
         let max_active = if capture_settings_at_admission {
             16
@@ -527,7 +542,7 @@ impl ServiceTurnSink {
 
 impl AgentOutputSink for ServiceTurnSink {
     fn wait_for_session_title_worker(&self) -> bool {
-        self.persistent
+        true
     }
 
     fn assistant_delta(&mut self, text: &str) -> Result<()> {
@@ -667,6 +682,7 @@ fn run_turn_worker(job: TurnWorkerJob) {
             &runtime.instructions,
             &runtime.skills,
             agent::runner::ProviderRunOptions {
+                subagent_controls: None,
                 settings: Some(runtime.settings.clone()),
                 prompt: &job.prompt,
                 session: Some(&job.session),
@@ -961,6 +977,53 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn side_is_rejected_before_session_creation_or_worker_start() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let (sender, receiver) = bounded(4);
+        let mut manager = ServiceTurnManager::new_with_worker(
+            Arc::clone(&runtime),
+            sender,
+            Arc::new(|_| panic!("side turn executed")),
+        );
+        let dispatcher = service_dispatcher();
+        for prompt in ["/side", " /side explain this ", "/side\nquestion"] {
+            let outbound = manager.start(
+                request(
+                    "side",
+                    super::super::protocol::TURN_START_METHOD,
+                    json!({"prompt": prompt}),
+                    None,
+                ),
+                dispatcher.begin_request("side").unwrap(),
+                true,
+            );
+            assert_eq!(
+                error_code(&outbound),
+                ServiceErrorCode::UnsupportedOperation
+            );
+            assert_eq!(outbound.messages().len(), 1);
+            assert!(manager.is_empty());
+            assert!(receiver.is_empty());
+            assert!(!runtime.config.paths.sessions.exists());
+        }
+        for prompt in ["/sideways", "explain /side", "/new"] {
+            assert!(validate_service_prompt(prompt).is_ok());
+        }
+    }
+
+    #[test]
+    fn all_service_turns_require_title_worker_cleanup() {
+        for persistent in [false, true] {
+            let (sender, _receiver) = bounded(4);
+            let mut sink =
+                ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+            sink.persistent = persistent;
+            assert!(sink.wait_for_session_title_worker());
+        }
     }
 
     #[test]

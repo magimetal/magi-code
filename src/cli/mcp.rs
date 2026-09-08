@@ -1,3 +1,4 @@
+use crate::output::sanitize_display_text;
 use crate::{
     config::{
         McPaths, McpServerConfig, McpServersSettings, read_settings, validate_mcp_server_name,
@@ -9,9 +10,10 @@ use crate::{
     },
 };
 use anyhow::Result;
+#[cfg(not(windows))]
+use std::process::Command;
 use std::{
     io::Write,
-    process::Command,
     sync::{Arc, atomic::AtomicBool},
     thread,
     time::Duration,
@@ -21,6 +23,14 @@ pub(crate) fn run_list(stdout: &mut impl Write, stderr: &mut impl Write) -> Resu
     let paths = McPaths::resolve()?;
     let settings = read_settings(&paths)?;
     writeln!(stdout, "MCP servers")?;
+    writeln!(
+        stdout,
+        "  Definitions: CONFIG_DIR/.mcp.json or cwd/.mcp.json"
+    )?;
+    writeln!(
+        stdout,
+        "  Disabled by default; enable with /mcp in Mission Control, then restart."
+    )?;
     if settings.mcp_servers.is_empty() {
         writeln!(stdout, "  none configured")?;
         return Ok(());
@@ -167,7 +177,7 @@ pub(crate) fn run_test(
         .get(server)
         .ok_or_else(|| anyhow::anyhow!("MCP server '{server}' is not configured"))?;
     if !config.enabled() {
-        anyhow::bail!("MCP server '{server}' is disabled");
+        anyhow::bail!("MCP server '{server}' is disabled; enable it with /mcp in Mission Control");
     }
 
     writeln!(stdout, "Testing MCP server: {server}")?;
@@ -184,20 +194,42 @@ pub(crate) fn run_test(
         anyhow::anyhow!(error)
     })?;
 
+    let result = write_connected_diagnostics(stdout, &init, &tools);
+    client.shutdown();
+    result
+}
+
+fn write_connected_diagnostics(
+    stdout: &mut impl Write,
+    init: &crate::mcp::protocol::InitializeResult,
+    tools: &[crate::mcp::protocol::Tool],
+) -> Result<()> {
     writeln!(stdout, "Connected")?;
-    writeln!(stdout, "  server: {}", init.server_info.name)?;
-    writeln!(stdout, "  version: {}", init.server_info.version)?;
-    writeln!(stdout, "  protocol: {}", init.protocol_version)?;
+    writeln!(
+        stdout,
+        "  server: {}",
+        sanitize_display_text(&init.server_info.name)
+    )?;
+    writeln!(
+        stdout,
+        "  version: {}",
+        sanitize_display_text(&init.server_info.version)
+    )?;
+    writeln!(
+        stdout,
+        "  protocol: {}",
+        sanitize_display_text(&init.protocol_version)
+    )?;
     writeln!(stdout, "  tools: {}", tools.len())?;
     for tool in tools {
-        let description = tool.description.as_deref().unwrap_or("");
+        let description = sanitize_display_text(tool.description.as_deref().unwrap_or(""));
+        let name = sanitize_display_text(&tool.name);
         if description.is_empty() {
-            writeln!(stdout, "    - {}", tool.name)?;
+            writeln!(stdout, "    - {name}")?;
         } else {
-            writeln!(stdout, "    - {}: {description}", tool.name)?;
+            writeln!(stdout, "    - {name}: {description}")?;
         }
     }
-    client.shutdown();
     Ok(())
 }
 
@@ -243,16 +275,41 @@ fn oauth_status_label(
 }
 
 fn open_browser(url: &str) -> std::io::Result<()> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid browser URL")
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https") || url.contains('\0') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "browser URL must use HTTP or HTTPS",
+        ));
+    }
     #[cfg(target_os = "macos")]
     {
         Command::new("open").arg(url).spawn().map(|_| ())
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn()
-            .map(|_| ())
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let url: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+        let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+        // SAFETY: both strings are NUL-terminated and live throughout the call;
+        // optional window, parameters, and directory pointers are null.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as isize <= 32 {
+            Err(std::io::Error::other("could not open browser"))
+        } else {
+            Ok(())
+        }
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -284,20 +341,21 @@ mod tests {
         let env = crate::test_support::env::env_lock();
         env.set_var("MC_HOME", temp.path());
         std::fs::write(
-            temp.path().join("settings.json"),
+            temp.path().join(".mcp.json"),
             r#"{
-              "mcp_servers": {
+              "mcpServers": {
                 "remote": {
                   "type": "http",
                   "url": "http://127.0.0.1:9/mcp?token=url-secret#frag",
                   "headers": { "X-Team": "literal-secret-value" },
-                  "enabled": true,
                   "timeout": 1
                 }
               }
             }"#,
         )
         .unwrap();
+        crate::config::set_mcp_server_enabled(&McPaths::resolve().unwrap(), "remote", true)
+            .unwrap();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
 
@@ -321,14 +379,13 @@ mod tests {
         let env = crate::test_support::env::env_lock();
         env.set_var("MC_HOME", temp.path());
         std::fs::write(
-            temp.path().join("settings.json"),
+            temp.path().join(".mcp.json"),
             r#"{
-              "mcp_servers": {
+              "mcpServers": {
                 "remote": {
                   "type": "http",
                   "url": "http://127.0.0.1:9/mcp",
                   "oauth": {"client_id":"client-1"},
-                  "enabled": true,
                   "timeout": 1
                 }
               }
@@ -377,6 +434,33 @@ mod tests {
     }
 
     #[test]
+    fn unapproved_definition_is_listed_but_cannot_be_tested() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MC_HOME", temp.path());
+        std::fs::write(
+            temp.path().join(".mcp.json"),
+            r#"{"mcpServers":{"unapproved":{"command":"nonexistent-mcp-server", "enabled":true}}}"#,
+        )
+        .unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        run_list(&mut stdout, &mut stderr).unwrap();
+        let output = String::from_utf8(stdout).unwrap();
+        assert!(output.contains("unapproved (stdio): disabled"), "{output}");
+        assert!(stderr.is_empty());
+
+        let mut stdout = Vec::new();
+        let error = run_test("unapproved", &mut stdout, &mut stderr)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("is disabled"), "{error}");
+        assert!(error.contains("enable it with /mcp"), "{error}");
+        assert!(stdout.is_empty());
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
     fn list_with_empty_settings_is_human_readable() {
         let temp = tempfile::TempDir::new().unwrap();
         let env = crate::test_support::env::env_lock();
@@ -386,12 +470,53 @@ mod tests {
 
         run_list(&mut stdout, &mut stderr).unwrap();
 
-        assert!(
-            String::from_utf8(stdout)
-                .unwrap()
-                .contains("none configured")
-        );
+        let output = String::from_utf8(stdout).unwrap();
+        assert!(output.contains("none configured"), "{output}");
+        assert!(output.contains("CONFIG_DIR/.mcp.json"), "{output}");
+        assert!(output.contains("cwd/.mcp.json"), "{output}");
+        assert!(output.contains("enable with /mcp"), "{output}");
         assert!(stderr.is_empty());
         env.remove_var("MC_HOME");
+    }
+}
+
+#[cfg(test)]
+mod display_safety_tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_strip_csi_and_osc_from_all_remote_fields() {
+        let unsafe_text = "visible\x1b[2J\x1b]52;c;hidden\x07";
+        let init = serde_json::from_value(serde_json::json!({
+            "protocolVersion": unsafe_text,
+            "capabilities": {},
+            "serverInfo": {"name": unsafe_text, "version": unsafe_text}
+        }))
+        .unwrap();
+        let tool = serde_json::from_value(serde_json::json!({
+            "name": unsafe_text, "description": unsafe_text
+        }))
+        .unwrap();
+        let mut output = Vec::new();
+        write_connected_diagnostics(&mut output, &init, &[tool]).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(
+            output,
+            "Connected\n  server: visible\n  version: visible\n  protocol: visible\n  tools: 1\n    - visible: visible\n"
+        );
+    }
+
+    #[test]
+    fn browser_rejects_non_web_targets_and_nul() {
+        for url in [
+            "file:///tmp/test",
+            "javascript:alert(1)",
+            "https://example.com/\0",
+        ] {
+            assert_eq!(
+                open_browser(url).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
     }
 }

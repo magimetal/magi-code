@@ -67,7 +67,22 @@ shasum -a 256 "$ARCHIVE" # or: sha256sum "$ARCHIVE"
 
 Record the archive path and 64-character SHA-256 digest alongside `COMMIT`. Extract into a newly created temporary directory **outside the repository**. Create separate temporary install-root and target directories. Arrange cleanup on success and failure before extraction; safely remove only those exact temporary directories and report cleanup failures. The release skill provides guarded shell examples; the requirements here control the procedure.
 
-Inspect the extracted files before installation. Require the intended source/runtime inputs, `LICENSE`, README, prompts, `docs/features`, and applicable packaged assets. Exclude credentials, private fixtures, ignored workspace files, and unrelated artifacts. Scan for secrets and manually classify every match without exposing secret-bearing output. Assigned secret-shaped values stop the release; documented names, redacted placeholders, empty assignments, and examples are allowed only after classification. Scanner failure is not a clean result.
+Inspect the extracted files before installation. Require the intended source/runtime inputs, `LICENSE`, README, prompts, `docs/features`, and applicable packaged assets. Exclude credentials, private fixtures, ignored workspace files, and unrelated artifacts. Scan for secrets and manually classify every match without exposing secret-bearing output. Assigned secret-shaped values stop the release unless they satisfy the synthetic-fixture exception below; documented names, redacted placeholders, empty assignments, and examples are allowed only after classification. Scanner failure is not a clean result.
+
+### Synthetic test-fixture exception
+
+A credential-shaped literal may be classified as a documented example only when review establishes all of the following:
+
+- Its construction is demonstrably synthetic (for example, an explicit non-real label, a descriptive sentinel, or an ordered/repeated sequence). A test filename alone is not evidence.
+- Its use is confined to test code and serves a specific assertion, such as redaction, display masking, parsing, or mock authentication. It is not a credential copied from an account, session, environment, or private fixture.
+- Any request using it stays on a verified local mock; it cannot authenticate against a live service. Do not probe a service to test whether a suspected credential works.
+- The review record identifies the archive SHA-256, candidate commit, scanner and scope, every matched file/line, and the evidence for its classification, without recording literal values.
+
+This is a per-occurrence classification, not a scanner suppression or test-directory allowlist. Unknown provenance, realistic unexplained values, or live-service use still stop release. Changed archives must be rescanned; changed occurrences or uses require fresh review. Unchanged occurrences may reuse documented evidence only after byte and containment checks. All other release gates remain required.
+
+See the [0.78.0 candidate classification](archive/0.78.0-synthetic-fixture-review.md) for an applied review. The record is not proof of publication.
+
+### Isolated installation
 
 With `TMP_DIR`, `INSTALL_ROOT`, and `INSTALL_TARGET` set to those isolated directories:
 

@@ -6,9 +6,10 @@ fn herdr_settings_default_enabled_and_unknown_fields() {
     assert!(absent.integrations.herdr.is_default());
     assert!(!absent.integrations.herdr.enabled);
 
-    let enabled: Settings =
-        serde_json::from_str(r#"{"integrations":{"herdr":{"enabled":true,"future":"kept"}}}"#)
-            .unwrap();
+    let enabled: Settings = serde_json::from_str(
+        r#"{"automation":{"integrations":{"herdr":{"enabled":true,"future":"kept"}}}}"#,
+    )
+    .unwrap();
     assert!(enabled.integrations.herdr.enabled);
     let value = serde_json::to_value(&enabled).unwrap();
     assert_eq!(
@@ -35,7 +36,7 @@ fn auto_compaction_defaults_and_round_trips_json_shape() {
     ));
 
     let settings: Settings = serde_json::from_str(
-        r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10,"max_compactions_per_run":7}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10,"max_compactions_per_run":7}}}}"#,
     )
     .unwrap();
     assert!(settings.compaction.auto.is_enabled());
@@ -59,7 +60,8 @@ fn auto_compaction_defaults_and_round_trips_json_shape() {
     assert_eq!(round_trip, settings);
 
     let no_count_cap: Settings =
-        serde_json::from_str(r#"{"compaction":{"auto":{"max_compactions_per_run":0}}}"#).unwrap();
+        serde_json::from_str(r#"{"agent":{"compaction":{"auto":{"max_compactions_per_run":0}}}}"#)
+            .unwrap();
     assert_eq!(
         no_count_cap.compaction.auto.max_compactions_per_run,
         Some(0)
@@ -101,43 +103,45 @@ fn auto_compaction_defaults_and_round_trips_json_shape() {
 #[test]
 fn auto_compaction_validation_requires_at_least_one_valid_threshold() {
     for raw in [
-        r#"{"compaction":{"auto":{"enabled":true}}}"#,
-        r#"{"compaction":{"auto":{"threshold_percent":0}}}"#,
-        r#"{"compaction":{"auto":{"threshold_percent":101}}}"#,
-        r#"{"compaction":{"auto":{"threshold_tokens":0}}}"#,
-        r#"{"compaction":{"auto":{"max_compactions_per_run":256}}}"#,
-        r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":0,"threshold_tokens":10}}}"#,
-        r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":0}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"enabled":true}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"threshold_percent":0}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"threshold_percent":101}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"threshold_tokens":0}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"max_compactions_per_run":256}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"enabled":true,"threshold_percent":0,"threshold_tokens":10}}}}"#,
+        r#"{"agent":{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":0}}}}"#,
     ] {
         assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
     }
     assert!(
         parse_validated_settings(
-            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}"#
-        )
-        .is_ok()
-    );
-    assert!(parse_validated_settings(r#"{"compaction":{"auto":{"enabled":false}}}"#).is_ok());
-    assert!(
-        parse_validated_settings(
-            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":100}}}"#
+            r#"{"agent":{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}}"#
         )
         .is_ok()
     );
     assert!(
+        parse_validated_settings(r#"{"agent":{"compaction":{"auto":{"enabled":false}}}}"#).is_ok()
+    );
+    assert!(
         parse_validated_settings(
-            r#"{"compaction":{"auto":{"enabled":true,"threshold_tokens":1}}}"#
+            r#"{"agent":{"compaction":{"auto":{"enabled":true,"threshold_percent":100}}}}"#
+        )
+        .is_ok()
+    );
+    assert!(
+        parse_validated_settings(
+            r#"{"agent":{"compaction":{"auto":{"enabled":true,"threshold_tokens":1}}}}"#
         )
         .is_ok()
     );
     for max_compactions_per_run in [0, 1, 255] {
         let raw = serde_json::json!({
-            "compaction": {
+            "agent": {"compaction": {
                 "auto": {
                     "threshold_tokens": 1,
                     "max_compactions_per_run": max_compactions_per_run,
                 }
-            }
+            }}
         })
         .to_string();
         assert!(parse_validated_settings(&raw).is_ok());
@@ -301,4 +305,47 @@ fn summarizer_project_merge_and_mutations_preserve_unknown_fields() {
         read_settings_value(&paths)["agent"]["summarizer"]["prompt"],
         "Updated global prompt"
     );
+}
+
+#[test]
+fn side_settings_wire_validation_and_project_reset() {
+    let wire = json!({"schema_version": 2, "agent": {"side": {
+        "provider": "anthropic", "model": "org/model"
+    }}});
+    let settings = parse_validated_settings(&wire.to_string()).unwrap();
+    assert_eq!(serde_json::to_value(&settings).unwrap(), wire);
+    for side in [
+        json!({"provider": "anthropic"}),
+        json!({"model": "model"}),
+        json!({"provider": "bad provider", "model": "model"}),
+        json!({"provider": "anthropic", "model": "sk-secret-looking"}),
+    ] {
+        assert!(parse_validated_settings(&json!({"agent": {"side": side}}).to_string()).is_err());
+    }
+    let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+    assert!(schema["$defs"]["AgentSettingsSchema"]["properties"]["side"].is_object());
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, local) = paths_with_local_settings(&temp);
+    fs::write(&paths.settings_file, wire.to_string()).unwrap();
+    fs::write(
+        &local,
+        json!({"agent": {"side": {"future": true}}}).to_string(),
+    )
+    .unwrap();
+    update_settings_for_scope_preserving_unknown_top_level_fields(
+        &paths,
+        SettingsScope::Project,
+        |settings| settings.side = SideAgentSettings::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        read_settings(&paths).unwrap().side,
+        SideAgentSettings::default()
+    );
+    let project: serde_json::Value = serde_json::from_slice(&fs::read(local).unwrap()).unwrap();
+    assert_eq!(
+        project["agent"]["side"],
+        json!({"provider": null, "model": null, "future": true})
+    );
+    assert_eq!(read_settings_value(&paths), wire);
 }

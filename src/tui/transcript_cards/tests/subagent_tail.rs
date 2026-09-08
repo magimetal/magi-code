@@ -48,7 +48,7 @@ fn subagent_feed_background_stays_inside_shared_border() {
             assert_eq!(buffer[(width - 2, 0)].symbol(), "│");
         }
         assert!(
-            lines[feed_start - 1]
+            lines[feed_start - 2]
                 .copy_text
                 .trim_start()
                 .starts_with('╭')
@@ -59,7 +59,7 @@ fn subagent_feed_background_stays_inside_shared_border() {
                 .trim_start()
                 .starts_with('╰')
         );
-        for line in [&lines[feed_start - 1], &lines[feed_start + 3]] {
+        for line in [&lines[feed_start - 2], &lines[feed_start + 3]] {
             assert!(
                 line.line
                     .spans

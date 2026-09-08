@@ -18,6 +18,7 @@
 | Session-summary observation, provider work, and separate checkpoint log | `summarizer.rs`, `summarizer/`; display only: `tui/state/summary.rs` |
 | Offline measurement facade and implementation | `tool_output_measurement.rs`, `tool_output_measurement/` |
 | Shared cancellation and lexical paths | `cancellation.rs`, `path_utils.rs` |
+| Safe regular-file opens and bounded reads, durable writes and locks | `persistence.rs` |
 | Display events versus display projection | `output/`, `rendering/`, `tui/` |
 
 ## Local conventions
@@ -27,6 +28,7 @@
 - CLI code chooses Mission Control (default), application service, or maintenance subcommands and validates flags; provider, tool, auth, session, and TUI policy stays with its owner. There is no text REPL or print conversation path.
 - Keep extracted implementations behind their owning facade, including `agent/runner/`, `config/settings/`, and tool-output measurement children.
 - Keep shared runtime helpers neutral. Avoid dependencies from cancellation/path utilities back into an individual subsystem.
+- Reuse `persistence::open_regular_file` and `read_regular_file_bounded` for protected file reads. The open checks the file handle and rejects final symlinks and Unix FIFOs; callers still own parent-path containment and byte limits. Lock renewal checks ownership and updates time through the same handle.
 - Keep title-provider work outside the storage facade; orchestration delegates durable recording to `sessions/`.
 - The application-service dispatcher is transport-neutral. Adapters inject transport capabilities and own writing outbound messages; its local guide defines request-reservation lifetimes.
 - Do not move durable or security-sensitive behavior into display modules, or widen filesystem/process access from a convenience helper.

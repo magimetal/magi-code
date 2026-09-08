@@ -1,3 +1,4 @@
+pub(crate) mod child_pipe_writer;
 mod compact;
 pub(crate) mod runtime;
 
@@ -135,6 +136,9 @@ pub fn handle_builtin(
                 "/update requires idle Mission Control; use magi-code --update outside the service"
             )
         }
+        BuiltInCommand::Side => {
+            anyhow::bail!("/side is only available in Mission Control TUI")
+        }
         BuiltInCommand::Fast => handle_fast_mode_builtin(arg, state),
         BuiltInCommand::Compact => handle_compact_builtin(arg, state),
         BuiltInCommand::Changes => handle_changes_builtin(state),
@@ -182,9 +186,6 @@ pub fn handle_builtin(
                 .unwrap_or_default();
             Ok(format!("model switched to {model_id}{suffix}"))
         }
-        BuiltInCommand::Models => {
-            anyhow::bail!("/models is only available in Mission Control TUI")
-        }
         BuiltInCommand::Usage => {
             anyhow::bail!("/usage is only available in Mission Control TUI")
         }
@@ -217,6 +218,9 @@ pub fn handle_builtin(
             anyhow::bail!("summary controls are only available in Mission Control TUI")
         }
         BuiltInCommand::Quit => Ok("bye".to_string()),
+        BuiltInCommand::Settings => {
+            anyhow::bail!("/settings is only available in Mission Control TUI")
+        }
         BuiltInCommand::Theme => {
             anyhow::bail!("/theme is only available in Mission Control TUI")
         }
@@ -691,7 +695,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
         let output = handle_builtin(BuiltInCommand::Model, None, &mut state).unwrap();
-        assert!(output.contains("usage: /setmodel <provider>/<model-name>"));
+        assert!(output.contains("usage: /model <provider>/<model-name>"));
     }
 
     #[test]
@@ -1001,13 +1005,17 @@ mod tests {
     }
 
     #[test]
-    fn shell_models_command_reports_tui_only() {
+    fn shell_side_command_rejects_without_changing_session() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        let error = handle_builtin(BuiltInCommand::Models, None, &mut state)
-            .unwrap_err()
-            .to_string();
-        assert_eq!(error, "/models is only available in Mission Control TUI");
+        let session_id = state.active_session_id().map(str::to_owned);
+        for arg in [None, Some("question")] {
+            let error = handle_builtin(BuiltInCommand::Side, arg, &mut state)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(error, "/side is only available in Mission Control TUI");
+            assert_eq!(state.active_session_id(), session_id.as_deref());
+        }
     }
 
     #[test]

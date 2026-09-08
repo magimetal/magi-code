@@ -307,7 +307,7 @@ pub(crate) fn configure_custom_provider(
     config::upsert_custom_provider(paths, &id, config)?;
     Ok(LoginResult {
         message: format!(
-            "Custom provider '{label}' ({id}) configured. {auth_message} Next: run /setmodel {id}/<model-name>."
+            "Custom provider '{label}' ({id}) configured. {auth_message} Next: use /settings → Models → Refresh catalog, then /model {id}/<model-name>."
         ),
     })
 }
@@ -452,6 +452,24 @@ fn capture_code_with_progress(
         Err(_error) if manual_rx.is_some() => None,
         Err(error) => return Err(error).with_context(|| "could not bind OAuth callback on 127.0.0.1:1455; use manual paste fallback if available, or retry from a terminal with local loopback access"),
     };
+    wait_for_callback(
+        listener,
+        expected_state,
+        timeout,
+        cancel,
+        manual_rx,
+        received,
+    )
+}
+
+fn wait_for_callback(
+    listener: Option<TcpListener>,
+    expected_state: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    manual_rx: Option<&Receiver<String>>,
+    received: &mut impl FnMut(),
+) -> anyhow::Result<String> {
     let deadline = Instant::now() + timeout;
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -472,44 +490,53 @@ fn capture_code_with_progress(
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
         }
-        if let Some(listener) = &listener {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    received();
-                    return handle_callback_stream(&mut stream, expected_state);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
         if Instant::now() >= deadline {
             anyhow::bail!(
                 "OAuth callback timed out; retry /login openai-codex or use manual paste fallback"
             )
         }
+        if let Some(listener) = &listener {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let result =
+                        handle_callback_stream(&mut stream, expected_state, deadline, cancel);
+                    if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                        continue;
+                    }
+                    match result {
+                        Ok(code) => {
+                            received();
+                            return Ok(code);
+                        }
+                        Err(error) if error.is::<OAuthProviderRejection>() => return Err(error),
+                        Err(_) => {}
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
-fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> anyhow::Result<String> {
-    stream.set_read_timeout(Some(CALLBACK_STREAM_TIMEOUT))?;
-    stream.set_write_timeout(Some(CALLBACK_STREAM_TIMEOUT))?;
-    let mut buf = [0_u8; 4096];
-    let n = stream.read(&mut buf).map_err(|error| {
-        if matches!(
-            error.kind(),
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-        ) {
-            anyhow::anyhow!(
-                "OAuth callback read timed out; retry /login openai-codex or use manual paste fallback"
-            )
-        } else {
-            error.into()
-        }
-    })?;
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let first = request.lines().next().unwrap_or_default();
-    let result = parse_callback_request_line(first, expected_state);
+fn handle_callback_stream(
+    stream: &mut TcpStream,
+    expected_state: &str,
+    deadline: Instant,
+    cancel: &AtomicBool,
+) -> anyhow::Result<String> {
+    // macOS accepted sockets inherit the listener's nonblocking mode. Restore
+    // blocking reads so the short timeouts wait instead of spinning.
+    stream.set_nonblocking(false)?;
+    let deadline = deadline.min(Instant::now() + CALLBACK_STREAM_TIMEOUT);
+    let request = read_callback_request_line(stream, deadline, cancel)?;
+    let result = parse_callback_request_line(&request, expected_state);
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() || cancel.load(Ordering::Relaxed) {
+        anyhow::bail!("OAuth callback timed out or was cancelled")
+    }
+    stream.set_write_timeout(Some(remaining.min(Duration::from_millis(50))))?;
     let (status, body) = if result.is_ok() {
         (
             "200 OK",
@@ -529,13 +556,59 @@ fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> anyho
     result
 }
 
+fn read_callback_request_line(
+    stream: &mut TcpStream,
+    deadline: Instant,
+    cancel: &AtomicBool,
+) -> anyhow::Result<String> {
+    const MAX_REQUEST_LINE_BYTES: usize = 4096;
+    let mut request = Vec::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            anyhow::bail!("OAuth callback read timed out")
+        }
+        stream.set_read_timeout(Some(remaining.min(Duration::from_millis(50))))?;
+        let mut buffer = [0; 512];
+        let count = match stream.read(&mut buffer) {
+            Ok(0) => anyhow::bail!("OAuth callback closed before request line"),
+            Ok(count) => count,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let end = buffer[..count].iter().position(|byte| *byte == b'\n');
+        request.extend_from_slice(&buffer[..end.map_or(count, |end| end + 1)]);
+        if request.len() > MAX_REQUEST_LINE_BYTES {
+            anyhow::bail!("OAuth callback request line is too large")
+        }
+        if end.is_some() {
+            return String::from_utf8(request)
+                .map_err(|_| anyhow::anyhow!("OAuth callback was malformed"));
+        }
+    }
+}
+
 fn parse_callback_request_line(line: &str, expected_state: &str) -> anyhow::Result<String> {
-    let Some(target) = line
-        .strip_prefix("GET ")
-        .and_then(|rest| rest.split_whitespace().next())
-    else {
+    let parts: Vec<_> = line.split_whitespace().collect();
+    if parts.len() != 3 || parts[0] != "GET" || !matches!(parts[2], "HTTP/1.0" | "HTTP/1.1") {
         anyhow::bail!("OAuth callback was malformed")
-    };
+    }
+    let target = parts[1];
+    if target.split('?').next() != Some("/auth/callback") {
+        anyhow::bail!("OAuth callback used an unexpected path")
+    }
     parse_redirect_target(target, expected_state)
 }
 
@@ -567,18 +640,16 @@ pub(crate) fn parse_manual_fallback_input(
     Ok(trimmed.to_string())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("OAuth provider rejected login: {0}")]
+struct OAuthProviderRejection(String);
+
 fn parse_redirect_target(target: &str, expected_state: &str) -> anyhow::Result<String> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     if !path.ends_with("/auth/callback") {
         anyhow::bail!("OAuth callback used an unexpected path")
     }
     let params = parse_query(query)?;
-    if let Some(error) = params.iter().find(|(k, _)| k == "error").map(|(_, v)| v) {
-        anyhow::bail!(
-            "OAuth provider rejected login: {}",
-            redact_oauth_text(error)
-        )
-    }
     let state = params
         .iter()
         .find(|(k, _)| k == "state")
@@ -586,6 +657,9 @@ fn parse_redirect_target(target: &str, expected_state: &str) -> anyhow::Result<S
         .unwrap_or_default();
     if state != expected_state {
         anyhow::bail!("OAuth callback state did not match; login was not completed")
+    }
+    if let Some(error) = params.iter().find(|(k, _)| k == "error").map(|(_, v)| v) {
+        return Err(OAuthProviderRejection(redact_oauth_text(error)).into());
     }
     params
         .iter()
@@ -863,7 +937,12 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
 
         let handle = std::thread::spawn(move || {
-            let result = handle_callback_stream(&mut server, "expected");
+            let result = handle_callback_stream(
+                &mut server,
+                "expected",
+                Instant::now() + Duration::from_secs(1),
+                &AtomicBool::new(false),
+            );
             tx.send(result.map(|code| code.is_empty())).unwrap();
         });
 
@@ -1242,5 +1321,140 @@ mod tests {
         assert!(!text.contains("verifier-secret"));
         assert!(!text.contains("state-secret"));
         assert!(!text.contains("challenge-secret"));
+    }
+}
+
+#[cfg(test)]
+mod callback_transport_tests {
+    use super::*;
+
+    #[test]
+    fn ignores_unrelated_and_invalid_state_before_fragmented_callback() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            wait_for_callback(
+                Some(listener),
+                "expected",
+                Duration::from_secs(2),
+                &AtomicBool::new(false),
+                None,
+                &mut || {},
+            )
+        });
+        for request in [
+            "GET /favicon.ico HTTP/1.1\r\n",
+            "garbage\r\n",
+            "GET /auth/callback?code=bad&state=wrong HTTP/1.1\r\n",
+            "GET /auth/callback?error=access_denied&state=wrong HTTP/1.1\r\n",
+            "GET /auth/callback?error=access_denied HTTP/1.1\r\n",
+        ] {
+            let mut client = TcpStream::connect(address).unwrap();
+            client.write_all(request.as_bytes()).unwrap();
+            let mut response = String::new();
+            client
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            client.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with("HTTP/1.1 400"));
+        }
+        let mut client = TcpStream::connect(address).unwrap();
+        client
+            .write_all(b"GET /auth/callback?code=good&sta")
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        client.write_all(b"te=expected HTTP/1.1\r\n").unwrap();
+        assert_eq!(worker.join().unwrap().unwrap(), "good");
+    }
+
+    #[test]
+    fn matching_state_provider_denial_returns_promptly() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client
+            .write_all(b"GET /auth/callback?error=access_denied&state=expected HTTP/1.1\r\n")
+            .unwrap();
+        let started = Instant::now();
+        let error = wait_for_callback(
+            Some(listener),
+            "expected",
+            Duration::from_secs(2),
+            &AtomicBool::new(false),
+            None,
+            &mut || {},
+        )
+        .unwrap_err();
+        assert!(error.is::<OAuthProviderRejection>());
+        assert_eq!(
+            error.to_string(),
+            "OAuth provider rejected login: access_denied"
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn oversized_request_is_rejected() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        client.write_all(&vec![b'a'; 4097]).unwrap();
+        let error = handle_callback_stream(
+            &mut server,
+            "expected",
+            Instant::now() + Duration::from_secs(1),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("too large"));
+    }
+
+    #[test]
+    fn stalled_request_respects_overall_deadline_and_cancellation() {
+        for cancelled in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let accept_deadline = Instant::now() + Duration::from_secs(1);
+            let mut server = loop {
+                match listener.accept() {
+                    Ok((server, _)) => break server,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < accept_deadline, "client was not accepted");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(error) => panic!("accept failed: {error}"),
+                }
+            };
+            // Also reproduce macOS inheritance on platforms where accept clears it.
+            server.set_nonblocking(true).unwrap();
+            let started = Instant::now();
+            let error = handle_callback_stream(
+                &mut server,
+                "expected",
+                started + Duration::from_millis(20),
+                &AtomicBool::new(cancelled),
+            )
+            .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(if cancelled { "cancelled" } else { "timed out" })
+            );
+            assert!(started.elapsed() < Duration::from_millis(250));
+            #[cfg(unix)]
+            {
+                use std::os::fd::AsRawFd;
+                // SAFETY: server owns this live descriptor; F_GETFL only reads flags.
+                let flags = unsafe { libc::fcntl(server.as_raw_fd(), libc::F_GETFL) };
+                assert_ne!(flags, -1);
+                assert_eq!(
+                    flags & libc::O_NONBLOCK,
+                    0,
+                    "stalled reads must wait, not spin"
+                );
+            }
+        }
     }
 }

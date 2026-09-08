@@ -18,7 +18,9 @@ use crate::{
         SnapshotEligibility, SnapshotTool, capture_file_snapshot, classify_snapshot_eligibility,
     },
     path_utils::lexical_normalize,
-    persistence::{CrossProcessFileLock, atomic_write},
+    persistence::{
+        CrossProcessFileLock, atomic_write, open_regular_file, read_regular_file_bounded,
+    },
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -85,24 +87,38 @@ impl ExistingPathPolicy {
     }
 }
 
+pub(super) fn resolve_existing_path_with_policy(
+    cwd: &Path,
+    cwd_canonical: &Path,
+    path: &str,
+    policy: ExistingPathPolicy,
+) -> anyhow::Result<PathBuf> {
+    let user_path = PathBuf::from(path);
+    let is_absolute = user_path.is_absolute();
+    let candidate = if is_absolute {
+        user_path
+    } else {
+        cwd.join(user_path)
+    };
+    let canonical = candidate.canonicalize()?;
+    if (!is_absolute || !policy.allow_absolute_paths) && !canonical.starts_with(cwd_canonical) {
+        anyhow::bail!(
+            "path '{}' escapes cwd '{}' ({} does not allow this path)",
+            canonical.display(),
+            cwd_canonical.display(),
+            policy.setting_name
+        );
+    }
+    Ok(canonical)
+}
+
 impl ToolRuntime {
     pub(super) fn resolve_existing_path(
         &self,
         path: &str,
         policy: ExistingPathPolicy,
     ) -> anyhow::Result<PathBuf> {
-        let user_path = PathBuf::from(path);
-        let is_absolute = user_path.is_absolute();
-        let candidate = if is_absolute {
-            user_path
-        } else {
-            self.cwd.join(user_path)
-        };
-        let canonical = candidate.canonicalize()?;
-        if !is_absolute || !policy.allow_absolute_paths {
-            self.ensure_inside_with_setting(&canonical, policy.setting_name)?;
-        }
-        Ok(canonical)
+        resolve_existing_path_with_policy(&self.cwd, &self.cwd_canonical, path, policy)
     }
 
     pub(super) fn resolve_existing_for_read(&self, path: &str) -> anyhow::Result<PathBuf> {
@@ -519,11 +535,9 @@ impl ToolRuntime {
 
     fn read_file_text(&self, requested_path: &str) -> anyhow::Result<ReadText> {
         let path = self.resolve_existing_for_read(requested_path)?;
-        let byte_len = fs::metadata(&path)?.len();
-        if byte_len > FILE_READ_MAX_BYTES {
-            anyhow::bail!("file is {byte_len} bytes; read limit is {FILE_READ_MAX_BYTES} bytes");
-        }
-        let content = fs::read_to_string(&path)?;
+        let file = open_regular_file(&path, false)?;
+        let content = String::from_utf8(read_regular_file_bounded(&file, FILE_READ_MAX_BYTES)?)?;
+        let byte_len = content.len();
         let mut metadata = Map::new();
         metadata.insert(meta::PATH.to_string(), json!(path));
         metadata.insert(meta::BYTES.to_string(), json!(byte_len));
@@ -542,11 +556,9 @@ impl ToolRuntime {
         }
         let session = self.session_manager.open(id.to_string())?;
         let path = session.path();
-        let byte_len = fs::metadata(path)?.len();
-        if byte_len > FILE_READ_MAX_BYTES {
-            anyhow::bail!("session is {byte_len} bytes; read limit is {FILE_READ_MAX_BYTES} bytes");
-        }
-        let content = fs::read_to_string(path)?;
+        let file = open_regular_file(path, false)?;
+        let content = String::from_utf8(read_regular_file_bounded(&file, FILE_READ_MAX_BYTES)?)?;
+        let byte_len = content.len();
         let mut metadata = Map::new();
         metadata.insert("session_id".to_string(), json!(session.id()));
         metadata.insert(meta::BYTES.to_string(), json!(byte_len));
@@ -1300,5 +1312,31 @@ mod tests {
             .expect("writer thread")
             .expect("write succeeds");
         assert_eq!(fs::read_to_string(&path).expect("read written file"), "new");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod bounded_read_tests {
+    use super::*;
+
+    #[test]
+    fn local_read_rejects_fifo_and_oversized_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let path = dir.path().join("input");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let started = std::time::Instant::now();
+        assert!(runtime.read_file_text("input").is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        fs::remove_file(&path).unwrap();
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(FILE_READ_MAX_BYTES + 1).unwrap();
+        assert!(runtime.read_file_text("input").is_err());
     }
 }

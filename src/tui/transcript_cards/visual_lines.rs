@@ -94,6 +94,7 @@ pub(crate) struct TranscriptHitRegion {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TranscriptVisualLine {
+    pub(crate) image_row: Option<crate::tui::images::ImageRow>,
     pub(crate) line: Line<'static>,
     pub(crate) copy_text: String,
     pub(crate) copy_byte_range: Option<(usize, usize)>,
@@ -247,6 +248,7 @@ impl TranscriptScrollbarMetrics {
 #[derive(Debug, Clone)]
 pub(crate) struct VisibleTranscriptLines {
     pub(crate) lines: Vec<Line<'static>>,
+    pub(crate) image_rows: Vec<(usize, crate::tui::images::ImageRow)>,
     pub(crate) scroll_offset: usize,
     pub(crate) scrollbar: TranscriptScrollbarMetrics,
 }
@@ -696,6 +698,7 @@ pub(crate) fn activity_viewer_notice_visual_line(
     let width = width.max(1);
     let style = state.theme.muted(false).bg(state.theme.surface_panel());
     TranscriptVisualLine {
+        image_row: None,
         status_indicators: Vec::new(),
         line: wide_body_line(vec![Span::styled(text.into(), style)], width, style),
         copy_text: String::new(),
@@ -742,6 +745,60 @@ fn append_card_visual_lines(
         lines.push(transcript_gap_visual_line(width, state.theme));
     }
     append_wide_card_lines(state, lines, card, entry_index, active, width);
+}
+
+fn append_image_preview_rows(
+    state: &MissionControlState,
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    width: u16,
+) {
+    if !state.images.borrow().enabled() || card.id.entry_index == usize::MAX {
+        return;
+    }
+    let paths = match card.role {
+        TranscriptCardRole::Assistant if card.status == TranscriptCardStatus::Success => {
+            crate::rendering::markup::image_references(&card.body)
+        }
+        TranscriptCardRole::ViewImage => {
+            // Parameters are references, not authority. The worker revalidates
+            // every file against the current view_image policy before reading.
+            state
+                .transcript_absolute_index(card.id.entry_index)
+                .and_then(|index| state.transcript.activity_links().get(&index))
+                .and_then(|link| state.nodes.get(&link.activity_id))
+                .and_then(|node| node.tool_detail.as_ref())
+                .and_then(|detail| detail.params.get("path"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|path| path.len() <= 4096)
+                .map(|path| vec![path.to_string()])
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    for path in paths
+        .into_iter()
+        .filter(|path| crate::tools::is_local_image_reference(path))
+    {
+        for row in 0..crate::tui::images::PREVIEW_ROWS {
+            let mut line = transcript_gap_visual_line(width, state.theme);
+            line.copyable = false;
+            line.image_row = Some(crate::tui::images::ImageRow {
+                path: path.clone(),
+                row,
+            });
+            // Replace the gap spans as well as the line style: span backgrounds
+            // otherwise override the card background. Keep image rows text-free.
+            line.line = Line::styled(
+                " ".repeat(usize::from(width)),
+                state
+                    .theme
+                    .pane()
+                    .bg(card_body_background(card.role, state.theme)),
+            );
+            lines.push(line);
+        }
+    }
 }
 
 pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
@@ -841,15 +898,20 @@ fn append_wide_card_lines(
     let title = card_header_title(card);
     let status = display_status_mark(card);
     let display_width = usize::from(width);
+    let timestamp_trailing_width = usize::from(display_width > 1);
     let timestamp_text = timestamp
         .as_deref()
-        .map(|timestamp| truncate_to_display_width(timestamp, display_width))
+        .map(|timestamp| {
+            truncate_to_display_width(timestamp, display_width - timestamp_trailing_width)
+        })
         .filter(|timestamp| !timestamp.is_empty());
     let timestamp_width = timestamp_text
         .as_deref()
         .map(UnicodeWidthStr::width)
         .unwrap_or(0);
-    let timestamp_start = display_width.saturating_sub(timestamp_width);
+    let timestamp_start = display_width
+        .saturating_sub(timestamp_width)
+        .saturating_sub(timestamp_trailing_width);
     let prefix_limit = if timestamp_width == 0 {
         display_width
     } else {
@@ -916,11 +978,16 @@ fn append_wide_card_lines(
             timestamp_text.expect("timestamp width implies timestamp text"),
             timestamp_header_style(card.role, active, theme),
         ));
+        header_spans.push(Span::styled(
+            " ".repeat(timestamp_trailing_width),
+            Style::default().bg(header_background),
+        ));
     } else {
         header_spans = pad_full_width_spans(header_spans, width);
     }
     push_styled_blank(lines, width, header_background);
     lines.push(TranscriptVisualLine {
+        image_row: None,
         status_indicators: if status_visible
             && matches!(
                 card.status,
@@ -949,6 +1016,7 @@ fn append_wide_card_lines(
     push_styled_blank(lines, width, header_background);
     push_body_blank(lines, card, width, theme);
     append_card_body_lines(lines, state, card, active, body_style, width);
+    append_image_preview_rows(state, lines, card, width);
     push_body_blank(lines, card, width, theme);
 }
 fn push_body_blank(
@@ -962,6 +1030,7 @@ fn push_body_blank(
 
 fn push_styled_blank(lines: &mut Vec<TranscriptVisualLine>, width: u16, background: Color) {
     lines.push(TranscriptVisualLine {
+        image_row: None,
         status_indicators: Vec::new(),
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
@@ -1237,7 +1306,12 @@ fn append_user_prompt_lines(
                 ));
                 spans.push(UserPromptVisualSpan::styled(" | ", timestamp_style, false));
             }
-            spans.push(UserPromptVisualSpan::styled("User: ", body_style, true));
+            let label = if card.title == "Steering injected" {
+                "Steering injected: "
+            } else {
+                "User: "
+            };
+            spans.push(UserPromptVisualSpan::styled(label, body_style, true));
         }
         if !body_line.is_empty() {
             spans.push(UserPromptVisualSpan::styled(body_line, body_style, true));
@@ -1396,6 +1470,7 @@ fn push_user_prompt_row(
     let copyable = copy_column.is_some() || force_copyable;
     let left = user_prompt_horizontal_padding(width);
     lines.push(TranscriptVisualLine {
+        image_row: None,
         status_indicators: Vec::new(),
         line: padded_body_line(spans, width, body_style, (left, left)),
         copy_text,
@@ -1632,9 +1707,17 @@ fn append_subagent_card_body_lines(
 
     push_subagent_box_edge(lines, width, body_style, theme, true);
     if let Some(selected) = selected
-        && let Some(usage) = selected.usage
+        && (selected.usage.is_some()
+            || selected.subagent_display.context.is_some()
+            || selected.subagent_display.started.is_some())
     {
-        let row = format_subagent_usage(usage, selected, width, body_style, theme);
+        let row = format_subagent_usage(
+            selected.usage.unwrap_or_default(),
+            selected,
+            width,
+            body_style,
+            theme,
+        );
         if !row.is_empty() {
             push_subagent_box_row(lines, row, width, body_style, body_style, theme);
         }
@@ -1792,15 +1875,46 @@ fn format_subagent_usage(
         percent.map_or_else(|| "—".to_string(), |percent| format!("{percent}%"))
     };
     let cache_style = style.fg(theme.activity_status_color(crate::output::ActivityStatus::Success));
+    let context = child.subagent_display.context.map_or_else(
+        || "—".to_string(),
+        |context| {
+            let percent = context
+                .current_tokens
+                .saturating_mul(100)
+                .checked_div(context.max_tokens)
+                .map_or_else(|| "—".to_string(), |percent| format!("{percent}%"));
+            format!("{percent}/{}", compact_tokens(context.max_tokens as u64))
+        },
+    );
+    let elapsed = child.subagent_display.started.map_or_else(
+        || "—".to_string(),
+        |_| {
+            let seconds = child.subagent_display.elapsed.as_secs();
+            if seconds >= 3600 {
+                format!("{}h{}m{}s", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            } else if seconds >= 60 {
+                format!("{}m{}s", seconds / 60, seconds % 60)
+            } else {
+                format!("{seconds}s")
+            }
+        },
+    );
+    let tokens = |value| {
+        if child.usage.is_some() {
+            compact_tokens(value)
+        } else {
+            "—".to_string()
+        }
+    };
     let fields = [
         (
             "Tks ",
-            format!("{}(in)", compact_tokens(usage.whole_run.effective_input)),
+            format!("{}(in)", tokens(usage.whole_run.effective_input)),
             style.fg(theme.transcript_user_color()),
         ),
         (
             "| ",
-            format!("{}(out)", compact_tokens(usage.whole_run.output)),
+            format!("{}(out)", tokens(usage.whole_run.output)),
             style.fg(theme.text_accent()),
         ),
         (
@@ -1809,6 +1923,8 @@ fn format_subagent_usage(
             cache_style,
         ),
         ("| ", format!("{}(latest)", cache(latest)), cache_style),
+        (" • Ctx ", context, style),
+        (" • Elapsed: ", elapsed, style),
     ];
     let mut remaining = subagent_card_content_width(width).saturating_sub(4);
     let mut segments = Vec::new();
@@ -2079,6 +2195,7 @@ fn push_subagent_card_row(
     }
     let copy_text = spans_text(&spans);
     lines.push(TranscriptVisualLine {
+        image_row: None,
         status_indicators,
         line: wide_body_line(spans, width, body_style),
         copy_text,
@@ -2134,6 +2251,7 @@ fn push_wide_spans(
     {
         let copy_text = spans_text(&row_spans);
         lines.push(TranscriptVisualLine {
+            image_row: None,
             status_indicators: Vec::new(),
             line: wide_body_line(row_spans, width, edge_style),
             copy_text,
@@ -2183,6 +2301,7 @@ fn push_wide_assistant_spans(
         let copy_text = assistant_wide_copy_text(&row_spans);
         let gutter = assistant_code_gutter_width(&row_spans);
         lines.push(TranscriptVisualLine {
+            image_row: None,
             status_indicators: Vec::new(),
             line: wide_body_line(
                 row_spans
@@ -2396,6 +2515,7 @@ pub(super) fn spans_display_width(spans: &[Span<'static>]) -> usize {
 
 fn transcript_gap_visual_line(width: u16, theme: MissionControlTheme) -> TranscriptVisualLine {
     TranscriptVisualLine {
+        image_row: None,
         status_indicators: Vec::new(),
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),

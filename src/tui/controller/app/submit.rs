@@ -56,6 +56,15 @@ impl MissionControlApp {
         _receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
     ) -> bool {
+        if let TuiSubmitCommand::Side(arg) = tui_submit_command(&prompt, &self.commands) {
+            if arg.is_none() {
+                self.open_side(ui_state);
+            } else {
+                ui_state.status = "usage: /side".into();
+            }
+            ui_state.commit_prompt_submission();
+            return false;
+        }
         if let TuiSubmitCommand::Summarize { enabled, arg } =
             tui_submit_command(&prompt, &self.commands)
         {
@@ -212,7 +221,7 @@ impl MissionControlApp {
         }
         match command {
             TuiSubmitCommand::Update(arg) => return self.request_update(arg, ui_state),
-            TuiSubmitCommand::Summarize { .. } => return false,
+            TuiSubmitCommand::Summarize { .. } | TuiSubmitCommand::Side(_) => return false,
             TuiSubmitCommand::Fast(command) => {
                 self.handle_fast_mode_command(command, ui_state);
                 return false;
@@ -249,14 +258,6 @@ impl MissionControlApp {
             }
             TuiSubmitCommand::Model(None) => {
                 self.open_model_picker(ui_state, terminal_area);
-                return false;
-            }
-            TuiSubmitCommand::Models(Some(_)) => {
-                ui_state.status = "usage: /models".to_string();
-                return false;
-            }
-            TuiSubmitCommand::Models(None) => {
-                self.open_models_modal(ui_state, terminal_area);
                 return false;
             }
             TuiSubmitCommand::Usage(Some(_)) => {
@@ -351,13 +352,29 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::Quit => return false,
+            TuiSubmitCommand::Settings => {
+                self.load_settings_editor(crate::config::SettingsScope::Global, ui_state);
+                return false;
+            }
             TuiSubmitCommand::Theme(_) => {
                 self.open_theme_picker(ui_state);
                 return false;
             }
             TuiSubmitCommand::None => {}
         }
+        self.submit_conversation_prompt(
+            prompt,
+            ui_state,
+            crate::output::InvocationMode::MissionControl,
+        )
+    }
 
+    pub(super) fn submit_conversation_prompt(
+        &mut self,
+        prompt: String,
+        ui_state: &mut state::MissionControlState,
+        invocation_mode: crate::output::InvocationMode,
+    ) -> bool {
         match submit_decision(self.active_run, &prompt) {
             SubmitDecision::Accept => {}
             SubmitDecision::IgnoreEmpty => {
@@ -391,12 +408,28 @@ impl MissionControlApp {
                         Self::apply_ui_error(ui_state, message);
                         return false;
                     }
+                    Err(SteeringRejected::Closed) => {
+                        Self::restore_prompt_input(ui_state, prompt);
+                        ui_state.status = "active run no longer accepts steering".into();
+                        return false;
+                    }
+                    Err(SteeringRejected::Busy) => {
+                        Self::restore_prompt_input(ui_state, prompt);
+                        ui_state.status = "Steering is being saved; try again".into();
+                        return false;
+                    }
                     Err(SteeringRejected::Empty) => {
                         Self::restore_prompt_input(ui_state, prompt);
                         return false;
                     }
                 }
             }
+        }
+        if ui_state.subagent_controls.has_pending_input() {
+            Self::restore_prompt_input(ui_state, prompt);
+            ui_state.status =
+                "Recall pending subagent steering with Alt-C before starting another run".into();
+            return false;
         }
         if self.worker.is_some() {
             Self::restore_prompt_input(ui_state, prompt);
@@ -443,7 +476,12 @@ impl MissionControlApp {
         run_config.thinking_level = ui_state.thinking_level;
         let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
         let auth_snapshot = self.state.auth_state.clone();
-        let settings = self.settings.clone();
+        let mut settings = self.settings.clone();
+        if invocation_mode == crate::output::InvocationMode::Side {
+            // Side reset must retire every writer with its run. Automatic
+            // title jobs are detached; side sessions therefore keep UUID titles.
+            settings.session_titles.enabled = false;
+        }
         let session = self.state.current_session.clone();
         let cwd = self.state.cwd.clone();
         let instructions = self.instructions.clone();
@@ -457,8 +495,10 @@ impl MissionControlApp {
         #[cfg(test)]
         let worker_start_gate = self.worker_start_gate.clone();
 
-        self.clear_pending_startup_prompt();
-        ui_state.startup_prompt_queued = false;
+        if invocation_mode == crate::output::InvocationMode::MissionControl {
+            self.clear_pending_startup_prompt();
+            ui_state.startup_prompt_queued = false;
+        }
         ui_state.start_running_prompt(prompt.clone());
         ui_state.activity_motion.run_namespace = Some(activity_namespace.clone());
         ui_state.commit_prompt_submission();
@@ -478,11 +518,20 @@ impl MissionControlApp {
         let worker_steering = steering.clone();
         self.steering = steering.clone();
         let thread_steering = steering.clone();
+        let subagent_controls = crate::subagents::control::SubagentControls::default();
+        ui_state.subagent_controls = subagent_controls.clone();
+        ui_state.subagent_control_namespace = activity_namespace.clone();
+        let session_active_time = ui_state.session_active_time.clone();
         let handle = thread::spawn(move || {
             #[cfg(test)]
             if let Some(gate) = worker_start_gate {
                 gate.wait();
             }
+            let timing_error_sender = sender.clone();
+            let _active_time =
+                session_active_time.start(session.clone(), cwd.clone(), move |message| {
+                    let _ = send_tui_event(&timing_error_sender, TuiEvent::Error(message));
+                });
 
             let auth_state = if is_bash_mode || worker_cancel.load(Ordering::SeqCst) {
                 auth_snapshot
@@ -491,7 +540,7 @@ impl MissionControlApp {
                     Ok(auth_state) => auth_state,
                     Err(_) if worker_cancel.load(Ordering::SeqCst) => {
                         crate::agent::report_preflight_cancelled(
-                            crate::output::InvocationMode::MissionControl,
+                            invocation_mode,
                             herdr_reporter.clone(),
                         );
                         send_completion(
@@ -512,7 +561,7 @@ impl MissionControlApp {
                             serde_json::json!({"level":"error", "message": message}),
                         );
                         crate::agent::report_preflight_blocked(
-                            crate::output::InvocationMode::MissionControl,
+                            invocation_mode,
                             herdr_reporter.clone(),
                         );
                         send_completion(
@@ -534,10 +583,7 @@ impl MissionControlApp {
                         SessionEventKind::Diagnostic,
                         serde_json::json!({"level":"error", "message": message}),
                     );
-                    crate::agent::report_preflight_blocked(
-                        crate::output::InvocationMode::MissionControl,
-                        herdr_reporter.clone(),
-                    );
+                    crate::agent::report_preflight_blocked(invocation_mode, herdr_reporter.clone());
                     send_completion(
                         &sender,
                         &worker_outcome,
@@ -567,6 +613,7 @@ impl MissionControlApp {
                     &run_config,
                     &skills,
                     ProviderRunOptions {
+                        subagent_controls: Some(subagent_controls.clone()),
                         settings: Some(settings.clone()),
                         prompt: &prompt,
                         session: session.as_ref(),
@@ -577,7 +624,7 @@ impl MissionControlApp {
                         session_title_notifier: None,
                         herdr_reporter: herdr_reporter.clone(),
 
-                        invocation_mode: crate::output::InvocationMode::MissionControl,
+                        invocation_mode,
                         disabled_tools: Some(Arc::clone(&disabled_tools)),
                         disabled_subagent_profiles: Some(Arc::clone(&disabled_subagent_profiles)),
                         subagent_profile_discovery: Some(subagent_profile_discovery.clone()),
@@ -590,6 +637,7 @@ impl MissionControlApp {
                     &instructions,
                     &skills,
                     ProviderRunOptions {
+                        subagent_controls: Some(subagent_controls.clone()),
                         settings: Some(settings.clone()),
                         prompt: &prompt,
                         session: session.as_ref(),
@@ -599,7 +647,7 @@ impl MissionControlApp {
                         cancellation: Some(Arc::clone(&worker_cancel)),
                         session_title_notifier: Some(title_notifier),
                         herdr_reporter: herdr_reporter.clone(),
-                        invocation_mode: crate::output::InvocationMode::MissionControl,
+                        invocation_mode,
                         disabled_tools: Some(Arc::clone(&disabled_tools)),
                         disabled_subagent_profiles: Some(Arc::clone(&disabled_subagent_profiles)),
                         subagent_profile_discovery: Some(subagent_profile_discovery.clone()),

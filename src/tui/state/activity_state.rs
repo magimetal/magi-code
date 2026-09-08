@@ -299,6 +299,18 @@ use std::collections::HashSet;
 
 impl MissionControlState {
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
+        self.apply_activity_event_with_live_time(event, Some(std::time::Instant::now()));
+    }
+
+    pub(crate) fn apply_historical_activity_event(&mut self, event: ActivityEvent) {
+        self.apply_activity_event_with_live_time(event, None);
+    }
+
+    fn apply_activity_event_with_live_time(
+        &mut self,
+        event: ActivityEvent,
+        live_time: Option<std::time::Instant>,
+    ) {
         if let ActivityEvent::FastObservation {
             provider_id,
             model,
@@ -460,6 +472,11 @@ impl MissionControlState {
                         } else {
                             None
                         },
+                        subagent_display: self
+                            .nodes
+                            .get(&id)
+                            .map(|n| n.subagent_display.clone())
+                            .unwrap_or_default(),
                         usage: self.nodes.get(&id).and_then(|n| n.usage),
                         last_known_cache_percent: self
                             .nodes
@@ -508,6 +525,7 @@ impl MissionControlState {
                             preview_truncated: false,
                             tool_detail: None,
                             hash_edit_tree_summary: None,
+                            subagent_display: Default::default(),
                             usage: None,
                             last_known_cache_percent: None,
                             last_known_latest_cache_percent: None,
@@ -526,6 +544,18 @@ impl MissionControlState {
                 source,
                 request_sequence,
             } => {
+                if let Some(node) = self.nodes.get_mut(&id) {
+                    node.subagent_display.context = Some(merge_context_usage(
+                        node.subagent_display.context,
+                        ContextUsageState {
+                            current_tokens,
+                            max_tokens,
+                            reasoning_tokens,
+                            source,
+                            request_sequence,
+                        },
+                    ));
+                }
                 self.update_subagent_transcript_usage(
                     &id,
                     current_tokens,
@@ -575,6 +605,7 @@ impl MissionControlState {
                             preview_truncated: false,
                             tool_detail: Some(detail),
                             hash_edit_tree_summary,
+                            subagent_display: Default::default(),
                             usage: None,
                             last_known_cache_percent: None,
                             last_known_latest_cache_percent: None,
@@ -647,6 +678,7 @@ impl MissionControlState {
                             own_update_sequence: 0,
                             preview: String::new(),
                             preview_truncated: false,
+                            subagent_display: Default::default(),
                             usage: None,
                             last_known_cache_percent: None,
                             last_known_latest_cache_percent: None,
@@ -685,6 +717,11 @@ impl MissionControlState {
         }
 
         if let Some(node) = self.nodes.get_mut(&activity_event_id) {
+            if node.kind == ActivityKind::SubagentTask
+                && let Some(now) = live_time
+            {
+                node.subagent_display.observe_status(node.status, now);
+            }
             node.refresh_transcript_data();
         }
         self.mark_activity_updated(&activity_event_id);
@@ -703,6 +740,28 @@ impl MissionControlState {
             previous_transcript_activity_entries,
         );
         self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
+    }
+
+    pub(crate) fn tick_subagent_elapsed(&mut self, now: std::time::Instant) -> bool {
+        let mut changed = Vec::new();
+        for (id, node) in &mut self.nodes {
+            if node.kind != ActivityKind::SubagentTask
+                || node.subagent_display.finished
+                || node.subagent_display.started.is_none()
+            {
+                continue;
+            }
+            let previous = node.subagent_display.elapsed.as_secs();
+            node.subagent_display.observe_status(node.status, now);
+            if node.subagent_display.elapsed.as_secs() != previous {
+                changed.push(id.clone());
+            }
+        }
+        for id in &changed {
+            self.mark_activity_updated(id);
+            self.invalidate_transcript_activity_caches_for_event(id, Vec::new());
+        }
+        !changed.is_empty()
     }
 
     fn mark_activity_updated(&mut self, id: &ActivityId) {

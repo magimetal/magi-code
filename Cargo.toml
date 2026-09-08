@@ -1,6 +1,6 @@
 [package]
 name = "magi-code"
-version = "0.77.1"
+version = "0.79.0"
 edition = "2024"
 rust-version = "1.88.0"
 description = "Repository-aware CLI coding agent for terminal work"
@@ -88,4 +88,4 @@ proptest = "1"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
-windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
