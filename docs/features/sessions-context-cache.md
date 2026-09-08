@@ -26,9 +26,9 @@ Summary instructions come from bundled `prompts/compact.md` or its user override
 
 On success, compaction copies the current JSONL byte-for-byte into an immutable `.history/<session-id>/` generation, then atomically replaces the active file with a checkpoint plus events appended after the bounded snapshot. Future requests use only the latest valid summary and later provider-visible events. Archives retain raw audit history but never supply normal replay, listing, or title reads. Repeated compaction rotates each active generation; `/new` instead starts a separate session.
 
-### Enable automatic compaction
+### Configure automatic compaction
 
-Automatic compaction is off when `agent.compaction.auto` is absent or `enabled` is false. To enable it, choose one or both triggers:
+Automatic compaction is enabled by default, including when `agent.compaction.auto` is absent. It triggers at 80% of the active model's context window, with no fixed token threshold. Set `agent.compaction.auto.enabled` to `false` to disable it. The defaults are:
 
 ```json
 {
@@ -37,19 +37,19 @@ Automatic compaction is off when `agent.compaction.auto` is absent or `enabled` 
       "enabled": true,
       "max_compactions_per_run": 4,
       "threshold_percent": 80,
-      "threshold_tokens": 100000
+      "threshold_tokens": null
     }
-  }
   } }
+}
 ```
 
 | Setting | Rule |
 | --- | --- |
-| `threshold_percent` | `1` to `100`; projected next-request tokens as a percentage of the active model maximum. |
-| `threshold_tokens` | Positive fixed projected token count. |
+| `threshold_percent` | Default `80`; `1` to `100`, projected next-request tokens as a percentage of the active model maximum. `null` disables this trigger. |
+| `threshold_tokens` | Default `null` (unset); accepts a positive fixed projected token count. |
 | `max_compactions_per_run` | `0` to `255`, default `4`; `0` removes only the per-run count cap, not provider, tool, context, or cancellation bounds. |
 
-At least one trigger is required. With both, the first threshold reached applies: the effective cutoff is `min(ceil(max_tokens * percent / 100), threshold_tokens)`. This differs from the hard usable budget (`max_tokens - reserve_tokens`), but scheduling still requires context budgeting enabled.
+At least one trigger is required when enabled. With both, the first threshold reached applies: the effective cutoff is `min(ceil(max_tokens * percent / 100), threshold_tokens)`. To use only a fixed token threshold, set `threshold_percent` to `null`. This differs from the hard usable budget (`max_tokens - reserve_tokens`), but scheduling still requires context budgeting enabled.
 
 Automatic compaction applies to persisted primary and child sessions at successful completed-turn or settled tool-continuation boundaries, after required writes and cancellation checks. It excludes active tools, incomplete-stream/reasoning-only/TTSR recovery, cancelled/failed/partial runs, unsafe tool-progress recovery, `--no-session`, title/vision/tool-internal jobs, and compaction requests. Child compaction affects only that child's file in `sessions/subagents/`.
 

@@ -162,7 +162,7 @@ fn render_prompt_context_metadata_stays_on_footer_and_out_of_transcript() {
 
     let buffer = terminal.backend().buffer();
     let layout = layout_for(area, &state);
-    let context = find_text_in_area(buffer, layout.prompt, "Current Ctx: 5% [..........] 272k")
+    let context = find_text_in_area(buffer, layout.prompt, "Current Ctx: 5% [........|.] 272k")
         .expect("context");
     let provider = find_text_in_area(buffer, layout.prompt, "[Alt-M]").expect("provider hint");
     assert_eq!(context.1, layout.prompt.y + layout.prompt.height - 1);

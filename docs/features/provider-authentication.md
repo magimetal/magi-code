@@ -71,11 +71,11 @@ export HOSTED_PROVIDER_API_KEY="<CUSTOM_PROVIDER_API_KEY>"
 magi-code --provider hosted-provider --model model-name --prompt "Reply with only: ok"
 ```
 
-Custom requests use `{base_url}/chat/completions` by default. The URL is a normalized API root, not a request endpoint. Model discovery uses `{base_url}/models`. Edit `providers.custom.<id>` in `settings.json` for options not prompted by login:
+Custom requests use `{base_url}/responses` by default. The URL is a normalized API root, not a request endpoint. Model discovery uses `{base_url}/models`. Edit `providers.custom.<id>` in `settings.json` for options not prompted by login:
 
 | Option | Behavior |
 | --- | --- |
-| `use_responses_endpoint: true` | Uses `{base_url}/responses`; discovery stays on `/models`. There is no automatic endpoint detection. Codex is unaffected. |
+| `use_responses_endpoint: false` | Opts out of the default Responses endpoint and uses `{base_url}/chat/completions`; discovery stays on `/models`. There is no automatic endpoint detection. Codex is unaffected. |
 | `supports_text_verbosity: true` | Declares Responses `text.verbosity` support; defaults `false`. Emission also requires Responses mode and shared `providers.openai_responses.text_verbosity`. |
 | `fast_mode` | Explicit service tier and exact model ids, or sole `"*"` entry. No capability inference from names. See [Fast mode](#fast-mode). |
 | `extra_models` | Adds provider-local model ids omitted by `/models`; dedupes against discovered ids and does not change the endpoint. |

@@ -42,7 +42,7 @@ pub struct CustomProviderConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub fast_mode: Option<CustomProviderFastMode>,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default = "default_use_responses_endpoint")]
     pub use_responses_endpoint: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub supports_text_verbosity: bool,
@@ -56,6 +56,10 @@ pub struct CustomProviderConfig {
     pub extra_models: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub request_headers: BTreeMap<String, CustomProviderHeaderValue>,
+}
+
+fn default_use_responses_endpoint() -> bool {
+    true
 }
 
 pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::Result<()> {
@@ -332,7 +336,7 @@ pub(crate) fn make_custom_provider_config(
         api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
         models_dev_provider: None,
         fast_mode: None,
-        use_responses_endpoint: false,
+        use_responses_endpoint: default_use_responses_endpoint(),
         supports_text_verbosity: false,
         reasoning_protocol: CustomReasoningProtocol::default(),
         extra_models: Vec::new(),

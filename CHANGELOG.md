@@ -9,6 +9,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Show expanded prompt-tag content, including `#diff-changes` comments or expansion errors, in submitted transcript cards for initial and mid-run messages.
+### Changed
+
+- Custom OpenAI-compatible providers now default to the Responses endpoint, including when `use_responses_endpoint` is omitted. Set it to `false` to use Chat Completions; explicit overrides are preserved when saving settings.
+### Added
+
+- Added a Refresh button and F5 shortcut to the Diff tab to clear diff caches and rescan files while preserving drafts and allowing pending comment saves to finish.
+### Changed
+
+- Enabled automatic compaction by default at 80% of the model context window, with no fixed token threshold. Explicit settings overrides remain unchanged.
 
 ## [0.80.2] - 2026-09-08
 
