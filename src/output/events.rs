@@ -410,6 +410,7 @@ pub(crate) type ActivitySender = std::sync::Arc<dyn Fn(ActivityEvent) + Send + S
 pub(crate) enum InvocationMode {
     Print,
     MissionControl,
+    Side,
     Subagent,
 }
 
@@ -418,6 +419,7 @@ impl InvocationMode {
         match self {
             Self::Print => "print",
             Self::MissionControl => "mission_control",
+            Self::Side => "side",
             Self::Subagent => "subagent",
         }
     }

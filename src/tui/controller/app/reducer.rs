@@ -73,7 +73,7 @@ impl MissionControlApp {
         });
     }
 
-    fn apply_copy_request<C: input::clipboard::ClipboardWriter + ?Sized>(
+    pub(super) fn apply_copy_request<C: input::clipboard::ClipboardWriter + ?Sized>(
         text: &str,
         state: &mut state::MissionControlState,
         clipboard: &mut C,

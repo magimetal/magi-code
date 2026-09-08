@@ -3,6 +3,7 @@ use super::*;
 const MODEL_PAIRS: &[(&str, &str)] = &[
     ("agent.compaction.model", "agent.compaction.provider"),
     ("agent.summarizer.model", "agent.summarizer.provider"),
+    ("agent.side.model", "agent.side.provider"),
     ("sessions.titles.model", "sessions.titles.provider"),
     (
         "capabilities.tools.view_image.vision_model.model",
@@ -98,6 +99,7 @@ impl SettingsEditor {
         match path {
             "sessions.titles.model" => "No title model (titles disabled)",
             "capabilities.tools.view_image.vision_model.model" => "No image model override",
+            "agent.side.model" => "Use primary provider/model",
             _ => "Use active conversation model",
         }
     }

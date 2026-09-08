@@ -270,8 +270,11 @@ impl FastDisplayState {
 
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
+    pub(crate) conversation_modal: Option<Box<super::render::TranscriptModal>>,
     // layout/activity tree
     pub(crate) layout_mode: TuiLayoutMode,
+    /// Fixed display policy, independent of the primary pane visibility preference.
+    pub(crate) transcript_only_layout: bool,
     pub(crate) activity_column_hidden: bool,
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) summary: summary::SummaryDisplay,
@@ -650,7 +653,10 @@ impl MissionControlState {
     }
 
     pub(crate) fn welcome_animation_active(&self) -> bool {
-        self.transcript.is_empty() && self.color_enabled && !self.reduced_motion
+        !self.transcript_only_layout
+            && self.transcript.is_empty()
+            && self.color_enabled
+            && !self.reduced_motion
     }
 
     pub(crate) fn fast_mode_rainbow_active(&self) -> bool {

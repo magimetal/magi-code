@@ -21,7 +21,7 @@ Run `/settings` to open the editor. It starts in **Global** scope; **Project** s
 | Tab | Settings |
 | --- | --- |
 | Context | **Compaction:** automatic compaction, auto-compact thresholds, subagent auto compact limit, and compaction provider/model overrides. **Fallback context:** fallback context budgets. **Skill directories:** additional skill directories. |
-| Agent settings | **Subagents:** outside-project access and nesting depth. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
+| Agent settings | **Subagents:** outside-project access and nesting depth. **Side agent:** separate conversation provider/model. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
 | Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
 | Tools | **Output compression:** compress tool output. **View image:** image access/size limits and image provider/model. |
 | Other | **Integrations:** Herdr. **Appearance:** subagent card rows and whether file autocomplete respects gitignore. |
@@ -45,9 +45,11 @@ In Models, Up/Down selects the refresh button or a model; Enter activates it. Cl
 
 Field help gives valid values and blank-value behavior. Separate skill directories with semicolons; blank clears the list. Invalid settings are not saved. Credentials and arbitrary JSON are not editable here; use `/login` for authentication, `/theme` for colors, and the settings file for fields not listed.
 
-Compaction, Summary, Session titles, and View image each have one model picker. Up/Down selects one enabled cached model; Home/End jumps to the first/last choice. Enter accepts into the draft, then Ctrl-S saves both provider and model together. Esc cancels; Tab or Ctrl-G cancels the unaccepted choice before navigating. Choices respect the current scope's unsaved Models-tab toggles, without refreshing on entry. Existing disabled or missing selections still display their stored values but are not selectable options.
+Compaction, Side agent, Summary, Session titles, and View image each have one model picker. Up/Down selects one enabled cached model; Home/End jumps to the first/last choice. Enter accepts into the draft, then Ctrl-S saves both provider and model together. Esc cancels; Tab or Ctrl-G cancels the unaccepted choice before navigating. Choices respect the current scope's unsaved Models-tab toggles, without refreshing on entry. Existing disabled or missing selections still display their stored values but are not selectable options.
 
-Compaction and Summary offer **Use active conversation model**; View image offers **No image model override**. Title selection can be cleared only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** is the automatic compaction count cap per run, including main-agent runs; blank uses 4 and 0 removes the cap.
+Compaction and Summary offer **Use active conversation model**; Side agent offers **Use primary provider/model**; View image offers **No image model override**. Title selection can be cleared only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** is the automatic compaction count cap per run, including main-agent runs; blank uses 4 and 0 removes the cap.
+
+The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Both default unset, inheriting the primary provider/model when a side session is created, not on every turn. Saved changes require restart, including before a later `/reset` uses them.
 
 ## Settings file example
 

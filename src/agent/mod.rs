@@ -513,7 +513,7 @@ pub(crate) fn next_request_sequence(owner: &AtomicU64) -> u64 {
 fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
     matches!(
         invocation_mode,
-        InvocationMode::Print | InvocationMode::MissionControl
+        InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side
     )
 }
 
@@ -544,7 +544,7 @@ fn prompt_cache_key_for_run(
                 run.session
                     .map(|session| prompt_cache_key_for_session_id(session.id()))
             }),
-        InvocationMode::Print | InvocationMode::MissionControl => run
+        InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side => run
             .session
             .map(|session| prompt_cache_key_for_session_id(session.id())),
     }
@@ -570,6 +570,11 @@ fn finish_title_generation_for_mode(
         InvocationMode::Print => {
             if !join_title_if_finished(title_handle) {
                 let _ = title_handle.take();
+            }
+        }
+        InvocationMode::Side => {
+            if let Some(handle) = title_handle.take() {
+                let _ = handle.join();
             }
         }
         InvocationMode::MissionControl | InvocationMode::Subagent => {

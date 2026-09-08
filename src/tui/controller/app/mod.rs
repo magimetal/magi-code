@@ -315,7 +315,9 @@ where
 {
     #[cfg(any(test, debug_assertions))]
     let input_paint_started = drain_budget_state.take_input_paint_started();
-    state.begin_final_assistant_plain_first_paint();
+    state
+        .focused_conversation_mut()
+        .begin_final_assistant_plain_first_paint();
     #[cfg(any(test, debug_assertions))]
     let draw_started = if state.perf.enabled() {
         state.perf.set_backlog_before_draw(_receiver.len());
@@ -324,9 +326,10 @@ where
     } else {
         None
     };
-    if state.images.borrow().enabled() {
+    let focused = state.focused_conversation_mut();
+    if focused.images.borrow().enabled() {
         terminal::graphics::clear_placements()?;
-        state.images.borrow_mut().cell_pixels =
+        focused.images.borrow_mut().cell_pixels =
             terminal::graphics::current_cell_pixels().unwrap_or_default();
     }
     let draw_result = terminal.draw(|frame| {
@@ -348,13 +351,16 @@ where
         }
     }
     draw_result?;
-    if state.images.borrow().enabled() {
-        terminal::graphics::draw_images(&state.images.borrow().placements)?;
+    let focused = state.focused_conversation_mut();
+    if focused.images.borrow().enabled() {
+        terminal::graphics::draw_images(&focused.images.borrow().placements)?;
     }
-    state.images.borrow_mut().start_next_request();
+    focused.images.borrow_mut().start_next_request();
     redraw_intent.clear();
     let continue_after_pending_draw = drain_budget_state.after_draw();
-    let final_plain_refresh = state.finish_final_assistant_plain_first_paint();
+    let final_plain_refresh = state
+        .focused_conversation_mut()
+        .finish_final_assistant_plain_first_paint();
     if final_plain_refresh {
         redraw_intent.request_immediate();
     }
@@ -672,6 +678,7 @@ impl MissionControlApp {
     }
 }
 pub(crate) struct MissionControlApp {
+    side: side::SideRuntime,
     update_checks: crate::updates::UpdateChecks,
     pub(crate) update_restart: Option<crate::updates::RestartContext>,
     pub(crate) config: EffectiveConfig,
@@ -779,6 +786,7 @@ mod export;
 mod modals;
 mod reducer;
 mod rewind;
+mod side;
 mod startup;
 mod submit;
 mod theme;
@@ -803,6 +811,10 @@ impl MissionControlApp {
             None => (None, false),
         };
         let herdr_reporter = config.herdr_reporter;
+        let side = side::SideRuntime::new(
+            config.settings.side.clone(),
+            config.active_session.is_some(),
+        );
         let model = config
             .config
             .model
@@ -836,6 +848,7 @@ impl MissionControlApp {
             commands: config.commands,
             state,
             events,
+            side,
             active_run: false,
             last_steering_pending_count: 0,
             worker: None,
@@ -1318,6 +1331,9 @@ impl MissionControlApp {
             if post_drain.flow == PostDrainFlow::Exit {
                 break;
             }
+            if self.poll_side(&mut state) {
+                redraw_intent.request_immediate();
+            }
             let now = Instant::now();
             if self.poll_codex_quota(&mut state, now) {
                 redraw_intent.request_immediate();
@@ -1413,6 +1429,7 @@ impl MissionControlApp {
                     || self.session_maintenance.is_pending()
                     || self.system_prompt.is_pending()
                     || self.footer_git_branch_worker.is_some()
+                    || self.side.is_pending()
                     || state.images.borrow().is_pending()
                 {
                     Some(
@@ -1509,6 +1526,29 @@ impl MissionControlApp {
                 }
             };
             input_priority_turn = false;
+            if state
+                .conversation_modal
+                .as_ref()
+                .is_some_and(|modal| modal.visible)
+                && !matches!(
+                    input_event,
+                    TerminalInputEvent::Event(crossterm::event::Event::Resize(..))
+                )
+            {
+                self.handle_side_input(
+                    input_event,
+                    &mut state,
+                    last_area,
+                    &mut clipboard,
+                    &autocomplete_candidates,
+                );
+                drain_budget_state.request_input_paint(
+                    &mut redraw_intent,
+                    tui_perf_enabled(&state),
+                    input_received_at,
+                );
+                continue;
+            }
             let input_event = match input_event {
                 TerminalInputEvent::KeyBurst(text) => {
                     let prompt_revision_before = state.prompt_content_revision();
@@ -1717,6 +1757,7 @@ impl MissionControlApp {
             }
         }
         self.startup_cancel.store(true, Ordering::SeqCst);
+        self.side.request_shutdown();
         let _ = self.request_cancel_active_worker(&mut state);
         Ok(())
     }

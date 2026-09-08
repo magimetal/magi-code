@@ -115,7 +115,7 @@ fn auto_compaction_eligible(
         && has_session
         && matches!(
             invocation_mode,
-            InvocationMode::Print | InvocationMode::MissionControl
+            InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side
         )
 }
 
@@ -1047,7 +1047,11 @@ mod primary_agent_tests {
 
     #[test]
     fn auto_compaction_eligibility_requires_opt_in_context_session_and_primary_mode() {
-        for mode in [InvocationMode::Print, InvocationMode::MissionControl] {
+        for mode in [
+            InvocationMode::Print,
+            InvocationMode::MissionControl,
+            InvocationMode::Side,
+        ] {
             assert!(auto_compaction_eligible(true, true, true, mode));
         }
         assert!(!auto_compaction_eligible(
@@ -1401,6 +1405,84 @@ mod primary_agent_tests {
             options,
         )
     }
+    #[test]
+    fn side_provider_request_has_isolated_history_tools_skills_and_reset_guidance() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(vec![Ok("done")], false);
+        let (config, mut settings, primary) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 30_000, 100);
+        settings.session_titles.enabled = true;
+        let manager = crate::sessions::SessionManager::new(config.paths.sessions.clone());
+        let side = manager.create().unwrap();
+        let primary_events = primary.read_events().unwrap().len();
+        let skill_dir = config.paths.skills.join("side-check");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: side-check\ndescription: Side skill marker\n---\nCheck side files.\n",
+        )
+        .unwrap();
+        let skills = crate::skills::discover_skills(&crate::skills::SkillRoots {
+            mc_skills: config.paths.skills.clone(),
+            repo_skills: temp.path().join("absent-repo-skills"),
+            legacy_agents_skills: temp.path().join("absent-legacy-skills"),
+            additional_paths: Vec::new(),
+        });
+        let mut sink = AutoCompactSink::default();
+        run_provider_once_streaming(
+            &config,
+            &[],
+            &skills,
+            ProviderRunOptions {
+                settings: Some(settings),
+                prompt: "side question #git-status",
+                session: Some(&side),
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                selected_primary_agent: None,
+                cancellation: None,
+                session_title_notifier: None,
+                herdr_reporter: None,
+                invocation_mode: InvocationMode::Side,
+                disabled_tools: None,
+                disabled_subagent_profiles: None,
+                subagent_profile_discovery: None,
+                mcp: None,
+            },
+        )
+        .unwrap();
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 1, "side must not launch title requests");
+        let raw_request = String::from_utf8_lossy(&requests[0]);
+        let (_, body) = raw_request.split_once("\r\n\r\n").unwrap();
+        let request: serde_json::Value = serde_json::from_str(body).unwrap();
+        let messages = request["messages"].as_array().unwrap();
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.contains("only available slash command is /reset"));
+        assert!(!system.contains("/help"));
+        assert!(!system.contains("/new"));
+        assert!(system.contains("side-check"));
+        assert!(
+            request["tools"]
+                .as_array()
+                .is_some_and(|tools| !tools.is_empty())
+        );
+        let user = messages.last().unwrap()["content"].as_str().unwrap();
+        assert!(user.contains("<context_injections>"));
+        assert!(
+            !messages
+                .iter()
+                .any(|message| message["content"] == "old answer")
+        );
+        assert_eq!(primary.read_events().unwrap().len(), primary_events);
+        assert!(
+            side.read_events()
+                .unwrap()
+                .iter()
+                .any(|event| event.event_type == "assistant_output")
+        );
+    }
+
     #[test]
     fn auto_compaction_forwards_title_job_before_primary_provider_error() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -2284,26 +2366,28 @@ mod primary_agent_tests {
 
     #[test]
     fn auto_compaction_runs_through_mission_control_shared_orchestration() {
-        let mode = InvocationMode::MissionControl;
-        let temp = tempfile::TempDir::new().unwrap();
-        let (base_url, server) = start_auto_compact_server(
-            vec![Ok("first done"), Ok("summary"), Ok("continued done")],
-            false,
-        );
-        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
-        let mut sink = AutoCompactSink::default();
+        for mode in [InvocationMode::MissionControl, InvocationMode::Side] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (base_url, server) = start_auto_compact_server(
+                vec![Ok("first done"), Ok("summary"), Ok("continued done")],
+                false,
+            );
+            let (config, settings, session) =
+                prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+            let mut sink = AutoCompactSink::default();
 
-        let output = run_auto_compact_fixture_in_mode(
-            &temp, &config, settings, &session, &mut sink, None, None, mode,
-        )
-        .unwrap();
+            let output = run_auto_compact_fixture_in_mode(
+                &temp, &config, settings, &session, &mut sink, None, None, mode,
+            )
+            .unwrap();
 
-        assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
-        assert!(output.text.contains("continued done"), "{mode:?}");
-        assert!(sink.events.iter().any(|event| matches!(
-            event,
-            OutputEvent::AutomaticUserPrompt { text } if text == "continue"
-        )));
+            assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
+            assert!(output.text.contains("continued done"), "{mode:?}");
+            assert!(sink.events.iter().any(|event| matches!(
+                event,
+                OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+            )));
+        }
     }
 
     #[test]

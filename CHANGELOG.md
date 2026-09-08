@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `/side` for an independent agent conversation with its own context, session ID, and provider/model settings. It keeps running when hidden and supports `/reset` without affecting the primary session.
+- Added a compact, transcript-only side modal using the shared cards, with a simplified welcome screen and a background activity indicator.
+
 ## [0.79.0] - 2026-09-07
 
 ### Added

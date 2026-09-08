@@ -25,6 +25,7 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_lsp_settings(&settings.lsp)?;
     settings.compaction.validate()?;
     settings.summarizer.validate()?;
+    settings.side.validate()?;
     settings.provider_stream.validate()?;
     settings.subagents.validate()?;
     settings.tui.validate()?;
