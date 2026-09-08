@@ -30,6 +30,7 @@ ast-grep-core = "=0.44.0"
 ast-grep-language = "=0.44.0"
 ast-grep-outline = "=0.44.0"
 base64 = "0.22"
+subtle = "2.6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.5", features = ["derive"] }
 cap-fs-ext = { version = "=4.0.3", default-features = false, features = ["std"] }
@@ -45,7 +46,7 @@ dom_smoothie = "0.18"
 encoding_rs = "0.8"
 # ponytail: ignore_cookies required for fast_html2md v0.0.62 compilation, cannot omit.
 fast_html2md = { version = "0.0.62", default-features = false, features = ["rewriter", "ignore_cookies"] }
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 similar = "2"
 schemars = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }

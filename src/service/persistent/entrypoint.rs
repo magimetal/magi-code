@@ -137,6 +137,7 @@ impl PersistentService {
                 // Preparation has no effects until commit. Discard it, but keep draining
                 // accepted turns before joining a possibly blocked preparation worker.
                 let preparation = coordinator.turn_preparation.take();
+                let source_capture = coordinator.source_capture.take();
                 let auth_work = coordinator.auth_work.take();
                 coordinator.execution.cancel_all();
                 while !coordinator.cleaning.is_empty() {
@@ -150,6 +151,9 @@ impl PersistentService {
                 }
                 if let Some(pending) = preparation {
                     let _ = pending.worker.join();
+                }
+                if let Some(capture) = source_capture {
+                    capture.join();
                 }
                 if let Some(work) = auth_work {
                     let _ = work.worker.join();

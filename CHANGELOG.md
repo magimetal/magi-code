@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added the Unix-v2 `application_resources_v1` profile with session tools and skills, safe source capture, immutable revision authorization and manifests, authenticated reconnect, secret rotation, idle expiry, bounded evidence, and real-daemon tests. Linux and Companion delivery verification remain pending.
 - Added `/side` for an independent agent conversation with its own context, session ID, and provider/model settings. It keeps running when hidden and supports `/reset` without affecting the primary session.
 - Added a compact, transcript-only side modal using the shared cards, with a simplified welcome screen and a background activity indicator.
 - Added a steering prompt to the live subagent viewer using the main editor's styling and skill completion, without slash commands. Enter steers the selected subagent; Alt-C recalls queued input or cancels only that subagent. Each subagent keeps its own draft, and unprocessed steering remains recoverable after failure or cancellation.
@@ -82,6 +83,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Published the application-resource wire contract and updated RFC-0003 with implemented decisions, limits, and remaining cross-application verification.
 - Updated the application-service guide with persistent Unix v2 launch, reconnect, control, and ownership behavior; clarified stdio v1 cancellation, persistence failures, errors, and turn limits.
 - Corrected feature documentation for settings, replay limits, tool safety, hooks, retries, direct shell commands, provider logout, daemon versions, and color behavior; repaired benchmark commands, artifact guidance, and feature index coverage.
 - Recorded release-build CPU, memory, input-to-terminal-output, and mixed-session rendering baselines with website-ready JSON, loading costs, and measurement limits.

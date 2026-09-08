@@ -1645,6 +1645,9 @@ impl AgentSession {
     ) -> anyhow::Result<()> {
         let mut payload =
             json!({"text": prepared.provider_prompt, "origin": run.prompt_origin.label()});
+        if let Some(application) = run.tools.and_then(|tools| tools.application.as_ref()) {
+            payload["application_manifest"] = application.manifest.clone();
+        }
         if self.reasoning_updates_enabled {
             payload["reasoning_selection"] = self.reasoning_selection_payload();
         }

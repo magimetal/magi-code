@@ -12,6 +12,7 @@ Local frontend protocols, durable session attachments/replay, streamed turns and
 | Initialization, capabilities, readiness, request guards | `dispatcher.rs` |
 | Request routing, worker queue, turn lifecycle | `coordinator.rs` |
 | Persistent connections, grants, snapshots, operation retention, adapter entrypoint | `persistent/` |
+| Application contracts, session registry snapshots, executor proofs, callback waits/results | `application.rs`, `application_registry.rs`, `application_tests.rs`; `../../tests/support/application_callback_process.rs` |
 | JSONL framing, output batches, shutdown draining | `stdio.rs` |
 | Private Unix transport, endpoint security, launch/stop | `unix.rs`, `unix/connect.rs` |
 | Shared runtime resources, startup loading, per-turn settings reload | `runtime.rs` |
@@ -49,6 +50,7 @@ Local frontend protocols, durable session attachments/replay, streamed turns and
 - Delegate scoped writes to `config::update_settings_checked`; validate selection/reasoning against fresh catalogs before atomic persistence. Preserve unknown fields, project pins, and global-only fast mode; never expose arbitrary settings writes.
 - Stdio turn workers reload selection, reasoning, and fast settings; running turns retain their snapshot. Do not rebuild startup instructions/skills or silently treat auth's startup provider definitions as live configuration.
 - Persistent turn admission captures settings in one preparation worker with shared global/project locks, then revalidates deadline and authority on the coordinator. Reject overlapping settings writes/preparations as busy. Provider definitions and startup resources remain fixed; turn workers do not reload captured settings.
+- Unix-only `application_resources_v1` is the single resource profile; retired inline/session tokens and inline turn contracts reject. See `docs/features/application-resources.md`. Source-only session registration pins bounded snapshots; `application_source.rs` captures strict inline/workspace sources once through the single worker in `persistent/source_capture.rs`. Revalidate authority/revisions/deadline before publication; retain exact bytes through cleanup and charge staging/replacements. Descriptors bind immutable IDs, hashes and registration attribution; tools require complete revision authorizations and echo revision tuples on results. Keep proofs and paths out of history/provider payloads. Selected claim/terminal/lookup share immutable accepted manifests; ordinary v2 omits them. Admission and workers share `protocol::persistent_assistant_budget` to reserve encoded manifest space before accepting text. Call evidence has a separate response budget. Executor rotation keeps one candidate verifier for 60 seconds; old-proof resume cancels it, new-proof confirmation/resume promotes it.
 
 ## Boundaries and verification
 

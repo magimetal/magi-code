@@ -1,9 +1,13 @@
 #[path = "admission_tests.rs"]
 mod admission_tests;
+#[path = "application_profile_tests.rs"]
+mod application_profile_tests;
 #[path = "auth_tests.rs"]
 mod auth_tests;
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
+#[path = "manifest_tests.rs"]
+mod manifest_tests;
 
 use super::*;
 use crate::service::{
@@ -27,6 +31,7 @@ fn runtime_at_path(root: &std::path::Path) -> Arc<ServiceRuntime> {
     let paths = McPaths::from_root_and_project_dir(root.join("state"), root.to_owned());
     paths.ensure_runtime_dirs().unwrap();
     Arc::new(ServiceRuntime {
+        application: None,
         config: EffectiveConfig {
             provider: Some("synthetic".into()),
             model: Some("synthetic".into()),
@@ -40,6 +45,7 @@ fn runtime_at_path(root: &std::path::Path) -> Arc<ServiceRuntime> {
         settings: Settings::default(),
         instructions: vec![],
         skills: SkillDiscovery::default(),
+        discovered_skill_names: Vec::new(),
         session_manager: SessionManager::new(paths.sessions),
         cwd: root.to_owned(),
         mcp: None,
