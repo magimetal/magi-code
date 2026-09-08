@@ -393,7 +393,10 @@ fn run_persisted_child_auto_compaction_fixture_with_options(
             compaction_summary,
             expected_compaction_scope,
         );
-    let custom = crate::config::make_custom_provider_config("Local child", &base_url, "").unwrap();
+    let mut custom =
+        crate::config::make_custom_provider_config("Local child", &base_url, "").unwrap();
+    // This fixture serves Chat Completions responses.
+    custom.use_responses_endpoint = false;
     let settings = crate::config::Settings {
         context: Some(context_budget),
         compaction: crate::config::CompactionSettings {

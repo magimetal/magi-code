@@ -430,7 +430,7 @@ fn project_mutation_preserves_partial_custom_provider_override() {
             "providers": {
                 "custom": {
                     "shared": {
-                        "use_responses_endpoint": true,
+                        "use_responses_endpoint": false,
                         "future": {"local": true}
                     }
                 }
@@ -446,14 +446,14 @@ fn project_mutation_preserves_partial_custom_provider_override() {
     let provider = &local["providers"]["custom"]["shared"];
     assert!(provider.get("label").is_none());
     assert!(provider.get("base_url").is_none());
-    assert_eq!(provider["use_responses_endpoint"], true);
+    assert_eq!(provider["use_responses_endpoint"], false);
     assert_eq!(provider["future"]["local"], true);
     assert_eq!(local["capabilities"]["tools"]["disabled"], json!(["bash"]));
 
     let effective = read_settings(&paths).unwrap();
     let provider = effective.custom_providers.get("shared").unwrap();
     assert_eq!(provider.label, "Shared");
-    assert!(provider.use_responses_endpoint);
+    assert!(!provider.use_responses_endpoint);
 }
 
 #[test]
