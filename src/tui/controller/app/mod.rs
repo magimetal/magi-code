@@ -1234,6 +1234,7 @@ impl MissionControlApp {
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut drain_budget_state = DrainLoopBudgetState::default();
         let mut input_priority_turn = false;
+        let mut diff_worker = crate::tui::diff::worker::DiffWorker::default();
         loop {
             if let Some(version) = self.update_checks.poll(Instant::now()) {
                 state.available_update_version = Some(version.to_string());
@@ -1341,6 +1342,13 @@ impl MissionControlApp {
             }
             if post_drain.flow == PostDrainFlow::Exit {
                 break;
+            }
+            if diff_worker.poll(
+                &mut state.diff,
+                &self.state.cwd,
+                state.right_column_tab == state::RightColumnTab::Diff,
+            ) {
+                redraw_intent.request_immediate();
             }
             if self.poll_side(&mut state) {
                 redraw_intent.request_immediate();
@@ -1452,7 +1460,11 @@ impl MissionControlApp {
                     timeout
                 };
                 // Summary snapshots have their own bounded mailbox, not a TUI wake event.
-                let timeout = if self.state.current_session.is_some() {
+                let timeout = if self.state.current_session.is_some()
+                    || state.right_column_tab == state::RightColumnTab::Diff
+                    || state.diff.saving
+                    || diff_worker.is_pending()
+                {
                     Some(
                         timeout
                             .unwrap_or(Duration::MAX)

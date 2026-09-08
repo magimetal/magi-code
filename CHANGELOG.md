@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added Mission Control's Diff tab with a changed-file tree, original and changed source, synchronized scrolling, themed syntax highlighting, and persistent line comments that can be resolved or deleted and remain available when stale.
+- Added explicit `#diff-changes` prompt context for unresolved review comments and their locations; comments are not included automatically, and the tag does not include code diffs or a file list.
 - Added the Unix-v2 `application_resources_v1` profile with session tools and skills, safe source capture, immutable revision authorization and manifests, authenticated reconnect, secret rotation, idle expiry, bounded evidence, and real-daemon tests. Linux and Companion delivery verification remain pending.
 - Added `/side` for an independent agent conversation with its own context, session ID, and provider/model settings. It keeps running when hidden and supports `/reset` without affecting the primary session.
 - Added a compact, transcript-only side modal using the shared cards, with a simplified welcome screen and a background activity indicator.

@@ -177,6 +177,17 @@ pub(crate) fn classify_mouse_event(
     use crossterm::event::{MouseButton, MouseEventKind};
 
     let top_modal = state.top_modal();
+    if top_modal.is_none()
+        && (state.diff.dialog.is_some()
+            || (state.right_column_tab == state::RightColumnTab::Diff
+                && render::layout_for(terminal_area, state)
+                    .transcript
+                    .contains((mouse.column, mouse.row).into())))
+    {
+        return Some(input::DisplayCommand::Diff(
+            crate::tui::diff::DiffCommand::Mouse(mouse, terminal_area),
+        ));
+    }
     if matches!(
         top_modal,
         Some(state::ModalKind::ThemePicker | state::ModalKind::Settings)

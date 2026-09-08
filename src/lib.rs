@@ -8,6 +8,7 @@ mod commands;
 mod compaction;
 pub mod config;
 pub mod context;
+mod diff_review;
 mod fast;
 mod hash;
 mod herdr;

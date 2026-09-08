@@ -196,6 +196,31 @@ fn top_level_prompt_context_injections_reach_provider_and_session() {
 }
 
 #[test]
+fn diff_tag_without_tools_reaches_provider_and_persistence_with_explicit_error() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                session: Some(&session),
+                ..run_request("inspect #diff-changes", temp.path())
+            },
+        )
+        .unwrap();
+    let requests = provider.requests();
+    let messages = requests[0].messages();
+    let prompt = &messages.last().unwrap().content;
+    assert!(prompt.contains("Diff comments unavailable: Not a Git worktree"));
+    assert!(!prompt.contains("tools are disabled"));
+    assert_eq!(session.read_events().unwrap()[0].payload["text"], *prompt);
+}
+
+#[test]
 fn subagent_invocation_does_not_expand_hash_context_tags() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = ScriptedProvider::new(vec![vec![done()]]);
@@ -214,7 +239,7 @@ fn subagent_invocation_does_not_expand_hash_context_tags() {
             AgentRunRequest {
                 tools: Some(&tools),
                 invocation_mode: crate::output::InvocationMode::Subagent,
-                ..run_request("child sees #git-status", temp.path())
+                ..run_request("child sees #git-status #diff-changes", temp.path())
             },
         )
         .unwrap();
@@ -222,7 +247,7 @@ fn subagent_invocation_does_not_expand_hash_context_tags() {
     let requests = provider.requests();
     assert_eq!(
         requests[0].messages().last().unwrap().content,
-        "child sees #git-status"
+        "child sees #git-status #diff-changes"
     );
 }
 

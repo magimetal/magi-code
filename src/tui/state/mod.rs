@@ -92,6 +92,7 @@ pub(crate) enum RightColumnTab {
     #[default]
     Activity,
     Summary,
+    Diff,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -282,6 +283,7 @@ pub(crate) struct MissionControlState {
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) summary: summary::SummaryDisplay,
     pub(crate) session_files: session_files::SessionFiles,
+    pub(crate) diff: super::diff::DiffPage,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
