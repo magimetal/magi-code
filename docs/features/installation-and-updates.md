@@ -55,6 +55,8 @@ magi-code --update
 
 Or enter `/update` in an idle Mission Control session. It rejects arguments and active work, restores the terminal, finishes cleanup, releases the session writer, and runs the same updater. Cargo progress appears in the normal terminal. After success (including already up to date), magi-code reopens the **exact session ID**, not the most recent session. It preserves cwd, `MC_HOME`, selected provider/model, provider-keyed auth, and an explicit theme override; it never replays `--prompt`. Without session persistence, it restarts with `--no-session`.
 
+The restarted app shows unseen bundled [release notes](release-notes.md) in a temporary welcome view. Press **Esc** or submit a prompt to return to the restored conversation. Partially read notes remain unseen; ordinary resumes do not show this view.
+
 A never-used session gets a local creation marker so its ID can be resumed. Existing conversation history is not rewritten. The handoff checks for any remaining writer for up to 15 seconds; if background cleanup still holds it, no update starts.
 
 `--update` is a standalone maintenance route: no TTY, provider login, configuration initialization, or session is required. It cannot be combined with other launch options or subcommands. Failed checks, compilation, replacement, or restart return an error, not a success notice. If a TUI update fails, reopen with `magi-code --resume <SESSION_ID>`.

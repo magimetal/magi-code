@@ -56,6 +56,7 @@ impl MissionControlApp {
         } else {
             command.arg("--no-session");
         }
+        command.arg("--update-restart");
         if let Some(provider) = &self.config.provider {
             command.arg("--provider").arg(provider);
         }
@@ -154,6 +155,7 @@ mod tests {
         let args: Vec<_> = restart.command.get_args().collect();
         assert_eq!(args[0], "--resume");
         assert_eq!(args[1], std::ffi::OsStr::new(&id));
+        assert!(args.contains(&std::ffi::OsStr::new("--update-restart")));
         assert!(
             !args
                 .iter()

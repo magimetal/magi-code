@@ -16,6 +16,7 @@ pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
         || args.no_session
         || args.continue_session
         || args.resume.is_some()
+        || args.update_restart
     {
         return Err(usage_error("--update must be used alone"));
     }
@@ -32,6 +33,11 @@ pub(super) fn validate_app_launch(args: &CliArgs) -> AppResult<()> {
 }
 
 pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
+    if args.update_restart {
+        return Err(usage_error(
+            "subcommands cannot be combined with --update-restart",
+        ));
+    }
     if args.initial_prompt.is_some() {
         return Err(usage_error(
             "subcommands cannot be combined with --prompt; use one mode per invocation",

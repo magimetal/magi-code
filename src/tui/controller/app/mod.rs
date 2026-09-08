@@ -691,6 +691,7 @@ pub(crate) struct MissionControlApp {
     side: side::SideRuntime,
     release_notes: crate::tui::release_notes::WelcomeReleaseNotes,
     release_notes_eligible: bool,
+    update_restart_launch: bool,
     update_checks: crate::updates::UpdateChecks,
     pub(crate) update_restart: Option<crate::updates::RestartContext>,
     pub(crate) config: EffectiveConfig,
@@ -844,7 +845,12 @@ impl MissionControlApp {
         .with_herdr_reporter(herdr_reporter);
         Self {
             release_notes: Default::default(),
-            release_notes_eligible: !config.resumed_session && config.initial_prompt.is_none(),
+            release_notes_eligible: crate::tui::release_notes::eligible_for_launch(
+                config.resumed_session,
+                config.update_restart,
+                config.initial_prompt.as_deref(),
+            ),
+            update_restart_launch: config.update_restart && config.initial_prompt.is_none(),
             update_checks: crate::updates::UpdateChecks::default(),
             update_restart: None,
             summarizer: crate::summarizer::SummarizerRuntime::new(
@@ -1221,6 +1227,7 @@ impl MissionControlApp {
         // The first frame must not touch the Fast catalog. The decorative
         // startup worker supplies capability evidence after this frame.
         let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
+        state.update_restart_welcome = self.update_restart_launch;
         self.release_notes = crate::tui::release_notes::WelcomeReleaseNotes::start(
             self.config.paths.clone(),
             self.release_notes_eligible,
@@ -1658,6 +1665,10 @@ impl MissionControlApp {
             };
             match input_event {
                 crossterm::event::Event::Key(key) => {
+                    if self.release_notes.dismiss_key(key, &mut state) {
+                        redraw_intent.request_immediate();
+                        continue;
+                    }
                     if crate::tui::release_notes::scroll_key(key, &state) {
                         redraw_intent.request_immediate();
                         continue;
@@ -2322,6 +2333,31 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn release_notes_restart_submission_reveals_history_and_runs_command() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, receiver) = bounded(4);
+        let mut app = test_app(&temp, sender);
+        let mut state = state::MissionControlState {
+            update_restart_welcome: true,
+            release_notes: Some("Fixture notes"),
+            ..Default::default()
+        };
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "Restored question".into(),
+        });
+        let history: Vec<_> = state.transcript.iter().cloned().collect();
+        assert!(!app.submit("/help".into(), &mut state, &receiver, test_area()));
+        assert!(state.release_notes.is_none());
+        assert!(!state.update_restart_welcome);
+        assert!(!state.release_notes_displayed.get());
+        assert_eq!(
+            state.transcript.iter().cloned().collect::<Vec<_>>(),
+            history
+        );
+        assert!(state.show_help);
+    }
+
+    #[test]
     fn release_notes_resumed_empty_session_and_initial_prompt_are_ineligible() {
         let temp = tempfile::tempdir().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
@@ -2411,6 +2447,7 @@ pub(super) mod tests {
                 manager: SessionManager::new(temp.path().join("sessions")),
                 active_session,
                 resumed_session,
+                update_restart: false,
                 cwd: temp.path().to_path_buf(),
                 herdr_reporter: None,
             },
@@ -2438,6 +2475,7 @@ pub(super) mod tests {
 
     fn test_startup_critical() -> TuiStartupCritical {
         TuiStartupCritical {
+            update_restart_history: None,
             disabled_tools: std::collections::HashSet::new(),
             disabled_subagent_profiles: std::collections::HashSet::new(),
             skills: SkillDiscovery::default(),
@@ -2493,6 +2531,7 @@ pub(super) mod tests {
         drain_outcome.result.startup_critical_loaded.push((
             1,
             Ok(TuiStartupCritical {
+                update_restart_history: None,
                 disabled_tools: std::collections::HashSet::new(),
                 disabled_subagent_profiles: std::collections::HashSet::new(),
                 skills: SkillDiscovery::default(),
@@ -2685,6 +2724,7 @@ pub(super) mod tests {
         drain_outcome.result.startup_critical_loaded.push((
             1,
             Ok(TuiStartupCritical {
+                update_restart_history: None,
                 disabled_tools: std::collections::HashSet::new(),
                 disabled_subagent_profiles: std::collections::HashSet::new(),
                 skills: SkillDiscovery::default(),

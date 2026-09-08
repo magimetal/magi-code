@@ -56,6 +56,7 @@ impl MissionControlApp {
         _receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
     ) -> bool {
+        self.release_notes.dismiss_restart_welcome(ui_state);
         if let TuiSubmitCommand::Side(arg) = tui_submit_command(&prompt, &self.commands) {
             if arg.is_none() {
                 self.open_side(ui_state);

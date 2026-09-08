@@ -57,7 +57,11 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(state.theme.muted(false))
-        .title_bottom(" Mouse wheel / Alt+↑↓ ");
+        .title_bottom(if state.update_restart_welcome {
+            " Esc: conversation · Submit: continue · Alt+↑↓: scroll "
+        } else {
+            " Mouse wheel / Alt+↑↓ "
+        });
     let content = block.inner(container);
     let width = content.width;
     let notes_height = content.height;

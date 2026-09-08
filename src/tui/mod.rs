@@ -103,6 +103,7 @@ pub(crate) struct TuiSessionConfig {
     pub(crate) manager: SessionManager,
     pub(crate) active_session: Option<Session>,
     pub(crate) resumed_session: bool,
+    pub(crate) update_restart: bool,
     pub(crate) cwd: PathBuf,
     pub(crate) initial_prompt: Option<String>,
     pub(crate) herdr_reporter: Option<crate::herdr::HerdrReporter>,
@@ -117,6 +118,7 @@ pub(crate) enum StartupReadiness {
 
 #[derive(Debug, Clone)]
 pub(crate) struct TuiStartupCritical {
+    pub(crate) update_restart_history: Option<sessions::commands::SessionSwitchLoad>,
     pub(crate) disabled_tools: std::collections::HashSet<String>,
     pub(crate) disabled_subagent_profiles: std::collections::HashSet<String>,
     pub(crate) skills: SkillDiscovery,

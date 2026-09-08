@@ -176,6 +176,7 @@ fn load_startup_critical_data(
         .transpose()?;
 
     Ok(TuiStartupCritical {
+        update_restart_history: None,
         disabled_tools,
         disabled_subagent_profiles,
         skills,
@@ -265,15 +266,30 @@ impl MissionControlApp {
         let critical_paths = self.config.paths.clone();
         let critical_cancel = Arc::clone(&self.startup_cancel);
         let critical_event_sent = Arc::clone(&self.startup_critical_event_sent);
+        let restart_session = self
+            .update_restart_launch
+            .then(|| self.state.current_session.clone())
+            .flatten();
+        let restart_config = self.config.clone();
         self.startup_critical_worker = Some(thread::spawn(move || {
             let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
                 let cancellation = crate::cancellation::AgentCancellation::new(critical_cancel);
-                load_startup_critical_data(
+                let mut loaded = load_startup_critical_data(
                     critical_settings,
                     critical_skills,
                     critical_paths,
                     &cancellation,
-                )
+                )?;
+                loaded.update_restart_history = restart_session
+                    .map(|session| {
+                        crate::tui::sessions::commands::load_admitted_session_switch(
+                            session,
+                            Some(&restart_config),
+                            None,
+                        )
+                    })
+                    .transpose()?;
+                Ok::<_, anyhow::Error>(loaded)
             }))
             .map_err(|_| "critical startup worker panicked".to_string())
             .and_then(|result| result.map_err(bounded_startup_diagnostic));
@@ -474,6 +490,23 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         loaded: TuiStartupCritical,
     ) -> anyhow::Result<()> {
+        if let Some(history) = loaded.update_restart_history
+            && self.state.active_session_id() == Some(history.session.id())
+        {
+            apply_session_hydration_snapshot(ui_state, history.snapshot);
+            apply_footer_context(
+                ui_state,
+                self.state.current_session.as_ref(),
+                history.latest_title.as_deref(),
+                &self.state.cwd,
+            );
+            for message in history.diagnostics {
+                ui_state.apply_output_event(&OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message,
+                });
+            }
+        }
         {
             let mut disabled_tools = self
                 .disabled_tools
@@ -960,6 +993,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn update_restart_startup_restores_persisted_history_only_for_restart() {
+        for restart in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (sender, receiver) = bounded::<TuiEvent>(16);
+            let mut app = test_app(&temp, sender);
+            let session = SessionManager::new(temp.path().join("sessions"))
+                .create()
+                .unwrap();
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    "user_input",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    serde_json::json!({"text": "persisted conversation before update"}),
+                ))
+                .unwrap();
+            app.state.current_session = Some(session);
+            app.update_restart_launch = restart;
+            app.startup_readiness = StartupReadiness::Loading;
+            let request_id = app.start_startup_loader();
+            let mut ui_state = state::MissionControlState {
+                update_restart_welcome: restart,
+                release_notes: Some("Fixture notes"),
+                pending_startup_critical_request_id: Some(request_id),
+                ..Default::default()
+            };
+            loop {
+                let event = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+                if let TuiEvent::StartupCriticalLoaded { result, .. } = event {
+                    app.apply_startup_critical(&mut ui_state, (*result).unwrap())
+                        .unwrap();
+                    break;
+                }
+            }
+            assert_eq!(ui_state.transcript.is_empty(), !restart);
+            if restart {
+                assert!(
+                    format!("{:?}", ui_state.transcript)
+                        .contains("persisted conversation before update")
+                );
+                app.release_notes.dismiss_restart_welcome(&mut ui_state);
+                assert!(!crate::tui::release_notes::shows_restart_welcome(&ui_state));
+                assert!(!ui_state.transcript.is_empty());
+            }
+            app.cleanup_after_run().unwrap();
+        }
+    }
+
+    #[test]
     fn startup_diagnostics_sanitize_controls_redact_secrets_and_bound() {
         let secret = "startup-secret-value";
         let message = format!(
@@ -1062,6 +1144,7 @@ mod tests {
 
     fn loaded_critical(_temp: &tempfile::TempDir) -> TuiStartupCritical {
         TuiStartupCritical {
+            update_restart_history: None,
             disabled_tools: std::collections::HashSet::new(),
             disabled_subagent_profiles: std::collections::HashSet::new(),
             skills: SkillDiscovery::default(),
@@ -2210,6 +2293,7 @@ mod tests {
                 manager: SessionManager::new(temp.path().join("sessions")),
                 active_session: None,
                 resumed_session: false,
+                update_restart: false,
                 cwd: temp.path().to_path_buf(),
                 herdr_reporter: None,
             },

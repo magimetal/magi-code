@@ -167,6 +167,9 @@ pub struct CliArgs {
     #[arg(long, help = "Update this Cargo installation from crates.io")]
     pub update: bool,
 
+    #[arg(long, hide = true, conflicts_with_all = ["update", "app"])]
+    pub update_restart: bool,
+
     #[arg(
         long,
         value_enum,
@@ -492,6 +495,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             manager,
             active_session,
             resumed_session: matches!(session_start_source, Some(HerdrSessionStartSource::Resume)),
+            update_restart: args.update_restart,
             cwd,
             herdr_reporter,
         })
@@ -546,6 +550,28 @@ fn run_subcommand(command: &CliCommand) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn update_restart_marker_preserves_session_and_prompt_arguments() {
+        let args = CliArgs::try_parse_from([
+            "magi-code",
+            "--update-restart",
+            "--resume",
+            "exact-session",
+            "--prompt",
+            "hello",
+        ])
+        .unwrap();
+        assert!(args.update_restart);
+        assert_eq!(args.resume.as_deref(), Some("exact-session"));
+        assert_eq!(args.initial_prompt.as_deref(), Some("hello"));
+        assert!(
+            CliArgs::try_parse_from(["magi-code", "--update-restart", "--no-session"])
+                .unwrap()
+                .no_session
+        );
+        assert!(CliArgs::try_parse_from(["magi-code", "--update-restart", "--update"]).is_err());
+    }
 
     #[test]
     fn resumed_session_preserves_history_and_rejects_unreadable_events() {
