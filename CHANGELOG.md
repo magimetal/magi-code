@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `/`, `@`, `$`, and `#` autocomplete menus staying dismissed after Escape when their trigger text is edited or deleted and retyped.
 ### Changed
 
 - Expanded welcome release notes into a bordered, full-width scroll area with a scrollbar, hiding hotkey and command help and the prompt invitation while notes are shown. Scroll with the mouse wheel or Alt+Up/Down instead of Page Up/Down.
