@@ -228,9 +228,9 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 | `sessions.retention_days` | Unsigned days, default `30`; `0` disables background cleanup. Manual `/prune-sessions [days]` remains available. |
 | `sessions.titles` | Disabled by default. Enabling requires explicit nonblank `provider` and `model`; no fallback to active selection, CLI, or environment. Disabled settings may retain the pair. |
 | `agent.compaction.provider`, `.model` | Omit both to inherit the active selection; if either exists, both must be nonblank. Shared by `/compact` and automatic compaction. Credentials stay in provider auth/environment. |
-| `agent.compaction.auto.enabled` | Default false; enabling requires at least one valid trigger below. |
-| `agent.compaction.auto.threshold_percent` | `1..=100`, projected next-request tokens as a percentage of the active model maximum, not `max_tokens - reserve_tokens`. |
-| `agent.compaction.auto.threshold_tokens` | Positive fixed projected-token count. With both triggers, the first reached wins and continuation uses the lower effective cutoff. |
+| `agent.compaction.auto.enabled` | Default `true`; set `false` to disable. Enabling requires at least one valid trigger below. |
+| `agent.compaction.auto.threshold_percent` | Default `80`; `1..=100`, projected next-request tokens as a percentage of the active model maximum, not `max_tokens - reserve_tokens`. `null` disables this trigger. |
+| `agent.compaction.auto.threshold_tokens` | Default `null` (unset); accepts a positive fixed projected-token count. With both triggers, the first reached wins and continuation uses the lower effective cutoff. |
 | `agent.compaction.auto.max_compactions_per_run` | Default `4`; `1..=255` sets a finite primary/child run limit; `0` removes only this count cap, not provider/tool/context/cancellation bounds. |
 
 ```json
@@ -239,7 +239,7 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
     "compaction": {
       "provider": "local-provider",
       "model": "small-summary-model",
-      "auto": { "enabled": true, "max_compactions_per_run": 4, "threshold_percent": 80, "threshold_tokens": 100000 }
+      "auto": { "enabled": true, "max_compactions_per_run": 4, "threshold_percent": 80, "threshold_tokens": null }
     },
     "context": {
       "enabled": true,

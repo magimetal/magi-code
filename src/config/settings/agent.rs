@@ -166,11 +166,10 @@ impl AutoCompactionLimit {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(default)]
 pub struct AutoCompactionSettings {
-    #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold_percent: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold_tokens: Option<u64>,
@@ -180,6 +179,17 @@ pub struct AutoCompactionSettings {
         extend("default" = DEFAULT_AUTO_COMPACTIONS_PER_RUN)
     )]
     pub max_compactions_per_run: Option<u8>,
+}
+
+impl Default for AutoCompactionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            threshold_percent: Some(80),
+            threshold_tokens: None,
+            max_compactions_per_run: None,
+        }
+    }
 }
 
 impl AutoCompactionSettings {

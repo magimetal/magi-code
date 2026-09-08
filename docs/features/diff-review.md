@@ -12,6 +12,8 @@ Original has one line-number column. **Diff (old → new)** has two compact colu
 
 While Diff is selected, a background worker refreshes after a one-second pause between completed reads. This is not a guarantee that external edits appear within one second. The selected file is retained when still present. Outside a Git worktree, the page reports an error.
 
+If the view appears stuck, click **Refresh · F5** at the bottom of Files or press `F5` while Diff is selected. This discards cached snapshots and highlighting and scans the worktree again within the limits below. An existing comment save finishes first; open drafts and file selection are retained. `F5` also works inside a comment dialog.
+
 | Control | Action |
 | --- | --- |
 | `Tab` / `Shift-Tab` | Cycle Prompt, Files, Original, Diff forwards/backwards. |
