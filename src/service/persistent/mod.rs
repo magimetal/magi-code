@@ -5,7 +5,7 @@ mod operations;
 mod source_capture;
 mod wire;
 pub use entrypoint::PersistentService;
-pub(super) use wire::parse_unique_json;
+pub(super) use wire::{parse_unique_json, valid_id};
 #[cfg(test)]
 mod tests;
 
@@ -26,7 +26,6 @@ use wire::{Control, Request};
 struct Connection {
     initialized: bool,
     application_profile: bool,
-    session_application_profile: bool,
     accepted_at: Instant,
     requests: HashMap<String, usize>,
     queue: VecDeque<String>,
@@ -142,7 +141,6 @@ impl Coordinator {
             Connection {
                 initialized: false,
                 application_profile: false,
-                session_application_profile: false,
                 accepted_at: now,
                 requests: HashMap::new(),
                 queue: VecDeque::new(),
@@ -195,10 +193,11 @@ impl Coordinator {
         self.expire_idle_registries(now);
     }
 
-    fn queue(&mut self, connection: &str, message: Value, activity: bool) -> bool {
+    fn queue(&mut self, connection: &str, mut message: Value, activity: bool) -> bool {
         let Some(client) = self.connections.get_mut(connection) else {
             return false;
         };
+        project_application_manifest(&mut message, client.application_profile);
         let mut encoded = message.to_string();
         encoded.push('\n');
         if encoded.len() > super::protocol::MAX_RECORD_BYTES
@@ -385,31 +384,14 @@ impl Coordinator {
         }
         if params.requested_capabilities.iter().any(|name| {
             !wire::OPERATIONS.contains(&name.as_str())
-                && !(self.unix_transport
-                    && [
-                        super::application::PROFILE,
-                        super::application::SESSION_PROFILE,
-                    ]
-                    .contains(&name.as_str()))
+                && !(self.unix_transport && name == super::application::PROFILE)
         }) {
             return Err(Code::UnsupportedCapability);
         }
-        let session_profile = params
+        let application_profile = params
             .requested_capabilities
             .iter()
-            .any(|name| name == super::application::SESSION_PROFILE);
-        if session_profile
-            && params
-                .requested_capabilities
-                .iter()
-                .any(|name| name == super::application::PROFILE)
-        {
-            return Err(Code::UnsupportedCapability);
-        }
-        self.connections
-            .get_mut(connection)
-            .ok_or(Code::StaleConnection)?
-            .session_application_profile = session_profile;
+            .any(|name| name == super::application::PROFILE);
         self.connections
             .get_mut(connection)
             .ok_or(Code::StaleConnection)?
@@ -417,11 +399,7 @@ impl Coordinator {
         self.connections
             .get_mut(connection)
             .ok_or(Code::StaleConnection)?
-            .application_profile = params
-            .requested_capabilities
-            .iter()
-            .any(|name| name == super::application::PROFILE)
-            || session_profile;
+            .application_profile = application_profile;
         Ok(
             json!({"protocol_version":2,"server_name":"magi-code","server_version":env!("CARGO_PKG_VERSION"),
             "instance_id":self.instance,"connection_id":connection,"workspace_id":self.workspace,"state_root_id":self.state_root,
@@ -435,9 +413,7 @@ impl Coordinator {
         request: &Request,
         now: Instant,
     ) -> Option<Result<Value, Code>> {
-        if request.method == "session.resources.register"
-            && request.payload["resource"].get("source").is_some()
-        {
+        if request.method == "session.resources.register" {
             return self.prepare_source_registration(connection, request, now);
         }
         let synchronous = match request.method.as_str() {
@@ -468,7 +444,7 @@ impl Coordinator {
                 Err(Code::UnknownLogin)
             }
             super::application::EVIDENCE_METHOD => {
-                if !self.connections[connection].session_application_profile {
+                if !self.connections[connection].application_profile {
                     Err(Code::UnsupportedCapability)
                 } else {
                     self.validate_grant(connection, request).and_then(|()| {
@@ -483,7 +459,7 @@ impl Coordinator {
                 }
             }
             method if super::application::RESOURCE_METHODS.contains(&method) => {
-                if !self.connections[connection].session_application_profile {
+                if !self.connections[connection].application_profile {
                     Err(Code::UnsupportedCapability)
                 } else if method == "session.resources.register" && self.source_capture.is_some() {
                     Err(Code::ConfigurationBusy)
@@ -632,23 +608,11 @@ impl Coordinator {
                 return Some(Err(Code::UnsupportedCapability));
             }
             let state = self.application.lock().unwrap_or_else(|e| e.into_inner());
-            let captured = if self.connections[connection].session_application_profile {
-                state.capture_session(
-                    connection,
-                    request.session_id.as_deref().expect("validated session"),
-                    payload,
-                )
-            } else {
-                if state
-                    .registry
-                    .nonempty(request.session_id.as_deref().expect("validated session"))
-                {
-                    return Some(Err(Code::UnsupportedCapability));
-                }
-                state
-                    .capture(connection, payload)
-                    .map(super::application::CapturedTurn::inline)
-            };
+            let captured = state.capture_session(
+                connection,
+                request.session_id.as_deref().expect("validated session"),
+                payload,
+            );
             match captured {
                 Ok(captured) => Some((captured, Arc::clone(&self.application))),
                 Err(code) => return Some(Err(code)),
@@ -807,6 +771,12 @@ impl Coordinator {
             .as_ref()
             .and_then(|runtime| runtime.application.as_ref())
             .map(|(captured, _)| captured.manifest());
+        if request.method == "turn.start"
+            && let Err(code) =
+                super::protocol::persistent_assistant_budget(application_manifest.as_ref())
+        {
+            return Some(Err(code));
+        }
         let mut legacy = request.legacy(&request.method);
         legacy.request_id = internal_id.clone();
         if request.method == "turn.start" {
@@ -978,13 +948,17 @@ impl Coordinator {
                     json!({"turn_id":payload["turn_id"],"operation_id":operation,"sequence":0,
                     "assistant_text":"","activity_dropped":0,"replay_required":false}),
                 );
+                if let Some(manifest) = payload.get("application_manifest") {
+                    actor.turn.as_mut().expect("accepted turn")["application_manifest"] =
+                        manifest.clone();
+                }
                 if let Some(turn_id) = payload["turn_id"].as_str() {
                     self.execution.release_turn_request(turn_id);
                 }
                 self.operations.update(
                     operation,
                     "accepted",
-                    json!({"turn_id":payload["turn_id"]}),
+                    json!({"turn_id":payload["turn_id"],"application_manifest":payload["application_manifest"]}),
                     Value::Null,
                     now,
                 );
@@ -1039,7 +1013,28 @@ impl Coordinator {
                 if request.method == "session.create" {
                     settlement["session_id"] = payload["session_id"].clone();
                 }
-                if super::application::METHODS.contains(&request.method.as_str())
+                if matches!(
+                    request.method.as_str(),
+                    "executor.create"
+                        | "executor.confirm"
+                        | "executor.resume"
+                        | "executor.rotate"
+                        | "executor.rotate_confirm"
+                        | "executor.release"
+                ) {
+                    // Lookup requires no executor proof: retain historical acknowledgments,
+                    // never the direct response's pending-call evidence or proof material.
+                    for field in [
+                        "status",
+                        "executor_id",
+                        "executor_generation",
+                        "pending_timeout_ms",
+                    ] {
+                        if let Some(value) = payload.get(field) {
+                            settlement[field] = value.clone();
+                        }
+                    }
+                } else if super::application::METHODS.contains(&request.method.as_str())
                     || super::application::RESOURCE_METHODS.contains(&request.method.as_str())
                 {
                     settlement = payload.clone();
@@ -1089,6 +1084,9 @@ impl Coordinator {
         let activity = event.event == "turn.activity";
         let mut payload = event.payload.clone();
         if event.event == "turn.terminal" {
+            if let Some(manifest) = turn.get("application_manifest") {
+                payload["application_manifest"] = manifest.clone();
+            }
             payload["activity_dropped"] =
                 json!(payload["activity_dropped"].as_u64().unwrap_or(0) + actor.delivery_dropped);
             let mut terminal = payload.clone();
@@ -1104,7 +1102,7 @@ impl Coordinator {
                     sequence: actor.live_sequence,
                 },
             );
-            self.operations.update(&operation, "terminal", json!({"turn_id":payload["turn_id"],"status":payload["status"],"persistence":payload["persistence"]}), payload["error"].clone(), now);
+            self.operations.update(&operation, "terminal", json!({"turn_id":payload["turn_id"],"status":payload["status"],"persistence":payload["persistence"],"application_manifest":payload["application_manifest"]}), payload["error"].clone(), now);
         }
         let route = actor.controller.clone();
         let live_sequence = actor.live_sequence;
@@ -1296,12 +1294,7 @@ impl Coordinator {
             .get(connection)
             .is_some_and(|c| c.application_profile)
         {
-            let session_profile = self.connections[connection].session_application_profile;
-            value["negotiated_capabilities"] = json!([if session_profile {
-                super::application::SESSION_PROFILE
-            } else {
-                super::application::PROFILE
-            }]);
+            value["negotiated_capabilities"] = json!([super::application::PROFILE]);
             value["operations"]
                 .as_array_mut()
                 .expect("operations array")
@@ -1317,49 +1310,68 @@ impl Coordinator {
                     json!("turn.application_tool_call"),
                     json!("turn.application_tool_cancel"),
                 ]);
-            value["application_callbacks"] = json!({"source":"inline_turn","max_tools":1,"max_skill_bytes":16384,
+            value["application_callbacks"] = json!({"source":"session_source_registry","max_tools":16,"max_skill_bytes":16384,
                 "timeout_ms":{"min":1000,"max":600000,"default":120000},"availability_timeout_ms":60000,
                 "max_calls_per_daemon":32,"max_schema_properties":32,"max_value_bytes":16384,
+                "max_resume_payload_bytes":30720,
                 "max_name_bytes":48,"max_description_bytes":512,"max_error_bytes":512,
                 "max_executors":256,"provisional_timeout_ms":60000,"disconnected_executor_timeout_ms":900000,
-                "registry":false,"workspace_file":false,"rotation":true,"pending_rotation_timeout_ms":60000,"redispatch":false});
-            if session_profile {
-                value["operations"]
-                    .as_array_mut()
-                    .expect("operations array")
-                    .push(json!(super::application::EVIDENCE_METHOD));
-                value["application_callbacks"]["reconnect_evidence"] = json!({
+                "registry":true,"workspace_file":true,"rotation":true,"pending_rotation_timeout_ms":60000,"redispatch":false});
+            value["operations"]
+                .as_array_mut()
+                .expect("operations array")
+                .push(json!(super::application::EVIDENCE_METHOD));
+            value["application_callbacks"]["reconnect_evidence"] = json!({
                     "method":super::application::EVIDENCE_METHOD,"max_turns":256,
                     "max_payload_bytes":30720,"max_calls_per_turn":32,"retention_ms":600000});
-                value["operations"]
-                    .as_array_mut()
-                    .expect("operations array")
-                    .extend(
-                        super::application::RESOURCE_METHODS
-                            .iter()
-                            .map(|method| json!(method)),
-                    );
-                value["application_callbacks"]["source"] = json!("session_inline_registry");
-                value["application_callbacks"]["registry"] = json!(true);
-                value["application_callbacks"]["workspace_file"] = json!(true);
-                value["application_callbacks"]["source_kinds"] =
-                    json!(["inline", "workspace_file"]);
-                value["application_callbacks"]["max_captures"] = json!(1);
-                value["application_callbacks"]["max_source_bytes"] =
-                    json!({"tool":32768,"skill":16384});
-                value["application_callbacks"]["max_source_path_bytes"] = json!(1024);
-                value["application_callbacks"]["source_tool_authorizations"] = json!(true);
-                value["application_callbacks"]["max_tools"] = json!(16);
-                value["application_callbacks"]["max_skills"] = json!(16);
-                value["application_callbacks"]["max_registry_bytes"] = json!(32768);
-                value["application_callbacks"]["max_retained_snapshots"] = json!(256);
-                value["application_callbacks"]["max_retained_bytes"] = json!(8388608);
-                value["application_callbacks"]["max_retained_resources"] = json!(1024);
-                value["application_callbacks"]["max_registry_sessions"] = json!(256);
-                value["application_callbacks"]["registry_idle_timeout_ms"] = json!(900_000);
-            }
+            value["operations"]
+                .as_array_mut()
+                .expect("operations array")
+                .extend(
+                    super::application::RESOURCE_METHODS
+                        .iter()
+                        .map(|method| json!(method)),
+                );
+            value["application_callbacks"]["source_kinds"] = json!(["inline", "workspace_file"]);
+            value["application_callbacks"]["max_captures"] = json!(1);
+            value["application_callbacks"]["max_source_bytes"] =
+                json!({"tool":32768,"skill":16384});
+            value["application_callbacks"]["max_source_path_bytes"] = json!(1024);
+            value["application_callbacks"]["source_tool_authorizations"] = json!(true);
+            value["application_callbacks"]["max_skills"] = json!(16);
+            value["application_callbacks"]["max_registry_bytes"] = json!(32768);
+            value["application_callbacks"]["max_retained_snapshots"] = json!(256);
+            value["application_callbacks"]["max_retained_bytes"] = json!(8388608);
+            value["application_callbacks"]["max_retained_resources"] = json!(1024);
+            value["application_callbacks"]["max_registry_sessions"] = json!(256);
+            value["application_callbacks"]["registry_idle_timeout_ms"] = json!(900_000);
         }
         value
+    }
+}
+
+/// Project only known manifest slots; never walk user text or callback evidence.
+fn project_application_manifest(message: &mut Value, selected: bool) {
+    let paths: &[&str] = if message["event"] == "turn.terminal" || message["method"] == "turn.start"
+    {
+        &["/payload"]
+    } else if message["method"] == "session.claim" {
+        &["/payload/snapshot/turn", "/payload/snapshot/terminal"]
+    } else if message["method"] == "operation.lookup"
+        && message["payload"]["method"] == "turn.start"
+    {
+        &["/payload/result"]
+    } else {
+        &[]
+    };
+    for path in paths {
+        if let Some(fields) = message.pointer_mut(path).and_then(Value::as_object_mut) {
+            if selected {
+                fields.entry("application_manifest").or_insert(Value::Null);
+            } else {
+                fields.remove("application_manifest");
+            }
+        }
     }
 }
 

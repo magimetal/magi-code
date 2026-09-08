@@ -25,7 +25,7 @@ impl Coordinator {
         request: &Request,
         now: Instant,
     ) -> Option<Result<Value, Code>> {
-        if !self.connections[connection].session_application_profile {
+        if !self.connections[connection].application_profile {
             return Some(Err(Code::UnsupportedCapability));
         }
         if let Err(code) = self.validate_grant(connection, request) {

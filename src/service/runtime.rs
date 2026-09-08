@@ -18,6 +18,8 @@ pub(super) struct ServiceRuntime {
     pub(super) settings: Settings,
     pub(super) instructions: Vec<InstructionFile>,
     pub(super) skills: SkillDiscovery,
+    /// Startup discovery before enablement filtering; disabled names remain reserved.
+    pub(super) discovered_skill_names: Vec<String>,
     pub(super) session_manager: SessionManager,
     pub(super) cwd: PathBuf,
     pub(super) mcp: Option<Arc<Mutex<McpManager>>>,
@@ -78,6 +80,7 @@ impl ServiceRuntime {
         let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
         skill_roots.additional_paths = settings.skills.additional_paths.clone();
         let discovered_skills = discover_skills(&skill_roots);
+        let discovered_skill_names = discovered_skills.skills.keys().cloned().collect();
         let disabled_skills = crate::config::disabled_skill_names_from_settings(&settings);
         let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);
         let mcp = (!settings.mcp_servers.is_empty()).then(|| {
@@ -91,6 +94,7 @@ impl ServiceRuntime {
             settings,
             instructions,
             skills,
+            discovered_skill_names,
             session_manager: SessionManager::new(paths.sessions.clone()),
             cwd,
             mcp,
@@ -127,6 +131,33 @@ impl ServiceRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_catalog_keeps_disabled_skill_names_without_enabling_instructions() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("workspace");
+        let skill = workspace.join(".agents/skills/reserved_skill");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\ndescription: Reserved\n---\ninstructions",
+        )
+        .unwrap();
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("state"), workspace.clone());
+        paths.ensure_runtime_dirs().unwrap();
+        let mut settings = Settings::default();
+        settings.skills.disabled = vec!["reserved_skill".into()];
+        crate::config::write_settings(&paths, &settings).unwrap();
+        let runtime = ServiceRuntime::load_unix(workspace, paths.root).unwrap();
+        assert!(!runtime.skills.skills.contains_key("reserved_skill"));
+        assert!(
+            runtime
+                .discovered_skill_names
+                .iter()
+                .any(|name| name == "reserved_skill")
+        );
+    }
 
     #[test]
     fn explicit_runtime_paths_are_canonical_and_do_not_change_process_context() {

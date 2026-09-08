@@ -1,154 +1,81 @@
 # RFC-0003: Session-scoped application tools and skills
 
-Status: **Approved for implementation by explicit user instruction; not yet implemented or advertised.** Tracks [#539](https://github.com/magimetal/magi-code/issues/539), [#540](https://github.com/magimetal/magi-code/issues/540), under [#538](https://github.com/magimetal/magi-code/issues/538), and [Companion #19](https://github.com/magimetal/magi-companion/issues/19) / [#20](https://github.com/magimetal/magi-companion/issues/20).
+Status: **Approved; backend implementation complete. Linux and separate Companion delivery proof remain pending.**
 
-Implementation note: separate [inline callback](../features/application-callbacks-inline.md) and [session callback](../features/application-callbacks-session.md) profiles exercise the real Unix service and worker path. Neither implements or advertises this RFC's full profile; their feature guides list delivered subsets and remaining gaps.
+Tracks [#539](https://github.com/magimetal/magi-code/issues/539) and [#540](https://github.com/magimetal/magi-code/issues/540), under [#538](https://github.com/magimetal/magi-code/issues/538), and Companion #19/#20.
 
-Both limited profiles share bounded two-phase executor rotation: one candidate verifier for 60 seconds, explicit new-proof confirmation or resume, old-proof recovery before promotion, and generation fencing. Their [shipped reconciliation contract](../features/application-callbacks-inline.md#rotate-without-losing-reconnect-authority) uses ordinary v2 duplicate-operation errors plus sanitized operation lookup rather than replaying a response or secret. The session profile now supports worker-captured inline/workspace sources, exact-source resource identity, registration attribution and explicit source-tool revision authorization. Its feature guide documents remaining resource-method, snapshot, catalog and consumer-preflight deviations; the full RFC token is still rejected.
+## Contract authority
 
-Approval replaces backend-interpreter scope in both issue pairs with application-executed callbacks; it does not close those issues or prove implementation. The latest user instruction resolves the numeric, reconnect-authority and scope questions in [PR #554's bounded-wait comment](https://github.com/magimetal/magi-code/pull/554#issuecomment-5563172145). That comment itself was not approval. This revision records the approved contract before runtime work; it changes no runtime behavior.
+The [application resources guide](../features/application-resources.md) is the normative source for the shipped `application_resources_v1` contract: methods, payloads, events, limits, retention and recovery.
+This RFC records decisions and delivery obligations, not a second wire specification.
+The former proposed protocol sections are superseded by that guide.
 
-The approved decisions are summarized below. Detailed issuance/confirmation/rotation messages are the proposed implementation design for the approved scoped-secret mechanism, not separately reviewed or proven security behavior.
+## Approved intent and scope
 
-## Approved decisions
+The application executes its tools; the backend validates captured contracts, authorizes and dispatches callbacks, validates results, and owns turn persistence.
+There is no backend interpreter, supplied program, subprocess executor or fallback execution path.
+Skills are captured instructions, not executable packages.
 
-| Boundary | Decision |
+User approval replaced the backend-interpreter scope in both issue pairs with application-executed callbacks.
+The subsequent user approvals resolved timeout, reconnect-authority and scope questions raised in [PR #554's bounded-wait comment](https://github.com/magimetal/magi-code/pull/554#issuecomment-5563172145); the comment is question context, not itself the approval.
+Approval and backend completion do not close the cross-application delivery requirements.
+[V1 removal #556](https://github.com/magimetal/magi-code/issues/556) is a separate, already approved effort, not part of this consolidation.
+
+[RFC-0002](0002-persistent-service-protocol.md) supplies persistent-service envelopes, control fencing, persistence and reconciliation.
+This decision extends its original no-injected-tools boundary only through the negotiated Unix v2 profile.
+It adds no remote transport, installation, settings mutation or restored execution permission.
+
+## Adopted implementation decisions
+
+- **One profile:** source-only registration and callbacks use `application_resources_v1`. Retired experimental tokens and inline turn contracts reject; inline content remains a registration source.
+- **Existing turn selection:** use `application`, with explicit executor generation and exact revision authorizations, rather than a parallel selection shape. A nonempty registry cannot be silently omitted.
+- **Separate authority:** session control and executor authority are distinct. A scoped reconnect secret proves executor continuity; registration, claim and model output do not grant execution rights.
+- **Immutable capture:** accepted contracts, skill instructions and attribution remain pinned despite replacement or unregister. Bodies are memory-only; durable hashes and conversation data follow the guide's disclosure rules.
+- **Manifest projection:** acceptance, durable user metadata, selected claim active/terminal snapshots, live terminals and accepted/terminal lookup carry the immutable manifest. Ordinary v2 omits profile output members.
+- **Separate call evidence:** call arrays stay on the separately budgeted `turn.application_evidence` read, not assistant-bearing claim/terminal envelopes. Executor resume returns bounded, body-free pending evidence; operation lookup is not current executor authority.
+- **Real encoded bounds:** admission charges complete encoded manifests and evidence, including escaping. Rejection replaces truncation or eviction of accepted data.
+
+These choices preserve the approved authorization and retention intent while avoiding oversized assistant-bearing responses.
+Exact fields and limits belong only in the normative guide; these are the adopted bounds most relevant to that tradeoff:
+
+| Boundary | Adopted limit |
 | --- | --- |
-| Execution | The consuming application executes tools. The backend validates contracts, dispatches calls, validates returned results, and owns turn persistence. No backend interpreter, supplied program, subprocess, or executor fallback. |
-| Authorization | Session control and executor authority are separate. Each accepted turn authorizes exact revisions for a backend-issued executor identity; a scoped secret proves reconnect authority. |
-| Disconnect | Await outstanding results to their original deadline. Backend-only work continues; a new callback waits at most 60 seconds for its executor. Resume fences the old connection, never redispatches or transfers calls. |
-| Resources | Immutable captured contracts and skill instructions; memory-only bodies, bounded accepted snapshots, durable hash attribution. Unregister affects future turns only. |
-| Protocol | Persistent Unix v2 only, with a separately negotiated profile for new methods, events, activity support, and output members. |
-| Timeouts | Application-declared per-tool `timeout_ms`: integer 1,000–600,000 inclusive, default 120,000. Execution deadline begins at dispatch; availability wait begins only when a callback needs an unavailable executor. |
-| Delivery | Independent consumer fixtures and real-service process tests must prove application execution and captured skill use on macOS/Linux. |
+| Encoded manifest field / shared encoded assistant budget | 18,000 / 20,000 bytes; manifest consumes assistant capacity |
+| Claim snapshot / payload / record | 24 / 32 / 64 KiB |
+| Evidence payload / calls per turn / retained turns | 30 KiB / 32 / 256 |
+| Tools / skills / complete registry accounting | 16 / 16 / 32 KiB |
+| Retained snapshots / resource entries / resource bytes per daemon | 256 / 1,024 / 8 MiB |
+| Per-tool execution timeout | 1,000–600,000 ms; default 120,000 ms, from dispatch |
+| Unavailable executor wait | 60 seconds from callback need, not disconnect |
+| Settled evidence / unclaimed idle registry retention | 600 / 900 seconds; independent lifetimes |
 
-V1 removal remains separate in [#556](https://github.com/magimetal/magi-code/issues/556); this approval neither authorizes retirement nor establishes that no v1 consumers exist. This contract covers v2 only. All additions below describe approved implementation requirements, not current service behavior.
+Lower encoded budgets may reject before count limits. Resource accounting is not a total process-memory guarantee.
 
-## Relationship to RFC-0002
+## Recovery and safety boundaries
 
-[RFC-0002](0002-persistent-service-protocol.md) supplies envelopes, identities, operation reservations, control fencing, writer leases, persistence, bounded delivery, and reconciliation. This profile explicitly extends its no-injected-tools boundary and changes disconnect behavior only for turns dependent on a bound application executor. Other backend work retains RFC-0002's lifetime rules.
+Resume fences the old attachment without transferring calls, redispatching actions or resetting deadlines.
+Backend-only work may continue while the executor is absent; callback work has the bounded availability or execution wait above.
+Results settle durably before provider continuation; Stop remains available during waits.
+Cancellation is advisory: timeout, disconnect or missing evidence cannot prove that an external action stopped or rolled back.
+Expired evidence, lost secrets and restart never restore permission or authorize automatic retries.
 
-No viewer, implicit subscription, remote transport, settings mutation, installation, restored execution permission, or frontend access to backend stores is introduced. Same-user transport is not a malware sandbox. Skills and tool descriptions are untrusted provider guidance, never authority. Existing tools retain their permission and containment checks; an application must enforce its own permissions before external actions.
+Same-user transport is not a malware sandbox. The application enforces permissions before external actions.
+Descriptions and skills are untrusted provider guidance; existing backend tool containment remains in force.
+Independent security review is a delivery requirement, not a mathematical guarantee of security or exactly-once external effects.
 
-## Negotiation and consumer preflight
+## Implementation evidence and remaining delivery
 
-A v2 Unix connection requests reserved profile token `application_resources_v1` in `initialize.payload.requested_capabilities`, within the existing eight-item bound. It is not an operation-name requirement or subscription. A supporting server echoes the selected token in bounded optional `negotiated_capabilities`; `capabilities` repeats this immutable selection. Unsupported selection rejects initialization without admission; reconnect requires fresh negotiation.
+Backend consolidation is complete, including source capture, exact authorization, rotation, attribution, bounded manifests and separate reconnect evidence.
+Evidence locations:
 
-Selected capabilities require `application_resources:{profile_version:1,execution:"application",source_kinds:["inline","workspace_file"],limits:{...}}`, advertising every bound below. The complete selected operation/event sets include the additions below. Add profile-local activity member `application_tool_calls:true`; existing unsupported activity flags stay false. Dispatch and cancellation are ordered protocol events, not droppable activity. No approval UI or generic frontend callback capability is implied.
+- [`src/service/protocol.rs`](../../src/service/protocol.rs): encoded manifest admission and assistant budget.
+- [`src/service/persistent/manifest_tests.rs`](../../src/service/persistent/manifest_tests.rs): selected claim, terminal and lookup projection.
+- [`src/service/application_evidence.rs`](../../src/service/application_evidence.rs): independent evidence storage and encoded reservation.
+- [Guide verification](../features/application-resources.md#verification): focused unit and real-service process commands, immutable capture and expiry scenarios.
 
-Before any mutation, consumers independently validate identity, transport, version, exact selection, **the entire advertised event set**, all activity flags, schemas and limits, including complete encoded output capacity. Unknown events or semantic values mean incompatibility and zero mutations. Requested operations do not subscribe; claim remains the attachment boundary. No renegotiation or fallback after rejection.
-
-Unselected v2 connections keep RFC-0002 methods, events, activity flags and output shapes; they never receive application dispatch/cancel events. They may claim/replay, but `turn.start` rejects with `unsupported_capability` while the registry is nonempty. They cannot silently omit registered resources. Selected connections receive only the profile members specified below.
-
-## Resource identity and methods
-
-Reuse RFC-0002 strict decoding and opaque 1–128-byte IDs. Every resource method requires the selected profile, session and current control token, including list: a deliberate exception to null-control reads. List uses null operation ID; mutations require an operation ID. Validate authority before resource lookup or source access. Resource registration is not execution authorization.
-
-| Method | Payload → success payload |
-| --- | --- |
-| `session.resources.register` | `{resource,expected_revision:null\|ID}` → `{entry:Descriptor,registry_revision:ID}` |
-| `session.resources.list` | `{}` → `{entries:[Descriptor],registry_revision:ID}`; sorted by kind/name, no bodies/paths |
-| `session.resources.unregister` | `{resource_id:ID,expected_revision:ID}` → `{resource_id,removed_revision,registry_revision}` |
-| `session.resources.clear` | `{expected_registry_revision:ID}` → `{registry_revision,removed_count}` |
-
-The notation `null|ID` denotes alternatives, not a literal string. Create requires null expected revision; replacement identifies kind/name plus current revision and cannot rename. Server-assigned resource IDs survive replacement; fresh immutable revision IDs identify each replacement. Recreation after removal gets a new resource ID. Registry creation and each change allocate a fresh unpredictable registry revision; empty clear leaves it unchanged. No implicit overwrite or restore. Reconcile uncertain mutations by operation lookup, never blind resend; expired evidence means unknown.
-
-`Resource` is `{kind:"tool"|"skill",name,description,source}`. `Source` is exactly `{kind:"inline",content:Text}` or `{kind:"workspace_file",path:RelativePath}`. Tool source is strict JSON containing required `input_schema`, `output_schema` and optional `timeout_ms`: a contract, not implementation. `timeout_ms` must be an integer in 1,000–600,000 inclusive; omission means 120,000. Reject null, fractional, out-of-range and unknown values rather than clamp. Skill source is captured UTF-8 instructions, with no includes, assets, packages or executable frontmatter. Reject unknown members and duplicate JSON keys. The effective timeout is pinned with the accepted revision; changes affect future turns only.
-
-`Descriptor` contains `resource_id`, `revision_id`, `kind`, `name`, `description`, `content_sha256`, `revision_sha256`, `captured_bytes`, and `registered_by:{instance_id,connection_id,operation_id,grant_generation}`. Never expose tokens, account identities or source paths. Attribution identifies a connection action, not a verified human.
-
-Content SHA-256 covers exact captured bytes. Revision SHA-256 covers UTF-8 domain `magi-application-resource-v1`, followed by kind, name, description and captured bytes in that order, each prefixed with unsigned 64-bit big-endian byte length. JSON is not canonicalized: differing bytes intentionally yield differing identity. This immutable revision binds both schemas and metadata.
-
-Initially both schemas require root `type:"object"`, `properties`, `required`, and `additionalProperties:false`. All properties must be required and have type string, boolean, or integer. Strings require `maxLength` in 1–4096 Unicode scalar values; integers require minimum/maximum within v2's safe integer range. Reject arrays, nested objects, refs, defaults, formats, regexes and other keywords rather than ignoring them. Reject nonfinite/out-of-range numbers. This deliberately small subset bounds validation; extending it requires renewed profile review.
-
-## Explicit per-turn execution authority
-
-Selected `turn.start` adds required `resources:{expected_registry_revision:ID,executor_id:ID|null,tool_authorizations:[{resource_id,revision_id,revision_sha256}]}`. The application first inspects descriptors and locally maps every authorized contract to an implementation; the backend cannot verify its safety. The array must equal the registry's complete tool set without duplicates; skills are included through the expected registry revision. Empty tools require an empty array and null executor. Otherwise the initiating connection must hold both current session control and the active executor attachment. Stale or incomplete selection rejects admission, never silently narrows it.
-
-Admission pins instance, session, turn, executor ID, accepted connection/executor generation, control grant generation and immutable manifest under the coordinator lock. Control grant attribution is historical, not a continuing result prerequisite. A replacement controller can Stop or authorize its own future turns, but cannot adopt old calls. Negotiation, registration, claim, skill text, model output or an arbitrary executor ID never grants execution permission.
-
-### Executor issuance, resume and rotation
-
-Profile methods `executor.create`, `executor.confirm`, `executor.resume`, `executor.rotate`, `executor.rotate_confirm`, and `executor.release` require selected v2 transport and operation IDs. They are daemon-scoped, with null session/control fields; result submission separately names its pinned session. Executor authority never grants session control, registry access or prompt admission. Never include a secret in a manifest, snapshot, event, operation lookup, JSONL, provider payload, diagnostics or logs. Redact these request/response fields before generic tracing. Deliver secrets only in the direct response to the authenticated same-user Unix connection; store application copies in private memory or an OS credential store, not ordinary application/session state.
-
-- **Issue:** `executor.create {}` returns `{executor_id,instance_id,executor_generation:1,resume_secret}`. Generate 32 cryptographically random bytes, base64url encoded; bind its verifier to that executor and daemon instance. The backend retains only a constant-time-comparable verifier. The provisional executor cannot authorize turns until `executor.confirm {executor_id,resume_secret}` succeeds on its issuing connection. Confirmation returns identity/generation only. Limit provisional lifetime to 60 seconds and executor records to 256 per daemon, one attached executor per connection; reject excess without eviction of active records.
-- **Lost issuance:** never replay a secret through operation lookup. A lost create response leaves an unusable provisional record that expires; create a fresh executor with a fresh operation ID. If confirmation's response is lost, retained proof permits `executor.resume`; this also confirms a still-live provisional record. No call can belong to an unconfirmed record. If the application loses its only confirmed secret, old authority is unrecoverable: a new executor cannot inherit it, and outstanding work follows its existing deadlines.
-- **Resume:** `executor.resume {executor_id,resume_secret}` authenticates the instance-scoped proof and atomically attaches the new selected connection, increments a monotonic executor generation, and fences the old attachment before accepting further results or dispatch there. Return `{executor_id,instance_id,executor_generation,pending_calls:[...]}` with bounded call identities/status/deadlines only, never arguments or secret. It does not claim a session or renew control. Outstanding calls retain their call IDs, authorized executor and original deadlines; only that executor's current attachment may deliver a retained original result. Fenced sockets cannot dispatch, submit results, rotate or release authority. The application must serialize local connection epochs and discard queued stale-socket callbacks; an already executing action may finish and deliver its retained result on the new attachment. Reconnect cannot recover lost arguments by requesting dispatch again.
-- **Lost resume response:** reconcile via operation lookup without secret or call bodies; retrying the same operation on its original socket does not increment generation again. If that socket is lost, authenticate a fresh resume operation on a fresh connection; this fences every earlier attachment. Concurrent resumes serialize, with only the latest attachment active. Each result includes the returned current generation; stale generation is rejected before call lookup.
-- **Rotate:** rotation is explicit, not automatic on reconnect. `executor.rotate {executor_id,executor_generation}` requires the active attachment and returns a fresh `resume_secret` directly. Keep one pending verifier for 60 seconds while the old secret remains valid. The application retains the old secret until `executor.rotate_confirm {executor_id,executor_generation,resume_secret}` proves receipt of the new secret; confirmation atomically promotes it and invalidates the old verifier. A resume using the pending new proof also promotes it and fences the connection. Lost rotate response: reconcile status only, then use the old proof; expire or supersede the pending rotation with a new operation, never re-expose its secret. Lost confirmation response: the new secret works whether confirmation committed or is still pending; retain both locally until reconciled. If pending expiry won, use the old secret and rotate again. Resume with the old secret cancels a pending rotation, so stale sockets cannot subsequently promote it. Already settled confirmation retries return status only and never change authority.
-- **Lifetime:** detach, disconnect and session-control takeover remove transport/control attachment, not executor identity or its verifier. `executor.release {executor_id,executor_generation}` on the active attachment explicitly revokes proof and prevents resume; unresolved calls still settle under the bounded waits below, never transfer. Retain records pinned by active turns; expire unpinned disconnected records after 15 minutes. Daemon exit loses all executor records/proofs. Restart, expired evidence or secret loss never restores execution rights. Same-user secret possession proves executor continuity, not a verified human identity or protection against a compromised application.
-
-## Dispatch, results and settlement
-
-Add events `turn.application_tool_call` and `turn.application_tool_cancel` only to selected connections. They follow RFC-0002 event ordering; this profile explicitly permits executor delivery independently of session attachment, with envelope `grant_generation:null` because execution authority is not session control. Dispatch goes only to the authorized executor's current attachment. A call payload contains `{turn_id,call_id,provider_call_id,executor_id,executor_generation,resource_id,revision_id,revision_sha256,name,arguments,timeout_ms}`. Allocate one fresh server call ID for each logical call; reconnect never changes it. Preserve the provider call ID separately, not as authority. Reject ambiguous duplicate provider call identities within their provider response before dispatch. Do not inherit application tools into subagents in this initial profile.
-
-Validate arguments against the accepted input schema, reserve pending capacity and encoded dispatch/result/settlement space, then persist the provider tool call and bounded binding metadata **before** dispatch. Never consult a replaced live revision. Persistence failure prevents dispatch. Mark the call dispatched under the coordinator before queueing; any uncertainty after that point is conservatively possible external execution. Never emit a second dispatch for that call, even if delivery appears lost.
-
-Add mutation `turn.application_tool_result`, requiring the selected profile and current executor attachment, **not current session control** (null control token). Payload is `{turn_id,call_id,executor_id,executor_generation,resource_id,revision_id,revision_sha256,outcome}`; outcome is exactly `{status:"success",value:JSON}` or `{status:"error",code:"execution_failed"|"permission_denied",message:Text}`. Success acknowledges `{call_id,status:"accepted"}`, meaning admitted for settlement, not already durable. Standard operation lookup resolves a lost acknowledgement without replaying the action; permit the authenticated resumed executor to reconcile its own result operations, not unrelated controller operations.
-
-Before acceptance, validate instance, active executor connection/generation, pinned session/turn/executor identity, immutable revision tuple, deadline/cancellation state, result bytes and accepted output schema. Never require the old connection or control grant, or consult the live registry. Malformed/schema-invalid results remain pending until a valid result or deadline. A valid application error becomes an ordinary tool failure. Result acceptance atomically consumes the pending slot into bounded settlement work; persist exactly one tool result before provider continuation. Persistence failure fails the turn.
-
-Serialize result admission, dispatch, disconnect/detach, resume/fencing, secret promotion/revocation, control takeover, Stop, deadlines and completion at the backend coordinator. Check monotonic deadlines before each transition; at exact expiry, expiry wins. The first terminal transition wins, and accepted results remain authoritative even if persistence completes later. Same-operation duplicates reconcile without state changes; another operation targeting a settled call returns `call_settled`. Foreign/stale authority is rejected before lookup; unknown calls use `unknown_call`, revision mismatch `conflict`, invalid content `invalid_payload`, exhausted bounds `limit_exceeded`, and missing resources `resource_not_found`. Lookup never exposes secrets or result bodies. A terminal turn cannot resume, dispatch or accept a late result.
-
-Stop or deadline closes pending calls; timeout fails the turn, while Stop follows normal cancelled-turn settlement. Send ordered cancellation payload `{turn_id,call_id,reason:"cancelled"|"timeout"}` if the executor is still attached. Cancellation is advisory: it cannot prove an external action stopped or rolled back. Reject all late results without altering durable history. Do not wait indefinitely for a cancellation acknowledgement.
-
-Disconnect, detach or control takeover alone does not fail a tool-authorized turn, including between calls. Await already-dispatched results through their original monotonic dispatch deadline; reconnect and duplicates never reset it. Dispatch-queue failure after dispatch admission is uncertain delivery, not permission to redispatch. Backend work needing no callback may continue while the executor is absent; provider continuation still requires durable settlement of any results it depends on.
-
-When a validated callback first needs an unavailable executor, reserve its bounded call/settlement capacity and persist its call identity, then enter `waiting_for_executor`. Start a separate fixed 60-second monotonic availability deadline at that need, not at disconnect or turn admission. No execution deadline runs before dispatch. Resume before expiry permits its **first** dispatch and starts the pinned tool timeout; repeated reconnect/disconnect cannot reset the availability deadline. At availability expiry, fail the turn with `executor_unavailable`, recording the undispatched call as `not_dispatched`. Stop remains responsive during either wait. Once dispatched, only the original execution deadline applies; there is no additional availability grace period.
-
-Execution timeout fails the turn with explicit `tool_timeout`. Stop follows cancelled-turn settlement. For timeout, availability expiry or Stop, persist one synthetic failure for each unresolved persisted call before cleanup; never overwrite an accepted result. Dispatched calls without accepted results have `uncertain` external effects; undispatched calls have none. Cancellation is advisory and cannot prove rollback or stopped execution. App crash/quit may lose execution state or results; the backend cannot keep application code alive. No redispatch, action/prompt resend or ordinary prompt retry is recovery. A new user-requested turn is separate intent. Persistence failure retains the normal persistence-failed terminal outcome.
-
-## Capture, bounds and admission
-
-All maxima are advertised and subordinate to existing lower frame/payload/snapshot limits. Bytes mean UTF-8 bytes; JSON limits apply to encoded JSON. Admission must reject combinations that cannot fit complete responses, manifests, snapshots or terminal records, including escaping; never truncate authoritative data.
-
-| Bound | Maximum |
-| --- | ---: |
-| Tools / skills per session | 16 / 16 |
-| Name / description / workspace-relative path | 48 / 512 / 1024 bytes |
-| Tool source / skill source | 32 KiB / 16 KiB |
-| Active / retained resource bytes per session | 256 KiB / 512 KiB |
-| Retained resource bytes per daemon, including staged captures | 8 MiB |
-| Retained resources across daemon, including pins/staging | 1024 |
-| Captures in progress per session / daemon | 1 / 8 |
-| JSON nesting / properties per schema | 16 / 32 |
-| Argument / result JSON / application error message | 16 KiB / 16 KiB / 512 bytes |
-| Pending and settling calls per turn / daemon | 8 / 64 |
-| Calls per turn, including settled evidence | 128 |
-| Per-tool execution timeout from dispatch admission | 1,000–600,000 ms inclusive; default 120,000; monotonic |
-| Executor availability wait from callback need | 60 seconds, monotonic, fixed |
-| Executor records / provisional and pending rotation lifetime | 256 per daemon / 60 seconds |
-| Unpinned disconnected executor lifetime | 15 minutes |
-| Registry table entries / idle unclaimed lifetime | 256 / 15 minutes |
-
-Charge name, description and source per retained revision; shared immutable references count once. Bound parsed schemas by depth/property counts and call storage by count/byte limits, including queued and settling values. Reserve replacement peaks and staged worst-case bytes/count before I/O. Reserve descriptor/evidence capacity through outcome expiry even after bodies are released. Never evict pinned data to admit work. Pending-capacity exhaustion fails the undispatched call with a bounded tool error, not an unbounded queue or implicit retry.
-
-Names match `[a-z][a-z0-9_]{0,47}` in one shared resource namespace. Reject ASCII-case-insensitive collisions with built-in/MCP tools and discovered skills, including disabled entries; no silent prefixes. Recheck the actual catalog at turn admission before user persistence or provider work.
-
-Workspace capture uses the fixed canonical workspace and existing read containment/permission policy. Reject absolute paths, dot components, symlinks in every component, multiple hard links, nonregular files, invalid UTF-8, NULs and protected credential/state paths. Open component-relative from a trusted directory handle with no-follow semantics on macOS/Linux; canonicalize-then-open is insufficient. Read at most the limit plus one byte; check regular-file identity, size/mtime/ctime before and after and reject detected changes. Capture observes exact bytes, not a promised atomic snapshot against hostile in-place writers. Close handles and never reread during execution. No source bodies or paths in diagnostics.
-
-Reserve capacity and authenticate first; capture/validate outside the coordinator lock under existing deadlines/cancellation. Revalidate authority, expected revisions, operation state, collisions and budgets under the coordinator before atomic publication. Disconnect or cancellation before publication discards staging. Turn admission at the same boundary captures the complete manifest, contracts, skill bytes and executor authorization before asynchronous preparation. Failed admission releases all reservations. Workers consume only the pinned set; registration/removal after admission affects future turns, never accepted calls or skill instructions.
-
-## Retention and accepted evidence
-
-Registries belong to live session identity, not a connection or leased actor. Unregister/clear remove future eligibility immediately, but accepted revisions survive through result persistence and cleanup. Unclaimed idle registries expire after 15 minutes; active work defers that timer until cleanup. Reclaim resets it. Idle actors still release writer leases immediately; registry tables neither hold leases nor prevent normal daemon idle shutdown. Remove unclaimed empty entries immediately. Daemon exit loses bodies and authorization; replay never restores them. No source spool files, secure-erasure promise, or `session.close` addition.
-
-For selected connections, require `resource_manifest:{registry_revision,entries:[Descriptor],executor:null|{executor_id,connection_id,executor_generation,grant_generation}}` in successful turn-start payloads, nonnull accepted/terminal turn-start lookup results, nonnull claim `snapshot.turn` and `snapshot.terminal`, and live turn-terminal payloads. Executor records the accepted identity/generations and is null for skill-only/empty sets. Empty accepted entries are `[]`; null enclosing values remain null. No manifest on other operations or rejected/unknown/expired outcomes. Unselected connections omit these additions. Historical manifests never change on resume or renewed control; current executor attachment is separate runtime state and never contains proof material.
-
-Selected active/terminal snapshots and terminal lookup/event payloads require bounded `application_tool_calls` entries `{call_id,provider_call_id,resource_id,revision_id,revision_sha256,status,external_effects,wait_kind,remaining_ms}`. Status is `waiting_for_executor|pending|succeeded|failed|cancelled`; external effects is `not_dispatched|reported|uncertain`. `wait_kind` is `availability|execution|null`; remaining time is a nonnegative server-computed monotonic duration, null for settled calls, never client authority to extend a deadline. Reported means an application result was accepted, not independently verified external state. Resume's `pending_calls` uses this same bounded, body-free shape across that executor's active turns with session/turn identity; reserve its complete encoded capacity before accepting turns/calls. Reserve full snapshot/evidence capacity before each call; the 128-call ceiling does not guarantee fit. Companion must show waiting/reconnecting/expired states and responsive Stop without automatic rerun or rollback promises. After evidence expires, unknown is still not safe-to-retry evidence.
-
-Preserve acceptance ordering: pin/allocate turn and publish acceptance, then persist user input with the manifest as bounded local metadata in the **same JSONL record**, before provider work. Append failure after acceptance settles failed with `persistence_failed`, never retrospective rejection. Persist call-before-result and bounded call settlement attribution; metadata is excluded from provider history. Recovery preserves valid complete records and normal cancelled/failed partial assistant replay, but never resumes external actions. Persistence failure or crash may leave incomplete evidence: reconcile without asserting nonexecution.
-
-Skills, tool names, descriptions and schemas reach the provider; tool results and model text remain normal durable conversation data. Hash metadata follows session retention. Removing resource bodies does not erase provider-held content or derived conversation values. Registration responses/documentation must explain these disclosures; resources must contain no credentials.
-
-## Implementation and verification
-
-1. Scope replacement and callback implementation are approved as recorded above. Coordinate #539/#540 and Companion #19/#20 around this contract; track v1 removal separately. This document-only revision supplies no implementation evidence.
-2. Add strict selected-profile DTOs/preflight, schema validation and safe capture; then bounded session registries, atomic snapshots and local attribution in `src/service/` and `src/sessions/`.
-3. Route application tools through existing worker dispatch in `src/tools/`, without an interpreter or alternate agent runner. Integrate captured skills through `src/skills/` and `src/instructions/`. Add scoped executor issuance/resume/rotation, generation fencing, separate control, bounded waits, settlement and cleanup.
-4. Test schema/identity rejection, source containment, count/byte/replacement peaks, controller isolation, authorization absence/mismatch, immutable schemas after replacement, admission/unregister races, pending saturation, result/deadline/Stop races, duplicates, late results and persistence failure.
-5. Use independent consumer decoders to test full-event preflight and zero mutations on mismatch, default-v2 event isolation, accepted snapshot sizing, expiry/restart nonrestoration and uncertain-result reconciliation.
-6. Run the real service entrypoint over a private temporary Unix socket with a deterministic mock provider and separate application fixture. Request `client_greeting`; the application supplies a schema-valid greeting influenced by a captured skill. Prove no backend implementation executes it. Barrier tests disconnect/detach after an external-action marker, resume with original proof, accept the original result before its original deadline, and verify **no second dispatch/action**. Test disconnect between calls, backend-only progress, callback-triggered availability timing and first dispatch after resume. Prove timeout defaults/range rejection, unchanged deadlines after reconnect/duplicates, app crash/lost-result uncertainty, and unregister preserving accepted revisions.
-7. Test controller takeover without executor rights, forged IDs/proofs, cross-instance proof rejection, old-generation sockets, simultaneous resumes, release, provisional expiry, lost create/confirm/resume/rotate responses, rotation expiry and old-secret invalidation. Check secrets are absent from logs, durable records, events and lookup. Race results, resume, dispatch, Stop, both deadlines and completion under deterministic barriers; accepted results survive and terminal turns never revive. Independent Companion fixtures must verify waiting/reconnecting/expired states, responsive Stop and no automatic prompt/tool retry.
-
-Fixtures use synthetic data and temporary state/workspaces, never credentials, live providers or user-file mutations. Fixture-only injection must not be enabled in shipped binaries. Publish exact working commands, immutable source/executable/fixture hashes, selected protocol/profile, bounded transcripts, exit status and separate macOS/Linux evidence. Proposed tests are not existing or passing tests. Implementation checks include `cargo fmt --check`, `cargo test --quiet`, `cargo clippy --all-targets --all-features -- -D warnings`, `git diff --check`, and focused consumer/process commands. Update shipped feature contracts only when implemented; document unavailable checks honestly.
+The guide records macOS execution; Linux and a separate Companion application remain unverified.
+Delivery still requires independent consumer preflight, real-service application execution and captured-skill proof on macOS/Linux, and Companion waiting/reconnecting/expired states with responsive Stop and no automatic rerun.
+Exercise reconnect fencing, original-result recovery, unchanged deadlines, uncertain external effects and secret exclusion in independent security review.
+Publish commands, immutable source/executable/fixture hashes, selected protocol/profile, bounded transcripts and exit status for each platform.
+Use synthetic fixtures and temporary state, never live credentials or user-file mutations.
+Negotiation and backend tests alone do not establish full delivery. This documentation cleanup changes no runtime behavior.

@@ -1,4 +1,4 @@
-//! Shared callback execution for the limited inline and session profiles, not full RFC-0003.
+//! Application-executed callbacks for the negotiated application resource profile.
 #[path = "application_source.rs"]
 mod source;
 pub(super) use source::{PreparedSource, prepare_source};
@@ -16,7 +16,7 @@ use crate::{
     tools::{ToolResult, ToolResultDisplay, application::ApplicationTools},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-pub(super) use registry::{CapturedTurn, RESOURCE_METHODS, SESSION_PROFILE};
+pub(super) use registry::{CapturedTurn, RESOURCE_METHODS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -28,7 +28,7 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 
-pub(super) const PROFILE: &str = "application_callbacks_inline_v1";
+pub(super) const PROFILE: &str = "application_resources_v1";
 const MAX_CALLS: usize = 32;
 pub(super) const METHODS: [&str; 7] = [
     "executor.create",
@@ -40,8 +40,7 @@ pub(super) const METHODS: [&str; 7] = [
     "turn.application_tool_result",
 ];
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Serialize)]
 pub(super) struct InlineTurn {
     pub executor_id: String,
     pub executor_generation: u64,
@@ -382,11 +381,12 @@ impl ApplicationState {
         }
         executor.confirmed = true;
         executor.expires = now + Duration::from_secs(900);
-        let pending: Vec<_> = self.calls.iter().filter(|(_, call)| call.executor == proof.executor_id && call.outcome.is_none()).map(|(id, call)| json!({
-            "call_id":id,"session_id":call.session,"turn_id":call.turn,"provider_call_id":call.provider_call_id,
-            "status":if call.dispatched {"pending"} else {"waiting_for_executor"},
-            "remaining_ms":call.deadline.saturating_duration_since(now).as_millis() as u64
-        })).collect();
+        let pending: Vec<_> = self
+            .calls
+            .iter()
+            .filter(|(_, call)| call.executor == proof.executor_id && call.outcome.is_none())
+            .map(|(id, call)| call.pending_evidence(id, now))
+            .collect();
         Ok(
             json!({"executor_id":proof.executor_id,"executor_generation":executor.generation,"pending_calls":pending}),
         )
@@ -399,19 +399,6 @@ impl ApplicationState {
         } else {
             Err(Code::StaleConnection)
         }
-    }
-    pub fn capture(&self, connection: &str, payload: &Value) -> Result<InlineTurn, Code> {
-        let turn: InlineTurn = decode(payload)?;
-        self.authorize(connection, &turn.executor_id, turn.executor_generation)?;
-        validate_contract(&turn.tool)?;
-        if turn
-            .skill
-            .as_ref()
-            .is_some_and(|s| s.len() > 16_384 || s.contains('\0'))
-        {
-            return Err(Code::InvalidPayload);
-        }
-        Ok(turn)
     }
     fn submit_result(
         &mut self,
@@ -550,9 +537,6 @@ fn validate_contract(tool: &Contract) -> Result<(), Code> {
     tool.output_schema.validate()
 }
 impl InlineTurn {
-    pub fn validate_catalog(&self, runtime: &super::runtime::ServiceRuntime) -> Result<(), Code> {
-        registry::validate_catalog_name(&self.tool.name, runtime)
-    }
     pub fn manifest(&self) -> Value {
         let mut manifest = json!({"profile":PROFILE,"executor_id":self.executor_id,"executor_generation":self.executor_generation,
             "name":self.tool.name,"revision_sha256":crate::hex::lower_hex(Sha256::digest(serde_json::to_vec(self).expect("serializable contract")))});
@@ -639,22 +623,24 @@ impl InlineTurn {
             {
                 return failure("application evidence capacity exhausted", false);
             }
-            state.calls.insert(
-                id.clone(),
-                Call {
-                    resource_identity: self.resource_identity.clone(),
-                    executor: self.executor_id.clone(),
-                    session: session.into(),
-                    turn: turn.into(),
-                    provider_call_id: provider_call_id.clone(),
-                    revision: revision.clone(),
-                    deadline: Instant::now() + Duration::from_secs(60),
-                    dispatched: false,
-                    outcome: None,
-                    output_schema: self.tool.output_schema.clone(),
-                    cancellation: context.cancellation.clone(),
-                },
-            );
+            let call = Call {
+                resource_identity: self.resource_identity.clone(),
+                executor: self.executor_id.clone(),
+                session: session.into(),
+                turn: turn.into(),
+                provider_call_id: provider_call_id.clone(),
+                revision: revision.clone(),
+                deadline: Instant::now() + Duration::from_secs(60),
+                dispatched: false,
+                outcome: None,
+                output_schema: self.tool.output_schema.clone(),
+                cancellation: context.cancellation.clone(),
+            };
+            if state.reserve_resume_capacity(&id, &call).is_err() {
+                state.update_call_evidence(&id, "failed", "not_dispatched");
+                return failure("application resume capacity exhausted", false);
+            }
+            state.calls.insert(id.clone(), call);
         }
         loop {
             {

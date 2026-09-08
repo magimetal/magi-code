@@ -12,7 +12,9 @@ fn setup() -> (SharedApplicationState, InlineTurn, Value) {
         .route("first", "executor.confirm", None, &proof, Instant::now())
         .unwrap();
     let schema = json!({"type":"object","properties":{"text":{"type":"string","maxLength":128}},"required":["text"],"additionalProperties":false});
-    let turn = state.capture("first", &json!({"executor_id":issued["executor_id"],"executor_generation":1,"tool":{"name":"client_echo","description":"Echo","input_schema":schema,"output_schema":schema},"skill":null})).unwrap();
+    let turn = InlineTurn { executor_id: issued["executor_id"].as_str().unwrap().into(), executor_generation: 1,
+        tool: Arc::new(decode(&json!({"name":"client_echo","description":"Echo","input_schema":schema,"output_schema":schema})).unwrap()),
+        skill: None, resource_identity: None };
     (Arc::new(Mutex::new(state)), turn, proof)
 }
 fn start(
@@ -67,7 +69,7 @@ fn reserve_test_evidence(state: &SharedApplicationState, turn: &InlineTurn) {
         .reserve_evidence(
             "operation",
             "session",
-            &json!({"profile":SESSION_PROFILE,"tools":[turn.manifest()]}),
+            &json!({"profile":PROFILE,"tools":[turn.manifest()]}),
         )
         .unwrap();
 }
@@ -86,6 +88,14 @@ fn resume_fences_old_socket_and_preserves_deadline_without_redispatch() {
             .route("second", "executor.resume", None, &proof, Instant::now())
             .unwrap();
         assert_eq!(resumed["executor_generation"], 2);
+        assert_eq!(resumed["pending_calls"][0]["wait_kind"], "execution");
+        assert_eq!(resumed["pending_calls"][0]["external_effects"], "uncertain");
+        assert!(
+            resumed["pending_calls"][0]["remaining_ms"]
+                .as_u64()
+                .unwrap()
+                <= 120_000
+        );
         assert!(submit(&mut state, "first", &turn, 1).is_err());
         assert!(submit(&mut state, "second", &turn, 1).is_err());
         assert_eq!(state.calls["persisted-call-id"].deadline, deadline);
@@ -102,12 +112,15 @@ fn resume_fences_old_socket_and_preserves_deadline_without_redispatch() {
     assert_eq!(evidence["calls"][0]["executor_generation"], 1);
     assert_eq!(evidence["calls"][0]["status"], "succeeded");
     assert_eq!(evidence["calls"][0]["external_effects"], "reported");
+    assert!(evidence["calls"][0]["wait_kind"].is_null());
+    assert!(evidence["calls"][0]["remaining_ms"].is_null());
     assert!(!evidence.to_string().contains("retained result"));
 }
 
 #[test]
 fn callback_need_starts_availability_wait_and_resume_allows_first_dispatch() {
     let (state, turn, proof) = setup();
+    reserve_test_evidence(&state, &turn);
     state
         .lock()
         .unwrap()
@@ -120,6 +133,14 @@ fn callback_need_starts_availability_wait_and_resume_allows_first_dispatch() {
             state.calls["persisted-call-id"].deadline > Instant::now() + Duration::from_secs(58)
         );
         assert!(state.drain_events().is_empty());
+        let evidence = state
+            .read_evidence("session", &json!({"turn_id":"turn"}))
+            .unwrap();
+        let waiting = &evidence["calls"][0];
+        assert_eq!(waiting["status"], "waiting_for_executor");
+        assert_eq!(waiting["wait_kind"], "availability");
+        assert_eq!(waiting["external_effects"], "not_dispatched");
+        assert!(waiting["remaining_ms"].as_u64().unwrap() <= 60_000);
         state
             .route("second", "executor.resume", None, &proof, Instant::now())
             .unwrap();
@@ -134,6 +155,44 @@ fn callback_need_starts_availability_wait_and_resume_allows_first_dispatch() {
         submit(&mut state, "second", &turn, 2).unwrap();
     }
     assert!(worker.join().unwrap().success);
+}
+
+#[test]
+fn escaped_call_identities_cannot_overflow_a_resumed_executor_response() {
+    let (state, turn, proof) = setup();
+    let mut state = state.lock().unwrap();
+    let mut admitted = 0;
+    for index in 0..MAX_CALLS {
+        let id = format!("{index}{}", "\u{0001}".repeat(120));
+        let call = Call {
+            executor: turn.executor_id.clone(),
+            session: "\u{0001}".repeat(128),
+            turn: "\u{0001}".repeat(128),
+            provider_call_id: "\u{0001}".repeat(128),
+            revision: "f".repeat(64),
+            resource_identity: None,
+            deadline: Instant::now() + Duration::from_secs(600),
+            dispatched: false,
+            outcome: None,
+            output_schema: turn.tool.output_schema.clone(),
+            cancellation: crate::cancellation::AgentCancellation::new(Arc::new(AtomicBool::new(
+                false,
+            ))),
+        };
+        if state.reserve_resume_capacity(&id, &call).is_err() {
+            break;
+        }
+        state.calls.insert(id, call);
+        admitted += 1;
+    }
+    assert!(admitted > 0 && admitted < MAX_CALLS);
+    let resumed = state
+        .route("second", "executor.resume", None, &proof, Instant::now())
+        .unwrap();
+    crate::service::protocol::payload_is_bounded(&resumed).unwrap();
+    assert_eq!(resumed["pending_calls"].as_array().unwrap().len(), admitted);
+    assert_eq!(resumed["executor_generation"], 2);
+    assert!(state.drain_events().is_empty());
 }
 
 #[test]
@@ -210,9 +269,13 @@ fn accepted_result_wins_over_later_stop_but_stop_rejects_new_results() {
 
 #[test]
 fn strict_contracts_reject_invalid_timeouts_schemas_and_collisions() {
-    let (state, turn, _) = setup();
-    let state = state.lock().unwrap();
+    let (_, turn, _) = setup();
     let value = serde_json::to_value(&turn).unwrap();
+    let capture = |value: &Value| -> Result<Contract, Code> {
+        let contract = decode(&value["tool"])?;
+        validate_contract(&contract)?;
+        Ok(contract)
+    };
     for invalid in [
         json!(null),
         json!(999),
@@ -222,36 +285,30 @@ fn strict_contracts_reject_invalid_timeouts_schemas_and_collisions() {
     ] {
         let mut value = value.clone();
         value["tool"]["timeout_ms"] = invalid;
-        assert!(state.capture("first", &value).is_err());
+        assert!(capture(&value).is_err());
     }
     for timeout in [1000, 600000] {
         let mut value = value.clone();
         value["tool"]["timeout_ms"] = json!(timeout);
-        assert_eq!(
-            state.capture("first", &value).unwrap().tool.timeout_ms,
-            timeout
-        );
+        assert_eq!(capture(&value).unwrap().timeout_ms, timeout);
     }
     let mut omitted = value.clone();
     omitted["tool"]
         .as_object_mut()
         .unwrap()
         .remove("timeout_ms");
-    assert_eq!(
-        state.capture("first", &omitted).unwrap().tool.timeout_ms,
-        120_000
-    );
+    assert_eq!(capture(&omitted).unwrap().timeout_ms, 120_000);
     for name in ["read", "mcp__echo", "Uppercase", "with-dash"] {
         let mut value = value.clone();
         value["tool"]["name"] = json!(name);
-        assert!(state.capture("first", &value).is_err());
+        assert!(capture(&value).is_err());
     }
     let mut unknown = value.clone();
     unknown["tool"]["input_schema"]["properties"]["text"]["pattern"] = json!(".*");
-    assert!(state.capture("first", &unknown).is_err());
+    assert!(capture(&unknown).is_err());
     let mut non_required = value;
     non_required["tool"]["output_schema"]["required"] = json!([]);
-    assert!(state.capture("first", &non_required).is_err());
+    assert!(capture(&non_required).is_err());
 }
 
 #[test]

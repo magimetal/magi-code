@@ -1,48 +1,6 @@
 use super::*;
 
 #[test]
-fn callback_profile_is_unix_only_and_full_rfc_profile_remains_unadvertised() {
-    for unix_transport in [false, true] {
-        let temp = TempDir::new().unwrap();
-        let mut coordinator = Coordinator::new(runtime(&temp)).unwrap();
-        coordinator.unix_transport = unix_transport;
-        let connection = coordinator.connect(Instant::now()).unwrap();
-        let full = request(
-            &coordinator,
-            &connection,
-            "initialize",
-            None,
-            None,
-            None,
-            json!({"supported_protocol_versions":[2],"requested_capabilities":["application_resources_v1"]}),
-        );
-        assert_eq!(
-            invoke(&mut coordinator, &connection, full)["error"]["code"],
-            "unsupported_capability"
-        );
-        let selected = request(
-            &coordinator,
-            &connection,
-            "initialize",
-            None,
-            None,
-            None,
-            json!({"supported_protocol_versions":[2],"requested_capabilities":["application_callbacks_inline_v1"]}),
-        );
-        let selected = invoke(&mut coordinator, &connection, selected);
-        if unix_transport {
-            assert!(selected["error"].is_null());
-            assert_eq!(
-                selected["payload"]["capabilities"]["application_callbacks"]["registry"],
-                false
-            );
-        } else {
-            assert_eq!(selected["error"]["code"], "unsupported_capability");
-        }
-    }
-}
-
-#[test]
 fn ordinary_v2_cannot_create_executors_or_submit_injected_turns() {
     let temp = TempDir::new().unwrap();
     let mut coordinator = Coordinator::new(runtime(&temp)).unwrap();
@@ -130,15 +88,17 @@ fn session_registry_retains_admitted_snapshots_and_releases_capacity_on_drop() {
     let runtime = runtime(&temp);
     let mut state = super::super::super::application::ApplicationState::default();
     let mut revision = Value::Null;
+    let mut resource_revision = Value::Null;
     let mut pins = Vec::new();
     for index in 0..256 {
         let registered = state.registry.route("session", "session.resources.register", &json!({
-            "expected_registry_revision":revision,"resource":{"kind":"skill","name":"instructions","description":"Captured","content":format!("revision {index}")}
+            "expected_revision":resource_revision,"resource":{"kind":"skill","name":"instructions","description":"Captured","source":{"kind":"inline","content":format!("revision {index}")}}
         }), &runtime).unwrap();
         revision = registered["registry_revision"].clone();
-        pins.push(state.capture_session("connection", "session", &json!({"expected_registry_revision":revision,"executor_id":null,"executor_generation":null})).unwrap());
+        resource_revision = registered["entry"]["revision_id"].clone();
+        pins.push(state.capture_session("connection", "session", &json!({"expected_registry_revision":revision,"executor_id":null,"executor_generation":null,"tool_authorizations":[]})).unwrap());
     }
-    let replacement = json!({"expected_registry_revision":revision,"resource":{"kind":"skill","name":"instructions","description":"Captured","content":"replacement"}});
+    let replacement = json!({"expected_revision":resource_revision,"resource":{"kind":"skill","name":"instructions","description":"Captured","source":{"kind":"inline","content":"replacement"}}});
     assert_eq!(
         state.registry.route(
             "session",
@@ -158,7 +118,7 @@ fn session_registry_retains_admitted_snapshots_and_releases_capacity_on_drop() {
         )
         .unwrap();
     assert_eq!(pins[0].skill.as_deref(), Some("revision 0"));
-    let fresh = json!({"expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"Captured","content":"fresh"}});
+    let fresh = json!({"expected_revision":null,"resource":{"kind":"skill","name":"instructions","description":"Captured","source":{"kind":"inline","content":"fresh"}}});
     assert_eq!(
         state
             .registry
@@ -170,7 +130,7 @@ fn session_registry_retains_admitted_snapshots_and_releases_capacity_on_drop() {
         .registry
         .route("other", "session.resources.register", &fresh, &runtime)
         .unwrap();
-    let captured = state.capture_session("connection", "other", &json!({"expected_registry_revision":registered["registry_revision"],"executor_id":null,"executor_generation":null})).unwrap();
+    let captured = state.capture_session("connection", "other", &json!({"expected_registry_revision":registered["registry_revision"],"executor_id":null,"executor_generation":null,"tool_authorizations":[]})).unwrap();
     assert_eq!(captured.skill.as_deref(), Some("fresh"));
 }
 
@@ -206,6 +166,8 @@ fn maximum_multi_tool_captures_share_instructions_until_callback_cleanup() {
     let schema =
         json!({"type":"object","properties":{},"required":[],"additionalProperties":false});
     let mut revision = Value::Null;
+    let mut authorizations = Vec::new();
+    let mut skill_revision = Value::Null;
     for index in 0..16 {
         let registered = locked
             .registry
@@ -213,27 +175,29 @@ fn maximum_multi_tool_captures_share_instructions_until_callback_cleanup() {
                 "session",
                 "session.resources.register",
                 &json!({
-                    "expected_registry_revision":revision,"resource":{"kind":"tool","contract":{
+                    "expected_revision":null,"resource":{"kind":"tool",
                         "name":format!("client_tool_{index}"),"description":"Captured callback",
-                        "input_schema":schema,"output_schema":schema
-                    }}
+                        "source":{"kind":"inline","content":json!({"input_schema":schema,"output_schema":schema}).to_string()}
+                    }
                 }),
                 &runtime,
             )
             .unwrap();
         revision = registered["registry_revision"].clone();
+        authorizations.push(authorization(&registered["entry"]));
     }
     let mut callbacks = Vec::new();
     let mut instruction_allocations = Vec::new();
     // 60 pinned revisions consume 1,020 of the 1,024 retained resource slots.
     for index in 0..60 {
         let registered = locked.registry.route("session", "session.resources.register", &json!({
-            "expected_registry_revision":revision,"resource":{"kind":"skill","name":"instructions",
-                "description":"Captured","content":"x".repeat(16_383)}
+            "expected_revision":skill_revision,"resource":{"kind":"skill","name":"instructions",
+                "description":"Captured","source":{"kind":"inline","content":"x".repeat(8_000)}}
         }), &runtime).unwrap();
         revision = registered["registry_revision"].clone();
+        skill_revision = registered["entry"]["revision_id"].clone();
         let captured = locked.capture_session("connection", "session", &json!({
-            "expected_registry_revision":revision,"executor_id":issued["executor_id"],"executor_generation":1
+            "expected_registry_revision":revision,"executor_id":issued["executor_id"],"executor_generation":1,"tool_authorizations":authorizations
         })).unwrap();
         let skill = captured.skill.as_ref().unwrap();
         // One snapshot, one capture, and sixteen tools reference the same allocation.
@@ -262,8 +226,8 @@ fn maximum_multi_tool_captures_share_instructions_until_callback_cleanup() {
             &runtime,
         )
         .unwrap();
-    let replacement = json!({"expected_registry_revision":null,"resource":{
-        "kind":"skill","name":"replacement","description":"","content":"new"
+    let replacement = json!({"expected_revision":null,"resource":{
+        "kind":"skill","name":"replacement","description":"","source":{"kind":"inline","content":"new"}
     }});
     // Four remaining slots can be used; a fifth must stay blocked by worker captures.
     for index in 0..4 {
@@ -330,8 +294,8 @@ fn session_registry_rejects_collisions_stale_revisions_and_combined_skill_overfl
             state.registry.route(
                 "session",
                 "session.resources.register",
-                &json!({"expected_registry_revision":null,
-            "resource":{"kind":"skill","name":name,"description":"","content":"instructions"}}),
+                &json!({"expected_revision":null,
+            "resource":{"kind":"skill","name":name,"description":"","source":{"kind":"inline","content":"instructions"}}}),
                 &runtime
             ),
             Err(Code::InvalidPayload)
@@ -342,13 +306,13 @@ fn session_registry_rejects_collisions_stale_revisions_and_combined_skill_overfl
         .route(
             "session",
             "session.resources.register",
-            &json!({"expected_registry_revision":null,
-        "resource":{"kind":"skill","name":"first","description":"","content":"x".repeat(8192)}}),
+            &json!({"expected_revision":null,
+        "resource":{"kind":"skill","name":"first","description":"","source":{"kind":"inline","content":"x".repeat(8192)}}}),
             &runtime,
         )
         .unwrap();
-    let second = json!({"expected_registry_revision":registered["registry_revision"],
-        "resource":{"kind":"skill","name":"second","description":"","content":"y".repeat(8192)}});
+    let second = json!({"expected_revision":null,
+        "resource":{"kind":"skill","name":"second","description":"","source":{"kind":"inline","content":"y".repeat(8192)}}});
     assert_eq!(
         state
             .registry
@@ -362,7 +326,7 @@ fn session_registry_rejects_collisions_stale_revisions_and_combined_skill_overfl
             &json!({"expected_registry_revision":"stale"}),
             &runtime
         ),
-        Err(Code::InvalidPayload)
+        Err(Code::Conflict)
     );
     let listed = state
         .registry
@@ -374,18 +338,68 @@ fn session_registry_rejects_collisions_stale_revisions_and_combined_skill_overfl
 }
 
 #[test]
-fn session_callback_profile_requires_exclusive_unix_negotiation() {
+fn disabled_and_discovered_skills_reserve_names_at_registration_and_admission() {
+    let temp = TempDir::new().unwrap();
+    let mut runtime = (*runtime(&temp)).clone();
+    let mut state = super::super::super::application::ApplicationState::default();
+    let resource = |name: &str| {
+        json!({"expected_revision":null,
+        "resource":{"kind":"skill","name":name,"description":"","source":{"kind":"inline","content":"instructions"}}})
+    };
+    let registered = state
+        .registry
+        .route(
+            "session",
+            "session.resources.register",
+            &resource("later_disabled"),
+            &runtime,
+        )
+        .unwrap();
+    let captured = state
+        .capture_session(
+            "connection",
+            "session",
+            &json!({
+        "expected_registry_revision":registered["registry_revision"],
+        "executor_id":null,"executor_generation":null,"tool_authorizations":[]}),
+        )
+        .unwrap();
+    runtime
+        .discovered_skill_names
+        .push("Discovered_Skill".into());
+    runtime.settings.skills.disabled = vec!["Later_Disabled".into(), "Absent_Skill".into()];
+    for name in ["discovered_skill", "later_disabled", "absent_skill"] {
+        assert_eq!(
+            state.registry.route(
+                "other",
+                "session.resources.register",
+                &resource(name),
+                &runtime
+            ),
+            Err(Code::InvalidPayload)
+        );
+    }
+    assert_eq!(
+        captured.validate_catalog(&runtime),
+        Err(Code::InvalidPayload)
+    );
+}
+
+#[test]
+fn application_resource_profile_rejects_retired_tokens_and_non_unix_transports() {
     for (unix, profiles, accepted) in [
-        (false, json!(["application_callbacks_session_v1"]), false),
+        (false, json!(["application_resources_v1"]), false),
+        (true, json!(["application_callbacks_inline_v1"]), false),
+        (true, json!(["application_callbacks_session_v1"]), false),
         (
             true,
             json!([
-                "application_callbacks_session_v1",
+                "application_resources_v1",
                 "application_callbacks_inline_v1"
             ]),
             false,
         ),
-        (true, json!(["application_callbacks_session_v1"]), true),
+        (true, json!(["application_resources_v1"]), true),
     ] {
         let temp = TempDir::new().unwrap();
         let mut coordinator = Coordinator::new(runtime(&temp)).unwrap();
@@ -404,6 +418,21 @@ fn session_callback_profile_requires_exclusive_unix_negotiation() {
         assert_eq!(response["error"].is_null(), accepted, "{response}");
         if accepted {
             assert_eq!(
+                response["payload"]["capabilities"]["negotiated_capabilities"],
+                json!(["application_resources_v1"])
+            );
+            let capabilities_request = request(
+                &coordinator,
+                &connection,
+                "capabilities",
+                None,
+                None,
+                None,
+                json!({}),
+            );
+            let capabilities = invoke(&mut coordinator, &connection, capabilities_request);
+            assert_eq!(capabilities["payload"], response["payload"]["capabilities"]);
+            assert_eq!(
                 response["payload"]["capabilities"]["application_callbacks"]["max_tools"],
                 16
             );
@@ -411,6 +440,9 @@ fn session_callback_profile_requires_exclusive_unix_negotiation() {
                 response["payload"]["capabilities"]["application_callbacks"]["registry"],
                 true
             );
+        } else {
+            assert_eq!(response["error"]["code"], "unsupported_capability");
+            assert!(!coordinator.connections[&connection].initialized);
         }
     }
 }
@@ -421,20 +453,26 @@ fn session_registry_global_resource_count_includes_removed_pins() {
     let runtime = runtime(&temp);
     let mut state = super::super::super::application::ApplicationState::default();
     let mut revision = Value::Null;
+    let mut resource_revision = Value::Null;
     for index in 0..16 {
-        let registered = state.registry.route("session", "session.resources.register", &json!({"expected_registry_revision":revision,
-            "resource":{"kind":"skill","name":format!("skill_{index}"),"description":"","content":"text"}}), &runtime).unwrap();
+        let registered = state.registry.route("session", "session.resources.register", &json!({"expected_revision":null,
+            "resource":{"kind":"skill","name":format!("skill_{index}"),"description":"","source":{"kind":"inline","content":"text"}}}), &runtime).unwrap();
         revision = registered["registry_revision"].clone();
+        if index == 0 {
+            resource_revision = registered["entry"]["revision_id"].clone();
+        }
     }
     let mut pins = Vec::new();
     for index in 0..64 {
-        pins.push(state.capture_session("connection", "session", &json!({"expected_registry_revision":revision,"executor_id":null,"executor_generation":null})).unwrap());
-        let result = state.registry.route("session", "session.resources.register", &json!({"expected_registry_revision":revision,
-            "resource":{"kind":"skill","name":"skill_0","description":"","content":format!("revision {index}")}}), &runtime);
+        pins.push(state.capture_session("connection", "session", &json!({"expected_registry_revision":revision,"executor_id":null,"executor_generation":null,"tool_authorizations":[]})).unwrap());
+        let result = state.registry.route("session", "session.resources.register", &json!({"expected_revision":resource_revision,
+            "resource":{"kind":"skill","name":"skill_0","description":"","source":{"kind":"inline","content":format!("revision {index}")}}}), &runtime);
         if index == 63 {
             assert_eq!(result, Err(Code::LimitExceeded));
         } else {
-            revision = result.unwrap()["registry_revision"].clone();
+            let registered = result.unwrap();
+            revision = registered["registry_revision"].clone();
+            resource_revision = registered["entry"]["revision_id"].clone();
         }
     }
     state
@@ -446,7 +484,7 @@ fn session_registry_global_resource_count_includes_removed_pins() {
             &runtime,
         )
         .unwrap();
-    let fresh = json!({"expected_registry_revision":null,"resource":{"kind":"skill","name":"fresh","description":"","content":"new"}});
+    let fresh = json!({"expected_revision":null,"resource":{"kind":"skill","name":"fresh","description":"","source":{"kind":"inline","content":"new"}}});
     assert_eq!(
         state
             .registry
@@ -470,7 +508,7 @@ fn registry_idle_expiry_uses_exact_deadline_and_reclaim_resets_timer() {
     let session = create(&mut coordinator, &connection);
     claim(&mut coordinator, &connection, &session);
     coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({
-        "expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","content":"original"}
+        "expected_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","source":{"kind":"inline","content":"original"}}
     }), &coordinator.runtime).unwrap();
     let now = Instant::now();
     let lifetime = Duration::from_secs(900);
@@ -558,13 +596,13 @@ fn registry_expiry_defers_for_old_snapshot_work_until_cleanup() {
     let runtime = runtime(&temp);
     let mut state = super::super::super::application::ApplicationState::default();
     let registered = state.registry.route("session", "session.resources.register", &json!({
-        "expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","content":"original"}
+        "expected_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","source":{"kind":"inline","content":"original"}}
     }), &runtime).unwrap();
     let captured = state.capture_session("connection", "session", &json!({
-        "expected_registry_revision":registered["registry_revision"],"executor_id":null,"executor_generation":null
+        "expected_registry_revision":registered["registry_revision"],"executor_id":null,"executor_generation":null,"tool_authorizations":[]
     })).unwrap();
     state.registry.route("session", "session.resources.register", &json!({
-        "expected_registry_revision":registered["registry_revision"],"resource":{"kind":"skill","name":"instructions","description":"","content":"replacement"}
+        "expected_revision":registered["entry"]["revision_id"],"resource":{"kind":"skill","name":"instructions","description":"","source":{"kind":"inline","content":"replacement"}}
     }), &runtime).unwrap();
     let now = Instant::now();
     let lifetime = Duration::from_secs(900);
@@ -597,11 +635,11 @@ fn coordinator_defers_registry_expiry_through_disconnected_preparation() {
         .connections
         .get_mut(&connection)
         .unwrap()
-        .session_application_profile = true;
+        .application_profile = true;
     let session = create(&mut coordinator, &connection);
     let grant = claim(&mut coordinator, &connection, &session);
     let registered = coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({
-        "expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","content":"original"}
+        "expected_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","source":{"kind":"inline","content":"original"}}
     }), &runtime).unwrap();
     let lock =
         crate::persistence::CrossProcessFileLock::acquire(&runtime.config.paths.settings_file)
@@ -614,7 +652,7 @@ fn coordinator_defers_registry_expiry_through_disconnected_preparation() {
         Some(grant),
         Some("prepare"),
         json!({
-            "prompt":"hello","application":{"expected_registry_revision":registered["registry_revision"],"executor_id":null,"executor_generation":null}
+            "prompt":"hello","application":{"expected_registry_revision":registered["registry_revision"],"executor_id":null,"executor_generation":null,"tool_authorizations":[]}
         }),
     );
     coordinator
@@ -692,7 +730,7 @@ fn coordinator_defers_registry_expiry_through_disconnected_worker_cleanup() {
     );
     // Registry changes during an accepted ordinary turn must also wait for cleanup.
     coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({
-        "expected_registry_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","content":"later turn"}
+        "expected_revision":null,"resource":{"kind":"skill","name":"instructions","description":"","source":{"kind":"inline","content":"later turn"}}
     }), &runtime).unwrap();
     coordinator.disconnect(&connection);
     coordinator.tick(Instant::now() + Duration::from_secs(1800));
@@ -770,7 +808,7 @@ fn evidence_reads_require_profile_and_controller_and_do_not_extend_outcomes() {
         .connections
         .get_mut(&connection)
         .unwrap()
-        .session_application_profile = true;
+        .application_profile = true;
     let now = Instant::now();
     let start = request(
         &coordinator,
@@ -795,7 +833,7 @@ fn evidence_reads_require_profile_and_controller_and_do_not_extend_outcomes() {
             .reserve_evidence(
                 "evidence-operation",
                 &session,
-                &json!({"profile":"application_callbacks_session_v1","resources":[],"tools":[]}),
+                &json!({"profile":"application_resources_v1","resources":[],"tools":[]}),
             )
             .unwrap();
         state.bind_evidence("evidence-operation", Some("turn"));
@@ -825,7 +863,7 @@ fn source_capture_revalidates_control_deadline_and_registry_before_publication()
             .connections
             .get_mut(&connection)
             .unwrap()
-            .session_application_profile = true;
+            .application_profile = true;
         let session = create(&mut coordinator, &connection);
         let grant = claim(&mut coordinator, &connection, &session);
         let registration = request(
@@ -835,7 +873,7 @@ fn source_capture_revalidates_control_deadline_and_registry_before_publication()
             Some(&session),
             Some(grant),
             Some("capture"),
-            json!({"expected_registry_revision":null,
+            json!({"expected_revision":null,
             "resource":{"kind":"skill","name":"instructions","description":"captured","source":{"kind":"inline","content":"staged instructions"}}}),
         );
         coordinator
@@ -849,8 +887,8 @@ fn source_capture_revalidates_control_deadline_and_registry_before_publication()
         match failure {
             "control" => coordinator.disconnect(&connection),
             "revision" => {
-                coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({"expected_registry_revision":null,
-                    "resource":{"kind":"skill","name":"other","description":"","content":"published instead"}}), &runtime).unwrap();
+                coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({"expected_revision":null,
+                    "resource":{"kind":"skill","name":"instructions","description":"","source":{"kind":"inline","content":"published instead"}}}), &runtime).unwrap();
             }
             "deadline" => coordinator.source_capture.as_mut().unwrap().deadline = Instant::now(),
             _ => unreachable!(),
@@ -868,7 +906,7 @@ fn source_capture_revalidates_control_deadline_and_registry_before_publication()
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|entry| entry["name"] != "instructions")
+                .all(|entry| failure == "revision" || entry["name"] != "instructions")
         );
         let outcome =
             coordinator
@@ -883,7 +921,7 @@ fn source_preparation_has_no_admission_attribution_and_skill_only_acceptance_has
     let temp = TempDir::new().unwrap();
     let runtime = runtime(&temp);
     let mut state = crate::service::application::ApplicationState::default();
-    let payload = json!({"expected_registry_revision":null,"resource":{
+    let payload = json!({"expected_revision":null,"resource":{
         "kind":"skill","name":"instructions","description":"captured",
         "source":{"kind":"inline","content":"Use captured instructions"}}});
     let prepared = crate::service::application::prepare_source(&payload, &runtime).unwrap();
@@ -924,4 +962,199 @@ fn source_preparation_has_no_admission_attribution_and_skill_only_acceptance_has
         )
         .unwrap();
     assert_eq!(accepted.manifest(), manifest);
+}
+
+fn authorization(entry: &Value) -> Value {
+    json!({"resource_id":entry["resource_id"],"revision_id":entry["revision_id"],"revision_sha256":entry["revision_sha256"]})
+}
+
+#[test]
+fn resource_mutations_compare_resource_revisions_and_keep_empty_registry_identity() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime(&temp);
+    let mut state = crate::service::application::ApplicationState::default();
+    let empty = state
+        .registry
+        .route("session", "session.resources.list", &json!({}), &runtime)
+        .unwrap();
+    assert!(
+        empty["registry_revision"]
+            .as_str()
+            .is_some_and(wire::valid_id)
+    );
+    assert_eq!(
+        empty,
+        state
+            .registry
+            .route("session", "session.resources.list", &json!({}), &runtime)
+            .unwrap()
+    );
+    let resource = |expected: Value, kind: &str, name: &str| {
+        let schema =
+            json!({"type":"object","properties":{},"required":[],"additionalProperties":false});
+        let content = if kind == "skill" {
+            "captured instructions".into()
+        } else {
+            json!({"input_schema":schema,"output_schema":schema}).to_string()
+        };
+        json!({"expected_revision":expected,"resource":{"kind":kind,"name":name,"description":"captured","source":{"kind":"inline","content":content}}})
+    };
+    let first = state
+        .registry
+        .route(
+            "session",
+            "session.resources.register",
+            &resource(Value::Null, "tool", "alpha"),
+            &runtime,
+        )
+        .unwrap();
+    let skill = state
+        .registry
+        .route(
+            "session",
+            "session.resources.register",
+            &resource(Value::Null, "skill", "zulu"),
+            &runtime,
+        )
+        .unwrap();
+    let listed = state
+        .registry
+        .route("session", "session.resources.list", &json!({}), &runtime)
+        .unwrap();
+    assert_eq!(listed["entries"], json!([skill["entry"], first["entry"]]));
+    assert_ne!(empty["registry_revision"], first["registry_revision"]);
+    assert_eq!(
+        state.registry.route(
+            "session",
+            "session.resources.register",
+            &resource(Value::Null, "tool", "alpha"),
+            &runtime
+        ),
+        Err(Code::Conflict)
+    );
+    assert_eq!(
+        state.registry.route(
+            "session",
+            "session.resources.register",
+            &resource(first["entry"]["revision_id"].clone(), "skill", "alpha"),
+            &runtime
+        ),
+        Err(Code::Conflict)
+    );
+    // An unrelated resource mutation does not invalidate this resource's expected revision.
+    let replacement = state
+        .registry
+        .route(
+            "session",
+            "session.resources.register",
+            &resource(first["entry"]["revision_id"].clone(), "tool", "alpha"),
+            &runtime,
+        )
+        .unwrap();
+    assert_eq!(
+        replacement["entry"]["resource_id"],
+        first["entry"]["resource_id"]
+    );
+    assert_ne!(
+        replacement["entry"]["revision_id"],
+        first["entry"]["revision_id"]
+    );
+    assert_eq!(
+        replacement["entry"]["revision_sha256"],
+        first["entry"]["revision_sha256"]
+    );
+    assert_eq!(state.registry.route("session", "session.resources.unregister", &json!({"resource_id":first["entry"]["resource_id"],"expected_revision":first["entry"]["revision_id"]}), &runtime), Err(Code::Conflict));
+    let removed = state.registry.route("session", "session.resources.unregister", &json!({"resource_id":replacement["entry"]["resource_id"],"expected_revision":replacement["entry"]["revision_id"]}), &runtime).unwrap();
+    assert_eq!(
+        removed["removed_revision"],
+        replacement["entry"]["revision_id"]
+    );
+    assert_eq!(removed["resource_id"], replacement["entry"]["resource_id"]);
+    assert_eq!(state.registry.route("session", "session.resources.unregister", &json!({"resource_id":replacement["entry"]["resource_id"],"expected_revision":replacement["entry"]["revision_id"]}), &runtime), Err(Code::ResourceNotFound));
+    let recreated = state
+        .registry
+        .route(
+            "session",
+            "session.resources.register",
+            &resource(Value::Null, "tool", "alpha"),
+            &runtime,
+        )
+        .unwrap();
+    assert_ne!(
+        recreated["entry"]["resource_id"],
+        replacement["entry"]["resource_id"]
+    );
+    let cleared = state
+        .registry
+        .route(
+            "session",
+            "session.resources.clear",
+            &json!({"expected_registry_revision":recreated["registry_revision"]}),
+            &runtime,
+        )
+        .unwrap();
+    assert_eq!(cleared["removed_count"], 2);
+    assert_ne!(cleared["registry_revision"], recreated["registry_revision"]);
+    let cleared_again = state
+        .registry
+        .route(
+            "session",
+            "session.resources.clear",
+            &json!({"expected_registry_revision":cleared["registry_revision"]}),
+            &runtime,
+        )
+        .unwrap();
+    assert_eq!(cleared_again["removed_count"], 0);
+    assert_eq!(
+        cleared_again["registry_revision"],
+        cleared["registry_revision"]
+    );
+    let selection = json!({"expected_registry_revision":cleared["registry_revision"],"executor_id":null,"executor_generation":null,"tool_authorizations":[]});
+    assert!(
+        state
+            .capture_session("connection", "session", &selection)
+            .is_ok()
+    );
+    let mut missing = selection;
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("tool_authorizations");
+    assert!(matches!(
+        state.capture_session("connection", "session", &missing),
+        Err(Code::InvalidPayload)
+    ));
+}
+
+#[test]
+fn empty_registry_table_is_bounded_and_unclaimed_empty_entries_are_removed() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime(&temp);
+    let mut state = crate::service::application::ApplicationState::default();
+    for index in 0..256 {
+        state
+            .registry
+            .route(
+                &format!("session-{index}"),
+                "session.resources.list",
+                &json!({}),
+                &runtime,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        state
+            .registry
+            .route("overflow", "session.resources.list", &json!({}), &runtime),
+        Err(Code::LimitExceeded)
+    );
+    state
+        .registry
+        .expire_idle(Instant::now(), |session| session != "session-0");
+    assert!(
+        state
+            .registry
+            .route("overflow", "session.resources.list", &json!({}), &runtime)
+            .is_ok()
+    );
 }

@@ -12,6 +12,30 @@ pub(super) struct TurnEvidence {
     calls: BTreeMap<String, Value>,
 }
 
+impl Call {
+    pub(super) fn pending_evidence(&self, id: &str, now: Instant) -> Value {
+        let mut evidence = json!({
+            "call_id":id,"session_id":self.session,"turn_id":self.turn,
+            "provider_call_id":self.provider_call_id,"revision_sha256":self.revision,
+            "status":if self.dispatched {"pending"} else {"waiting_for_executor"},
+            "external_effects":if self.dispatched {"uncertain"} else {"not_dispatched"},
+            "wait_kind":if self.dispatched {"execution"} else {"availability"},
+            "remaining_ms":self.deadline.saturating_duration_since(now).as_millis() as u64
+        });
+        if let Some(identity) = &self.resource_identity {
+            identity.add_to(&mut evidence);
+        }
+        evidence
+    }
+}
+
+fn reserve_waiting_state(call: &mut Value) {
+    call["status"] = json!("waiting_for_executor");
+    call["external_effects"] = json!("not_dispatched");
+    call["wait_kind"] = json!("availability");
+    call["remaining_ms"] = json!(600_000);
+}
+
 impl TurnEvidence {
     fn payload(&self) -> Value {
         json!({"turn_id":self.turn,"application_manifest":self.manifest,
@@ -22,23 +46,43 @@ impl TurnEvidence {
         let mut payload = self.payload();
         payload["turn_id"] = json!("\u{0001}".repeat(128));
         for call in payload["calls"].as_array_mut().expect("calls array") {
-            call["status"] = json!("cancelled");
-            call["external_effects"] = json!("not_dispatched");
+            reserve_waiting_state(call);
         }
         payload.to_string().len()
     }
 }
 
 impl ApplicationState {
+    /// Reserve a complete resume payload before a new call can dispatch. Use the
+    /// longest waiting state and maximum timeout so transitions cannot grow it.
+    pub(super) fn reserve_resume_capacity(&self, id: &str, candidate: &Call) -> Result<(), Code> {
+        let now = Instant::now();
+        let calls: Vec<_> = self
+            .calls
+            .iter()
+            .filter(|(_, call)| call.executor == candidate.executor && call.outcome.is_none())
+            .map(|(id, call)| (id.as_str(), call))
+            .chain(std::iter::once((id, candidate)))
+            .map(|(id, call)| {
+                let mut evidence = call.pending_evidence(id, now);
+                reserve_waiting_state(&mut evidence);
+                evidence
+            })
+            .collect();
+        let payload = json!({"executor_id":candidate.executor,
+            "executor_generation":9_007_199_254_740_991u64,"pending_calls":calls});
+        if payload.to_string().len() > MAX_EVIDENCE_BYTES {
+            return Err(Code::LimitExceeded);
+        }
+        Ok(())
+    }
+
     pub fn reserve_evidence(
         &mut self,
         operation: &str,
         session: &str,
         manifest: &Value,
     ) -> Result<(), Code> {
-        if manifest["profile"] != SESSION_PROFILE {
-            return Ok(());
-        }
         if self.evidence.len() >= MAX_EVIDENCE_TURNS {
             return Err(Code::LimitExceeded);
         }
@@ -77,13 +121,32 @@ impl ApplicationState {
             turn_id: String,
         }
         let request: Read = decode(payload)?;
-        self.evidence
+        let evidence = self
+            .evidence
             .values()
             .find(|evidence| {
                 evidence.session == session && evidence.turn.as_deref() == Some(&request.turn_id)
             })
-            .map(TurnEvidence::payload)
-            .ok_or(Code::UnknownTurn)
+            .ok_or(Code::UnknownTurn)?;
+        let mut payload = evidence.payload();
+        let now = Instant::now();
+        for entry in payload["calls"].as_array_mut().expect("calls array") {
+            let pending = entry["call_id"]
+                .as_str()
+                .and_then(|id| self.calls.get(id))
+                .filter(|call| call.outcome.is_none());
+            if let Some(call) = pending {
+                let current =
+                    call.pending_evidence(entry["call_id"].as_str().expect("call id"), now);
+                for field in ["status", "wait_kind", "remaining_ms", "external_effects"] {
+                    entry[field] = current[field].clone();
+                }
+            } else {
+                entry["wait_kind"] = Value::Null;
+                entry["remaining_ms"] = Value::Null;
+            }
+        }
+        Ok(payload)
     }
 
     pub(super) fn reserve_call_evidence(
@@ -129,7 +192,7 @@ mod tests {
     #[test]
     fn evidence_capacity_reserves_all_status_growth_and_releases_only_expired_turns() {
         let mut state = ApplicationState::default();
-        let manifest = json!({"profile":SESSION_PROFILE,"tools":(0..16).map(|index|
+        let manifest = json!({"profile":PROFILE,"tools":(0..16).map(|index|
             json!({"name":format!("tool_{index}"),"executor_id":"e".repeat(36),
                 "executor_generation":9_007_199_254_740_991u64,"revision_sha256":"f".repeat(64)}))
             .collect::<Vec<_>>()});

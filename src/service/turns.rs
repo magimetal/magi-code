@@ -478,6 +478,7 @@ pub(super) struct ServiceTurnSink {
     assistant_text: String,
     activity: ServiceActivitySender,
     persistent: bool,
+    persistent_assistant_budget: usize,
     output_limit_exceeded: bool,
 }
 
@@ -502,6 +503,7 @@ impl ServiceTurnSink {
             turn_id,
             assistant_text: String::new(),
             persistent: false,
+            persistent_assistant_budget: 20_000,
             output_limit_exceeded: false,
         }
     }
@@ -549,9 +551,10 @@ impl AgentOutputSink for ServiceTurnSink {
             self.output_limit_exceeded = true;
             anyhow::bail!("assistant output exceeds the service terminal envelope limit");
         }
-        // Reserve 4 KiB for worst-case identities, counters and enclosing snapshot fields.
-        // Escaped text, not raw UTF-8 size, determines the remaining snapshot budget.
-        if self.persistent && serde_json::to_vec(&candidate)?.len() > 20_000 {
+        // Admission reserves the immutable manifest in this same encoded snapshot budget.
+        if self.persistent
+            && serde_json::to_vec(&candidate)?.len() > self.persistent_assistant_budget
+        {
             self.output_limit_exceeded = true;
             anyhow::bail!("assistant output exceeds the service snapshot limit");
         }
@@ -629,6 +632,16 @@ fn run_turn_worker(job: TurnWorkerJob) {
         turn_id.clone(),
     );
     sink.persistent = job.settings_captured_at_admission;
+    if sink.persistent {
+        let manifest = job
+            .runtime
+            .application
+            .as_ref()
+            .map(|(captured, _)| captured.manifest());
+        sink.persistent_assistant_budget =
+            super::protocol::persistent_assistant_budget(manifest.as_ref())
+                .expect("persistent manifest budget checked before turn admission");
+    }
     {
         let mut order = sink
             .activity
@@ -920,10 +933,34 @@ mod tests {
             settings: Settings::default(),
             instructions: Vec::new(),
             skills: SkillDiscovery::default(),
+            discovered_skill_names: Vec::new(),
             session_manager: SessionManager::new(paths.sessions),
             cwd: temp.path().to_path_buf(),
             mcp: None,
         })
+    }
+
+    #[test]
+    fn persistent_manifest_reservation_rejects_delta_without_losing_accepted_text() {
+        let manifest = serde_json::json!({"resources":[{"name":"x".repeat(17_000)}]});
+        let budget = super::super::protocol::persistent_assistant_budget(Some(&manifest)).unwrap();
+        let (sender, receiver) = bounded(4);
+        let mut sink =
+            ServiceTurnSink::new(sender, "request".into(), "session".into(), "turn".into());
+        sink.persistent = true;
+        sink.persistent_assistant_budget = budget;
+        // Quotes cost two encoded bytes each, unlike ordinary UTF-8 characters.
+        let accepted = "\"".repeat((budget - 2) / 2);
+        sink.assistant_delta(&accepted).unwrap();
+        assert!(sink.assistant_delta("\"").is_err());
+        assert_eq!(sink.assistant_text(), accepted);
+        assert_eq!(receiver.len(), 1);
+        assert!(
+            super::super::protocol::persistent_assistant_budget(Some(
+                &serde_json::json!({"resources":"\u{0000}".repeat(3_000)})
+            ))
+            .is_err()
+        );
     }
 
     #[test]

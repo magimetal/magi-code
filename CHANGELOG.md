@@ -8,7 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Added limited Unix-v2 application callback profiles with session-scoped tools and skills, safe source-file capture, immutable resource revisions and explicit authorization, accepted attribution, authenticated reconnect, secret rotation, idle expiry, bounded turn evidence, and real-daemon tests; full RFC wire conformance remains incomplete.
+- Added the Unix-v2 `application_resources_v1` profile with session tools and skills, safe source capture, immutable revision authorization and manifests, authenticated reconnect, secret rotation, idle expiry, bounded evidence, and real-daemon tests. Linux and Companion delivery verification remain pending.
 - Added opt-in mixed-card rendering profiles for 30,000 activity nodes and explicitly supplied private session copies, with bounded reads and aggregate-only output.
 - Added a Codex quota indicator before the prompt's model controls, showing weekly usage for Pro and five-hour usage for other plans, with activity-gated five-minute refreshes.
 - Added Codex-backed `web` search using the active `openai-codex` model and existing login; other providers continue to use Exa.
@@ -27,7 +27,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
-- Recorded the approved RFC-0003 direction for v2 application-executed tools and session skills, including bounded callback waits and scoped executor reconnect; runtime implementation remains incomplete.
+- Published the application-resource wire contract and updated RFC-0003 with implemented decisions, limits, and remaining cross-application verification.
 - Updated the application-service guide with persistent Unix v2 launch, reconnect, control, and ownership behavior; clarified stdio v1 cancellation, persistence failures, errors, and turn limits.
 - Corrected feature documentation for settings, replay limits, tool safety, hooks, retries, direct shell commands, provider logout, daemon versions, and color behavior; repaired benchmark commands, artifact guidance, and feature index coverage.
 - Recorded release-build CPU, memory, input-to-terminal-output, and mixed-session rendering baselines with website-ready JSON, loading costs, and measurement limits.

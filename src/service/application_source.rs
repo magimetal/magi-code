@@ -6,7 +6,7 @@ use super::*;
 #[serde(deny_unknown_fields)]
 struct SourceRegistration {
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    expected_registry_revision: Option<String>,
+    expected_revision: Option<String>,
     resource: SourceResource,
 }
 #[derive(Deserialize)]
@@ -103,7 +103,7 @@ pub(in crate::service) fn prepare_source(
         }
     };
     Ok(PreparedSource {
-        payload: json!({"expected_registry_revision":registration.expected_registry_revision,"resource":body}),
+        payload: json!({"expected_revision":registration.expected_revision,"resource":body}),
         descriptor,
         content: Arc::from(content),
     })

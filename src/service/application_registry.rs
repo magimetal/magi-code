@@ -1,8 +1,8 @@
-//! Limited, explicitly negotiated memory-only session callback registry.
+//! Source-only, memory-only session registry for the application resource profile.
+use super::super::persistent::valid_id;
 use super::*;
 use std::sync::Weak;
 
-pub(in crate::service) const SESSION_PROFILE: &str = "application_callbacks_session_v1";
 pub(in crate::service) const RESOURCE_METHODS: [&str; 4] = [
     "session.resources.register",
     "session.resources.list",
@@ -33,11 +33,6 @@ impl Resource {
             Self::Skill { name, .. } => name,
         }
     }
-    fn descriptor(&self) -> Value {
-        let bytes = serde_json::to_vec(self).expect("serializable resource");
-        json!({"name":self.name(),"kind":match self {Self::Tool {..}=>"tool",Self::Skill {..}=>"skill"},
-            "revision_sha256":crate::hex::lower_hex(Sha256::digest(&bytes)),"captured_bytes":bytes.len()})
-    }
 }
 struct Snapshot {
     revision: String,
@@ -48,15 +43,16 @@ struct Snapshot {
 }
 impl Snapshot {
     fn descriptors(&self) -> Vec<Value> {
-        self.resources
+        let mut entries: Vec<_> = self
+            .sources
             .values()
-            .map(|resource| {
-                self.sources.get(resource.name()).map_or_else(
-                    || resource.descriptor(),
-                    |(descriptor, _)| descriptor.clone(),
-                )
-            })
-            .collect()
+            .map(|(descriptor, _)| descriptor.clone())
+            .collect();
+        entries.sort_by(|left, right| {
+            (left["kind"].as_str(), left["name"].as_str())
+                .cmp(&(right["kind"].as_str(), right["name"].as_str()))
+        });
+        entries
     }
 }
 #[derive(Default)]
@@ -70,20 +66,19 @@ pub(in crate::service) struct Registry {
 #[serde(deny_unknown_fields)]
 struct Register {
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    expected_registry_revision: Option<String>,
+    expected_revision: Option<String>,
     resource: Resource,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Unregister {
-    expected_registry_revision: String,
-    name: String,
+    expected_revision: String,
+    resource_id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Clear {
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    expected_registry_revision: Option<String>,
+    expected_registry_revision: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +88,7 @@ struct Selection {
     executor_id: Option<String>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     executor_generation: Option<u64>,
-    tool_authorizations: Option<Vec<ToolAuthorization>>,
+    tool_authorizations: Vec<ToolAuthorization>,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -107,7 +102,7 @@ struct ToolAuthorization {
 pub(in crate::service) struct CapturedTurn {
     turns: Vec<InlineTurn>,
     pub skill: Option<Arc<str>>,
-    snapshot: Option<Arc<Snapshot>>,
+    snapshot: Arc<Snapshot>,
     accepted_controller: Option<Value>,
 }
 impl CapturedTurn {
@@ -121,56 +116,32 @@ impl CapturedTurn {
         }
         Ok(())
     }
-    pub fn inline(turn: InlineTurn) -> Self {
-        Self {
-            skill: turn.skill.clone(),
-            turns: vec![turn],
-            snapshot: None,
-            accepted_controller: None,
-        }
-    }
     pub fn validate_catalog(
         &self,
         runtime: &super::super::runtime::ServiceRuntime,
     ) -> Result<(), Code> {
-        if let Some(snapshot) = &self.snapshot {
-            for name in snapshot.resources.keys() {
-                validate_catalog_name(name, runtime)?;
-            }
-        } else {
-            for turn in &self.turns {
-                turn.validate_catalog(runtime)?;
-            }
+        for name in self.snapshot.resources.keys() {
+            validate_catalog_name(name, runtime)?;
         }
         Ok(())
     }
     /// Called only by the coordinator after preparation and authority revalidation.
     pub fn accept_controller(mut self, attribution: Value) -> Self {
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| !snapshot.sources.is_empty())
-        {
-            self.accepted_controller = Some(attribution);
-        }
+        self.accepted_controller = Some(attribution);
         self
     }
     pub fn manifest(&self) -> Value {
-        match &self.snapshot {
-            None => self.turns[0].manifest(),
-            Some(snapshot) => {
-                let mut manifest = json!({"profile":SESSION_PROFILE,"registry_revision":snapshot.revision,
+        let snapshot = &self.snapshot;
+        let mut manifest = json!({"profile":PROFILE,"registry_revision":snapshot.revision,
                     "resources":snapshot.descriptors(),
                     "tools":self.turns.iter().map(InlineTurn::manifest).collect::<Vec<_>>() });
-                if let Some(controller) = &self.accepted_controller {
-                    manifest["accepted_controller"] = controller.clone();
-                    manifest["accepted_executor"] = self.turns.first().map_or(Value::Null, |turn| {
+        if let Some(controller) = &self.accepted_controller {
+            manifest["accepted_controller"] = controller.clone();
+            manifest["accepted_executor"] = self.turns.first().map_or(Value::Null, |turn| {
                         json!({"executor_id":turn.executor_id,"executor_generation":turn.executor_generation})
                     });
-                }
-                manifest
-            }
         }
+        manifest
     }
     pub fn tools(
         &self,
@@ -208,11 +179,13 @@ pub(super) fn validate_catalog_name(
     runtime: &super::super::runtime::ServiceRuntime,
 ) -> Result<(), Code> {
     if runtime
-        .skills
-        .skills
-        .keys()
+        .discovered_skill_names
+        .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(name))
         || crate::config::disabled_tool_names_from_settings(&runtime.settings)
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(name))
+        || crate::config::disabled_skill_names_from_settings(&runtime.settings)
             .iter()
             .any(|candidate| candidate.eq_ignore_ascii_case(name))
     {
@@ -235,12 +208,64 @@ pub(super) fn validate_resource_name(name: &str) -> Result<(), Code> {
     Ok(())
 }
 impl Registry {
+    fn validate_expected_resource_revision(
+        &self,
+        session: &str,
+        payload: &Value,
+    ) -> Result<(), Code> {
+        let expected = payload
+            .get("expected_revision")
+            .ok_or(Code::InvalidPayload)?;
+        if !expected.is_null() && !expected.as_str().is_some_and(valid_id) {
+            return Err(Code::InvalidPayload);
+        }
+        let name = payload["resource"]["name"]
+            .as_str()
+            .or_else(|| payload["resource"]["contract"]["name"].as_str())
+            .ok_or(Code::InvalidPayload)?;
+        let previous = self
+            .sessions
+            .get(session)
+            .and_then(|snapshot| snapshot.sources.get(name));
+        match previous {
+            Some((descriptor, _))
+                if descriptor["revision_id"] == *expected
+                    && descriptor["kind"] == payload["resource"]["kind"] =>
+            {
+                Ok(())
+            }
+            None if expected.is_null() => Ok(()),
+            _ => Err(Code::Conflict),
+        }
+    }
+    fn ensure_session(&mut self, session: &str) -> Result<(), Code> {
+        if self.sessions.contains_key(session) {
+            return Ok(());
+        }
+        self.retained.retain(|snapshot| snapshot.strong_count() > 0);
+        if self.sessions.len() >= 256 || self.retained.len() >= MAX_SNAPSHOTS {
+            return Err(Code::LimitExceeded);
+        }
+        let snapshot = Arc::new(Snapshot {
+            revision: uuid::Uuid::new_v4().to_string(),
+            resources: BTreeMap::new(),
+            sources: BTreeMap::new(),
+            bytes: 0,
+            skill: None,
+        });
+        self.retained.push(Arc::downgrade(&snapshot));
+        self.sessions.insert(session.to_owned(), snapshot);
+        Ok(())
+    }
     /// Only the coordinator knows whether an older revision is pinned by work.
     pub fn expire_idle(&mut self, now: Instant, protected: impl Fn(&str) -> bool) {
-        self.sessions.retain(|session, _| {
+        self.sessions.retain(|session, snapshot| {
             if protected(session) {
                 self.idle_since.remove(session);
                 return true;
+            }
+            if snapshot.resources.is_empty() {
+                return false;
             }
             let since = self.idle_since.entry(session.clone()).or_insert(now);
             now.saturating_duration_since(*since) < REGISTRY_IDLE_TIMEOUT
@@ -258,16 +283,7 @@ impl Registry {
         if self.source_capture_reserved {
             return Err(Code::ConfigurationBusy);
         }
-        let expected = payload
-            .get("expected_registry_revision")
-            .ok_or(Code::InvalidPayload)?;
-        let current = self
-            .sessions
-            .get(session)
-            .map_or(Value::Null, |snapshot| json!(snapshot.revision));
-        if expected != &current {
-            return Err(Code::InvalidPayload);
-        }
+        self.validate_expected_resource_revision(session, payload)?;
         let snapshots: Vec<_> = self.retained.iter().filter_map(Weak::upgrade).collect();
         // Keep staging charged even if removals create new snapshots beside pinned revisions.
         if snapshots
@@ -299,6 +315,11 @@ impl Registry {
         payload: &Value,
         runtime: &super::super::runtime::ServiceRuntime,
     ) -> Result<Value, Code> {
+        #[cfg(test)]
+        if method == "session.resources.register" {
+            return self.publish_source(session, prepare_source(payload, runtime)?, runtime,
+                json!({"instance_id":"test-instance","connection_id":"test-connection","operation_id":"test-operation","grant_generation":1}));
+        }
         self.route_captured(session, method, payload, runtime, None)
     }
     pub fn publish_source(
@@ -330,12 +351,11 @@ impl Registry {
             if payload != &json!({}) {
                 return Err(Code::InvalidPayload);
             }
-            return Ok(match self.sessions.get(session) {
-                Some(snapshot) => {
-                    json!({"registry_revision":snapshot.revision,"entries":snapshot.descriptors()})
-                }
-                None => json!({"registry_revision":null,"entries":[]}),
-            });
+            self.ensure_session(session)?;
+            let snapshot = &self.sessions[session];
+            return Ok(
+                json!({"registry_revision":snapshot.revision,"entries":snapshot.descriptors()}),
+            );
         }
         let mut resources = self
             .sessions
@@ -348,9 +368,12 @@ impl Registry {
             .map(|snapshot| snapshot.sources.clone())
             .unwrap_or_default();
         let mut registered_entry = None;
-        let expected = match method {
+        let mut response_details = json!({});
+        match method {
             "session.resources.register" => {
                 let params: Register = decode(payload)?;
+                self.validate_expected_resource_revision(session, payload)?;
+                let _expected_revision = params.expected_revision;
                 validate_resource_name(params.resource.name())?;
                 validate_catalog_name(params.resource.name(), runtime)?;
                 match &params.resource {
@@ -369,47 +392,48 @@ impl Registry {
                     }
                 }
                 let name = params.resource.name().to_owned();
-                if let Some((mut descriptor, content)) = captured {
-                    if let Some((previous, _)) = sources.get(&name) {
-                        if previous["kind"] != descriptor["kind"] {
-                            return Err(Code::InvalidPayload);
-                        }
-                        descriptor["resource_id"] = previous["resource_id"].clone();
-                    }
-                    registered_entry = Some(descriptor.clone());
-                    sources.insert(name, (descriptor, content));
-                } else {
-                    // Do not silently remove exact-source identity through the legacy shape.
-                    if sources.contains_key(&name) {
-                        return Err(Code::InvalidPayload);
-                    }
+                let (mut descriptor, content) = captured.ok_or(Code::InvalidPayload)?;
+                if let Some((previous, _)) = sources.get(&name) {
+                    descriptor["resource_id"] = previous["resource_id"].clone();
                 }
+                registered_entry = Some(descriptor.clone());
+                sources.insert(name, (descriptor, content));
                 resources.insert(params.resource.name().to_owned(), params.resource);
-                params.expected_registry_revision
             }
             "session.resources.unregister" => {
                 let params: Unregister = decode(payload)?;
-                if resources.remove(&params.name).is_none() {
+                if !valid_id(&params.resource_id) || !valid_id(&params.expected_revision) {
                     return Err(Code::InvalidPayload);
                 }
-                sources.remove(&params.name);
-                Some(params.expected_registry_revision)
+                let name = sources
+                    .iter()
+                    .find(|(_, (descriptor, _))| descriptor["resource_id"] == params.resource_id)
+                    .map(|(name, _)| name.clone())
+                    .ok_or(Code::ResourceNotFound)?;
+                if sources[&name].0["revision_id"] != params.expected_revision {
+                    return Err(Code::Conflict);
+                }
+                resources.remove(&name);
+                sources.remove(&name);
+                response_details = json!({"resource_id":params.resource_id,"removed_revision":params.expected_revision});
             }
             "session.resources.clear" => {
                 let params: Clear = decode(payload)?;
+                if !valid_id(&params.expected_registry_revision) {
+                    return Err(Code::InvalidPayload);
+                }
+                let snapshot = self.sessions.get(session).ok_or(Code::Conflict)?;
+                if snapshot.revision != params.expected_registry_revision {
+                    return Err(Code::Conflict);
+                }
+                if resources.is_empty() {
+                    return Ok(json!({"registry_revision":snapshot.revision,"removed_count":0}));
+                }
+                response_details = json!({"removed_count":resources.len()});
                 resources.clear();
                 sources.clear();
-                params.expected_registry_revision
             }
             _ => return Err(Code::UnsupportedOperation),
-        };
-        if self.sessions.get(session).map(|s| s.revision.as_str()) != expected.as_deref() {
-            return Err(Code::InvalidPayload);
-        }
-        if resources.is_empty() {
-            self.sessions.remove(session);
-            self.idle_since.remove(session);
-            return Ok(json!({"registry_revision":null}));
         }
         let bytes = serde_json::to_vec(&resources)
             .map_err(|_| Code::InternalError)?
@@ -422,14 +446,6 @@ impl Registry {
             .values()
             .filter(|r| matches!(r, Resource::Tool { .. }))
             .count();
-        let source_tools = sources
-            .values()
-            .filter(|(descriptor, _)| descriptor["kind"] == "tool")
-            .count();
-        // Legacy tools have no source identity. Do not permit a partly authorized tool set.
-        if !sources.is_empty() && source_tools != tools {
-            return Err(Code::InvalidPayload);
-        }
         let skill_bytes: usize = resources
             .values()
             .map(|r| match r {
@@ -470,11 +486,14 @@ impl Registry {
             .map(|s| s.resources.len())
             .sum();
         // Reserve replacement peak as well as snapshots pinned by admission/active workers.
-        if self.retained.len() >= MAX_SNAPSHOTS
-            || retained_bytes + bytes + usize::from(self.source_capture_reserved) * 131072
-                > MAX_BYTES
-            || retained_resources + resources.len() + usize::from(self.source_capture_reserved)
-                > 1024
+        if (!resources.is_empty()
+            && (self.retained.len() >= MAX_SNAPSHOTS
+                || retained_bytes + bytes + usize::from(self.source_capture_reserved) * 131072
+                    > MAX_BYTES
+                || retained_resources
+                    + resources.len()
+                    + usize::from(self.source_capture_reserved)
+                    > 1024))
             || (!self.sessions.contains_key(session) && self.sessions.len() >= 256)
         {
             return Err(Code::LimitExceeded);
@@ -486,7 +505,8 @@ impl Registry {
             bytes,
             skill,
         });
-        let mut response = json!({"registry_revision":snapshot.revision});
+        let mut response = response_details;
+        response["registry_revision"] = json!(snapshot.revision);
         if let Some(entry) = registered_entry {
             response["entry"] = entry;
         }
@@ -530,11 +550,8 @@ impl ApplicationState {
                     .into(),
             })
             .collect();
-        if !snapshot.sources.is_empty() || selection.tool_authorizations.is_some() {
-            let supplied = selection
-                .tool_authorizations
-                .as_ref()
-                .ok_or(Code::InvalidPayload)?;
+        {
+            let supplied = &selection.tool_authorizations;
             if supplied.len() != expected.len()
                 || expected.iter().any(|entry| {
                     supplied
@@ -593,7 +610,7 @@ impl ApplicationState {
         Ok(CapturedTurn {
             turns,
             skill,
-            snapshot: Some(Arc::clone(snapshot)),
+            snapshot: Arc::clone(snapshot),
             accepted_controller: None,
         })
     }

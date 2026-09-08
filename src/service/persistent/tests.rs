@@ -6,6 +6,8 @@ mod application_profile_tests;
 mod auth_tests;
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
+#[path = "manifest_tests.rs"]
+mod manifest_tests;
 
 use super::*;
 use crate::service::{
@@ -43,6 +45,7 @@ fn runtime_at_path(root: &std::path::Path) -> Arc<ServiceRuntime> {
         settings: Settings::default(),
         instructions: vec![],
         skills: SkillDiscovery::default(),
+        discovered_skill_names: Vec::new(),
         session_manager: SessionManager::new(paths.sessions),
         cwd: root.to_owned(),
         mcp: None,

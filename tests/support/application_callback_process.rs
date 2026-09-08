@@ -9,9 +9,9 @@ struct Client {
 }
 impl Client {
     fn connect(context: &Value) -> Self {
-        Self::connect_profile(context, "application_callbacks_inline_v1")
+        Self::connect_profile(context, "application_resources_v1")
     }
-    fn connect_profile(context: &Value, profile: &str) -> Self {
+    fn connect_v2(context: &Value, profiles: &[&str]) -> Self {
         let (reader, _) = hello(
             Path::new(context["socket"].as_str().unwrap()),
             context,
@@ -28,9 +28,15 @@ impl Client {
             Value::Null,
             Value::Null,
             None,
-            json!({"supported_protocol_versions":[2],"requested_capabilities":[profile]}),
+            json!({"supported_protocol_versions":[2],"requested_capabilities":profiles}),
         );
         assert!(init["error"].is_null(), "{init}");
+        client.identity = init;
+        client
+    }
+    fn connect_profile(context: &Value, profile: &str) -> Self {
+        let client = Self::connect_v2(context, &[profile]);
+        let init = &client.identity;
         let capabilities = &init["payload"]["capabilities"];
         assert_eq!(capabilities["negotiated_capabilities"], json!([profile]));
         assert_eq!(
@@ -47,7 +53,6 @@ impl Client {
             ])
         );
         assert_eq!(capabilities["application_callbacks"]["redispatch"], false);
-        client.identity = init;
         client
     }
     fn call(
@@ -80,6 +85,19 @@ impl Client {
             self.events.push(read_record(&mut self.reader));
         }
     }
+}
+
+fn assert_executor_operation_status(client: &mut Client, operation: &str, expected: Value) {
+    let lookup = client.call(
+        "operation.lookup",
+        Value::Null,
+        Value::Null,
+        None,
+        json!({"target_instance_id":client.identity["instance_id"],"operation_id":operation}),
+    );
+    assert!(lookup["error"].is_null(), "{lookup}");
+    assert_eq!(lookup["payload"]["state"], "terminal", "{lookup}");
+    assert_eq!(lookup["payload"]["result"], expected, "{lookup}");
 }
 
 fn mock_provider(request_count: usize) -> (String, thread::JoinHandle<Vec<Value>>) {
@@ -250,9 +268,18 @@ fn callback_process_scenario(return_result: bool) {
     );
     let control = json!({"grant_id":claim["payload"]["grant_id"],"generation":claim["payload"]["generation"]});
     let schema = json!({"type":"object","properties":{"name":{"type":"string","maxLength":100}},"required":["name"],"additionalProperties":false});
+    let retired = first.call("turn.start", session.clone(), control.clone(), Some("retired-inline"), json!({"prompt":"Reject inline tool.","application":{"executor_id":executor,"executor_generation":1,"tool":{}}}));
+    assert_eq!(retired["error"]["code"], "invalid_payload");
+    let registered = first.call("session.resources.register", session.clone(), control.clone(), Some("register-tool"), json!({"expected_revision":null,
+        "resource":{"kind":"tool","name":"client_greeting","description":"Return the application's greeting","source":{"kind":"inline","content":json!({"input_schema":schema,"output_schema":schema,"timeout_ms":if return_result {10000} else {2000}}).to_string()}}}));
+    assert!(registered["error"].is_null(), "{registered}");
+    let entry = &registered["payload"]["entry"];
+    let skill = first.call("session.resources.register", session.clone(), control.clone(), Some("register-skill"), json!({"expected_revision":null,
+        "resource":{"kind":"skill","name":"greeting_instructions","description":"Instructions","source":{"kind":"inline","content":"Use the client_greeting tool for every greeting. Do not invent a greeting."}}}));
+    assert!(skill["error"].is_null(), "{skill}");
     let accepted = first.call("turn.start", session.clone(), control, Some("start"), json!({"prompt":"Call client_greeting for Ada.","application":{
-        "executor_id":executor,"executor_generation":1,"skill":"Use the client_greeting tool for every greeting. Do not invent a greeting.",
-        "tool":{"name":"client_greeting","description":"Return the application's greeting","input_schema":schema,"output_schema":schema,"timeout_ms":if return_result {10000} else {2000}}
+        "executor_id":executor,"executor_generation":1,"expected_registry_revision":skill["payload"]["registry_revision"],
+        "tool_authorizations":[{"resource_id":entry["resource_id"],"revision_id":entry["revision_id"],"revision_sha256":entry["revision_sha256"]}]
     }}));
     assert!(accepted["error"].is_null(), "{accepted}");
     assert_eq!(accepted["payload"]["status"], "accepted");
@@ -311,7 +338,39 @@ fn callback_process_scenario(return_result: bool) {
             .get("arguments")
             .is_none()
     );
-    let result = json!({"executor_id":executor,"executor_generation":2,"turn_id":call["payload"]["turn_id"],"call_id":call["payload"]["call_id"],"revision_sha256":call["payload"]["revision_sha256"],"outcome":{"status":"success","value":{"name":greeting}}});
+    let mut observer = Client::connect_v2(&context, &[]);
+    assert!(
+        observer.identity["payload"]["capabilities"]
+            .get("negotiated_capabilities")
+            .is_none()
+    );
+    // This socket has neither the resource profile nor executor authority.
+    // A real pending callback remains visible only to the authorized resume above.
+    for (operation, expected) in [
+        (
+            "issue",
+            json!({"status":"completed","executor_id":executor,"executor_generation":1}),
+        ),
+        (
+            "confirm",
+            json!({"status":"completed","executor_id":executor,"executor_generation":1}),
+        ),
+        (
+            "rotate",
+            json!({"status":"rotation_pending","executor_id":executor,"executor_generation":1,"pending_timeout_ms":60000}),
+        ),
+        (
+            "rotate-confirm",
+            json!({"status":"rotation_confirmed","executor_id":executor,"executor_generation":1}),
+        ),
+        (
+            "resume",
+            json!({"status":"completed","executor_id":executor,"executor_generation":2}),
+        ),
+    ] {
+        assert_executor_operation_status(&mut observer, operation, expected);
+    }
+    let result = json!({"executor_id":executor,"executor_generation":2,"turn_id":call["payload"]["turn_id"],"call_id":call["payload"]["call_id"],"resource_id":call["payload"]["resource_id"],"revision_id":call["payload"]["revision_id"],"revision_sha256":call["payload"]["revision_sha256"],"outcome":{"status":"success","value":{"name":greeting}}});
     let invalid = second.call(
         "turn.application_tool_result",
         session.clone(),
@@ -364,14 +423,15 @@ fn callback_process_scenario(return_result: bool) {
             .iter()
             .any(|event| event["event"] == "turn.application_tool_call")
     );
-    let lookup = second.call(
-        "operation.lookup",
+    let released = second.call(
+        "executor.release",
         Value::Null,
         Value::Null,
-        None,
-        json!({"target_instance_id":second.identity["instance_id"],"operation_id":"issue"}),
+        Some("release"),
+        json!({"executor_id":executor,"executor_generation":2}),
     );
-    assert!(!lookup.to_string().contains(secret.as_str().unwrap()));
+    assert!(released["error"].is_null(), "{released}");
+    assert_executor_operation_status(&mut observer, "release", json!({"status":"released"}));
     let mut records = String::new();
     collect_records(&fixture.root.join("sessions"), &mut records);
     assert!(!records.contains(secret.as_str().unwrap()));
@@ -417,7 +477,7 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     )
     .unwrap();
     let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
-    let mut client = Client::connect_profile(&context, "application_callbacks_session_v1");
+    let mut client = Client::connect(&context);
     let issued = client.call(
         "executor.create",
         Value::Null,
@@ -451,7 +511,6 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     );
     let control = json!({"grant_id":claim["payload"]["grant_id"],"generation":claim["payload"]["generation"]});
     let schema = json!({"type":"object","properties":{"name":{"type":"string","maxLength":100}},"required":["name"],"additionalProperties":false});
-    let mut revision = Value::Null;
     let mut authorizations = Vec::new();
     let source = json!({"input_schema":schema,"output_schema":schema}).to_string();
     fs::write(
@@ -465,10 +524,9 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     )
     .unwrap();
     for name in ["client_first", "client_second"] {
-        let response = client.call("session.resources.register", session.clone(), control.clone(), Some(name), json!({"expected_registry_revision":revision,
+        let response = client.call("session.resources.register", session.clone(), control.clone(), Some(name), json!({"expected_revision":null,
             "resource":{"kind":"tool","name":name,"description":"captured original contract","source":{"kind":"workspace_file","path":"private-source-contract.json"}}}));
         assert!(response["error"].is_null(), "{response}");
-        revision = response["payload"]["registry_revision"].clone();
         let entry = &response["payload"]["entry"];
         use sha2::{Digest, Sha256};
         assert_eq!(
@@ -482,11 +540,11 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         );
         authorizations.push(json!({"resource_id":entry["resource_id"],"revision_id":entry["revision_id"],"revision_sha256":entry["revision_sha256"]}));
     }
-    let registered = client.call("session.resources.register", session.clone(), control.clone(), Some("skill"), json!({"expected_registry_revision":revision,
+    let registered = client.call("session.resources.register", session.clone(), control.clone(), Some("skill"), json!({"expected_revision":null,
         "resource":{"kind":"skill","name":"captured_instructions","description":"Instructions","source":{"kind":"workspace_file","path":"private-source-instructions.txt"}}}));
     assert!(registered["error"].is_null(), "{registered}");
-    revision = registered["payload"]["registry_revision"].clone();
-    let mut foreign = Client::connect_profile(&context, "application_callbacks_session_v1");
+    let mut revision = registered["payload"]["registry_revision"].clone();
+    let mut foreign = Client::connect(&context);
     for (method, operation, payload) in [
         ("session.resources.list", None, json!({})),
         (
@@ -560,6 +618,13 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
             .len(),
         2
     );
+    let lookup = client.call("operation.lookup", Value::Null, Value::Null, None,
+        json!({"target_instance_id":accepted["instance_id"],"operation_id":accepted["operation_id"]}));
+    assert_eq!(lookup["payload"]["state"], "accepted");
+    assert_eq!(
+        lookup["payload"]["result"]["application_manifest"],
+        *manifest
+    );
     observed_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     fs::write(
         fixture.workspace.join("private-source-contract.json"),
@@ -571,26 +636,31 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         "MUTATED_FILE_INSTRUCTIONS",
     )
     .unwrap();
-    for name in ["client_first", "client_second", "captured_instructions"] {
+    for (name, entry) in [
+        ("client_first", &authorizations[0]),
+        ("client_second", &authorizations[1]),
+        ("captured_instructions", &registered["payload"]["entry"]),
+    ] {
         let removed = client.call(
             "session.resources.unregister",
             session.clone(),
             control.clone(),
             Some(&format!("remove-{name}")),
-            json!({"expected_registry_revision":revision,"name":name}),
+            json!({"resource_id":entry["resource_id"],"expected_revision":entry["revision_id"]}),
         );
         assert!(removed["error"].is_null(), "{removed}");
         revision = removed["payload"]["registry_revision"].clone();
     }
     let new_schema = json!({"type":"object","properties":{"changed":{"type":"boolean"}},"required":["changed"],"additionalProperties":false});
+    let mut replacement_tool = Value::Null;
     for (operation, resource) in [
         (
             "new-tool",
-            json!({"kind":"tool","contract":{"name":"client_second","description":"replacement contract","input_schema":new_schema,"output_schema":new_schema}}),
+            json!({"kind":"tool","name":"client_second","description":"replacement contract","source":{"kind":"inline","content":json!({"input_schema":new_schema,"output_schema":new_schema}).to_string()}}),
         ),
         (
             "new-skill",
-            json!({"kind":"skill","name":"captured_instructions","description":"Instructions","content":"REPLACEMENT_CAPTURED_INSTRUCTIONS"}),
+            json!({"kind":"skill","name":"captured_instructions","description":"Instructions","source":{"kind":"inline","content":"REPLACEMENT_CAPTURED_INSTRUCTIONS"}}),
         ),
     ] {
         let response = client.call(
@@ -598,10 +668,14 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
             session.clone(),
             control.clone(),
             Some(operation),
-            json!({"expected_registry_revision":revision,"resource":resource}),
+            json!({"expected_revision":null,"resource":resource}),
         );
         assert!(response["error"].is_null(), "{response}");
         revision = response["payload"]["registry_revision"].clone();
+        if operation == "new-tool" {
+            let entry = &response["payload"]["entry"];
+            replacement_tool = json!({"resource_id":entry["resource_id"],"revision_id":entry["revision_id"],"revision_sha256":entry["revision_sha256"]});
+        }
     }
     release_tx.send(()).unwrap();
     let mut names = Vec::new();
@@ -648,6 +722,14 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     assert_eq!(names, ["client_first", "client_second"]);
     let terminal = client.event("turn.terminal");
     assert_eq!(terminal["payload"]["status"], "completed", "{terminal}");
+    assert_eq!(terminal["payload"]["application_manifest"], *manifest);
+    let lookup = client.call("operation.lookup", Value::Null, Value::Null, None,
+        json!({"target_instance_id":accepted["instance_id"],"operation_id":accepted["operation_id"]}));
+    assert_eq!(lookup["payload"]["state"], "terminal");
+    assert_eq!(
+        lookup["payload"]["result"]["application_manifest"],
+        *manifest
+    );
     let evidence = client.call(
         "turn.application_evidence",
         session.clone(),
@@ -665,7 +747,9 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         assert_eq!(call["status"], "succeeded");
         assert_eq!(call["external_effects"], "reported");
         assert_eq!(call["executor_generation"], 1);
-        assert_eq!(call.as_object().unwrap().len(), 10);
+        assert_eq!(call.as_object().unwrap().len(), 12);
+        assert!(call["wait_kind"].is_null());
+        assert!(call["remaining_ms"].is_null());
     }
     for secret in [
         "original-schema-result",
@@ -681,7 +765,7 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         control.clone(),
         Some("later"),
         json!({"prompt":"Describe the current resources.","application":{
-        "expected_registry_revision":revision,"executor_id":executor,"executor_generation":1}}),
+        "expected_registry_revision":revision,"executor_id":executor,"executor_generation":1,"tool_authorizations":[replacement_tool]}}),
     );
     assert!(later["error"].is_null(), "{later}");
     let terminal = client.event("turn.terminal");
@@ -691,7 +775,7 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         session.clone(),
         control.clone(),
         Some("remove-replacement"),
-        json!({"expected_registry_revision":revision,"name":"client_second"}),
+        json!({"resource_id":replacement_tool["resource_id"],"expected_revision":replacement_tool["revision_id"]}),
     );
     assert!(removed["error"].is_null(), "{removed}");
     revision = removed["payload"]["registry_revision"].clone();
@@ -701,7 +785,7 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         control.clone(),
         Some("skill-only"),
         json!({"prompt":"Use only the instructions.","application":{
-        "expected_registry_revision":revision,"executor_id":null,"executor_generation":null}}),
+        "expected_registry_revision":revision,"executor_id":null,"executor_generation":null,"tool_authorizations":[]}}),
     );
     assert!(skill_only["error"].is_null(), "{skill_only}");
     let terminal = client.event("turn.terminal");
@@ -734,7 +818,7 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     );
     assert!(detached["error"].is_null(), "{detached}");
     drop(client);
-    let mut client = Client::connect_profile(&context, "application_callbacks_session_v1");
+    let mut client = Client::connect(&context);
     let reclaimed = client.call(
         "session.claim",
         session.clone(),
@@ -743,6 +827,10 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         json!({}),
     );
     assert!(reclaimed["error"].is_null(), "{reclaimed}");
+    assert_eq!(
+        reclaimed["payload"]["snapshot"]["terminal"]["application_manifest"],
+        skill_only["payload"]["application_manifest"]
+    );
     let control = json!({"grant_id":reclaimed["payload"]["grant_id"],"generation":reclaimed["payload"]["generation"]});
     // Controller-only reconnect reads the original turn without resuming its executor.
     let reconnected = client.call(
@@ -838,118 +926,128 @@ fn collect_records(path: &Path, records: &mut String) {
 }
 
 #[test]
-fn executor_rotation_reconnect_and_secret_free_reconciliation_in_both_profiles() {
-    for profile in [
-        "application_callbacks_inline_v1",
-        "application_callbacks_session_v1",
-    ] {
-        let fixture = Fixture::new();
-        let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
-        let mut first = Client::connect_profile(&context, profile);
-        assert_eq!(
-            first.identity["payload"]["capabilities"]["application_callbacks"]["rotation"],
-            true
-        );
-        let issued = first.call(
-            "executor.create",
+fn executor_rotation_reconnect_and_secret_free_reconciliation() {
+    let profile = "application_resources_v1";
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let mut first = Client::connect_profile(&context, profile);
+    assert_eq!(
+        first.identity["payload"]["capabilities"]["application_callbacks"]["rotation"],
+        true
+    );
+    let issued = first.call(
+        "executor.create",
+        Value::Null,
+        Value::Null,
+        Some("issue"),
+        json!({}),
+    );
+    let executor = issued["payload"]["executor_id"].clone();
+    let old_secret = issued["payload"]["resume_secret"].clone();
+    assert!(
+        first.call(
+            "executor.confirm",
             Value::Null,
             Value::Null,
-            Some("issue"),
-            json!({}),
-        );
-        let executor = issued["payload"]["executor_id"].clone();
-        let old_secret = issued["payload"]["resume_secret"].clone();
-        assert!(
-            first.call(
-                "executor.confirm",
-                Value::Null,
-                Value::Null,
-                Some("confirm"),
-                json!({"executor_id":executor,"resume_secret":old_secret})
-            )["error"]
-                .is_null()
-        );
-        let attachment = json!({"executor_id":executor,"executor_generation":1});
-        let rotated = first.call(
-            "executor.rotate",
-            Value::Null,
-            Value::Null,
-            Some("rotate"),
-            attachment.clone(),
-        );
-        assert!(rotated["error"].is_null());
-        let secret = rotated["payload"]["resume_secret"].clone();
-        assert!(secret.is_string());
-        let replay = first.call(
-            "executor.rotate",
-            Value::Null,
-            Value::Null,
-            Some("rotate"),
-            attachment,
-        );
-        assert_eq!(replay["error"]["code"], "operation_already_known");
-        assert!(!replay.to_string().contains(secret.as_str().unwrap()));
-        let confirmation =
-            json!({"executor_id":executor,"executor_generation":1,"resume_secret":secret});
-        let confirmed = first.call(
-            "executor.rotate_confirm",
-            Value::Null,
-            Value::Null,
-            Some("rotate-confirm"),
-            confirmation.clone(),
-        );
-        assert_eq!(confirmed["payload"]["status"], "rotation_confirmed");
-        let replay = first.call(
-            "executor.rotate_confirm",
-            Value::Null,
-            Value::Null,
-            Some("rotate-confirm"),
-            confirmation,
-        );
-        assert_eq!(replay["error"]["code"], "operation_already_known");
-        assert!(!replay.to_string().contains(secret.as_str().unwrap()));
-        let lookup = first.call(
-            "operation.lookup",
-            Value::Null,
-            Value::Null,
-            None,
-            json!({"target_instance_id":first.identity["instance_id"],"operation_id":"rotate"}),
-        );
-        assert!(lookup["error"].is_null());
-        assert!(!lookup.to_string().contains(secret.as_str().unwrap()));
-        drop(first);
-        let mut second = Client::connect_profile(&context, profile);
-        let rejected = second.call(
-            "executor.resume",
-            Value::Null,
-            Value::Null,
-            Some("old-proof"),
-            json!({"executor_id":executor,"resume_secret":old_secret}),
-        );
-        assert_eq!(rejected["error"]["code"], "stale_connection");
-        let resumed = second.call(
-            "executor.resume",
-            Value::Null,
-            Value::Null,
-            Some("new-proof"),
-            json!({"executor_id":executor,"resume_secret":secret}),
-        );
-        assert!(resumed["error"].is_null());
-        assert_eq!(resumed["payload"]["executor_generation"], 2);
-        assert!(
-            !serde_json::to_string(&second.events)
-                .unwrap()
-                .contains(secret.as_str().unwrap())
-        );
-    }
+            Some("confirm"),
+            json!({"executor_id":executor,"resume_secret":old_secret})
+        )["error"]
+            .is_null()
+    );
+    let attachment = json!({"executor_id":executor,"executor_generation":1});
+    let rotated = first.call(
+        "executor.rotate",
+        Value::Null,
+        Value::Null,
+        Some("rotate"),
+        attachment.clone(),
+    );
+    assert!(rotated["error"].is_null());
+    let secret = rotated["payload"]["resume_secret"].clone();
+    assert!(secret.is_string());
+    let replay = first.call(
+        "executor.rotate",
+        Value::Null,
+        Value::Null,
+        Some("rotate"),
+        attachment,
+    );
+    assert_eq!(replay["error"]["code"], "operation_already_known");
+    assert!(!replay.to_string().contains(secret.as_str().unwrap()));
+    let confirmation =
+        json!({"executor_id":executor,"executor_generation":1,"resume_secret":secret});
+    let confirmed = first.call(
+        "executor.rotate_confirm",
+        Value::Null,
+        Value::Null,
+        Some("rotate-confirm"),
+        confirmation.clone(),
+    );
+    assert_eq!(confirmed["payload"]["status"], "rotation_confirmed");
+    let replay = first.call(
+        "executor.rotate_confirm",
+        Value::Null,
+        Value::Null,
+        Some("rotate-confirm"),
+        confirmation,
+    );
+    assert_eq!(replay["error"]["code"], "operation_already_known");
+    assert!(!replay.to_string().contains(secret.as_str().unwrap()));
+    let lookup = first.call(
+        "operation.lookup",
+        Value::Null,
+        Value::Null,
+        None,
+        json!({"target_instance_id":first.identity["instance_id"],"operation_id":"rotate"}),
+    );
+    assert!(lookup["error"].is_null());
+    assert!(!lookup.to_string().contains(secret.as_str().unwrap()));
+    drop(first);
+    let mut second = Client::connect_profile(&context, profile);
+    let rejected = second.call(
+        "executor.resume",
+        Value::Null,
+        Value::Null,
+        Some("old-proof"),
+        json!({"executor_id":executor,"resume_secret":old_secret}),
+    );
+    assert_eq!(rejected["error"]["code"], "stale_connection");
+    let resumed = second.call(
+        "executor.resume",
+        Value::Null,
+        Value::Null,
+        Some("new-proof"),
+        json!({"executor_id":executor,"resume_secret":secret}),
+    );
+    assert!(resumed["error"].is_null());
+    assert_eq!(resumed["payload"]["executor_generation"], 2);
+    assert!(
+        !serde_json::to_string(&second.events)
+            .unwrap()
+            .contains(secret.as_str().unwrap())
+    );
 }
 
 #[test]
 fn application_callback_source_capture_rejects_unsafe_files_and_keeps_exact_identity() {
     use sha2::{Digest, Sha256};
     let fixture = Fixture::new();
+    let skill = fixture.workspace.join(".agents/skills/catalog_skill");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\ndescription: Disabled fixture\n---\nDo not inject",
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.join("settings.json"),
+        json!({"schema_version":2,
+        "skills":{"disabled":["catalog_skill", "absent_skill"]}})
+        .to_string(),
+    )
+    .unwrap();
     let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
-    let mut client = Client::connect_profile(&context, "application_callbacks_session_v1");
+    let mut client = Client::connect(&context);
     let created = client.call(
         "session.create",
         Value::Null,
@@ -966,6 +1064,18 @@ fn application_callback_source_capture_rejects_unsafe_files_and_keeps_exact_iden
         json!({}),
     );
     let control = json!({"grant_id":claim["payload"]["grant_id"],"generation":claim["payload"]["generation"]});
+    for name in ["catalog_skill", "absent_skill", "bash", "mcp_disabled_tool"] {
+        let rejected = client.call(
+            "session.resources.register",
+            session.clone(),
+            control.clone(),
+            Some(&format!("collision-{name}")),
+            json!({"expected_revision":null,
+            "resource":{"kind":"skill","name":name,"description":"collision",
+                "source":{"kind":"inline","content":"instructions"}}}),
+        );
+        assert_eq!(rejected["error"]["code"], "invalid_payload", "{rejected}");
+    }
     fs::write(fixture.workspace.join("instructions.txt"), "exact bytes\n").unwrap();
     std::os::unix::fs::symlink("instructions.txt", fixture.workspace.join("linked.txt")).unwrap();
     std::os::unix::fs::symlink(
@@ -1002,7 +1112,7 @@ fn application_callback_source_capture_rejects_unsafe_files_and_keeps_exact_iden
     .iter()
     .enumerate()
     {
-        let rejected = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("unsafe-{index}")), json!({"expected_registry_revision":null,
+        let rejected = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("unsafe-{index}")), json!({"expected_revision":null,
             "resource":{"kind":"skill","name":"instructions","description":"captured","source":{"kind":"workspace_file","path":path}}}));
         assert!(!rejected["error"].is_null(), "{path}: {rejected}");
         assert!(!rejected.to_string().contains(path), "source path leaked");
@@ -1016,18 +1126,16 @@ fn application_callback_source_capture_rejects_unsafe_files_and_keeps_exact_iden
     .into_iter()
     .enumerate()
     {
-        let rejected = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("invalid-source-{index}")), json!({"expected_registry_revision":null,
+        let rejected = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("invalid-source-{index}")), json!({"expected_revision":null,
             "resource":{"kind":"tool","name":"client_tool","description":"captured","source":{"kind":"inline","content":content}}}));
         assert_eq!(rejected["error"]["code"], "invalid_payload", "{rejected}");
     }
-    let mut revision = Value::Null;
     let mut previous = Value::Null;
     for index in 0..2 {
         let description = format!("captured {index}");
-        let registered = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("register-{index}")), json!({"expected_registry_revision":revision,
+        let registered = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("register-{index}")), json!({"expected_revision":previous["revision_id"],
             "resource":{"kind":"skill","name":"instructions","description":description,"source":{"kind":"workspace_file","path":"instructions.txt"}}}));
         assert!(registered["error"].is_null(), "{registered}");
-        revision = registered["payload"]["registry_revision"].clone();
         let entry = &registered["payload"]["entry"];
         assert_eq!(
             entry["content_sha256"],
