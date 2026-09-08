@@ -1707,23 +1707,21 @@ fn append_subagent_card_body_lines(
         push_subagent_card_row(lines, Vec::new(), width, body_style);
     }
 
-    push_subagent_box_edge(lines, width, body_style, theme, true);
+    let mut usage_title = Vec::new();
     if let Some(selected) = selected
         && (selected.usage.is_some()
             || selected.subagent_display.context.is_some()
             || selected.subagent_display.started.is_some())
     {
-        let row = format_subagent_usage(
+        usage_title = format_subagent_usage(
             selected.usage.unwrap_or_default(),
             selected,
             width,
             body_style,
             theme,
         );
-        if !row.is_empty() {
-            push_subagent_box_row(lines, row, width, body_style, body_style, theme);
-        }
     }
+    push_subagent_box_edge(lines, width, body_style, theme, true, usage_title);
     let mut activity_rows = selected
         .into_iter()
         .flat_map(|selected| &selected.live_tail)
@@ -1748,7 +1746,7 @@ fn append_subagent_card_body_lines(
     for _ in activity_row_count..state.subagent_card_rows() {
         push_subagent_feed_row(lines, None, width, body_style, theme);
     }
-    push_subagent_box_edge(lines, width, body_style, theme, false);
+    push_subagent_box_edge(lines, width, body_style, theme, false, Vec::new());
     push_subagent_card_row(lines, Vec::new(), width, body_style);
 
     let open = "[View Subagent ↗]";
@@ -1783,26 +1781,31 @@ fn push_subagent_box_edge(
     body_style: Style,
     theme: MissionControlTheme,
     top: bool,
+    title: Vec<SubagentCardSegment>,
 ) {
     let available = subagent_card_content_width(width);
     if available < 4 {
         return;
     }
-    let edge = "─".repeat(available - 2);
-    let text = if top {
-        format!("╭{edge}╮")
-    } else {
-        format!("╰{edge}╯")
-    };
-    push_subagent_card_row(
-        lines,
-        vec![SubagentCardSegment::plain(
-            text,
-            body_style.fg(theme.border_alternate()),
-        )],
-        width,
-        body_style,
-    );
+    let border_style = body_style.fg(theme.border_alternate());
+    let (left, right) = if top { ("╭", "╮") } else { ("╰", "╯") };
+    let mut segments = vec![SubagentCardSegment::plain(left, border_style)];
+    let mut remaining = available - 2;
+    if !title.is_empty() {
+        segments.push(SubagentCardSegment::plain(" ", body_style));
+        remaining -= 2;
+        for segment in title {
+            let text = truncate_to_display_width(&segment.text, remaining);
+            remaining = remaining.saturating_sub(UnicodeWidthStr::width(text.as_str()));
+            segments.push(SubagentCardSegment::plain(text, segment.style));
+        }
+        segments.push(SubagentCardSegment::plain(" ", body_style));
+    }
+    segments.push(SubagentCardSegment::plain(
+        format!("{}{right}", "─".repeat(remaining)),
+        border_style,
+    ));
+    push_subagent_card_row(lines, segments, width, body_style);
 }
 
 fn push_subagent_box_row(

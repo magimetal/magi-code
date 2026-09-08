@@ -519,12 +519,12 @@ fn subagent_cache_fallback_survives_waiting_and_unknown_usage_without_changing_t
         let lines = visual_lines(&state, 80);
         let usage_row = lines
             .iter()
-            .find(|line| line.copy_text.starts_with("  │ Tks"))
+            .find(|line| line.copy_text.starts_with("  ╭ Tks"))
             .unwrap();
         assert!(
             usage_row
                 .copy_text
-                .trim_end_matches([' ', '│'])
+                .trim_end_matches([' ', '─', '╮'])
                 .contains(&format!(
                     "Cache {}%(total)| {}%(latest)",
                     expected.0, expected.1
@@ -544,12 +544,12 @@ fn subagent_cache_fallback_survives_waiting_and_unknown_usage_without_changing_t
                 .starts_with('╭')
         );
         assert!(
-            lines[intent_row + 4 + state.subagent_card_rows()]
+            lines[intent_row + 3 + state.subagent_card_rows()]
                 .copy_text
                 .trim_start()
                 .starts_with('╰')
         );
-        let feed = &lines[intent_row + 4..intent_row + 4 + state.subagent_card_rows()];
+        let feed = &lines[intent_row + 3..intent_row + 3 + state.subagent_card_rows()];
         let body_background = lines[intent_row].line.spans[0].style.bg;
         for row in feed {
             assert!(row.copy_text.starts_with("  │ "));
@@ -636,10 +636,10 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
     let lines = visual_lines(&state, 80);
     let usage = lines
         .iter()
-        .find(|line| line.copy_text.starts_with("  │ Tks"))
+        .find(|line| line.copy_text.starts_with("  ╭ Tks"))
         .expect("usage row");
     assert_eq!(
-        usage.copy_text.trim_matches([' ', '│']),
+        usage.copy_text.trim_matches([' ', '╭', '─', '╮']),
         "Tks 18k(in)| 3k(out) • Cache 43%(total)| 99%(latest) • Ctx —"
     );
     assert!(usage.hit_regions.is_empty());
@@ -700,10 +700,10 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
     let g2_lines = visual_lines(&state, 80);
     let g2_usage = g2_lines
         .iter()
-        .find(|line| line.copy_text.starts_with("  │ Tks"))
+        .find(|line| line.copy_text.starts_with("  ╭ Tks"))
         .expect("g2 usage row");
     assert_eq!(
-        g2_usage.copy_text.trim_matches([' ', '│']),
+        g2_usage.copy_text.trim_matches([' ', '╭', '─', '╮']),
         "Tks 0(in)| 0(out) • Cache —(total)| —(latest) • Ctx — • Elapsed: —"
     );
 }
@@ -752,11 +752,11 @@ fn subagent_usage_unknown_cache_uses_one_row_and_survives_finish() {
     let wide_lines = visual_lines(&state, 80);
     let usage_rows = wide_lines
         .iter()
-        .filter(|line| line.copy_text.starts_with("  │ Tks"))
+        .filter(|line| line.copy_text.starts_with("  ╭ Tks"))
         .collect::<Vec<_>>();
     assert_eq!(usage_rows.len(), 1);
     assert_eq!(
-        usage_rows[0].copy_text.trim_matches([' ', '│']),
+        usage_rows[0].copy_text.trim_matches([' ', '╭', '─', '╮']),
         "Tks 1M(in)| 12k(out) • Cache —(total)| —(latest) • Ctx — • Elapsed: 0s"
     );
     assert!(usage_rows[0].hit_regions.is_empty());
@@ -779,11 +779,14 @@ fn subagent_usage_unknown_cache_uses_one_row_and_survives_finish() {
                 _ => unreachable!(),
             };
             assert_eq!(
-                row.copy_text.trim_matches([' ', '│']),
+                row.copy_text.trim_matches([' ', '╭', '─', '╮']),
                 expected,
                 "width {width}"
             );
             assert!(row.hit_regions.is_empty());
+            assert!(row.copy_text.starts_with("  ╭ Tks"), "width {width}");
+            assert!(row.copy_text.ends_with('╮'), "width {width}");
+            assert!(row.line.width() <= usize::from(width), "width {width}");
         }
         for row in lines
             .iter()
@@ -833,10 +836,10 @@ fn subagent_usage_unknown_cache_uses_one_row_and_survives_finish() {
     });
     let max_cache = visual_lines(&state, 80)
         .into_iter()
-        .find(|line| line.copy_text.starts_with("  │ Tks"))
+        .find(|line| line.copy_text.starts_with("  ╭ Tks"))
         .expect("max cache row");
     assert_eq!(
-        max_cache.copy_text.trim_matches([' ', '│']),
+        max_cache.copy_text.trim_matches([' ', '╭', '─', '╮']),
         "Tks 18E(in)| 18E(out) • Cache —(total)| —(latest) • Ctx — • Elapsed: 0s"
     );
 }
