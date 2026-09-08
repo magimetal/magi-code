@@ -1,8 +1,6 @@
 # MCP guide
 
-## Scope
-
-Connects configured MCP servers, discovers tools, and routes cancellable calls.
+Connects configured servers, discovers tools, and routes cancellable calls.
 
 ## Where to look
 
@@ -18,12 +16,12 @@ Connects configured MCP servers, discovers tools, and routes cancellable calls.
 
 ## Local rules
 
-- Initialization uses protocol `2025-03-26`. Keep validation with the protocol/client boundary.
-- Construct and parse routes through `QualifiedMcpToolName`: `mcp__server__tool`, at most 64 bytes, non-empty ASCII name components without `__`. Server names must not end in `_` because that makes routing ambiguous.
-- Keep bad-server isolation and duplicate-route detection in the manager; do not advertise ambiguous names.
-- Stdio uses newline JSON-RPC, not LSP Content-Length framing. Preserve the 1 MiB frame limit and pending-request failure on EOF.
-- POST accepts JSON or SSE and carries the HTTP session id. GET notification SSE is best effort; unsupported GET must not break POST calls.
-- The isolated current-thread Tokio runtime is only for GET-SSE notifications. Preserve shutdown/cancellation and HTTP-session DELETE teardown.
-- Request timeout terminates the connection; do not leave a timed-out request usable for later calls.
-- Configuration parses all `.mcp.json` definitions structurally, but expands environment references and validates runtime fields only for enabled entries. Missing variables in disabled entries do not block loading. Enabling validates before saving approval; approval is path/name-based and survives definition edits, not fingerprint-bound. Accept resulting literal header values at runtime, including sensitive headers; never expand them again. Redact all header values in every output path.
-- OAuth storage remains behind its private facade with token locks and protected files under the configured home.
+- Initialization uses protocol `2025-03-26`; validation belongs at the protocol/client boundary.
+- Use `QualifiedMcpToolName` for `mcp__server__tool`: at most 64 bytes, nonempty ASCII components without `__`. Server names cannot end in `_`, which makes routing ambiguous.
+- Manager owns bad-server isolation and duplicate-route detection; never advertise ambiguous names.
+- Stdio is newline JSON-RPC, not LSP Content-Length framing. Preserve the 1 MiB frame cap and fail pending requests on EOF.
+- POST accepts JSON/SSE and carries the HTTP session id. GET notification SSE is best effort; unsupported GET cannot break POST calls.
+- GET-SSE owns isolated runtime shutdown/cancellation; preserve HTTP-session DELETE teardown.
+- A request timeout terminates the connection; do not leave it usable for later calls.
+- Settings own structural parsing, one-time expansion and approval (see `../config/AGENTS.md`). Runtime accepts resulting literal headers, including sensitive ones, without expanding again. Redact every header value in all output paths.
+- OAuth storage stays behind its private facade with token locks and protected files under configured home.

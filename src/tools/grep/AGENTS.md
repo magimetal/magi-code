@@ -1,10 +1,10 @@
 # Grep agent guide
 
-This engine performs bounded content search; the parent owns tool routing and path settings.
+Bounded content search lives here; the parent owns routing and path policy.
 
 ## Where to look
 
-- `engine.rs`: traversal, ranking, pagination, context, and budget accounting.
+- `engine.rs`: traversal, ranking, pagination, context, and scan budgets.
 - `matcher.rs`: case-sensitive regex compilation, syntax adjustments, and literal fallback.
 - `reader.rs`: bounded regular-file reads and recoverable file races.
 - `mod.rs`: provider content and scan metadata.
@@ -12,10 +12,11 @@ This engine performs bounded content search; the parent owns tool routing and pa
 
 ## Local contracts
 
-- Patterns use OR semantics. Invalid regex syntax can be adjusted or fall back to a literal; preserve the adjustment/fallback counters rather than treating every compile failure as fatal.
-- Ranked mode groups by file and caps primary matches per file. Raw mode orders path/line records and uses one extra primary match to establish pagination.
-- Pagination counts primary matching lines, not context rows; preserve that distinction in `limit`, `offset`, `next_offset`, and the `has_more` flag.
-- Report budget-limited scans separately from an intentional raw-pagination stop. Do not claim an exhaustive result when traversal, bytes, time, or output was capped.
-- The reader distinguishes per-file prefix truncation from invocation-wide byte exhaustion. Preserve both signals in the engine.
-- Non-regular files are skipped; disappeared/unreadable files have a separate recoverable outcome. Do not turn these into empty successful reads.
-- Keep ignore/hidden/binary filtering, cancellation, deterministic raw ordering, and bounded context covered when changing traversal or rendering.
+- Patterns use OR semantics. Preserve regex adjustment and literal-fallback counters; not every compile failure is fatal.
+- Ranked mode groups by file and caps primary matches per file. Raw mode sorts path/line records and uses one extra primary match to establish pagination.
+- `limit`, `offset`, `next_offset`, and `has_more` count primary matching lines, not context rows. Output caps can prevent selected matches from being emitted; pagination must account for returned matches.
+- Distinguish intentional raw lookahead from budget exhaustion. `scan_complete` can be true after lookahead, while `matches_seen_exact` is false; it does not mean the entire tree was searched.
+- Report traversal, per-file bytes, total scan bytes, file count, deadline, read errors, and output limits without claiming exhaustive results when capped.
+- Keep per-file prefix truncation separate from invocation-wide byte exhaustion in reader outcomes and engine metadata.
+- Skip non-regular files. Disappeared or unreadable files have a separate recoverable outcome, not an empty successful read.
+- Preserve ignore/hidden/binary filtering, cancellation, deterministic raw ordering, and bounded context when changing traversal or rendering.
