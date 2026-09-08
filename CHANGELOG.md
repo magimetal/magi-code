@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Recovered missing streamed text from durable assistant records while preserving tool order, kept service session ownership through title cleanup, and synced failed-append rollbacks before reporting success.
+- Bounded MCP/LSP child-stdin writes by deadlines and cancellation; rejected special files and oversized input in local reads and lock inspection.
+- Opened Windows MCP login URLs without a command shell, sanitized remote terminal controls in MCP diagnostics, and repaired insecure session files even beneath private directories.
+- Handled fragmented OAuth callbacks and unrelated connections without losing valid login attempts; reported state-validated authorization denials promptly.
+- Moved login/logout storage work off the UI thread, preserved theme-save results when event delivery fails, and limited concurrent theme catalog loads and read-worker shutdown waits.
+
+### Documentation
+
+- Documented shared bounded I/O helpers, authentication/theme worker ownership, and service title cleanup.
+
 ## [0.79.0] - 2026-09-07
 
 ### Added

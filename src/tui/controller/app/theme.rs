@@ -8,7 +8,14 @@ impl MissionControlApp {
         let opening = self.appearance.clone();
         let cached = self.theme_catalog.clone();
         self.next_theme_request_id = self.next_theme_request_id.saturating_add(1);
-        let request_id = self.next_theme_request_id;
+        // Reopening subscribes to the one in-flight read rather than spawning more.
+        let catalog_worker = self
+            .theme_workers
+            .iter()
+            .find(|worker| worker.kind == ThemeWorkerKind::Catalog);
+        let request_id =
+            catalog_worker.map_or(self.next_theme_request_id, |worker| worker.request_id);
+        let catalog_running = catalog_worker.is_some();
         self.theme_picker_runtime = Some(ThemePickerRuntime {
             opening_appearance: opening.clone(),
             opening_revision: self.theme_revision,
@@ -32,14 +39,24 @@ impl MissionControlApp {
             entries,
             notice,
         );
+        if catalog_running {
+            return;
+        }
         let sender = self.events.clone();
         let home = self.config.paths.root.clone();
         let handle = thread::spawn(move || {
             let result = Ok(crate::appearance::ThemeCatalog::load(&home));
-            let delivery =
-                send_tui_event(&sender, TuiEvent::ThemeCatalogLoaded { request_id, result })
-                    .map_err(|e| e.to_string());
-            ThemeWorkerResult { delivery }
+            if sender
+                .try_send(TuiEvent::ThemeCatalogLoaded {
+                    request_id,
+                    result: result.clone(),
+                })
+                .is_ok()
+            {
+                ThemeWorkerResult::CatalogDelivered
+            } else {
+                ThemeWorkerResult::Catalog(result)
+            }
         });
         self.theme_workers.push(ThemeWorker {
             request_id,
@@ -104,6 +121,10 @@ impl MissionControlApp {
         if ui_state.theme_picker_preview_id() != Some(id.as_str())
             || self.pending_theme_save.is_some()
             || ui_state.theme_picker_save_pending()
+            || self
+                .theme_workers
+                .iter()
+                .any(|worker| worker.kind == ThemeWorkerKind::Save)
         {
             return;
         }
@@ -122,17 +143,17 @@ impl MissionControlApp {
         let handle = thread::spawn(move || {
             let result =
                 crate::config::set_appearance_theme(&paths, &id).map_err(|e| e.to_string());
-            let delivery = send_tui_event(
-                &sender,
-                TuiEvent::ThemePersisted {
-                    request_id,
-                    theme_id: id,
-                    revision,
-                    result,
-                },
-            )
-            .map_err(|e| e.to_string());
-            ThemeWorkerResult { delivery }
+            let _ = sender.try_send(TuiEvent::ThemePersisted {
+                request_id,
+                theme_id: id.clone(),
+                revision,
+                result: result.clone(),
+            });
+            ThemeWorkerResult::Saved {
+                theme_id: id,
+                revision,
+                result,
+            }
         });
         self.theme_workers.push(ThemeWorker {
             request_id: worker_id,
@@ -189,7 +210,9 @@ impl MissionControlApp {
         self.pending_theme_save = None;
         match result {
             Ok(()) => {
-                self.theme_cli_override = false;
+                if self.theme_revision == revision {
+                    self.theme_cli_override = false;
+                }
                 ui_state.close_theme_picker();
                 self.theme_picker_runtime = None;
                 true
@@ -209,19 +232,17 @@ impl MissionControlApp {
             let kind = worker.kind;
             let request_id = worker.request_id;
             match worker.handle.join() {
-                Ok(result) => {
-                    if let Err(error) = result.delivery {
-                        changed = true;
-                        if kind == ThemeWorkerKind::Save {
-                            self.pending_theme_save = None;
-                            ui_state.set_theme_picker_save_failed(format!(
-                                "theme save failed: {error}"
-                            ));
-                        } else if ui_state.theme_picker_visible() {
-                            ui_state
-                                .set_theme_picker_error(format!("theme catalog failed: {error}"));
-                        }
-                    }
+                Ok(ThemeWorkerResult::CatalogDelivered) => {}
+                Ok(ThemeWorkerResult::Catalog(result)) => {
+                    changed |= self.handle_theme_catalog(ui_state, request_id, result);
+                }
+                Ok(ThemeWorkerResult::Saved {
+                    theme_id,
+                    revision,
+                    result,
+                }) => {
+                    changed |= self
+                        .handle_theme_persisted(ui_state, request_id, theme_id, revision, result);
                 }
                 Err(_) => {
                     changed = true;
@@ -230,7 +251,7 @@ impl MissionControlApp {
                         ui_state.set_theme_picker_save_failed(format!(
                             "theme save worker {request_id} panicked"
                         ));
-                    } else if ui_state.theme_picker_visible() {
+                    } else if ui_state.theme_picker_catalog_request_id() == Some(request_id) {
                         ui_state.set_theme_picker_error("theme catalog worker panicked".into());
                     }
                 }
@@ -242,15 +263,22 @@ impl MissionControlApp {
     pub(super) fn join_theme_workers_for_cleanup(&mut self) -> Vec<String> {
         let mut errors = Vec::new();
         for worker in std::mem::take(&mut self.theme_workers) {
-            match worker.handle.join() {
-                Ok(result) => {
-                    if let Err(error) = result.delivery {
-                        errors.push(format!(
-                            "theme {:?} worker {} failed: {error}",
-                            worker.kind, worker.request_id
-                        ));
-                    }
+            // Catalogs only read files. Bound shutdown even if a filesystem read
+            // stalls; persistence writes must finish before their owner exits.
+            if worker.kind == ThemeWorkerKind::Catalog {
+                let deadline = Instant::now() + Duration::from_millis(100);
+                while !worker.handle.is_finished() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(1));
                 }
+                if !worker.handle.is_finished() {
+                    continue;
+                }
+            }
+            match worker.handle.join() {
+                Ok(ThemeWorkerResult::Saved {
+                    result: Err(error), ..
+                }) => errors.push(error),
+                Ok(_) => {}
                 Err(_) => errors.push(format!(
                     "theme {:?} worker {} panicked",
                     worker.kind, worker.request_id
