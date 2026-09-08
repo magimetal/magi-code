@@ -247,7 +247,7 @@ mod tests {
     fn primary_agent_paths_use_mc_home_root() {
         let temp = TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().to_path_buf());
-        assert_eq!(paths.primary_agents, temp.path().join("primary-agents"));
+        assert_eq!(paths.primary_agents, temp.path().join("agents"));
     }
 
     #[test]

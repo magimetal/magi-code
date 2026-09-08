@@ -60,7 +60,7 @@ For `/compact`, override `prompts/compact.md` in the same user prompt directory.
 
 ### Choose a primary agent
 
-Put UTF-8 profiles in `~/.magi-code/primary-agents/*.md` or `$MC_HOME/primary-agents/*.md`. The filename stem is the stable ID, limited to ASCII letters, digits, `_`, and `-`. Frontmatter requires non-empty `name` and `description`, followed by a non-empty body:
+Put UTF-8 profiles in `~/.magi-code/agents/*.md` or `$MC_HOME/agents/*.md`. The filename stem is the stable ID, limited to ASCII letters, digits, `_`, and `-`. Frontmatter requires non-empty `name` and `description`, followed by a non-empty body:
 
 ```md
 ---
@@ -69,6 +69,8 @@ description: Deadpan tactical engineering assistant.
 ---
 You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.
 ```
+
+Runtime launch migrates the old `primary-agents` directory to `agents` only if `agents` does not exist. If both exist, both are preserved, but only `agents` is used; merge old profiles manually. Legacy directory symlinks are not followed. This migration is available for the next few releases, with no removal version set. See [configuration migration](configuration.md#files-validation-and-migration).
 
 Mission Control restores a valid `agent.primary_agent` from settings. Otherwise it starts with `Agent: None` and records a sanitized diagnostic for an invalid or unavailable saved ID. `Shift-Tab` cycles through None and valid profiles, immediately persisting only the ID or `null`.
 
