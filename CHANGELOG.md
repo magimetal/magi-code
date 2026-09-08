@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Show the changed-file count in parentheses before the vertical Diff tab label, preserving border padding and refreshing the count while other tabs are selected. Compact tabs keep the plain label.
+
 ## [0.80.2] - 2026-09-08
 
 ### Added
