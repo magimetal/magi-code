@@ -21,6 +21,7 @@
 - Persistent sinks ask the normal agent runner to join title-writing workers, even on cancellation. Do not restore print-mode detachment for exclusive-writer turns.
 - Publish terminal and settle its operation before delivery. Preserve failed persistence and authoritative accepted text in retained outcomes/snapshots.
 - Capture turn settings off the command loop in the single bounded preparation slot; exclude overlapping settings writes. Before commit, revalidate deadline, connection, grant, session, and operation. Keep provider definitions and startup resources fixed.
+- Source registration uses the separate single `source_capture.rs` worker slot with a 128 KiB staging reservation. Block other registrations, not list/removal/Stop; revalidate controller, operation, deadline and registry before publishing. Disconnect discards staged work. Owner shutdown removes the slot before draining and joins it without publication.
 - Login belongs to its initiating connection, not a session controller. Cancellation shares the protected auth commit lock; committed exchange may win. Disconnect must not affect another connection's login.
 - `auth_work.rs` bounds status/readiness/logout to one worker. Accepted logout survives disconnect and waits for Codex cancellation arbitration before removal. Keep those waits off the command loop; login generation capture and protected cancellation also run on bounded workers.
 

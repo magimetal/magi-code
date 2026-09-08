@@ -452,14 +452,38 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     let control = json!({"grant_id":claim["payload"]["grant_id"],"generation":claim["payload"]["generation"]});
     let schema = json!({"type":"object","properties":{"name":{"type":"string","maxLength":100}},"required":["name"],"additionalProperties":false});
     let mut revision = Value::Null;
+    let mut authorizations = Vec::new();
+    let source = json!({"input_schema":schema,"output_schema":schema}).to_string();
+    fs::write(
+        fixture.workspace.join("private-source-contract.json"),
+        &source,
+    )
+    .unwrap();
+    fs::write(
+        fixture.workspace.join("private-source-instructions.txt"),
+        "ORIGINAL_CAPTURED_INSTRUCTIONS",
+    )
+    .unwrap();
     for name in ["client_first", "client_second"] {
         let response = client.call("session.resources.register", session.clone(), control.clone(), Some(name), json!({"expected_registry_revision":revision,
-            "resource":{"kind":"tool","contract":{"name":name,"description":"captured original contract","input_schema":schema,"output_schema":schema}}}));
+            "resource":{"kind":"tool","name":name,"description":"captured original contract","source":{"kind":"workspace_file","path":"private-source-contract.json"}}}));
         assert!(response["error"].is_null(), "{response}");
         revision = response["payload"]["registry_revision"].clone();
+        let entry = &response["payload"]["entry"];
+        use sha2::{Digest, Sha256};
+        assert_eq!(
+            entry["content_sha256"],
+            hex_digest(Sha256::digest(source.as_bytes()))
+        );
+        assert_eq!(entry["registered_by"]["operation_id"], name);
+        assert_eq!(
+            entry["registered_by"]["grant_generation"],
+            control["generation"]
+        );
+        authorizations.push(json!({"resource_id":entry["resource_id"],"revision_id":entry["revision_id"],"revision_sha256":entry["revision_sha256"]}));
     }
     let registered = client.call("session.resources.register", session.clone(), control.clone(), Some("skill"), json!({"expected_registry_revision":revision,
-        "resource":{"kind":"skill","name":"captured_instructions","description":"Instructions","content":"ORIGINAL_CAPTURED_INSTRUCTIONS"}}));
+        "resource":{"kind":"skill","name":"captured_instructions","description":"Instructions","source":{"kind":"workspace_file","path":"private-source-instructions.txt"}}}));
     assert!(registered["error"].is_null(), "{registered}");
     revision = registered["payload"]["registry_revision"].clone();
     let mut foreign = Client::connect_profile(&context, "application_callbacks_session_v1");
@@ -496,15 +520,39 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         "expected_registry_revision":"stale","executor_id":executor,"executor_generation":1}}),
     );
     assert_eq!(stale["error"]["code"], "invalid_payload");
+    for (operation, authorization) in [
+        ("missing-authorization", json!(null)),
+        ("empty-authorization", json!([])),
+        (
+            "duplicate-authorization",
+            json!([authorizations[0], authorizations[0]]),
+        ),
+    ] {
+        let rejected = client.call("turn.start", session.clone(), control.clone(), Some(operation), json!({"prompt":"Reject unauthorized tools.","application":{
+            "expected_registry_revision":revision,"executor_id":executor,"executor_generation":1,"tool_authorizations":authorization}}));
+        assert_eq!(rejected["error"]["code"], "invalid_payload", "{rejected}");
+    }
     let accepted = client.call(
         "turn.start",
         session.clone(),
         control.clone(),
         Some("start"),
         json!({"prompt":"Use both application tools.","application":{
-        "expected_registry_revision":revision,"executor_id":executor,"executor_generation":1}}),
+        "expected_registry_revision":revision,"executor_id":executor,"executor_generation":1,"tool_authorizations":authorizations}}),
     );
     assert!(accepted["error"].is_null(), "{accepted}");
+    let manifest = &accepted["payload"]["application_manifest"];
+    assert_eq!(
+        manifest["accepted_controller"],
+        json!({
+            "instance_id":accepted["instance_id"], "connection_id":accepted["connection_id"],
+            "operation_id":"start", "grant_generation":control["generation"]
+        })
+    );
+    assert_eq!(
+        manifest["accepted_executor"],
+        json!({"executor_id":executor,"executor_generation":1})
+    );
     assert_eq!(
         accepted["payload"]["application_manifest"]["tools"]
             .as_array()
@@ -513,6 +561,16 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         2
     );
     observed_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    fs::write(
+        fixture.workspace.join("private-source-contract.json"),
+        "not JSON any more",
+    )
+    .unwrap();
+    fs::write(
+        fixture.workspace.join("private-source-instructions.txt"),
+        "MUTATED_FILE_INSTRUCTIONS",
+    )
+    .unwrap();
     for name in ["client_first", "client_second", "captured_instructions"] {
         let removed = client.call(
             "session.resources.unregister",
@@ -571,8 +629,18 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
             .unwrap();
         assert_eq!(pending["status"], "pending");
         assert_eq!(pending["external_effects"], "uncertain");
+        assert!(authorizations.iter().any(|entry| entry["resource_id"]
+            == call["payload"]["resource_id"]
+            && entry["revision_id"] == call["payload"]["revision_id"]
+            && entry["revision_sha256"] == call["payload"]["revision_sha256"]));
+        let wrong_revision = client.call("turn.application_tool_result", session.clone(), Value::Null, Some(&format!("wrong-revision-{}", names.len())), json!({
+            "executor_id":executor,"executor_generation":1,"turn_id":call["payload"]["turn_id"],"call_id":call["payload"]["call_id"],
+            "resource_id":call["payload"]["resource_id"],"revision_id":"not-the-accepted-revision",
+            "revision_sha256":call["payload"]["revision_sha256"],"outcome":{"status":"success","value":{"name":"must not settle"}}}));
+        assert_eq!(wrong_revision["error"]["code"], "invalid_payload");
         let result = client.call("turn.application_tool_result", session.clone(), Value::Null, Some(&format!("result-{}", names.len())), json!({
             "executor_id":executor,"executor_generation":1,"turn_id":call["payload"]["turn_id"],"call_id":call["payload"]["call_id"],
+            "resource_id":call["payload"]["resource_id"],"revision_id":call["payload"]["revision_id"],
             "revision_sha256":call["payload"]["revision_sha256"],"outcome":{"status":"success","value":{"name":"original-schema-result"}}}));
         assert!(result["error"].is_null(), "{result}");
     }
@@ -597,7 +665,7 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         assert_eq!(call["status"], "succeeded");
         assert_eq!(call["external_effects"], "reported");
         assert_eq!(call["executor_generation"], 1);
-        assert_eq!(call.as_object().unwrap().len(), 8);
+        assert_eq!(call.as_object().unwrap().len(), 10);
     }
     for secret in [
         "original-schema-result",
@@ -693,6 +761,8 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
         let text = request.to_string();
         assert!(text.contains("ORIGINAL_CAPTURED_INSTRUCTIONS"));
         assert!(!text.contains("REPLACEMENT_CAPTURED_INSTRUCTIONS"));
+        assert!(!text.contains("MUTATED_FILE_INSTRUCTIONS"));
+        assert!(!text.contains("private-source-"));
         for name in ["client_first", "client_second"] {
             let tool = request["tools"]
                 .as_array()
@@ -735,9 +805,21 @@ fn application_callback_session_snapshot_survives_unregister_and_later_turn_chan
     );
     let mut records = String::new();
     collect_records(&fixture.root.join("sessions"), &mut records);
+    let durable: Vec<Value> = records
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        durable
+            .iter()
+            .any(|record| record.to_string().contains(&manifest.to_string()))
+    );
     assert!(!records.contains("ORIGINAL_CAPTURED_INSTRUCTIONS"));
     assert!(!records.contains("REPLACEMENT_CAPTURED_INSTRUCTIONS"));
     assert!(!records.contains(issued["payload"]["resume_secret"].as_str().unwrap()));
+    assert!(!records.contains("private-source-"));
+    assert!(!records.contains("MUTATED_FILE_INSTRUCTIONS"));
+    assert!(records.contains("registered_by"));
     assert!(records.contains("original-schema-result"));
 }
 
@@ -860,4 +942,130 @@ fn executor_rotation_reconnect_and_secret_free_reconciliation_in_both_profiles()
                 .contains(secret.as_str().unwrap())
         );
     }
+}
+
+#[test]
+fn application_callback_source_capture_rejects_unsafe_files_and_keeps_exact_identity() {
+    use sha2::{Digest, Sha256};
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let mut client = Client::connect_profile(&context, "application_callbacks_session_v1");
+    let created = client.call(
+        "session.create",
+        Value::Null,
+        Value::Null,
+        Some("create"),
+        json!({}),
+    );
+    let session = created["payload"]["session_id"].clone();
+    let claim = client.call(
+        "session.claim",
+        session.clone(),
+        Value::Null,
+        Some("claim"),
+        json!({}),
+    );
+    let control = json!({"grant_id":claim["payload"]["grant_id"],"generation":claim["payload"]["generation"]});
+    fs::write(fixture.workspace.join("instructions.txt"), "exact bytes\n").unwrap();
+    std::os::unix::fs::symlink("instructions.txt", fixture.workspace.join("linked.txt")).unwrap();
+    std::os::unix::fs::symlink(
+        &fixture.workspace,
+        fixture.workspace.join("linked-directory"),
+    )
+    .unwrap();
+    fs::write(fixture.workspace.join("hard-original.txt"), "hard linked").unwrap();
+    fs::hard_link(
+        fixture.workspace.join("hard-original.txt"),
+        fixture.workspace.join("hard.txt"),
+    )
+    .unwrap();
+    fs::write(fixture.workspace.join("invalid.txt"), [0xff]).unwrap();
+    fs::write(fixture.workspace.join("nul.txt"), b"before\0after").unwrap();
+    fs::write(fixture.workspace.join("large.txt"), vec![b'x'; 16385]).unwrap();
+    fs::write(fixture.workspace.join(".env"), "synthetic secret").unwrap();
+    fs::create_dir(fixture.workspace.join("directory")).unwrap();
+    for (index, path) in [
+        "linked.txt",
+        "linked-directory/instructions.txt",
+        "hard.txt",
+        "invalid.txt",
+        "nul.txt",
+        "large.txt",
+        ".env",
+        "directory",
+        "./instructions.txt",
+        "directory/../instructions.txt",
+        "/etc/passwd",
+        "instructions.txt/",
+        "missing.txt",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let rejected = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("unsafe-{index}")), json!({"expected_registry_revision":null,
+            "resource":{"kind":"skill","name":"instructions","description":"captured","source":{"kind":"workspace_file","path":path}}}));
+        assert!(!rejected["error"].is_null(), "{path}: {rejected}");
+        assert!(!rejected.to_string().contains(path), "source path leaked");
+    }
+    let schema = r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#;
+    for (index, content) in [
+        format!(r#"{{"input_schema":{schema},"input_schema":{schema},"output_schema":{schema}}}"#),
+        format!(r#"{{"input_schema":{schema},"output_schema":{schema},"timeout_ms":null}}"#),
+        format!(r#"{{"input_schema":{schema},"output_schema":{schema},"unknown":true}}"#),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rejected = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("invalid-source-{index}")), json!({"expected_registry_revision":null,
+            "resource":{"kind":"tool","name":"client_tool","description":"captured","source":{"kind":"inline","content":content}}}));
+        assert_eq!(rejected["error"]["code"], "invalid_payload", "{rejected}");
+    }
+    let mut revision = Value::Null;
+    let mut previous = Value::Null;
+    for index in 0..2 {
+        let description = format!("captured {index}");
+        let registered = client.call("session.resources.register", session.clone(), control.clone(), Some(&format!("register-{index}")), json!({"expected_registry_revision":revision,
+            "resource":{"kind":"skill","name":"instructions","description":description,"source":{"kind":"workspace_file","path":"instructions.txt"}}}));
+        assert!(registered["error"].is_null(), "{registered}");
+        revision = registered["payload"]["registry_revision"].clone();
+        let entry = &registered["payload"]["entry"];
+        assert_eq!(
+            entry["content_sha256"],
+            hex_digest(Sha256::digest(b"exact bytes\n"))
+        );
+        let mut hash = Sha256::new();
+        hash.update(b"magi-application-resource-v1");
+        for value in ["skill", "instructions", &description, "exact bytes\n"] {
+            hash.update((value.len() as u64).to_be_bytes());
+            hash.update(value.as_bytes());
+        }
+        assert_eq!(entry["revision_sha256"], hex_digest(hash.finalize()));
+        assert_eq!(
+            entry["registered_by"]["connection_id"],
+            client.identity["connection_id"]
+        );
+        assert_eq!(
+            entry["registered_by"]["instance_id"],
+            client.identity["instance_id"]
+        );
+        if index != 0 {
+            assert_eq!(entry["resource_id"], previous["resource_id"]);
+            assert_ne!(entry["revision_id"], previous["revision_id"]);
+            assert_ne!(entry["revision_sha256"], previous["revision_sha256"]);
+            assert_eq!(entry["content_sha256"], previous["content_sha256"]);
+        }
+        previous = entry.clone();
+    }
+    let listed = client.call("session.resources.list", session, control, None, json!({}));
+    assert_eq!(listed["payload"]["entries"], json!([previous]));
+    assert!(!listed.to_string().contains("exact bytes"));
+    assert!(!listed.to_string().contains("instructions.txt"));
+}
+
+fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
+    bytes
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

@@ -1,4 +1,7 @@
 //! Shared callback execution for the limited inline and session profiles, not full RFC-0003.
+#[path = "application_source.rs"]
+mod source;
+pub(super) use source::{PreparedSource, prepare_source};
 #[path = "application_evidence.rs"]
 mod evidence;
 #[path = "application_registry.rs"]
@@ -44,6 +47,21 @@ pub(super) struct InlineTurn {
     pub executor_generation: u64,
     pub tool: Arc<Contract>,
     pub skill: Option<Arc<str>>,
+    #[serde(skip)]
+    pub resource_identity: Option<ResourceIdentity>,
+}
+#[derive(Clone)]
+pub(super) struct ResourceIdentity {
+    pub resource_id: String,
+    pub revision_id: String,
+    pub revision_sha256: String,
+}
+impl ResourceIdentity {
+    fn add_to(&self, value: &mut Value) {
+        value["resource_id"] = json!(self.resource_id);
+        value["revision_id"] = json!(self.revision_id);
+        value["revision_sha256"] = json!(self.revision_sha256);
+    }
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -147,6 +165,7 @@ struct Call {
     turn: String,
     provider_call_id: String,
     revision: String,
+    resource_identity: Option<ResourceIdentity>,
     deadline: Instant,
     dispatched: bool,
     outcome: Option<ToolResult>,
@@ -197,6 +216,8 @@ struct ResultSubmission {
     turn_id: String,
     call_id: String,
     revision_sha256: String,
+    resource_id: Option<String>,
+    revision_id: Option<String>,
     outcome: Outcome,
 }
 #[derive(Deserialize)]
@@ -405,6 +426,19 @@ impl ApplicationState {
             .calls
             .get_mut(&params.call_id)
             .ok_or(Code::UnknownTurn)?;
+        let expected_ids = call
+            .resource_identity
+            .as_ref()
+            .map(|identity| (identity.resource_id.as_str(), identity.revision_id.as_str()));
+        if params
+            .resource_id
+            .as_deref()
+            .zip(params.revision_id.as_deref())
+            != expected_ids
+            || params.resource_id.is_some() != params.revision_id.is_some()
+        {
+            return Err(Code::InvalidPayload);
+        }
         if call.executor != params.executor_id
             || Some(call.session.as_str()) != session
             || call.turn != params.turn_id
@@ -520,8 +554,12 @@ impl InlineTurn {
         registry::validate_catalog_name(&self.tool.name, runtime)
     }
     pub fn manifest(&self) -> Value {
-        json!({"profile":PROFILE,"executor_id":self.executor_id,"executor_generation":self.executor_generation,
-            "name":self.tool.name,"revision_sha256":crate::hex::lower_hex(Sha256::digest(serde_json::to_vec(self).expect("serializable contract")))})
+        let mut manifest = json!({"profile":PROFILE,"executor_id":self.executor_id,"executor_generation":self.executor_generation,
+            "name":self.tool.name,"revision_sha256":crate::hex::lower_hex(Sha256::digest(serde_json::to_vec(self).expect("serializable contract")))});
+        if let Some(identity) = &self.resource_identity {
+            identity.add_to(&mut manifest);
+        }
+        manifest
     }
     pub fn tools(
         &self,
@@ -587,16 +625,24 @@ impl InlineTurn {
             {
                 return failure("application call limit or duplicate identity", false);
             }
-            if state.reserve_call_evidence(session, turn, &id, json!({
+            let mut evidence = json!({
                 "call_id":id,"provider_call_id":provider_call_id,"name":name,
                 "executor_id":self.executor_id,"executor_generation":self.executor_generation,
                 "revision_sha256":revision,"status":"pending","external_effects":"not_dispatched"
-            })).is_err() {
+            });
+            if let Some(identity) = &self.resource_identity {
+                identity.add_to(&mut evidence);
+            }
+            if state
+                .reserve_call_evidence(session, turn, &id, evidence)
+                .is_err()
+            {
                 return failure("application evidence capacity exhausted", false);
             }
             state.calls.insert(
                 id.clone(),
                 Call {
+                    resource_identity: self.resource_identity.clone(),
                     executor: self.executor_id.clone(),
                     session: session.into(),
                     turn: turn.into(),
@@ -670,7 +716,16 @@ impl InlineTurn {
                     call.dispatched = true;
                     call.deadline = now + Duration::from_millis(self.tool.timeout_ms);
                     state.update_call_evidence(&id, "pending", "uncertain");
-                    state.events.push_back(CallbackEvent { connection, session: session.into(), name: "turn.application_tool_call", payload: json!({"turn_id":turn,"call_id":id,"provider_call_id":provider_call_id,"executor_id":self.executor_id,"executor_generation":generation,"revision_sha256":revision,"name":name,"arguments":arguments,"timeout_ms":self.tool.timeout_ms}) });
+                    let mut payload = json!({"turn_id":turn,"call_id":id,"provider_call_id":provider_call_id,"executor_id":self.executor_id,"executor_generation":generation,"revision_sha256":revision,"name":name,"arguments":arguments,"timeout_ms":self.tool.timeout_ms});
+                    if let Some(identity) = &self.resource_identity {
+                        identity.add_to(&mut payload);
+                    }
+                    state.events.push_back(CallbackEvent {
+                        connection,
+                        session: session.into(),
+                        name: "turn.application_tool_call",
+                        payload,
+                    });
                 }
             }
             std::thread::sleep(Duration::from_millis(10));

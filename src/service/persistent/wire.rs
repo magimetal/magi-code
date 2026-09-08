@@ -262,6 +262,11 @@ impl<'de> Deserialize<'de> for UniqueJson {
     }
 }
 
+pub(in crate::service) fn parse_unique_json(bytes: &[u8]) -> Result<Value, ServiceErrorCode> {
+    serde_json::from_slice::<UniqueJson>(bytes)
+        .map(|value| value.0)
+        .map_err(|_| ServiceErrorCode::InvalidPayload)
+}
 pub(super) fn decode(bytes: &[u8]) -> Result<Request, ServiceErrorCode> {
     if bytes.len() > protocol::MAX_RECORD_BYTES {
         return Err(ServiceErrorCode::RecordTooLarge);

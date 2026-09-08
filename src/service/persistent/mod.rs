@@ -2,8 +2,10 @@
 mod auth_work;
 mod entrypoint;
 mod operations;
+mod source_capture;
 mod wire;
 pub use entrypoint::PersistentService;
+pub(super) use wire::parse_unique_json;
 #[cfg(test)]
 mod tests;
 
@@ -73,6 +75,7 @@ struct Coordinator {
     terminals: HashMap<String, RetainedTerminal>,
     pending: HashMap<String, PendingRequest>,
     turn_preparation: Option<PendingTurnPreparation>,
+    source_capture: Option<source_capture::PendingSourceCapture>,
     auth_work: Option<auth_work::PendingAuthWork>,
     cleaning: HashMap<String, super::protocol::ServiceEvent>,
     login: Option<(String, String)>,
@@ -104,6 +107,7 @@ impl Coordinator {
             terminals: HashMap::new(),
             pending: HashMap::new(),
             turn_preparation: None,
+            source_capture: None,
             auth_work: None,
             cleaning: HashMap::new(),
             login: None,
@@ -122,6 +126,7 @@ impl Coordinator {
             && self.operations.admitted() == 0
             && self.pending.is_empty()
             && self.turn_preparation.is_none()
+            && self.source_capture.is_none()
             && self.auth_work.is_none()
             && self.login.is_none()
             && !self.execution.configuration_busy()
@@ -276,6 +281,11 @@ impl Coordinator {
         {
             pending.deadline = pending.deadline.min(deadline);
         }
+        if let Some(pending) = &mut self.source_capture
+            && pending.matches_request(connection, &request)
+        {
+            pending.deadline = pending.deadline.min(deadline);
+        }
         if let Some(result) = result {
             self.queue(
                 connection,
@@ -425,6 +435,11 @@ impl Coordinator {
         request: &Request,
         now: Instant,
     ) -> Option<Result<Value, Code>> {
+        if request.method == "session.resources.register"
+            && request.payload["resource"].get("source").is_some()
+        {
+            return self.prepare_source_registration(connection, request, now);
+        }
         let synchronous = match request.method.as_str() {
             "capabilities" => empty(request).map(|()| self.connection_capabilities(connection)),
             "status" | "auth.status" | "auth.logout" => {
@@ -470,6 +485,8 @@ impl Coordinator {
             method if super::application::RESOURCE_METHODS.contains(&method) => {
                 if !self.connections[connection].session_application_profile {
                     Err(Code::UnsupportedCapability)
+                } else if method == "session.resources.register" && self.source_capture.is_some() {
+                    Err(Code::ConfigurationBusy)
                 } else {
                     self.validate_grant(connection, request).and_then(|()| {
                         self.application
@@ -696,12 +713,19 @@ impl Coordinator {
         let result = self
             .validate_prepared_turn(&pending.connection, &pending.request, pending.deadline, now)
             .and(prepared)
-            .and_then(|runtime| {
+            .and_then(|mut runtime| {
                 if let Some((captured, state)) = &runtime.application {
                     captured.validate_executor(
                         &state.lock().unwrap_or_else(|e| e.into_inner()),
                         &pending.connection,
                     )?;
+                }
+                if let Some((captured, state)) = Arc::make_mut(&mut runtime).application.take() {
+                    let attribution = json!({"instance_id":self.instance,"connection_id":pending.connection,
+                        "operation_id":pending.request.operation_id,
+                        "grant_generation":pending.request.control.as_ref().expect("validated grant").generation});
+                    Arc::make_mut(&mut runtime).application =
+                        Some((captured.accept_controller(attribution), state));
                 }
                 Ok(runtime)
             });
@@ -1142,11 +1166,17 @@ impl Coordinator {
             .as_ref()
             .and_then(|pending| pending.request.session_id.as_deref());
         self.application
+            // The single capture slot also protects the registry from idle expiry.
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .registry
             .expire_idle(now, |session| {
                 preparing == Some(session)
+                    || self
+                        .source_capture
+                        .as_ref()
+                        .and_then(|capture| capture.session())
+                        == Some(session)
                     || self
                         .actors
                         .get(session)
@@ -1167,6 +1197,7 @@ impl Coordinator {
                 "operation_id":null,"grant_generation":null,"live_sequence":null,
                 "event":event.name,"payload":event.payload}), false);
         }
+        self.finish_source_capture(now);
         self.finish_turn_preparation(now);
         self.finish_auth_work(now);
         self.operations.expire(now);
@@ -1310,6 +1341,14 @@ impl Coordinator {
                     );
                 value["application_callbacks"]["source"] = json!("session_inline_registry");
                 value["application_callbacks"]["registry"] = json!(true);
+                value["application_callbacks"]["workspace_file"] = json!(true);
+                value["application_callbacks"]["source_kinds"] =
+                    json!(["inline", "workspace_file"]);
+                value["application_callbacks"]["max_captures"] = json!(1);
+                value["application_callbacks"]["max_source_bytes"] =
+                    json!({"tool":32768,"skill":16384});
+                value["application_callbacks"]["max_source_path_bytes"] = json!(1024);
+                value["application_callbacks"]["source_tool_authorizations"] = json!(true);
                 value["application_callbacks"]["max_tools"] = json!(16);
                 value["application_callbacks"]["max_skills"] = json!(16);
                 value["application_callbacks"]["max_registry_bytes"] = json!(32768);

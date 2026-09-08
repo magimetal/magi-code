@@ -813,3 +813,115 @@ fn evidence_reads_require_profile_and_controller_and_do_not_extend_outcomes() {
         Err(Code::UnknownTurn)
     );
 }
+
+#[test]
+fn source_capture_revalidates_control_deadline_and_registry_before_publication() {
+    for failure in ["control", "revision", "deadline"] {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime(&temp);
+        let mut coordinator = Coordinator::new(Arc::clone(&runtime)).unwrap();
+        let connection = connect(&mut coordinator);
+        coordinator
+            .connections
+            .get_mut(&connection)
+            .unwrap()
+            .session_application_profile = true;
+        let session = create(&mut coordinator, &connection);
+        let grant = claim(&mut coordinator, &connection, &session);
+        let registration = request(
+            &coordinator,
+            &connection,
+            "session.resources.register",
+            Some(&session),
+            Some(grant),
+            Some("capture"),
+            json!({"expected_registry_revision":null,
+            "resource":{"kind":"skill","name":"instructions","description":"captured","source":{"kind":"inline","content":"staged instructions"}}}),
+        );
+        coordinator
+            .submit(
+                &connection,
+                &serde_json::to_vec(&registration).unwrap(),
+                Instant::now(),
+            )
+            .unwrap();
+        assert!(coordinator.source_capture.is_some());
+        match failure {
+            "control" => coordinator.disconnect(&connection),
+            "revision" => {
+                coordinator.application.lock().unwrap().registry.route(&session, "session.resources.register", &json!({"expected_registry_revision":null,
+                    "resource":{"kind":"skill","name":"other","description":"","content":"published instead"}}), &runtime).unwrap();
+            }
+            "deadline" => coordinator.source_capture.as_mut().unwrap().deadline = Instant::now(),
+            _ => unreachable!(),
+        }
+        run_until(&mut coordinator, |state| state.source_capture.is_none());
+        let listed = coordinator
+            .application
+            .lock()
+            .unwrap()
+            .registry
+            .route(&session, "session.resources.list", &json!({}), &runtime)
+            .unwrap();
+        assert!(
+            listed["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["name"] != "instructions")
+        );
+        let outcome =
+            coordinator
+                .operations
+                .lookup(&coordinator.instance, &coordinator.instance, "capture");
+        assert_eq!(outcome["state"], "rejected", "{outcome}");
+    }
+}
+
+#[test]
+fn source_preparation_has_no_admission_attribution_and_skill_only_acceptance_has_no_executor() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime(&temp);
+    let mut state = crate::service::application::ApplicationState::default();
+    let payload = json!({"expected_registry_revision":null,"resource":{
+        "kind":"skill","name":"instructions","description":"captured",
+        "source":{"kind":"inline","content":"Use captured instructions"}}});
+    let prepared = crate::service::application::prepare_source(&payload, &runtime).unwrap();
+    let published = state
+        .registry
+        .publish_source(
+            "session",
+            prepared,
+            &runtime,
+            json!({"operation_id":"registration"}),
+        )
+        .unwrap();
+    let captured = state
+        .capture_session(
+            "connection",
+            "session",
+            &json!({
+                "expected_registry_revision":published["registry_revision"],
+                "executor_id":null,"executor_generation":null,"tool_authorizations":[]
+            }),
+        )
+        .unwrap();
+    assert!(captured.manifest().get("accepted_controller").is_none());
+    let controller = json!({"instance_id":"instance","connection_id":"connection",
+        "operation_id":"start","grant_generation":3});
+    let accepted = captured.accept_controller(controller.clone());
+    let manifest = accepted.manifest();
+    assert_eq!(manifest["accepted_controller"], controller);
+    assert_eq!(manifest["accepted_executor"], Value::Null);
+    state
+        .registry
+        .route(
+            "session",
+            "session.resources.clear",
+            &json!({
+        "expected_registry_revision":published["registry_revision"]}),
+            &runtime,
+        )
+        .unwrap();
+    assert_eq!(accepted.manifest(), manifest);
+}
