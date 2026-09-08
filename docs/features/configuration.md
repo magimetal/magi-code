@@ -145,7 +145,7 @@ Verbosity affects visible detail, output size, latency, and cost, not reasoning 
 
 For primary `gpt-6-astra` conversations, changing an explicit effort keeps the original request-level effort and inserts a `configuration_update` before the next user message. This avoids changing the earlier reasoning configuration in the cached prefix; cache hits are not guaranteed.
 
-Automatic support requires a custom provider with `base_url: "https://api.openai.com/v1"`, `use_responses_endpoint: true`, and the default `gpt-like` reasoning protocol. Other models, proxies, Chat Completions, subagents, and auxiliary requests keep ordinary request-level effort behavior. Codex requires the separate experimental opt-in above, also limited to `gpt-6-astra`.
+Automatic support requires a custom provider with `base_url: "https://api.openai.com/v1"`, `use_responses_endpoint: true` (the default), and the default `gpt-like` reasoning protocol. Other models, proxies, Chat Completions, subagents, and auxiliary requests keep ordinary request-level effort behavior. Codex requires the separate experimental opt-in above, also limited to `gpt-6-astra`.
 
 Selections are saved with user messages in session JSONL. Resume reconstructs each provider/model baseline and ordered changes; unchanged effort and tool continuations add no update. Local compaction starts a new baseline at the retained prefix while keeping the selected effort for the next request. Returning to `default` also resets the baseline and removes earlier updates from the outgoing history, sacrificing that cache continuity rather than guessing a provider default. Older sessions establish their first baseline on the next recorded selection.
 
@@ -180,7 +180,7 @@ Store non-secret metadata under `providers.custom.<id>`:
 | --- | --- |
 | `api_key_env_var` | Variable name only; the secret value is read at runtime. |
 | `base_url` | API root such as `/v1`, `/v4`, `/api`, or a bare HTTPS host, not an endpoint URL. |
-| `use_responses_endpoint` | Omitted/false uses `{base_url}/chat/completions`; true uses `{base_url}/responses`. Discovery always uses `{base_url}/models`. Login does not prompt for this field; no endpoint autodetection. Codex is separate. |
+| `use_responses_endpoint` | Defaults true: omitted/true uses `{base_url}/responses`; explicit false uses `{base_url}/chat/completions`. Discovery always uses `{base_url}/models`. Login does not prompt for this field; no endpoint autodetection. Codex is separate. |
 | `supports_text_verbosity` | Defaults false. Enable only if the provider accepts Responses `text.verbosity`; endpoint choice alone does not prove support. |
 | `models_dev_provider` | Exact `models.dev` namespace; explicit value overrides provider-id fallback. Enrichment requires exact namespace and model id matches, never label/host/prefix/URL inference. |
 | `extra_models` | Provider-local ids added to discovered `/models` for catalog validation, deduped against live results and included in cache invalidation. Does not replace the `/models` parser. For Z.ai, use `glm-5.2`, not `zai/glm-5.2`. |

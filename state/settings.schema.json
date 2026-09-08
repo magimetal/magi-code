@@ -409,7 +409,8 @@
           "type": "boolean"
         },
         "use_responses_endpoint": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
       },
       "required": [
