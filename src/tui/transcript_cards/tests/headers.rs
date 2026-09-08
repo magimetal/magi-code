@@ -61,7 +61,7 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
     ];
 
     for (state, expected, status_color, status_modifier) in states {
-        let header = &visual_lines(&state, 80)[1];
+        let header = &visual_lines(&state, 80)[0];
         let rendered = line_text(&header.line);
         assert!(
             rendered.starts_with(format!(" {expected}").as_str()),
@@ -97,7 +97,7 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
         Vec::new(),
         "ok",
     );
-    let generic_header = &visual_lines(&generic, 80)[1];
+    let generic_header = &visual_lines(&generic, 80)[0];
     assert!(line_text(&generic_header.line).starts_with(" ✓ Tool • dynamic_tool"));
     let generic_title = generic_header
         .line
@@ -115,7 +115,7 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
         &[ActivityStatus::Success],
     );
     assert!(
-        line_text(&visual_lines(&subagent_card, 80)[1].line)
+        line_text(&visual_lines(&subagent_card, 80)[0].line)
             .starts_with(" Subagents • 1/1 settled")
     );
 }
@@ -131,7 +131,7 @@ fn card_headers_preserve_status_contract_at_tiny_widths() {
         "",
     );
     for (width, expected) in [(1, " "), (2, " ●")] {
-        let header = &visual_lines(&state, width)[1];
+        let header = &visual_lines(&state, width)[0];
         assert_eq!(line_text(&header.line), expected);
         assert_eq!(
             UnicodeWidthStr::width(line_text(&header.line).as_str()),
@@ -170,7 +170,7 @@ fn legacy_generic_tool_marks_normalize_to_canonical_headers() {
         assert_eq!(card.status, expected_status);
         assert_eq!(card.title, expected_title);
         assert!(
-            line_text(&visual_lines(&state, 80)[1].line)
+            line_text(&visual_lines(&state, 80)[0].line)
                 .starts_with(format!(" {expected_header}").as_str()),
             "{legacy}"
         );
@@ -183,7 +183,7 @@ fn error_and_markless_semantic_headers_keep_their_exceptions() {
     error
         .transcript
         .push_back("error: failed safely".to_string());
-    let error_header = &visual_lines(&error, 80)[1];
+    let error_header = &visual_lines(&error, 80)[0];
     assert!(line_text(&error_header.line).starts_with(" ✗ Error"));
     assert!(
         error_header
@@ -196,7 +196,7 @@ fn error_and_markless_semantic_headers_keep_their_exceptions() {
     for entry in ["assistant: answer", "thinking: summary"] {
         let mut state = MissionControlState::default();
         state.transcript.push_back(entry.to_string());
-        let header = &visual_lines(&state, 80)[1];
+        let header = &visual_lines(&state, 80)[0];
         assert!(!header.copy_text.starts_with(['✓', '✗', '●', '⊘']));
         assert!(matches!(header.copy_text.as_str(), "Agent" | "Reasoning"));
     }
@@ -218,7 +218,7 @@ fn canceled_read_and_generic_tool_use_one_canonical_suffix() {
         "src/lib.rs\nsrc/main.rs\nCanceled before completion"
     );
     assert!(
-        line_text(&visual_lines(&read, 80)[1].line).starts_with(" ⊘ Read • 2 resources • canceled")
+        line_text(&visual_lines(&read, 80)[0].line).starts_with(" ⊘ Read • 2 resources • canceled")
     );
 
     let tool = linked_tool_state(
@@ -229,13 +229,13 @@ fn canceled_read_and_generic_tool_use_one_canonical_suffix() {
         Vec::new(),
         "canceled",
     );
-    let tool_header = line_text(&visual_lines(&tool, 80)[1].line);
+    let tool_header = line_text(&visual_lines(&tool, 80)[0].line);
     assert!(tool_header.starts_with(" ⊘ Tool • dynamic_tool • canceled"));
     assert_eq!(tool_header.matches("canceled").count(), 1);
 }
 
 #[test]
-fn non_user_headers_have_three_styled_rows_without_copy_or_hit_padding() {
+fn non_user_headers_have_one_styled_row_and_preserve_noninteractive_body_padding() {
     let mut states = Vec::new();
     for entry in [
         "assistant: answer",
@@ -249,7 +249,7 @@ fn non_user_headers_have_three_styled_rows_without_copy_or_hit_padding() {
         states.push(state);
     }
     states.push(bash_card_state(
-        "three-row-bash",
+        "single-row-bash",
         "bash",
         ActivityStatus::Running,
         serde_json::json!({"command":"cargo check"}),
@@ -259,35 +259,50 @@ fn non_user_headers_have_three_styled_rows_without_copy_or_hit_padding() {
     let mut subagents = MissionControlState::default();
     append_subagent_card_batch(
         &mut subagents,
-        "three-row-subagents",
+        "single-row-subagents",
         &[ActivityStatus::Success],
     );
     states.push(subagents);
 
     for state in states {
+        let body_background = if project_cards(&state)[0].role == TranscriptCardRole::Error {
+            state.theme.surface_error()
+        } else {
+            state.theme.surface_panel()
+        };
         for width in [1, 2, 12, 80] {
             let lines = visual_lines(&state, width);
-            let header = &lines[1];
+            let header = &lines[0];
             assert!(header.copyable);
             assert!(!header.copy_text.is_empty());
+            assert_eq!(visual_line_rows(header, width), 1);
+            assert_eq!(
+                UnicodeWidthStr::width(line_text(&header.line).as_str()),
+                usize::from(width)
+            );
             let background = header.line.spans[0].style.bg;
-            for row in [0, 2] {
-                let padding = &lines[row];
-                assert_eq!(line_text(&padding.line), " ".repeat(usize::from(width)));
-                assert!(
-                    padding
-                        .line
-                        .spans
-                        .iter()
-                        .all(|span| span.style.bg == background)
-                );
-                assert!(!padding.copyable);
-                assert!(padding.copy_text.is_empty());
-                assert!(padding.copy_byte_range.is_none());
-                assert!(padding.hit_regions.is_empty());
-                assert!(padding.status_indicators.is_empty());
-                assert_eq!(visual_line_rows(padding, width), 1);
-            }
+            assert!(
+                header
+                    .line
+                    .spans
+                    .iter()
+                    .all(|span| span.style.bg == background)
+            );
+            let padding = &lines[1];
+            assert_eq!(line_text(&padding.line), " ".repeat(usize::from(width)));
+            assert!(
+                padding
+                    .line
+                    .spans
+                    .iter()
+                    .all(|span| span.style.bg == Some(body_background))
+            );
+            assert!(!padding.copyable);
+            assert!(padding.copy_text.is_empty());
+            assert!(padding.copy_byte_range.is_none());
+            assert!(padding.hit_regions.is_empty());
+            assert!(padding.status_indicators.is_empty());
+            assert_eq!(visual_line_rows(padding, width), 1);
         }
     }
 }

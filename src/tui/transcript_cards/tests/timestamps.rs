@@ -12,10 +12,10 @@ fn transcript_timestamps_render_inline_and_stay_out_of_copy() {
     state.set_transcript_timestamp_for_test(0, local_timestamp);
 
     let lines = visual_lines(&state, 24);
-    let header = line_text(&lines[1].line);
+    let header = line_text(&lines[0].line);
     assert_eq!(UnicodeWidthStr::width(header.as_str()), 24);
     assert!(header.ends_with(" 03:04:05 "), "{header:?}");
-    assert_eq!(lines[1].copy_text, "Agent");
+    assert_eq!(lines[0].copy_text, "Agent");
     assert!(!state.transcript_visual_text().contains("03:04:05"));
 
     let mut user = MissionControlState::default();
@@ -144,17 +144,12 @@ fn transcript_timestamp_headers_fit_narrow_widths_without_wrapping() {
 
     for width in 1..=12 {
         let lines = visual_lines(&state, width);
-        assert!(
-            lines[..3]
-                .iter()
-                .all(|line| visual_line_rows(line, width) == 1),
-            "width={width}"
-        );
+        assert_eq!(visual_line_rows(&lines[0], width), 1, "width={width}");
         assert!(lines.iter().all(|line| {
             UnicodeWidthStr::width(line_text(&line.line).as_str()) == usize::from(width)
         }));
         if width > 1 {
-            assert!(line_text(&lines[1].line).ends_with(' '), "width={width}");
+            assert!(line_text(&lines[0].line).ends_with(' '), "width={width}");
         }
     }
 }
@@ -165,14 +160,14 @@ fn transcript_timestamp_copy_mapping_collapses_tiny_timestamp_headers() {
     for width in 1..=8 {
         let lines = visual_lines(&state, width);
         assert!(
-            lines[1].copy_text.is_empty(),
+            lines[0].copy_text.is_empty(),
             "width={width}: {:?}",
-            lines[1]
+            lines[0]
         );
         for column in 0..usize::from(width) {
-            let start = text_position_for_visual_cell(&state, 1, column, width)
+            let start = text_position_for_visual_cell(&state, 0, column, width)
                 .expect("timestamp cell start");
-            let end = text_position_for_visual_cell(&state, 1, column + 1, width)
+            let end = text_position_for_visual_cell(&state, 0, column + 1, width)
                 .expect("timestamp cell end");
             assert_eq!(start.byte, end.byte, "width={width} column={column}");
             state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
@@ -191,17 +186,17 @@ fn transcript_timestamp_copy_mapping_collapses_trailing_region_and_hidden_title(
     let mut state = timestamped_long_header_state();
     let width = 24;
     let lines = visual_lines(&state, width);
-    let header_copy = lines[1].copy_text.clone();
+    let header_copy = lines[0].copy_text.clone();
     assert_eq!(header_copy, "✓ Tool • very");
     assert!(!header_copy.contains("hidden-tail"));
-    let rendered = line_text(&lines[1].line);
+    let rendered = line_text(&lines[0].line);
     assert!(rendered.ends_with(" 03:04:05 "), "{rendered:?}");
     let timestamp_start = usize::from(width) - "03:04:05 ".len();
 
     for start_column in [timestamp_start - 1, timestamp_start] {
-        let start = text_position_for_visual_cell(&state, 1, start_column, width)
+        let start = text_position_for_visual_cell(&state, 0, start_column, width)
             .expect("trailing-region start");
-        let end = text_position_for_visual_cell(&state, 1, usize::from(width), width)
+        let end = text_position_for_visual_cell(&state, 0, usize::from(width), width)
             .expect("timestamp end");
         assert_eq!(start.byte, end.byte, "start_column={start_column}");
         state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
@@ -213,9 +208,9 @@ fn transcript_timestamp_copy_mapping_collapses_trailing_region_and_hidden_title(
         );
     }
 
-    let start = text_position_for_visual_cell(&state, 1, 1, width).expect("header start");
+    let start = text_position_for_visual_cell(&state, 0, 1, width).expect("header start");
     let end =
-        text_position_for_visual_cell(&state, 1, usize::from(width), width).expect("header end");
+        text_position_for_visual_cell(&state, 0, usize::from(width), width).expect("header end");
     state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
     let copied = state

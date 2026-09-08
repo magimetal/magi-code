@@ -18,6 +18,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Expanded welcome release notes into a bordered, full-width scroll area with a scrollbar, hiding hotkey and command help and the prompt invitation while notes are shown. Scroll with the mouse wheel or Alt+Up/Down instead of Page Up/Down.
+- Reduced transcript card headers to one information row by removing their blank top and bottom rows; user cards and body spacing are unchanged.
 
 ## [0.80.0] - 2026-09-08
 
