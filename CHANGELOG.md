@@ -17,6 +17,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Retired application-service wire v1 and `--app service` without a compatibility shim. Frontends use persistent Unix wire v2 on macOS/Linux; no Windows service transport is added. Explicit wire validation, exact daemon package matching, reconnect/ownership rules and safe helper selection remain required. Shipping a v1-removing Companion helper pin is gated on coordinated verification with Companion #25, not established by backend-only checks.
+
 - Removed falling rain from the welcome screen while keeping the animated logo and welcome content.
 - Sized the subagent viewer to 60% of terminal width and height, with a single typing row and no gap below the prompt. Its dark background matches the transcript while preserving card header/body colors and spacing.
 - Renamed the primary-agent config directory from `primary-agents` to `agents`. For the next few releases, launch automatically renames the old directory when `agents` is absent; existing destinations and legacy symlinks are left untouched.
@@ -32,6 +34,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Moved login/logout storage work off the UI thread, preserved theme-save results when event delivery fails, and limited concurrent theme catalog loads and read-worker shutdown waits.
 
 ### Documentation
+
+- Made the v2 service schema, domain DTOs, errors and limits independent of retired v1 documentation; updated launch examples and RFC-0002 with the retirement decision and separate release gates.
 
 - Documented shared bounded I/O helpers, authentication/theme worker ownership, and service title cleanup.
 - Regenerated the agent-guide hierarchy, consolidated four smaller guides into parent guidance, and corrected stale paths and service contracts.

@@ -41,7 +41,7 @@ Mission Control starts by default and requires TTY stdin/stdout. To queue its fi
 magi-code --prompt "Summarize this repository."
 ```
 
-For non-interactive frontend clients, use `magi-code --app service` and the [JSONL protocol](application-service.md). Plain one-shot output and positional prompts are not supported.
+Non-interactive frontend clients on macOS/Linux use the [persistent Unix wire-v2 service](application-service.md) and [trusted daemon launch](unix-daemon.md). `--app service` is retired; no Windows service transport is provided. Plain one-shot output and positional prompts are not supported.
 
 ## Update with Cargo
 

@@ -26,52 +26,9 @@ pub(super) fn validate_app_launch(args: &CliArgs) -> AppResult<()> {
     if args.app.is_none() {
         return Ok(());
     }
-    if args.initial_prompt.is_some() {
-        return Err(usage_error(
-            "--app cannot be combined with --prompt; service mode does not accept an initial prompt",
-        ));
-    }
-    if args.model.is_some() {
-        return Err(usage_error(
-            "--app cannot be combined with --model; service mode does not select a model",
-        ));
-    }
-    if args.provider.is_some() {
-        return Err(usage_error(
-            "--app cannot be combined with --provider; service mode does not select a provider",
-        ));
-    }
-    if args.api_key.is_some() {
-        return Err(usage_error(
-            "--app cannot be combined with --api-key; service mode does not accept credentials",
-        ));
-    }
-    if args.theme.is_some() {
-        return Err(usage_error(
-            "--app cannot be combined with --theme; service mode does not render terminal output",
-        ));
-    }
-    if args.no_session {
-        return Err(usage_error(
-            "--app cannot be combined with --no-session; service mode does not attach sessions",
-        ));
-    }
-    if args.continue_session {
-        return Err(usage_error(
-            "--app cannot be combined with --continue; service mode does not attach sessions",
-        ));
-    }
-    if args.resume.is_some() {
-        return Err(usage_error(
-            "--app cannot be combined with --resume; service mode does not attach sessions",
-        ));
-    }
-    if args.command.is_some() {
-        return Err(usage_error(
-            "--app cannot be combined with subcommands; use one mode per invocation",
-        ));
-    }
-    Ok(())
+    Err(usage_error(
+        "--app service (wire v1 stdio) has been removed; use `magi-code daemon start-or-connect --workspace <ABSOLUTE_PATH> --executable <ABSOLUTE_IMMUTABLE_BINARY>` and connect over Unix with application wire v2 (macOS/Linux only)",
+    ))
 }
 
 pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
@@ -174,7 +131,7 @@ pub(super) fn validate_tui_launch() -> AppResult<()> {
     let stdout_is_tty = io::stdout().is_terminal();
     if !stdin_is_tty || !stdout_is_tty {
         return Err(usage_error(
-            "Mission Control requires both stdin and stdout to be TTYs; use --app service for non-interactive clients",
+            "Mission Control requires both stdin and stdout to be TTYs; non-interactive clients must use `magi-code daemon start-or-connect --workspace <ABSOLUTE_PATH> --executable <ABSOLUTE_IMMUTABLE_BINARY>` and application wire v2 over Unix (macOS/Linux only)",
         ));
     }
     Ok(())

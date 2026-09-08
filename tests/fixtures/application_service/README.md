@@ -1,44 +1,41 @@
-# Application-service consumer conformance
-
-Run from the repository root:
+# Application-service wire-v2 consumer conformance
 
 ```sh
 cargo test --quiet --test service_conformance
+cargo test --quiet --test unix_daemon_process
+python3 tests/fixtures/application_service/persistent_v2/check_vectors.py
 ```
 
-No credentials, network, user stores, binary subprocess, or private Rust APIs are used. These are **synthetic consumer tests**, not recordings or server tests. Existing service/CLI tests separately exercise server negotiation, strict request decoding, persistence, and cleanup. A simulated rejection here verifies the consumer's reaction, not that the server emits that rejection.
+## Provenance and scope
+
+These are invented **Unix wire-v2 consumer fixtures**, not recordings, a server implementation, or Swift compatibility evidence. They use no credentials or user stores. Shared assertions were migrated for backend #556 from the old wire-v1 consumer suite; Companion #11's upstream schema-1 fixtures at `a6c4422253914a1228a2b9cf9a1149828d7f3e3c` remain historical v1 evidence. Coordinate the Swift migration through [Companion #25](https://github.com/magimetal/magi-companion/issues/25); do not ship a v1-removing helper pin before both sides are verified.
+
+The new envelopes have explicit instance, connection, operation and control identities. Events correlate through operation IDs, not v1 request IDs. Turn terminals include persistence and error fields. Initialize explicitly validates wire 2, Unix, all advertised events and the shared plus persistent limits.
+
+`traces.jsonl` deliberately combines initialize preflight with a later bounded conversation segment. Its `trusted_claim` declares an **omitted successful session.claim between initialize and turn.start**, on the initialized connection, for an existing idle session. The runner seeds that grant and live boundary; it does not prove claim admission. Actual claim/lease behavior is separately exercised by `unix_daemon_process`; reconnect/lookup schedules also have [`persistent_v2`](persistent_v2/README.md) synthetic vectors.
 
 ## Fixture schema 1
 
-Fixture schema, wire protocol version, and package version are independent.
+Fixture schema 1 is the file format, **not wire version 1** or a package version.
 
-- `traces.jsonl`: one object per line: `fixture_schema:1`, unique `id`, and ordered `records` containing ordinary wire-shaped request/response/event objects.
-- `cases.jsonl`: one object per line: `fixture_schema:1`, unique scenario `id`, `trace` ID, ordered `edits`, and `outcome`.
-- Each edit has `path` relative to the trace's **records array**, plus either `value` (replace an existing value or add an object member) or `remove:true`. Paths use slash-separated object keys/zero-based array indices; these fixtures do not need escaped keys. Apply edits in order; array deletion shifts subsequent indices. No array insertion or implicit parent creation.
-- Clone the trace for each case. Feed records in order to the consumer, treating requests as attempted outbound actions. Stop at the first rejection. At end-of-trace, require all responses and accepted turn/login terminals to have arrived.
-- `outcome:"accept"` means complete, valid consumption. Other outcomes identify the first rejection category, **not wire error codes**: `type`, `bounds`, `identity`, `version`, `limits`, `local_limit`, `unsupported_event`, `unexpected_event`, `enum`, `correlation`, `reserved_request`, `sequence`, `drops`, `late_event`, `duplicate_event`, `cleanup`, `error_shape`, `not_ready`, or `incomplete`.
-- Optional assertions: `mutations_sent` counts admitted outbound mutations; `assistant_text` is final display text for the trace's turn; `errors` counts consumed error responses. Local preflight failures must leave `mutations_sent:0`.
+- `traces.jsonl`: `fixture_schema`, unique `id`, provenance, `trusted_claim`, and ordered wire-v2 `records` for the segments above.
+- `cases.jsonl`: `fixture_schema`, unique `id`, `trace`, ordered `edits`, and expected first-rejection `outcome`.
+- Edit `path` is relative to the records array. `value` replaces a value or adds an object member; `remove:true` deletes it. Array deletion shifts later indices. No implicit parents or array insertion.
+- Clone per case, apply edits in order, consume until the first rejection, then require all pending replies and accepted turn/login terminals at end-of-trace.
+- Optional assertions: `mutations_sent`, authoritative `assistant_text`, and consumed error count `errors`. Preflight rejection must prevent all mutations.
 
-Preflight also rejects `unsupported_transport` unless stdio is advertised and `unsupported_operation` unless every operation used by the trace is advertised, before sending mutations.
+Outcomes name consumer rejection categories, not wire error codes. Unknown error codes remain errors without retry; unknown kinds and unknown/unadvertised events invalidate the stream. Duplicate-request errors do not release accepted work reservations. Operation IDs remain reserved independently of request-ID reuse.
 
-The scenario IDs and outcomes live alongside their edits in `cases.jsonl`; no separate snapshot manifest is needed. An adapter can expand a case into conventional one-wire-record-per-line JSONL by serializing the edited `records` array.
+## Preserved checks
 
-## Consumer behavior covered
+The interleaved trace covers cancellation acknowledgment, authoritative completed/cancelled/failed text, status interleaving, activity drops, login cleanup, late/duplicate/missing terminals, request reservations, operation/session/turn/login correlation, and instance/connection/grant/live-sequence fencing. Requests use strict method-specific fields. Output extensions are accepted only within independent local allocation bounds and advertised payload bounds; recognized fields retain required types and meaning.
 
-The base trace interleaves status with a turn, includes activity gaps before progress and terminal, requests cancellation, settles authoritative text, and reuses the released start ID for login and then status. Cases test completed/cancelled/failed terminal text, required fields, absent versus null optional fields, extensions, event preflight, local limit refusal, identity mismatches, request reservations, shared sequences, drops, late/duplicate/missing terminals, login cleanup, and error routing. Unknown error codes remain errors rather than successes; an uncorrelated error never guesses which request failed. Duplicate-ID errors do not release the original reservation.
+Required limits must be positive integers and agree in both maps. Added limits may appear in either map, but must agree when present in both. All advertised events are checked before mutations. Generated tests additionally cover excessive strings, object keys, arrays, object fields, nesting and combined payload size without large fixture files.
 
-Cancellation acknowledgements must identify the requested, accepted turn and its session; missing, null, unknown, and mismatched identities are rejected.
+This is a focused behavioral reference, not a complete SDK decoder. The activity projection implements lifecycle records; other activity kinds and catalog/session DTOs need their own domain tests. IDs are opaque invented symbols, compared only by exact equality. Never bind identities from rejected responses.
 
-The initialize operation list deliberately has more than eight entries: the eight-item *requested* list bound is not the advertised-list bound. All advertised events are checked before a mutation; no event is treated as safely ignorable. Optional output members are accepted, but known fields retain type/meaning checks. Advertised `turn.activity` requires the activity capability object with `events:true`; required sequence and terminal fields are not retroactively optional. Old/new optional forms are illustrated by omitted/present parent IDs and unknown output metadata, not by removing required semantics. Unknown limits must still be positive integers within the reference client's signed 64-bit range.
+## Actual-process coverage
 
-`optional_extensions_remain_bounded` additionally generates oversized UTF-8 strings, arrays, objects, and deep nesting in memory, avoiding large fixture files. Object keys obey the advertised string-byte bound. A separate payload overflow uses individually valid strings and stays below the record bound. Local defensive bounds are independent of service limits; advertised payload bounds also apply after initialize. The synthetic limits are valid example values, not snapshots of current server constants.
+`tests/support/baseline_v2_process.rs` migrates shared stdio smoke assertions to the shipped Unix daemon: local synthetic provider execution, tool dispatch, provider failure after partial output, durable terminal text, history replay and configured skill visibility. Existing Unix tests retain claim/lease/process lifecycle coverage. Callback-profile process tests are separate; baseline tests request no callback profile.
 
-This is a focused behavioral reference, **not a complete SDK/schema decoder**: it implements only operations present in these traces and the lifecycle activity projection. Catalog/session paging and other activity-kind payloads remain covered by their domain tests. A production adapter must implement all advertised event semantics, including the other documented activity kinds, before declaring support. Do not copy the test helper as a production decoder.
-
-## Opaque IDs and Swift handoff
-
-All IDs and text are invented. Compare identities by exact equality only; never infer paths, timestamps, or sequence from an ID. In a runtime adapter, bind `session-A`, `turn-A`, and `login-A` to IDs returned by their successful acceptance responses, then consistently substitute those bindings in requests/assertions. Bind event IDs independently, test uniqueness, and order turn events by `sequence`, not event ID. Never bind IDs from rejected responses or reuse a binding for another entity. Request IDs are client-owned and remain reserved through a turn/login terminal, not merely its acceptance response.
-
-The consumer-only runner uses the symbolic IDs literally. Runtime bindings would use isolated temporary state and local fake providers; do not record live auth/provider output to create fixtures. Login cancellation here is a synthetic event stream, not a live OAuth attempt.
-
-Companion integration follows [Companion #9](https://github.com/magimetal/magi-companion/issues/9): port the fixture expansion and behavioral assertions to Swift, coordinate the pinned helper version with that adapter, and use the [application-service contract](../../../docs/features/application-service.md) for full DTO rules. These files do not implement Swift changes or promise compatibility with every historical client.
+Consumer fixtures do not establish server side effects, Linux platform behavior when run on macOS, signed artifacts, live OAuth or Companion integration. Those remain separate gates. The normative DTO/error/limit contract is in [application-service.md](../../../docs/features/application-service.md).

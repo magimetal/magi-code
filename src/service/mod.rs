@@ -8,10 +8,7 @@ mod persistent;
 mod protocol;
 mod runtime;
 mod sessions;
-mod stdio;
 mod turns;
-
-pub(crate) use stdio::run_stdio;
 
 pub use persistent::PersistentService;
 

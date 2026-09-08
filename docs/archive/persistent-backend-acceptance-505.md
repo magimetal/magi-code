@@ -6,6 +6,8 @@ This preserves the prior acceptance report, not a fresh verification or current
 issue/CI status. Use the [release evidence guide](../features/persistent-backend-readiness.md)
 for candidate-specific requirements.
 
+**Forward update (#556):** stdio wire v1 has been retired by owner decision. Historical tests/results below do not define the current contract or prove retirement readiness. Use the [v2 contract](../features/application-service.md), [RFC-0002](../rfc/0002-persistent-service-protocol.md) and Companion #25's coordinated artifact gate; frontend verification is not inferred from this archive.
+
 ## Recorded results and limits
 
 The report recorded local macOS passes for `cargo test --quiet`,

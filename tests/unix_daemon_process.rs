@@ -274,6 +274,69 @@ fn protocol_request_with_payload(
 }
 
 #[test]
+fn wire_v2_preflight_rejects_legacy_before_session_mutation_and_allows_recovery() {
+    let fixture = Fixture::new();
+    let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);
+    let socket = Path::new(context["socket"].as_str().unwrap());
+    let (mut stream, _) = hello(socket, &context, env!("CARGO_PKG_VERSION"), "connect");
+    for (version, method, payload, operation, expected) in [
+        (
+            1,
+            "initialize",
+            json!({"supported_protocol_versions":[1]}),
+            Value::Null,
+            "unsupported_version",
+        ),
+        (
+            2,
+            "initialize",
+            json!({"supported_protocol_versions":[1]}),
+            Value::Null,
+            "unsupported_version",
+        ),
+        (
+            2,
+            "initialize",
+            json!({"supported_protocol_versions":[2],"future":true}),
+            Value::Null,
+            "invalid_payload",
+        ),
+        (
+            2,
+            "session.create",
+            json!({}),
+            json!("must-not-run"),
+            "not_initialized",
+        ),
+    ] {
+        writeln!(
+            stream.get_mut(),
+            "{}",
+            json!({"protocol_version":version,"kind":"request",
+            "request_id":"preflight","instance_id":null,"connection_id":null,"session_id":null,
+            "operation_id":operation,"control":null,"method":method,"payload":payload})
+        )
+        .unwrap();
+        let rejected = read_record(&mut stream);
+        assert_eq!(rejected["protocol_version"], 2);
+        assert_eq!(rejected["request_id"], "preflight");
+        assert_eq!(rejected["error"]["code"], expected, "{rejected}");
+        assert!(rejected["payload"].is_null());
+    }
+    let initialized = protocol_request(&mut stream, &Value::Null, "initialize", None);
+    assert_eq!(
+        initialized["payload"]["capabilities"]["protocol_versions"],
+        json!([2])
+    );
+    assert_eq!(
+        initialized["payload"]["capabilities"]["transports"],
+        json!(["unix"])
+    );
+    let sessions = protocol_request(&mut stream, &initialized, "session.list", None);
+    assert_eq!(sessions["payload"]["sessions"], json!([]));
+}
+
+#[test]
 fn independent_clients_create_sessions_and_release_correlation_after_delivery() {
     let fixture = Fixture::new();
     let context = fixture.run("start-or-connect", &fixture.workspace, &fixture.root);

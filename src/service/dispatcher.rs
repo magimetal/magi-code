@@ -443,18 +443,13 @@ mod tests {
         serde_json::to_value(response).unwrap()
     }
 
-    fn decoded_error_outbound(dispatcher: &mut ServiceDispatcher, bytes: &[u8]) -> ServiceOutbound {
-        let error = super::super::protocol::decode_request(bytes).unwrap_err();
-        dispatcher.error_outbound(error.identity, error.code)
-    }
-
     #[test]
     fn initialize_negotiates_version_and_returns_limits_capabilities_and_injected_transport() {
         let mut dispatcher = dispatcher(false);
         let outbound = dispatcher.dispatch(request(
             "init-1",
             INITIALIZE_METHOD,
-            json!({"supported_protocol_versions": [1]}),
+            json!({"supported_protocol_versions": [2]}),
         ));
         assert!(matches!(
             dispatcher.begin_request("init-1"),
@@ -490,7 +485,7 @@ mod tests {
         dispatcher.dispatch(request(
             "init-1",
             INITIALIZE_METHOD,
-            json!({"supported_protocol_versions": [1]}),
+            json!({"supported_protocol_versions": [2]}),
         ));
         let status =
             response_value(dispatcher.dispatch(request("status-1", STATUS_METHOD, json!({}))));
@@ -527,7 +522,7 @@ mod tests {
         dispatcher.dispatch(request(
             "init-1",
             INITIALIZE_METHOD,
-            json!({"supported_protocol_versions": [1]}),
+            json!({"supported_protocol_versions": [2]}),
         ));
         let invalid_payload = response_value(dispatcher.dispatch(request(
             "status-invalid-payload",
@@ -561,7 +556,7 @@ mod tests {
             let response = response_value(dispatcher.dispatch(request(
                 id,
                 INITIALIZE_METHOD,
-                json!({"supported_protocol_versions": [1]}),
+                json!({"supported_protocol_versions": [2]}),
             )));
             assert_eq!(response["request_id"], id);
             assert!(response["error"].is_null());
@@ -576,32 +571,36 @@ mod tests {
     fn failed_initialization_preserves_state_and_strict_payload_validation() {
         let cases = [
             (
+                json!({"supported_protocol_versions": [1]}),
+                "unsupported_version",
+            ),
+            (
                 json!({"supported_protocol_versions": [99]}),
                 "unsupported_version",
             ),
             (
-                json!({"supported_protocol_versions": [1], "requested_capabilities": ["turn.activity"]}),
+                json!({"supported_protocol_versions": [2], "requested_capabilities": ["turn.activity"]}),
                 "unsupported_capability",
             ),
             (
-                json!({"supported_protocol_versions": [1], "requested_capabilities": ["approvals"]}),
+                json!({"supported_protocol_versions": [2], "requested_capabilities": ["approvals"]}),
                 "unsupported_capability",
             ),
             (
-                json!({"supported_protocol_versions": [1], "future": true}),
+                json!({"supported_protocol_versions": [2], "future": true}),
                 "invalid_payload",
             ),
             (
-                json!({"supported_protocol_versions": ["1"]}),
+                json!({"supported_protocol_versions": ["2"]}),
                 "invalid_payload",
             ),
             (
-                json!({"supported_protocol_versions": [1], "requested_capabilities": null}),
+                json!({"supported_protocol_versions": [2], "requested_capabilities": null}),
                 "invalid_payload",
             ),
             (json!({"supported_protocol_versions": []}), "limit_exceeded"),
             (
-                json!({"supported_protocol_versions": vec![1; MAX_NEGOTIATION_ITEMS + 1]}),
+                json!({"supported_protocol_versions": vec![2; MAX_NEGOTIATION_ITEMS + 1]}),
                 "limit_exceeded",
             ),
         ];
@@ -611,7 +610,7 @@ mod tests {
                 dispatcher.dispatch(request(
                     "init",
                     INITIALIZE_METHOD,
-                    json!({"supported_protocol_versions": [1]}),
+                    json!({"supported_protocol_versions": [2]}),
                 ));
             }
             for (payload, code) in &cases {
@@ -637,7 +636,7 @@ mod tests {
             let recovered = response_value(dispatcher.dispatch(request(
                 "retry",
                 INITIALIZE_METHOD,
-                json!({"supported_protocol_versions": [1]}),
+                json!({"supported_protocol_versions": [2]}),
             )));
             assert!(recovered["error"].is_null());
         }
@@ -648,7 +647,7 @@ mod tests {
         let mut dispatcher = dispatcher(false);
         let rejected = response_value(dispatcher.dispatch(request(
             "too-many", INITIALIZE_METHOD,
-            json!({"supported_protocol_versions": [1], "requested_capabilities": &OPERATIONS[..MAX_NEGOTIATION_ITEMS + 1]}),
+            json!({"supported_protocol_versions": [2], "requested_capabilities": &OPERATIONS[..MAX_NEGOTIATION_ITEMS + 1]}),
         )));
         assert_eq!(rejected["error"]["code"], "limit_exceeded");
         assert!(!dispatcher.is_initialized());
@@ -658,7 +657,7 @@ mod tests {
             let accepted = dispatcher.dispatch(request(
                 "init",
                 INITIALIZE_METHOD,
-                json!({"supported_protocol_versions": [1], "requested_capabilities": operations}),
+                json!({"supported_protocol_versions": [2], "requested_capabilities": operations}),
             ));
             for message in accepted.messages() {
                 super::super::protocol::encode_message(message).unwrap();
@@ -686,7 +685,7 @@ mod tests {
             "init-1",
             INITIALIZE_METHOD,
             json!({
-                "supported_protocol_versions": [1],
+                "supported_protocol_versions": [2],
                 "requested_capabilities": ["future.secret-token"]
             }),
         )));
@@ -703,7 +702,7 @@ mod tests {
     fn dispatcher_rejects_wrong_version_and_unknown_operation_with_correlation() {
         let mut dispatcher = dispatcher(false);
         let mut wrong_version = request("version-1", STATUS_METHOD, json!({}));
-        wrong_version.protocol_version = 99;
+        wrong_version.protocol_version = 1;
         let version_outbound = dispatcher.dispatch(wrong_version);
         assert!(matches!(
             dispatcher.begin_request("version-1"),
@@ -729,7 +728,7 @@ mod tests {
         let duplicate = response_value(dispatcher.dispatch(request(
             "same-id",
             INITIALIZE_METHOD,
-            json!({"supported_protocol_versions": [1]}),
+            json!({"supported_protocol_versions": [2]}),
         )));
         assert_eq!(duplicate["error"]["code"], "duplicate_request_id");
         assert_eq!(
@@ -741,145 +740,9 @@ mod tests {
         let accepted = response_value(dispatcher.dispatch(request(
             "same-id",
             INITIALIZE_METHOD,
-            json!({"supported_protocol_versions": [1]}),
+            json!({"supported_protocol_versions": [2]}),
         )));
         assert!(accepted["error"].is_null());
-    }
-
-    #[test]
-    fn fresh_malformed_request_ids_keep_decoder_errors_and_safe_correlation_until_output() {
-        let text = "x".repeat(super::super::protocol::MAX_STRING_BYTES);
-        let cases = vec![
-            (
-                json!({
-                    "protocol_version": PROTOCOL_VERSION,
-                    "kind": "request",
-                    "request_id": "invalid-id",
-                    "session_id": "session-invalid",
-                    "method": "status",
-                    "payload": {},
-                    "future": "malformed-secret",
-                }),
-                "invalid_request",
-            ),
-            (
-                json!({
-                    "protocol_version": PROTOCOL_VERSION,
-                    "kind": "request",
-                    "request_id": "limit-id",
-                    "session_id": "session-limit",
-                    "method": "status",
-                    "payload": {"x".repeat(super::super::protocol::MAX_STRING_BYTES + 1): true},
-                }),
-                "limit_exceeded",
-            ),
-            (
-                json!({
-                    "protocol_version": PROTOCOL_VERSION,
-                    "kind": "request",
-                    "request_id": "payload-id",
-                    "session_id": "session-payload",
-                    "method": "status",
-                    "payload": {"values": [text.clone(), text.clone(), text]},
-                }),
-                "payload_too_large",
-            ),
-        ];
-        let mut dispatcher = dispatcher(false);
-
-        for (request, expected_code) in cases {
-            let request_id = request["request_id"].as_str().unwrap();
-            let bytes = serde_json::to_vec(&request).unwrap();
-            let outbound = decoded_error_outbound(&mut dispatcher, &bytes);
-            let response = response_value_ref(&outbound);
-            assert_eq!(response["error"]["code"], expected_code);
-            assert_eq!(response["request_id"], request["request_id"]);
-            assert_eq!(response["session_id"], request["session_id"]);
-            assert_eq!(response["method"], request["method"]);
-            let encoded =
-                super::super::protocol::encode_message(outbound.messages().first().unwrap())
-                    .unwrap();
-            assert!(
-                !String::from_utf8(encoded)
-                    .unwrap()
-                    .contains("malformed-secret")
-            );
-            assert!(matches!(
-                dispatcher.begin_request(request_id),
-                Err(ServiceErrorCode::DuplicateRequestId)
-            ));
-
-            drop(outbound);
-            assert!(dispatcher.begin_request(request_id).is_ok());
-        }
-    }
-
-    #[test]
-    fn uncorrelatable_decode_errors_do_not_echo_or_reserve_request_ids() {
-        const UNSAFE_REQUEST_ID: &str = "unsafe\nid";
-        let unsafe_request = json!({
-            "protocol_version": PROTOCOL_VERSION,
-            "kind": "request",
-            "request_id": UNSAFE_REQUEST_ID,
-            "session_id": "safe-session",
-            "method": "status",
-            "payload": {},
-            "future": "malformed-secret",
-        });
-        let missing_request_id = json!({
-            "protocol_version": PROTOCOL_VERSION,
-            "kind": "request",
-            "session_id": "missing-id-session",
-            "method": "status",
-            "payload": {},
-            "future": "malformed-secret",
-        });
-        let cases = vec![
-            (b"not-json".to_vec(), "invalid_json", None, None),
-            (
-                vec![b'x'; super::super::protocol::MAX_RECORD_BYTES + 1],
-                "record_too_large",
-                None,
-                None,
-            ),
-            (
-                serde_json::to_vec(&unsafe_request).unwrap(),
-                "invalid_request",
-                Some("safe-session"),
-                Some("status"),
-            ),
-            (
-                serde_json::to_vec(&missing_request_id).unwrap(),
-                "invalid_request",
-                Some("missing-id-session"),
-                Some("status"),
-            ),
-        ];
-        let mut dispatcher = dispatcher(false);
-
-        for (bytes, expected_code, expected_session, expected_method) in cases {
-            let outbound = decoded_error_outbound(&mut dispatcher, &bytes);
-            let response = response_value_ref(&outbound);
-            assert_eq!(response["error"]["code"], expected_code);
-            assert!(response["request_id"].is_null());
-            assert_eq!(response["session_id"].as_str(), expected_session);
-            assert_eq!(response["method"].as_str(), expected_method);
-            let encoded =
-                super::super::protocol::encode_message(outbound.messages().first().unwrap())
-                    .unwrap();
-            assert!(
-                !String::from_utf8(encoded)
-                    .unwrap()
-                    .contains("malformed-secret")
-            );
-            drop(outbound);
-        }
-
-        assert!(matches!(
-            dispatcher.begin_request(UNSAFE_REQUEST_ID),
-            Err(ServiceErrorCode::InvalidRequest)
-        ));
-        assert!(dispatcher.begin_request("after-unsafe-id").is_ok());
     }
 
     #[test]
@@ -890,7 +753,7 @@ mod tests {
             request(
                 "async-id",
                 INITIALIZE_METHOD,
-                json!({"supported_protocol_versions": [1]}),
+                json!({"supported_protocol_versions": [2]}),
             ),
             guard,
         );

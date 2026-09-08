@@ -11,7 +11,7 @@ magi-code
 magi-code --prompt "Summarize this repository."
 ```
 
-Mission Control is the default interface. Both stdin and stdout must be TTYs. Use `--app service` for non-interactive frontend clients; see [Application service](application-service.md). `--prompt` rejects whitespace-only input.
+Mission Control is the default interface. Both stdin and stdout must be TTYs. Non-interactive frontend clients on macOS/Linux use the [persistent Unix wire-v2 application service](application-service.md). `--prompt` rejects whitespace-only input.
 
 ## Details
 

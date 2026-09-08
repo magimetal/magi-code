@@ -21,9 +21,9 @@ impl Coordinator {
         if self.auth_work.is_some() {
             return Some(Err(Code::AuthBusy));
         }
-        let legacy = request.legacy(&request.method);
+        let execution_request = request.execution_request(&request.method);
         let barrier = if request.method == "auth.logout" {
-            match self.execution.prepare_logout(&legacy) {
+            match self.execution.prepare_logout(&execution_request) {
                 Ok(barrier) => barrier,
                 Err(code) => return Some(Err(code)),
             }
@@ -49,7 +49,8 @@ impl Coordinator {
                         .map(Value::Bool)
                         .map_err(|_| Code::InternalError)
                 } else {
-                    super::super::auth::ServiceAuthManager::new(runtime).operation(&legacy)
+                    super::super::auth::ServiceAuthManager::new(runtime)
+                        .operation(&execution_request)
                 }
             }) {
             Ok(worker) => worker,

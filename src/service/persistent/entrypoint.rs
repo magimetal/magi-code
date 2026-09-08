@@ -10,8 +10,8 @@ use std::{
 #[cfg(any(unix, test))]
 use std::path::PathBuf;
 
-/// Transport-independent persistent service. This does not listen on a socket or select v2
-/// for stdio. A local adapter owns framing, write deadlines, and explicit disconnects.
+/// Transport-independent wire-v2 service. This does not listen on a socket.
+/// A local adapter owns framing, write deadlines, and explicit disconnects.
 /// Dropping this owner shuts down the daemon; disconnecting a connection does not.
 /// A failed/timeout submission is uncertain: never automatically replay a mutation.
 pub struct PersistentService {
@@ -132,8 +132,8 @@ impl PersistentService {
                         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
                     }
                 }
-                // Explicit daemon owner shutdown retains stdio's proven cancellation/draining
-                // machinery. Ordinary connection loss never reaches this path.
+                // Explicit daemon owner shutdown cancels and drains shared workers.
+                // Ordinary connection loss never reaches this path.
                 // Preparation has no effects until commit. Discard it, but keep draining
                 // accepted turns before joining a possibly blocked preparation worker.
                 let preparation = coordinator.turn_preparation.take();

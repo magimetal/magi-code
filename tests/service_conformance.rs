@@ -62,6 +62,7 @@ fn bounded(v: &Value, depth: u64, limits: &Value) -> Check {
 
 #[derive(Default)]
 struct Turn {
+    operation: String,
     request: String,
     session: String,
     sequence: Option<u64>,
@@ -72,25 +73,34 @@ struct Turn {
 #[derive(Default)]
 struct Consumer {
     ready: bool,
+    instance: String,
+    connection: String,
+    claim: Value,
+    live_sequence: u64,
+    operations: BTreeMap<String, Value>,
     limits: Value,
     advertised: BTreeSet<String>,
-    pending: BTreeMap<String, (String, Value, Value)>,
+    pending: BTreeMap<String, (String, Value, Value, Value)>,
     turns: BTreeMap<String, Turn>,
-    logins: BTreeMap<String, (String, String, bool)>,
+    logins: BTreeMap<String, (String, String, String, bool)>,
     event_ids: BTreeSet<String>,
     mutations_sent: usize,
     errors: usize,
 }
 impl Consumer {
     fn preflight(&mut self, p: &Value) -> Check {
-        require(p["protocol_version"] == 1, "version")?;
+        require(p["protocol_version"] == 2, "version")?;
+        self.instance = identity(p, "instance_id")?;
+        self.connection = identity(p, "connection_id")?;
+        identity(p, "workspace_id")?;
+        identity(p, "state_root_id")?;
         text(p, "server_name")?;
         text(p, "server_version")?; // Package versions are not protocol versions.
         let caps = &p["capabilities"];
         require(
             caps["protocol_versions"]
                 .as_array()
-                .is_some_and(|a| a.contains(&Value::from(1))),
+                .is_some_and(|a| a == &[Value::from(2)]),
             "version",
         )?;
         for key in ["operations", "events", "transports"] {
@@ -104,7 +114,7 @@ impl Consumer {
             caps["transports"]
                 .as_array()
                 .ok_or("type")?
-                .contains(&Value::from("stdio")),
+                .contains(&Value::from("unix")),
             "unsupported_transport",
         )?;
         for operation in [
@@ -152,12 +162,33 @@ impl Consumer {
             "max_session_replay_window_bytes",
             "max_session_list_scan_entries",
             "max_catalog_page_items",
+            "max_connections",
+            "handshake_timeout_ms",
+            "max_inflight_requests",
+            "request_timeout_ms",
+            "max_active_turns",
+            "max_operation_entries",
+            "operation_retention_ms",
+            "operation_tombstone_ms",
+            "max_snapshot_bytes",
+            "max_queued_records",
+            "max_queued_bytes",
+            "write_timeout_ms",
+            "max_auth_operations",
+            "max_config_operations",
+            "idle_shutdown_ms",
+            "startup_grace_ms",
         ] {
             require(count(limits, key)? > 0, "limits")?;
             require(
                 count(&caps["limits"], key)? == count(limits, key)?,
                 "limits",
             )?;
+        }
+        for (key, value) in limits.as_object().ok_or("type")? {
+            if let Some(other) = caps["limits"].get(key) {
+                require(value == other, "limits")?;
+            }
         }
         for (key, local) in [
             ("max_record_bytes", 1048576),
@@ -200,11 +231,23 @@ impl Consumer {
         require(
             !self.pending.contains_key(&id)
                 && !self.turns.values().any(|t| t.request == id && !t.terminal)
-                && !self.logins.values().any(|(r, _, done)| r == &id && !done),
+                && !self
+                    .logins
+                    .values()
+                    .any(|(r, _, _, done)| r == &id && !done),
             "reserved_request",
         )?;
         if method != "initialize" {
             require(self.ready, "not_ready")?;
+            validate_request(v, &self.claim)?;
+            if !v["operation_id"].is_null() {
+                let operation = identity(v, "operation_id")?;
+                require(
+                    !self.operations.contains_key(&operation),
+                    "reserved_operation",
+                )?;
+                self.operations.insert(operation, v.clone());
+            }
             if !matches!(method, "status" | "capabilities" | "auth.status") {
                 self.mutations_sent += 1;
             }
@@ -215,13 +258,17 @@ impl Consumer {
                 method.into(),
                 v["session_id"].clone(),
                 v["payload"]["turn_id"].clone(),
+                v["operation_id"].clone(),
             ),
         );
         Ok(())
     }
     fn response(&mut self, v: &Value) -> Check {
         require(
-            v.get("error").is_some() && v.get("payload").is_some() && v.get("session_id").is_some(),
+            v.get("error").is_some()
+                && v.get("payload").is_some()
+                && v.get("session_id").is_some()
+                && v.get("operation_id").is_some(),
             "type",
         )?;
         let error = &v["error"];
@@ -243,13 +290,15 @@ impl Consumer {
                 return require(
                     self.pending.contains_key(id)
                         || self.turns.values().any(|t| t.request == id && !t.terminal)
-                        || self.logins.values().any(|(r, _, done)| r == id && !done),
+                        || self.logins.values().any(|(r, _, _, done)| r == id && !done),
                     "correlation",
                 );
             }
         }
         let id = identity(v, "request_id")?;
-        let (method, session, requested_turn) = self.pending.remove(&id).ok_or("correlation")?;
+        let (method, session, requested_turn, operation) =
+            self.pending.remove(&id).ok_or("correlation")?;
+        require(v["operation_id"] == operation, "correlation")?;
         require(text(v, "method")? == method, "correlation")?;
         if !session.is_null() {
             require(v["session_id"] == session, "correlation")?;
@@ -260,19 +309,23 @@ impl Consumer {
         let p = &v["payload"];
         require(p.is_object(), "type")?;
         match method.as_str() {
-            "initialize" => self.preflight(p),
+            "initialize" => {
+                self.preflight(p)?;
+                require(
+                    v["instance_id"] == self.instance && v["connection_id"] == self.connection,
+                    "correlation",
+                )
+            }
             "turn.start" => {
                 require(p["status"] == "accepted", "enum")?;
                 let turn = identity(p, "turn_id")?;
-                let session = identity(p, "session_id")?;
-                require(
-                    v["session_id"] == session && !self.turns.contains_key(&turn),
-                    "correlation",
-                )?;
+                let session = identity(v, "session_id")?;
+                require(!self.turns.contains_key(&turn), "correlation")?;
                 self.turns.insert(
                     turn,
                     Turn {
                         request: id,
+                        operation: identity(v, "operation_id")?,
                         session,
                         ..Turn::default()
                     },
@@ -286,8 +339,15 @@ impl Consumer {
                 )?;
                 let login = identity(p, "login_id")?;
                 require(!self.logins.contains_key(&login), "correlation")?;
-                self.logins
-                    .insert(login, (id, identity(p, "provider_id")?, false));
+                self.logins.insert(
+                    login,
+                    (
+                        id,
+                        identity(v, "operation_id")?,
+                        identity(p, "provider_id")?,
+                        false,
+                    ),
+                );
                 Ok(())
             }
             "turn.cancel" => {
@@ -295,7 +355,10 @@ impl Consumer {
                 let turn_id = identity(p, "turn_id")?;
                 require(requested_turn == turn_id, "correlation")?;
                 let turn = self.turns.get(&turn_id).ok_or("correlation")?;
-                require(v["session_id"] == turn.session, "correlation")
+                require(
+                    identity(p, "session_id")? == turn.session && v["session_id"] == turn.session,
+                    "correlation",
+                )
             }
             "auth.login.cancel" => require(p["status"] == "cancellation_requested", "enum"),
             "status" => {
@@ -318,11 +381,13 @@ impl Consumer {
         let p = &v["payload"];
         if event.starts_with("auth.") {
             let login = text(p, "login_id")?;
-            let (request, provider, done) = self.logins.get_mut(login).ok_or("correlation")?;
+            let (_, operation, provider, done) = self.logins.get_mut(login).ok_or("correlation")?;
             require(!*done, "late_event")?;
             require(
-                v["request_id"] == *request
+                v["operation_id"] == *operation
                     && v.get("session_id") == Some(&Value::Null)
+                    && v.get("grant_generation") == Some(&Value::Null)
+                    && v.get("live_sequence") == Some(&Value::Null)
                     && p["provider_id"] == *provider,
                 "correlation",
             )?;
@@ -368,9 +433,19 @@ impl Consumer {
             .ok_or("correlation")?;
         require(!turn.terminal, "late_event")?;
         require(
-            v["request_id"] == turn.request && v["session_id"] == turn.session,
+            v["operation_id"] == turn.operation && v["session_id"] == turn.session,
             "correlation",
         )?;
+        require(
+            v["grant_generation"] == self.claim["generation"],
+            "correlation",
+        )?;
+        let live_sequence = count(v, "live_sequence")?;
+        require(
+            live_sequence > self.live_sequence && live_sequence <= 9_007_199_254_740_991,
+            "sequence",
+        )?;
+        self.live_sequence = live_sequence;
         let seq = count(p, "sequence")?;
         if event == "turn.started" {
             require(turn.sequence.is_none() && seq == 0, "sequence")?;
@@ -423,6 +498,15 @@ impl Consumer {
                 }
                 "turn.terminal" => {
                     require(p["session_id"] == turn.session, "correlation")?;
+                    require(p.get("error").is_some(), "type")?;
+                    if !p["error"].is_null() {
+                        text(&p["error"], "code")?;
+                        text(&p["error"], "message")?;
+                    }
+                    require(
+                        ["committed", "failed"].contains(&text(p, "persistence")?),
+                        "enum",
+                    )?;
                     require(
                         ["completed", "cancelled", "failed"].contains(&text(p, "status")?),
                         "enum",
@@ -455,7 +539,13 @@ impl Consumer {
             )?;
             bounded(&v["payload"], 0, &self.limits)?;
         }
-        require(v["protocol_version"] == 1, "version")?;
+        require(v["protocol_version"] == 2, "version")?;
+        if self.ready {
+            require(
+                v["instance_id"] == self.instance && v["connection_id"] == self.connection,
+                "correlation",
+            )?;
+        }
         match text(v, "kind")? {
             "request" => self.request(v),
             "response" => self.response(v),
@@ -467,9 +557,77 @@ impl Consumer {
         require(
             self.pending.is_empty()
                 && self.turns.values().all(|t| t.terminal)
-                && self.logins.values().all(|(_, _, done)| *done),
+                && self.logins.values().all(|(_, _, _, done)| *done),
             "incomplete",
         )
+    }
+}
+
+fn consumer_for_trace(trace: &Value) -> Consumer {
+    let claim = trace["trusted_claim"].clone();
+    Consumer {
+        live_sequence: count(&claim, "live_sequence").unwrap(),
+        claim,
+        ..Consumer::default()
+    }
+}
+
+fn validate_request(v: &Value, claim: &Value) -> Check {
+    let fields = [
+        "protocol_version",
+        "kind",
+        "request_id",
+        "instance_id",
+        "connection_id",
+        "session_id",
+        "operation_id",
+        "control",
+        "method",
+        "payload",
+    ];
+    require(
+        v.as_object()
+            .ok_or("type")?
+            .keys()
+            .all(|k| fields.contains(&k.as_str())),
+        "request_shape",
+    )?;
+    let method = text(v, "method")?;
+    let payload = v["payload"].as_object().ok_or("type")?;
+    let expected = match method {
+        "status" => &[][..],
+        "turn.start" => &["prompt"][..],
+        "turn.cancel" => &["turn_id"][..],
+        "auth.login.start" => &["provider_id"][..],
+        _ => return Err("unsupported_method"),
+    };
+    require(
+        payload.len() == expected.len() && payload.keys().all(|k| expected.contains(&k.as_str())),
+        "request_shape",
+    )?;
+    for key in expected {
+        require(
+            !text(&v["payload"], key)?.trim().is_empty(),
+            "request_shape",
+        )?;
+    }
+    if method.starts_with("turn.") {
+        require(
+            v["session_id"] == claim["session_id"]
+                && v["control"]
+                    == serde_json::json!({"grant_id":claim["grant_id"], "generation":claim["generation"]}),
+            "correlation",
+        )?;
+    } else {
+        require(
+            v["session_id"].is_null() && v["control"].is_null(),
+            "request_shape",
+        )?;
+    }
+    if method == "status" {
+        require(v["operation_id"].is_null(), "request_shape")
+    } else {
+        identity(v, "operation_id").map(|_| ())
     }
 }
 
@@ -488,13 +646,14 @@ fn consumer_scenarios() {
             .into_iter()
             .map(|v| {
                 assert_eq!(v["fixture_schema"], 1);
-                (v["id"].as_str().unwrap().into(), v["records"].clone())
+                (v["id"].as_str().unwrap().into(), v)
             })
             .collect();
     for case in lines(include_str!("fixtures/application_service/cases.jsonl")) {
         assert_eq!(case["fixture_schema"], 1);
         let id = case["id"].as_str().unwrap();
-        let mut records = traces[case["trace"].as_str().unwrap()].clone();
+        let trace = &traces[case["trace"].as_str().unwrap()];
+        let mut records = trace["records"].clone();
         for edit in case["edits"].as_array().unwrap() {
             let path = edit["path"].as_str().unwrap();
             if edit["remove"] == true {
@@ -520,7 +679,7 @@ fn consumer_scenarios() {
                     .insert(key.into(), edit["value"].clone());
             }
         }
-        let mut consumer = Consumer::default();
+        let mut consumer = consumer_for_trace(trace);
         let result = records
             .as_array()
             .unwrap()
@@ -553,6 +712,32 @@ fn consumer_scenarios() {
 }
 
 #[test]
+fn cancellation_requires_matching_payload_session() {
+    let trace = lines(include_str!("fixtures/application_service/traces.jsonl")).remove(0);
+    let records = trace["records"].as_array().unwrap();
+    for session in [
+        None,
+        Some(Value::Null),
+        Some(serde_json::json!("session-B")),
+    ] {
+        let mut consumer = consumer_for_trace(&trace);
+        for record in &records[..10] {
+            consumer.consume(record).unwrap();
+        }
+        let mut cancelled = records[10].clone();
+        if let Some(session) = session {
+            cancelled["payload"]["session_id"] = session;
+        } else {
+            cancelled["payload"]
+                .as_object_mut()
+                .unwrap()
+                .remove("session_id");
+        }
+        assert!(consumer.consume(&cancelled).is_err(), "{cancelled}");
+    }
+}
+
+#[test]
 fn optional_extensions_remain_bounded() {
     let trace = lines(include_str!("fixtures/application_service/traces.jsonl")).remove(0);
     let records = trace["records"].as_array().unwrap();
@@ -569,7 +754,7 @@ fn optional_extensions_remain_bounded() {
         Value::Object(too_many_fields),
         nested,
     ] {
-        let mut consumer = Consumer::default();
+        let mut consumer = consumer_for_trace(&trace);
         consumer.consume(&records[0]).unwrap();
         let mut initialize = records[1].clone();
         initialize["future"] = extension;
@@ -577,15 +762,15 @@ fn optional_extensions_remain_bounded() {
         assert!(!consumer.ready);
         assert_eq!(consumer.mutations_sent, 0);
     }
-    let mut consumer = Consumer::default();
+    let mut consumer = consumer_for_trace(&trace);
     for record in &records[..9] {
         consumer.consume(record).unwrap();
     }
     let string_limit = count(&consumer.limits, "max_string_bytes").unwrap() as usize;
     // Keys obey the advertised byte bound, not just the larger local ceiling.
-    let mut next = records[9].clone();
+    let mut next = records[8].clone();
     next["payload"]["future"] = serde_json::json!({"é".repeat(string_limit / 2): null});
-    consumer.consume(&next).unwrap();
+    bounded(&next["payload"], 0, &consumer.limits).unwrap();
     next["payload"]["future"] = serde_json::json!({"é".repeat(string_limit / 2 + 1): null});
     assert!(
         next["payload"].to_string().len() as u64
@@ -594,7 +779,7 @@ fn optional_extensions_remain_bounded() {
     assert_eq!(consumer.consume(&next), Err("bounds"));
 
     // Each string is valid; only their combined serialized payload is oversized.
-    let mut next = records[9].clone();
+    let mut next = records[8].clone();
     next["payload"]["future"] =
         serde_json::json!(["x".repeat(string_limit), "y".repeat(string_limit)]);
     bounded(&next["payload"], 0, &consumer.limits).unwrap();
