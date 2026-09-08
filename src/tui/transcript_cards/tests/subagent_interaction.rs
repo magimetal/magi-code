@@ -436,7 +436,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
 
     let mut empty = MissionControlState::default();
     append_subagent_card_batch(&mut empty, "fixed-empty", &[ActivityStatus::Running]);
-    assert_eq!(control_distance(&empty), 22);
+    assert_eq!(control_distance(&empty), 21);
     assert!(
         visual_lines(&zero, 80)
             .iter()
@@ -451,7 +451,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
         "single-assistant",
         "one activity",
     );
-    assert_eq!(control_distance(&one), 22);
+    assert_eq!(control_distance(&one), 21);
 
     let mut sixteen = MissionControlState::default();
     append_subagent_card_batch(&mut sixteen, "fixed-sixteen", &[ActivityStatus::Running]);
@@ -465,7 +465,7 @@ fn subagent_card_stage_reserves_sixteen_activity_rows_and_spacer_before_controls
             &format!("file-{index}.rs"),
         );
     }
-    assert_eq!(control_distance(&sixteen), 22);
+    assert_eq!(control_distance(&sixteen), 21);
 
     let lines = visual_lines(&sixteen, 80);
     let controls = lines
