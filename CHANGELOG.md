@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Show `(/update ready)` in a distinct color beside the version in the prompt footer when an update is available.
+
 ## [0.80.1] - 2026-09-08
 
 ### Added
