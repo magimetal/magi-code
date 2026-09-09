@@ -100,7 +100,7 @@ fn render_focus_group_controls_pane_borders() {
     let transcript_text = find_text(buffer, "transcript-active").unwrap();
     let prompt_text = find_text(buffer, "ready").unwrap();
     let activity_text = find_text(buffer, "activity-inactive").unwrap();
-    let detail_text = find_text(buffer, "id: a1").unwrap();
+    let detail_text = find_text(buffer, "No recorded file activity.").unwrap();
     assert_eq!(
         buffer[transcript_text].bg,
         MissionControlTheme::default().surface_panel()
@@ -144,7 +144,7 @@ fn render_focus_group_controls_pane_borders() {
     let transcript_text = find_text(buffer, "transcript-active").unwrap();
     let prompt_text = find_text(buffer, "ready").unwrap();
     let activity_text = find_text(buffer, "activity-inactive").unwrap();
-    let detail_text = find_text(buffer, "id: a1").unwrap();
+    let detail_text = find_text(buffer, "No recorded file activity.").unwrap();
     assert_eq!(
         buffer[transcript_text].bg,
         MissionControlTheme::default().surface_panel()
@@ -197,10 +197,6 @@ fn active_style_tracks_exact_focused_pane() {
         (
             crate::tui::state::TuiFocusPane::ActivityTree,
             TuiPane::ActivityTree,
-        ),
-        (
-            crate::tui::state::TuiFocusPane::ActivityDetail,
-            TuiPane::Detail,
         ),
         (crate::tui::state::TuiFocusPane::Prompt, TuiPane::Prompt),
     ] {
@@ -266,7 +262,7 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert!(rendered_text_in_area(buffer, activity_tree).contains(" Activity Tree "));
     assert!(!rendered_text_in_area(buffer, activity_tree).contains("[Alt-A]"));
     assert!(!rendered_text_in_area(buffer, activity_tree).contains(" 0 Activities "));
-    assert!(rendered_text_in_area(buffer, detail).contains(" Selected Activity Detail "));
+    assert!(rendered_text_in_area(buffer, detail).contains(" Session files "));
     let prompt = rendered_text_in_area(buffer, layout.prompt);
     assert!(prompt.contains(" Session: "));
     assert!(prompt.contains(" [Alt-P] Agent: None "));

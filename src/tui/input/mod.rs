@@ -298,6 +298,8 @@ pub(crate) enum DisplayCommand {
     Activity(ActivityCommand),
     Scroll(ScrollCommand),
     ToggleSummary,
+    OpenActivityDetail,
+    CloseActivityDetail,
     FocusSummarySection {
         files: bool,
     },
@@ -673,7 +675,9 @@ fn classify_key_inner_at(
         return InputCommand::display(DisplayCommand::Diff(super::diff::DiffCommand::Key(key)));
     }
     if standalone_ctrl {
-        if state.subagent_viewer_visible() {
+        if state.subagent_viewer_visible()
+            || state.top_modal() == Some(super::state::ModalKind::ActivityDetail)
+        {
             return InputCommand::None;
         }
         return InputCommand::display(DisplayCommand::StandaloneCtrl {
@@ -741,6 +745,24 @@ fn classify_key_inner_at(
         theme_query_visible: viewports.theme_query_visible,
     };
 
+    if state.top_modal() == Some(super::state::ModalKind::ActivityDetail) {
+        return match key.code {
+            KeyCode::Esc => InputCommand::display(DisplayCommand::CloseActivityDetail),
+            _ => keybindings::activity_detail_action_for_key(key)
+                .map(|action| {
+                    classify_keybinding_action(
+                        action,
+                        state,
+                        viewport,
+                        transcript_viewport,
+                        activity_tree_viewport,
+                        detail_viewport,
+                        viewports.summary.unwrap_or_default(),
+                    )
+                })
+                .unwrap_or(InputCommand::None),
+        };
+    }
     if state.top_modal() == Some(super::state::ModalKind::SubagentViewer) {
         if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::ALT {
             return InputCommand::action(InputAction::CancelSelectedSubagent);
@@ -847,6 +869,7 @@ fn classify_key_inner_at(
     let active_context = match state.focus_pane {
         TuiFocusPane::Prompt => KeyContext::Prompt,
         TuiFocusPane::Transcript => KeyContext::Transcript,
+        TuiFocusPane::ActivityTree if state.session_files.focused => KeyContext::Summary,
         TuiFocusPane::ActivityTree => KeyContext::ActivityTree,
         TuiFocusPane::ActivityDetail => KeyContext::ActivityDetail,
         TuiFocusPane::Summary => KeyContext::Summary,
@@ -1030,7 +1053,11 @@ fn classify_keybinding_action(
     };
     let has_activity = state.visible_node_count() != 0;
     match action {
-        KeyCommand::ToggleSummary => InputCommand::display(DisplayCommand::ToggleSummary),
+        KeyCommand::OpenActivityDetail => InputCommand::display(DisplayCommand::OpenActivityDetail),
+        KeyCommand::ToggleSummary if !state.session_files.focused => {
+            InputCommand::display(DisplayCommand::ToggleSummary)
+        }
+        KeyCommand::ToggleSummary => InputCommand::None,
         KeyCommand::ScrollSummaryUp
         | KeyCommand::ScrollSummaryDown
         | KeyCommand::PageSummaryUp

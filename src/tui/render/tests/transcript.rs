@@ -58,7 +58,7 @@ fn render_places_activity_tree_above_detail_with_wider_transcript() {
 
     let transcript = find_text(buffer, "Session:").unwrap();
     let tree = find_text(buffer, "Activity Tree").unwrap();
-    let detail = find_text(buffer, "Selected Activity Detail").unwrap();
+    let detail = find_text(buffer, "Session files").unwrap();
 
     assert!(tree.0 <= detail.0 + 1);
     assert!(tree.1 < detail.1);

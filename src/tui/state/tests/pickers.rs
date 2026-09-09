@@ -184,6 +184,36 @@ fn reset_for_new_session_closes_session_picker() {
 }
 
 #[test]
+fn reset_and_hydration_close_activity_detail_and_restore_main_pane_focus() {
+    let mut state = MissionControlState::default();
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("old-session-tool"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("old tool"),
+    });
+    assert!(state.open_activity_detail());
+    assert_eq!(state.top_modal(), Some(ModalKind::ActivityDetail));
+    assert!(state.is_activity_detail_focused());
+
+    state.reset_for_new_session();
+
+    assert!(state.modals.activity_detail.is_none());
+    assert_eq!(state.top_modal(), None);
+    assert!(state.is_prompt_focused());
+
+    let snapshot =
+        crate::tui::sessions::commands::hydrate_session_history_snapshot(&[], &Default::default());
+    crate::tui::sessions::commands::apply_session_hydration_snapshot(&mut state, snapshot);
+
+    assert!(state.modals.activity_detail.is_none());
+    assert_eq!(state.top_modal(), None);
+    assert!(state.is_prompt_focused());
+    assert!(!state.open_activity_detail());
+}
+
+#[test]
 fn reset_for_new_session_clears_previous_session_display_state() {
     let mut state = MissionControlState {
         selected: 1,

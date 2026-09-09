@@ -641,6 +641,7 @@ impl RewindModalState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModalKind {
+    ActivityDetail,
     SubagentViewer,
     SessionPicker,
     Skills,
@@ -673,6 +674,7 @@ pub(crate) struct SubagentViewerState {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ModalState {
+    pub(crate) activity_detail: Option<ActivityId>,
     pub(crate) model_picker: Option<ModelPickerState>,
     pub(crate) connect_provider: Option<ConnectProviderState>,
     pub(crate) logout_picker: Option<LogoutPickerState>,
@@ -733,6 +735,17 @@ fn format_preview_message(message: &PreviewMessage) -> String {
 }
 
 impl MissionControlState {
+    pub(crate) fn open_activity_detail(&mut self) -> bool {
+        let Some(id) = self.selected_activity_id() else {
+            return false;
+        };
+        self.modals.activity_detail = Some(id);
+        self.activity_follow_tail = false;
+        self.reset_detail();
+        self.focus_activity_detail();
+        true
+    }
+
     pub(crate) fn top_modal(&self) -> Option<ModalKind> {
         if self.modals.settings_editor.is_some() {
             return Some(ModalKind::Settings);
@@ -765,6 +778,8 @@ impl MissionControlState {
             Some(ModalKind::ModelPicker)
         } else if self.modals.theme_picker.is_some() {
             Some(ModalKind::ThemePicker)
+        } else if self.modals.activity_detail.is_some() {
+            Some(ModalKind::ActivityDetail)
         } else {
             None
         }

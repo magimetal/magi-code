@@ -47,6 +47,7 @@ fn render_selected_activity_detail_when_activity_selected_after_scrolling() {
         metadata: ActivityMetadata::new("read file"),
     });
     state.selected = 1;
+    state.open_activity_detail();
 
     let backend = TestBackend::new(100, 30);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();

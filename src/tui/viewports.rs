@@ -25,7 +25,8 @@ pub(crate) fn key_viewports(
             visible_rows: text_area.height.max(1),
         }
     });
-    let detail_viewport = layout.pane_area(render::TuiPane::Detail).map(|area| {
+    let detail_viewport = state.is_activity_detail_focused().then(|| {
+        let area = render::activity_detail_modal_area(terminal_area);
         let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
         let visible_rows = state.detail_body_viewport_rows(
             text_area.height,
@@ -102,9 +103,12 @@ pub(crate) fn key_viewports(
         transcript: transcript_viewport,
         activity_tree: activity_tree_viewport,
         detail: detail_viewport,
-        summary: layout
-            .summary
-            .map(|area| render::summary_section_body(area, state.session_files.focused)),
+        summary: (if state.session_files.focused {
+            layout.detail
+        } else {
+            layout.summary
+        })
+        .map(|area| render::summary_section_body(area, state.session_files.focused)),
         system_prompt: system_prompt_viewport,
         rewind_modal: render::rewind_modal_text_area(terminal_area).map(|area| {
             input::SystemPromptViewport {

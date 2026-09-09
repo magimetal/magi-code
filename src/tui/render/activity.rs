@@ -1,9 +1,6 @@
 #[cfg(test)]
 use super::themed_block;
-use super::{
-    bordered_block, hotkey_line_with_theme, pane_text_area, render_scrollbar_with_theme,
-    themed_block_with_theme,
-};
+use super::{bordered_block, pane_text_area, render_scrollbar_with_theme, themed_block_with_theme};
 use crate::tui::theme::MissionControlTheme;
 use crate::{
     output::{ActivityKind, ActivityStatus, redact_sensitive_text},
@@ -74,7 +71,7 @@ fn activity_tree_text_area(area: Rect) -> Rect {
 
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    let activity_focused = state.is_activity_tree_focused();
+    let activity_focused = state.is_activity_tree_focused() && !state.session_files.focused;
     let visible = state.cached_visible_nodes();
     let block = themed_block_with_theme(theme, "Activity Tree", activity_focused);
     frame.render_widget(block, area);
@@ -211,14 +208,14 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
 }
 pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    let active = state.is_activity_detail_focused();
-    let block = themed_block_with_theme(theme, "", active).title(hotkey_line_with_theme(
-        theme,
+    let inner = crate::tui::modal_container::draw_modal_container(
+        frame,
+        area,
         " Selected Activity Detail ",
-        theme.title(active),
-    ));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+        " Up/Down · PageUp/PageDown scroll ",
+        theme,
+        Some(" Esc close "),
+    );
     let text_area = pane_text_area(inner);
     if text_area.height == 0 || text_area.width == 0 {
         return;
