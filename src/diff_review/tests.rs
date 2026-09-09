@@ -78,17 +78,191 @@ impl Repository {
 }
 
 #[test]
-fn changed_path_count_excludes_clean_commented_files_and_review_limit_notice() {
+fn directory_replaced_by_file_preserves_deleted_child_and_written_parent() {
+    let repo = Repository::new();
+    let token = AgentCancellation::default();
+    fs::create_dir(repo.root.join("folder")).unwrap();
+    repo.put("folder/tracked.txt", "before\n");
+    repo.commit();
+    fs::remove_file(repo.root.join("folder/tracked.txt")).unwrap();
+    fs::remove_dir(repo.root.join("folder")).unwrap();
+    repo.put("folder", "replacement\n");
+
+    let snapshot = repo.snapshot();
+    assert_eq!(snapshot.files.len(), 2);
+    for (path, change) in [
+        ("folder/tracked.txt", ReviewFileChange::Deleted),
+        ("folder", ReviewFileChange::Written),
+    ] {
+        let file = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .unwrap();
+        assert_eq!(file.change, Some(change), "{path}");
+    }
+    let fingerprint = change_fingerprint(&repo.root, &token).unwrap();
+    assert_eq!(fingerprint.0, 2);
+    repo.git(&["add", "."]);
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), fingerprint);
+}
+
+#[test]
+fn file_changes_use_git_status_not_source_length() {
+    let repo = Repository::new();
+    for (path, text) in [
+        ("delete-empty", ""),
+        ("edit-empty", ""),
+        ("truncate", "old\n"),
+        ("rewrite", "before\n"),
+        ("rename-old", "renamed\n"),
+    ] {
+        repo.put(path, text);
+    }
+    repo.commit();
+    fs::remove_file(repo.root.join("delete-empty")).unwrap();
+    repo.put("edit-empty", "now populated\n");
+    repo.put("truncate", "");
+    repo.put("rewrite", "entirely different\n");
+    repo.git(&["mv", "rename-old", "rename-new"]);
+    repo.put("new-empty", "");
+    repo.put("new-binary", "\0");
+    let snapshot = repo.snapshot();
+    for (path, change) in [
+        ("delete-empty", ReviewFileChange::Deleted),
+        ("edit-empty", ReviewFileChange::Edited),
+        ("truncate", ReviewFileChange::Edited),
+        ("rewrite", ReviewFileChange::Edited),
+        ("rename-old", ReviewFileChange::Deleted),
+        ("rename-new", ReviewFileChange::Written),
+        ("new-empty", ReviewFileChange::Written),
+        ("new-binary", ReviewFileChange::Written),
+    ] {
+        let file = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .unwrap();
+        assert_eq!(file.change, Some(change), "{path}");
+    }
+    assert!(
+        snapshot
+            .files
+            .iter()
+            .find(|file| file.path == "new-binary")
+            .unwrap()
+            .notice
+            .is_some()
+    );
+}
+
+#[test]
+fn recreated_staged_deletions_stay_edited_when_staged_again() {
+    let repo = Repository::new();
+    let token = AgentCancellation::default();
+    for path in ["edited", "empty", "binary"] {
+        repo.put(path, "before\n");
+    }
+    repo.commit();
+    repo.git(&["rm", "--cached", "edited", "empty", "binary"]);
+    repo.put("edited", "replacement\n");
+    repo.put("empty", "");
+    repo.put("binary", "\0");
+    let before = repo.snapshot();
+    assert_eq!(before.files.len(), 3);
+    for file in &before.files {
+        assert_eq!(file.change, Some(ReviewFileChange::Edited), "{}", file.path);
+        if file.path == "binary" {
+            assert!(file.notice.is_some());
+        } else {
+            assert_eq!(file.original, "before\n");
+            assert_eq!(
+                file.current,
+                if file.path == "empty" {
+                    ""
+                } else {
+                    "replacement\n"
+                }
+            );
+        }
+    }
+    let fingerprint = change_fingerprint(&repo.root, &token).unwrap();
+    repo.git(&["add", "."]);
+    let after = repo.snapshot();
+    for file in &after.files {
+        assert_eq!(file.change, Some(ReviewFileChange::Edited));
+    }
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), fingerprint);
+}
+
+#[cfg(unix)]
+#[test]
+fn recreated_staged_deletion_as_dangling_symlink_stays_edited() {
+    let repo = Repository::new();
+    let token = AgentCancellation::default();
+    repo.put("file", "before\n");
+    repo.commit();
+    repo.git(&["rm", "file"]);
+    std::os::unix::fs::symlink("missing-target", repo.root.join("file")).unwrap();
+    let snapshot = repo.snapshot();
+    assert_eq!(snapshot.files[0].change, Some(ReviewFileChange::Edited));
+    assert!(snapshot.files[0].notice.is_some());
+    let fingerprint = change_fingerprint(&repo.root, &token).unwrap();
+    repo.git(&["add", "file"]);
+    assert_eq!(
+        repo.snapshot().files[0].change,
+        Some(ReviewFileChange::Edited)
+    );
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), fingerprint);
+}
+
+#[test]
+fn recreated_staged_deletion_beyond_file_limit_keeps_fingerprint_when_staged() {
+    let repo = Repository::new();
+    let token = AgentCancellation::default();
+    repo.put("z", "before\n");
+    repo.commit();
+    repo.git(&["rm", "z"]);
+    repo.put("z", "replacement\n");
+    for index in 0..MAX_FILES {
+        repo.put(&format!("a{index:04}"), "");
+    }
+    let snapshot = repo.snapshot();
+    assert!(!snapshot.files.iter().any(|file| file.path == "z"));
+    let (_, paths) = git::changed_paths(&repo.root, &ReviewReadOptions::new(&token)).unwrap();
+    assert_eq!(paths["z"], ReviewFileChange::Edited);
+    let fingerprint = change_fingerprint(&repo.root, &token).unwrap();
+    repo.git(&["add", "z"]);
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), fingerprint);
+}
+
+#[cfg(unix)]
+#[test]
+fn file_type_changes_keep_edited_label_when_source_is_omitted() {
+    let repo = Repository::new();
+    repo.put("file", "before\n");
+    repo.commit();
+    fs::remove_file(repo.root.join("file")).unwrap();
+    std::os::unix::fs::symlink("target", repo.root.join("file")).unwrap();
+    let snapshot = repo.snapshot();
+    assert_eq!(snapshot.files[0].change, Some(ReviewFileChange::Edited));
+    assert!(snapshot.files[0].notice.is_some());
+}
+
+#[test]
+fn change_fingerprint_excludes_clean_commented_files_and_review_limit_notice() {
     let repo = Repository::new();
     repo.put("commented.txt", "baseline\n");
     repo.commit();
     repo.comment("commented.txt", ReviewSide::Changed, 1);
     let clean = repo.snapshot();
     assert_eq!(clean.files.len(), 1);
+    assert_eq!(clean.files[0].change, None);
     assert_eq!(clean.comments.len(), 1);
-    assert_eq!(clean.changed_path_count, 0);
     assert_eq!(
-        changed_path_count(&repo.root, &AgentCancellation::default()).unwrap(),
+        change_fingerprint(&repo.root, &AgentCancellation::default())
+            .unwrap()
+            .0,
         0
     );
 
@@ -101,13 +275,76 @@ fn changed_path_count_excludes_clean_commented_files_and_review_limit_notice() {
         overflow
             .files
             .iter()
-            .any(|file| file.path == "[review limit]")
+            .any(|file| file.path == "[review limit]" && file.change.is_none())
     );
-    assert_eq!(overflow.changed_path_count, total);
     assert_eq!(
-        changed_path_count(&repo.root, &AgentCancellation::default()).unwrap(),
+        change_fingerprint(&repo.root, &AgentCancellation::default())
+            .unwrap()
+            .0,
         total
     );
+}
+
+#[test]
+fn notification_fingerprint_tracks_worktree_content_not_staging_or_comment_changes() {
+    let repo = Repository::new();
+    let token = AgentCancellation::default();
+    repo.put("file.txt", "base\n");
+    repo.commit();
+    repo.put("file.txt", "edit\n");
+    let first = change_fingerprint(&repo.root, &token).unwrap();
+    repo.git(&["add", "file.txt"]);
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), first);
+    repo.comment("file.txt", ReviewSide::Changed, 1);
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), first);
+    repo.put("file.txt", "next\n");
+    let next = change_fingerprint(&repo.root, &token).unwrap();
+    assert_eq!(first.0, next.0);
+    assert_ne!(first.1, next.1);
+    repo.put("file.txt", "next\n");
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), next);
+}
+
+#[test]
+fn tiny_unsupported_files_do_not_hide_later_reviewable_edits() {
+    let repo = Repository::new();
+    let token = AgentCancellation::default();
+    repo.put("z.txt", "base\n");
+    repo.commit();
+    for index in 0..32 {
+        repo.put(&format!("binary-{index:02}"), "\0");
+    }
+    repo.put("z.txt", "first\n");
+    let first = change_fingerprint(&repo.root, &token).unwrap();
+    repo.put("z.txt", "other\n");
+    let mut cache = SnapshotCache::default();
+    let files = git::files_cached(&repo.root, &ReviewReadOptions::new(&token), &mut cache).unwrap();
+    let text = files.iter().find(|file| file.path == "z.txt").unwrap();
+    assert!(text.notice.is_none());
+    assert_eq!(text.current, "other\n");
+    assert_ne!(cache.fingerprint, first);
+    assert_eq!(
+        change_fingerprint(&repo.root, &token).unwrap(),
+        cache.fingerprint
+    );
+}
+
+#[test]
+fn notification_ignores_commit_metadata_but_tracks_original_content() {
+    let repo = Repository::new();
+    let token = AgentCancellation::default();
+    repo.put("file.txt", "base\n");
+    repo.commit();
+    repo.put("file.txt", "dirty\n");
+    let first = change_fingerprint(&repo.root, &token).unwrap();
+    repo.git(&["commit", "--allow-empty", "-qm", "empty"]);
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), first);
+    repo.git(&["commit", "--amend", "--allow-empty", "-qm", "new message"]);
+    assert_eq!(change_fingerprint(&repo.root, &token).unwrap(), first);
+    repo.put("file.txt", "new original\n");
+    repo.commit();
+    repo.put("file.txt", "dirty\n");
+    assert_ne!(change_fingerprint(&repo.root, &token).unwrap(), first);
 }
 
 #[test]

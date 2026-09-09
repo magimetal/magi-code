@@ -8,11 +8,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Show the changed-file count in parentheses before the vertical Diff tab label, preserving border padding and refreshing the count while other tabs are selected. Compact tabs keep the plain label.
+- Color-code Diff file rows with W for new files, E for edited files, and D for deleted files.
 - Added a Refresh button and F5 shortcut to the Diff tab to clear diff caches and rescan files while preserving drafts and allowing pending comment saves to finish.
 
 ### Changed
 
+- Replace the Diff tab's file count with a colored dot for unseen changes, clearing it when the diff is viewed. Detect content edits even when the file count stays the same.
 - Custom OpenAI-compatible providers now default to the Responses endpoint, including when `use_responses_endpoint` is omitted. Set it to `false` to use Chat Completions; explicit overrides are preserved when saving settings.
 - Enabled automatic compaction by default at 80% of the model context window, with no fixed token threshold. Explicit settings overrides remain unchanged.
 

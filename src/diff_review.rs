@@ -66,16 +66,23 @@ const MAX_CONTEXT: usize = 64 * 1024;
 pub(crate) struct ReviewSnapshot {
     pub root: PathBuf,
     pub files: Vec<ReviewFile>,
-    pub changed_path_count: usize,
     pub comments: Vec<ReviewComment>,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct ReviewFile {
     pub path: String,
+    /// Git change relative to HEAD; absent for comment-only files and scan notices.
+    pub change: Option<ReviewFileChange>,
     pub original: String,
     pub current: String,
     pub rows: Vec<ReviewLine>,
     pub notice: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ReviewFileChange {
+    Written,
+    Edited,
+    Deleted,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct ReviewLine {
@@ -128,7 +135,8 @@ pub(crate) struct SnapshotCache {
     root: PathBuf,
     head: String,
     files: Vec<ReviewFile>,
-    changed_path_count: usize,
+    // Captured before comment reanchoring can add clean files to the snapshot.
+    pub(crate) fingerprint: (usize, u64),
 }
 
 pub(crate) fn load_snapshot(
@@ -146,21 +154,20 @@ pub(crate) fn load_snapshot(
     Ok(ReviewSnapshot {
         root,
         files,
-        changed_path_count: cache.changed_path_count,
         comments,
     })
 }
 
-/// Count paths without reading file contents, comments, or preparing display rows.
-pub(crate) fn changed_path_count(
+/// Detect review changes without loading comments or preparing display rows.
+pub(crate) fn change_fingerprint(
     cwd: &Path,
     cancellation: &AgentCancellation,
-) -> Result<usize, String> {
+) -> Result<(usize, u64), String> {
     let options = ReviewReadOptions::new(cancellation);
     let Some(root) = git::root(cwd, &options)? else {
-        return Ok(0);
+        return Ok((0, 0));
     };
-    Ok(git::changed_paths(&root, &options)?.1.len())
+    git::change_fingerprint(&root, &options)
 }
 
 #[cfg(test)]
@@ -175,7 +182,6 @@ fn snapshot(
     Ok(ReviewSnapshot {
         root: root.to_owned(),
         files,
-        changed_path_count: cache.changed_path_count,
         comments,
     })
 }
