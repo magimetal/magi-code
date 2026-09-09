@@ -222,6 +222,7 @@ pub(crate) enum InputAction {
     SubmitOAuthFallback,
     SubmitConnectProviderStep,
     CopyOAuthUrl,
+    ScrollOAuthUrl(i32),
     CopySelectedPrompt(String),
     OpenOAuthUrl,
     CancelConnectProvider,

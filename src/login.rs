@@ -291,9 +291,13 @@ pub(crate) fn configure_custom_provider(
     label: &str,
     base_url: &str,
     api_key_env_var: &str,
+    models_dev_provider: &str,
 ) -> anyhow::Result<LoginResult> {
     let id = config::validate_custom_provider_id(id)?;
-    let config = config::make_custom_provider_config(label, base_url, api_key_env_var)?;
+    let mut config = config::make_custom_provider_config(label, base_url, api_key_env_var)?;
+    let models_dev_provider = models_dev_provider.trim();
+    config.models_dev_provider =
+        (!models_dev_provider.is_empty()).then(|| models_dev_provider.to_string());
     let label = config.label.clone();
     let auth_message = config
         .api_key_env_var
@@ -655,7 +659,8 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths =
             McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
-        configure_custom_provider(&paths, "local", "Initial", "http://one.test/v1", "KEY").unwrap();
+        configure_custom_provider(&paths, "local", "Initial", "http://one.test/v1", "KEY", "")
+            .unwrap();
         let mut settings = config::read_settings(&paths).unwrap();
         let provider = settings.custom_providers.get_mut("local").unwrap();
         provider.models_dev_provider = Some("models-dev".to_string());
@@ -664,14 +669,21 @@ mod tests {
         provider.extra_models = vec!["extra-model".to_string()];
         config::write_settings(&paths, &settings).unwrap();
 
-        configure_custom_provider(&paths, "local", "Updated", "http://two.test/v1", "NEW_KEY")
-            .unwrap();
+        configure_custom_provider(
+            &paths,
+            "local",
+            "Updated",
+            "http://two.test/v1",
+            "NEW_KEY",
+            " openai ",
+        )
+        .unwrap();
         let reloaded = config::read_settings(&paths).unwrap();
         let provider = reloaded.custom_providers.get("local").unwrap();
         assert_eq!(provider.label, "Updated");
         assert_eq!(provider.base_url, "http://two.test/v1");
         assert_eq!(provider.api_key_env_var.as_deref(), Some("NEW_KEY"));
-        assert_eq!(provider.models_dev_provider.as_deref(), Some("models-dev"));
+        assert_eq!(provider.models_dev_provider.as_deref(), Some("openai"));
         assert!(!provider.use_responses_endpoint);
         assert_eq!(
             provider.reasoning_protocol,
@@ -680,6 +692,20 @@ mod tests {
         assert_eq!(provider.extra_models, ["extra-model"]);
         let raw = std::fs::read_to_string(&paths.settings_file).unwrap();
         assert!(raw.contains("anthropic-like"));
+        configure_custom_provider(
+            &paths,
+            "local",
+            "Updated",
+            "http://two.test/v1",
+            "NEW_KEY",
+            "  ",
+        )
+        .unwrap();
+        assert!(
+            config::read_settings(&paths).unwrap().custom_providers["local"]
+                .models_dev_provider
+                .is_none()
+        );
     }
 
     #[test]
@@ -687,14 +713,16 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths =
             McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("repo"));
-        configure_custom_provider(&paths, "local", "Initial", "http://one.test/v1", "KEY").unwrap();
+        configure_custom_provider(&paths, "local", "Initial", "http://one.test/v1", "KEY", "")
+            .unwrap();
         std::fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
         std::fs::write(
             &paths.project_settings_file,
             r#"{"custom_providers":{"local":{"label":"Project","base_url":"http://project.test/v1","reasoning_protocol":"anthropic-like","use_responses_endpoint":false,"extra_models":["project-model"]}}}"#,
         )
         .unwrap();
-        configure_custom_provider(&paths, "local", "Updated", "http://two.test/v1", "KEY").unwrap();
+        configure_custom_provider(&paths, "local", "Updated", "http://two.test/v1", "KEY", "")
+            .unwrap();
         let provider = serde_json::from_str::<config::Settings>(
             &std::fs::read_to_string(&paths.settings_file).unwrap(),
         )
@@ -1274,5 +1302,36 @@ mod callback_transport_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod provider_override_tests {
+    #[test]
+    fn invalid_namespace_does_not_change_saved_provider() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        super::configure_custom_provider(
+            &paths,
+            "local",
+            "Local",
+            "http://localhost:8080/v1",
+            "",
+            "openai",
+        )
+        .unwrap();
+        let before = std::fs::read(&paths.settings_file).unwrap();
+        assert!(
+            super::configure_custom_provider(
+                &paths,
+                "local",
+                "Local",
+                "http://localhost:8080/v1",
+                "",
+                "invalid namespace"
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&paths.settings_file).unwrap(), before);
     }
 }

@@ -463,6 +463,17 @@ impl MissionControlApp {
             ui_state.status = message.to_string();
             return;
         }
+        let models_dev_provider = ui_state
+            .modals
+            .connect_provider
+            .as_ref()
+            .map(|connect| {
+                connect.replacement.as_ref().map_or_else(
+                    || connect.models_dev_provider.value().trim().to_string(),
+                    |replacement| replacement.models_dev_provider.clone(),
+                )
+            })
+            .unwrap_or_default();
         ui_state.set_connect_provider_saving(provider_id.clone());
         ui_state.status = "saving provider configuration…".to_string();
         let paths = self.config.paths.clone();
@@ -487,6 +498,7 @@ impl MissionControlApp {
                         &label,
                         &base_url,
                         &api_key_env_var,
+                        &models_dev_provider,
                     )
                     .map(|result| result.message)
                     .map_err(|error| error.to_string())

@@ -15,8 +15,13 @@ use ratatui::{
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
 use tui_scrollview::ScrollView;
+fn connect_provider_shell_text_area(area: Rect) -> Option<Rect> {
+    let modal = modal_rect(area, CONNECT_PROVIDER_MODAL)?;
+    Some(modal.inner(ratatui::layout::Margin::new(2, 1)))
+}
+
 fn connect_provider_text_area(area: Rect) -> Option<Rect> {
-    let mut area = modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)?;
+    let mut area = connect_provider_shell_text_area(area)?;
     area.y = area.y.saturating_add(1);
     area.height = area.height.saturating_sub(1);
     Some(area)
@@ -53,7 +58,7 @@ fn connect_provider_hints(stage: ConnectProviderStage) -> (&'static str, Option<
         ConfigureCustom => ("[Enter] save  [Tab/Shift-Tab] field", Some("[Esc] cancel")),
         AnthropicGuidance => ("[Enter] providers", Some("[Esc] close")),
         OAuth => (
-            "[Ctrl-Y] copy URL  [Ctrl-O] browser  [Enter] submit",
+            "[Tab] focus  [Enter] activate  [Ctrl-Y] copy URL",
             Some("[Esc] cancel"),
         ),
         ReplacementConfirmation => ("[Enter] replace", Some("[Esc] back to form")),
@@ -72,30 +77,46 @@ pub(crate) fn connect_provider_custom_field_visible(area: Rect) -> bool {
 }
 
 fn connect_provider_custom_field_area(area: Rect) -> Option<Rect> {
-    let text_area = connect_provider_text_area(area)?;
-    if text_area.width == 0 || text_area.height < 3 {
+    custom_field_area(connect_provider_text_area(area)?)
+}
+
+fn custom_field_area(text_area: Rect) -> Option<Rect> {
+    if text_area.width < 3 || text_area.height < 5 {
         return None;
     }
-    let bottom = text_area.y.saturating_add(text_area.height);
-    let status_y = bottom.saturating_sub(2);
-    let fields_y = text_area.y.saturating_add(1);
-    let available = status_y.saturating_sub(fields_y);
-    (available > 0).then_some(Rect::new(
-        text_area.x,
-        fields_y,
-        text_area.width,
-        available.min(3),
-    ))
+    Some(Rect::new(text_area.x, text_area.y + 1, text_area.width, 3))
 }
 
 pub(crate) fn connect_provider_oauth_controls_visible(area: Rect) -> bool {
-    connect_provider_text_area(area)
-        .is_some_and(|text_area| text_area.width > 0 && text_area.height >= 2)
+    connect_provider_oauth_button_areas(area).is_some()
 }
 
 pub(crate) fn connect_provider_oauth_fallback_visible(area: Rect) -> bool {
-    connect_provider_text_area(area)
-        .is_some_and(|text_area| text_area.width > 0 && text_area.height >= 6)
+    connect_provider_oauth_controls_visible(area)
+}
+
+const OAUTH_REDIRECT_HELP: &str =
+    "copy the url you are redirected back to so you can paste it below";
+
+fn oauth_help_height(width: u16) -> u16 {
+    Paragraph::new(OAUTH_REDIRECT_HELP)
+        .wrap(Wrap { trim: false })
+        .line_count(width.max(1)) as u16
+}
+
+fn oauth_button_areas(text_area: Rect) -> Option<[Rect; 2]> {
+    if text_area.width < 35 || text_area.height < 6 {
+        return None;
+    }
+    let y = text_area.bottom().saturating_sub(4);
+    Some([
+        Rect::new(text_area.x, y, 22, 1),
+        Rect::new(text_area.x + 24, y, 10, 1),
+    ])
+}
+
+pub(crate) fn connect_provider_oauth_button_areas(area: Rect) -> Option<[Rect; 2]> {
+    oauth_button_areas(connect_provider_text_area(area)?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +193,7 @@ pub(in crate::tui::render) fn draw_connect_provider(
     };
     let theme = state.theme;
     let (hotkeys, close_hint) = connect_provider_hints(connect.stage);
-    let Some(shell_text_area) = draw_modal_panel_with_hotkeys(
+    let Some(_) = draw_modal_panel_with_hotkeys(
         frame,
         area,
         "Connect Provider",
@@ -181,6 +202,9 @@ pub(in crate::tui::render) fn draw_connect_provider(
         hotkeys,
         close_hint,
     ) else {
+        return;
+    };
+    let Some(shell_text_area) = connect_provider_shell_text_area(area) else {
         return;
     };
     frame.render_widget(
@@ -342,22 +366,26 @@ fn draw_connect_provider_custom(
         connect.api_key_env_var.clone()
     };
 
+    if custom_field_area(text_area).is_none() {
+        frame.render_widget(
+            Paragraph::new("Enlarge the terminal to edit provider details.")
+                .style(theme.pane())
+                .wrap(Wrap { trim: false }),
+            text_area,
+        );
+        return;
+    }
     let bottom = text_area.y.saturating_add(text_area.height);
     frame.render_widget(
         Paragraph::new("Configure custom provider metadata (no API key value is requested).")
             .style(theme.pane()),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
-    if text_area.height < 2 {
-        return;
-    }
-    if text_area.height < 3 {
-        return;
-    }
-    let status_y = bottom.saturating_sub(2);
+
+    let status_y = bottom.saturating_sub(1);
     let (status, status_is_error) = if api_key_env_var_is_secret {
         (
-            "Error: API key environment variable name looks like a secret value; enter a variable name such as CUSTOM_PROVIDER_API_KEY".to_string(),
+            "Error: looks like a secret value; enter an environment variable name".to_string(),
             true,
         )
     } else if let Some(error) = connect.error.as_deref() {
@@ -402,9 +430,15 @@ fn draw_connect_provider_custom(
             "API key environment variable",
             "optional, e.g. PROVIDER_API_KEY",
         ),
+        (
+            ConnectProviderField::ModelsDevProvider,
+            &connect.models_dev_provider,
+            "models.dev provider override",
+            "optional, e.g. openai",
+        ),
     ];
 
-    if available >= 9 {
+    if available >= 12 {
         for (index, (field_kind, field, label, placeholder)) in fields.iter().enumerate() {
             field.render(
                 frame,
@@ -466,74 +500,86 @@ fn draw_connect_provider_oauth(
     connect: &crate::tui::state::ConnectProviderState,
     theme: crate::tui::theme::MissionControlTheme,
 ) {
-    let bottom = text_area.y.saturating_add(text_area.height);
-    if text_area.height < 2 {
+    use crate::tui::state::OAuthControl;
+    let Some([open_area, copy_area]) = oauth_button_areas(text_area) else {
         frame.render_widget(
-            Paragraph::new("Starting OAuth login…").style(theme.pane()),
+            Paragraph::new("Enlarge the terminal to show OAuth controls. [Esc] cancels.")
+                .style(theme.pane())
+                .wrap(Wrap { trim: false }),
             text_area,
         );
         return;
-    }
-    if text_area.height < 6 {
-        let lines = if connect.instructions.is_empty() {
-            vec![Line::from(Span::raw("Waiting for OAuth instructions…"))]
-        } else {
-            connect
-                .instructions
-                .lines()
-                .map(|line| Line::from(Span::raw(line.to_string())))
-                .collect()
-        };
+    };
+    let compact = text_area.height < oauth_help_height(text_area.width) + 7;
+    let help_height = if compact {
+        0
+    } else {
+        oauth_help_height(text_area.width)
+    };
+    let help_y = open_area.y.saturating_sub(help_height);
+    let url_y = text_area.y + 1;
+    let url_height = help_y.saturating_sub(url_y).max(1);
+    let url_lines = if connect.url.is_empty() {
+        vec![Line::from("Waiting for OAuth instructions…")]
+    } else {
+        wrapped_prefixed_lines("URL: ", &connect.url, text_area.width)
+    };
+    let page_count = url_lines.len().div_ceil(usize::from(url_height)).max(1);
+    let page = connect.oauth_url_page.rem_euclid(page_count as i32) as usize;
+    let heading = if page_count > 1 {
+        format!("URL {}/{} [PgUp/PgDn] more", page + 1, page_count)
+    } else {
+        "Authorize OpenAI Codex".to_string()
+    };
+    frame.render_widget(
+        Paragraph::new(heading).style(theme.pane()),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    frame.render_widget(
+        Paragraph::new(
+            url_lines
+                .into_iter()
+                .skip(page * usize::from(url_height))
+                .take(usize::from(url_height))
+                .collect::<Vec<_>>(),
+        )
+        .style(theme.pane().fg(theme.text_accent())),
+        Rect::new(text_area.x, url_y, text_area.width, url_height),
+    );
+    if !compact {
         frame.render_widget(
-            Paragraph::new(lines)
+            Paragraph::new(OAUTH_REDIRECT_HELP)
                 .style(theme.pane())
                 .wrap(Wrap { trim: false }),
-            Rect::new(text_area.x, text_area.y, text_area.width, text_area.height),
+            Rect::new(text_area.x, help_y, text_area.width, help_height),
         );
-        return;
     }
-    let field_y = bottom.saturating_sub(3);
-    let notice_y = field_y.saturating_sub(1);
-    let mut lines = Vec::new();
-    if connect.url.is_empty() {
-        lines.extend(
-            connect
-                .instructions
-                .lines()
-                .map(|line| Line::from(Span::raw(line.to_string()))),
-        );
-    } else {
-        lines.extend([
-            Line::from(Span::raw("Open the URL in your browser.")),
-            Line::from(Span::raw("Paste a redirect URL or code below if needed.")),
-        ]);
-        lines.extend(wrapped_prefixed_lines(
-            "URL: ",
-            &connect.url,
-            text_area.width.max(1),
-        ));
-    }
-    frame.render_widget(
-        Paragraph::new(lines)
-            .style(theme.pane())
-            .wrap(Wrap { trim: false }),
-        Rect::new(
-            text_area.x,
-            text_area.y,
-            text_area.width,
-            notice_y.saturating_sub(text_area.y),
+    for (area, label, control) in [
+        (
+            open_area,
+            "[Open Browser] [Alt-O]",
+            OAuthControl::OpenBrowser,
         ),
-    );
-    frame.render_widget(
-        Paragraph::new("Manual fallback is transient and redacted.").style(theme.pane()),
-        Rect::new(text_area.x, notice_y, text_area.width, 1),
-    );
+        (copy_area, "[Copy URL]", OAuthControl::CopyUrl),
+    ] {
+        let style = if connect.url.is_empty() {
+            theme.muted(false)
+        } else if connect.oauth_focus == control {
+            theme
+                .pane()
+                .bg(theme.surface_selection())
+                .fg(theme.text_accent())
+        } else {
+            theme.pane().fg(theme.text_accent())
+        };
+        frame.render_widget(Paragraph::new(label).style(style), area);
+    }
     connect.fallback_input.render(
         frame,
-        Rect::new(text_area.x, field_y, text_area.width, 3),
-        "OAuth redirect or code",
+        Rect::new(text_area.x, open_area.y + 1, text_area.width, 3),
+        "OAuth redirect or code (redacted)",
         "paste redirect URL or authorization code",
-        true,
+        connect.oauth_focus == OAuthControl::Fallback,
         theme,
     );
 }
@@ -562,6 +608,14 @@ fn draw_connect_provider_replacement(
                 .map(safe_api_key_env_var_display)
                 .unwrap_or("not required")
         ))),
+        Line::from(format!(
+            "models.dev override: {}",
+            if replacement.models_dev_provider.is_empty() {
+                "provider ID (default)"
+            } else {
+                &replacement.models_dev_provider
+            }
+        )),
     ];
     frame.render_widget(
         Paragraph::new(lines)

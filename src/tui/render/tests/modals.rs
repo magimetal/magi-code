@@ -242,7 +242,7 @@ fn connect_provider_render_state(
 }
 
 #[test]
-fn connect_provider_modal_stages_render_at_80x24_and_exact_minimum() {
+fn connect_provider_modal_stages_render_with_requested_proportions() {
     let cases = [
         (
             crate::tui::state::ConnectProviderStage::ChooseProvider,
@@ -261,8 +261,8 @@ fn connect_provider_modal_stages_render_at_80x24_and_exact_minimum() {
         ),
         (
             crate::tui::state::ConnectProviderStage::OAuth,
-            "Starting login…",
-            Some("[Ctrl-Y] copy URL"),
+            "Waiting for OAuth instructions…",
+            Some("[Tab] focus"),
         ),
         (
             crate::tui::state::ConnectProviderStage::ReplacementConfirmation,
@@ -291,11 +291,11 @@ fn connect_provider_modal_stages_render_at_80x24_and_exact_minimum() {
             ratatui::layout::Rect::new(0, 0, 60, 18),
             CONNECT_PROVIDER_MODAL,
         ),
-        Some(ratatui::layout::Rect::new(6, 2, 48, 14))
+        Some(ratatui::layout::Rect::new(12, 5, 36, 7))
     );
 
     for (stage, content, controls) in cases {
-        for (width, height) in [(80, 24), (60, 18)] {
+        for (width, height) in [(160, 60), (200, 70)] {
             let state = connect_provider_render_state(stage);
             let backend = TestBackend::new(width, height);
             let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -375,7 +375,7 @@ fn connect_provider_modal_is_safe_below_supported_minimum() {
     ];
     for stage in stages {
         let state = connect_provider_render_state(stage);
-        for (width, height) in [(59, 18), (60, 17), (20, 10)] {
+        for (width, height) in [(59, 18), (60, 17), (20, 10), (60, 18), (80, 24)] {
             let backend = TestBackend::new(width, height);
             let mut terminal = ratatui::Terminal::new(backend).unwrap();
             terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -395,7 +395,7 @@ fn connect_provider_oauth_modal_wraps_long_url_and_shows_keyboard_actions() {
             "OpenAI Codex login: open this URL in your browser:\n{url}\nWaiting for browser callback. If callback cannot reach this terminal, paste the final redirect URL or authorization code into the active login prompt."
         ),
     );
-    let backend = TestBackend::new(80, 24);
+    let backend = TestBackend::new(120, 50);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -408,12 +408,13 @@ fn connect_provider_oauth_modal_wraps_long_url_and_shows_keyboard_actions() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(rendered.contains("[Ctrl-Y] copy URL"));
-    assert!(rendered.contains("[Ctrl-O] browser"));
-    assert!(rendered.contains("Manual fallback is transient and redacted."));
+    assert!(rendered.contains("[Open Browser] [Alt-O]"));
+    assert!(rendered.contains("[Copy URL]"));
+    assert!(rendered.contains("copy the url you are redirected back to so you can paste it below"));
     assert!(rendered.contains("OAuth redirect or code"));
     assert!(rendered.contains("paste redirect URL or authorization code"));
     let text_area = modal_text_area(
-        Rect::new(0, 0, 80, 24),
+        Rect::new(0, 0, 120, 50),
         "Connect Provider",
         CONNECT_PROVIDER_MODAL,
     )
@@ -422,7 +423,7 @@ fn connect_provider_oauth_modal_wraps_long_url_and_shows_keyboard_actions() {
     let url_lines = lines
         .lines()
         .skip_while(|line| !line.starts_with("URL: "))
-        .take(3)
+        .take(2)
         .map(str::trim_end)
         .collect::<String>();
     assert_eq!(url_lines, format!("URL: {url}"));
@@ -442,7 +443,7 @@ fn connect_provider_custom_modal_shows_metadata_fields_and_redacts_no_key_value(
         connect.selected_field = crate::tui::state::ConnectProviderField::ApiKeyEnvVar;
         connect.error = Some("API key environment variable name must match".to_string());
     }
-    let backend = TestBackend::new(90, 24);
+    let backend = TestBackend::new(160, 60);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -458,6 +459,7 @@ fn connect_provider_custom_modal_shows_metadata_fields_and_redacts_no_key_value(
     assert!(rendered.contains("Provider label"));
     assert!(rendered.contains("Base URL"));
     assert!(rendered.contains("API key environment variable"));
+    assert!(rendered.contains("models.dev provider override"));
     assert!(rendered.contains("Error: API key environment variable name must match"));
     assert!(
         rendered.contains("no API key value is requested"),
@@ -481,7 +483,7 @@ fn connect_provider_custom_renderer_masks_direct_secret_env_value_and_reports_er
         connect.api_key_env_var.set_value(fake_secret);
     }
 
-    let backend = TestBackend::new(90, 24);
+    let backend = TestBackend::new(120, 40);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = terminal
@@ -648,4 +650,126 @@ fn picker_redraw_preserves_scroll_state_and_keeps_offset_visible() {
 
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     assert_eq!(*state.scroll_views.skills_modal.borrow(), before);
+}
+
+#[test]
+fn compact_login_keeps_active_inputs_and_oauth_controls_visible() {
+    for stage in [
+        crate::tui::state::ConnectProviderStage::ConfigureCustom,
+        crate::tui::state::ConnectProviderStage::OAuth,
+    ] {
+        let state = connect_provider_render_state(stage);
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(!rendered.contains("Enlarge the terminal"));
+        let area = Rect::new(0, 0, 80, 24);
+        assert!(crate::tui::render::connect_provider_custom_field_visible(
+            area
+        ));
+        assert!(crate::tui::render::connect_provider_oauth_fallback_visible(
+            area
+        ));
+        if stage == crate::tui::state::ConnectProviderStage::OAuth {
+            assert!(rendered.contains("[Copy URL]"));
+            assert!(rendered.contains("OAuth redirect or code"));
+        } else {
+            assert!(rendered.contains("Provider label"));
+        }
+    }
+}
+
+#[test]
+fn oauth_production_length_url_is_readable_across_pages() {
+    for padding in [358, 800] {
+        let url = format!(
+            "https://auth.openai.com/oauth/authorize?client_id={}&state=final-marker",
+            "a".repeat(padding)
+        );
+        assert!(url.len() >= 424);
+        for (width, height) in [(80, 24), (120, 40)] {
+            let mut state =
+                connect_provider_render_state(crate::tui::state::ConnectProviderStage::OAuth);
+            state.modals.connect_provider.as_mut().unwrap().url = url.clone();
+            let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
+            let [open, _] = crate::tui::render::connect_provider_oauth_button_areas(Rect::new(
+                0, 0, width, height,
+            ))
+            .unwrap();
+            let mut collected = String::new();
+            for page in 0..20 {
+                state
+                    .modals
+                    .connect_provider
+                    .as_mut()
+                    .unwrap()
+                    .oauth_url_page = page;
+                terminal.draw(|frame| draw(frame, &state)).unwrap();
+                let buffer = terminal.backend().buffer();
+                let modal =
+                    modal_rect(Rect::new(0, 0, width, height), CONNECT_PROVIDER_MODAL).unwrap();
+                let heading_y = modal.y + 2;
+                let heading =
+                    rendered_text_in_area(buffer, Rect::new(open.x, heading_y, modal.width - 4, 1));
+                if height == 24 || padding == 800 {
+                    assert!(heading.contains("[PgUp/PgDn] more"), "{heading}");
+                }
+                if page > 0 && heading.starts_with("URL 1/") {
+                    break;
+                }
+                let help_height = if height == 24 { 0 } else { 1 };
+                let lines = rendered_text_in_area(
+                    buffer,
+                    Rect::new(
+                        open.x,
+                        heading_y + 1,
+                        modal.width - 4,
+                        open.y - heading_y - 1 - help_height,
+                    ),
+                );
+                collected.extend(lines.lines().map(str::trim_end));
+                if !heading.contains("[PgUp/PgDn] more") {
+                    break;
+                }
+            }
+            assert_eq!(collected, format!("URL: {url}"));
+        }
+    }
+}
+
+#[test]
+fn compact_custom_form_paints_each_focused_field_and_cursor() {
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(80, 24)).unwrap();
+    for label in [
+        "Provider label",
+        "Base URL",
+        "API key environment variable",
+        "models.dev provider override",
+    ] {
+        state.insert_modal_field_text("example");
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let cursor =
+            ratatui::backend::Backend::get_cursor_position(terminal.backend_mut()).unwrap();
+        let modal = modal_rect(Rect::new(0, 0, 80, 24), CONNECT_PROVIDER_MODAL).unwrap();
+        assert!(modal.contains(cursor));
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains(label), "{rendered}");
+        assert!(rendered.contains("example"), "{rendered}");
+        state.connect_provider_next_field();
+    }
 }
