@@ -41,9 +41,7 @@ fn restart_welcome_blocks_hidden_transcript_mouse_input_but_preserves_prompt() {
         text: "hidden persisted conversation".to_string(),
     });
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-    terminal
-        .draw(|frame| render::draw(frame, &mut state))
-        .unwrap();
+    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
     let layout = render::layout_for(area, &state);
     let transcript = render::content_text_area_for_pane(
         render::TuiPane::Transcript,

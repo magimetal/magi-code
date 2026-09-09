@@ -379,6 +379,7 @@ mod tests {
             });
             let screen = Rect::new(0, 0, 200, 50);
             let modal = Rect::new(40, 10, 120, 30);
+            let shadow = Rect::new(42, 11, 120, 30);
             assert_eq!(modal_area(screen, 60, 60), modal);
             let areas = subagent_viewer_modal_areas(screen).unwrap();
             let selected_tab = visible_tab_areas(areas.tabs, 2, 0)[0].area;
@@ -404,6 +405,8 @@ mod tests {
                     }
                     let expected = if contains(modal, x, y) {
                         theme.surface_background()
+                    } else if contains(shadow, x, y) {
+                        ratatui::style::Color::Rgb(0, 0, 0)
                     } else {
                         theme.surface_panel()
                     };

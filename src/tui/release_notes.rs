@@ -17,7 +17,7 @@ fn select_notes(
         .iter()
         .filter(|(version, _, _)| unread.contains(version, current));
     let (_, start, first_end) = selected.next()?;
-    let end = selected.last().map_or(*first_end, |(_, _, end)| *end);
+    let end = selected.next_back().map_or(*first_end, |(_, _, end)| *end);
     Some(&notes[*start..end])
 }
 

@@ -569,8 +569,10 @@ mod tests {
         let directory = repository();
         let mut worker = DiffWorker::default();
         worker.cwd = directory.path().to_path_buf();
-        let mut page = DiffPage::default();
-        page.saving = true;
+        let mut page = DiffPage {
+            saving: true,
+            ..Default::default()
+        };
         let (release, wait) = std::sync::mpsc::sync_channel(1);
         let (token, cancel) = AgentCancellation::default().child_token();
         worker.cancel = Some(cancel);

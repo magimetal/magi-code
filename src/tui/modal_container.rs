@@ -142,7 +142,7 @@ mod tests {
                         assert_eq!(buffer[(x, y)].bg, theme.app().bg.unwrap());
                     } else if x >= area.x + 2
                         && x < area.right() + 2
-                        && y >= area.y + 1
+                        && y > area.y
                         && y < area.bottom() + 1
                     {
                         assert_eq!(buffer[(x, y)].symbol(), " ");
