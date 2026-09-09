@@ -18,13 +18,11 @@ pub(crate) use auth::Auth;
 #[cfg(test)]
 pub(crate) use auth::write_auth;
 pub(crate) use auth::{
-    AuthProviderRecord, AuthState, ProviderCredential, cancel_codex_login_before_commit,
-    persist_codex_login_if_current, read_auth, read_auth_store, remove_provider_auth,
-    resolve_provider_credential,
+    AuthProviderRecord, AuthState, ProviderCredential, read_auth, read_auth_store,
+    remove_provider_auth, resolve_provider_credential,
 };
 pub(crate) use auth::{
-    CredentialReadiness, classify_provider_auth_record, current_provider_auth_readiness,
-    extract_chatgpt_account_id_from_jwt,
+    CredentialReadiness, classify_provider_auth_record, extract_chatgpt_account_id_from_jwt,
 };
 #[cfg(test)]
 pub(crate) use auth::{
@@ -60,7 +58,6 @@ pub(crate) use settings::load_config_with_settings;
 #[cfg(test)]
 pub(crate) use settings::selected_primary_agent;
 pub(crate) use settings::set_selected_model;
-pub(crate) use settings::update_settings_checked;
 pub use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashToolSettings,
     CompactionSettings, FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings,
@@ -88,8 +85,8 @@ pub(crate) use settings::{
     load_startup_config_with_settings,
 };
 pub(crate) use settings::{
-    disabled_names_for_modal_scope, fast_mode_enabled, read_settings, read_settings_locked,
-    remove_custom_provider, set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
+    disabled_names_for_modal_scope, fast_mode_enabled, read_settings, remove_custom_provider,
+    set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
     set_selected_primary_agent, set_skill_disabled_for_scope, set_subagent_profile_disabled,
     set_thinking_level, set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
 };
@@ -226,17 +223,6 @@ impl EffectiveConfig {
             .ok_or_else(|| self.missing_auth_error())
     }
 
-    /// Read and classify the current shared auth without resolving or refreshing a credential.
-    pub(crate) fn current_store_provider_auth_ready(&self) -> anyhow::Result<bool> {
-        let auth_store = read_auth_store(&self.paths)?;
-        Ok(current_provider_auth_readiness(
-            self.provider_id(),
-            auth_store.auth(),
-            &self.custom_providers,
-        )
-        .is_ready())
-    }
-
     pub(crate) fn resolve_provider_auth_for_runtime(&self) -> anyhow::Result<ProviderCredential> {
         self.resolve_provider_auth_for_runtime_with(codex_credential_from_store)
     }
@@ -256,7 +242,7 @@ impl EffectiveConfig {
         prepare_codex_auth: impl FnOnce(&McPaths) -> anyhow::Result<ProviderCredential>,
     ) -> anyhow::Result<ProviderCredential> {
         if self.provider_id() == crate::providers::ANTHROPIC_PROVIDER {
-            // Long-lived service configs must not reuse a stored key after logout or replacement.
+            // Long-lived configs must not reuse a stored key after logout or replacement.
             return resolve_provider_credential(
                 self.provider_id(),
                 &read_auth(&self.paths)?,

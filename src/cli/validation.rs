@@ -6,8 +6,7 @@ fn usage_error(message: impl Into<String>) -> AppError {
 }
 
 pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
-    if args.app.is_some()
-        || args.command.is_some()
+    if args.command.is_some()
         || args.initial_prompt.is_some()
         || args.provider.is_some()
         || args.model.is_some()
@@ -21,15 +20,6 @@ pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
         return Err(usage_error("--update must be used alone"));
     }
     Ok(())
-}
-
-pub(super) fn validate_app_launch(args: &CliArgs) -> AppResult<()> {
-    if args.app.is_none() {
-        return Ok(());
-    }
-    Err(usage_error(
-        "--app service (wire v1 stdio) has been removed; use `magi-code daemon start-or-connect --workspace <ABSOLUTE_PATH> --executable <ABSOLUTE_IMMUTABLE_BINARY>` and connect over Unix with application wire v2 (macOS/Linux only)",
-    ))
 }
 
 pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
@@ -137,7 +127,7 @@ pub(super) fn validate_tui_launch() -> AppResult<()> {
     let stdout_is_tty = io::stdout().is_terminal();
     if !stdin_is_tty || !stdout_is_tty {
         return Err(usage_error(
-            "Mission Control requires both stdin and stdout to be TTYs; non-interactive clients must use `magi-code daemon start-or-connect --workspace <ABSOLUTE_PATH> --executable <ABSOLUTE_IMMUTABLE_BINARY>` and application wire v2 over Unix (macOS/Linux only)",
+            "Mission Control requires both stdin and stdout to be TTYs",
         ));
     }
     Ok(())
@@ -152,7 +142,6 @@ mod tests {
     fn update_requires_standalone_maintenance_invocation() {
         assert!(validate_update_launch(&CliArgs::parse_from(["magi-code", "--update"])).is_ok());
         for flags in [
-            vec!["--app", "service"],
             vec!["--prompt", "hello"],
             vec!["--resume", "session"],
             vec!["--continue"],

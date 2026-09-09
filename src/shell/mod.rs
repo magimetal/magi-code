@@ -133,7 +133,7 @@ pub fn handle_builtin(
     match command {
         BuiltInCommand::Update => {
             anyhow::bail!(
-                "/update requires idle Mission Control; use magi-code --update outside the service"
+                "/update requires idle Mission Control; use magi-code --update from your terminal"
             )
         }
         BuiltInCommand::Side => {

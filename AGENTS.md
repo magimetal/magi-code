@@ -5,7 +5,7 @@
 
 `magi-code` is a repository-aware coding-agent CLI using Rust 2024 / Rust 1.88. The single binary is `magi-code`; `src/lib.rs` exposes process entrypoints `run_from_env()` and `run_from_env_with_exit_code()`.
 
-Mission Control is the default conversation interface and requires TTY stdin/stdout. `--app service` serves frontend clients over JSONL; `--prompt` queues an initial Mission Control prompt. There is no text REPL, print mode, positional prompt, `--tui`, or `--color`.
+Mission Control is the conversation interface and requires TTY stdin/stdout. `--prompt` queues an initial prompt. There is no daemon, application service, `--app`, text REPL, print mode, positional prompt, `--tui`, or `--color`.
 
 Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP notifications use an isolated Tokio current-thread runtime. Do not add a second general agent execution path.
 
@@ -23,7 +23,6 @@ Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP 
 | Instructions, skills, subagents | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/` |
 | Hooks, events, display formatting | `src/hooks/`, `src/output/`, `src/rendering/` |
 | Mission Control | `src/tui/` |
-| Frontend service and persistent execution | `src/service/`, `docs/features/application-service.md` |
 | Offline tool-output measurement | `src/tool_output_measurement.rs`, `src/tool_output_measurement/` |
 | Public and integration contracts | `tests/` |
 
@@ -38,7 +37,7 @@ cargo run --bin magi-code -- --help
 git diff --check
 ```
 
-CI additionally checks the release profile, partitions tests, runs Linux/macOS lifecycle evidence, audits dependencies with `cargo-deny`, and inventories build dependencies. Use `.github/workflows/ci.yml` for exact commands. Release instructions live in `docs/release.md`.
+CI additionally checks the release profile, partitions tests, audits dependencies with `cargo-deny`, and inventories build dependencies. Use `.github/workflows/ci.yml` for exact commands. Release instructions live in `docs/release.md`.
 
 ## Shared boundaries
 

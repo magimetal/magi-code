@@ -1,4 +1,4 @@
-use super::event::{SessionEvent, SessionEventKind, TurnStatus};
+use super::event::{SessionEvent, SessionEventKind};
 use super::manager::Session;
 use super::metadata::{
     metadata_for_append, metadata_path_for_session, report_session_diagnostic,
@@ -421,8 +421,7 @@ fn rotate_session_history_with_injected_failure(
         remove_validated_rotation_temp(&temporary);
         return Err(error.into());
     }
-    let replay_generation = session.mark_replay_changed();
-    session.mark_compaction_recorded(replay_generation);
+    session.mark_replay_changed();
     super::metadata::invalidate_session_metadata_cache(session)
         .map_err(|error| CompactionRotationError::post_commit_with_summary(error, summary))?;
     if injected_failure == Some(CompactionRotationStage::PostCommit) {
@@ -853,18 +852,7 @@ impl Session {
         append_event_line_durably(&mut file, &line, pre_append_len)?;
         // Mark immediately after the source of truth changes, including the path where a later
         // metadata update fails. Replay reuse must never hide a durable append.
-        let generation = self.mark_replay_changed();
-        if events.iter().any(|event| {
-            event.kind() == Some(SessionEventKind::TurnStatus)
-                && event.turn_status_payload().is_some_and(|payload| {
-                    matches!(
-                        payload.status,
-                        TurnStatus::Complete | TurnStatus::Cancelled | TurnStatus::Failed
-                    )
-                })
-        }) {
-            self.mark_terminal_status_recorded(generation);
-        }
+        self.mark_replay_changed();
         if is_new_session_file {
             sync_session_parent_dir(parent)
                 .map_err(|error| SessionAppendError::Uncertain(error.to_string()))?;

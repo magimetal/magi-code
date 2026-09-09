@@ -94,43 +94,6 @@ pub(crate) fn custom_provider_auth_readiness(custom: &CustomProviderConfig) -> C
     }
 }
 
-/// Classify the current process-scoped and provider-keyed auth without resolving a credential.
-///
-/// Application-service status uses this readiness-only path so it can inspect current shared auth
-/// without cloning secrets or refreshing credentials. The service has no CLI auth override.
-pub(crate) fn current_provider_auth_readiness(
-    provider: &str,
-    auth: &Auth,
-    custom_providers: &BTreeMap<String, CustomProviderConfig>,
-) -> CredentialReadiness {
-    if let Some(custom) = custom_providers.get(provider) {
-        return custom_provider_auth_readiness(custom);
-    }
-    if provider == crate::providers::ANTHROPIC_PROVIDER
-        && env::var("ANTHROPIC_API_KEY")
-            .ok()
-            .is_some_and(|value| !value.is_empty())
-    {
-        return CredentialReadiness::Ready;
-    }
-    if provider != crate::providers::OPENAI_CODEX_PROVIDER
-        && provider != crate::providers::ANTHROPIC_PROVIDER
-        && env::var("MC_API_KEY")
-            .ok()
-            .is_some_and(|value| !value.is_empty())
-    {
-        return CredentialReadiness::Ready;
-    }
-    if provider == "openai" {
-        return CredentialReadiness::Missing;
-    }
-    classify_provider_auth_record(
-        provider,
-        auth.providers.get(provider),
-        chrono::Utc::now().timestamp(),
-    )
-}
-
 pub(crate) fn codex_oauth_requires_refresh(expires: Option<i64>, now: i64) -> bool {
     expires.is_none_or(|expires| expires <= now + OAUTH_REFRESH_SKEW_SECS)
 }
@@ -743,49 +706,6 @@ pub(crate) enum ConditionalAuthUpdate {
     Current(AuthStore),
 }
 
-/// Linearize cancellation against the local login's protected credential commit.
-/// The commit holds this same process lock across its cross-process lock and durable write.
-/// Cancellation needs no store mutation and must not revoke another process's login.
-pub(crate) fn cancel_codex_login_before_commit(
-    paths: &McPaths,
-    cancel: &std::sync::atomic::AtomicBool,
-) -> anyhow::Result<()> {
-    let auth_lock = auth_file_lock(&paths.auth_file)?;
-    let _guard = auth_lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(())
-}
-
-/// Commit a login only if no provider mutation or cancellation superseded it.
-pub(crate) fn persist_codex_login_if_current(
-    paths: &McPaths,
-    expected_generation: u64,
-    token: super::NormalizedToken,
-    cancel: &std::sync::atomic::AtomicBool,
-) -> anyhow::Result<bool> {
-    fs::create_dir_all(&paths.root)?;
-    let auth_lock = auth_file_lock(&paths.auth_file)?;
-    let _guard = auth_lock
-        .lock()
-        .map_err(|_| anyhow::anyhow!("auth lock poisoned"))?;
-    let _file_guard = CrossProcessFileLock::acquire(&paths.auth_file)?;
-    let mut store = read_auth_store_unlocked(paths)?;
-    let provider = crate::providers::OPENAI_CODEX_PROVIDER;
-    if cancel.load(std::sync::atomic::Ordering::Relaxed)
-        || store.provider_generation(provider) != expected_generation
-    {
-        return Ok(false);
-    }
-    store.auth.providers.insert(
-        provider.into(),
-        super::codex_auth::oauth_record_from_token(token, None),
-    );
-    write_auth_mutation_unlocked(paths, &mut store, provider)?;
-    Ok(true)
-}
-
 /// Replaces one provider record only when the observed generation and record still match.
 /// Network work must complete before acquiring these auth locks.
 pub(crate) fn replace_provider_auth_if_matches(
@@ -856,92 +776,6 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(mode);
         fs::set_permissions(path, permissions).unwrap();
-    }
-
-    #[test]
-    fn login_cancellation_waits_for_commit_lock_without_writing_credentials() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        };
-        use std::time::Duration;
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths =
-            McPaths::from_root_and_project_dir(temp.path().join("state"), temp.path().to_owned());
-        paths.ensure_runtime_dirs().unwrap();
-        let lock = auth_file_lock(&paths.auth_file).unwrap();
-        let commit_guard = lock.lock().unwrap();
-        let canceled = Arc::new(AtomicBool::new(false));
-        let worker_flag = Arc::clone(&canceled);
-        let worker_paths = paths.clone();
-        let (entered, started) = std::sync::mpsc::sync_channel(1);
-        let (finished, done) = std::sync::mpsc::sync_channel(1);
-        let worker = std::thread::spawn(move || {
-            entered.send(()).unwrap();
-            cancel_codex_login_before_commit(&worker_paths, &worker_flag).unwrap();
-            finished.send(()).unwrap();
-        });
-        started.recv_timeout(Duration::from_secs(1)).unwrap();
-        let before_commit_release = done.recv_timeout(Duration::from_millis(25));
-        let flag_before_commit_release = canceled.load(Ordering::Relaxed);
-        drop(commit_guard);
-        worker.join().unwrap();
-        assert!(matches!(
-            before_commit_release,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        ));
-        assert!(!flag_before_commit_release);
-        assert!(canceled.load(Ordering::Relaxed));
-        assert!(!paths.auth_file.exists());
-    }
-
-    #[test]
-    fn fresh_codex_login_never_inherits_previous_account_refresh_token() {
-        let provider = crate::providers::OPENAI_CODEX_PROVIDER;
-        for refresh in [None, Some("new-refresh".to_string())] {
-            let temp = tempfile::TempDir::new().unwrap();
-            let paths = McPaths::from_root(temp.path().join("mc"));
-            update_auth(&paths, provider, |auth| {
-                auth.providers.insert(
-                    provider.into(),
-                    AuthProviderRecord::OAuth {
-                        access: "old-access".into(),
-                        refresh: Some("old-refresh".into()),
-                        expires: Some(1),
-                        account_id: Some("old-account".into()),
-                    },
-                );
-            })
-            .unwrap();
-            let generation = read_auth_store(&paths)
-                .unwrap()
-                .provider_generation(provider);
-            let token = super::super::NormalizedToken {
-                access: "new-access".into(),
-                refresh: refresh.clone(),
-                expires: Some(chrono::Utc::now().timestamp() + 3600),
-                account_id: "new-account".into(),
-            };
-            let expires = token.expires;
-            assert!(
-                persist_codex_login_if_current(
-                    &paths,
-                    generation,
-                    token,
-                    &std::sync::atomic::AtomicBool::new(false),
-                )
-                .unwrap()
-            );
-            assert_eq!(
-                read_auth(&paths).unwrap().providers.get(provider),
-                Some(&AuthProviderRecord::OAuth {
-                    access: "new-access".into(),
-                    refresh,
-                    expires,
-                    account_id: Some("new-account".into()),
-                })
-            );
-        }
     }
 
     #[test]
