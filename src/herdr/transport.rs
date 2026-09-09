@@ -13,12 +13,21 @@ impl HerdrTransport for UnixSocketTransport {
     fn write_line(&self, socket_path: &Path, line: &str) -> io::Result<()> {
         write_line_to_socket(socket_path, line)
     }
+
+    fn request_line(&self, socket_path: &Path, line: &str) -> io::Result<String> {
+        exchange_line(socket_path, line, true)
+    }
 }
 
 #[cfg(unix)]
 pub(super) fn write_line_to_socket(socket_path: &Path, line: &str) -> io::Result<()> {
+    exchange_line(socket_path, line, false).map(|_| ())
+}
+
+#[cfg(unix)]
+fn exchange_line(socket_path: &Path, line: &str, read_response: bool) -> io::Result<String> {
     use std::{
-        io::{ErrorKind, Write},
+        io::{ErrorKind, Read, Write},
         os::{
             fd::{AsRawFd, FromRawFd, OwnedFd},
             unix::net::UnixStream,
@@ -97,7 +106,33 @@ pub(super) fn write_line_to_socket(socket_path: &Path, line: &str) -> io::Result
             Err(error) => return Err(error),
         }
     }
-    Ok(())
+    if !read_response {
+        return Ok(String::new());
+    }
+    let mut response = Vec::new();
+    let mut buffer = [0_u8; 1024];
+    while response.len() < 64 * 1024 {
+        wait_for_unix_socket(stream.as_raw_fd(), libc::POLLIN, deadline)?;
+        match stream.read(&mut buffer) {
+            Ok(0) => return Err(io::Error::from(ErrorKind::UnexpectedEof)),
+            Ok(count) => {
+                let chunk = &buffer[..count];
+                if let Some(end) = chunk.iter().position(|byte| *byte == b'\n') {
+                    response.extend_from_slice(&chunk[..end]);
+                    return String::from_utf8(response)
+                        .map_err(|error| io::Error::new(ErrorKind::InvalidData, error));
+                }
+                response.extend_from_slice(chunk);
+            }
+            Err(error)
+                if matches!(error.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        ErrorKind::InvalidData,
+        "HERDR response exceeds limit",
+    ))
 }
 
 #[cfg(unix)]
@@ -221,4 +256,9 @@ fn wait_for_unix_socket(
 #[cfg(not(unix))]
 pub(super) fn write_line_to_socket(_socket_path: &Path, _line: &str) -> io::Result<()> {
     Ok(())
+}
+
+#[cfg(not(unix))]
+fn exchange_line(_socket_path: &Path, _line: &str, _read_response: bool) -> io::Result<String> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
