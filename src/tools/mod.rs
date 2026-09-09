@@ -1,9 +1,9 @@
+pub(crate) use crate::config::ToolSettings;
 #[cfg(test)]
 pub(crate) use crate::config::{
     BashToolSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, ReadToolSettings,
     SubagentsToolSettings, WriteToolSettings,
 };
-pub(crate) use crate::config::{ToolOutputCompressionSettings, ToolSettings};
 
 mod args;
 mod ast_grep;

@@ -1,5 +1,7 @@
 # Plan: Rename Built-In Tools ffgrep/fffind to grep/find With Compatibility Aliases
 
+> **Historical compression references:** Production curated compression and its setting have been removed. Compression tasks, paths, and checks below are preserved as history, not current implementation guidance.
+
 ## Objective
 Rename provider-visible built-in tools from `ffgrep` to `grep` and `fffind` to `find`, while preserving old JSONL session replay dispatch and old `settings.json` keys.
 

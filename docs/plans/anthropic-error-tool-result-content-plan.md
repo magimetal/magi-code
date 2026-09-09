@@ -1,5 +1,7 @@
 # Anthropic Error Tool Result Content Plan
 
+> **Historical compression references:** Production curated compression has been removed. The compression module and setting references below describe the original implementation boundary; failed-tool diagnostics remain a separate concern.
+
 ## Objective
 Fix Anthropic continuation payloads so failed tool results never serialize empty `tool_result.content`, while preserving raw tool/session metadata and surfacing useful `ffgrep` diagnostics when `rg` fails.
 

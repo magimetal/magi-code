@@ -5,18 +5,6 @@ use crate::subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH};
 
 use super::helpers::default_true;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct ToolOutputCompressionSettings {
-    #[serde(default)]
-    pub enabled: bool,
-}
-
-impl ToolOutputCompressionSettings {
-    pub(crate) fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolSettings {
     pub read: ReadToolSettings,
@@ -29,7 +17,6 @@ pub struct ToolSettings {
     pub ast_grep: AstGrepToolSettings,
     pub bash: BashToolSettings,
     pub subagents: SubagentsToolSettings,
-    pub output_compression: ToolOutputCompressionSettings,
     pub disabled: Vec<String>,
 }
 
@@ -64,12 +51,6 @@ struct ToolSettingsWire {
     bash: BashToolSettings,
     #[serde(default, skip_serializing_if = "SubagentsToolSettings::is_default")]
     subagents: SubagentsToolSettings,
-    #[serde(
-        default,
-        skip_serializing_if = "ToolOutputCompressionSettings::is_default"
-    )]
-    #[schemars(!skip_serializing_if)]
-    output_compression: ToolOutputCompressionSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(!skip_serializing_if)]
     disabled: Vec<String>,
@@ -88,7 +69,6 @@ impl From<ToolSettingsWire> for ToolSettings {
             ast_grep: wire.ast_grep,
             bash: wire.bash,
             subagents: wire.subagents,
-            output_compression: wire.output_compression,
             disabled: wire.disabled,
         }
     }
@@ -107,7 +87,6 @@ impl From<&ToolSettings> for ToolSettingsWire {
             ast_grep: settings.ast_grep.clone(),
             bash: settings.bash.clone(),
             subagents: settings.subagents.clone(),
-            output_compression: settings.output_compression.clone(),
             disabled: settings.disabled.to_vec(),
         }
     }

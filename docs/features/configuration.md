@@ -23,7 +23,7 @@ Run `/settings` to open the editor. It starts in **Global** scope; **Project** s
 | Context | **Compaction:** automatic compaction, auto-compact thresholds, subagent auto compact limit, and compaction provider/model overrides. **Fallback context:** fallback context budgets. **Skill directories:** additional skill directories. |
 | Agent settings | **Subagents:** outside-project access and nesting depth. **Side agent:** separate conversation provider/model. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
 | Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
-| Tools | **Output compression:** compress tool output. **View image:** image access/size limits and image provider/model. |
+| Tools | **View image:** image access/size limits and image provider/model. |
 | Other | **Integrations:** Herdr. **Appearance:** subagent card rows and whether file autocomplete respects gitignore. |
 
 Category headings are not selectable. The modal keeps the same height across tabs and value edits, sized for the longest tab including heading rows and limited by terminal height. Short terminals scroll the field list to keep the selection visible.
@@ -342,7 +342,7 @@ Define servers under `mcpServers` in `CONFIG_DIR/.mcp.json` (resolved `MC_HOME`,
 
 Diagnose with `magi-code mcp list` and `magi-code mcp test <server>`. See [MCP stdio and HTTP tools](mcp-stdio-tools.md) for fields, approval examples, and limits.
 
-### Reminders, hooks, and output compression
+### Reminders and hooks
 
 `agent.reminders.enabled` defaults false. Optional `rules` accepts up to 128 non-secret `{ "pattern", "reminder" }` objects: nonempty valid regex and nonempty reminder. For example:
 
@@ -375,17 +375,13 @@ Example hook settings:
 
 `show_in_tui` defaults false and shows running/success/failure activity only for already-enabled matching hooks. It neither enables hooks nor controls provider-injection visibility. `injected_content.show_in_transcript` and `.show_in_activity_tree` also default false; they affect display only, not injection. Default `style: "content"` shows redacted/truncated content; `"metadata"` shows only label, status, item count, and byte count. See [Tool-call bash hooks](tool-call-hooks.md).
 
-`capabilities.tools.output_compression.enabled` defaults false. True sends curated provider-visible summaries for recognized Bash/shell commands while preserving raw local/session results. Supported forms include short/porcelain `git status`, patch-shaped `git diff`, plain `git log --oneline`, and human-readable `cargo check`/`cargo test` with optional strict `cargo +<toolchain>`.
-
-Git `-C` support is limited to `git -C <path> diff`, `git -C <path> --no-pager diff`, and `git --no-pager -C <path> diff`, with one unquoted ASCII path using letters, digits, `/`, `.`, `_`, or `-`, not starting with `-`. Validation stops at the first exact `--`; later option-like tokens are pathspecs. Qualified status/log and Cargo clippy/build are not recognized.
-
-These pass through unchanged: bare/long status; incompatible Git outputs including diff indicators; log patch/stat/format/decorate/parent/child forms; Cargo machine formats, `-h`/`--help`, `--timings` (including equal forms), `--future-incompat-report`, `--color=always`/`--color always`; test `--list`, all split/equal libtest `--format` forms, and `--nocapture`/`--show-output`/`--no-capture`, including after `--`. Literal pipelines, quotes, backslash escapes, parameter/command/brace/tilde expansion, globs, and uncertain shell syntax also pass through; exact fd redirects remain supported. See [Tool output compression](tool-output-compression.md).
-
 ### Herdr reporting
 
 `automation.integrations.herdr.enabled` defaults false. Enable only for best-effort local reporting when already running inside Herdr; runtime also needs `HERDR_ENV=1` and `HERDR_PANE_ID`. Optional `HERDR_SOCKET_PATH` overrides `~/.config/herdr/herdr.sock`.
 
 It reports protocol states `idle|working|blocked`, app-lifetime outcomes `ready|thinking|running|done|cancelled|needs attention`, a final `release`, selected session id, bounded/sanitized title metadata, safe canonical/generic provider-tool labels, and direct Bash progress. Subagents are excluded. It never launches Herdr, changes stdout/stderr, or adds Herdr data to prompts, provider requests, tools, or replay. Socket failures do not fail execution. Native Herdr session recognition/restore is not supported; see [issue #366](https://github.com/magimetal/magi-code/issues/366).
+
+After a generated primary-session title is saved, the title worker also renames the workspace label. It resolves the caller pane's current workspace, not the globally focused workspace or inherited workspace ID. `Audit the Value of Output Compression` becomes `audit-value-output-compression`: words are lowercased, punctuation becomes hyphens, and `a`, `an`, `the`, and `of` are removed. Labels are limited to 64 characters; stopword-only titles keep their words, and empty labels are skipped. Startup, resume, manual titles, and subagents do not rename workspaces. Lookup and rename are best effort with bounded socket I/O; failures leave the saved title intact. Git branches and worktree directories are unchanged.
 
 ## Interface settings
 

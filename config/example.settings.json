@@ -101,10 +101,7 @@
       "bash": {
         "absolute_paths": true
       },
-      "web_extract": {},
-      "output_compression": {
-        "enabled": false
-      }
+      "web_extract": {}
     }
   },
   "knowledge": {

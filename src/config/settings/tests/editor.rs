@@ -34,7 +34,6 @@ fn settings_editor_saves_requested_groups_without_replacing_other_fields() {
             ("agent.summarizer.model", json!("gpt-5.4")),
             ("agent.summarizer.reasoning", json!("high")),
             ("automation.integrations.herdr.enabled", json!(true)),
-            ("capabilities.tools.output_compression.enabled", json!(true)),
             ("capabilities.tools.view_image.absolute_paths", json!(false)),
             ("capabilities.tools.view_image.max_image_bytes", json!(1024)),
             (
@@ -71,7 +70,6 @@ fn settings_editor_saves_requested_groups_without_replacing_other_fields() {
     assert!(settings.summarizer.auto_start);
     assert_eq!(settings.summarizer.reasoning, Some(ThinkingLevel::High));
     assert!(settings.integrations.herdr.enabled);
-    assert!(settings.tools.output_compression.enabled);
     assert_eq!(settings.tools.view_image.max_image_bytes, 1024);
     assert_eq!(settings.tui.subagent_card_rows(), 8);
     assert!(!settings.file_autocomplete_respects_gitignore);
