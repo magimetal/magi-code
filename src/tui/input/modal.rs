@@ -141,6 +141,20 @@ fn handle_connect_provider_key(
     else {
         return super::InputCommand::None;
     };
+    let oauth_focus = state
+        .modals
+        .connect_provider
+        .as_ref()
+        .map(|connect| connect.oauth_focus)
+        .unwrap_or_default();
+    let oauth_url_ready = state
+        .modals
+        .connect_provider
+        .as_ref()
+        .is_some_and(|connect| !connect.url.is_empty());
+    let oauth_controls_visible = oauth_controls_visible && oauth_url_ready;
+    let oauth_fallback_focused =
+        oauth_fallback_visible && oauth_focus == crate::tui::state::OAuthControl::Fallback;
     let action = match stage {
         ConnectProviderStage::ChooseProvider => match (key.code, key.modifiers) {
             (KeyCode::Up, KeyModifiers::NONE) => {
@@ -210,13 +224,40 @@ fn handle_connect_provider_key(
         },
         ConnectProviderStage::OAuth => match (key.code, key.modifiers) {
             (KeyCode::Esc, KeyModifiers::NONE) => super::InputAction::CancelConnectProvider,
+            (KeyCode::PageDown, KeyModifiers::NONE) if oauth_controls_visible => {
+                super::InputAction::ScrollOAuthUrl(1)
+            }
+            (KeyCode::PageUp, KeyModifiers::NONE) if oauth_controls_visible => {
+                super::InputAction::ScrollOAuthUrl(-1)
+            }
+            (KeyCode::Tab, KeyModifiers::NONE) if oauth_fallback_visible => {
+                super::InputAction::FocusNextConnectProviderField
+            }
+            (KeyCode::BackTab, modifiers)
+                if oauth_fallback_visible
+                    && (modifiers.is_empty() || modifiers == KeyModifiers::SHIFT) =>
+            {
+                super::InputAction::FocusPreviousConnectProviderField
+            }
+            (KeyCode::Enter, KeyModifiers::NONE)
+                if oauth_controls_visible
+                    && oauth_focus == crate::tui::state::OAuthControl::OpenBrowser =>
+            {
+                super::InputAction::OpenOAuthUrl
+            }
+            (KeyCode::Enter, KeyModifiers::NONE)
+                if oauth_controls_visible
+                    && oauth_focus == crate::tui::state::OAuthControl::CopyUrl =>
+            {
+                super::InputAction::CopyOAuthUrl
+            }
             (KeyCode::Char('y'), KeyModifiers::CONTROL) if oauth_controls_visible => {
                 super::InputAction::CopyOAuthUrl
             }
-            (KeyCode::Char('o'), KeyModifiers::CONTROL) if oauth_controls_visible => {
+            (KeyCode::Char('o'), KeyModifiers::ALT) if oauth_controls_visible => {
                 super::InputAction::OpenOAuthUrl
             }
-            (KeyCode::Enter, KeyModifiers::NONE) if oauth_fallback_visible => state
+            (KeyCode::Enter, KeyModifiers::NONE) if oauth_fallback_focused => state
                 .modals
                 .connect_provider
                 .as_ref()
@@ -224,25 +265,25 @@ fn handle_connect_provider_key(
                 .map_or(super::InputAction::None, |_| {
                     super::InputAction::SubmitOAuthFallback
                 }),
-            (KeyCode::Backspace, KeyModifiers::NONE) if oauth_fallback_visible => {
+            (KeyCode::Backspace, KeyModifiers::NONE) if oauth_fallback_focused => {
                 super::InputAction::BackspaceConnectProviderField
             }
-            (KeyCode::Delete, KeyModifiers::NONE) if oauth_fallback_visible => {
+            (KeyCode::Delete, KeyModifiers::NONE) if oauth_fallback_focused => {
                 super::InputAction::DeleteConnectProviderField
             }
-            (KeyCode::Left, KeyModifiers::NONE) if oauth_fallback_visible => {
+            (KeyCode::Left, KeyModifiers::NONE) if oauth_fallback_focused => {
                 super::InputAction::MoveConnectProviderFieldLeft
             }
-            (KeyCode::Right, KeyModifiers::NONE) if oauth_fallback_visible => {
+            (KeyCode::Right, KeyModifiers::NONE) if oauth_fallback_focused => {
                 super::InputAction::MoveConnectProviderFieldRight
             }
-            (KeyCode::Home, KeyModifiers::NONE) if oauth_fallback_visible => {
+            (KeyCode::Home, KeyModifiers::NONE) if oauth_fallback_focused => {
                 super::InputAction::MoveConnectProviderFieldHome
             }
-            (KeyCode::End, KeyModifiers::NONE) if oauth_fallback_visible => {
+            (KeyCode::End, KeyModifiers::NONE) if oauth_fallback_focused => {
                 super::InputAction::MoveConnectProviderFieldEnd
             }
-            (KeyCode::Char(_), _) if oauth_fallback_visible => printable_char_for_text_input(key)
+            (KeyCode::Char(_), _) if oauth_fallback_focused => printable_char_for_text_input(key)
                 .map_or(
                     super::InputAction::None,
                     super::InputAction::InsertConnectProviderChar,

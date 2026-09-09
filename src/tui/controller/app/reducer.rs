@@ -280,6 +280,11 @@ impl MissionControlApp {
             input::InputAction::MoveConnectProviderDown(visible_rows) => {
                 ui_state.connect_provider_down(visible_rows);
             }
+            input::InputAction::ScrollOAuthUrl(pages) => {
+                if let Some(connect) = &mut ui_state.modals.connect_provider {
+                    connect.oauth_url_page = connect.oauth_url_page.wrapping_add(pages);
+                }
+            }
             input::InputAction::FocusNextConnectProviderField => {
                 ui_state.connect_provider_next_field();
             }

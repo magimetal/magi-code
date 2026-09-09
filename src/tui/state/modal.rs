@@ -80,6 +80,15 @@ pub(crate) enum ConnectProviderField {
     Label,
     BaseUrl,
     ApiKeyEnvVar,
+    ModelsDevProvider,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum OAuthControl {
+    #[default]
+    Fallback,
+    OpenBrowser,
+    CopyUrl,
 }
 
 fn debug_safe_text(value: &str) -> String {
@@ -125,6 +134,7 @@ pub(crate) struct ConnectProviderReplacementState {
     pub(crate) label: String,
     pub(crate) base_url: String,
     pub(crate) api_key_env_var: Option<String>,
+    pub(crate) models_dev_provider: String,
 }
 
 impl std::fmt::Debug for ConnectProviderReplacementState {
@@ -137,6 +147,10 @@ impl std::fmt::Debug for ConnectProviderReplacementState {
             .field("label", &debug_safe_text(&self.label))
             .field("base_url", &debug_safe_url(&self.base_url))
             .field("api_key_env_var", &api_key_env_var)
+            .field(
+                "models_dev_provider",
+                &debug_safe_text(&self.models_dev_provider),
+            )
             .finish()
     }
 }
@@ -151,6 +165,9 @@ pub(crate) struct ConnectProviderState {
     pub(crate) label: SingleLineField,
     pub(crate) base_url: SingleLineField,
     pub(crate) api_key_env_var: SingleLineField,
+    pub(crate) models_dev_provider: SingleLineField,
+    pub(crate) oauth_focus: OAuthControl,
+    pub(crate) oauth_url_page: i32,
     pub(crate) instructions: String,
     pub(crate) url: String,
     pub(crate) fallback_input: SingleLineField,
@@ -183,6 +200,11 @@ impl std::fmt::Debug for ConnectProviderState {
             .field("label", &label)
             .field("base_url", &base_url)
             .field("api_key_env_var", &api_key_env_var)
+            .field(
+                "models_dev_provider",
+                &debug_safe_text(self.models_dev_provider.value()),
+            )
+            .field("oauth_focus", &self.oauth_focus)
             .field("instructions", &"<redacted>")
             .field("url", &"<redacted>")
             .field("fallback_input", &"<redacted>")
@@ -207,6 +229,9 @@ impl ConnectProviderState {
             label: SingleLineField::plain(),
             base_url: SingleLineField::plain(),
             api_key_env_var: SingleLineField::plain(),
+            models_dev_provider: SingleLineField::plain(),
+            oauth_focus: OAuthControl::Fallback,
+            oauth_url_page: 0,
             instructions: String::new(),
             url: String::new(),
             fallback_input: SingleLineField::redacted(),
@@ -235,6 +260,7 @@ impl ConnectProviderState {
             ConnectProviderField::Label => Some(&mut self.label),
             ConnectProviderField::BaseUrl => Some(&mut self.base_url),
             ConnectProviderField::ApiKeyEnvVar => Some(&mut self.api_key_env_var),
+            ConnectProviderField::ModelsDevProvider => Some(&mut self.models_dev_provider),
         }
     }
 
@@ -242,15 +268,17 @@ impl ConnectProviderState {
         self.selected_field = match self.selected_field {
             ConnectProviderField::Label => ConnectProviderField::BaseUrl,
             ConnectProviderField::BaseUrl => ConnectProviderField::ApiKeyEnvVar,
-            ConnectProviderField::ApiKeyEnvVar => ConnectProviderField::Label,
+            ConnectProviderField::ApiKeyEnvVar => ConnectProviderField::ModelsDevProvider,
+            ConnectProviderField::ModelsDevProvider => ConnectProviderField::Label,
         };
     }
 
     fn previous_field(&mut self) {
         self.selected_field = match self.selected_field {
-            ConnectProviderField::Label => ConnectProviderField::ApiKeyEnvVar,
+            ConnectProviderField::Label => ConnectProviderField::ModelsDevProvider,
             ConnectProviderField::BaseUrl => ConnectProviderField::Label,
             ConnectProviderField::ApiKeyEnvVar => ConnectProviderField::BaseUrl,
+            ConnectProviderField::ModelsDevProvider => ConnectProviderField::ApiKeyEnvVar,
         };
     }
 }
@@ -1878,6 +1906,7 @@ impl MissionControlState {
         connect.label.clear();
         connect.base_url.clear();
         connect.api_key_env_var.clear();
+        connect.models_dev_provider.clear();
         connect.instructions.clear();
         connect.url.clear();
         connect.fallback_input.clear();
@@ -1907,6 +1936,8 @@ impl MissionControlState {
             connect.instructions = "Starting login…".to_string();
             connect.url.clear();
             connect.fallback_input.clear();
+            connect.oauth_focus = OAuthControl::Fallback;
+            connect.oauth_url_page = 0;
             connect.error = None;
             connect.success = None;
             connect.retry_stage = Some(ConnectProviderStage::OAuth);
@@ -1915,20 +1946,40 @@ impl MissionControlState {
     }
 
     pub(crate) fn connect_provider_next_field(&mut self) {
-        if let Some(connect) = &mut self.modals.connect_provider
-            && connect.stage == ConnectProviderStage::ConfigureCustom
-        {
-            connect.next_field();
-            connect.error = None;
+        if let Some(connect) = &mut self.modals.connect_provider {
+            match connect.stage {
+                ConnectProviderStage::ConfigureCustom => {
+                    connect.next_field();
+                    connect.error = None;
+                }
+                ConnectProviderStage::OAuth => {
+                    connect.oauth_focus = match connect.oauth_focus {
+                        OAuthControl::Fallback => OAuthControl::OpenBrowser,
+                        OAuthControl::OpenBrowser => OAuthControl::CopyUrl,
+                        OAuthControl::CopyUrl => OAuthControl::Fallback,
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
     pub(crate) fn connect_provider_previous_field(&mut self) {
-        if let Some(connect) = &mut self.modals.connect_provider
-            && connect.stage == ConnectProviderStage::ConfigureCustom
-        {
-            connect.previous_field();
-            connect.error = None;
+        if let Some(connect) = &mut self.modals.connect_provider {
+            match connect.stage {
+                ConnectProviderStage::ConfigureCustom => {
+                    connect.previous_field();
+                    connect.error = None;
+                }
+                ConnectProviderStage::OAuth => {
+                    connect.oauth_focus = match connect.oauth_focus {
+                        OAuthControl::Fallback => OAuthControl::CopyUrl,
+                        OAuthControl::OpenBrowser => OAuthControl::Fallback,
+                        OAuthControl::CopyUrl => OAuthControl::OpenBrowser,
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -1965,7 +2016,9 @@ impl MissionControlState {
         let connect = self.modals.connect_provider.as_mut()?;
         match connect.stage {
             ConnectProviderStage::ConfigureCustom => connect.current_field_mut(),
-            ConnectProviderStage::OAuth => Some(&mut connect.fallback_input),
+            ConnectProviderStage::OAuth if connect.oauth_focus == OAuthControl::Fallback => {
+                Some(&mut connect.fallback_input)
+            }
             _ => None,
         }
     }
@@ -1993,6 +2046,7 @@ impl MissionControlState {
             connect.stage = ConnectProviderStage::ReplacementConfirmation;
             connect.provider_id = Some(provider_id.clone());
             connect.replacement = Some(ConnectProviderReplacementState {
+                models_dev_provider: connect.models_dev_provider.value().trim().to_string(),
                 provider_id,
                 existing_label,
                 label,

@@ -170,6 +170,25 @@ pub(crate) fn classify_mouse_input(
     if state.top_modal() == Some(state::ModalKind::Settings) {
         return input::InputCommand::action(input::InputAction::SettingsEditorMouse(mouse, area));
     }
+    if state.top_modal() == Some(state::ModalKind::ConnectProvider)
+        && state
+            .modals
+            .connect_provider
+            .as_ref()
+            .is_some_and(|connect| {
+                connect.stage == state::ConnectProviderStage::OAuth && !connect.url.is_empty()
+            })
+        && mouse.kind == crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+        && let Some([open, copy]) = render::connect_provider_oauth_button_areas(area)
+    {
+        let point = (mouse.column, mouse.row).into();
+        if open.contains(point) {
+            return input::InputCommand::action(input::InputAction::OpenOAuthUrl);
+        }
+        if copy.contains(point) {
+            return input::InputCommand::action(input::InputAction::CopyOAuthUrl);
+        }
+    }
     classify_mouse_event(mouse, area, state, scroll_rows)
         .map(input::InputCommand::display)
         .unwrap_or(input::InputCommand::None)

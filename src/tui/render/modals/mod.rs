@@ -51,9 +51,9 @@ pub(super) mod usage;
 
 pub(crate) use auth::{
     connect_provider_choice_list_area, connect_provider_custom_field_visible,
-    connect_provider_modal_visible, connect_provider_oauth_controls_visible,
-    connect_provider_oauth_fallback_visible, logout_confirmation_action_row_area,
-    logout_picker_list_area,
+    connect_provider_modal_visible, connect_provider_oauth_button_areas,
+    connect_provider_oauth_controls_visible, connect_provider_oauth_fallback_visible,
+    logout_confirmation_action_row_area, logout_picker_list_area,
 };
 pub(super) use auth::{draw_connect_provider, draw_logout_confirmation, draw_logout_picker};
 pub(super) use mcp::draw_mcp_modal;
@@ -123,8 +123,8 @@ pub(super) const CONFIRMATION_MODAL: ModalSpec = ModalSpec {
 pub(super) const CONNECT_PROVIDER_MODAL: ModalSpec = ModalSpec {
     min_width: 60,
     min_height: 18,
-    width_ratio: (9, 10),
-    height: ModalHeight::Ratio(4, 5),
+    width_ratio: (3, 5),
+    height: ModalHeight::Ratio(2, 5),
 };
 
 pub(in crate::tui::render) fn modal_rect(area: Rect, spec: ModalSpec) -> Option<Rect> {

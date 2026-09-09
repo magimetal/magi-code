@@ -24,6 +24,8 @@ magi-code --provider openai-codex --model gpt-5.5 --prompt "Reply with only: ok"
 
 Login displays an authorization URL and binds `127.0.0.1:1455` for the registered redirect URI `http://localhost:1455/auth/callback`. Credentials are saved in `auth.json`. The visible URL is transient and redacted from logs/debug output. Manual redirect/code input is visually redacted, never stored in settings or sessions or sent to the model, and goes to the token exchange only when explicitly submitted.
 
+At 80×24, custom setup shows the active field; Tab and Shift-Tab move between fields. OAuth keeps browser, copy, and redirect-input controls visible. URLs that exceed the available space show a page count: Page Up and Page Down cycle through every URL page. Copy URL always copies the complete URL.
+
 ```text
 /logout openai-codex
 ```
@@ -104,9 +106,9 @@ Use `glm-5.2`, not `zai/glm-5.2`, in `extra_models`. Catalog enrichment requires
 
 `/login` opens the staged **Connect Provider** modal with provider status. Use `Up`/`Down` and `Enter` to choose.
 
-- Codex: `Ctrl-Y` copies the URL, `Ctrl-O` opens it, and `Enter` submits a redirect URL or authorization code in the transient redacted fallback field. `Esc` cancels active OAuth.
+- Codex: click **Open Browser** (`Alt-O`) or **Copy URL** (`Ctrl-Y`). `Tab`/`Shift-Tab` focuses the buttons or redacted fallback field; `Enter` activates the button or submits the pasted redirect URL/code. `Esc` cancels active OAuth.
 - API keys: the modal shows environment setup instructions, not a key-entry field.
-- Custom providers: `Tab`/`Shift-Tab` move between fields. Reusing an id requires confirmation: `Enter` replaces; `Esc` returns to the form.
+- Custom providers: Details contains label, base URL, optional API-key environment-variable name, and optional `models.dev` provider override. `Tab`/`Shift-Tab` moves fields. Blank override uses the provider ID and clears any previous override. Reusing an id requires confirmation: `Enter` replaces; `Esc` returns to the form.
 - Success: `Enter` or `Esc` closes. Errors: `Enter` retries, `Backspace` or `Left` goes back, and `Esc` closes.
 
 Cancelling before Saving preserves existing credentials and settings. Once durable custom-provider saving begins, it cannot be cancelled; the modal stays open until completion is reconciled.

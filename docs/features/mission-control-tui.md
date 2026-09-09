@@ -31,11 +31,11 @@ After readiness, an input fence checks for later queue decisions before running 
 
 ### Provider connection
 
-`/login` opens Connect Provider, listing Codex, Anthropic, and Custom Provider with their current status. Select with `Up`/`Down`, then `Enter`.
+`/login` opens Connect Provider at 60% terminal width and 40% height, listing Codex, Anthropic, and Custom Provider with their current status. Select with `Up`/`Down`, then `Enter`. Enlarge compact terminals when prompted to show editable controls.
 
-- Codex OAuth stays in the modal. `Ctrl-Y` copies its URL; `Ctrl-O` opens it. Paste a final redirect URL or authorization code into the transient, redacted fallback field and press `Enter`. `Esc` cancels OAuth.
+- Codex OAuth stays in the modal. Click **Open Browser** (`Alt-O`) or **Copy URL** (`Ctrl-Y`) below the URL. `Tab`/`Shift-Tab` moves between these buttons and the redacted redirect field; `Enter` activates the focused control. Copy the final browser redirect URL, paste it into the field, and press `Enter`. `Esc` cancels OAuth.
 - Anthropic shows environment/API-key setup guidance; it does not request or store a key.
-- Custom Provider accepts a label, base URL, and optional API-key environment-variable name, never the key value. `Tab`/`Shift-Tab` moves fields. Reusing an ID requires explicit confirmation: `Enter` replaces it, `Esc` returns to the form.
+- Custom Provider accepts a label, base URL, optional API-key environment-variable name (never the key value), and optional `models.dev` provider override. The override selects an exact catalog namespace; blank uses the provider ID and clears an existing override on replacement. `Tab`/`Shift-Tab` moves fields; compact layouts show the focused field. Reusing an ID requires explicit confirmation: `Enter` replaces it, `Esc` returns to the form.
 - On success, `Enter`/`Esc` closes. On error, `Enter` retries, `Backspace`/`Left` goes back, and `Esc` closes. Cancellation before Saving preserves settings and credentials. Saving is non-cancellable once durable custom-provider persistence starts; the modal stays open until completion is reconciled.
 
 ### Edit settings
@@ -168,7 +168,7 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Up` / `Down` | Move cursor vertically in Prompt; otherwise move selection/scroll by focused pane or modal. |
 | Mouse wheel over Prompt | Ignored; use cursor keys. |
 | `Ctrl-Z` / `Ctrl-Y` | Undo/redo in Prompt; OAuth uses `Ctrl-Y` to copy its URL. |
-| `Ctrl-O` | Open the OAuth URL during provider connection. |
+| `Alt-O` | Open the OAuth URL during provider connection. |
 | `Ctrl-Left` / `Ctrl-Right` | Move by word. |
 | `Ctrl-Backspace` / `Ctrl-Delete` | Delete previous/next word. |
 | `Shift-Arrow` | Extend prompt selection. |

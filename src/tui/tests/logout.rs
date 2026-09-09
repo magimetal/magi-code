@@ -12,6 +12,7 @@ fn logout_custom_provider_opens_confirmation_and_removes_metadata() {
         "Local AI",
         "http://localhost:8080/v1",
         "LOCAL_AI_KEY",
+        "",
     )
     .unwrap();
     let mut ui_state = state::MissionControlState::default();

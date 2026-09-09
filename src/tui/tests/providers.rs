@@ -527,6 +527,7 @@ fn tui_custom_provider_connect_persists_metadata_in_worker() {
     connect.label.set_value("Local AI");
     connect.base_url.set_value("http://localhost:8080/v1");
     connect.api_key_env_var.set_value("LOCAL_AI_KEY");
+    connect.models_dev_provider.set_value(" openai ");
     app.submit_connect_provider_setup_step(&mut ui_state);
     reap_auth_workers(&mut app, &mut ui_state);
 
@@ -546,6 +547,7 @@ fn tui_custom_provider_connect_persists_metadata_in_worker() {
     assert_eq!(provider.label, "Local AI");
     assert_eq!(provider.base_url, "http://localhost:8080/v1");
     assert_eq!(provider.api_key_env_var.as_deref(), Some("LOCAL_AI_KEY"));
+    assert_eq!(provider.models_dev_provider.as_deref(), Some("openai"));
 }
 
 #[test]
@@ -716,6 +718,7 @@ fn tui_duplicate_custom_provider_connect_cancel_preserves_record() {
         "Old Local AI",
         "http://localhost:8080/v1",
         "OLD_LOCAL_AI_KEY",
+        "",
     )
     .unwrap();
 
@@ -765,6 +768,7 @@ fn tui_duplicate_custom_provider_connect_confirm_replaces_record() {
         "Old Local AI",
         "http://localhost:8080/v1",
         "OLD_LOCAL_AI_KEY",
+        "old-namespace",
     )
     .unwrap();
 
@@ -773,6 +777,7 @@ fn tui_duplicate_custom_provider_connect_confirm_replaces_record() {
     connect.label.set_value("Local AI");
     connect.base_url.set_value("http://localhost:9090/v1");
     connect.api_key_env_var.set_value("NEW_LOCAL_AI_KEY");
+    connect.models_dev_provider.set_value(" openai ");
     app.submit_connect_provider_setup_step(&mut ui_state);
     reap_auth_workers(&mut app, &mut ui_state);
     app.confirm_connect_provider_replacement(&mut ui_state);
@@ -790,6 +795,7 @@ fn tui_duplicate_custom_provider_connect_confirm_replaces_record() {
         provider.api_key_env_var.as_deref(),
         Some("NEW_LOCAL_AI_KEY")
     );
+    assert_eq!(provider.models_dev_provider.as_deref(), Some("openai"));
 }
 
 #[test]
@@ -862,6 +868,7 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
     let connect = ui_state.modals.connect_provider.as_mut().unwrap();
     connect.label.set_value("Local AI");
     connect.base_url.set_value("http://localhost:9090/v1");
+    connect.models_dev_provider.set_value("local-models");
     app.submit_connect_provider_setup_step(&mut ui_state);
     reap_auth_workers(&mut app, &mut ui_state);
     app.confirm_connect_provider_replacement(&mut ui_state);

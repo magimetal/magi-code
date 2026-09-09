@@ -65,8 +65,8 @@ pub(crate) use modal::SessionPickerState;
 pub(crate) use modal::SkillsModalState;
 pub(crate) use modal::{
     ConnectProviderField, ConnectProviderStage, ConnectProviderState, LoginProviderEntry,
-    McpServerToggleRow, ModalKind, PreviewMessage, SessionPickerFocus, SessionPickerRow,
-    SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
+    McpServerToggleRow, ModalKind, OAuthControl, PreviewMessage, SessionPickerFocus,
+    SessionPickerRow, SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
     SubagentProfileToggleRow, ThemeSaveState, ToolToggleRow,
 };
 pub(crate) use primary_agent_state::PrimaryAgentEntry;

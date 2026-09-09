@@ -21,7 +21,7 @@ fn connect_provider_exposes_oauth_copy_and_open_shortcuts_without_staging_fallba
     ));
     assert!(matches!(
         handle_key(
-            modified_key(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            modified_key(KeyCode::Char('o'), KeyModifiers::ALT),
             &mut state
         ),
         InputAction::OpenOAuthUrl
@@ -490,9 +490,175 @@ fn login_step_tabs_do_not_allow_skipping_to_future_steps() {
         );
     }
     state.start_connect_oauth("openai-codex".into());
-    assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
+    assert_eq!(
+        handle_key(key(KeyCode::Tab), &mut state),
+        InputAction::FocusNextConnectProviderField
+    );
+    state.connect_provider_next_field();
     assert_eq!(
         state.modals.connect_provider.as_ref().unwrap().stage,
         ConnectProviderStage::OAuth
+    );
+}
+
+#[test]
+fn oauth_buttons_support_focus_activation_and_mouse_hit_testing() {
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_oauth("openai-codex".into());
+    state.set_connect_provider_instructions("https://example.test/auth".into(), "open".into());
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            &mut state
+        ),
+        InputAction::None
+    );
+    state.connect_provider_next_field();
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::OpenOAuthUrl
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Char('x')), &mut state),
+        InputAction::None
+    );
+    state.connect_provider_next_field();
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::CopyOAuthUrl
+    );
+    state.connect_provider_previous_field();
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::OpenOAuthUrl
+    );
+    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let [open, copy] = crate::tui::render::connect_provider_oauth_button_areas(area).unwrap();
+    for (rect, action) in [
+        (open, InputAction::OpenOAuthUrl),
+        (copy, InputAction::CopyOAuthUrl),
+    ] {
+        let mouse = crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: rect.x,
+            row: rect.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert_eq!(
+            super::super::mouse::classify_mouse_input(mouse, area, &state, 1),
+            InputCommand::action(action)
+        );
+    }
+}
+
+#[test]
+fn custom_provider_fourth_field_edits_override_and_wraps_focus() {
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
+    for _ in 0..3 {
+        state.connect_provider_next_field();
+    }
+    state.insert_modal_field_text("openai");
+    assert_eq!(
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .models_dev_provider
+            .value(),
+        "openai"
+    );
+    state.connect_provider_next_field();
+    assert_eq!(
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .selected_field,
+        crate::tui::state::ConnectProviderField::Label
+    );
+    state.connect_provider_previous_field();
+    assert_eq!(
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .selected_field,
+        crate::tui::state::ConnectProviderField::ModelsDevProvider
+    );
+}
+
+#[test]
+fn compact_login_accepts_custom_fields_and_oauth_submission() {
+    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let viewports = KeyViewports {
+        connect_provider_modal_visible: crate::tui::render::connect_provider_modal_visible(area),
+        connect_provider_custom_field_visible:
+            crate::tui::render::connect_provider_custom_field_visible(area),
+        connect_provider_oauth_controls_visible:
+            crate::tui::render::connect_provider_oauth_controls_visible(area),
+        connect_provider_oauth_fallback_visible:
+            crate::tui::render::connect_provider_oauth_fallback_visible(area),
+        ..Default::default()
+    };
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
+    for value in [
+        "Local",
+        "https://example.test/v1",
+        "LOCAL_API_KEY",
+        "openai",
+    ] {
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Char('x')), &mut state, viewports, &[]),
+            InputAction::InsertConnectProviderChar('x')
+        );
+        state.insert_modal_field_text(value);
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Tab), &mut state, viewports, &[]),
+            InputAction::FocusNextConnectProviderField
+        );
+        state.connect_provider_next_field();
+    }
+    assert_eq!(
+        handle_key_with_all_viewports(key(KeyCode::Enter), &mut state, viewports, &[]),
+        InputAction::SubmitConnectProviderStep
+    );
+    let connect = state.modals.connect_provider.as_ref().unwrap();
+    assert_eq!(connect.label.value(), "Local");
+    assert_eq!(connect.base_url.value(), "https://example.test/v1");
+    assert_eq!(connect.api_key_env_var.value(), "LOCAL_API_KEY");
+    assert_eq!(connect.models_dev_provider.value(), "openai");
+    state.start_connect_oauth("openai-codex".into());
+    state.set_connect_provider_instructions("https://example.test/auth".into(), "open".into());
+    for (code, action) in [
+        (KeyCode::PageDown, InputAction::ScrollOAuthUrl(1)),
+        (KeyCode::PageUp, InputAction::ScrollOAuthUrl(-1)),
+    ] {
+        assert_eq!(
+            handle_key_with_all_viewports(key(code), &mut state, viewports, &[]),
+            action
+        );
+    }
+    state.insert_modal_field_text("test-code");
+    assert_eq!(
+        handle_key_with_all_viewports(key(KeyCode::Enter), &mut state, viewports, &[]),
+        InputAction::SubmitOAuthFallback
+    );
+    state.connect_provider_next_field();
+    assert_eq!(
+        handle_key_with_all_viewports(key(KeyCode::Enter), &mut state, viewports, &[]),
+        InputAction::OpenOAuthUrl
+    );
+    state.connect_provider_next_field();
+    assert_eq!(
+        handle_key_with_all_viewports(key(KeyCode::Enter), &mut state, viewports, &[]),
+        InputAction::CopyOAuthUrl
     );
 }
