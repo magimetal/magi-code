@@ -267,9 +267,9 @@ mod tests {
     fn snapshot() -> ReviewSnapshot {
         ReviewSnapshot {
             root: "/review".into(),
-            changed_path_count: 1,
             files: vec![ReviewFile {
                 path: "file.rs".into(),
+                change: Some(crate::diff_review::ReviewFileChange::Edited),
                 original: "/* open\nstill comment\n*/\nfn original() {}".into(),
                 current: "/* open\nstill comment\n*/\nfn current() {}".into(),
                 rows: vec![],

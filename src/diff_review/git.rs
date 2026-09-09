@@ -117,23 +117,49 @@ pub(super) fn files_cached(
     options: &ReviewReadOptions<'_>,
     cache: &mut SnapshotCache,
 ) -> Result<Vec<ReviewFile>, String> {
+    let (captured, fingerprint) = capture_files(root, options, cache)?;
+    let mut files = Vec::with_capacity(captured.len());
+    for file in captured {
+        let previous = cache
+            .files
+            .iter()
+            .find(|previous| previous.path == file.path && previous.notice.is_none());
+        files.push(prepare_file_rows(file, previous, options));
+    }
+    cache.files = files.clone();
+    cache.fingerprint = fingerprint;
+    Ok(files)
+}
+
+fn capture_files(
+    root: &Path,
+    options: &ReviewReadOptions<'_>,
+    cache: &mut SnapshotCache,
+) -> Result<(Vec<ReviewFile>, (usize, u64)), String> {
+    use std::hash::{Hash, Hasher};
     let (head, paths) = changed_paths(root, options)?;
     if cache.root != root || cache.head != head {
         cache.files.clear();
         cache.root = root.to_owned();
         cache.head = head.clone();
     }
-    cache.changed_path_count = paths.len();
     let omitted = paths.len().saturating_sub(MAX_FILES);
     let originals = batch::read_originals(root, &head, &paths, cache, options)?;
     let mut budget = MAX_TOTAL_SOURCE;
     let mut files = Vec::new();
-    for (path, has_original) in paths.into_iter().take(MAX_FILES) {
+    let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
+    let count = paths.len();
+    for (index, (path, change)) in paths.into_iter().enumerate() {
         options.check()?;
-        let file = read_file_cached(
+        path.hash(&mut fingerprint);
+        change.hash(&mut fingerprint);
+        if index >= MAX_FILES {
+            continue;
+        }
+        let mut file = capture_file_sources(
             root,
             &path,
-            has_original,
+            change != ReviewFileChange::Written,
             (budget / 2).min(MAX_SOURCE),
             options,
             cache
@@ -142,8 +168,14 @@ pub(super) fn files_cached(
                 .find(|file| file.path == path && file.notice.is_none()),
             originals.get(&path).map(String::as_str),
         );
+        file.change = Some(change);
         options.check()?;
+        // Match snapshot storage costs, not the read ceiling of omitted sources.
+        // Reads remain bounded independently by MAX_FILES and MAX_SOURCE.
         budget = budget.saturating_sub(file.original.len() + file.current.len());
+        file.original.hash(&mut fingerprint);
+        file.current.hash(&mut fingerprint);
+        file.notice.hash(&mut fingerprint);
         files.push(file);
     }
     if omitted > 0 {
@@ -152,14 +184,14 @@ pub(super) fn files_cached(
             format!("{omitted} files omitted; review limit is {MAX_FILES} files"),
         ));
     }
-    cache.files = files.clone();
-    Ok(files)
+    let fingerprint = if count == 0 { 0 } else { fingerprint.finish() };
+    Ok((files, (count, fingerprint)))
 }
 
 pub(super) fn changed_paths(
     root: &Path,
     options: &ReviewReadOptions<'_>,
-) -> Result<(String, BTreeMap<String, bool>), String> {
+) -> Result<(String, BTreeMap<String, ReviewFileChange>), String> {
     let head = run(
         root,
         &["rev-parse", "--verify", "--quiet", "HEAD"],
@@ -188,11 +220,35 @@ pub(super) fn changed_paths(
             MAX_SOURCE,
             options,
         )?)?;
+        let dir = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
+            .map_err(|e| e.to_string())?;
         let mut parts = names.split_terminator('\0');
         while let Some(status) = parts.next() {
             options.check()?;
             let path = parts.next().ok_or("Malformed Git diff path list")?;
-            paths.insert(path.to_owned(), status != "A");
+            let change = match status {
+                "A" => ReviewFileChange::Written,
+                // Git reports index deletions even when a replacement exists in the
+                // worktree. Check presence before hashing, including omitted sources
+                // and dangling symlinks; source readability does not determine status.
+                "D" => {
+                    validate_path(path)?;
+                    match dir.symlink_metadata(path) {
+                        Ok(_) => ReviewFileChange::Edited,
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                            ) =>
+                        {
+                            ReviewFileChange::Deleted
+                        }
+                        Err(error) => return Err(error.to_string()),
+                    }
+                }
+                _ => ReviewFileChange::Edited,
+            };
+            paths.insert(path.to_owned(), change);
         }
     }
     let args: &[&str] = if !head.is_empty() {
@@ -208,13 +264,23 @@ pub(super) fn changed_paths(
     };
     for path in success(run(root, args, MAX_SOURCE, options)?)?.split_terminator('\0') {
         options.check()?;
-        paths.entry(path.to_owned()).or_insert(false);
+        paths
+            .entry(path.to_owned())
+            .or_insert(ReviewFileChange::Written);
     }
     Ok((head, paths))
 }
+pub(super) fn change_fingerprint(
+    root: &Path,
+    options: &ReviewReadOptions<'_>,
+) -> Result<(usize, u64), String> {
+    capture_files(root, options, &mut SnapshotCache::default()).map(|(_, fingerprint)| fingerprint)
+}
+
 pub(super) fn notice_file(path: &str, notice: String) -> ReviewFile {
     ReviewFile {
         path: path.into(),
+        change: None,
         original: String::new(),
         current: String::new(),
         rows: Vec::new(),
@@ -228,10 +294,11 @@ pub(super) fn read_file(
     limit: usize,
     options: &ReviewReadOptions<'_>,
 ) -> ReviewFile {
-    read_file_cached(root, path, has_original, limit, options, None, None)
+    let file = capture_file_sources(root, path, has_original, limit, options, None, None);
+    prepare_file_rows(file, None, options)
 }
 
-fn read_file_cached(
+fn capture_file_sources(
     root: &Path,
     path: &str,
     has_original: bool,
@@ -259,22 +326,42 @@ fn read_file_cached(
             return file;
         }
     }
+    file
+}
+
+fn prepare_file_rows(
+    mut file: ReviewFile,
+    previous: Option<&ReviewFile>,
+    options: &ReviewReadOptions<'_>,
+) -> ReviewFile {
+    if file.notice.is_some() {
+        return file;
+    }
     if let Some(previous) = previous
         && previous.original == file.original
         && previous.current == file.current
+        && previous.change == file.change
     {
         return previous.clone();
     }
     let remaining = match options.remaining() {
         Ok(remaining) => remaining,
-        Err(error) => return notice_file(path, error),
+        Err(error) => {
+            return ReviewFile {
+                change: file.change,
+                ..notice_file(&file.path, error)
+            };
+        }
     };
     let diff = similar::TextDiff::configure()
         .timeout(remaining.min(Duration::from_millis(30)))
         .diff_lines(&file.original, &file.current);
     for change in diff.iter_all_changes() {
         if let Err(error) = options.check() {
-            return notice_file(path, error);
+            return ReviewFile {
+                change: file.change,
+                ..notice_file(&file.path, error)
+            };
         }
         file.rows.push(ReviewLine {
             old_line: change.old_index().map(|n| n + 1),

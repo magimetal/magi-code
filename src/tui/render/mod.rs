@@ -418,10 +418,14 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
                 } else {
                     theme.right_column_rail_inactive_tab()
                 };
-                frame.render_widget(
-                    Paragraph::new(super::layout::right_column_tab_label(tab)).style(style),
-                    tab_area,
-                );
+                let mut label = Line::from(super::layout::right_column_tab_label(tab));
+                if tab == RightColumnTab::Diff
+                    && state.diff.has_unseen_changes
+                    && state.right_column_tab != tab
+                {
+                    label.push_span(Span::styled("●", style.fg(theme.text_accent())));
+                }
+                frame.render_widget(Paragraph::new(label).style(style), tab_area);
             }
         }
         return;
@@ -450,6 +454,18 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             ));
             Line::from(Span::styled(row, style))
         };
+        if tab == RightColumnTab::Diff {
+            let dot = if state.diff.has_unseen_changes && !active {
+                "●"
+            } else {
+                " "
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{marker} "), style),
+                Span::styled(dot, style.fg(theme.text_accent())),
+                Span::styled(" ".repeat(usize::from(area.width.saturating_sub(3))), style),
+            ]));
+        }
         if tab == RightColumnTab::Summary {
             lines.push(padded_row(None));
         }
@@ -472,8 +488,7 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             }
         }
         lines.extend(
-            layout
-                .right_column_vertical_tab_label(tab)
+            super::layout::right_column_tab_label(tab)
                 .chars()
                 .map(|character| padded_row(Some(character))),
         );

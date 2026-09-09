@@ -6,15 +6,15 @@ use std::io::{Seek, Write};
 pub(super) fn read_originals(
     root: &Path,
     head: &str,
-    paths: &BTreeMap<String, bool>,
+    paths: &BTreeMap<String, ReviewFileChange>,
     cache: &SnapshotCache,
     options: &ReviewReadOptions<'_>,
 ) -> Result<BTreeMap<String, String>, String> {
     let requested: Vec<_> = paths
         .iter()
         .take(MAX_FILES)
-        .filter(|(path, original)| {
-            **original
+        .filter(|(path, change)| {
+            **change != ReviewFileChange::Written
                 && !path.contains(['\n', '\r'])
                 && !cache
                     .files

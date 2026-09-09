@@ -8,11 +8,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Show the changed-file count in parentheses before the vertical Diff tab label, preserving border padding and refreshing the count while other tabs are selected. Compact tabs keep the plain label.
+- Color-code Diff file rows with W for new files, E for edited files, and D for deleted files.
 - Added a Refresh button and F5 shortcut to the Diff tab to clear diff caches and rescan files while preserving drafts and allowing pending comment saves to finish.
 
 ### Changed
 
+- Replace the Diff tab's file count with a colored dot for unseen changes, clearing it when the diff is viewed. Detect content edits even when the file count stays the same.
 - Added a black drop shadow below and to the right of Mission Control modals without changing their layout or controls.
 - **Breaking:** Removed the application service, Unix daemon, `--app` option, and public Rust `PersistentService` API. Conversations use Mission Control; frontend service integrations are no longer supported. The [retired protocol RFC](docs/rfc/0002-persistent-service-protocol.md) preserves the historical design.
 - Custom OpenAI-compatible providers now default to the Responses endpoint, including when `use_responses_endpoint` is omitted. Set it to `false` to use Chat Completions; explicit overrides are preserved when saving settings.

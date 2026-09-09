@@ -27,7 +27,6 @@ pub(crate) struct TuiLayout {
     pub(super) right_column_rail: Option<Rect>,
     pub(super) prompt: Rect,
     pub(super) help: Option<Rect>,
-    diff_file_count: usize,
 }
 
 impl TuiLayout {
@@ -77,7 +76,7 @@ impl TuiLayout {
 
     pub(crate) fn right_column_tab_area(&self, tab: RightColumnTab) -> Option<Rect> {
         let rail = self.right_column_rail?;
-        if rail.height < right_column_rail_height(self.diff_file_count) {
+        if rail.height < right_column_rail_height() {
             let index = match tab {
                 RightColumnTab::Activity => 0,
                 RightColumnTab::Summary => 1,
@@ -89,12 +88,12 @@ impl TuiLayout {
             RightColumnTab::Activity => rail.y,
             RightColumnTab::Summary => rail
                 .y
-                .saturating_add(right_column_tab_height(RightColumnTab::Activity, 0))
+                .saturating_add(right_column_tab_height(RightColumnTab::Activity))
                 .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS),
             RightColumnTab::Diff => {
                 rail.y
-                    + right_column_tab_height(RightColumnTab::Activity, 0)
-                    + right_column_tab_height(RightColumnTab::Summary, 0)
+                    + right_column_tab_height(RightColumnTab::Activity)
+                    + right_column_tab_height(RightColumnTab::Summary)
                     + RIGHT_COLUMN_RAIL_SEPARATOR_ROWS * 2
             }
         };
@@ -102,19 +101,8 @@ impl TuiLayout {
             rail.x,
             y,
             rail.width,
-            right_column_tab_height(tab, self.diff_file_count),
+            right_column_tab_height(tab),
         ))
-    }
-
-    pub(crate) fn right_column_vertical_tab_label(
-        &self,
-        tab: RightColumnTab,
-    ) -> std::borrow::Cow<'static, str> {
-        if tab == RightColumnTab::Diff && self.diff_file_count > 0 {
-            format!("({})Diff", self.diff_file_count).into()
-        } else {
-            right_column_tab_label(tab).into()
-        }
     }
 }
 
@@ -126,28 +114,18 @@ pub(crate) fn right_column_tab_label(tab: RightColumnTab) -> &'static str {
     }
 }
 
-fn right_column_tab_height(tab: RightColumnTab, diff_file_count: usize) -> u16 {
+fn right_column_tab_height(tab: RightColumnTab) -> u16 {
     (right_column_tab_label(tab).chars().count() as u16)
         .saturating_add(RIGHT_COLUMN_TAB_VERTICAL_PADDING.saturating_mul(2))
         .saturating_add(u16::from(tab == RightColumnTab::Summary))
-        .saturating_add(if tab == RightColumnTab::Diff {
-            // Decimal digits plus parentheses; a clean or unloaded snapshot has no count.
-            diff_file_count
-                .checked_ilog10()
-                .map_or(0, |digits| digits as u16 + 3)
-        } else {
-            0
-        })
+        .saturating_add(u16::from(tab == RightColumnTab::Diff))
 }
 
-fn right_column_rail_height(diff_file_count: usize) -> u16 {
-    right_column_tab_height(RightColumnTab::Activity, 0)
-        .saturating_add(right_column_tab_height(RightColumnTab::Summary, 0))
+fn right_column_rail_height() -> u16 {
+    right_column_tab_height(RightColumnTab::Activity)
+        .saturating_add(right_column_tab_height(RightColumnTab::Summary))
         .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS * 2)
-        .saturating_add(right_column_tab_height(
-            RightColumnTab::Diff,
-            diff_file_count,
-        ))
+        .saturating_add(right_column_tab_height(RightColumnTab::Diff))
 }
 
 fn right_column_rail_usable(area: Rect) -> bool {
@@ -188,7 +166,6 @@ fn split_body_with_optional_rail(
 }
 
 pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
-    let diff_file_count = state.diff.changed_path_count;
     let prompt_wrap_width = area.width.saturating_sub(5).max(1);
     let prompt_content_rows = state.prompt_visible_rows(prompt_wrap_width);
     let prompt_height = prompt_content_rows.saturating_add(2);
@@ -205,7 +182,6 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
             root[0].height,
         );
         return TuiLayout {
-            diff_file_count,
             transcript,
             activity_tree: None,
             detail: None,
@@ -255,7 +231,6 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
             (root[0], None, None, None, None)
         };
     TuiLayout {
-        diff_file_count,
         transcript,
         activity_tree,
         detail,

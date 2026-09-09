@@ -1,6 +1,6 @@
 use super::DiffPage;
 use crate::{
-    diff_review::{ReviewComment, ReviewLineKind, ReviewSide},
+    diff_review::{ReviewComment, ReviewFileChange, ReviewLineKind, ReviewSide},
     output::sanitize_display_text,
     rendering::{DisplayLine, DisplayRole},
     tui::{state::MissionControlState, theme::MissionControlTheme},
@@ -97,6 +97,27 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
                         Span::styled(&entry.label[start + marker.len()..], style),
                     ]);
                 }
+            } else if let Some(change) = entry
+                .file
+                .and_then(|index| snapshot.files.get(index))
+                .and_then(|file| file.change)
+            {
+                let (marker, color) = match change {
+                    ReviewFileChange::Written => ("W ", theme.diff_inserted_color()),
+                    ReviewFileChange::Edited => ("E ", theme.diff_changed_color()),
+                    ReviewFileChange::Deleted => ("D ", theme.diff_removed_color()),
+                };
+                // Keep the status on its normal surface; selection colors belong
+                // to the filename so custom selection palettes remain readable.
+                let file_style = if index == page.tree_row {
+                    style
+                } else {
+                    style.fg(color)
+                };
+                line = Line::from(vec![
+                    Span::styled(marker, theme.pane().fg(color).add_modifier(Modifier::BOLD)),
+                    Span::styled(entry.label.as_str(), file_style),
+                ]);
             }
             line
         })

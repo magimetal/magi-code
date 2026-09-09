@@ -8,9 +8,9 @@ fn state() -> MissionControlState {
     state.diff.apply_snapshot(Arc::new(PreparedSnapshot::new(
         ReviewSnapshot {
             root: "/repo".into(),
-            changed_path_count: 1,
             files: vec![ReviewFile {
                 path: "src/main.rs".into(),
+                change: Some(crate::diff_review::ReviewFileChange::Edited),
                 original: "fn old() {}\n".into(),
                 current: "fn new() {}\n".into(),
                 notice: None,
@@ -37,51 +37,115 @@ fn state() -> MissionControlState {
 }
 
 #[test]
-fn diff_rail_count_tracks_snapshot_with_padding_and_clickable_rows() {
+fn file_status_colors_preserve_selection_and_fit_narrow_columns() {
+    use crate::diff_review::ReviewFileChange;
+    use ratatui::style::Modifier;
+
     let mut state = state();
-    let file = state.diff.snapshot.as_ref().unwrap().files[0].clone();
+    let theme = state.theme;
+    let changes = [
+        (
+            Some(ReviewFileChange::Written),
+            "W",
+            theme.diff_inserted_color(),
+        ),
+        (
+            Some(ReviewFileChange::Edited),
+            "E",
+            theme.diff_changed_color(),
+        ),
+        (
+            Some(ReviewFileChange::Deleted),
+            "D",
+            theme.diff_removed_color(),
+        ),
+        (None, "", theme.text_primary()),
+    ];
+    let mut source = (**state.diff.snapshot.as_ref().unwrap()).clone();
+    source.files = changes
+        .iter()
+        .enumerate()
+        .map(|(index, (change, _, _))| {
+            let mut file = source.files[0].clone();
+            file.path = format!("src/{index}.rs");
+            file.change = *change;
+            file
+        })
+        .collect();
+    state
+        .diff
+        .apply_snapshot(Arc::new(PreparedSnapshot::new(source, None)));
+    for width in [30, 120] {
+        let area = Rect::new(0, 0, width, 12);
+        let files = render::content_area(render::columns(area)[0]);
+        let mut terminal = Terminal::new(TestBackend::new(width, area.height)).unwrap();
+        for selected in 1..=changes.len() {
+            state.diff.tree_row = selected;
+            terminal.draw(|frame| draw(frame, area, &state)).unwrap();
+            let buffer = terminal.backend().buffer();
+            assert_eq!(buffer[(files.x, files.y)].symbol(), "s"); // Folder has no status.
+            for (index, (_, marker, color)) in changes.iter().enumerate() {
+                let y = files.y + index as u16 + 1;
+                if !marker.is_empty() {
+                    let cell = &buffer[(files.x, y)];
+                    assert_eq!(cell.symbol(), *marker);
+                    assert_eq!(cell.fg, *color);
+                    assert_eq!(Some(cell.bg), theme.pane().bg);
+                    assert!(cell.modifier.contains(Modifier::BOLD));
+                }
+                if width == 120 {
+                    let x = files.x + if marker.is_empty() { 2 } else { 4 };
+                    let cell = &buffer[(x, y)];
+                    assert_eq!(cell.symbol(), index.to_string());
+                    let expected = if selected == index + 1 {
+                        theme.right_column_rail_active_tab()
+                    } else if marker.is_empty() {
+                        theme.pane()
+                    } else {
+                        theme.pane().fg(*color)
+                    };
+                    assert_eq!(Some(cell.fg), expected.fg);
+                    assert_eq!(Some(cell.bg), expected.bg);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn diff_rail_dot_has_color_and_clickable_rows_without_a_file_count() {
+    let mut state = state();
     let area = Rect::new(0, 0, 100, 40);
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-    // Reuse the terminal to catch stale count cells after a refresh to zero.
-    for count in [1, 12, 100, 0] {
-        state.diff.apply_snapshot(Arc::new(PreparedSnapshot::new(
-            ReviewSnapshot {
-                root: "/repo".into(),
-                changed_path_count: count,
-                files: (0..count)
-                    .map(|index| ReviewFile {
-                        path: format!("src/file{index}.rs"),
-                        ..file.clone()
-                    })
-                    .collect(),
-                comments: vec![],
-            },
-            None,
-        )));
-        let label = if count == 0 {
-            "Diff".to_owned()
-        } else {
-            format!("({count})Diff")
-        };
+    for unseen in [true, false] {
+        state.diff.has_unseen_changes = unseen;
         for selected in [
             RightColumnTab::Activity,
             RightColumnTab::Summary,
             RightColumnTab::Diff,
         ] {
             state.right_column_tab = selected;
+            let label = if unseen && selected != RightColumnTab::Diff {
+                "● Diff"
+            } else {
+                "  Diff"
+            };
             let layout = crate::tui::layout::layout_for(area, &state);
             let tab = layout.right_column_tab_area(RightColumnTab::Diff).unwrap();
             terminal
                 .draw(|frame| crate::tui::render::draw(frame, &state))
                 .unwrap();
             let buffer = terminal.backend().buffer();
-            assert_eq!(tab.height, label.len() as u16 + 2);
+            assert_eq!(tab.height, 7);
             assert!(tab.bottom() <= layout.prompt.y);
             assert_eq!(buffer[(tab.x + 2, tab.y - 1)].symbol(), "─");
             assert_eq!(layout.right_column_tab_at(tab.x + 2, tab.y - 1), None);
-            for (offset, character) in format!(" {label} ").chars().enumerate() {
+            for (offset, character) in format!("{label} ").chars().enumerate() {
                 let row = tab.y + offset as u16;
                 assert_eq!(buffer[(tab.x + 2, row)].symbol(), character.to_string());
+                if character == '●' {
+                    assert_eq!(buffer[(tab.x + 2, row)].fg, state.theme.text_accent());
+                }
                 for column in [tab.x + 1, tab.x + 3, tab.x + 4] {
                     assert_eq!(buffer[(column, row)].symbol(), " ");
                 }
@@ -109,10 +173,11 @@ fn diff_rail_count_tracks_snapshot_with_padding_and_clickable_rows() {
 }
 
 #[test]
-fn diff_rail_count_switches_to_compact_labels_without_clipping() {
-    let state = state();
-    // One file needs 31 body rows, plus the three-row prompt.
-    for height in [6, 31, 33, 34] {
+fn diff_rail_dot_switches_to_compact_labels_without_clipping() {
+    let mut state = state();
+    state.diff.has_unseen_changes = true;
+    state.right_column_tab = RightColumnTab::Activity;
+    for height in [6, 31, 32, 34] {
         let area = Rect::new(0, 0, 100, height);
         let layout = crate::tui::layout::layout_for(area, &state);
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
@@ -127,13 +192,16 @@ fn diff_rail_count_switches_to_compact_labels_without_clipping() {
         ] {
             let tab_area = layout.right_column_tab_area(tab).unwrap();
             assert!(tab_area.bottom() <= layout.prompt.y);
-            if height < 34 {
+            if height < 32 {
                 assert_eq!(tab_area.height, 1);
                 assert_eq!(buffer[(tab_area.x, tab_area.y)].symbol(), initial);
+                if tab == RightColumnTab::Diff {
+                    assert_eq!(buffer[(tab_area.x + 4, tab_area.y)].symbol(), "●");
+                }
             } else if tab == RightColumnTab::Diff {
-                assert_eq!(tab_area.height, 9);
-                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 1)].symbol(), "(");
-                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 4)].symbol(), "D");
+                assert_eq!(tab_area.height, 7);
+                assert_eq!(buffer[(tab_area.x + 2, tab_area.y)].symbol(), "●");
+                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 2)].symbol(), "D");
             }
             assert_eq!(
                 layout.right_column_tab_at(tab_area.x, tab_area.bottom() - 1),

@@ -8,9 +8,13 @@ Click **Diff** on Mission Control's right rail. Diff replaces the conversation b
 
 Original shows `HEAD`; Diff compares it with current worktree content, including the combined effect of staged and unstaged changes and non-ignored untracked files. There is no separate index comparison. Before the first commit, the original is empty. Review does not stage, discard, or edit source files.
 
+Files show themed **W** (newly written), **E** (edited), and **D** (deleted) labels and colors. Full rewrites of existing files and file-type changes count as E; renames appear as D at the old path and W at the new path. Selected filenames keep the selection colors; their status labels stay colored. Files retained only for comments have no change label.
+
 Original has one line-number column. **Diff (old → new)** has two compact columns: unchanged lines show both numbers, removals show only the old number, and additions show only the new number. Each column fits its source length.
 
 While Diff is selected, a background worker refreshes after a one-second pause between completed reads. This is not a guarantee that external edits appear within one second. The selected file is retained when still present. Outside a Git worktree, the page reports an error.
+
+The Diff tab shows a colored dot instead of a file count when a background scan finds changes you have not viewed, including changes already present at startup. Opening Diff clears it; updates while Diff is open stay acknowledged. Unchanged or failed scans do not create a notification. Detection uses bounded source reads, so edits within omitted sources may not be detected.
 
 If the view appears stuck, click **Refresh · F5** at the bottom of Files or press `F5` while Diff is selected. This discards cached snapshots and highlighting and scans the worktree again within the limits below. An existing comment save finishes first; open drafts and file selection are retained. `F5` also works inside a comment dialog.
 

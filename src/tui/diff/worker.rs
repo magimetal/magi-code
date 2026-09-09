@@ -14,8 +14,9 @@ enum Outcome {
     Review {
         snapshot: Result<Arc<PreparedSnapshot>, String>,
         mutation: Option<Result<(), String>>,
+        fingerprint: Result<(usize, u64), String>,
     },
-    Count(Result<usize, String>),
+    Notification(Result<(usize, u64), String>),
 }
 
 #[derive(Default)]
@@ -27,7 +28,7 @@ pub(crate) struct DiffWorker {
     mutation_in_flight: bool,
     cwd: PathBuf,
     next_refresh: Option<Instant>,
-    count_only: bool,
+    notification_only: bool,
     active: bool,
     cache: Arc<std::sync::Mutex<diff_review::SnapshotCache>>,
     projections: Arc<std::sync::Mutex<super::projection::ProjectionCache>>,
@@ -39,6 +40,10 @@ impl DiffWorker {
     }
     pub(crate) fn poll(&mut self, page: &mut DiffPage, cwd: &Path, active: bool) -> bool {
         let mut changed = false;
+        if active && page.has_unseen_changes {
+            page.has_unseen_changes = false;
+            changed = true;
+        }
         if active != self.active {
             self.active = active;
             self.next_refresh = None;
@@ -59,7 +64,7 @@ impl DiffWorker {
             changed = true;
         }
         if !active
-            && !self.count_only
+            && !self.notification_only
             && !page.saving
             && let Some(cancel) = &self.cancel
         {
@@ -80,12 +85,16 @@ impl DiffWorker {
             let refresh_invalidated = std::mem::take(&mut self.refresh_invalidated);
             if self.cwd == cwd {
                 match result {
-                    Ok(Outcome::Count(result)) => {
+                    Ok(Outcome::Notification(result)) => {
                         if !refresh_invalidated {
-                            page.changed_path_count = result.unwrap_or(0);
+                            apply_change_fingerprint(page, result, active);
                         }
                     }
-                    Ok(Outcome::Review { snapshot, mutation }) => {
+                    Ok(Outcome::Review {
+                        snapshot,
+                        mutation,
+                        fingerprint,
+                    }) => {
                         if mutation.is_none()
                             && !refresh_invalidated
                             && snapshot.is_ok()
@@ -104,6 +113,7 @@ impl DiffWorker {
                             }
                         }
                         if !refresh_invalidated {
+                            apply_change_fingerprint(page, fingerprint, active);
                             match snapshot {
                                 Ok(snapshot) => page.apply_snapshot(snapshot),
                                 Err(error) if active => page.error = Some(error),
@@ -120,19 +130,20 @@ impl DiffWorker {
             }
             // A hidden or superseded refresh is not a failed current request.
             // Reopening must start fresh without displaying its cancellation.
-            self.next_refresh = (!refresh_invalidated && !(active && self.count_only)).then(|| {
-                Instant::now()
-                    + if active
-                        && page
-                            .snapshot
-                            .as_ref()
-                            .is_some_and(|s| s.highlighting_pending)
-                    {
-                        Duration::from_millis(16)
-                    } else {
-                        Duration::from_secs(1)
-                    }
-            });
+            self.next_refresh =
+                (!refresh_invalidated && !(active && self.notification_only)).then(|| {
+                    Instant::now()
+                        + if active
+                            && page
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.highlighting_pending)
+                        {
+                            Duration::from_millis(16)
+                        } else {
+                            Duration::from_secs(1)
+                        }
+                });
         }
         if self.task.is_some() {
             return changed;
@@ -148,10 +159,10 @@ impl DiffWorker {
         }
         let change: Option<CommentChange> = page.pending.take();
         let mutation_requested = change.is_some();
-        self.count_only = !active && !mutation_requested;
-        let count_only = self.count_only;
+        self.notification_only = !active && !mutation_requested;
+        let notification_only = self.notification_only;
         // Hidden badge scans must leave a requested full review pending.
-        let full_refresh = !count_only && std::mem::take(&mut self.full_refresh_pending);
+        let full_refresh = !notification_only && std::mem::take(&mut self.full_refresh_pending);
         if full_refresh {
             // Replace caches only after joining old work. Never lock a cache
             // held by a Git/highlighting worker on the UI thread.
@@ -170,8 +181,8 @@ impl DiffWorker {
         match thread::Builder::new()
             .name("magi-diff-review".into())
             .spawn(move || {
-                if count_only {
-                    return Outcome::Count(diff_review::changed_path_count(&path, &token));
+                if notification_only {
+                    return Outcome::Notification(diff_review::change_fingerprint(&path, &token));
                 }
                 let mutation = change.map(|change| {
                     if token.is_canceled() {
@@ -187,28 +198,34 @@ impl DiffWorker {
                         .lock()
                         .map_err(|_| "Diff cache lock poisoned".to_owned())
                         .and_then(|mut cache| {
-                            let source = diff_review::load_snapshot(&path, &token, &mut cache)?;
-                            token.check().map_err(|error| error.to_string())?;
-                            let mut projections = projections
-                                .lock()
-                                .map_err(|_| "Diff projection cache lock poisoned".to_owned())?;
-                            let snapshot = PreparedSnapshot::prepare(
-                                source,
-                                if full_refresh {
-                                    None
-                                } else {
-                                    previous.as_deref()
-                                },
-                                selected_path.as_deref(),
-                                &token,
-                                &mut projections,
-                            )
-                            .map_err(|error| error.to_string())?;
-                            token.check().map_err(|error| error.to_string())?;
-                            Ok(Arc::new(snapshot))
+                            load_and_prepare_snapshot(&path, &token, &mut cache, |source| {
+                                let mut projections = projections.lock().map_err(|_| {
+                                    "Diff projection cache lock poisoned".to_owned()
+                                })?;
+                                PreparedSnapshot::prepare(
+                                    source,
+                                    if full_refresh {
+                                        None
+                                    } else {
+                                        previous.as_deref()
+                                    },
+                                    selected_path.as_deref(),
+                                    &token,
+                                    &mut projections,
+                                )
+                                .map_err(|error| error.to_string())
+                            })
                         })
                 };
-                Outcome::Review { snapshot, mutation }
+                let (snapshot, fingerprint) = match snapshot {
+                    Ok((snapshot, fingerprint)) => (Ok(snapshot), Ok(fingerprint)),
+                    Err(error) => (Err(error.clone()), Err(error)),
+                };
+                Outcome::Review {
+                    snapshot,
+                    mutation,
+                    fingerprint,
+                }
             }) {
             Ok(task) => {
                 self.task = Some(task);
@@ -224,6 +241,35 @@ impl DiffWorker {
             }
         }
         changed || mutation_requested
+    }
+}
+
+fn load_and_prepare_snapshot(
+    path: &Path,
+    token: &AgentCancellation,
+    cache: &mut diff_review::SnapshotCache,
+    prepare: impl FnOnce(diff_review::ReviewSnapshot) -> Result<PreparedSnapshot, String>,
+) -> Result<(Arc<PreparedSnapshot>, (usize, u64)), String> {
+    let source = diff_review::load_snapshot(path, token, cache)?;
+    // Never scan again after capture: preparation may overlap a worktree edit.
+    let fingerprint = cache.fingerprint;
+    token.check().map_err(|error| error.to_string())?;
+    let snapshot = prepare(source)?;
+    token.check().map_err(|error| error.to_string())?;
+    Ok((Arc::new(snapshot), fingerprint))
+}
+
+fn apply_change_fingerprint(
+    page: &mut DiffPage,
+    result: Result<(usize, u64), String>,
+    active: bool,
+) {
+    if let Ok((count, fingerprint)) = result {
+        let changed = page
+            .last_change_fingerprint
+            .map_or(count > 0, |previous| previous != fingerprint);
+        page.has_unseen_changes = !active && (page.has_unseen_changes || changed);
+        page.last_change_fingerprint = Some(fingerprint);
     }
 }
 
@@ -243,12 +289,128 @@ mod tests {
     use super::*;
 
     #[test]
+    fn diff_notification_tracks_content_and_clears_when_viewed() {
+        let env = crate::test_support::env::env_lock();
+        let (_storage, _saved_home) = isolate_review_storage(&env);
+        let directory = repository();
+        std::fs::write(directory.path().join("first.txt"), "first\n").unwrap();
+        let mut worker = DiffWorker::default();
+        let mut page = DiffPage::default();
+        let refresh = |worker: &mut DiffWorker, page: &mut DiffPage, active| {
+            worker.next_refresh = None;
+            worker.poll(page, directory.path(), active);
+            wait_for_task(worker);
+            worker.poll(page, directory.path(), active);
+        };
+        refresh(&mut worker, &mut page, false);
+        assert!(
+            page.has_unseen_changes,
+            "existing changes have not been viewed"
+        );
+        refresh(&mut worker, &mut page, true);
+        assert!(!page.has_unseen_changes);
+        refresh(&mut worker, &mut page, false);
+        assert!(
+            !page.has_unseen_changes,
+            "unchanged refresh stays acknowledged"
+        );
+        std::fs::write(directory.path().join("first.txt"), "first\n").unwrap();
+        refresh(&mut worker, &mut page, false);
+        assert!(
+            !page.has_unseen_changes,
+            "rewriting identical content does not notify"
+        );
+        std::fs::write(directory.path().join("first.txt"), "other\n").unwrap();
+        refresh(&mut worker, &mut page, false);
+        assert_eq!(page.snapshot.as_ref().unwrap().files.len(), 1);
+        assert!(
+            page.has_unseen_changes,
+            "same-size content edit must notify"
+        );
+        refresh(&mut worker, &mut page, false);
+        assert!(
+            page.has_unseen_changes,
+            "refresh does not acknowledge changes"
+        );
+        refresh(&mut worker, &mut page, true);
+        std::fs::write(directory.path().join("first.txt"), "third\n").unwrap();
+        refresh(&mut worker, &mut page, true);
+        refresh(&mut worker, &mut page, false);
+        assert!(
+            !page.has_unseen_changes,
+            "visible updates stay acknowledged"
+        );
+        std::fs::remove_file(directory.path().join("first.txt")).unwrap();
+        refresh(&mut worker, &mut page, false);
+        assert!(
+            page.has_unseen_changes,
+            "returning to clean is also a change"
+        );
+        refresh(&mut worker, &mut page, true);
+        refresh(&mut worker, &mut page, false);
+        assert!(!page.has_unseen_changes);
+    }
+
+    #[test]
+    fn edit_after_source_capture_remains_unseen_after_snapshot_is_displayed() {
+        let env = crate::test_support::env::env_lock();
+        let (_storage, _saved_home) = isolate_review_storage(&env);
+        let directory = repository();
+        let path = directory.path().join("file.txt");
+        std::fs::write(&path, "captured\n").unwrap();
+        let token = AgentCancellation::default();
+        let mut cache = diff_review::SnapshotCache::default();
+        let (snapshot, captured_fingerprint) =
+            load_and_prepare_snapshot(directory.path(), &token, &mut cache, |source| {
+                assert_eq!(source.files[0].current, "captured\n");
+                // Force an edit between source capture and display preparation.
+                std::fs::write(&path, "not displayed\n").unwrap();
+                PreparedSnapshot::prepare(
+                    source,
+                    None,
+                    None,
+                    &token,
+                    &mut super::super::projection::ProjectionCache::default(),
+                )
+                .map_err(|error| error.to_string())
+            })
+            .unwrap();
+        let mut page = DiffPage::default();
+        page.apply_snapshot(snapshot);
+        apply_change_fingerprint(&mut page, Ok(captured_fingerprint), true);
+        assert!(!page.has_unseen_changes);
+        apply_change_fingerprint(
+            &mut page,
+            diff_review::change_fingerprint(directory.path(), &token),
+            false,
+        );
+        assert!(page.has_unseen_changes, "the edit was never displayed");
+    }
+
+    #[test]
+    fn failed_notification_scan_preserves_last_success_and_notification() {
+        let mut page = DiffPage::default();
+        apply_change_fingerprint(&mut page, Ok((0, 0)), false);
+        assert!(
+            !page.has_unseen_changes,
+            "initial clean worktree needs no dot"
+        );
+        for unseen in [false, true] {
+            page.has_unseen_changes = unseen;
+            apply_change_fingerprint(&mut page, Err("scan failed".into()), false);
+            assert_eq!(page.has_unseen_changes, unseen);
+            apply_change_fingerprint(&mut page, Ok((0, 0)), false);
+            assert_eq!(page.has_unseen_changes, unseen);
+        }
+    }
+
+    #[test]
     fn partial_snapshot_schedules_automatic_continuation() {
         let source = diff_review::ReviewSnapshot {
             root: "/review".into(),
-            changed_path_count: 1,
             files: vec![diff_review::ReviewFile {
                 path: "file.rs".into(),
+                change: Some(diff_review::ReviewFileChange::Edited),
                 original: "fn original() {}".into(),
                 current: "fn current() {}".into(),
                 rows: vec![],
@@ -272,6 +434,7 @@ mod tests {
         )
         .unwrap();
         worker.task = Some(thread::spawn(move || Outcome::Review {
+            fingerprint: Err("not scanned".into()),
             snapshot: Ok(Arc::new(snapshot)),
             mutation: None,
         }));
@@ -328,6 +491,7 @@ mod tests {
         worker.task = Some(thread::spawn(move || {
             wait.recv_timeout(Duration::from_secs(10)).unwrap();
             Outcome::Review {
+                fingerprint: Err("not scanned".into()),
                 snapshot: Err(token.check().unwrap_err().to_string()),
                 mutation: None,
             }
@@ -384,7 +548,7 @@ mod tests {
         worker.poll(&mut page, directory.path(), false);
         wait_for_task(&worker);
         worker.poll(&mut page, directory.path(), false);
-        assert_eq!(page.changed_path_count, 1);
+        assert!(!page.has_unseen_changes);
         assert!(Arc::ptr_eq(page.snapshot.as_ref().unwrap(), &old_snapshot));
         assert!(!worker.is_pending());
 
@@ -414,6 +578,7 @@ mod tests {
         worker.task = Some(thread::spawn(move || {
             wait.recv_timeout(Duration::from_secs(10)).unwrap();
             Outcome::Review {
+                fingerprint: Err("not scanned".into()),
                 mutation: Some(token.check().map_err(|error| error.to_string())),
                 snapshot: Err("superseded snapshot must not be displayed".into()),
             }
@@ -443,7 +608,7 @@ mod tests {
         assert!(worker.is_pending());
         wait_for_task(&worker);
         worker.poll(&mut page, directory.path(), false);
-        assert_eq!(page.changed_path_count, 1);
+        assert!(page.has_unseen_changes);
         assert!(page.snapshot.is_none());
         worker.poll(&mut page, directory.path(), true);
         wait_for_task(&worker);
@@ -455,12 +620,12 @@ mod tests {
         worker.poll(&mut page, directory.path(), false);
         wait_for_task(&worker);
         worker.poll(&mut page, directory.path(), false);
-        assert_eq!(page.changed_path_count, 2);
+        assert!(page.has_unseen_changes);
         assert!(Arc::ptr_eq(page.snapshot.as_ref().unwrap(), &snapshot));
     }
 
     #[test]
-    fn hidden_diff_refreshes_count_without_loading_sources_or_comments() {
+    fn hidden_diff_refreshes_notification_without_loading_projections_or_comments() {
         let directory = repository();
         let mut worker = DiffWorker::default();
         let mut page = DiffPage::default();
@@ -475,14 +640,14 @@ mod tests {
             }
             worker.next_refresh = None;
             worker.poll(&mut page, directory.path(), false);
-            assert!(worker.count_only);
-            // Repeated hidden polling must not cancel the count scan.
+            assert!(worker.notification_only);
+            // Repeated hidden polling must not cancel the notification scan.
             worker.poll(&mut page, directory.path(), false);
             if worker.is_pending() {
                 wait_for_task(&worker);
                 worker.poll(&mut page, directory.path(), false);
             }
-            assert_eq!(page.changed_path_count, expected);
+            assert!(page.has_unseen_changes);
             assert!(page.snapshot.is_none());
             assert!(!worker.is_pending());
             assert!(worker.next_refresh.is_some());
@@ -519,6 +684,7 @@ mod tests {
             let mut worker = DiffWorker::default();
             worker.cwd = cwd.clone();
             worker.task = Some(thread::spawn(move || Outcome::Review {
+                fingerprint: Err("not scanned".into()),
                 snapshot: Err(error.into()),
                 mutation: None,
             }));
@@ -609,6 +775,7 @@ mod tests {
         let mut worker = DiffWorker::default();
         worker.cwd = cwd.clone();
         worker.task = Some(thread::spawn(|| Outcome::Review {
+            fingerprint: Err("not scanned".into()),
             snapshot: Err("refresh failed after save".into()),
             mutation: Some(Ok(())),
         }));
@@ -628,10 +795,10 @@ mod tests {
         let mut worker = DiffWorker::default();
         worker.cwd = cwd.clone();
         worker.task = Some(thread::spawn(|| Outcome::Review {
+            fingerprint: Err("not scanned".into()),
             snapshot: Ok(Arc::new(PreparedSnapshot::new(
                 crate::diff_review::ReviewSnapshot {
                     root: "/review".into(),
-                    changed_path_count: 0,
                     files: vec![],
                     comments: vec![],
                 },

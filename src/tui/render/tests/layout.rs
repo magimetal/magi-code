@@ -333,7 +333,7 @@ fn compact_right_column_rail_keeps_all_three_tabs_visible_and_clickable() {
 
 #[test]
 fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
-    let area = Rect::new(0, 0, 100, 31);
+    let area = Rect::new(0, 0, 100, 32);
     let mut state = MissionControlState::default();
     let mut tab_areas = None;
 
@@ -369,12 +369,12 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
             let tab_area = layout.right_column_tab_area(tab).expect("tab area");
             assert_eq!(
                 tab_area.height,
-                label.chars().count() as u16 + 2 + u16::from(tab == RightColumnTab::Summary)
+                label.chars().count() as u16 + 2 + u16::from(tab != RightColumnTab::Activity)
             );
             for (row, character) in label.chars().enumerate() {
                 let position = (
                     rail.x + 2,
-                    tab_area.y + 1 + u16::from(tab == RightColumnTab::Summary) + row as u16,
+                    tab_area.y + 1 + u16::from(tab != RightColumnTab::Activity) + row as u16,
                 );
                 assert_eq!(buffer[position].symbol(), character.to_string());
                 assert_eq!(buffer[(rail.x + 1, position.1)].symbol(), " ");
