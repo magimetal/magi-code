@@ -314,20 +314,6 @@ fn run_bash_mode_once_inner(
     Ok(output)
 }
 
-pub(crate) fn run_provider_once_streaming(
-    config: &EffectiveConfig,
-    instructions: &[crate::instructions::InstructionFile],
-    skills: &crate::skills::SkillDiscovery,
-    mut options: ProviderRunOptions<'_, '_>,
-) -> Result<crate::agent::AgentRunOutput> {
-    let invocation_mode = options.invocation_mode;
-    let reporter = options.herdr_reporter.clone();
-    crate::agent::run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
-        options.herdr_reporter = herdr_reporter;
-        run_provider_once_streaming_inner(config, instructions, skills, options, None, None)
-    })
-}
-
 pub(crate) fn run_provider_once_streaming_with_steering(
     config: &EffectiveConfig,
     instructions: &[crate::instructions::InstructionFile],
@@ -339,49 +325,16 @@ pub(crate) fn run_provider_once_streaming_with_steering(
     let reporter = options.herdr_reporter.clone();
     crate::agent::run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
         options.herdr_reporter = herdr_reporter;
-        run_provider_once_streaming_inner(
-            config,
-            instructions,
-            skills,
-            options,
-            Some(steering),
-            None,
-        )
+        let cancellation = options
+            .cancellation
+            .take()
+            .map(AgentCancellation::new)
+            .unwrap_or_default();
+        cancellation.check()?;
+        let prepared =
+            preparation::prepare(config, instructions, skills, &mut options, cancellation)?;
+        auto_compaction::run(prepared, instructions, &mut options, Some(steering))
     })
-}
-
-pub(crate) fn run_provider_with_application_tools(
-    config: &EffectiveConfig,
-    instructions: &[crate::instructions::InstructionFile],
-    skills: &crate::skills::SkillDiscovery,
-    options: ProviderRunOptions<'_, '_>,
-    application: Option<crate::tools::application::ApplicationTools>,
-) -> Result<crate::agent::AgentRunOutput> {
-    if application.is_none() {
-        return run_provider_once_streaming(config, instructions, skills, options);
-    }
-    run_provider_once_streaming_inner(config, instructions, skills, options, None, application)
-}
-
-fn run_provider_once_streaming_inner(
-    config: &EffectiveConfig,
-    instructions: &[crate::instructions::InstructionFile],
-    skills: &crate::skills::SkillDiscovery,
-    mut options: ProviderRunOptions<'_, '_>,
-    steering: Option<AgentSteering>,
-    application: Option<crate::tools::application::ApplicationTools>,
-) -> Result<crate::agent::AgentRunOutput> {
-    let cancellation = options
-        .cancellation
-        .take()
-        .map(AgentCancellation::new)
-        .unwrap_or_default();
-    cancellation.check()?;
-    let mut prepared =
-        preparation::prepare(config, instructions, skills, &mut options, cancellation)?;
-    // Subagent runtimes were constructed during preparation and do not inherit callbacks.
-    prepared.tools.application = application;
-    auto_compaction::run(prepared, instructions, &mut options, steering)
 }
 
 #[cfg(test)]
@@ -1426,11 +1379,12 @@ mod primary_agent_tests {
             subagent_profile_discovery: None,
             mcp: None,
         };
-        run_provider_once_streaming(
+        run_provider_once_streaming_with_steering(
             config,
             &[],
             &crate::skills::SkillDiscovery::default(),
             options,
+            AgentSteering::new(),
         )
     }
     #[test]
@@ -1457,7 +1411,7 @@ mod primary_agent_tests {
             additional_paths: Vec::new(),
         });
         let mut sink = AutoCompactSink::default();
-        run_provider_once_streaming(
+        run_provider_once_streaming_with_steering(
             &config,
             &[],
             &skills,
@@ -1478,6 +1432,7 @@ mod primary_agent_tests {
                 subagent_profile_discovery: None,
                 mcp: None,
             },
+            AgentSteering::new(),
         )
         .unwrap();
         let requests = server.join().unwrap().unwrap();
@@ -1588,7 +1543,7 @@ mod primary_agent_tests {
         sink: &mut AutoCompactSink,
         reporter: crate::herdr::HerdrReporter,
     ) -> anyhow::Result<crate::agent::AgentRunOutput> {
-        run_provider_once_streaming(
+        run_provider_once_streaming_with_steering(
             config,
             &[],
             &crate::skills::SkillDiscovery::default(),
@@ -1609,6 +1564,7 @@ mod primary_agent_tests {
                 subagent_profile_discovery: None,
                 mcp: None,
             },
+            AgentSteering::new(),
         )
     }
 
@@ -2271,21 +2227,13 @@ mod primary_agent_tests {
             subagent_profile_discovery: None,
             mcp: None,
         };
-        match steering {
-            Some(steering) => run_provider_once_streaming_with_steering(
-                config,
-                &[],
-                &crate::skills::SkillDiscovery::default(),
-                options,
-                steering,
-            ),
-            None => run_provider_once_streaming(
-                config,
-                &[],
-                &crate::skills::SkillDiscovery::default(),
-                options,
-            ),
-        }
+        run_provider_once_streaming_with_steering(
+            config,
+            &[],
+            &crate::skills::SkillDiscovery::default(),
+            options,
+            steering.unwrap_or_default(),
+        )
     }
 
     #[test]
@@ -2381,10 +2329,6 @@ mod primary_agent_tests {
                 .iter()
                 .any(|event| matches!(event, OutputEvent::AutomaticUserPrompt { .. }))
         );
-        assert!(sink.events.iter().any(|event| matches!(
-            event,
-            OutputEvent::SteeringInjected { text } if text == &expected
-        )));
         let events = session.read_events().unwrap();
         let persisted = events
             .iter()
@@ -2393,6 +2337,10 @@ mod primary_agent_tests {
             .expect("persisted steering");
         assert!(persisted.starts_with(expected.as_str()));
         assert!(persisted.contains("<context_injections>"));
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::SteeringInjected { text } if text == persisted
+        )));
     }
 
     #[test]

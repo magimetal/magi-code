@@ -31,7 +31,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 - MCP definitions load from `root/.mcp.json` then exact-cwd `.mcp.json`; project entries replace whole same-name servers. Parse structural fields for all definitions; only enabled entries expand `${VAR}` / `${VAR:-default}` once and validate runtime fields. Disabled missing variables do not block loading; structural errors can. Ignore old settings definitions; do not migrate them automatically.
 - MCP defaults disabled. Only global `capabilities.mcp_approvals[canonical_source_path][name]` booleans approve servers, never project settings or definition `enabled`. Enabling validates the expanded winning definition before saving. Toggles apply next launch. Approval binds path/name, not fingerprints; edits at the same path/name retain it.
 - Keep refresh coordination in `codex_auth.rs`; distinguish built-in credentials, custom environment references and explicit no-auth readiness.
-- Service login checks provider generation under auth locks; logout advances it even for absent records. Fresh login cannot inherit another account's refresh token.
+- Fresh login cannot inherit another account's refresh token.
 - Local login cancellation takes the commit's in-process auth lock before setting its flag; an unlocked store can race credential writes.
 - Long-lived preparation rereads Anthropic credentials so logout cannot leave a startup key usable. Environment-backed credentials remain process-owned.
 

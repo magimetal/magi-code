@@ -16,7 +16,6 @@ use std::{
 
 #[derive(Clone)]
 pub struct ToolRuntime {
-    pub(crate) application: Option<super::application::ApplicationTools>,
     pub(super) cwd: PathBuf,
     pub(super) cwd_canonical: PathBuf,
     pub(super) read_absolute_paths: bool,
@@ -196,7 +195,6 @@ impl ToolRuntime {
             subagents: None,
             web_cache: Arc::new(Mutex::new(WebCache::default())),
             mcp: None,
-            application: None,
             disabled_tools,
             lsp_manager: None,
         })
@@ -354,7 +352,6 @@ impl ToolRuntime {
             None
         };
         Ok(Self {
-            application: None,
             cwd: cwd_canonical.clone(),
             cwd_canonical,
             read_absolute_paths: self.read_absolute_paths,
@@ -460,30 +457,23 @@ impl ToolRuntime {
     }
 
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
-        let mut definitions = Vec::new();
-        if let Some(application) = &self.application {
-            definitions.extend(application.definitions.clone());
-        }
-        definitions.extend(
-            self.mcp
-                .as_ref()
-                .and_then(|manager| {
-                    manager.lock().ok().map(|manager| {
-                        manager
-                            .provider_tool_definitions()
-                            .into_iter()
-                            .filter(|definition| {
-                                definition
-                                    .get("name")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|name| !self.is_tool_disabled(name))
-                            })
-                            .collect::<Vec<_>>()
-                    })
+        self.mcp
+            .as_ref()
+            .and_then(|manager| {
+                manager.lock().ok().map(|manager| {
+                    manager
+                        .provider_tool_definitions()
+                        .into_iter()
+                        .filter(|definition| {
+                            definition
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .is_some_and(|name| !self.is_tool_disabled(name))
+                        })
+                        .collect()
                 })
-                .unwrap_or_default(),
-        );
-        definitions
+            })
+            .unwrap_or_default()
     }
 }
 

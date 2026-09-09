@@ -32,17 +32,12 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [LSP diagnostics](lsp-diagnostics.md): get language-server feedback after edits.
 - [Tool-call hooks](tool-call-hooks.md): run local scripts around tool calls and messages.
 - [Tool output compression](tool-output-compression.md): send shorter tool results to the provider while keeping raw results locally.
-- [Application service](application-service.md): connect a frontend through the JSONL protocol.
-- [Private Unix daemon](unix-daemon.md): launch, discover, and safely stop a persistent workspace service on macOS/Linux.
-- [Application resources](application-resources.md): normative Unix v2 contract for captured session tools, skills, executor authority and reconnect evidence.
 
 ## Internals and maintainer references
 
 - [Prompt construction](prompt-construction.md): how instructions and context become provider requests.
 - [Session replay reuse](session-replay-reuse.md): reuse replay data across requests.
 - [Risk-based testing](risk-based-testing.md): test commands, coverage priorities, and CI checks.
-- [Persistent service core](persistent-service-core.md): in-process adapter lifecycle, ownership, bounded queues, and recovery after disconnects.
-- [Persistent backend release checks](persistent-backend-readiness.md): macOS/Linux lifecycle suites and required release evidence.
 - [Duplicate detection](duplicate-detection.md): find repeated code and documentation.
 - [Prompt-cache audit scripts](prompt-cache-audit-scripts.md): static checks and optional live cache checks.
 - [CPU hotspot profiling](cpu-hotspot-profiling.md): collect and compare CPU measurements.

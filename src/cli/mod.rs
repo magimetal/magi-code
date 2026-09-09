@@ -9,7 +9,7 @@ use crate::{
 };
 
 use anyhow::{Error, Result};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand};
 use std::{env, io, io::IsTerminal};
 
 mod mcp;
@@ -17,8 +17,8 @@ mod sessions;
 mod validation;
 
 use validation::{
-    validate_app_launch, validate_initial_prompt_launch, validate_session_launch,
-    validate_subcommand_launch, validate_tui_launch,
+    validate_initial_prompt_launch, validate_session_launch, validate_subcommand_launch,
+    validate_tui_launch,
 };
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
 
@@ -151,11 +151,6 @@ fn prepare_session_for_launch(
     Ok(session)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum AppMode {
-    Service,
-}
-
 #[derive(Debug, Parser)]
 #[command(
     name = "magi-code",
@@ -167,17 +162,8 @@ pub struct CliArgs {
     #[arg(long, help = "Update this Cargo installation from crates.io")]
     pub update: bool,
 
-    #[arg(long, hide = true, conflicts_with_all = ["update", "app"])]
+    #[arg(long, hide = true, conflicts_with = "update")]
     pub update_restart: bool,
-
-    #[arg(
-        long,
-        value_enum,
-        value_name = "MODE",
-        hide = true,
-        help = "Removed stdio application service"
-    )]
-    pub app: Option<AppMode>,
 
     #[arg(
         long = "prompt",
@@ -220,12 +206,6 @@ pub struct CliArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum CliCommand {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[command(about = "Manage the persistent wire-v2 Unix service (macOS/Linux)")]
-    Daemon {
-        #[command(subcommand)]
-        command: DaemonCommand,
-    },
     #[command(about = "Repair or inspect session storage")]
     Sessions {
         #[command(subcommand)]
@@ -236,79 +216,6 @@ pub enum CliCommand {
         #[command(subcommand)]
         command: McpCommand,
     },
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-#[derive(Debug, Subcommand)]
-pub enum DaemonCommand {
-    StartOrConnect {
-        #[arg(long)]
-        workspace: std::path::PathBuf,
-        #[arg(long)]
-        state_root: Option<std::path::PathBuf>,
-        #[arg(long)]
-        executable: std::path::PathBuf,
-    },
-    Status {
-        #[arg(long)]
-        workspace: std::path::PathBuf,
-        #[arg(long)]
-        state_root: Option<std::path::PathBuf>,
-    },
-    Stop {
-        #[arg(long)]
-        workspace: std::path::PathBuf,
-        #[arg(long)]
-        state_root: Option<std::path::PathBuf>,
-    },
-    Foreground {
-        #[arg(long)]
-        workspace: std::path::PathBuf,
-        #[arg(long)]
-        state_root: Option<std::path::PathBuf>,
-        #[arg(long, hide = true)]
-        detached: bool,
-    },
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-impl DaemonCommand {
-    fn run(&self) -> Result<()> {
-        use crate::service::unix::{self, Identity};
-        let (workspace, root) = match self {
-            Self::StartOrConnect {
-                workspace,
-                state_root,
-                ..
-            }
-            | Self::Status {
-                workspace,
-                state_root,
-            }
-            | Self::Stop {
-                workspace,
-                state_root,
-            }
-            | Self::Foreground {
-                workspace,
-                state_root,
-                ..
-            } => (workspace, state_root),
-        };
-        let root = match root {
-            Some(root) => root.clone(),
-            None => McPaths::resolve()?.root,
-        };
-        let identity = Identity::resolve(workspace, &root)?;
-        match self {
-            Self::StartOrConnect { executable, .. } => {
-                unix::start_or_connect(&identity, executable)
-            }
-            Self::Status { .. } => unix::control(&identity, "status"),
-            Self::Stop { .. } => unix::control(&identity, "stop"),
-            Self::Foreground { detached, .. } => unix::foreground(identity, *detached),
-        }
-    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -366,7 +273,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         validation::validate_update_launch(&args)?;
         return runtime(crate::updates::run_update().map(|_| ()));
     }
-    validate_app_launch(&args)?;
     validate_initial_prompt_launch(&args)?;
     if let Some(command) = &args.command {
         validate_subcommand_launch(&args)?;
@@ -508,8 +414,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {
     match command {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        CliCommand::Daemon { command } => command.run(),
         CliCommand::Sessions { command } => match command {
             SessionsCommand::MeasureCompression {
                 model,

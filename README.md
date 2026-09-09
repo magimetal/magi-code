@@ -48,7 +48,7 @@ Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned v
 - Saves sessions so you can resume work and manage conversation context.
 - Supports skills, custom agent profiles, and parallel subagents.
 - Connects to MCP tools and optional language-server diagnostics.
-- Runs in Mission Control or as a [persistent Unix wire-v2 service](docs/features/application-service.md) for frontends on macOS/Linux.
+- Runs in Mission Control in your terminal.
 
 ## Guides
 

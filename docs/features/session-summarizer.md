@@ -1,6 +1,6 @@
 # Session summarizer
 
-Mission Control can turn recent session activity into short progress entries in the **Summary** pane. It is disabled by default and currently unavailable in the application service.
+Mission Control can turn recent session activity into short progress entries in the **Summary** pane. It is disabled by default.
 
 ## Start and stop
 

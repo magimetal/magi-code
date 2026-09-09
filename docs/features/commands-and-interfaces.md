@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Use Mission Control for terminal conversations or the application service for other frontends. The only shipped binary is `magi-code`; for a shorter command, define `alias mc='magi-code'`.
+Use Mission Control for terminal conversations. The only shipped binary is `magi-code`; for a shorter command, define `alias mc='magi-code'`.
 
 ## Details
 
@@ -22,12 +22,9 @@ magi-code --version               # print the installed magi-code version and ex
 magi-code --update                # update this Cargo installation without starting a session
 magi-code --theme <THEME>         # appearance theme for this run
 magi-code --prompt "Prompt"       # Mission Control with an initial prompt
-/trusted/magi-code daemon start-or-connect --workspace /absolute/project --executable /trusted/magi-code
 ```
 
-Mission Control requires TTY stdin/stdout. `--prompt` supplies its initial prompt and rejects whitespace-only text. For non-interactive clients, use the JSONL application service, not a plain-text prompt pipe. `--tui`, `--print`, positional prompts, and `--color` are no longer accepted.
-
-Frontend service clients on macOS/Linux use persistent wire v2 over a private Unix socket. Start-or-connect returns discovery JSON, not a stdio conversation stream. Open the socket, validate the identity/exact package handshake, then initialize v2 before mutations. Accepted turns survive disconnect; Stop is explicit. `--app service` is retired without fallback. See [Application service](application-service.md) and [trusted daemon launch](unix-daemon.md). No Windows service transport is provided.
+Mission Control requires TTY stdin/stdout. `--prompt` supplies its initial prompt and rejects whitespace-only text. Non-interactive conversations, `daemon`, `--app`, `--tui`, `--print`, positional prompts, and `--color` are not supported.
 
 `--resume` rejects invalid IDs as usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1), without exposing paths or persisted content. `--continue` resumes the latest eligible session or creates one if none exists. Neither attachment flag can be combined with `--no-session`.
 
@@ -92,7 +89,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/theme` | Change appearance; see [Runtime theming](runtime-theming.md). |
 | `/quit` | Exit. |
 
-Slash commands belong to Mission Control; service clients use protocol requests. Unknown slash commands report an error and record a diagnostic when a session is active.
+Slash commands belong to Mission Control. Unknown slash commands report an error and record a diagnostic when a session is active.
 
 ### Mission Control provider connection
 

@@ -12,8 +12,6 @@ fn help_lists_stable_cli_modes_and_session_flags() {
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    assert!(stdout.contains("daemon"));
     for expected in [
         "Coding agent with Mission Control",
         "Usage: magi-code [OPTIONS]",
@@ -36,6 +34,7 @@ fn help_lists_stable_cli_modes_and_session_flags() {
     }
     for removed in [
         "--app",
+        "daemon",
         "--tui-experimental",
         "--dump-prompt",
         "--print",
@@ -71,50 +70,15 @@ fn update_maintenance_rejects_uninstalled_binary_before_tty_or_runtime_initializ
 }
 
 #[test]
-fn removed_service_launch_fails_before_state_setup() {
-    let temp = tempfile::tempdir().unwrap();
-    let mc_home = temp.path().join("mc-home");
-    let mut first_error = None;
-    for extra in [vec![], vec!["--prompt", "hello"], vec!["--model", "unused"]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
-            .env_clear()
-            .env("MC_HOME", &mc_home)
-            .args(["--app", "service"])
-            .args(extra)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(output.stdout.is_empty());
-        assert!(!mc_home.exists());
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(error.contains("wire v1 stdio) has been removed"), "{error}");
-        assert!(error.contains("magi-code daemon start"), "{error}");
-        assert!(error.contains("wire v2"), "{error}");
-        if let Some(expected) = &first_error {
-            assert_eq!(&error, expected);
-        } else {
-            first_error = Some(error);
-        }
-    }
-    fs::write(&mc_home, "unchanged").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
-        .env_clear()
-        .env("MC_HOME", &mc_home)
-        .args(["--app", "service"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
-        first_error.unwrap()
-    );
-    assert_eq!(fs::read_to_string(mc_home).unwrap(), "unchanged");
-}
-
-#[test]
 fn legacy_launch_arguments_fail_before_state_setup() {
     for args in [
+        vec!["--app", "service"],
+        vec!["--app", "tui"],
+        vec!["daemon", "start"],
+        vec!["daemon", "start-or-connect"],
+        vec!["daemon", "status"],
+        vec!["daemon", "stop"],
+        vec!["daemon", "run"],
         vec!["--tui-experimental"],
         vec!["--dump-prompt"],
         vec!["--print"],
@@ -163,7 +127,8 @@ fn default_launch_requires_terminal_before_state_setup() {
             stderr.contains("Mission Control requires both stdin and stdout to be TTYs"),
             "{stderr}"
         );
-        assert!(stderr.contains("magi-code daemon start"));
+        assert!(!stderr.contains("daemon"));
+        assert!(!stderr.contains("--app"));
     }
 }
 

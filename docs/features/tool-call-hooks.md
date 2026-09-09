@@ -195,7 +195,7 @@ Context metadata availability:
 | `session_id`, `session_path` | Active session when persistence is enabled; otherwise `null`. Subagents use child session values. |
 | `provider_id`, `model_id` | Runtime provider selection; no credentials or account ids. |
 | `agent_id` | Selected primary-agent id or subagent task identity/label when available; otherwise `null`. |
-| `invocation_mode` | One of `print`, `mission_control`, `subagent`. Set by caller path, not inferred from prompt text. Application-service turns use the internal `print` label; it is not a CLI conversation mode. |
+| `invocation_mode` | One of `print`, `mission_control`, `subagent`. Set by caller path, not inferred from prompt text. The internal `print` label is not a CLI conversation mode. |
 | `turn_id`, `message_id` | Local run-generated correlation ids. Before/after hooks for one tool call share `message_id`. |
 | `subagent` | `true` only for child subagent runs. |
 | `timestamp` | Hook payload construction time in UTC. |
