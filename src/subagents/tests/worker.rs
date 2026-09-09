@@ -2,6 +2,42 @@ use super::support::*;
 use crate::sessions::Session;
 
 #[test]
+fn child_compaction_server_accepts_requests_after_slow_tool_work() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let (base_url, server) = start_child_compaction_server_for_requests_with_expected_scope(
+        2,
+        "delayed compaction summary",
+        None,
+    );
+    let address = base_url
+        .strip_prefix("http://")
+        .unwrap()
+        .strip_suffix("/v1")
+        .unwrap();
+    for request_index in 0..2 {
+        if request_index > 0 {
+            // Tool execution and session persistence can exceed the old two-second idle limit.
+            thread::sleep(Duration::from_millis(2_200));
+        }
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        stream
+            .write_all(b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{}")
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(response.contains("delayed compaction summary"));
+        assert!(response.contains("data: [DONE]"));
+    }
+    server.join().unwrap().unwrap();
+}
+
+#[test]
 fn subagent_schema_valid_output_sets_structured_output() {
     for (usage, expected_total) in [
         (None, None),

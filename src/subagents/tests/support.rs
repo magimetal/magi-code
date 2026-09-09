@@ -224,22 +224,23 @@ pub(super) fn start_child_compaction_server_for_requests_with_expected_scope(
             json!({"choices":[{"delta":{"content":summary}}]}),
             json!({"choices":[{"finish_reason":"stop"}], "usage":{"prompt_tokens":17,"completion_tokens":3,"total_tokens":29,"prompt_tokens_details":{"cached_tokens":5}}}),
         );
-        for _ in 0..expected_requests {
-            let deadline = std::time::Instant::now() + Duration::from_secs(2);
-            let connection = loop {
+        for request_index in 0..expected_requests {
+            // Allow slow tool work and session persistence between compaction requests.
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            let (mut stream, _) = loop {
                 match listener.accept() {
-                    Ok(connection) => break Some(connection),
+                    Ok(connection) => break connection,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         if std::time::Instant::now() >= deadline {
-                            break None;
+                            anyhow::bail!(
+                                "child compaction test server timed out waiting for request {} of {expected_requests}",
+                                request_index + 1
+                            );
                         }
                         thread::sleep(Duration::from_millis(10));
                     }
                     Err(error) => return Err(error.into()),
                 }
-            };
-            let Some((mut stream, _)) = connection else {
-                break;
             };
             stream.set_nonblocking(false)?;
             stream.set_read_timeout(Some(Duration::from_secs(2)))?;
