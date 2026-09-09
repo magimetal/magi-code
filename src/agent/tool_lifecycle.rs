@@ -269,14 +269,6 @@ pub(crate) fn execute_tool_call(
         SessionEventKind::ToolResult,
         json!({"call_id": call.id.clone(), "result": result.clone()}),
     )?;
-    if tools
-        .and_then(|tools| tools.application.as_ref())
-        .is_some_and(|application| application.handles(&call.name))
-        && result.metadata["application_fatal"] == true
-    {
-        context.cancellation.check()?;
-        anyhow::bail!("application callback failed: {}", result.content);
-    }
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
             summary: Box::new(tool_display_summary(&call, &result)),
@@ -877,28 +869,10 @@ fn herdr_tool_name(provider_name: &str) -> &'static str {
 }
 
 pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyhow::Result<()> {
-    if run.tools.is_some_and(|tools| tools.application.is_some()) {
-        let mut identities = std::collections::HashSet::new();
-        anyhow::ensure!(
-            run.tool_calls.iter().all(|call| !call.id.is_empty()
-                && call.id.len() <= 128
-                && identities.insert(&call.id)),
-            "ambiguous application tool call identities"
-        );
-    }
     for (tool_index, call) in run.tool_calls.into_iter().enumerate() {
         run.cancellation.check()?;
         run.turn_state.register_tool_call(&call)?;
-        let application = run
-            .tools
-            .and_then(|tools| tools.application.as_ref())
-            .filter(|application| application.handles(&call.name));
-        let application_call_id = application.map(|_| uuid::Uuid::new_v4().to_string());
-        let mut call_payload = json!({"id":call.id,"name":call.name,"arguments":call.arguments});
-        if let Some(application) = application {
-            call_payload["application_binding"] =
-                json!({"call_id":application_call_id,"manifest":application.manifest});
-        }
+        let call_payload = json!({"id":call.id,"name":call.name,"arguments":call.arguments});
         run.session_persistence
             .record_required(SessionEventKind::ToolCall, call_payload)
             .map_err(|error| {
@@ -916,13 +890,12 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
         }
         let turn_id = format!("turn-{}", run.turn_state.iteration());
         let message_id = format!("tool-{}", activity.activity_id.as_str());
-        let mut dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
+        let dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
             Some(activity.activity_id.clone()),
             activity.activity_sender.clone(),
             run.hook_context.for_tool_call(turn_id, message_id),
             run.cancellation.clone(),
         );
-        dispatch_context.application_call_id = application_call_id;
         let outcome = execute_tool_call(
             run.tools,
             run.hooks,

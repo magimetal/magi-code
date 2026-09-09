@@ -469,9 +469,6 @@ fn expired_codex_catalog_preserves_assigned_reasoning_levels() {
     cache["expires_at"] = serde_json::json!(Utc::now() - Duration::hours(1));
     std::fs::write(&cache_path, serde_json::to_vec(&cache).unwrap()).unwrap();
 
-    let catalog =
-        super::super::cached_catalog_for_service(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
-    assert!(catalog.stale);
     let metadata = cached_model_thinking_metadata(&paths, providers::OPENAI_CODEX_PROVIDER, model);
     let levels = thinking::available_thinking_levels(
         providers::OPENAI_CODEX_PROVIDER,

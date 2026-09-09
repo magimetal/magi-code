@@ -1,6 +1,6 @@
 # Session storage guide
 
-Owns JSONL events, reads, metadata, retention, scope, export, and bounded frontend projections.
+Owns JSONL events, reads, metadata, retention, scope, and export.
 
 ## Where to look
 
@@ -8,6 +8,7 @@ Owns JSONL events, reads, metadata, retention, scope, export, and bounded fronte
 | --- | --- |
 | Event kinds and local-only classification | `event.rs` |
 | Session creation/open/list | `manager.rs` |
+| Exclusive writer admission | `writer.rs` |
 | Id validation and bounded reads | `read.rs` |
 | Append outcomes and record helpers | `write.rs` |
 | Usage totals and rotation checkpoints | `usage.rs` |
@@ -15,7 +16,6 @@ Owns JSONL events, reads, metadata, retention, scope, export, and bounded fronte
 | Retention and worktree scope | `prune.rs`, `scope.rs` |
 | Storage preparation | `store.rs` |
 | Export archive and destination checks | `export.rs` |
-| Frontend list/replay, cursors and writer lease | `frontend.rs` |
 | Prompt targets and recoverable rewind forks | `rewind.rs` |
 
 ## Local rules
@@ -24,11 +24,7 @@ Owns JSONL events, reads, metadata, retention, scope, export, and bounded fronte
 - Use `Session::append_with_outcome`; `append_owned_batch` owns validation, redaction, locking, writes, rollback and metadata updates. Distinguish rolled-back from uncertain outcomes.
 - Metadata markers include session id, schema, file length and modification time. Rebuild stale sidecars from JSONL.
 - Read limits count original line bytes. Tolerant diagnostics report line numbers and safe errors, never malformed line contents. Unknown event kinds stay readable; provider replay selection belongs to `../context/replay.rs`.
-- Frontend replay allowlists user/assistant text, terminal status and valid compaction summaries from conversation replay. Preserve cancelled/failed partial text; omit raw records, tool payloads and local-only fields. Apply existing redaction without claiming arbitrary secrets cannot occur in conversation text.
-- Durable replay snapshots take the append/rotation lock, not attachment writer lock. Bound tail reads and complete encoded pages; expose gaps and stale-prefix resync rather than hide omissions.
-- Projection cursors bind session and accepted prefix across restarts. Compaction, rewrites, corruption or moving windows can invalidate them; service event IDs are unrelated.
-- Frontend listing bounds directory entries scanned and fails on exhaustion; never paginate an arbitrary filesystem-order subset. Bound metadata reads and report skipped candidates with `incomplete`.
-- Writer leases are separate from retention protection. Service attachments own leases; standalone admission retains them in `Session` clones through worker cleanup. Lock order is writer, activation, append; nested standalone work reuses admission. `frontend/ownership.rs` provides bounded advisory hints, never admission authority. Pruning removes ownership sidecars after successful session deletion.
+- Writer leases are separate from retention protection. Admission retains them in `Session` clones through worker cleanup. Lock order is writer, activation, append; nested work reuses admission. Pruning removes metadata sidecars only after successful session deletion.
 - Keep linked-worktree normalization in `scope.rs` and deletion in `prune.rs`.
 - Title recording belongs here, provider/background work in `../session_titles.rs`. Best-effort title/cache failures cannot replace required append outcomes.
 - Export owns cancellation and destination checks; do not bypass them with direct archive writes.

@@ -1,12 +1,12 @@
 # RFC-0003: Session-scoped application tools and skills
 
-Status: **Approved; backend implementation complete. Linux and separate Companion delivery proof remain pending.**
+Status: **Retired.** The application service and daemon have been removed. This record preserves former decisions and delivery requirements, not a supported feature or active delivery plan. Removed evidence is available in the [pre-removal repository snapshot](https://github.com/magimetal/magi-code/tree/27b29677a026eb64463b85b076dba4cf48eb9342).
 
 Tracks [#539](https://github.com/magimetal/magi-code/issues/539) and [#540](https://github.com/magimetal/magi-code/issues/540), under [#538](https://github.com/magimetal/magi-code/issues/538), and Companion #19/#20.
 
 ## Contract authority
 
-The [application resources guide](../features/application-resources.md) is the normative source for the shipped `application_resources_v1` contract: methods, payloads, events, limits, retention and recovery.
+The former `docs/features/application-resources.md` guide defined the `application_resources_v1` contract: methods, payloads, events, limits, retention and recovery.
 This RFC records decisions and delivery obligations, not a second wire specification.
 The former proposed protocol sections are superseded by that guide.
 
@@ -69,10 +69,10 @@ Independent security review is a delivery requirement, not a mathematical guaran
 Backend consolidation is complete, including source capture, exact authorization, rotation, attribution, bounded manifests and separate reconnect evidence.
 Evidence locations:
 
-- [`src/service/protocol.rs`](../../src/service/protocol.rs): encoded manifest admission and assistant budget.
-- [`src/service/persistent/manifest_tests.rs`](../../src/service/persistent/manifest_tests.rs): selected claim, terminal and lookup projection.
-- [`src/service/application_evidence.rs`](../../src/service/application_evidence.rs): independent evidence storage and encoded reservation.
-- [Guide verification](../features/application-resources.md#verification): focused unit and real-service process commands, immutable capture and expiry scenarios.
+- `src/service/protocol.rs`: encoded manifest admission and assistant budget.
+- `src/service/persistent/manifest_tests.rs`: selected claim, terminal and lookup projection.
+- `src/service/application_evidence.rs`: independent evidence storage and encoded reservation.
+- `docs/features/application-resources.md`, Verification: focused unit and real-service process commands, immutable capture and expiry scenarios.
 
 The guide records macOS execution; Linux and a separate Companion application remain unverified.
 Delivery still requires independent consumer preflight, real-service application execution and captured-skill proof on macOS/Linux, and Companion waiting/reconnecting/expired states with responsive Stop and no automatic rerun.

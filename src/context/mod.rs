@@ -13,7 +13,7 @@ pub(crate) use replay::{
 };
 pub(crate) use replay::{
     ConversationReplayLimits, REPLAY_JSONL_MAX_BYTES, REPLAY_JSONL_MAX_LINES,
-    build_conversation_replay_from_events, build_frontend_conversation_from_events,
+    build_conversation_replay_from_events,
 };
 pub(crate) use replay_cache::ConversationReplayCache;
 #[cfg(test)]

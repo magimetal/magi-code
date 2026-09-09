@@ -4,7 +4,7 @@
 
 ## Open a separate conversation
 
-Submit `/side` with no arguments in Mission Control after startup. It opens one independent conversation in a modal, including while the primary agent is running. `/side` is unavailable with `--no-session`; it is not an application-service command.
+Submit `/side` with no arguments in Mission Control after startup. It opens one independent conversation in a modal, including while the primary agent is running. `/side` is unavailable with `--no-session`.
 
 - `Enter` submits a prompt. Normal prompt editing, paste, selection, copy, scrolling, and activity inspection use the same interface as the primary conversation.
 - `Esc` closes an inner modal or autocomplete first; otherwise it hides the side conversation without cancelling work. Submit `/side` again to reopen the same conversation and draft.

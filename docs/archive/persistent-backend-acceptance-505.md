@@ -2,11 +2,7 @@
 
 Historical evidence for [#505](https://github.com/magimetal/magi-code/issues/505),
 under [parent #500](https://github.com/magimetal/magi-code/issues/500).
-This preserves the prior acceptance report, not a fresh verification or current
-issue/CI status. Use the [release evidence guide](../features/persistent-backend-readiness.md)
-for candidate-specific requirements.
-
-**Forward update (#556):** stdio wire v1 has been retired by owner decision. Historical tests/results below do not define the current contract or prove retirement readiness. Use the [v2 contract](../features/application-service.md), [RFC-0002](../rfc/0002-persistent-service-protocol.md) and Companion #25's coordinated artifact gate; frontend verification is not inferred from this archive.
+The application service and daemon have been removed. This preserves the prior acceptance report, not current behavior, release requirements or issue/CI status. Former guides and tests are available in the [pre-removal repository snapshot](https://github.com/magimetal/magi-code/tree/27b29677a026eb64463b85b076dba4cf48eb9342). [RFC-0002](../rfc/0002-persistent-service-protocol.md) is also retired.
 
 ## Recorded results and limits
 

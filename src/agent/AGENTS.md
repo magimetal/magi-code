@@ -23,7 +23,6 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 - Deliver steering at continuation boundaries; acknowledge it only after required persistence succeeds.
 - Review context requires standalone `#diff-changes` in root user input or consumed steering, never implicit loading or subagent/internal prompts. Include unresolved comments once, without bash, changed code or a file list. Reanchor saved paths without scanning the worktree; report tag failures. Persist expanded prompts; resolving/deleting comments cannot rewrite prior messages.
 - Preserve tool call/result identities and order through retries and continuation. Flush assistant completion before the tool phase.
-- Persistent service sinks require title-worker cleanup before returning, including cancellation. Wait on the turn worker so its writer lease cannot be released while a title task still writes.
 - Tool-output compression changes provider-facing results, not raw local output. Keep command recognition conservative.
 
 ## Verification landmarks

@@ -9,7 +9,6 @@
 | Launch selection and validation | `cli/`, `commands/` |
 | Turn provider selection and construction | `agent/runner/preparation.rs`, `providers/factory.rs` |
 | Cargo updates, version checks, process bounds and restart | `updates.rs`, `updates/`; idle handoff: `tui/controller/app/updates.rs` |
-| Frontend protocol and persistent coordination | `service/` |
 | Title-provider orchestration versus durable recording | `session_titles.rs` versus `sessions/` |
 | Summary provider work and separate checkpoint log | `summarizer.rs`, `summarizer/`; display: `tui/state/summary.rs` |
 | Diff snapshots, comments and opt-in comments-only context | `diff_review.rs`, `diff_review/`; display: `tui/diff.rs`, `tui/diff/` |
@@ -17,7 +16,6 @@
 | Shared protected file access | `persistence.rs` |
 | Neutral cancellation and lexical-path helpers | `cancellation.rs`, `path_utils.rs` |
 
-- `PersistentService` is an intentional transport-independent public adapter. It owns the persistent coordinator thread; `service/unix.rs` adds the private Unix daemon adapter. Adapters supply transport capabilities and write outbound messages; reservation lifetimes belong to the service guide.
 - Keep title-provider work outside session storage. Do not move durable or security-sensitive behavior into display modules.
 - Reuse `persistence::open_regular_file` and `read_regular_file_bounded`: handle checks reject final symlinks and Unix FIFOs, but callers still own parent-path containment and byte limits. Lock renewal verifies ownership and updates time through the same handle.
 - Shared cancellation/path helpers must not depend back on individual subsystems. CLI routing must not become a second provider, auth, tool, or session policy engine.
