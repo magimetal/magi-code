@@ -21,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Removed the blank cell between the Diff tab's unseen-changes dot and its label.
 - Show all available release notes for skipped updates in version order, retaining partially read notes across launches instead of showing only the newest release.
 - Show expanded prompt-tag content, including `#diff-changes` comments or expansion errors, in submitted transcript cards for initial and mid-run messages.
 
