@@ -2,7 +2,7 @@ use super::{
     AgentOutputSink, AgentRunOutput,
     session_persistence::SessionPersistence,
     tool_continuation::{activity_id_for_call, tool_activity_metadata},
-    tool_output_compression::provider_visible_tool_output,
+    tool_result_diagnostics::failed_search_diagnostic_output,
     turn_state::AgentTurnState,
 };
 use crate::{
@@ -278,9 +278,7 @@ pub(crate) fn execute_tool_call(
         })?;
     }
     let provider_output = tools
-        .map(|tools| {
-            provider_visible_tool_output(&call, &result, tools.output_compression_settings())
-        })
+        .and_then(|_| failed_search_diagnostic_output(&call, &result))
         .unwrap_or_else(|| result.content.clone());
     let provider_result = ProviderToolResult {
         call_id: call.id.clone(),

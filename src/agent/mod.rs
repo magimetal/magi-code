@@ -10,7 +10,7 @@ mod subdir_instructions;
 mod tests;
 mod tool_continuation;
 mod tool_lifecycle;
-mod tool_output_compression;
+mod tool_result_diagnostics;
 pub(crate) mod ttsr;
 mod turn_state;
 mod util;

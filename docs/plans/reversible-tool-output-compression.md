@@ -1,5 +1,7 @@
 # Reversible tool-output compression implementation plan
 
+> **Superseded by production compression removal.** This replacement plan is no longer active. Its proposed setting and live codecs are not shipped behavior. The separate [offline tool-output measurement prototype](../features/tool-output-measurement.md) still ships; the original plan and blockers remain below for historical context.
+
 > **Status:** Implementation plan only; `docs/plans` is not runtime truth. Verify shipped behavior in source, tests, and feature documentation.
 >
 > **Ready for implementation: NO.** Two blocking gates are open: governance approval for the requested scope, and a written TOON specification/dependency decision. This document records the blockers; it does not modify the governing skill.

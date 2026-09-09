@@ -1,5 +1,7 @@
 # README Slimming Plan
 
+> **Historical compression references:** Production curated compression has been removed. Old paths and observations below are preserved as history; current documentation is [Offline tool-output measurement](../features/tool-output-measurement.md).
+
 ## Objective
 
 Slim root `README.md` into project overview, quick start, concise feature map, and links to detailed docs. Move no implementation behavior; preserve discoverability by routing detailed tool/config/command/security material to existing `docs/features/*` pages.

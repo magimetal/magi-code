@@ -197,7 +197,7 @@ LSP edit diagnostics are opt-in and workspace-bound. Missing, slow, crashed, sta
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `web` uses Codex OAuth for active Codex search and environment-only `EXA_API_KEY` for other search, with no backend/MCP fallback. URL open fetches directly without an API key. URL checks, timeouts, bounded snapshots, and output limits are described [above](#web-contract).
 - `grep` output is capped at 64 KiB; `web` output is capped at 48 KiB with explicit truncation metadata.
-- Mission Control has separate [transcript-card and Selected Activity Detail projections](mission-control-tui.md); `subagents` shows only safe summaries. Compression changes only provider-visible results; local/session raw results remain unchanged. Do not ask tools to read or print secrets unless you accept them in terminal output and session artifacts.
+- Mission Control has separate [transcript-card and Selected Activity Detail projections](mission-control-tui.md); `subagents` shows only safe summaries. Local/session raw results remain unchanged by these display projections. Do not ask tools to read or print secrets unless you accept them in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 
 ## Token-triggered streaming reminders
@@ -206,13 +206,9 @@ TTSR is disabled by default. When `agent.reminders.enabled` is `true`, rules ins
 
 Built-in rules cover destructive commands, secret exfiltration, credential routing, cwd widening, and force push patterns when TTSR is enabled. User rules live in `agent.reminders.rules` settings as `{ "pattern": "...", "reminder": "..." }` objects. TTSR is separate from hooks: hooks run at phase boundaries around tool/assistant events, while TTSR can interrupt provider streaming before a tool executes or assistant text completes.
 
-## Provider-visible tool output compression
-
-`capabilities.tools.output_compression.enabled` defaults to `false`. When enabled, recognized `bash`/`shell` output gets deterministic summaries for supported Git status/diff/log and Cargo check/test commands. Unrecognized or uncertain shell forms pass through unchanged; local display and JSONL results stay raw. Failed empty `grep`/`ffgrep` diagnostic normalization is separate from compression. See [Tool output compression](tool-output-compression.md) for exact command forms, exclusions, rules, and examples.
-
 ## Related docs
 
-- [Tool output compression](tool-output-compression.md)
+- [Offline tool-output measurement](tool-output-measurement.md)
 - [Tool-call bash hooks](tool-call-hooks.md)
 - [Parallel subagents](parallel-subagents.md)
 - [LSP diagnostics](lsp-diagnostics.md)

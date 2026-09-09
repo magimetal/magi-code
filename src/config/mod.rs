@@ -66,9 +66,9 @@ pub use settings::{
     McpServerConfig, McpServersSettings, McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings,
     OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, SelectedModelSettings,
     SessionTitleSettings, Settings, SideAgentSettings, SkillsSettings, SubagentsSettings,
-    SubagentsToolSettings, SummarizerSettings, TextVerbosity, ToolOutputCompressionSettings,
-    ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
-    ViewImageVisionModelSettings, WriteToolSettings,
+    SubagentsToolSettings, SummarizerSettings, TextVerbosity, ToolSettings, TtsrRuleSetting,
+    TtsrSettings, TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings,
+    WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{
@@ -441,26 +441,6 @@ mod tests {
         assert!(error.contains("must not end with '_'"), "{error}");
         assert!(error.contains("mcp__<server>__<tool>"), "{error}");
         assert!(error.contains("ambiguous"), "{error}");
-    }
-
-    #[test]
-    fn tool_output_compression_settings_default_and_serde_round_trip() {
-        assert!(!ToolOutputCompressionSettings::default().enabled);
-
-        let defaults: Settings = serde_json::from_str("{}").unwrap();
-        assert!(!defaults.tools.output_compression.enabled);
-
-        let enabled: Settings = serde_json::from_str(
-            r#"{"capabilities":{"tools":{"output_compression":{"enabled":true}}}}"#,
-        )
-        .unwrap();
-        assert!(enabled.tools.output_compression.enabled);
-
-        let serialized = serde_json::to_value(&enabled).unwrap();
-        assert_eq!(
-            serialized["capabilities"]["tools"]["output_compression"]["enabled"],
-            true
-        );
     }
 
     struct EnvSnapshot(Vec<(&'static str, Option<std::ffi::OsString>)>);

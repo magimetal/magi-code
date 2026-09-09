@@ -1,5 +1,7 @@
 # Curated Tool Output Compression First Slice Plan
 
+> **Historical plan — feature removed.** Production curated compression and its setting have been removed. The plan below is preserved as history, not current guidance. The separate [offline tool-output measurement prototype](../features/tool-output-measurement.md) still ships.
+
 ## Objective
 
 Add deterministic, opt-in, magi-code-native curated compression at provider-visible tool-result boundary for first high-value `bash` commands: `git status`, `git diff`, `cargo check`, and `cargo test`. Keep raw tool output local/session-visible where current storage already does so. No RTK dependency. No shell proxy.

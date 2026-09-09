@@ -31,7 +31,7 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [MCP stdio and HTTP tools](mcp-stdio-tools.md): connect external tool servers.
 - [LSP diagnostics](lsp-diagnostics.md): get language-server feedback after edits.
 - [Tool-call hooks](tool-call-hooks.md): run local scripts around tool calls and messages.
-- [Tool output compression](tool-output-compression.md): send shorter tool results to the provider while keeping raw results locally.
+- [Offline tool-output measurement](tool-output-measurement.md): estimate potential token savings from stored sessions without changing live requests.
 
 ## Internals and maintainer references
 

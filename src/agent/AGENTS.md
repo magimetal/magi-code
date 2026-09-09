@@ -14,7 +14,7 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 | Prompt additions and directory instructions | `prompt.rs`, `prompt_injections.rs`, `subdir_instructions.rs` |
 | Opt-in review context | `prompt_injections.rs`, `mod.rs`; backend: `../diff_review.rs`, `../diff_review/` |
 | Steering, recovery, response rules | `steering.rs`, `recovery.rs`, `ttsr.rs` |
-| Provider-facing tool summaries | `tool_output_compression.rs` |
+| Empty failed-search diagnostics | `tool_result_diagnostics.rs` |
 
 ## Local rules
 
@@ -23,7 +23,7 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 - Deliver steering at continuation boundaries; acknowledge it only after required persistence succeeds.
 - Review context requires standalone `#diff-changes` in root user input or consumed steering, never implicit loading or subagent/internal prompts. Include unresolved comments once, without bash, changed code or a file list. Reanchor saved paths without scanning the worktree; report tag failures. Persist expanded prompts; resolving/deleting comments cannot rewrite prior messages.
 - Preserve tool call/result identities and order through retries and continuation. Flush assistant completion before the tool phase.
-- Tool-output compression changes provider-facing results, not raw local output. Keep command recognition conservative.
+- Pass raw tool content to providers, local output, and session storage. With a tool runtime, empty failed grep/ffgrep results may use stderr, then stdout, as provider-only diagnostics; never mutate the stored result.
 
 ## Verification landmarks
 
