@@ -727,6 +727,10 @@ impl MissionControlState {
         self.mark_activity_updated(&activity_event_id);
         invalidate_selected_detail |=
             self.activity_update_affects_selected_detail(&previous_selected, &activity_event_id);
+        invalidate_selected_detail |= self.activity_update_affects_selected_detail(
+            &self.modals.activity_detail,
+            &activity_event_id,
+        );
 
         if invalidate_visible_nodes {
             self.invalidate_activity_visible_nodes_cache();

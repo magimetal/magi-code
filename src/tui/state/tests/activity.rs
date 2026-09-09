@@ -1091,7 +1091,14 @@ fn activity_tree_cache_invalidates_after_expansion_change() {
     assert_eq!(state.visible_nodes().len(), 2);
     state.selected = 0;
 
-    assert!(state.click_activity_tree_row(0, 5));
+    state.focus_activity_tree();
+    crate::tui::input::handle_key(
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Left,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+        &mut state,
+    );
 
     assert_eq!(state.visible_nodes().len(), 1);
 }

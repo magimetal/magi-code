@@ -85,6 +85,14 @@ pub(crate) fn mouse_scroll_batch(
         });
     }
 
+    if top_modal == Some(state::ModalKind::ActivityDetail) {
+        return render::activity_detail_modal_area(terminal_area)
+            .contains((mouse.column, mouse.row).into())
+            .then_some(MouseScrollBatch {
+                target: MouseScrollTarget::Detail,
+                kind: mouse.kind,
+            });
+    }
     if top_modal == Some(state::ModalKind::SubagentViewer) {
         return render::subagent_viewer_timeline_area(terminal_area)
             .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
@@ -231,6 +239,37 @@ pub(crate) fn classify_mouse_event(
         return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
     }
 
+    if top_modal == Some(state::ModalKind::ActivityDetail) {
+        let area = render::activity_detail_modal_area(terminal_area);
+        let text = render::content_text_area_for_pane(render::TuiPane::Detail, area);
+        let width = render::scroll_view_content_width(text).max(1);
+        let command = if area.contains((mouse.column, mouse.row).into()) {
+            match mouse.kind {
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                    input::DisplayCommand::Scroll(input::ScrollCommand {
+                        target: input::ScrollTarget::Detail,
+                        down: mouse.kind == MouseEventKind::ScrollDown,
+                        rows: scroll_rows,
+                        visible_rows: state.detail_body_viewport_rows(text.height, width),
+                        wrap_width: width,
+                    })
+                }
+                MouseEventKind::Down(MouseButton::Left)
+                    if text.contains((mouse.column, mouse.row).into()) =>
+                {
+                    input::DisplayCommand::Mouse(input::MouseCommand::ClickActivityDetail {
+                        row: mouse.row - text.y,
+                        visible_rows: text.height,
+                        wrap_width: width,
+                    })
+                }
+                _ => input::DisplayCommand::Mouse(input::MouseCommand::Consume),
+            }
+        } else {
+            input::DisplayCommand::Mouse(input::MouseCommand::Consume)
+        };
+        return Some(command);
+    }
     if top_modal == Some(state::ModalKind::SubagentViewer) {
         let command = match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -394,11 +433,11 @@ pub(crate) fn classify_mouse_event(
             input::FocusCommand::RightColumnTab(tab),
         ));
     }
-    if let Some(area) = layout.summary {
-        let sections = render::summary_sections(area);
-        let files = point_in_rect(mouse.column, mouse.row, sections[1]);
-        let text = render::content_text_area_for_pane(render::TuiPane::Summary, sections[0]);
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+    if let Some(area) = layout.summary.or(layout.detail) {
+        let files = layout.detail.is_some();
+        let text = render::content_text_area_for_pane(render::TuiPane::Summary, area);
+        if !files
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && mouse.row == text.y
             && mouse.column >= text.x
             && mouse.column < text.x.saturating_add(9).min(text.right())
@@ -481,20 +520,6 @@ pub(crate) fn classify_mouse_event(
                 })
             })
         }
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp)
-        | (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => {
-            layout.pane_area(render::TuiPane::Detail).map(|area| {
-                let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                let wrap_width = render::scroll_view_content_width(text_area).max(1);
-                input::DisplayCommand::Scroll(input::ScrollCommand {
-                    target: input::ScrollTarget::Detail,
-                    down: mouse.kind == MouseEventKind::ScrollDown,
-                    rows: scroll_rows,
-                    visible_rows: state.detail_body_viewport_rows(text_area.height, wrap_width),
-                    wrap_width,
-                })
-            })
-        }
         (Some(render::TuiPane::Help), MouseEventKind::ScrollUp)
         | (Some(render::TuiPane::Help), MouseEventKind::ScrollDown) => {
             layout.pane_area(render::TuiPane::Help).map(|area| {
@@ -533,17 +558,6 @@ pub(crate) fn classify_mouse_event(
                 input::DisplayCommand::Mouse(input::MouseCommand::ClickActivityTree {
                     row,
                     visible_rows: text_area.height.max(1),
-                })
-            })
-            .or_else(|| Some(clear_selection_command())),
-        (Some(render::TuiPane::Detail), MouseEventKind::Down(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::Detail)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Detail, area))
-            .map(|(row, _, text_area)| {
-                input::DisplayCommand::Mouse(input::MouseCommand::ClickActivityDetail {
-                    row,
-                    visible_rows: text_area.height,
-                    wrap_width: render::scroll_view_content_width(text_area).max(1),
                 })
             })
             .or_else(|| Some(clear_selection_command())),

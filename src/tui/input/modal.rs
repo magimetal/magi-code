@@ -37,6 +37,7 @@ pub(super) fn classify_modal_key(
     viewports: ModalKeyViewports,
 ) -> Option<super::InputCommand> {
     match state.top_modal()? {
+        ModalKind::ActivityDetail => Some(super::InputCommand::None),
         ModalKind::Settings => Some(super::InputCommand::action(
             super::InputAction::SettingsEditorKey(key),
         )),

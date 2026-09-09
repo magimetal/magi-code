@@ -74,9 +74,9 @@ Movement is character-based, not guaranteed grapheme-safe. Logical text, cursor,
 
 ### Follow activity
 
-The right column is visible by default. Its far-right rail, when space allows, selects Activity, Summary, or Diff. Activity contains the tree and Selected Activity Detail; Summary contains the summary log and Session files. Diff replaces the body with worktree review while retaining Prompt and the rail. `Alt-1` selects Activity without moving focus, unless Summary is focused; then it restores the last Activity pane's focus because Summary is now hidden. `Alt-2` selects Summary and returns focus to the prompt when visible. Clicking a rail label selects that view. `Alt-A` hides/shows the conversation's column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
+The right column is visible by default. Its far-right rail, when space allows, selects Activity, Summary, or Diff. Activity contains the tree and Session files; Summary contains only the summary log and controls. Diff replaces the body with worktree review while retaining Prompt and the rail. `Alt-1` selects Activity without moving focus, unless Summary is focused; then it restores the last Activity pane's focus because Summary is now hidden. `Alt-2` selects Summary and returns focus to the prompt when visible. Clicking a rail label selects that view. `Alt-A` hides/shows the conversation's column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
 
-Normal `Tab` cycles Prompt, Transcript, and Activity Tree, or Prompt, Transcript, Summary, and Session files when Summary is selected, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
+Normal `Tab` cycles Prompt, Transcript, Activity Tree, and Session files, or Prompt, Transcript, and Summary when Summary is selected, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
 
 In Diff, `Tab` cycles Prompt, Files, Original, and Diff; `Shift-Tab` reverses the order. See [Diff review](diff-review.md) for line comments, refresh behavior, storage, and provider visibility.
 
@@ -94,9 +94,11 @@ Kitty and Ghostty can show [local image previews](terminal-images.md) in `view_i
 
 #### Inspect complete tool output
 
+Click an activity tree row or select it with Up/Down and press `Enter` to open Selected Activity Detail in a modal. `Escape` closes it and returns focus to the tree. Up/Down, Page Up/Down, and the mouse wheel scroll details without scrolling the panes behind it. Background clicks, typing, and pane shortcuts are blocked while it is open. Left/Right in the tree still collapse/expand activities.
+
 Selected Activity Detail has `Status`, `Tool • <actual name> • <label>`, `Metadata / Params`, and `Sanitized Output`. A successful live `hash_edit` may add `Applied Diff`. Click `▸ Metadata / Params` (or other activities' `▸ Metadata`) to expand; click `▾` to collapse. Selecting another activity resets it to collapsed.
 
-Detail retains all submitted parameters and result-metadata fields with recursive credential redaction and terminal-control sanitization. Output is complete up to each tool's native capture limit; expanded metadata retains truncation details. Parent `subagents` output is not compacted here. Applied diffs are display-only and absent after session hydration. Provider-visible compression is unchanged.
+Detail retains all submitted parameters and result-metadata fields with recursive credential redaction and terminal-control sanitization. Output is complete up to each tool's native capture limit; expanded metadata retains truncation details. Parent `subagents` output is not compacted here. Applied diffs are display-only and absent after session hydration.
 
 The rail's [Diff page](diff-review.md) reviews current worktree changes against `HEAD`. Tool-specific diffs remain in activity detail; branch status, `#git-status`, and Git-aware autocomplete remain available.
 
@@ -178,7 +180,7 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Alt-A` | Hide/show right column and rail; hiding moves its focus to Transcript, showing keeps focus. Not persisted. |
 | `Alt-P` | Cycle primary agent selection. |
 | `Esc` | Focus Prompt, close help/modal, or cancel a modal action; provider Saving cannot be cancelled. |
-| `Tab` | Cycle Prompt/Transcript/Activity Tree or Prompt/Transcript/Summary/Session files; in Diff, Prompt/Files/Original/Diff; accept autocomplete; move modal focus. |
+| `Tab` | Cycle Prompt/Transcript/Activity Tree/Session files or Prompt/Transcript/Summary; in Diff, Prompt/Files/Original/Diff; accept autocomplete; move modal focus. |
 | `Alt-1` / `Alt-2` | Select Activity/Summary; Activity preserves focus unless leaving focused Summary, Summary returns focus to Prompt. |
 | `Shift-Tab` | Cycle panes backwards, reversing Tab's pane order and revealing the column if hidden; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
 | `Ctrl-T` | Focus Activity Tree. |

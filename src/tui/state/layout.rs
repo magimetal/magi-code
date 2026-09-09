@@ -61,12 +61,14 @@ impl MissionControlState {
     pub(crate) fn focus_prompt(&mut self) {
         self.remember_current_activity_focus();
         self.focus_pane = TuiFocusPane::Prompt;
+        self.session_files.focused = false;
         self.prompt_editor.set_cursor_visible(true);
     }
 
     pub(crate) fn focus_transcript(&mut self) {
         self.remember_current_activity_focus();
         self.focus_pane = TuiFocusPane::Transcript;
+        self.session_files.focused = false;
         self.prompt_editor.set_cursor_visible(false);
     }
 
@@ -83,7 +85,9 @@ impl MissionControlState {
             (_, TuiFocusPane::Prompt) => self.focus_transcript(),
             (RightColumnTab::Activity, TuiFocusPane::Transcript) => self.focus_activity_tree(),
             (RightColumnTab::Summary, TuiFocusPane::Transcript) => self.focus_summary(),
-            (RightColumnTab::Summary, TuiFocusPane::Summary) if !self.session_files.focused => {
+            (RightColumnTab::Activity, TuiFocusPane::ActivityTree)
+                if !self.session_files.focused =>
+            {
                 self.session_files.focused = true;
             }
             _ => self.focus_prompt(),
@@ -96,13 +100,15 @@ impl MissionControlState {
             return;
         }
         match (self.right_column_tab, self.focus_pane) {
-            (RightColumnTab::Activity, TuiFocusPane::Prompt) => self.focus_activity_tree(),
-            (RightColumnTab::Summary, TuiFocusPane::Prompt) => {
-                self.focus_summary();
+            (RightColumnTab::Activity, TuiFocusPane::Prompt) => {
+                self.focus_activity_tree();
                 self.session_files.focused = true;
             }
+            (RightColumnTab::Summary, TuiFocusPane::Prompt) => self.focus_summary(),
             (_, TuiFocusPane::Transcript) => self.focus_prompt(),
-            (RightColumnTab::Summary, TuiFocusPane::Summary) if self.session_files.focused => {
+            (RightColumnTab::Activity, TuiFocusPane::ActivityTree)
+                if self.session_files.focused =>
+            {
                 self.session_files.focused = false;
             }
             _ => self.focus_transcript(),
@@ -117,6 +123,7 @@ impl MissionControlState {
         self.right_column_tab = RightColumnTab::Activity;
         self.last_activity_focus = ActivityFocusPane::Tree;
         self.focus_pane = TuiFocusPane::ActivityTree;
+        self.session_files.focused = false;
         self.prompt_editor.set_cursor_visible(false);
     }
 
@@ -126,7 +133,7 @@ impl MissionControlState {
         }
         self.show_activity_column();
         self.right_column_tab = RightColumnTab::Activity;
-        self.last_activity_focus = ActivityFocusPane::Detail;
+        self.last_activity_focus = ActivityFocusPane::Tree;
         self.focus_pane = TuiFocusPane::ActivityDetail;
         self.prompt_editor.set_cursor_visible(false);
     }
@@ -152,7 +159,10 @@ impl MissionControlState {
                 RightColumnTab::Activity if self.is_summary_focused() => {
                     match self.last_activity_focus {
                         ActivityFocusPane::Tree => self.focus_activity_tree(),
-                        ActivityFocusPane::Detail => self.focus_activity_detail(),
+                        ActivityFocusPane::Files => {
+                            self.focus_activity_tree();
+                            self.session_files.focused = true;
+                        }
                     }
                 }
                 RightColumnTab::Activity => {}
@@ -164,8 +174,8 @@ impl MissionControlState {
 
     fn remember_current_activity_focus(&mut self) {
         self.last_activity_focus = match self.focus_pane {
-            TuiFocusPane::ActivityDetail => ActivityFocusPane::Detail,
-            TuiFocusPane::ActivityTree => ActivityFocusPane::Tree,
+            TuiFocusPane::ActivityTree if self.session_files.focused => ActivityFocusPane::Files,
+            TuiFocusPane::ActivityTree | TuiFocusPane::ActivityDetail => ActivityFocusPane::Tree,
             _ => return,
         };
     }
@@ -327,25 +337,9 @@ impl MissionControlState {
         let index = self
             .activity_tree_render_scroll(visible_rows)
             .saturating_add(usize::from(row));
-        let Some(id) = self.visible_node_id_at(index) else {
+        if self.visible_node_id_at(index).is_none() {
             return false;
-        };
-
-        if self.selected == index {
-            if !self.has_activity_children(&id) {
-                return false;
-            }
-            let previous_selection = Some(id.clone());
-            if self.expanded.remove(&id) {
-                self.invalidate_activity_render_cache();
-                self.normalize_selection_after_visible_change(previous_selection);
-            } else {
-                self.expanded.insert(id);
-                self.invalidate_activity_render_cache();
-            }
-            return true;
         }
-
         self.selected = index;
         self.activity_follow_tail = self.selected >= visible_len.saturating_sub(1);
         self.reset_detail();

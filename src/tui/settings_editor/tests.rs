@@ -119,7 +119,11 @@ fn settings_editor_edits_paths_as_text_and_clears_image_selection_atomically() {
     }
     editor.mark_saved();
     editor.tab = 3;
-    editor.selected = 3;
+    editor.selected = editor
+        .visible_fields()
+        .iter()
+        .position(|field| field.path == "capabilities.tools.view_image.vision_model.model")
+        .unwrap();
     editor.key(key(KeyCode::Enter));
     editor.key(key(KeyCode::Enter));
     assert_eq!(
@@ -533,20 +537,14 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
         ),
         (
             3,
-            vec![
-                (
-                    "Output compression",
-                    vec!["capabilities.tools.output_compression.enabled"],
-                ),
-                (
-                    "View image",
-                    vec![
-                        "capabilities.tools.view_image.absolute_paths",
-                        "capabilities.tools.view_image.max_image_bytes",
-                        "capabilities.tools.view_image.vision_model.model",
-                    ],
-                ),
-            ],
+            vec![(
+                "View image",
+                vec![
+                    "capabilities.tools.view_image.absolute_paths",
+                    "capabilities.tools.view_image.max_image_bytes",
+                    "capabilities.tools.view_image.vision_model.model",
+                ],
+            )],
         ),
     ] {
         editor.tab = tab;

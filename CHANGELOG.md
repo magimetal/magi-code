@@ -9,12 +9,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added an optional models.dev provider override to the provider login details form.
+- Automatically rename the active Herdr workspace from its generated session title using lowercase, hyphenated words, omitting `a`, `an`, `the`, and `of`. Git branches and worktree directories are unchanged.
 - Color-code Diff file rows with W for new files, E for edited files, and D for deleted files.
 - Added a Refresh button and F5 shortcut to the Diff tab to clear diff caches and rescan files while preserving drafts and allowing pending comment saves to finish.
 
 ### Changed
 
 - Resize the login modal to 60% × 40%, format Codex authorization instructions, and add Open Browser (Alt-O) and Copy URL buttons. Keep compact terminals usable and expose long URLs through Page Up/Down.
+- Moved Session Files from Summary to Activity, replacing the selected activity detail pane. Click an activity or press Enter to open its scrollable details modal; Escape closes it.
+- Removed curated Git/Cargo output compression and `capabilities.tools.output_compression`. Provider continuations retain captured output; failed-search diagnostics, existing output limits, history compaction, and offline measurement remain unchanged.
 - Replace the Diff tab's file count with a colored dot for unseen changes, clearing it when the diff is viewed. Detect content edits even when the file count stays the same.
 - Added a thick black surround on all four sides of Mission Control modals without changing their layout or controls.
 - **Breaking:** Removed the application service, Unix daemon, `--app` option, and public Rust `PersistentService` API. Conversations use Mission Control; frontend service integrations are no longer supported. The [retired protocol RFC](docs/rfc/0002-persistent-service-protocol.md) preserves the historical design.

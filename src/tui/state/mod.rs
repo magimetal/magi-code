@@ -99,7 +99,7 @@ pub(crate) enum RightColumnTab {
 pub(crate) enum ActivityFocusPane {
     #[default]
     Tree,
-    Detail,
+    Files,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1015,7 +1015,11 @@ impl MissionControlState {
     }
 
     fn ensure_selected_activity_detail_cache(&self) {
-        let selected_id = self.selected_activity_id();
+        let selected_id = self
+            .modals
+            .activity_detail
+            .clone()
+            .or_else(|| self.selected_activity_id());
         if self
             .activity_render_cache
             .borrow()

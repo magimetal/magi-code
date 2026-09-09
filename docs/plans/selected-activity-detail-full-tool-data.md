@@ -1,5 +1,7 @@
 # Plan: Full Tool Data in Selected Activity Detail
 
+> **Historical compression references:** Production curated compression and its setting have been removed. Compression comparisons, paths, and checks below describe the original plan, not current behavior.
+
 ## Objective
 
 Redesign Mission Control's **Selected Activity Detail** for every tool activity so developers can inspect exact locally available tool inputs, result metadata, and output without the current activity-preview reduction.

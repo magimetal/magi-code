@@ -81,10 +81,16 @@ struct HerdrShared {
 
 struct HerdrIoState {
     released: bool,
+    active_session_id: Option<String>,
+    session_generation: u64,
 }
 
 trait HerdrTransport: Send + Sync {
     fn write_line(&self, socket_path: &Path, line: &str) -> io::Result<()>;
+
+    fn request_line(&self, _socket_path: &Path, _line: &str) -> io::Result<String> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
 }
 
 trait HerdrClock: Send + Sync {
@@ -92,6 +98,8 @@ trait HerdrClock: Send + Sync {
 }
 
 mod transport;
+#[cfg(test)]
+mod workspace_title_tests;
 use transport::UnixSocketTransport;
 
 #[derive(Debug, Clone, Copy)]
@@ -150,7 +158,11 @@ impl HerdrOwner {
                 socket_path,
                 transport,
                 clock,
-                io: Mutex::new(HerdrIoState { released: false }),
+                io: Mutex::new(HerdrIoState {
+                    released: false,
+                    active_session_id: None,
+                    session_generation: 0,
+                }),
             }),
         }
     }
@@ -220,11 +232,64 @@ impl HerdrOwner {
 }
 
 impl HerdrReporter {
+    /// Called by the title worker, never the UI thread. Resolve this pane rather than global focus.
+    pub(crate) fn rename_workspace_from_generated_title(&self, session_id: &str, title: &str) {
+        let generation = {
+            let io = self.shared.io.lock().unwrap_or_else(|p| p.into_inner());
+            if io.released || io.active_session_id.as_deref() != Some(session_id) {
+                return;
+            }
+            io.session_generation
+        };
+        let Some(label) = workspace_title_slug(title) else {
+            return;
+        };
+        let request_id = NEXT_REPORT_ID.fetch_add(1, Ordering::Relaxed);
+        let request = serde_json::json!({
+            "id": request_id,
+            "method": "pane.current",
+            "params": {"caller_pane_id": self.shared.pane_id},
+        });
+        // Do not hold the lifecycle mutex while waiting for the lookup response.
+        let Ok(response) = self
+            .shared
+            .transport
+            .request_line(&self.shared.socket_path, &format!("{request}\n"))
+        else {
+            return;
+        };
+        let Ok(response) = serde_json::from_str::<serde_json::Value>(&response) else {
+            return;
+        };
+        if response["id"] != request_id || !response["error"].is_null() {
+            return;
+        }
+        let Some(workspace_id) = response["result"]["pane"]["workspace_id"]
+            .as_str()
+            .filter(|id| sanitize_identifier(id).as_deref() == Some(*id))
+        else {
+            return;
+        };
+        self.with_open_request(|_, io| {
+            if io.active_session_id.as_deref() != Some(session_id)
+                || io.session_generation != generation
+            {
+                return None;
+            }
+            let request = serde_json::json!({
+                "id": NEXT_REPORT_ID.fetch_add(1, Ordering::Relaxed),
+                "method": "workspace.rename",
+                "params": {"workspace_id": workspace_id, "label": label},
+            });
+            Some(format!("{request}\n"))
+        });
+    }
+
     fn with_open_request<F>(&self, build: F)
     where
-        F: FnOnce(u64) -> Option<String>,
+        F: FnOnce(u64, &mut HerdrIoState) -> Option<String>,
     {
-        let io = self
+        let mut io = self
             .shared
             .io
             .lock()
@@ -236,7 +301,7 @@ impl HerdrReporter {
         let Some(seq) = next_report_seq(self.shared.clock.as_ref()) else {
             return;
         };
-        if let Some(line) = build(seq) {
+        if let Some(line) = build(seq, &mut io) {
             let _ = self
                 .shared
                 .transport
@@ -252,7 +317,7 @@ impl HerdrReporter {
     ) {
         let message = message.and_then(sanitize_message);
         let session_id = session_id.and_then(validate_session_id);
-        self.with_open_request(|seq| {
+        self.with_open_request(|seq, _| {
             report_agent_line(
                 &self.shared.pane_id,
                 state,
@@ -326,7 +391,9 @@ impl HerdrReporter {
         let Some(session_id) = validate_session_id(session_id) else {
             return;
         };
-        self.with_open_request(|seq| {
+        self.with_open_request(|seq, io| {
+            io.active_session_id = Some(session_id.to_owned());
+            io.session_generation = io.session_generation.wrapping_add(1);
             report_agent_session_line(&self.shared.pane_id, session_id, session_start_source, seq)
                 .ok()
         });
@@ -341,7 +408,7 @@ impl HerdrReporter {
         let Some(summary) = metadata_field(summary) else {
             return;
         };
-        self.with_open_request(|seq| {
+        self.with_open_request(|seq, _| {
             report_metadata_line(
                 &self.shared.pane_id,
                 MetadataUpdate {
@@ -360,7 +427,7 @@ impl HerdrReporter {
         let Some(title) = metadata_field(title) else {
             return;
         };
-        self.with_open_request(|seq| {
+        self.with_open_request(|seq, _| {
             report_metadata_line(
                 &self.shared.pane_id,
                 MetadataUpdate {
@@ -380,7 +447,7 @@ impl HerdrReporter {
         let Some(summary) = metadata_field(summary) else {
             return;
         };
-        self.with_open_request(|seq| {
+        self.with_open_request(|seq, _| {
             report_metadata_line(
                 &self.shared.pane_id,
                 MetadataUpdate {
@@ -397,10 +464,33 @@ impl HerdrReporter {
     /// Clear every metadata field owned by the metadata source.
     #[cfg(test)]
     pub(crate) fn clear_metadata(&self) {
-        self.with_open_request(|seq| {
+        self.with_open_request(|seq, _| {
             report_metadata_line(&self.shared.pane_id, MetadataUpdate::clear_all(), seq).ok()
         });
     }
+}
+
+fn workspace_title_slug(title: &str) -> Option<String> {
+    let lowercase = title.to_lowercase();
+    let words: Vec<_> = lowercase
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let meaningful: Vec<_> = words
+        .iter()
+        .copied()
+        .filter(|word| !matches!(*word, "a" | "an" | "the" | "of"))
+        .collect();
+    // Keep stopword-only titles useful rather than issuing an empty label.
+    let slug = if meaningful.is_empty() {
+        words
+    } else {
+        meaningful
+    }
+    .join("-");
+    let bounded: String = slug.chars().take(MAX_LOCAL_TEXT_CHARS).collect();
+    let bounded = bounded.trim_end_matches('-');
+    (!bounded.is_empty()).then(|| bounded.to_owned())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

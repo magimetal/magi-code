@@ -72,6 +72,7 @@ fn tui_tab_cycles_activity_primary_panes() {
     for expected in [
         crate::tui::state::TuiFocusPane::Transcript,
         crate::tui::state::TuiFocusPane::ActivityTree,
+        crate::tui::state::TuiFocusPane::ActivityTree,
         crate::tui::state::TuiFocusPane::Prompt,
     ] {
         assert_eq!(

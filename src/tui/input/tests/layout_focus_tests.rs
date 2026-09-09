@@ -247,13 +247,10 @@ fn alt_one_preserves_focus_and_prompt_editing() {
 
 #[test]
 fn alt_one_moves_focus_out_of_hidden_summary() {
-    for detail in [false, true] {
+    for files in [false, true] {
         let mut state = state_with_activity();
-        if detail {
-            state.focus_activity_detail();
-        } else {
-            state.focus_activity_tree();
-        }
+        state.focus_activity_tree();
+        state.session_files.focused = files;
         let activity_focus = state.focus_pane;
         state.focus_summary();
         handle_key(
@@ -261,6 +258,7 @@ fn alt_one_moves_focus_out_of_hidden_summary() {
             &mut state,
         );
         assert_eq!(state.focus_pane, activity_focus);
+        assert_eq!(state.session_files.focused, files);
     }
 }
 
@@ -313,13 +311,14 @@ fn shift_tab_reverses_tab_order_and_reveals_hidden_column() {
             state.select_right_column_tab(tab);
             state.focus_prompt();
             state.toggle_activity_column();
-            let mut expected = vec![(TuiFocusPane::ActivityTree, false)];
-            if tab == RightColumnTab::Summary {
-                expected = vec![
-                    (TuiFocusPane::Summary, true),
-                    (TuiFocusPane::Summary, false),
-                ];
-            }
+            let mut expected = if tab == RightColumnTab::Activity {
+                vec![
+                    (TuiFocusPane::ActivityTree, true),
+                    (TuiFocusPane::ActivityTree, false),
+                ]
+            } else {
+                vec![(TuiFocusPane::Summary, false)]
+            };
             expected.extend([
                 (TuiFocusPane::Transcript, false),
                 (TuiFocusPane::Prompt, false),
@@ -365,10 +364,10 @@ fn plain_tab_cycles_primary_panes_for_each_selected_tab() {
         assert!(state.is_transcript_focused());
         handle_key(key(KeyCode::Tab), &mut state);
         assert_eq!(state.focus_pane, expected_right_pane);
-        if state.is_summary_focused() {
+        if state.is_activity_tree_focused() {
             assert!(!state.session_files.focused);
             handle_key(key(KeyCode::Tab), &mut state);
-            assert!(state.is_summary_focused());
+            assert!(state.is_activity_tree_focused());
             assert!(state.session_files.focused);
         }
         handle_key(key(KeyCode::Tab), &mut state);
@@ -503,6 +502,7 @@ fn summary_files_keyboard_scroll_is_independent() {
     }
     handle_key(key(KeyCode::Down), &mut state);
     assert_eq!(state.summary.scroll, 1);
+    state.focus_activity_tree();
     handle_key(key(KeyCode::Tab), &mut state);
     assert!(state.session_files.focused);
     handle_key(key(KeyCode::Down), &mut state);
@@ -510,9 +510,7 @@ fn summary_files_keyboard_scroll_is_independent() {
     assert_eq!(state.summary.scroll, 1);
     handle_key(key(KeyCode::PageDown), &mut state);
     assert!(state.session_files.scroll > 1);
-    for _ in 0..3 {
-        handle_key(key(KeyCode::Tab), &mut state);
-    }
+    state.focus_summary();
     assert!(state.is_summary_focused());
     assert!(!state.session_files.focused);
     handle_key(key(KeyCode::Up), &mut state);
@@ -530,4 +528,60 @@ fn plain_f_types_into_prompt_from_either_summary_section() {
         assert!(state.is_prompt_focused());
         assert_eq!(state.prompt_plain_text(), "f");
     }
+}
+
+#[test]
+fn activity_details_enter_scroll_escape_and_input_isolation() {
+    let mut state = state_with_activity();
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("running"),
+        preview: "detail line\n".repeat(100),
+    });
+    state.focus_activity_tree();
+    state.set_prompt_text("unchanged", 9);
+    let area = Rect::new(0, 0, 100, 40);
+    handle_key(key(KeyCode::Enter), &mut state);
+    assert_eq!(
+        state.top_modal(),
+        Some(crate::tui::state::ModalKind::ActivityDetail)
+    );
+    let selected = state.selected_activity_id();
+    let viewports = crate::tui::viewports::key_viewports(area, &state);
+    handle_key_with_all_viewports(key(KeyCode::PageDown), &mut state, viewports, &[]);
+    assert_eq!(
+        state.detail_offset(),
+        usize::from(viewports.detail.unwrap().visible_rows)
+    );
+    for event in [
+        key(KeyCode::Tab),
+        key(KeyCode::Char('x')),
+        modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
+    ] {
+        handle_key(event, &mut state);
+    }
+    assert_eq!(state.prompt_plain_text(), "unchanged");
+    assert_eq!(state.selected_activity_id(), selected);
+    assert_eq!(
+        state.right_column_tab,
+        crate::tui::state::RightColumnTab::Activity
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("new activity"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("new activity"),
+    });
+    assert!(
+        state
+            .selected_activity_summary_lines()
+            .iter()
+            .any(|line| line.plain_text().contains("id: running"))
+    );
+    assert!(!input_accepts_paste(&state));
+    handle_key(key(KeyCode::Esc), &mut state);
+    assert!(state.top_modal().is_none());
+    assert!(state.is_activity_tree_focused());
+    handle_key(key(KeyCode::Enter), &mut state);
+    assert_eq!(state.detail_offset(), 0);
 }

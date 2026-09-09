@@ -7,6 +7,7 @@ pub(crate) const REWIND_MODE_HELP: &str = "[Tab] mode";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum KeyCommand {
+    OpenActivityDetail,
     SubmitPrompt,
     InsertPromptNewline,
     Exit,
@@ -394,6 +395,13 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "scroll transcript down",
     },
     KeyBinding {
+        action: KeyCommand::OpenActivityDetail,
+        context: KeyContext::ActivityTree,
+        key: KeyPattern::new(KeyCode::Enter, KeyModifiers::NONE),
+        label: "Enter",
+        description: "open activity details",
+    },
+    KeyBinding {
         action: KeyCommand::MoveSelectionDown,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('j'), KeyModifiers::ALT),
@@ -540,13 +548,13 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree or Summary and Session files; [Shift-Tab] cycles panes backwards. Tabs: [Alt-1] Activity, [Alt-2] Summary, [Alt-3] Diff; selecting Activity preserves focus unless Summary is focused; selecting Summary or Diff keeps focus on Prompt."
+        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree and Session files or Summary; [Shift-Tab] cycles panes backwards. Tabs: [Alt-1] Activity, [Alt-2] Summary, [Alt-3] Diff; selecting Activity preserves focus unless Summary is focused; selecting Summary or Diff keeps focus on Prompt."
             .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Running prompt: [Alt-C] restores queued steering to the editor, joined by newlines; with none queued, it cancels the run.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
-        "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
-        "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
+        "Activity Tree: click a row or press [Enter] to open details; [Up]/[Down] move selection; [Left]/[Right] collapse/expand; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
+        "Selected Activity Detail modal: [Up]/[Down]/[PageUp]/[PageDown] or mouse wheel scroll detail; [Esc] closes and returns to the tree.".to_string(),
         "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel.".to_string(),
         "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Shortcuts: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Alt-P] cycles primary agent selection; [Alt-T] cycles reasoning level; [Alt-M] opens the model picker when no prompt is running."
             .to_string(),
@@ -582,6 +590,13 @@ fn build_help_text() -> String {
         lines.push(String::new());
     }
     lines.join("\n")
+}
+
+pub(super) fn activity_detail_action_for_key(key: KeyEvent) -> Option<KeyCommand> {
+    DEFAULT_KEYBINDINGS
+        .iter()
+        .find(|binding| binding.context == KeyContext::ActivityDetail && binding.key.matches(key))
+        .map(|binding| binding.action)
 }
 
 pub(super) fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Option<KeyCommand> {
