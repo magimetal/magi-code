@@ -289,7 +289,7 @@ fn unknown_connect_provider_shows_supported_provider_error() {
     assert!(
         ui_state
             .status
-            .contains("supported providers: openai-codex, anthropic, custom-provider")
+            .contains("supported providers: openai-codex, anthropic, openai, custom-provider")
     );
     assert!(
         receiver
@@ -513,6 +513,123 @@ fn pre_run_cancellation_reaches_tracked_provider_lifecycle_once() {
             ("idle".to_string(), "cancelled".to_string()),
         ]
     );
+}
+
+#[test]
+fn tui_openai_preset_saves_custom_provider_and_logout_removes_it_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut ui = state::MissionControlState::default();
+
+    app.open_connect_provider(&mut ui);
+    reap_auth_workers(&mut app, &mut ui);
+    let picker = ui.modals.connect_provider.as_ref().unwrap();
+    let entry = picker
+        .entries
+        .iter()
+        .find(|entry| entry.id == "openai")
+        .unwrap();
+    assert_eq!(entry.label, "OpenAI");
+    assert_eq!(entry.status, "configure with prompts");
+    app.start_connect_provider("openai", &mut ui);
+    assert_eq!(
+        ui.connect_provider_stage(),
+        Some(state::ConnectProviderStage::ConfigureCustom)
+    );
+    assert!(
+        app.worker.is_none(),
+        "preset must not start OAuth or save without confirmation"
+    );
+    assert!(
+        crate::config::read_settings(&app.config.paths)
+            .unwrap()
+            .custom_providers
+            .is_empty()
+    );
+    app.submit_connect_provider_setup_step(&mut ui);
+    reap_auth_workers(&mut app, &mut ui);
+    reap_provider_worker(&mut app, &mut ui, &receiver);
+
+    assert_eq!(
+        ui.connect_provider_stage(),
+        Some(state::ConnectProviderStage::Success)
+    );
+    let settings = crate::config::read_settings(&app.config.paths).unwrap();
+    let provider = settings.custom_providers.get("openai").unwrap();
+    assert_eq!(provider.label, "OpenAI");
+    assert_eq!(provider.base_url, "https://api.openai.com/v1");
+    assert_eq!(provider.api_key_env_var.as_deref(), Some("OPENAI_API_KEY"));
+    assert_eq!(provider.models_dev_provider.as_deref(), Some("openai"));
+    assert!(provider.use_responses_endpoint);
+    assert!(
+        crate::config::read_auth(&app.config.paths)
+            .unwrap()
+            .providers
+            .is_empty()
+    );
+    assert_eq!(
+        crate::login::login_provider_status_label(&app.config.paths, "openai").unwrap(),
+        "configured (custom provider)"
+    );
+    let logout = crate::login::logout_provider_list_text(&app.config.paths).unwrap();
+    assert_eq!(logout.matches("OpenAI (openai)").count(), 1);
+    ui.close_connect_provider();
+    app.open_logout_picker(&mut ui, ratatui::layout::Rect::new(0, 0, 100, 30));
+    reap_auth_workers(&mut app, &mut ui);
+    let picker = ui.modals.logout_picker.as_ref().unwrap();
+    assert_eq!(
+        picker
+            .entries
+            .iter()
+            .filter(|entry| entry.id == "openai")
+            .count(),
+        1
+    );
+    let removal =
+        crate::commands::runtime::remove_logout_target(&app.config.paths, "openai").unwrap();
+    assert_eq!(removal.removed_custom_provider(), Some("openai"));
+    assert!(
+        !crate::config::read_settings(&app.config.paths)
+            .unwrap()
+            .custom_providers
+            .contains_key("openai")
+    );
+}
+
+#[test]
+fn tui_openai_preset_replacement_requires_confirmation_and_can_cancel() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut ui = state::MissionControlState::default();
+    crate::login::configure_custom_provider(
+        &app.config.paths,
+        "openai",
+        "Existing OpenAI",
+        "http://localhost:8080/v1",
+        "OTHER_KEY",
+        "other",
+    )
+    .unwrap();
+    app.start_connect_provider("openai", &mut ui);
+    app.submit_connect_provider_setup_step(&mut ui);
+    reap_auth_workers(&mut app, &mut ui);
+    let connect = ui.modals.connect_provider.as_ref().unwrap();
+    assert_eq!(
+        connect.stage,
+        state::ConnectProviderStage::ReplacementConfirmation
+    );
+    assert_eq!(
+        connect.replacement.as_ref().unwrap().models_dev_provider,
+        "openai"
+    );
+    app.cancel_connect_provider(&mut ui);
+    let settings = crate::config::read_settings(&app.config.paths).unwrap();
+    let provider = settings.custom_providers.get("openai").unwrap();
+    assert_eq!(provider.label, "Existing OpenAI");
+    assert_eq!(provider.base_url, "http://localhost:8080/v1");
+    assert_eq!(provider.api_key_env_var.as_deref(), Some("OTHER_KEY"));
 }
 
 #[test]

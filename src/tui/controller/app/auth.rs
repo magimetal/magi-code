@@ -176,8 +176,7 @@ impl MissionControlApp {
         }
         ui.open_logout_picker(Vec::new(), None, logout_picker_visible_rows(area, false));
         self.start_auth_read(ui, move |paths| {
-            let mut entries = crate::login::providers()
-                .into_iter()
+            let mut entries = crate::login::logout_providers()
                 .map(|provider| {
                     Ok(state::LoginProviderEntry {
                         id: provider.id.into(),
@@ -305,6 +304,17 @@ impl MissionControlApp {
             crate::login::CUSTOM_PROVIDER_LOGIN_ID | "custom" => {
                 ui_state.start_connect_custom_configuration();
                 ui_state.status = "custom provider setup: enter provider label".to_string();
+            }
+            crate::login::OPENAI_PRESET_LOGIN_ID => {
+                ui_state.start_connect_custom_configuration();
+                if let Some(connect) = ui_state.modals.connect_provider.as_mut() {
+                    connect.provider_id = Some(provider_id.to_string());
+                    connect.label.set_value("OpenAI");
+                    connect.base_url.set_value("https://api.openai.com/v1");
+                    connect.api_key_env_var.set_value("OPENAI_API_KEY");
+                    connect.models_dev_provider.set_value("openai");
+                }
+                ui_state.status = "OpenAI preset: review fields and press [Enter] to save; export OPENAI_API_KEY before launching magi-code".to_string();
             }
             crate::providers::ANTHROPIC_PROVIDER => {
                 ui_state.start_connect_anthropic_guidance();

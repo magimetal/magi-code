@@ -168,7 +168,6 @@ pub(crate) fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
         crate::providers::OPENAI_CODEX_PROVIDER
             | crate::providers::ANTHROPIC_PROVIDER
             | "claude-code"
-            | "openai"
     ) {
         anyhow::bail!("custom provider id '{id}' is reserved");
     }

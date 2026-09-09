@@ -51,6 +51,7 @@ impl LoginProviderStatus {
 }
 
 pub(crate) const CUSTOM_PROVIDER_LOGIN_ID: &str = "custom-provider";
+pub(crate) const OPENAI_PRESET_LOGIN_ID: &str = "openai";
 const CUSTOM_PROVIDER_SETUP_STATUS: &str = "configure with prompts";
 const ANTHROPIC_READY_STATUS: &str = "ready via Anthropic API key";
 const ANTHROPIC_NEEDS_API_KEY_STATUS: &str = "needs API key";
@@ -60,7 +61,7 @@ pub(crate) fn anthropic_api_key_setup_guidance() -> &'static str {
 
 pub(crate) fn unsupported_login_provider_message(provider_id: &str) -> String {
     format!(
-        "unsupported login provider '{provider_id}'; supported providers: openai-codex, anthropic, custom-provider; for anthropic {}",
+        "unsupported login provider '{provider_id}'; supported providers: openai-codex, anthropic, openai, custom-provider; for anthropic {}",
         anthropic_api_key_setup_guidance()
     )
 }
@@ -78,11 +79,25 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
             description: "Anthropic Messages API using ANTHROPIC_API_KEY or provider-keyed API-key auth",
         },
         LoginProvider {
+            id: OPENAI_PRESET_LOGIN_ID,
+            label: "OpenAI",
+            description: "OpenAI API using OPENAI_API_KEY (custom provider preset)",
+        },
+        LoginProvider {
             id: CUSTOM_PROVIDER_LOGIN_ID,
             label: "Custom Provider",
             description: "OpenAI-compatible API root plus optional API-key environment variable name",
         },
     ]
+}
+
+pub(crate) fn logout_providers() -> impl Iterator<Item = LoginProvider> {
+    providers().into_iter().filter(|provider| {
+        !matches!(
+            provider.id,
+            CUSTOM_PROVIDER_LOGIN_ID | OPENAI_PRESET_LOGIN_ID
+        )
+    })
 }
 
 pub(crate) fn provider_status(
@@ -119,6 +134,18 @@ pub(crate) fn login_provider_status_label(
 ) -> anyhow::Result<&'static str> {
     if provider_id == CUSTOM_PROVIDER_LOGIN_ID {
         return Ok(CUSTOM_PROVIDER_SETUP_STATUS);
+    }
+    if provider_id == OPENAI_PRESET_LOGIN_ID {
+        return Ok(
+            if config::read_settings(paths)?
+                .custom_providers
+                .contains_key(provider_id)
+            {
+                "configured (custom provider)"
+            } else {
+                CUSTOM_PROVIDER_SETUP_STATUS
+            },
+        );
     }
     let status = provider_status(paths, provider_id)?;
     if provider_id == ANTHROPIC_PROVIDER {
@@ -183,7 +210,7 @@ pub(crate) fn logout_provider_status(
 
 pub(crate) fn logout_provider_list_text(paths: &McPaths) -> anyhow::Result<String> {
     let mut out = String::from("logout providers:\n");
-    for provider in providers() {
+    for provider in logout_providers() {
         let status = logout_provider_status(paths, provider.id)?.label();
         out.push_str(&format!(
             "- {} ({}) [{status}]: {}\n",
@@ -203,8 +230,7 @@ pub(crate) fn logout_provider_list_text(paths: &McPaths) -> anyhow::Result<Strin
 }
 
 pub(crate) fn validate_logout_provider(provider_id: &str) -> anyhow::Result<LoginProvider> {
-    providers()
-        .into_iter()
+    logout_providers()
         .find(|provider| provider.id == provider_id)
         .ok_or_else(|| {
             anyhow::anyhow!(
@@ -741,13 +767,15 @@ mod tests {
     #[test]
     fn provider_list_includes_custom_provider() {
         let list = providers();
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 4);
         assert_eq!(list[0].id, OPENAI_CODEX_PROVIDER);
         assert_eq!(list[0].label, "OpenAI Codex");
         assert_eq!(list[1].id, ANTHROPIC_PROVIDER);
         assert_eq!(list[1].label, "Anthropic");
-        assert_eq!(list[2].id, CUSTOM_PROVIDER_LOGIN_ID);
-        assert_eq!(list[2].label, "Custom Provider");
+        assert_eq!(list[2].id, OPENAI_PRESET_LOGIN_ID);
+        assert_eq!(list[2].label, "OpenAI");
+        assert_eq!(list[3].id, CUSTOM_PROVIDER_LOGIN_ID);
+        assert_eq!(list[3].label, "Custom Provider");
     }
 
     #[test]
@@ -1042,24 +1070,16 @@ mod tests {
     }
 
     #[test]
-    fn logout_provider_list_matches_login_provider_ids() {
-        let login_ids: Vec<_> = providers()
-            .into_iter()
-            .map(|provider| provider.id)
-            .collect();
-        let logout_ids: Vec<_> = providers()
-            .into_iter()
-            .map(|provider| provider.id)
-            .collect();
-        assert_eq!(logout_ids, login_ids);
-        assert_eq!(
-            logout_ids,
-            vec![
-                OPENAI_CODEX_PROVIDER,
-                ANTHROPIC_PROVIDER,
-                CUSTOM_PROVIDER_LOGIN_ID
-            ]
-        );
+    fn logout_list_excludes_unconfigured_setup_presets() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let text = logout_provider_list_text(&paths).unwrap();
+        assert!(text.contains("OpenAI Codex (openai-codex)"));
+        assert!(text.contains("Anthropic (anthropic)"));
+        assert!(!text.contains("OpenAI (openai)"));
+        assert!(!text.contains("Custom Provider (custom-provider)"));
+        assert!(validate_logout_provider(OPENAI_PRESET_LOGIN_ID).is_err());
+        assert!(validate_logout_provider(CUSTOM_PROVIDER_LOGIN_ID).is_err());
     }
 
     #[test]

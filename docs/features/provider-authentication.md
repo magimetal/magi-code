@@ -4,7 +4,7 @@
 
 ## Connect a provider
 
-Run `/login` in Mission Control. Choose OpenAI Codex for ChatGPT OAuth, Anthropic for Messages API access billed through Anthropic API credits, or Custom Provider for an OpenAI-compatible service.
+Run `/login` in Mission Control. Choose OpenAI Codex for ChatGPT OAuth, OpenAI for API-key access, Anthropic for Messages API access billed through Anthropic API credits, or Custom Provider for an OpenAI-compatible service.
 
 Never commit credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets. Settings contain non-secret options only; credentials belong in the provider's environment variable or private `auth.json` under `~/.magi-code` (or `$MC_HOME`).
 
@@ -31,6 +31,17 @@ At 80×24, custom setup shows the active field; Tab and Shift-Tab move between f
 ```
 
 Logout removes the local OAuth record only. It does not revoke remote tokens or sign out browser sessions.
+
+### OpenAI API
+
+Export `OPENAI_API_KEY` before launching magi-code, then choose **OpenAI** in `/login` or run `/login openai`. Review the prefilled custom-provider form and press Enter to save:
+
+- Label/id: `OpenAI` / `openai`
+- API root: `https://api.openai.com/v1`
+- API-key variable: `OPENAI_API_KEY`
+- models.dev provider: `openai`
+
+This uses the existing custom-provider Responses transport, not ChatGPT OAuth. Setup stores only metadata and asks before replacing an existing `openai` configuration. Refresh the catalog in `/settings` → Models, then select `/model openai/<model-name>`. `/logout openai` removes the custom-provider configuration; it does not unset the environment variable.
 
 ### Anthropic
 

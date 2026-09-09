@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added OpenAI to `/login` as a custom-provider preset with `OPENAI_API_KEY` and the models.dev `openai` catalog.
 - Added an optional models.dev provider override to the provider login details form.
 - Automatically rename the active Herdr workspace from its generated session title using lowercase, hyphenated words, omitting `a`, `an`, `the`, and `of`. Git branches and worktree directories are unchanged.
 - Color-code Diff file rows with W for new files, E for edited files, and D for deleted files.

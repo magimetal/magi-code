@@ -1061,7 +1061,7 @@ mod tests {
             "my-provider-1"
         );
         assert!(derive_custom_provider_id("!!!").is_err());
-        assert!(derive_custom_provider_id("openai").is_err());
+        assert_eq!(derive_custom_provider_id("OpenAI").unwrap(), "openai");
         assert!(derive_custom_provider_id("openai codex").is_err());
         assert!(validate_custom_provider_id("anthropic").is_err());
         assert!(validate_custom_provider_id("claude-code").is_err());
