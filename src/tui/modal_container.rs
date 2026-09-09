@@ -47,7 +47,7 @@ pub(crate) fn modal_block<'a>(
     block
 }
 
-/// Paints a black drop shadow and shell, returning its unpadded content rectangle.
+/// Paints a thick black surround and shell, returning its unpadded content rectangle.
 pub(crate) fn draw_modal_container<'a>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -58,18 +58,22 @@ pub(crate) fn draw_modal_container<'a>(
 ) -> Rect {
     let block = modal_block(title, hotkeys, theme, close_hint);
     let inner = block.inner(area);
-    let shadow = Rect::new(
-        area.x.saturating_add(2),
-        area.y.saturating_add(1),
-        area.width,
-        area.height,
-    )
-    .intersection(frame.area());
-    frame.render_widget(Clear, shadow);
-    frame.render_widget(
-        Block::default().style(Style::default().bg(Color::Rgb(0, 0, 0))),
-        shadow,
-    );
+    if !area.is_empty() {
+        let left = area.x.saturating_sub(2);
+        let top = area.y.saturating_sub(1);
+        let surround = Rect::new(
+            left,
+            top,
+            area.right().saturating_add(2).saturating_sub(left),
+            area.bottom().saturating_add(1).saturating_sub(top),
+        )
+        .intersection(frame.area());
+        frame.render_widget(Clear, surround);
+        frame.render_widget(
+            Block::default().style(Style::default().bg(Color::Rgb(0, 0, 0))),
+            surround,
+        );
+    }
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
     inner
@@ -114,12 +118,14 @@ mod tests {
     }
 
     #[test]
-    fn shadow_clears_underlying_text_and_clips_at_terminal_edges() {
+    fn surround_clears_all_sides_and_clips_at_terminal_edges() {
         let theme = MissionControlTheme::default();
         let mut terminal = Terminal::new(TestBackend::new(20, 10)).unwrap();
         for area in [
             Rect::new(3, 2, 10, 5),
             Rect::new(10, 5, 10, 5),
+            Rect::new(0, 0, 10, 5),
+            Rect::new(1, 0, 10, 5),
             Rect::new(3, 2, 0, 5),
             Rect::new(3, 2, 10, 0),
         ] {
@@ -140,9 +146,10 @@ mod tests {
                     let position = (x, y).into();
                     if area.contains(position) {
                         assert_eq!(buffer[(x, y)].bg, theme.app().bg.unwrap());
-                    } else if x >= area.x + 2
+                    } else if !area.is_empty()
+                        && x >= area.x.saturating_sub(2)
                         && x < area.right() + 2
-                        && y > area.y
+                        && y >= area.y.saturating_sub(1)
                         && y < area.bottom() + 1
                     {
                         assert_eq!(buffer[(x, y)].symbol(), " ");
