@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-09-08
+
 ### Added
 
 - Added OpenAI to `/login` as a custom-provider preset with `OPENAI_API_KEY` and the models.dev `openai` catalog.
