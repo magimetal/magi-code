@@ -1,5 +1,7 @@
 # MCP Stdio Tools Phase 1 Implementation Plan
 
+> **Historical compression reference:** Production curated compression has been removed from the tool lifecycle. Its mention below is preserved as part of the original plan.
+
 ## Objective
 
 Add Model Context Protocol (MCP) client support to magi-code as a Phase 1 stdio MVP: blocking/synchronous, tools-only, from-scratch JSON-RPC/MCP implementation, no `rmcp`, no Tokio, no async runtime.

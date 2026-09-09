@@ -6,6 +6,8 @@
 - **Related:** [PRD-0066](../prd/0066-mcp-stdio-tools-client-support.md); [PRD-0067](../prd/0067-mcp-streamable-http-client-support.md); [MCP Stdio Tools Phase 1 implementation plan](../plans/mcp-stdio-tools-phase-1.md); [MCP Phase 2 Streamable HTTP implementation plan](../plans/mcp-streamable-http-phase-2.md); [`AGENTS.md`](../../AGENTS.md); [`src/AGENTS.md`](../../src/AGENTS.md); [`src/tools/capability.rs`](../../src/tools/capability.rs); [`src/providers/`](../../src/providers/); [`src/tools/process.rs`](../../src/tools/process.rs)
 - **Supersedes:** None
 
+> **Historical lifecycle note:** Production curated output compression was later removed. Its mention below is historical; the decision to keep MCP calls in the shared tool lifecycle remains in effect.
+
 ## Context
 
 magi-code is adding Model Context Protocol (MCP) client support. MCP is a JSON-RPC 2.0 protocol for connecting external tool servers to AI agents. The official Rust SDK (`rmcp` / `rust-sdk`) exists and is protocol-complete.

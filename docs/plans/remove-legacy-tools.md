@@ -1,5 +1,7 @@
 # Remove legacy web_fetch, edit, and skill tool remnants
 
+> **Historical compression reference:** The former compression feature document has been replaced by [Offline tool-output measurement](../features/tool-output-measurement.md). The old path below is preserved as historical evidence.
+
 ## Objective
 Remove all remaining standalone-tool remnants for `web_fetch`, `edit`, and `skill` after replacement by `read` and `hash_edit`.
 

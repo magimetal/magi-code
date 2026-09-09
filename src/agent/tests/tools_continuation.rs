@@ -2467,12 +2467,12 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
 }
 
 #[test]
-fn tool_output_compression_changes_provider_output_only() {
+fn tool_output_remains_raw_for_provider_local_output_and_session() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("before.txt"), "before\n".repeat(100)).unwrap();
     std::fs::write(
         temp.path().join("after.txt"),
-        "RAW_PROVIDER_POISON\n".repeat(100),
+        "raw changed line\n".repeat(100),
     )
     .unwrap();
     let provider = ScriptedProvider::new(vec![
@@ -2482,14 +2482,7 @@ fn tool_output_compression_changes_provider_output_only() {
         )],
         vec![done()],
     ]);
-    let tools = ToolRuntime::new_with_settings(
-        temp.path(),
-        crate::tools::ToolSettings {
-            output_compression: crate::tools::ToolOutputCompressionSettings { enabled: true },
-            ..crate::tools::ToolSettings::default()
-        },
-    )
-    .unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
@@ -2522,34 +2515,42 @@ fn tool_output_compression_changes_provider_output_only() {
         .unwrap();
 
     assert_eq!(output.tool_results.len(), 1);
-    assert!(
-        output.tool_results[0]
-            .content
-            .contains("RAW_PROVIDER_POISON")
-    );
-    assert!(
-        sink.blocks
-            .iter()
-            .any(|block| block.contains("RAW_PROVIDER_POISON"))
-    );
+    let raw_result = &output.tool_results[0];
+    assert!(raw_result.content.contains("+raw changed line"));
+    let local_result = sink
+        .outputs
+        .iter()
+        .find_map(|event| match event {
+            OutputEvent::ToolResult { result, .. } => Some(result.as_ref()),
+            _ => None,
+        })
+        .expect("local tool result");
+    assert_eq!(local_result.content, raw_result.content);
+    assert_eq!(local_result.success, raw_result.success);
+    assert_eq!(local_result.metadata, raw_result.metadata);
     let session_tool_result = session
         .read_events()
         .unwrap()
         .into_iter()
         .find(|event| event.event_type == "tool_result")
         .expect("session tool_result event");
-    assert!(
-        session_tool_result.payload["result"]["content"]
-            .as_str()
-            .unwrap()
-            .contains("RAW_PROVIDER_POISON")
+    assert_eq!(
+        session_tool_result.payload["result"]["content"].as_str(),
+        Some(raw_result.content.as_str())
+    );
+    assert_eq!(
+        session_tool_result.payload["result"]["success"],
+        raw_result.success
+    );
+    assert_eq!(
+        session_tool_result.payload["result"]["metadata"],
+        raw_result.metadata
     );
     let requests = provider.requests();
     assert_eq!(requests[1].tool_results().len(), 1);
     let provider_output = &requests[1].tool_results()[0].output;
-    assert!(provider_output.contains("[tool_output_compression]"));
-    assert!(provider_output.contains("rule: bash.git_diff"));
-    assert!(!provider_output.contains("RAW_PROVIDER_POISON"));
+    assert_eq!(provider_output, &raw_result.content);
+    assert_eq!(requests[1].tool_results()[0].success, raw_result.success);
 }
 
 #[test]

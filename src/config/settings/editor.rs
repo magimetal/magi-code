@@ -40,7 +40,6 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "agent.side.provider",
     "agent.side.model",
     "automation.integrations.herdr.enabled",
-    "capabilities.tools.output_compression.enabled",
     "capabilities.tools.view_image.absolute_paths",
     "capabilities.tools.view_image.max_image_bytes",
     "capabilities.tools.view_image.vision_model",

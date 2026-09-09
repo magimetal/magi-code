@@ -17,7 +17,6 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(defaults.bash.shell_expansion);
     assert!(defaults.subagents.absolute_paths);
     assert_eq!(defaults.subagents.max_depth, DEFAULT_SUBAGENT_MAX_DEPTH);
-    assert!(!defaults.output_compression.enabled);
 
     let omitted: ToolSettings = serde_json::from_value(json!({
         "read": {},
@@ -29,8 +28,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "list_files": {},
         "ast_grep": {},
         "bash": {},
-        "subagents": {},
-        "output_compression": {}
+        "subagents": {}
     }))
     .unwrap();
     assert_eq!(omitted, defaults);
@@ -45,8 +43,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "list_files": {"absolute_paths": false},
         "ast_grep": {"absolute_paths": false},
         "bash": {"absolute_paths": false, "shell_expansion": false},
-        "subagents": {"absolute_paths": false, "max_depth": 1},
-        "output_compression": {"enabled": true}
+        "subagents": {"absolute_paths": false, "max_depth": 1}
     }))
     .unwrap();
     assert!(!false_values.read.absolute_paths);
@@ -71,7 +68,6 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!false_values.bash.shell_expansion);
     assert!(!false_values.subagents.absolute_paths);
     assert_eq!(false_values.subagents.max_depth, 1);
-    assert!(false_values.output_compression.enabled);
 
     let serialized = serde_json::to_value(&false_values).unwrap();
     assert_eq!(serialized.get("disabled"), None);
@@ -102,7 +98,6 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!runtime.bash_shell_expansion);
     assert!(!runtime.subagents_absolute_paths);
     assert_eq!(runtime.subagents_max_depth, 1);
-    assert!(runtime.output_compression_settings().enabled);
     assert!(!runtime.subagents_schema_enabled());
 }
 

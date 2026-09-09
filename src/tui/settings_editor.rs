@@ -618,15 +618,6 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         3,
-        "capabilities.tools.output_compression.enabled",
-        "Compress tool output",
-        Boolean,
-        s.tools.output_compression.enabled,
-        "Compress provider-visible tool output.",
-        "Output compression"
-    );
-    field!(
-        3,
         "capabilities.tools.view_image.absolute_paths",
         "Images outside project",
         Boolean,

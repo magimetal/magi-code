@@ -1,5 +1,7 @@
 # Remove Mission Control Git Diff Pane
 
+> **Historical compression references:** Production curated compression was removed separately. The preservation constraints below describe this plan's original scope, not current behavior.
+
 ## Objective
 
 Completely remove Mission Control Git right-column pane and functionality used only by it. Retain shared Git/diff behavior: footer branch display, `#git-status` prompt injection, `.gitignore` autocomplete, generic `RenderInputKind::Diff` activity rendering, provider-visible bash Git diff compression, GitHub tools, and shared ActivityTree/Detail panes.

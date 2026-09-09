@@ -6,6 +6,8 @@
 - **Related:** [Implementation plan](../plans/mcp-streamable-http-phase-2.md), [PRD-0066](0066-mcp-stdio-tools-client-support.md), [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md)
 - **Supersedes:** N/A
 
+> **Historical lifecycle note:** Production curated output compression was later removed. The lifecycle reference below records the completed scope at the time; MCP tool routing remains centralized.
+
 ## Problem Statement
 
 Phase 1 added stdio MCP server support, but many production MCP servers are remote HTTP endpoints. Developers using magi-code need to connect to remote MCP servers that expose tools over the Streamable HTTP transport: cloud-hosted tool providers, internal HTTP-based tool servers, and team-shared MCP endpoints.

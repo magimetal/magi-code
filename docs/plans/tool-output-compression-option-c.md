@@ -1,5 +1,7 @@
 # Tool Output Compression Option C Implementation Plan
 
+> **Historical plan — feature removed.** Production curated compression and its setting have been removed. The plan below is preserved as history, not current guidance. The separate [offline tool-output measurement prototype](../features/tool-output-measurement.md) still ships.
+
 ## Objective
 Expand curated provider-visible `bash` output compression coverage in 3 phases:
 1. Fix existing git classifier gaps and add `bash.git_log`.

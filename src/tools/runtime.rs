@@ -38,7 +38,6 @@ pub struct ToolRuntime {
     pub(super) bash_shell_expansion: bool,
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
-    pub(super) output_compression: crate::config::ToolOutputCompressionSettings,
     pub(super) subdir_discovery: bool,
     pub(super) subagent_depth: usize,
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
@@ -90,7 +89,6 @@ impl std::fmt::Debug for ToolRuntime {
             .field("bash_shell_expansion", &self.bash_shell_expansion)
             .field("subagents_absolute_paths", &self.subagents_absolute_paths)
             .field("subagents_max_depth", &self.subagents_max_depth)
-            .field("output_compression", &self.output_compression)
             .field("subdir_discovery", &self.subdir_discovery)
             .field("subagent_depth", &self.subagent_depth)
             .field("path_index_count", &self.path_search.index_count())
@@ -183,7 +181,6 @@ impl ToolRuntime {
             subagents_max_depth: crate::config::clamp_subagent_max_depth(
                 settings.subagents.max_depth,
             ),
-            output_compression: settings.output_compression,
             subdir_discovery: false,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -375,7 +372,6 @@ impl ToolRuntime {
             bash_shell_expansion: self.bash_shell_expansion,
             subagents_absolute_paths: self.subagents_absolute_paths,
             subagents_max_depth: self.subagents_max_depth,
-            output_compression: self.output_compression.clone(),
             subdir_discovery: self.subdir_discovery,
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
@@ -403,12 +399,6 @@ impl ToolRuntime {
     pub(crate) fn subagents_schema_enabled(&self) -> bool {
         self.subagent_depth < self.subagents_max_depth
             && !self.is_tool_disabled(crate::tools::contract::tool_name::SUBAGENTS)
-    }
-
-    pub(crate) fn output_compression_settings(
-        &self,
-    ) -> &crate::config::ToolOutputCompressionSettings {
-        &self.output_compression
     }
 
     pub(crate) fn subdir_discovery_enabled(&self) -> bool {
