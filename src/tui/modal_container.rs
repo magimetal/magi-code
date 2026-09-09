@@ -2,7 +2,7 @@ use super::theme::MissionControlTheme;
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear},
 };
@@ -47,7 +47,7 @@ pub(crate) fn modal_block<'a>(
     block
 }
 
-/// Clears and paints the shell, returning its unpadded content rectangle.
+/// Paints a black drop shadow and shell, returning its unpadded content rectangle.
 pub(crate) fn draw_modal_container<'a>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -58,6 +58,18 @@ pub(crate) fn draw_modal_container<'a>(
 ) -> Rect {
     let block = modal_block(title, hotkeys, theme, close_hint);
     let inner = block.inner(area);
+    let shadow = Rect::new(
+        area.x.saturating_add(2),
+        area.y.saturating_add(1),
+        area.width,
+        area.height,
+    )
+    .intersection(frame.area());
+    frame.render_widget(Clear, shadow);
+    frame.render_widget(
+        Block::default().style(Style::default().bg(Color::Rgb(0, 0, 0))),
+        shadow,
+    );
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
     inner
@@ -97,6 +109,50 @@ mod tests {
                 let parent = Rect::new(3, 5, width, height);
                 let modal = modal_area(parent, 60, 60);
                 assert_eq!(modal.intersection(parent), modal);
+            }
+        }
+    }
+
+    #[test]
+    fn shadow_clears_underlying_text_and_clips_at_terminal_edges() {
+        let theme = MissionControlTheme::default();
+        let mut terminal = Terminal::new(TestBackend::new(20, 10)).unwrap();
+        for area in [
+            Rect::new(3, 2, 10, 5),
+            Rect::new(10, 5, 10, 5),
+            Rect::new(3, 2, 0, 5),
+            Rect::new(3, 2, 10, 0),
+        ] {
+            terminal
+                .draw(|frame| {
+                    for cell in &mut frame.buffer_mut().content {
+                        cell.set_symbol("x")
+                            .set_bg(Color::Blue)
+                            .set_style(Style::default().add_modifier(Modifier::REVERSED));
+                    }
+                    let inner = draw_modal_container(frame, area, "", "", theme, None);
+                    assert_eq!(inner, modal_block("", "", theme, None).inner(area));
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            for y in 0..10 {
+                for x in 0..20 {
+                    let position = (x, y).into();
+                    if area.contains(position) {
+                        assert_eq!(buffer[(x, y)].bg, theme.app().bg.unwrap());
+                    } else if x >= area.x + 2
+                        && x < area.right() + 2
+                        && y >= area.y + 1
+                        && y < area.bottom() + 1
+                    {
+                        assert_eq!(buffer[(x, y)].symbol(), " ");
+                        assert_eq!(buffer[(x, y)].bg, Color::Rgb(0, 0, 0));
+                        assert_eq!(buffer[(x, y)].modifier, Modifier::empty());
+                    } else {
+                        assert_eq!(buffer[(x, y)].symbol(), "x");
+                        assert_eq!(buffer[(x, y)].bg, Color::Blue);
+                    }
+                }
             }
         }
     }
