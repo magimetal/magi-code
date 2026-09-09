@@ -86,13 +86,11 @@ pub struct Session {
     replay_state: Arc<SessionReplayState>,
     active_lease: Arc<Mutex<Option<Arc<ActiveLeaseSlot>>>>,
     // Shared only by clones of this admitted standalone owner, never by independent opens.
-    standalone_writer: Option<Arc<super::SessionWriterLease>>,
+    standalone_writer: Option<Arc<CrossProcessFileLock>>,
 }
 
 struct SessionReplayState {
     generation: std::sync::atomic::AtomicU64,
-    last_terminal_status_generation: std::sync::atomic::AtomicU64,
-    last_compaction_generation: std::sync::atomic::AtomicU64,
 }
 
 type ActiveLeaseSlot = Mutex<Option<Arc<CrossProcessFileLock>>>;
@@ -149,7 +147,7 @@ impl Session {
     pub(crate) fn admit_standalone_writer(mut self) -> anyhow::Result<Self> {
         if self.standalone_writer.is_none() {
             let writer = self.try_frontend_writer()?.ok_or_else(|| {
-                anyhow::anyhow!("session is busy: another frontend owns the writer")
+                anyhow::anyhow!("session is busy: another process owns the writer")
             })?;
             self.standalone_writer = Some(Arc::new(writer));
         }
@@ -201,8 +199,6 @@ fn replay_state_for_path(path: &Path) -> Arc<SessionReplayState> {
         // A poisoned optimization registry must not make durable sessions unavailable.
         return Arc::new(SessionReplayState {
             generation: std::sync::atomic::AtomicU64::new(0),
-            last_terminal_status_generation: std::sync::atomic::AtomicU64::new(0),
-            last_compaction_generation: std::sync::atomic::AtomicU64::new(0),
         });
     };
     if let Some(state) = states.get(&key).and_then(Weak::upgrade) {
@@ -211,8 +207,6 @@ fn replay_state_for_path(path: &Path) -> Arc<SessionReplayState> {
     states.retain(|_, state| state.strong_count() > 0);
     let state = Arc::new(SessionReplayState {
         generation: std::sync::atomic::AtomicU64::new(0),
-        last_terminal_status_generation: std::sync::atomic::AtomicU64::new(0),
-        last_compaction_generation: std::sync::atomic::AtomicU64::new(0),
     });
     states.insert(key, Arc::downgrade(&state));
     state
@@ -264,35 +258,10 @@ impl Session {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
-    pub(crate) fn terminal_status_recorded_since(&self, baseline_generation: u64) -> bool {
-        let terminal_generation = self
-            .replay_state
-            .last_terminal_status_generation
-            .load(std::sync::atomic::Ordering::Acquire);
-        let compaction_generation = self
-            .replay_state
-            .last_compaction_generation
-            .load(std::sync::atomic::Ordering::Acquire);
-        terminal_generation > baseline_generation && terminal_generation > compaction_generation
-    }
-
-    pub(in crate::sessions) fn mark_replay_changed(&self) -> u64 {
+    pub(in crate::sessions) fn mark_replay_changed(&self) {
         self.replay_state
             .generation
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-            .saturating_add(1)
-    }
-
-    pub(in crate::sessions) fn mark_terminal_status_recorded(&self, generation: u64) {
-        self.replay_state
-            .last_terminal_status_generation
-            .store(generation, std::sync::atomic::Ordering::Release);
-    }
-
-    pub(in crate::sessions) fn mark_compaction_recorded(&self, generation: u64) {
-        self.replay_state
-            .last_compaction_generation
-            .store(generation, std::sync::atomic::Ordering::Release);
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
 
     #[cfg(test)]

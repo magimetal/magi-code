@@ -5,7 +5,7 @@ These records preserve past measurements, acceptance results and release procedu
 - [Historical version records and prior guide](releases.md)
 - [First crates.io publication runbook](first-publication.md)
 - [CPU benchmark history](cpu-benchmark-history.md)
-- [Persistent backend acceptance for #505](persistent-backend-acceptance-505.md)
+- [Retired persistent backend acceptance for #505](persistent-backend-acceptance-505.md)
 - [0.78.0 candidate synthetic-fixture review](0.78.0-synthetic-fixture-review.md)
 
 For new releases, use the [current release procedure](../release.md).

@@ -30,7 +30,6 @@ ast-grep-core = "=0.44.0"
 ast-grep-language = "=0.44.0"
 ast-grep-outline = "=0.44.0"
 base64 = "0.22"
-subtle = "2.6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.5", features = ["derive"] }
 cap-fs-ext = { version = "=4.0.3", default-features = false, features = ["std"] }

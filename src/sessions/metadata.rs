@@ -478,24 +478,6 @@ fn session_metadata_summary(session: Session) -> anyhow::Result<SessionMetadataS
     })
 }
 
-/// Frontend lists do not rebuild potentially large histories merely to show one page.
-/// Missing or stale sidecars omit the title and use the validated primary's modification time.
-pub(in crate::sessions) fn frontend_session_metadata_summary(
-    session: Session,
-) -> anyhow::Result<SessionMetadataSummary> {
-    let record = read_session_metadata(&session)?;
-    let latest_activity_time = record
-        .as_ref()
-        .map(|record| record.activity_time(&session))
-        .or_else(|| jsonl_modified_time(&session))
-        .ok_or_else(|| anyhow::anyhow!("session metadata unavailable"))?;
-    Ok(SessionMetadataSummary {
-        session,
-        latest_activity_time,
-        latest_title: record.and_then(|record| record.latest_title),
-        session_path: None,
-    })
-}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CompactionCheckpoint {
     pub(crate) summary: String,

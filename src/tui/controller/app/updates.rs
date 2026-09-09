@@ -3,8 +3,8 @@ use crate::config::ProviderCredential;
 
 impl MissionControlApp {
     /// Called after terminal restoration and worker cleanup, while still owning
-    /// the writer. Like service session.create, materialize an empty session
-    /// with a lifecycle diagnostic so --resume can reopen its exact ID.
+    /// the writer. Materialize an empty session with a lifecycle diagnostic
+    /// so --resume can reopen its exact ID.
     pub(crate) fn finish_update_handoff(
         &mut self,
     ) -> anyhow::Result<Option<crate::updates::RestartContext>> {

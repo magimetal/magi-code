@@ -5,7 +5,6 @@
 pub(crate) mod active_time;
 mod event;
 mod export;
-mod frontend;
 mod manager;
 mod metadata;
 mod prune;
@@ -15,13 +14,9 @@ mod scope;
 mod store;
 pub(crate) mod usage;
 mod write;
+mod writer;
 
 pub(crate) use event::SessionEvent;
-pub(crate) use frontend::{
-    FRONTEND_PAGE_LIMIT, FrontendReplayPage, FrontendSessionList, FrontendSnapshotBusy,
-    PAGE_BYTES as FRONTEND_REPLAY_PAGE_BYTES, REPLAY_BYTES as FRONTEND_REPLAY_WINDOW_BYTES,
-    SCAN_ENTRIES as FRONTEND_LIST_SCAN_ENTRIES, SessionWriterLease,
-};
 pub use manager::{Session, SessionManager};
 pub use metadata::latest_session_title;
 pub(crate) use metadata::session_user_input_count;

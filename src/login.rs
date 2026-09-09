@@ -344,105 +344,11 @@ pub(crate) fn login_openai_codex_with_controls(
     })
 }
 
-/// Noninteractive service flow. Only fixed lifecycle labels leave this boundary.
-pub(crate) fn service_codex_login(
-    paths: &McPaths,
-    generation: u64,
-    cancel: &AtomicBool,
-    manual_rx: &Receiver<String>,
-    progress: impl FnMut(&'static str, Option<String>),
-) -> &'static str {
-    service_codex_login_with_exchange(
-        paths,
-        generation,
-        cancel,
-        manual_rx,
-        progress,
-        LOGIN_WAIT_TIMEOUT,
-        config::exchange_codex_code,
-    )
-}
-
-fn service_codex_login_with_exchange(
-    paths: &McPaths,
-    generation: u64,
-    cancel: &AtomicBool,
-    manual_rx: &Receiver<String>,
-    mut progress: impl FnMut(&'static str, Option<String>),
-    timeout: Duration,
-    exchange: impl FnOnce(&str, &str) -> anyhow::Result<config::NormalizedToken>,
-) -> &'static str {
-    let attempt = OAuthAttempt::new();
-    progress("authorization_url", Some(attempt.authorization_url()));
-    progress("waiting", None);
-    let code = match capture_code_with_progress(
-        &attempt.state,
-        timeout,
-        cancel,
-        Some(manual_rx),
-        &mut || progress("callback_received", None),
-    ) {
-        Ok(code) => code,
-        Err(_) if cancel.load(Ordering::Relaxed) => return "cancelled",
-        Err(error) if error.to_string().contains("timed out") => return "callback_timeout",
-        Err(_) => return "callback_failed",
-    };
-    progress("callback_accepted", None);
-    complete_service_codex_login(
-        paths,
-        generation,
-        cancel,
-        || exchange(&attempt.verifier, &code),
-        || {},
-    )
-}
-
-/// Shared exchange/commit boundary. The observer allows tests to pause after the
-/// durable commit but before success is returned to the service worker.
-pub(crate) fn complete_service_codex_login(
-    paths: &McPaths,
-    generation: u64,
-    cancel: &AtomicBool,
-    exchange: impl FnOnce() -> anyhow::Result<config::NormalizedToken>,
-    after_commit: impl FnOnce(),
-) -> &'static str {
-    if cancel.load(Ordering::Relaxed) {
-        return "cancelled";
-    }
-    let token = match exchange() {
-        Ok(token) => token,
-        Err(_) if cancel.load(Ordering::Relaxed) => return "cancelled",
-        Err(_) => return "exchange_failed",
-    };
-    if cancel.load(Ordering::Relaxed) {
-        return "cancelled";
-    }
-    match config::persist_codex_login_if_current(paths, generation, token, cancel) {
-        Ok(true) => {
-            after_commit();
-            "exchange_succeeded"
-        }
-        Ok(false) if cancel.load(Ordering::Relaxed) => "cancelled",
-        Ok(false) => "auth_changed",
-        Err(_) => "storage_failed",
-    }
-}
-
 fn capture_loopback_or_manual_code(
     expected_state: &str,
     timeout: Duration,
     cancel: &AtomicBool,
     manual_rx: Option<&Receiver<String>>,
-) -> anyhow::Result<String> {
-    capture_code_with_progress(expected_state, timeout, cancel, manual_rx, &mut || {})
-}
-
-fn capture_code_with_progress(
-    expected_state: &str,
-    timeout: Duration,
-    cancel: &AtomicBool,
-    manual_rx: Option<&Receiver<String>>,
-    received: &mut impl FnMut(),
 ) -> anyhow::Result<String> {
     let listener = match TcpListener::bind(CALLBACK_ADDR) {
         Ok(listener) => {
@@ -452,14 +358,7 @@ fn capture_code_with_progress(
         Err(_error) if manual_rx.is_some() => None,
         Err(error) => return Err(error).with_context(|| "could not bind OAuth callback on 127.0.0.1:1455; use manual paste fallback if available, or retry from a terminal with local loopback access"),
     };
-    wait_for_callback(
-        listener,
-        expected_state,
-        timeout,
-        cancel,
-        manual_rx,
-        received,
-    )
+    wait_for_callback(listener, expected_state, timeout, cancel, manual_rx)
 }
 
 fn wait_for_callback(
@@ -468,7 +367,6 @@ fn wait_for_callback(
     timeout: Duration,
     cancel: &AtomicBool,
     manual_rx: Option<&Receiver<String>>,
-    received: &mut impl FnMut(),
 ) -> anyhow::Result<String> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -478,7 +376,6 @@ fn wait_for_callback(
         if let Some(rx) = manual_rx {
             match rx.try_recv() {
                 Ok(input) => {
-                    received();
                     return parse_manual_fallback_input(&input, expected_state);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -504,10 +401,7 @@ fn wait_for_callback(
                         continue;
                     }
                     match result {
-                        Ok(code) => {
-                            received();
-                            return Ok(code);
-                        }
+                        Ok(code) => return Ok(code),
                         Err(error) if error.is::<OAuthProviderRejection>() => return Err(error),
                         Err(_) => {}
                     }
@@ -755,80 +649,6 @@ fn hex_digit(byte: u8) -> Option<u8> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
-
-    #[test]
-    fn service_login_exchange_success_failure_timeout_and_stale_generation() {
-        for case in [
-            "success",
-            "exchange_failure",
-            "cancel_exchange",
-            "logout",
-            "timeout",
-        ] {
-            let temp = TempDir::new().unwrap();
-            let paths = McPaths::from_root(temp.path().join("mc"));
-            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-            if case != "timeout" {
-                sender.send("synthetic-code".to_string()).unwrap();
-            }
-            let cancel = AtomicBool::new(false);
-            let mut states = Vec::new();
-            let result = service_codex_login_with_exchange(
-                &paths,
-                0,
-                &cancel,
-                &receiver,
-                |state, _url| states.push(state),
-                Duration::ZERO,
-                |verifier, code| {
-                    assert!(!verifier.is_empty());
-                    assert_eq!(code, "synthetic-code");
-                    match case {
-                        "exchange_failure" => anyhow::bail!("synthetic-token-secret"),
-                        "cancel_exchange" => cancel.store(true, Ordering::Relaxed),
-                        "logout" => {
-                            config::remove_provider_auth(&paths, "openai-codex").unwrap();
-                        }
-                        _ => {}
-                    }
-                    Ok(config::NormalizedToken {
-                        access: "synthetic-access".into(),
-                        refresh: Some("synthetic-refresh".into()),
-                        expires: Some(i64::MAX),
-                        account_id: "synthetic-account".into(),
-                    })
-                },
-            );
-            let expected = match case {
-                "success" => "exchange_succeeded",
-                "exchange_failure" => "exchange_failed",
-                "cancel_exchange" => "cancelled",
-                "logout" => "auth_changed",
-                _ => "callback_timeout",
-            };
-            assert_eq!(result, expected);
-            if case == "timeout" {
-                assert_eq!(states, ["authorization_url", "waiting"]);
-            } else {
-                assert_eq!(
-                    states,
-                    [
-                        "authorization_url",
-                        "waiting",
-                        "callback_received",
-                        "callback_accepted"
-                    ]
-                );
-            }
-            assert_eq!(
-                config::read_auth(&paths)
-                    .unwrap()
-                    .providers
-                    .contains_key("openai-codex"),
-                case == "success"
-            );
-        }
-    }
 
     #[test]
     fn custom_provider_reconfiguration_preserves_advanced_fields() {
@@ -1340,7 +1160,6 @@ mod callback_transport_tests {
                 Duration::from_secs(2),
                 &AtomicBool::new(false),
                 None,
-                &mut || {},
             )
         });
         for request in [
@@ -1383,7 +1202,6 @@ mod callback_transport_tests {
             Duration::from_secs(2),
             &AtomicBool::new(false),
             None,
-            &mut || {},
         )
         .unwrap_err();
         assert!(error.is::<OAuthProviderRejection>());

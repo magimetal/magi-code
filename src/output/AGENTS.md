@@ -16,5 +16,5 @@ Defines runtime output events, display redaction, and shared tool summaries.
 - Keep `StreamingRedactor` state across deltas because secrets can span chunks. Flush/reset the appropriate stream at hard boundaries before non-stream rows.
 - Redaction and terminal-control sanitization differ; sanitize untrusted display text before writing or styling it.
 - Status labels and pending summaries belong in `tool_summary.rs`, not provider conversations or durable records.
-- Mission Control and service sinks project accepted events; they do not decide whether the agent can commit a stream delta.
+- Mission Control projects accepted events; it does not decide whether the agent can commit a stream delta.
 - This module has no plain/rich CLI transcript renderers.
