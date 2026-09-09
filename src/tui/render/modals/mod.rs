@@ -13,6 +13,9 @@ use super::super::state::{MissionControlState, ModalKind};
 
 pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     match state.top_modal() {
+        Some(ModalKind::ActivityDetail) => {
+            super::activity::draw_detail(frame, super::activity_detail_modal_area(area), state)
+        }
         Some(ModalKind::Settings) => {
             if let Some(editor) = &state.modals.settings_editor {
                 crate::tui::settings_editor::draw(frame, area, editor, state.theme);

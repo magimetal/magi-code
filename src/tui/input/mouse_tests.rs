@@ -270,11 +270,7 @@ fn main_pane_wheel_gutters_match_content_but_do_not_start_selection() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let state = state::MissionControlState::default();
     let layout = render::layout_for(area, &state);
-    for pane in [
-        render::TuiPane::Transcript,
-        render::TuiPane::ActivityTree,
-        render::TuiPane::Detail,
-    ] {
+    for pane in [render::TuiPane::Transcript, render::TuiPane::ActivityTree] {
         let text = render::content_text_area_for_pane(pane, layout.pane_area(pane).unwrap());
         for kind in [
             crossterm::event::MouseEventKind::ScrollUp,
@@ -424,8 +420,8 @@ fn batched_mouse_scroll_applies_row_delta_and_clamps_detail() {
             .join("\n"),
     });
 
-    let layout = render::layout_for(area, &state);
-    let detail = layout.pane_area(render::TuiPane::Detail).unwrap();
+    state.open_activity_detail();
+    let detail = render::activity_detail_modal_area(area);
     let text = render::content_text_area_for_pane(render::TuiPane::Detail, detail);
     let rows = state::MOUSE_WHEEL_SCROLL_ROWS * 3;
     assert!(handle_mouse_event_with_scroll_rows(
@@ -436,6 +432,23 @@ fn batched_mouse_scroll_applies_row_delta_and_clamps_detail() {
     ));
     assert_eq!(state.detail_offset(), usize::from(rows));
 
+    let offset = state.detail_offset();
+    for kind in [
+        crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
+        crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+        crossterm::event::MouseEventKind::ScrollDown,
+    ] {
+        assert_eq!(
+            classify_mouse_event(mouse(kind, 0, 0), area, &state, 3),
+            Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+        );
+        assert!(!handle_mouse_event(mouse(kind, 0, 0), area, &mut state));
+    }
+    assert_eq!(state.detail_offset(), offset);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.session_files.scroll, 0);
     let body_rows = state.detail_body_viewport_rows(text.height, text.width.max(1));
     let full_pane_overflow = state.detail_overflow(text.height, text.width.max(1));
     let overflow = state.detail_overflow(body_rows, text.width.max(1));
@@ -565,6 +578,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
             .join("\n"),
     });
 
+    state.open_activity_detail();
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollDown,
@@ -602,6 +616,13 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
 
+    input::handle_key(
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Esc,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+        &mut state,
+    );
     for index in 0..20 {
         state.apply_activity_event(crate::output::ActivityEvent::Started {
             id: crate::output::ActivityId::new(format!("tree-{index}")),
@@ -871,7 +892,7 @@ fn hidden_activity_column_routes_former_right_side_to_transcript() {
     );
 }
 #[test]
-fn mouse_activity_tree_click_selects_and_second_click_toggles() {
+fn mouse_activity_tree_opens_details_and_keyboard_preserves_expansion_access() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
@@ -917,10 +938,17 @@ fn mouse_activity_tree_click_selects_and_second_click_toggles() {
         area,
         &mut state,
     ));
-    assert!(state.is_activity_tree_focused());
+    assert_eq!(state.top_modal(), Some(state::ModalKind::ActivityDetail));
     assert_eq!(state.selected_activity_id(), Some(sibling.clone()));
     assert!(state.expanded.contains(&parent));
 
+    input::handle_key(
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Esc,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+        &mut state,
+    );
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
@@ -934,30 +962,28 @@ fn mouse_activity_tree_click_selects_and_second_click_toggles() {
     assert_eq!(state.selected_activity_id(), Some(parent.clone()));
     assert!(state.expanded.contains(&parent));
 
-    assert!(handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: text.x,
-            row: text.y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-        area,
+    input::handle_key(
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Esc,
+            crossterm::event::KeyModifiers::NONE,
+        ),
         &mut state,
-    ));
-    assert_eq!(state.selected_activity_id(), Some(parent.clone()));
+    );
+    input::handle_key(
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Left,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+        &mut state,
+    );
     assert!(!state.expanded.contains(&parent));
-
-    assert!(handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: text.x,
-            row: text.y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-        area,
+    input::handle_key(
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Right,
+            crossterm::event::KeyModifiers::NONE,
+        ),
         &mut state,
-    ));
-    assert_eq!(state.selected_activity_id(), Some(parent.clone()));
+    );
     assert!(state.expanded.contains(&parent));
 }
 
@@ -977,9 +1003,8 @@ fn mouse_detail_metadata_heading_toggles_but_other_detail_rows_do_not() {
         status: crate::output::ActivityStatus::Success,
         metadata,
     });
-    let detail = render::layout_for(area, &state)
-        .pane_area(render::TuiPane::Detail)
-        .unwrap();
+    state.open_activity_detail();
+    let detail = render::activity_detail_modal_area(area);
     let text = render::content_text_area_for_pane(render::TuiPane::Detail, detail);
     let wrap_width = render::scroll_view_content_width(text).max(1);
     let header_row = state
@@ -1048,9 +1073,8 @@ fn mouse_detail_wrapped_metadata_heading_accepts_continuation_row_click() {
             applied_diff: None,
         },
     });
-    let detail = render::layout_for(area, &state)
-        .pane_area(render::TuiPane::Detail)
-        .unwrap();
+    state.open_activity_detail();
+    let detail = render::activity_detail_modal_area(area);
     let text = render::content_text_area_for_pane(render::TuiPane::Detail, detail);
     let wrap_width = render::scroll_view_content_width(text).max(1);
     let header_rows = state
@@ -1839,7 +1863,7 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
         area,
         &mut state,
     ));
-    assert!(state.is_activity_detail_focused());
+    assert!(state.is_activity_tree_focused());
 }
 
 fn assert_modal_owns_right_column_rail_click(
@@ -2143,7 +2167,9 @@ fn summary_files_mouse_scroll_targets_hovered_section() {
     }
     let area = ratatui::layout::Rect::new(0, 0, 120, 50);
     let summary = render::layout_for(area, &state).summary.unwrap();
-    let files = render::summary_section_body(summary, true);
+    state.focus_activity_tree();
+    let files =
+        render::summary_section_body(render::layout_for(area, &state).detail.unwrap(), true);
     let log = render::summary_section_body(summary, false);
     let down = crossterm::event::MouseEventKind::ScrollDown;
     assert!(handle_mouse_event(
@@ -2154,6 +2180,7 @@ fn summary_files_mouse_scroll_targets_hovered_section() {
     assert!(state.session_files.scroll > 0);
     assert_eq!(state.summary.scroll, 0);
     let before = state.session_files.scroll;
+    state.focus_summary();
     assert!(handle_mouse_event(
         mouse(down, log.x, log.y),
         area,
@@ -2162,6 +2189,7 @@ fn summary_files_mouse_scroll_targets_hovered_section() {
     assert!(state.summary.scroll > 0);
     assert_eq!(state.session_files.scroll, before);
     let click = crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left);
+    state.focus_activity_tree();
     assert!(handle_mouse_event(
         mouse(click, files.x, files.y),
         area,

@@ -122,7 +122,7 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(rendered.contains("[Alt-A] Show/Hide Panel"));
     assert!(rendered.contains("Activity Tree"));
     assert!(!rendered.contains("hide right column"));
-    assert!(rendered.contains("Selected Activity Detail"));
+    assert!(rendered.contains("Session files"));
     assert!(rendered.contains("Session: 0m00s •    0(in)"));
     assert!(!rendered.contains("Prompt [Alt-P]"));
 
@@ -181,7 +181,8 @@ fn default_right_column_starts_on_activity_with_tree_and_detail() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
     assert!(rendered.contains("Activity Tree"), "{rendered}");
-    assert!(rendered.contains("Selected Activity Detail"), "{rendered}");
+    assert!(rendered.contains("Session files"), "{rendered}");
+    assert!(!rendered.contains("Selected Activity Detail"), "{rendered}");
     assert!(
         !rendered.contains("Summary functionality coming soon"),
         "{rendered}"
@@ -248,9 +249,8 @@ fn summary_shows_latest_entry_and_scrollbar_after_new_entries() {
     assert!(rendered.contains("Entry 20 · Latest"), "{rendered}");
     assert!(rendered.contains("Checkpoint 20"), "{rendered}");
     assert!(!rendered.contains("── Entry 1 ──"), "{rendered}");
-    let text_area = pane_text_area(
-        themed_block_with_theme(state.theme, "Summary", false).inner(summary_sections(area)[0]),
-    );
+    let text_area =
+        pane_text_area(themed_block_with_theme(state.theme, "Summary", false).inner(area));
     let scrollbar_x = text_area.right() - 1;
     assert_eq!(
         terminal.backend().buffer()[(scrollbar_x, text_area.bottom() - 1)].symbol(),
@@ -906,20 +906,17 @@ fn layout_routes_mouse_coordinates_to_hovered_pane() {
 }
 
 #[test]
-fn summary_files_split_and_small_viewports_render_safely() {
+fn session_files_and_small_viewports_render_safely() {
     let mut state = MissionControlState::default();
     state
         .session_files
         .record("read", true, &serde_json::json!({"path":"src/lib.rs"}), &[]);
     let area = Rect::new(0, 0, 60, 30);
-    let sections = summary_sections(area);
-    assert_eq!(sections[0].height, 12);
-    assert_eq!(sections[1].height, 18);
     let mut terminal = Terminal::new(TestBackend::new(60, 30)).unwrap();
     terminal
-        .draw(|frame| draw_summary(frame, area, &state))
+        .draw(|frame| draw_session_files(frame, area, &state))
         .unwrap();
-    let text = rendered_text_in_area(terminal.backend().buffer(), sections[1]);
+    let text = rendered_text_in_area(terminal.backend().buffer(), area);
     assert!(text.contains("Session files"), "{text}");
     assert!(text.contains("lib.rs R"), "{text}");
     let body = summary_section_body(area, true);
@@ -932,8 +929,46 @@ fn summary_files_split_and_small_viewports_render_safely() {
     for width in 0..5 {
         for height in 0..8 {
             terminal
-                .draw(|frame| draw_summary(frame, Rect::new(0, 0, width, height), &state))
+                .draw(|frame| draw_session_files(frame, Rect::new(0, 0, width, height), &state))
                 .unwrap();
         }
     }
+}
+
+#[test]
+fn session_files_live_in_activity_and_details_render_only_in_modal() {
+    let mut state = MissionControlState::default();
+    state.session_files.record(
+        "read",
+        true,
+        &serde_json::json!({"path":"src/modal.rs"}),
+        &[],
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("modal-activity"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("selected result"),
+    });
+    let area = Rect::new(0, 0, 120, 40);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let text = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(text.contains("modal.rs R"));
+    assert!(!text.contains("Selected Activity Detail"));
+    state.focus_summary();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let text = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(!text.contains("Session files"));
+    assert!(!text.contains("modal.rs R"));
+    state.open_activity_detail();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let text = rendered_text_in_area(
+        terminal.backend().buffer(),
+        activity_detail_modal_area(area),
+    );
+    assert!(text.contains("Selected Activity Detail"));
+    assert!(text.contains("Esc close"));
+    assert!(text.contains("id: modal-activity"));
 }

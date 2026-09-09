@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Moved Session Files from Summary to Activity, replacing the selected activity detail pane. Click an activity or press Enter to open its scrollable details modal; Escape closes it.
 - Removed curated Git/Cargo output compression and `capabilities.tools.output_compression`. Provider continuations retain captured output; failed-search diagnostics, existing output limits, history compaction, and offline measurement remain unchanged.
 - Replace the Diff tab's file count with a colored dot for unseen changes, clearing it when the diff is viewed. Detect content edits even when the file count stays the same.
 - Added a thick black surround on all four sides of Mission Control modals without changing their layout or controls.

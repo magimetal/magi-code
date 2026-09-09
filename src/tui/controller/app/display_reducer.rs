@@ -65,6 +65,14 @@ pub(super) fn apply_display_command(
         input::DisplayCommand::StandaloneCtrl { kind, now } => {
             apply_standalone_ctrl(kind, now, ui_state)
         }
+        input::DisplayCommand::OpenActivityDetail => {
+            DisplayApplyResult::changed(ui_state.open_activity_detail())
+        }
+        input::DisplayCommand::CloseActivityDetail => {
+            ui_state.modals.activity_detail = None;
+            ui_state.focus_activity_tree();
+            DisplayApplyResult::changed(true)
+        }
         input::DisplayCommand::ToggleSummary => {
             ui_state.focus_summary();
             ui_state.summary.requested_enabled = Some(
@@ -76,7 +84,11 @@ pub(super) fn apply_display_command(
             DisplayApplyResult::changed(true)
         }
         input::DisplayCommand::FocusSummarySection { files } => {
-            ui_state.focus_summary();
+            if files {
+                ui_state.focus_activity_tree();
+            } else {
+                ui_state.focus_summary();
+            }
             ui_state.session_files.focused = files;
             DisplayApplyResult::changed(true)
         }
@@ -854,6 +866,9 @@ fn apply_mouse_command(
             let focus_changed = !ui_state.is_activity_tree_focused();
             ui_state.focus_activity_tree();
             let activity_changed = ui_state.click_activity_tree_row(row, visible_rows);
+            if activity_changed {
+                ui_state.open_activity_detail();
+            }
             DisplayApplyResult::changed(selection_changed || focus_changed || activity_changed)
         }
         input::MouseCommand::ClickActivityDetail {

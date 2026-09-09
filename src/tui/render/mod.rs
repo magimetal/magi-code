@@ -364,7 +364,7 @@ pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
                 activity::draw_tree(frame, area, state);
             }
             if let Some(area) = layout.detail {
-                activity::draw_detail(frame, area, state);
+                draw_session_files(frame, area, state);
             }
         }
         RightColumnTab::Summary => {
@@ -508,18 +508,8 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     );
 }
 
-pub(crate) fn summary_sections(area: Rect) -> [Rect; 2] {
-    let sections = ratatui::layout::Layout::vertical([
-        ratatui::layout::Constraint::Percentage(40),
-        ratatui::layout::Constraint::Percentage(60),
-    ])
-    .split(area);
-    [sections[0], sections[1]]
-}
-
 pub(crate) fn summary_section_body(area: Rect, files: bool) -> Rect {
-    let section = summary_sections(area)[usize::from(files)];
-    let text = content_text_area_for_pane(TuiPane::Summary, section);
+    let text = content_text_area_for_pane(TuiPane::Summary, area);
     let controls = if files { 1 } else { 2 };
     Rect {
         y: text.y.saturating_add(controls),
@@ -528,10 +518,11 @@ pub(crate) fn summary_section_body(area: Rect, files: bool) -> Rect {
     }
 }
 
+pub(crate) fn activity_detail_modal_area(area: Rect) -> Rect {
+    super::modal_container::modal_area(area, 60, 60)
+}
+
 fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let [summary_area, files_area] = summary_sections(area);
-    draw_session_files(frame, files_area, state);
-    let area = summary_area;
     let theme = state.theme;
     let active = state.is_summary_focused() && !state.session_files.focused;
     let block = themed_block_with_theme(theme, "Summary", active);
@@ -594,7 +585,7 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) 
 
 fn draw_session_files(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    let active = state.is_summary_focused() && state.session_files.focused;
+    let active = state.is_activity_tree_focused() && state.session_files.focused;
     let reason_color = |reason| super::state::session_files::file_reason_color(theme, reason);
     let title = Line::from(vec![
         Span::raw(" Session files · "),
