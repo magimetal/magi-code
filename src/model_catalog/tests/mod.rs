@@ -9,7 +9,7 @@ pub(super) fn spawn_delayed_model_catalog_server(
     model: Option<&str>,
     status: u16,
     delay: std::time::Duration,
-    seen: Option<std::sync::mpsc::Sender<std::time::Instant>>,
+    rendezvous: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
 ) -> (String, std::thread::JoinHandle<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -34,8 +34,11 @@ pub(super) fn spawn_delayed_model_catalog_server(
         stream.set_nonblocking(false).unwrap();
         let mut request = [0_u8; 1024];
         let _ = stream.read(&mut request);
-        if let Some(seen) = seen {
-            let _ = seen.send(std::time::Instant::now());
+        if let Some((request_seen, other_request_seen)) = rendezvous {
+            request_seen.send(()).unwrap();
+            other_request_seen
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("both provider requests must arrive before either response is sent");
         }
         std::thread::sleep(delay);
         let body = match model {

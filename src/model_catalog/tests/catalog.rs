@@ -197,18 +197,19 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
 fn aggregated_catalog_loads_custom_providers_in_parallel() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
-    let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+    let (provider_a_seen_tx, provider_a_seen_rx) = std::sync::mpsc::channel();
+    let (provider_b_seen_tx, provider_b_seen_rx) = std::sync::mpsc::channel();
     let (provider_a_url, provider_a_handle) = spawn_delayed_model_catalog_server(
         Some("parallel-a"),
         200,
-        std::time::Duration::from_millis(300),
-        Some(seen_tx.clone()),
+        std::time::Duration::ZERO,
+        Some((provider_a_seen_tx, provider_b_seen_rx)),
     );
     let (provider_b_url, provider_b_handle) = spawn_delayed_model_catalog_server(
         Some("parallel-b"),
         200,
-        std::time::Duration::from_millis(300),
-        Some(seen_tx),
+        std::time::Duration::ZERO,
+        Some((provider_b_seen_tx, provider_a_seen_rx)),
     );
     crate::config::write_settings(
         &paths,
@@ -254,27 +255,13 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
         value: Some(serde_json::json!({})),
     };
 
-    let started = std::time::Instant::now();
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
         CachePreference::AllowStale,
         &mut models_dev,
     );
-    let elapsed = started.elapsed();
     provider_a_handle.join().unwrap();
     provider_b_handle.join().unwrap();
-    let first_seen = seen_rx.recv().unwrap();
-    let second_seen = seen_rx.recv().unwrap();
-
-    assert!(
-        elapsed < std::time::Duration::from_millis(550),
-        "catalog discovery was not parallel enough: elapsed={elapsed:?}, notices={:?}",
-        catalog.notices
-    );
-    assert!(
-        second_seen.duration_since(first_seen) < std::time::Duration::from_millis(200),
-        "provider requests did not overlap: first={first_seen:?}, second={second_seen:?}"
-    );
     for id in ["provider-a/parallel-a", "provider-b/parallel-b"] {
         assert!(
             catalog.entries.iter().any(|entry| entry.id == id),
