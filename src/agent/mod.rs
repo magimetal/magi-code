@@ -1731,6 +1731,18 @@ impl AgentSession {
             if let Some(first_prompt) = metadata.first_user_input_text {
                 job.first_prompt = first_prompt;
             }
+            if let Some(reporter) =
+                filtered_herdr_reporter(run.invocation_mode, run.herdr_reporter.clone())
+            {
+                let notifier = job.notifier.take();
+                job.notifier = Some(Arc::new(move |update| {
+                    reporter
+                        .rename_workspace_from_generated_title(&update.session_id, &update.title);
+                    if let Some(notifier) = &notifier {
+                        notifier(update);
+                    }
+                }));
+            }
             title_handle = Some(crate::session_titles::spawn_background(job));
         }
         TitleGenerationGuard::new(title_handle, run.invocation_mode, cancellation)

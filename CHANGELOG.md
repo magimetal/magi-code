@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Automatically rename the active Herdr workspace from its generated session title using lowercase, hyphenated words, omitting `a`, `an`, `the`, and `of`. Git branches and worktree directories are unchanged.
 - Color-code Diff file rows with W for new files, E for edited files, and D for deleted files.
 - Added a Refresh button and F5 shortcut to the Diff tab to clear diff caches and rescan files while preserving drafts and allowing pending comment saves to finish.
 
