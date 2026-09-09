@@ -413,6 +413,32 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
     }
 }
 
+#[test]
+fn diff_notification_dot_is_directly_above_label() {
+    let area = Rect::new(0, 0, 100, 32);
+    let mut state = MissionControlState::default();
+    for selected in [RightColumnTab::Activity, RightColumnTab::Diff] {
+        for unseen in [false, true] {
+            state.right_column_tab = selected;
+            state.diff.has_unseen_changes = unseen;
+            let layout = layout_for(area, &state);
+            let tab_area = layout.right_column_tab_area(RightColumnTab::Diff).unwrap();
+            let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let (x, y) = find_text_in_area(buffer, tab_area, "D").expect("Diff label");
+            assert_eq!(
+                buffer[(x, y - 1)].symbol(),
+                if unseen && selected != RightColumnTab::Diff {
+                    "●"
+                } else {
+                    " "
+                }
+            );
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RenderedRailStyles {
     selected_tab: ratatui::style::Style,
