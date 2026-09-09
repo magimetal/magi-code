@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Added a black drop shadow below and to the right of Mission Control modals without changing their layout or controls.
 - Custom OpenAI-compatible providers now default to the Responses endpoint, including when `use_responses_endpoint` is omitted. Set it to `false` to use Chat Completions; explicit overrides are preserved when saving settings.
 - Enabled automatic compaction by default at 80% of the model context window, with no fixed token threshold. Explicit settings overrides remain unchanged.
 
