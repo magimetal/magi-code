@@ -126,9 +126,9 @@ fn diff_rail_dot_has_color_and_clickable_rows_without_a_file_count() {
         ] {
             state.right_column_tab = selected;
             let label = if unseen && selected != RightColumnTab::Diff {
-                "● Diff"
+                "●Diff"
             } else {
-                "  Diff"
+                " Diff"
             };
             let layout = crate::tui::layout::layout_for(area, &state);
             let tab = layout.right_column_tab_area(RightColumnTab::Diff).unwrap();
@@ -136,7 +136,7 @@ fn diff_rail_dot_has_color_and_clickable_rows_without_a_file_count() {
                 .draw(|frame| crate::tui::render::draw(frame, &state))
                 .unwrap();
             let buffer = terminal.backend().buffer();
-            assert_eq!(tab.height, 7);
+            assert_eq!(tab.height, 6);
             assert!(tab.bottom() <= layout.prompt.y);
             assert_eq!(buffer[(tab.x + 2, tab.y - 1)].symbol(), "─");
             assert_eq!(layout.right_column_tab_at(tab.x + 2, tab.y - 1), None);
@@ -177,7 +177,7 @@ fn diff_rail_dot_switches_to_compact_labels_without_clipping() {
     let mut state = state();
     state.diff.has_unseen_changes = true;
     state.right_column_tab = RightColumnTab::Activity;
-    for height in [6, 31, 32, 34] {
+    for height in [6, 30, 31, 32, 34] {
         let area = Rect::new(0, 0, 100, height);
         let layout = crate::tui::layout::layout_for(area, &state);
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
@@ -192,16 +192,16 @@ fn diff_rail_dot_switches_to_compact_labels_without_clipping() {
         ] {
             let tab_area = layout.right_column_tab_area(tab).unwrap();
             assert!(tab_area.bottom() <= layout.prompt.y);
-            if height < 32 {
+            if height < 31 {
                 assert_eq!(tab_area.height, 1);
                 assert_eq!(buffer[(tab_area.x, tab_area.y)].symbol(), initial);
                 if tab == RightColumnTab::Diff {
                     assert_eq!(buffer[(tab_area.x + 4, tab_area.y)].symbol(), "●");
                 }
             } else if tab == RightColumnTab::Diff {
-                assert_eq!(tab_area.height, 7);
+                assert_eq!(tab_area.height, 6);
                 assert_eq!(buffer[(tab_area.x + 2, tab_area.y)].symbol(), "●");
-                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 2)].symbol(), "D");
+                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 1)].symbol(), "D");
             }
             assert_eq!(
                 layout.right_column_tab_at(tab_area.x, tab_area.bottom() - 1),

@@ -118,7 +118,6 @@ fn right_column_tab_height(tab: RightColumnTab) -> u16 {
     (right_column_tab_label(tab).chars().count() as u16)
         .saturating_add(RIGHT_COLUMN_TAB_VERTICAL_PADDING.saturating_mul(2))
         .saturating_add(u16::from(tab == RightColumnTab::Summary))
-        .saturating_add(u16::from(tab == RightColumnTab::Diff))
 }
 
 fn right_column_rail_height() -> u16 {

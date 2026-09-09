@@ -458,6 +458,9 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             lines.push(padded_row(None));
         }
         for padding in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
+            if tab == RightColumnTab::Diff {
+                continue;
+            }
             if tab == RightColumnTab::Summary
                 && padding + 1 == super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING
             {
