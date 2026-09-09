@@ -7,7 +7,7 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 | Change | Files |
 | --- | --- |
 | Canonical registry, schemas, arguments | `capability.rs`, `contract.rs`, `args.rs` |
-| Provider descriptions | `descriptions.rs`, `../../prompts/tools/` |
+| Provider descriptions | `capability.rs` |
 | Routing and runtime state | `dispatch.rs`, `runtime.rs`, `mod.rs` |
 | Path policy, writes, traversal | `fs.rs`, `workspace.rs`, `fs_cache.rs` |
 | Anchored editing and content search | `hash_edit/`, `grep/`; read their local guides |

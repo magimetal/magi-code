@@ -14,7 +14,6 @@ use super::{
     contract::{
         BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
     },
-    descriptions,
 };
 use crate::config::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 use crate::subagents::{
@@ -90,7 +89,41 @@ impl ToolCapability {
     }
 
     pub(crate) fn description(self) -> &'static str {
-        descriptions::get(self)
+        match self {
+            Self::Read => {
+                "**Tool Name**: `read`\nRead ordered local or internal text resources. Prefer focused local-file reads: provide `offset` and `limit`, or use a line selector, instead of reading an entire file. For local files without a selector, omitting `limit` reads up to 400 lines. Use web open for HTTP(S) URLs. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices."
+            }
+            Self::ViewImage => {
+                "**Tool Name**: `view_image`\nInspect one local image with the configured vision model; provide an absolute path and specific visual details to report."
+            }
+            Self::Bash => {
+                "**Tool Name**: `bash`\nRun non-interactive commands from cwd. For HTTP, use this only for explicit/custom methods, headers, bodies, redirect control, binary/downloads, private/local services, or when the user explicitly requests `bash` or `curl`; prefer dedicated tools when available. Never block or rewrite `curl`. Use `hash_edit` for anchored changes to existing files and `write` for new files or complete replacements instead of shell-based editing. Excessive output can terminate the command."
+            }
+            Self::HashEdit => {
+                "**Tool Name**: `hash_edit`\nEdit existing files using current-session hashline tags and displayed anchors. Read targets without `:raw` first; use `write` for new files."
+            }
+            Self::Write => {
+                "**Tool Name**: `write`\nCreate or fully replace a file, creating parent directories as needed. Use `hash_edit` for anchored changes to existing files."
+            }
+            Self::Grep => {
+                "**Tool Name**: `grep`\nSearch file contents with native bounded search. `patterns` is an OR list (1–8); each item is independently treated as a case-sensitive regex with literal fallback. Results are ranked heuristically by default; use `mode: \"raw\"` for deterministic path/line order. `limit` and `offset` paginate unique primary matching lines; context is optional, does not consume the primary limit, and may be omitted at the output cap. Per-file, scan, traversal, deadline, and output budgets are reported in metadata when results are partial. Use `read` for full source and `ast_grep` for structural searches."
+            }
+            Self::Find => {
+                "**Tool Name**: `find`\nRecursively fuzzy-search file and directory paths, not contents. Ignored and hidden paths are omitted. Use `list_files` for direct children and `grep` or `ast_grep` for content."
+            }
+            Self::ListFiles => {
+                "**Tool Name**: `list_files`\nList up to 1000 sorted names of a directory's direct children. Includes hidden and ignored entries; returns non-symlink regular files by default and also directories when requested. Non-recursive; use `find` for recursive fuzzy path search."
+            }
+            Self::Subagents => {
+                "**Tool Name**: `subagents`\nDelegate independent or parallel work to child agents with self-contained context. Use a listed `identity` for specialized work; the call returns after every task finishes."
+            }
+            Self::Web => {
+                "**Tool Name**: `web`\nResearch public web information and programming documentation. Use search with query or open with url or cached reference. With active openai-codex, search uses the active model and Codex OAuth to return a labeled synthesis with URL citations, not page extracts or cached references. Other providers use Exa search, requiring EXA_API_KEY. URL open fetches public HTTP(S) directly without credentials or an Exa key, returning bounded readable text. No redirects, private networks, JavaScript, or browser interaction. No error fallback between search backends. Cached references last only for this runtime and may be evicted. Unused fields must be omitted or null.\nExa search accepts optional domainFilter (up to 20 bare ASCII domains, 253 characters per domain and 63 per label; prefix '-' to exclude) and recencyFilter (day/week/month/year: publication dates within 1/7/30/365 days from the current UTC date, not crawl freshness). Codex search rejects both filters; omit them. Search limit is a source-count target on Codex, not a guaranteed count. Filters are search-only. Cached open never refreshes. Output supplies no publication/crawl/fetch timestamps, so do not infer freshness."
+            }
+            Self::AstGrep => {
+                "**Tool Name**: `ast_grep`\nSearch source code by AST structure (operation search, the default), or inspect symbols before reading source (operation outline). Search, read-only rewrite previews, and outline are embedded; no CLI installation is needed. Search requires pattern. Outline omits pattern/rewrite, defaults to items structure and view digest (including internal symbols), and returns bounded complete top-level entries with direct members and 1-based ranges. Narrow outline with name regex, symbol_type, items, view, and pub_members. Check partial/truncated metadata; files over byte/tree budgets are skipped. Deadlines are cooperative between bounded library calls. Project configs and custom extractors are disabled. Use grep for literal text, including comments and string contents."
+            }
+        }
     }
 
     fn parameters_json(self) -> Value {
@@ -372,38 +405,6 @@ pub(crate) fn tool_definitions_json_with_dynamic(
 mod tests {
     use super::*;
 
-    fn expected_markdown_description(tool: ToolCapability) -> &'static str {
-        match tool {
-            ToolCapability::Read => include_str!("../../prompts/tools/read.md").trim(),
-            ToolCapability::ViewImage => include_str!("../../prompts/tools/view_image.md").trim(),
-            ToolCapability::Bash => include_str!("../../prompts/tools/bash.md").trim(),
-            ToolCapability::HashEdit => include_str!("../../prompts/tools/hash_edit.md").trim(),
-            ToolCapability::Write => include_str!("../../prompts/tools/write.md").trim(),
-            ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
-            ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
-            ToolCapability::ListFiles => include_str!("../../prompts/tools/list_files.md").trim(),
-            ToolCapability::Subagents => include_str!("../../prompts/tools/subagents.md").trim(),
-            ToolCapability::Web => include_str!("../../prompts/tools/web.md").trim(),
-            ToolCapability::AstGrep => include_str!("../../prompts/tools/ast_grep.md").trim(),
-        }
-    }
-
-    #[test]
-    fn write_prompt_is_exactly_two_non_empty_lines() {
-        let prompt = include_str!("../../prompts/tools/write.md");
-        assert_eq!(
-            prompt,
-            "**Tool Name**: `write`\nCreate or fully replace a file, creating parent directories as needed. Use `hash_edit` for anchored changes to existing files.\n"
-        );
-        assert_eq!(
-            prompt
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .count(),
-            2
-        );
-    }
-
     #[test]
     fn write_schema_matches_prompt_to_schema_contract() {
         let parameters = &ToolCapability::Write.provider_definition_json()["parameters"];
@@ -422,13 +423,6 @@ mod tests {
     }
 
     #[test]
-    fn descriptions_match_bundled_markdown_sources() {
-        for tool in ALL_TOOL_CAPABILITIES {
-            assert_eq!(tool.description(), expected_markdown_description(tool));
-        }
-    }
-
-    #[test]
     fn mvp_definitions_omit_conditional_web_extract_and_routing_references() {
         let definitions = mvp_tool_definitions_json();
         let text = definitions.to_string();
@@ -441,38 +435,6 @@ mod tests {
                 .unwrap()
                 .iter()
                 .all(|definition| definition["name"] != "web_extract")
-        );
-    }
-
-    #[test]
-    fn subagents_prompt_is_exactly_two_non_empty_lines() {
-        let prompt = include_str!("../../prompts/tools/subagents.md");
-        assert_eq!(
-            prompt,
-            "**Tool Name**: `subagents`\nDelegate independent or parallel work to child agents with self-contained context. Use a listed `identity` for specialized work; the call returns after every task finishes.\n"
-        );
-        assert_eq!(
-            prompt
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .count(),
-            2
-        );
-    }
-
-    #[test]
-    fn view_image_prompt_is_exactly_two_non_empty_lines() {
-        let prompt = include_str!("../../prompts/tools/view_image.md");
-        assert_eq!(
-            prompt,
-            "**Tool Name**: `view_image`\nInspect one local image with the configured vision model; provide an absolute path and specific visual details to report.\n"
-        );
-        assert_eq!(
-            prompt
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .count(),
-            2
         );
     }
 

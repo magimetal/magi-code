@@ -54,7 +54,7 @@ Variables are exact and case-sensitive: use `{{has_ripgrep}}`, not `{{ has_ripgr
 
 `{{TOOLS_LIST}}` is unsupported and fails immediately. Runtime facts use bounded local checks, without provider/network calls, credential-file reads, or arbitrary environment variables.
 
-Tool schema descriptions come from compiled `prompts/tools/<tool>.md`, not runtime `$MC_HOME` files. The normal `<Tools>` prompt supplies guidance without enumerating definitions.
+Tool schema descriptions are defined in `src/tools/capability.rs` and compiled into the binary, not loaded from runtime `$MC_HOME` files. The normal `<Tools>` prompt supplies guidance without enumerating definitions.
 
 For `/compact`, override `prompts/compact.md` in the same user prompt directory. Keep session history out of it; the runtime supplies replay items separately.
 

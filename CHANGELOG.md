@@ -15,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Moved built-in tool descriptions into `src/tools/capability.rs` and removed the separate Markdown files without changing provider-visible text.
 - Resize the login modal to 60% × 40%, format Codex authorization instructions, and add Open Browser (Alt-O) and Copy URL buttons. Keep compact terminals usable and expose long URLs through Page Up/Down.
 - Moved Session Files from Summary to Activity, replacing the selected activity detail pane. Click an activity or press Enter to open its scrollable details modal; Escape closes it.
 - Removed curated Git/Cargo output compression and `capabilities.tools.output_compression`. Provider continuations retain captured output; failed-search diagnostics, existing output limits, history compaction, and offline measurement remain unchanged.

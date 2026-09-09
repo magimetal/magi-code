@@ -10,7 +10,6 @@ mod ast_grep;
 mod bash;
 mod capability;
 pub(crate) mod contract;
-mod descriptions;
 pub(crate) mod dispatch;
 mod exa;
 mod find;
