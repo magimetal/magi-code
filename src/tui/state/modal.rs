@@ -316,6 +316,8 @@ pub(crate) enum ThemeSaveState {
 pub(crate) struct ThemePickerState {
     pub(crate) entries: Vec<crate::appearance::ThemeCatalogEntry>,
     pub(crate) filtered_indices: Vec<usize>,
+    pub(crate) active_variant: opaline::ThemeVariant,
+    catalog_initialized: bool,
     pub(crate) query: String,
     pub(crate) query_cursor: usize,
     pub(crate) selected: usize,
@@ -338,6 +340,8 @@ impl ThemePickerState {
         Self {
             entries: Vec::new(),
             filtered_indices: Vec::new(),
+            active_variant: opaline::ThemeVariant::Dark,
+            catalog_initialized: false,
             query: String::new(),
             query_cursor: 0,
             selected: 0,
@@ -366,28 +370,56 @@ impl ThemePickerState {
         clamp_picker_selection(&mut self.selected, item_count);
     }
 
-    fn refilter(&mut self) {
-        let selected_id = self.selected_id();
-        let needle = self.query.to_lowercase();
-        self.filtered_indices = self
+    fn filtered_selection(
+        &self,
+        query: &str,
+        variant: opaline::ThemeVariant,
+    ) -> (Vec<usize>, usize) {
+        let selected_id = self.selected_entry().map(|entry| entry.id.as_str());
+        let needle = query.to_lowercase();
+        let indices: Vec<_> = self
             .entries
             .iter()
             .enumerate()
             .filter(|(_, entry)| {
-                needle.is_empty()
-                    || entry.id.to_lowercase().contains(&needle)
-                    || entry.display_name.to_lowercase().contains(&needle)
+                entry.variant == variant
+                    && (needle.is_empty()
+                        || entry.id.to_lowercase().contains(&needle)
+                        || entry.display_name.to_lowercase().contains(&needle))
             })
             .map(|(index, _)| index)
             .collect();
-        self.selected = selected_id
+        let selected = selected_id
             .and_then(|id| {
-                self.filtered_indices
+                indices
                     .iter()
-                    .position(|index| self.entries.get(*index).is_some_and(|entry| entry.id == id))
+                    .position(|index| self.entries[*index].id == id)
             })
             .unwrap_or(0);
-        self.clamp();
+        (indices, selected)
+    }
+
+    pub(crate) fn selected_id_after_filter(
+        &self,
+        query: &str,
+        variant: opaline::ThemeVariant,
+    ) -> Option<String> {
+        let (indices, selected) = self.filtered_selection(query, variant);
+        indices
+            .get(selected)
+            .map(|index| self.entries[*index].id.clone())
+    }
+
+    pub(crate) fn next_variant(&self) -> opaline::ThemeVariant {
+        match self.active_variant {
+            opaline::ThemeVariant::Dark => opaline::ThemeVariant::Light,
+            opaline::ThemeVariant::Light => opaline::ThemeVariant::Dark,
+        }
+    }
+
+    fn refilter(&mut self) {
+        (self.filtered_indices, self.selected) =
+            self.filtered_selection(&self.query, self.active_variant);
     }
 
     fn set_catalog(
@@ -395,6 +427,13 @@ impl ThemePickerState {
         entries: Vec<crate::appearance::ThemeCatalogEntry>,
         notice: Option<String>,
     ) {
+        if !self.catalog_initialized {
+            self.active_variant = entries
+                .iter()
+                .find(|entry| entry.id == self.preview_theme_id)
+                .map_or(opaline::ThemeVariant::Dark, |entry| entry.variant);
+            self.catalog_initialized = true;
+        }
         self.entries = entries;
         self.loading = false;
         self.error = None;
@@ -886,6 +925,19 @@ impl MissionControlState {
                 .move_selection(amount, down, visible_rows);
         self.clamp_theme_picker_scroll(visible_rows);
         selected
+    }
+
+    pub(crate) fn theme_picker_switch_variant(&mut self) -> bool {
+        let Some(picker) = self.modals.theme_picker.as_mut() else {
+            return false;
+        };
+        if picker.loading || matches!(picker.save_state, ThemeSaveState::Pending) {
+            return false;
+        }
+        picker.active_variant = picker.next_variant();
+        picker.refilter();
+        self.set_scroll_offset(&self.scroll_views.theme_modal, 0);
+        true
     }
 
     pub(crate) fn theme_picker_insert_char(&mut self, ch: char) -> Option<String> {
@@ -2529,4 +2581,49 @@ fn theme_picker_empty_catalog_is_safe() {
     state.open_theme_picker("missing-custom".into(), 1, false, None, Vec::new(), None);
     assert!(state.theme_picker_selected_id().is_none());
     assert!(state.theme_picker_down(0).is_none());
+}
+
+#[test]
+fn theme_picker_opens_current_variant_from_cached_or_initial_async_catalog() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let entries = crate::appearance::ThemeCatalog::load(temp.path()).entries();
+    for loading in [false, true] {
+        let mut state = MissionControlState::default();
+        state.open_theme_picker(
+            "catppuccin-latte".into(),
+            1,
+            loading,
+            Some(7),
+            if loading { Vec::new() } else { entries.clone() },
+            None,
+        );
+        if loading {
+            assert!(!state.theme_picker_switch_variant());
+            assert!(state.theme_picker_insert_char('x').is_none());
+            assert_eq!(state.theme_picker_catalog_request_id(), Some(7));
+            state.set_theme_picker_catalog(entries.clone(), None, 4);
+        }
+        assert_eq!(
+            state.modals.theme_picker.as_ref().unwrap().active_variant,
+            opaline::ThemeVariant::Light
+        );
+        assert_eq!(
+            state.theme_picker_selected_id().as_deref(),
+            Some("catppuccin-latte")
+        );
+
+        state.set_scroll_offset(&state.scroll_views.theme_modal, 3);
+        assert!(state.theme_picker_switch_variant());
+        assert_eq!(state.scroll_offset(&state.scroll_views.theme_modal), 0);
+        state.set_theme_picker_catalog(entries.clone(), None, 4);
+        let picker = state.modals.theme_picker.as_ref().unwrap();
+        assert_eq!(picker.active_variant, opaline::ThemeVariant::Dark);
+        assert!(
+            picker
+                .filtered_indices
+                .iter()
+                .all(|index| picker.entries[*index].variant == opaline::ThemeVariant::Dark)
+        );
+        assert_eq!(state.theme_picker_preview_id(), Some("catppuccin-latte"));
+    }
 }

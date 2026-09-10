@@ -4445,6 +4445,11 @@ pub(super) mod tests {
             app.reap_theme_workers(&mut ui);
             thread::sleep(Duration::from_millis(1));
         }
+        assert!(ui.theme_picker_switch_variant());
+        assert_eq!(
+            ui.modals.theme_picker.as_ref().unwrap().active_variant,
+            opaline::ThemeVariant::Light
+        );
         app.theme_cli_override = true;
         let id = ui.theme_picker_selected_id().unwrap();
         app.preview_theme(&id, &mut ui);
@@ -4463,6 +4468,55 @@ pub(super) mod tests {
                 .unwrap();
         assert_eq!(saved["interface"]["appearance"]["theme"], id);
         assert!(!app.reap_theme_workers(&mut ui));
+    }
+
+    #[test]
+    fn theme_picker_tab_preview_and_empty_search_cancel_restore_opening_theme() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        app.theme_catalog = Some(crate::appearance::ThemeCatalog::load(temp.path()));
+        let opening = app.appearance.theme.id.clone();
+        let mut ui = state::MissionControlState::default();
+        app.open_theme_picker(&mut ui);
+        let action = input::handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &mut ui);
+        let input::InputAction::PreviewTheme(light_id) = action else {
+            panic!("switching to Light must preview its selected theme");
+        };
+        app.preview_theme(&light_id, &mut ui);
+        assert_eq!(app.appearance.theme.id, light_id);
+        assert_eq!(ui.theme_picker_preview_id(), Some(light_id.as_str()));
+
+        for ch in light_id.chars() {
+            if let input::InputAction::PreviewTheme(id) = input::handle_key(
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+                &mut ui,
+            ) {
+                app.preview_theme(&id, &mut ui);
+            }
+        }
+        assert!(matches!(
+            input::handle_key(
+                KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+                &mut ui
+            ),
+            input::InputAction::None
+        ));
+        assert!(ui.theme_picker_selected_id().is_none());
+        app.save_theme(&mut ui);
+        assert!(app.pending_theme_save.is_none());
+        app.preview_theme(&opening, &mut ui);
+        assert_eq!(app.appearance.theme.id, light_id);
+        assert!(matches!(
+            input::handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut ui),
+            input::InputAction::CancelTheme
+        ));
+        app.cancel_theme(&mut ui);
+        assert_eq!(app.appearance.theme.id, opening);
+        assert!(!ui.theme_picker_visible());
+        assert!(app.join_theme_workers_for_cleanup().is_empty());
     }
 
     #[test]

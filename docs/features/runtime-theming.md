@@ -180,7 +180,11 @@ Only direct regular files in the themes directory are considered. Symlinks, non-
 
 ## Picker behavior
 
-In Mission Control, `/theme` opens the picker. Type to search, use the arrows to select, and preview changes live. Enter starts saving the selected ID. Esc restores the exact opening appearance snapshot, installed with a fresh monotonic presentation revision. A failed save leaves the preview and picker available for retry; closing or canceling restores the opening state. Each open shows the cached catalog immediately and starts a background refresh; valid refreshes update the cache, and deleted or repaired custom files appear on the next refresh.
+In Mission Control, `/theme` opens the picker on the current theme’s **Dark** or **Light** tab. Tab or Shift-Tab switches tabs and keeps the search text. Type to search within the active tab; Up/Down previews a theme live. Switching tabs previews the first match. If there are no matches, the last preview stays visible and Enter does nothing.
+
+Themes are grouped by their declared `[meta].variant` (`"dark"` or `"light"`), not their names. Custom themes without a variant appear under Dark.
+
+Enter starts saving the selected ID. Esc restores the exact opening appearance snapshot, installed with a fresh monotonic presentation revision. A failed save leaves the preview and picker available for retry; closing or canceling restores the opening state. Each open shows the cached catalog immediately and starts a background refresh; valid refreshes update the cache, and deleted or repaired custom files appear on the next refresh.
 
 ## Motion and output
 

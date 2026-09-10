@@ -686,9 +686,19 @@ fn apply_modal_command(
             };
             selected.is_some()
         }
-        input::ModalCommand::ThemeInsertChar(ch) => ui_state.theme_picker_insert_char(ch).is_some(),
-        input::ModalCommand::ThemeBackspace => ui_state.theme_picker_backspace().is_some(),
-        input::ModalCommand::ThemeDelete => ui_state.theme_picker_delete().is_some(),
+        input::ModalCommand::ThemeSwitchVariant => ui_state.theme_picker_switch_variant(),
+        input::ModalCommand::ThemeInsertChar(ch) => {
+            ui_state.theme_picker_insert_char(ch);
+            true
+        }
+        input::ModalCommand::ThemeBackspace => {
+            ui_state.theme_picker_backspace();
+            true
+        }
+        input::ModalCommand::ThemeDelete => {
+            ui_state.theme_picker_delete();
+            true
+        }
         input::ModalCommand::ThemeCursorLeft => {
             ui_state.theme_picker_cursor_left();
             true

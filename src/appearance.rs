@@ -103,6 +103,7 @@ struct CatalogTheme {
 pub(crate) struct ThemeCatalogEntry {
     pub(crate) id: String,
     pub(crate) display_name: String,
+    pub(crate) variant: opaline::ThemeVariant,
 }
 
 impl ThemeCatalog {
@@ -133,6 +134,7 @@ impl ThemeCatalog {
             .map(|(id, entry)| ThemeCatalogEntry {
                 id: id.clone(),
                 display_name: entry.display_name.clone(),
+                variant: entry.theme.meta.variant,
             })
             .collect()
     }
@@ -1196,6 +1198,41 @@ mod tests {
         parse_theme_source(source, Some(Path::new("Solarized.toml")))
             .unwrap_or_else(|error| panic!("documented TOML theme is invalid: {error:?}"));
     }
+    #[test]
+    fn catalog_entries_preserve_declared_variants_and_default_custom_dark() {
+        use opaline::ThemeVariant::{Dark, Light};
+
+        let temp = TempDir::new().unwrap();
+        let themes = temp.path().join("themes");
+        fs::create_dir_all(&themes).unwrap();
+        for (filename, source) in [
+            (
+                "Night.toml",
+                complete_theme_source("Midnight")
+                    .replace("variant = \"dark\"", "variant = \"light\""),
+            ),
+            ("Day.toml", complete_theme_source("Daylight")),
+            (
+                "Default.toml",
+                complete_theme_source("Light default").replace("variant = \"dark\"\n", ""),
+            ),
+        ] {
+            fs::write(themes.join(filename), source).unwrap();
+        }
+        let entries = ThemeCatalog::load(temp.path()).entries();
+        for (id, variant) in [
+            ("matrix-green", Dark),
+            ("catppuccin-mocha", Dark),
+            ("catppuccin-latte", Light),
+            ("custom:Night.toml", Light),
+            ("custom:Day.toml", Dark),
+            ("custom:Default.toml", Dark),
+        ] {
+            let entry = entries.iter().find(|entry| entry.id == id).unwrap();
+            assert_eq!(entry.variant, variant, "{id}");
+        }
+    }
+
     use super::*;
     use crate::config::Settings;
     use std::{collections::HashMap, fs, io::Write};

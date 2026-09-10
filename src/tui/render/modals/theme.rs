@@ -1,5 +1,9 @@
 use super::{PICKER_MODAL, draw_modal_panel_with_hotkeys, modal_text_area};
-use crate::tui::state::{MissionControlState, ThemeSaveState};
+use crate::tui::{
+    input::THEME_VARIANT_HELP,
+    modal_container::modal_tab,
+    state::{MissionControlState, ThemeSaveState},
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -14,6 +18,7 @@ const THEME_PICKER_FOOTER_ROWS: u16 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ThemePickerGeometry {
+    tabs: Rect,
     query: Rect,
     list: Rect,
     footer: Rect,
@@ -21,23 +26,28 @@ struct ThemePickerGeometry {
 
 fn theme_picker_geometry(area: Rect) -> Option<ThemePickerGeometry> {
     let inner = modal_text_area(area, "Themes", PICKER_MODAL)?;
-    let query = Rect::new(inner.x, inner.y, inner.width, inner.height.min(1));
-    let list_y = inner.y.saturating_add(1);
-    let footer_y = inner.bottom().saturating_sub(THEME_PICKER_FOOTER_ROWS);
-    let list_bottom = footer_y.max(list_y);
+    let tabs = Rect::new(inner.x, inner.y, inner.width, inner.height.min(1));
+    let query = Rect::new(
+        inner.x,
+        tabs.bottom(),
+        inner.width,
+        inner.bottom().saturating_sub(tabs.bottom()).min(1),
+    );
+    let list_y = query.bottom();
+    let footer_height = inner
+        .bottom()
+        .saturating_sub(list_y)
+        .min(THEME_PICKER_FOOTER_ROWS);
+    let footer_y = inner.bottom().saturating_sub(footer_height);
     let list = Rect::new(
         inner.x,
         list_y,
         inner.width,
-        list_bottom.saturating_sub(list_y),
+        footer_y.saturating_sub(list_y),
     );
-    let footer = Rect::new(
-        inner.x,
-        footer_y,
-        inner.width,
-        inner.height.min(THEME_PICKER_FOOTER_ROWS),
-    );
+    let footer = Rect::new(inner.x, footer_y, inner.width, footer_height);
     Some(ThemePickerGeometry {
+        tabs,
         query,
         list,
         footer,
@@ -52,9 +62,6 @@ pub(crate) fn theme_picker_query_visible(area: Rect) -> bool {
 pub(crate) fn theme_picker_list_area(area: Rect) -> Option<Rect> {
     theme_picker_geometry(area)
         .and_then(|geometry| (geometry.list.height > 0).then_some(geometry.list))
-}
-fn display_query(query: &str) -> &str {
-    query
 }
 
 fn query_window(query: &str, cursor: usize, width: usize) -> (&str, usize) {
@@ -80,29 +87,44 @@ pub(in crate::tui::render) fn draw_theme_picker(
     let Some(picker) = &state.modals.theme_picker else {
         return;
     };
+    let Some(geometry) = theme_picker_geometry(area) else {
+        return;
+    };
     let pending = matches!(picker.save_state, ThemeSaveState::Pending);
+    let mut hotkeys = format!("{THEME_VARIANT_HELP} • [↑/↓] preview • [Enter] save");
+    if hotkeys.width() > usize::from(geometry.footer.width) {
+        hotkeys = format!("{THEME_VARIANT_HELP} • [↑/↓] • [Enter] save");
+    }
     let Some(inner) = draw_modal_panel_with_hotkeys(
         frame,
         area,
         "Themes",
         PICKER_MODAL,
         state.theme,
-        if pending {
-            "Saving theme…"
-        } else {
-            "[↑/↓] preview • [Enter] save"
-        },
+        if pending { "Saving theme…" } else { &hotkeys },
         if pending { None } else { Some("[Esc] close") },
     ) else {
-        return;
-    };
-    let Some(geometry) = theme_picker_geometry(area) else {
         return;
     };
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    let query = display_query(&picker.query);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            modal_tab(
+                "Dark",
+                picker.active_variant == opaline::ThemeVariant::Dark,
+                state.theme,
+            ),
+            modal_tab(
+                "Light",
+                picker.active_variant == opaline::ThemeVariant::Light,
+                state.theme,
+            ),
+        ])),
+        geometry.tabs,
+    );
+    let query = &picker.query;
     let query_width = geometry.query.width.saturating_sub(8) as usize;
     let (visible_query, cursor) = query_window(query, picker.query_cursor, query_width);
     frame.render_widget(
@@ -121,6 +143,12 @@ pub(in crate::tui::render) fn draw_theme_picker(
                 "Theme catalog error: {}",
                 picker.error.as_deref().unwrap_or("unknown error")
             )
+        };
+        frame.render_widget(Paragraph::new(message), content);
+    } else if picker.filtered_indices.is_empty() {
+        let message = match picker.active_variant {
+            opaline::ThemeVariant::Dark => "No matching dark themes",
+            opaline::ThemeVariant::Light => "No matching light themes",
         };
         frame.render_widget(Paragraph::new(message), content);
     } else {
@@ -151,31 +179,36 @@ pub(in crate::tui::render) fn draw_theme_picker(
         frame.render_widget(List::new(items), content);
     }
     let mut footer_y = geometry.footer.y;
-    if let Some(notice) = &picker.notice {
+    if let Some(notice) = &picker.notice
+        && footer_y < geometry.footer.bottom()
+    {
         frame.render_widget(
             Paragraph::new(notice.clone()),
             Rect::new(geometry.footer.x, footer_y, geometry.footer.width, 1),
         );
         footer_y = footer_y.saturating_add(1);
     }
-    if matches!(picker.save_state, ThemeSaveState::Pending) {
+    if matches!(picker.save_state, ThemeSaveState::Pending) && footer_y < geometry.footer.bottom() {
         frame.render_widget(
             Paragraph::new("Saving theme…"),
             Rect::new(geometry.footer.x, footer_y, geometry.footer.width, 1),
         );
-    } else if let ThemeSaveState::Failed(error) = &picker.save_state {
+    } else if let ThemeSaveState::Failed(error) = &picker.save_state
+        && footer_y < geometry.footer.bottom()
+    {
         frame.render_widget(
             Paragraph::new(format!("Save failed: {error}")),
             Rect::new(geometry.footer.x, footer_y, geometry.footer.width, 1),
         );
     }
-    if inner.width > 8 && inner.y < area.bottom() {
-        let cursor_x = inner
+    if geometry.query.width > 8 && geometry.query.height > 0 {
+        let cursor_x = geometry
+            .query
             .x
-            .saturating_add(7)
+            .saturating_add(8)
             .saturating_add(cursor.min(query_width) as u16);
-        if cursor_x < inner.right() {
-            frame.set_cursor_position((cursor_x, inner.y));
+        if cursor_x < geometry.query.right() {
+            frame.set_cursor_position((cursor_x, geometry.query.y));
         }
     }
 }
@@ -197,10 +230,17 @@ mod tests {
                 ThemeCatalogEntry {
                     id: "theme-one".into(),
                     display_name: "Theme One".into(),
+                    variant: opaline::ThemeVariant::Dark,
                 },
                 ThemeCatalogEntry {
                     id: "theme-two".into(),
                     display_name: "Theme Two".into(),
+                    variant: opaline::ThemeVariant::Dark,
+                },
+                ThemeCatalogEntry {
+                    id: "day-theme".into(),
+                    display_name: "Day Theme".into(),
+                    variant: opaline::ThemeVariant::Light,
                 },
             ],
             notice,
@@ -236,6 +276,9 @@ mod tests {
         assert!(text.contains("theme-one"));
         assert!(text.contains("catalog warning"));
         assert!(text.contains("Saving theme"));
+        assert!(text.contains("[Dark]"));
+        assert!(!text.contains("[Esc]"));
+        assert!(!text.contains(THEME_VARIANT_HELP));
     }
 
     #[test]
@@ -247,12 +290,74 @@ mod tests {
     }
 
     #[test]
+    fn theme_picker_tabs_show_only_their_category_and_name_empty_results() {
+        let mut state = state_with_entries(ThemeSaveState::Idle, None);
+        for width in [80, 120] {
+            let text = rendered_text(&state, width, 24);
+            assert!(text.contains("[Dark] Light "));
+            assert!(text.contains("theme-one"));
+            assert!(!text.contains("day-theme"));
+            assert!(text.contains(THEME_VARIANT_HELP));
+            assert!(text.contains("[Enter] save"));
+            assert!(text.contains("[Esc] close"));
+        }
+
+        state.theme_picker_switch_variant();
+        let text = rendered_text(&state, 120, 24);
+        assert!(text.contains(" Dark [Light]"));
+        assert!(text.contains("day-theme"));
+        assert!(!text.contains("theme-one"));
+        state.theme_picker_insert_char('!');
+        assert!(rendered_text(&state, 120, 24).contains("No matching light themes"));
+        state.theme_picker_switch_variant();
+        assert!(rendered_text(&state, 120, 24).contains("No matching dark themes"));
+    }
+
+    #[test]
     fn theme_picker_tiny_area_and_wide_query_cursor_are_safe() {
         let mut state = state_with_entries(ThemeSaveState::Idle, None);
         if let Some(picker) = state.modals.theme_picker.as_mut() {
             picker.query = "界".repeat(100);
             picker.query_cursor = picker.query.len();
         }
-        let _ = rendered_text(&state, 5, 3);
+        for (width, height) in [(5, 3), (12, 5), (20, 8), (40, 12), (80, 24)] {
+            let area = Rect::new(0, 0, width, height);
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| draw_theme_picker(frame, area, &state))
+                .unwrap();
+            if let Some(geometry) = theme_picker_geometry(area) {
+                let inner = modal_text_area(area, "Themes", PICKER_MODAL).unwrap();
+                for row_area in [
+                    geometry.tabs,
+                    geometry.query,
+                    geometry.list,
+                    geometry.footer,
+                ] {
+                    assert_eq!(row_area.intersection(inner), row_area);
+                }
+                assert_eq!(geometry.tabs.bottom(), geometry.query.y);
+                assert_eq!(geometry.query.bottom(), geometry.list.y);
+                assert_eq!(geometry.list.bottom(), geometry.footer.y);
+                let viewport = crate::tui::viewports::key_viewports(area, &state);
+                assert_eq!(
+                    viewport.theme_picker.map(|viewport| viewport.visible_rows),
+                    (geometry.list.height > 0).then_some(geometry.list.height)
+                );
+                assert_eq!(
+                    viewport.theme_query_visible,
+                    geometry.query.width > 0 && geometry.query.height > 0
+                );
+                if geometry.query.width > 8 && geometry.query.height > 0 {
+                    let cursor =
+                        ratatui::backend::Backend::get_cursor_position(terminal.backend_mut())
+                            .unwrap();
+                    assert!(geometry.query.contains(cursor));
+                    let query_width = geometry.query.width - 8;
+                    let visible_wide_chars = query_width.saturating_sub(1) / 2;
+                    assert_eq!(cursor.x, geometry.query.x + 8 + visible_wide_chars * 2);
+                }
+            }
+        }
     }
 }
