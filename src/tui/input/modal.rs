@@ -338,6 +338,20 @@ fn classify_theme_picker_key(
         }
         None => super::InputCommand::display(display),
     };
+    if query_visible && super::keybindings::is_theme_variant_switch_key(key) {
+        let Some(picker) = state
+            .modals
+            .theme_picker
+            .as_ref()
+            .filter(|picker| !picker.loading)
+        else {
+            return super::InputCommand::None;
+        };
+        return preview(
+            picker.selected_id_after_filter(&picker.query, picker.next_variant()),
+            super::DisplayCommand::Modal(super::ModalCommand::ThemeSwitchVariant),
+        );
+    }
     let visible_rows = viewport.map(|viewport| viewport.visible_rows as usize);
     match (key.code, key.modifiers) {
         (KeyCode::Up, KeyModifiers::NONE) => {
@@ -392,7 +406,15 @@ fn classify_theme_picker_key(
                 }),
             )
         }
-        (KeyCode::Enter, KeyModifiers::NONE) if viewport.is_some() => {
+        (KeyCode::Enter, KeyModifiers::NONE)
+            if viewport.is_some()
+                && state
+                    .modals
+                    .theme_picker
+                    .as_ref()
+                    .is_some_and(|picker| !picker.loading)
+                && state.theme_picker_selected_id().is_some() =>
+        {
             super::InputCommand::action(super::InputAction::ConfirmTheme)
         }
         (KeyCode::Esc, KeyModifiers::NONE) => {
@@ -525,37 +547,7 @@ fn theme_selected_id_after_edit(
         }
     }
 
-    let selected_id = picker
-        .filtered_indices
-        .get(picker.selected)
-        .and_then(|index| picker.entries.get(*index))
-        .map(|entry| entry.id.as_str());
-    let needle = query.to_lowercase();
-    let filtered_indices = picker
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| {
-            needle.is_empty()
-                || entry.id.to_lowercase().contains(&needle)
-                || entry.display_name.to_lowercase().contains(&needle)
-        })
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let selected = selected_id
-        .and_then(|id| {
-            filtered_indices.iter().position(|index| {
-                picker
-                    .entries
-                    .get(*index)
-                    .is_some_and(|entry| entry.id == id)
-            })
-        })
-        .unwrap_or(0);
-    filtered_indices
-        .get(selected.min(filtered_indices.len().saturating_sub(1)))
-        .and_then(|index| picker.entries.get(*index))
-        .map(|entry| entry.id.clone())
+    picker.selected_id_after_filter(&query, picker.active_variant)
 }
 
 fn classify_subagent_viewer_key(

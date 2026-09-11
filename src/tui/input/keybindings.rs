@@ -4,6 +4,12 @@ use std::sync::LazyLock;
 
 pub(crate) const REWIND_MODE_KEY: KeyCode = KeyCode::Tab;
 pub(crate) const REWIND_MODE_HELP: &str = "[Tab] mode";
+pub(crate) const THEME_VARIANT_HELP: &str = "[Tab/Shift-Tab] tabs";
+
+pub(super) fn is_theme_variant_switch_key(key: KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+        && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum KeyCommand {
