@@ -33,6 +33,7 @@ secrets.json
 *~
 
 # Local runtime/cache scratch
+/.magi-code/
 /.mc/
 /tmp/
 /temp/
