@@ -786,6 +786,10 @@
         "autocomplete": {
           "$ref": "#/$defs/AutocompleteSettingsSchema"
         },
+        "show_panel_on_startup": {
+          "type": "boolean",
+          "default": true
+        },
         "subagent_card_rows": {
           "type": [
             "integer",

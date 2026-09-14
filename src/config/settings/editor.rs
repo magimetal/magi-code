@@ -45,6 +45,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "capabilities.tools.view_image.vision_model",
     "capabilities.tools.view_image.vision_model.provider",
     "capabilities.tools.view_image.vision_model.model",
+    "interface.tui.show_panel_on_startup",
     "interface.tui.subagent_card_rows",
     "interface.tui.autocomplete.respects_gitignore",
     "knowledge.skills.additional_paths",

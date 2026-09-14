@@ -3344,6 +3344,135 @@ fn visible_tool_blocks_do_not_change_provider_continuation() {
 }
 
 #[test]
+fn ast_grep_outline_repairs_incompatible_arguments_and_accepts_nullable_flat_schema() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        temp.path().join("fixture.rs"),
+        "pub fn workflow_symbol() { println!(\"workflow needle\"); }\n",
+    )
+    .unwrap();
+    let outline = json!({
+        "operation":"outline",
+        "pattern":null,
+        "language":null,
+        "path":null,
+        "rewrite":null,
+        "limit":null,
+        "items":null,
+        "view":null,
+        "name":null,
+        "symbol_type":null,
+        "pub_members":null
+    });
+    let mut invalid_outline = outline.clone();
+    invalid_outline["pattern"] = json!(".*");
+    invalid_outline["rewrite"] = json!("");
+    let mut search = outline.clone();
+    search["operation"] = json!("search");
+    search["pattern"] = json!("println!($ARG)");
+    search["path"] = json!("fixture.rs");
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            tool_call("outline_invalid", "ast_grep", invalid_outline),
+            done(),
+        ],
+        vec![
+            tool_call("outline_repaired", "ast_grep", outline.clone()),
+            done(),
+        ],
+        vec![
+            tool_call("search_after_outline", "ast_grep", search.clone()),
+            done(),
+        ],
+        text_done("final answer"),
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+
+    let output = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .run_print_with_tools(
+            &provider,
+            "outline then structurally search the fixture",
+            Some(&tools),
+            None,
+            temp.path(),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "final answer");
+    assert_eq!(output.tool_results.len(), 3);
+    assert!(!output.tool_results[0].success);
+    let repair = &output.tool_results[0].content;
+    assert!(
+        repair.contains("invalid outline arguments: pattern, rewrite"),
+        "{repair}"
+    );
+    assert!(
+        repair.contains("omit these fields or set them to null"),
+        "{repair}"
+    );
+    assert!(
+        repair.contains(r#"{"operation":"outline","pattern":null,"rewrite":null}"#),
+        "{repair}"
+    );
+    assert!(
+        output.tool_results[1].success,
+        "{}",
+        output.tool_results[1].content
+    );
+    assert!(
+        output.tool_results[2].success,
+        "{}",
+        output.tool_results[2].content
+    );
+    assert!(
+        output.tool_results[1].content.contains("workflow_symbol"),
+        "{}",
+        output.tool_results[1].content
+    );
+    assert!(
+        output.tool_results[2]
+            .content
+            .contains("println!(\"workflow needle\")"),
+        "{}",
+        output.tool_results[2].content
+    );
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 4);
+    for (request_index, call_id) in [
+        (1, "outline_invalid"),
+        (2, "outline_repaired"),
+        (3, "search_after_outline"),
+    ] {
+        assert_eq!(
+            requests[request_index]
+                .tool_results()
+                .last()
+                .unwrap()
+                .call_id,
+            call_id
+        );
+    }
+    assert_eq!(
+        requests[1].tool_results().last().unwrap().output,
+        repair.as_str()
+    );
+
+    let definitions = requests[0].tool_definitions_json();
+    let ast_grep = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|definition| definition["name"] == "ast_grep")
+        .expect("ast_grep provider definition");
+    let validator = jsonschema::validator_for(&ast_grep["parameters"]).unwrap();
+    // The successful, fully populated calls must also be legal for the provider to generate.
+    for arguments in [&outline, &search] {
+        validator.validate(arguments).unwrap();
+    }
+}
+
+#[test]
 fn visible_tool_blocks_capture_two_iterations_in_order() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();

@@ -286,20 +286,36 @@ impl AstGrepArgs {
                 if pattern.is_empty() {
                     anyhow::bail!("pattern must not be empty");
                 }
-                if self.items.is_some()
-                    || self.view.is_some()
-                    || self.name.is_some()
-                    || self.symbol_type.is_some()
-                    || self.pub_members.is_some()
-                {
+                let invalid_fields = [
+                    ("items", self.items.is_some()),
+                    ("view", self.view.is_some()),
+                    ("name", self.name.is_some()),
+                    ("symbol_type", self.symbol_type.is_some()),
+                    ("pub_members", self.pub_members.is_some()),
+                ]
+                .into_iter()
+                .filter_map(|(name, present)| present.then_some(name))
+                .collect::<Vec<_>>();
+                if !invalid_fields.is_empty() {
                     anyhow::bail!(
-                        "items, view, name, symbol_type and pub_members require operation outline"
+                        "invalid search arguments: {}; these fields require operation outline. For search, omit them or set them to null (not empty strings or false). Example: {{\"operation\":\"search\",\"pattern\":\"fn $NAME() {{}}\",\"items\":null,\"view\":null,\"name\":null,\"symbol_type\":null,\"pub_members\":null}}",
+                        invalid_fields.join(", ")
                     );
                 }
             }
             AstGrepOperation::Outline => {
-                if self.pattern.is_some() || self.rewrite.is_some() {
-                    anyhow::bail!("pattern and rewrite are not supported for outline");
+                let invalid_fields = [
+                    ("pattern", self.pattern.is_some()),
+                    ("rewrite", self.rewrite.is_some()),
+                ]
+                .into_iter()
+                .filter_map(|(name, present)| present.then_some(name))
+                .collect::<Vec<_>>();
+                if !invalid_fields.is_empty() {
+                    anyhow::bail!(
+                        "invalid outline arguments: {}; omit these fields or set them to null (not empty strings or placeholder patterns). Example: {{\"operation\":\"outline\",\"pattern\":null,\"rewrite\":null}}",
+                        invalid_fields.join(", ")
+                    );
                 }
                 if !matches!(
                     self.items.as_deref(),

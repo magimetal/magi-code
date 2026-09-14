@@ -18,6 +18,7 @@ fn settings_editor_saves_requested_groups_without_replacing_other_fields() {
     .unwrap();
     let loaded = load_settings_editor(&paths, SettingsScope::Global).unwrap();
     assert!(!loaded.summarizer.auto_start);
+    assert!(loaded.tui.show_panel_on_startup);
     let settings = save_settings_editor(
         &paths,
         SettingsScope::Global,
@@ -44,6 +45,7 @@ fn settings_editor_saves_requested_groups_without_replacing_other_fields() {
                 "capabilities.tools.view_image.vision_model.model",
                 json!("gpt-5.4"),
             ),
+            ("interface.tui.show_panel_on_startup", json!(false)),
             ("interface.tui.subagent_card_rows", json!(8)),
             (
                 "interface.tui.autocomplete.respects_gitignore",
@@ -71,6 +73,8 @@ fn settings_editor_saves_requested_groups_without_replacing_other_fields() {
     assert_eq!(settings.summarizer.reasoning, Some(ThinkingLevel::High));
     assert!(settings.integrations.herdr.enabled);
     assert_eq!(settings.tools.view_image.max_image_bytes, 1024);
+    assert!(!settings.tui.show_panel_on_startup);
+    assert!(!read_settings(&paths).unwrap().tui.show_panel_on_startup);
     assert_eq!(settings.tui.subagent_card_rows(), 8);
     assert!(!settings.file_autocomplete_respects_gitignore);
     assert_eq!(
@@ -88,6 +92,7 @@ fn settings_editor_saves_requested_groups_without_replacing_other_fields() {
     assert_eq!(raw["agent"]["summarizer"]["future"], 2);
     assert_eq!(raw["sessions"]["retention_days"], 17);
     assert_eq!(raw["capabilities"]["tools"]["view_image"]["future"], "keep");
+    assert_eq!(raw["interface"]["tui"]["show_panel_on_startup"], false);
 }
 
 #[test]
@@ -106,6 +111,8 @@ fn settings_editor_rejects_invalid_batches_without_writing() {
         ("agent.compaction.model", json!(" ")),
         ("agent.subagents.execution.max_depth", json!(0)),
         ("capabilities.tools.view_image.max_image_bytes", json!(0)),
+        ("interface.tui.show_panel_on_startup", json!("false")),
+        ("interface.tui.show_panel_on_startup", Value::Null),
         ("interface.tui.subagent_card_rows", json!(51)),
         (
             "providers.streaming.semantic_progress_timeout_seconds",
@@ -143,6 +150,7 @@ fn settings_editor_pins_project_defaults_and_clears_optional_selection() {
         &paths.settings_file,
         serde_json::to_vec(&json!({
             "schema_version": 2,
+            "interface": {"tui": {"show_panel_on_startup": false}},
             "agent": {"summarizer": {"auto_start": true, "model": "global-model"}},
             "capabilities": {"tools": {"view_image": {"vision_model": {
                 "provider": "openai-codex", "model": "global-image"
@@ -164,6 +172,7 @@ fn settings_editor_pins_project_defaults_and_clears_optional_selection() {
         &[
             ("agent.summarizer.model", Value::Null),
             ("agent.summarizer.auto_start", json!(false)),
+            ("interface.tui.show_panel_on_startup", json!(true)),
             ("sessions.titles.enabled", json!(false)),
             (
                 "capabilities.tools.view_image.vision_model.model",
@@ -173,6 +182,14 @@ fn settings_editor_pins_project_defaults_and_clears_optional_selection() {
     )
     .unwrap();
     assert!(!settings.summarizer.auto_start);
+    assert!(settings.tui.show_panel_on_startup);
+    assert!(read_settings(&paths).unwrap().tui.show_panel_on_startup);
+    assert!(
+        !load_settings_editor(&paths, SettingsScope::Global)
+            .unwrap()
+            .tui
+            .show_panel_on_startup
+    );
     assert_eq!(settings.summarizer.model, None);
     assert_eq!(
         settings.tools.view_image.vision_model.unwrap().provider,
@@ -181,6 +198,7 @@ fn settings_editor_pins_project_defaults_and_clears_optional_selection() {
     assert_eq!(fs::read(&paths.settings_file).unwrap(), global_before);
     let raw: serde_json::Value = serde_json::from_slice(&fs::read(local).unwrap()).unwrap();
     assert_eq!(raw["sessions"]["titles"]["enabled"], false);
+    assert_eq!(raw["interface"]["tui"]["show_panel_on_startup"], true);
     assert_eq!(raw["agent"]["summarizer"]["model"], Value::Null);
 }
 

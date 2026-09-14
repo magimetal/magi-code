@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Add themed horizontal scrollbars to all three Diff panes, with Shift+mouse-wheel and native horizontal-wheel/trackpad scrolling to reveal long lines and paths.
+- Added **Show panel on startup** under Settings → Other → Appearance, stored as `interface.tui.show_panel_on_startup`. Defaults to showing the Panel; users can start with it hidden and still show/hide it with Alt-A without changing the saved default.
 
 ### Changed
 
@@ -17,6 +18,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Preserve Diff wheel distance when batching mouse events, keeping gestures in different panes, axes, and directions separate.
+- Allow `null` for unused `ast_grep` arguments so providers that require every field can express valid outline and search calls. Clarify mode-specific instructions and return offending field names with omit-or-null correction examples.
 
 ## [0.81.0] - 2026-09-08
 
