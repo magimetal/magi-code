@@ -148,9 +148,10 @@ impl ToolRuntime {
                 serde_json::from_value::<GrepArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::Find => {
-                self.find(serde_json::from_value::<FindArgs>(arguments)?.validate()?)
-            }
+            ToolCapability::Find => self.find(
+                serde_json::from_value::<FindArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
             ToolCapability::ListFiles => {
                 self.list_files(serde_json::from_value::<ListFilesArgs>(arguments)?.validate()?)
             }

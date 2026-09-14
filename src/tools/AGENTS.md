@@ -25,6 +25,7 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 - Keep provider content separate from local `ToolResultDisplay` data. Preserve cancellation and output-limit reporting across bridges.
 - `skill.rs` reads discovered skills and contained references, not arbitrary files.
 - AST search, read-only rewrite previews, and outline are embedded: no external CLI, project configs, or custom extractors. Preserve bounded reads, bundled outline rules, and cooperative parsing deadlines.
+- `find` passes cancellation and traversal bounds to the shared walker. Keep exact-count/completion flags truthful when deadlines, entry limits, and walk diagnostics overlap; paging a partial scan is not scan resumption.
 
 ## Web routing
 

@@ -19,6 +19,7 @@
 - Keep layout deterministic for the supplied state and rectangle. Guard empty areas and use saturating coordinate/scroll arithmetic.
 - `render_scroll_view_persistent_impl` copies scroll state locally. Do not write widget-adjusted offsets back into application state while drawing.
 - The shared scroll renderer reserves its own gutter and disables native scrollbars so they cannot appear beneath the theme.
+- System-prompt and session-preview text use `render_text_scroll_view_with_theme` to avoid document-sized cell buffers. Keep Ratatui word wrapping and existing trailing-line height semantics; height and wrapped-prefix scans remain intentional.
 - Preserve windowed transcript projection. Card formatting belongs in `../transcript_cards/`; selection overlays belong in `../transcript_projection.rs`.
 - Reuse shared display roles for Markdown, code, diffs, and activity rather than parsing the same content per pane.
 - Modal geometry helpers also serve input hit testing. Update drawing and hit targets together, including tiny areas and list windows.

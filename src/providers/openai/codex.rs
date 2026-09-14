@@ -132,11 +132,11 @@ impl<T> OpenAiCodexProvider<T> {
                 &self.model,
                 self.service_tier.as_deref(),
             ),
-            body: codex_responses_body_with_service_tier(
+            body: Arc::new(codex_responses_body_with_service_tier(
                 &self.model,
                 request,
                 self.service_tier.as_deref(),
-            ),
+            )),
         })
     }
 
@@ -146,7 +146,7 @@ impl<T> OpenAiCodexProvider<T> {
             method: "GET".to_string(),
             url: format!("{CODEX_MODELS_URL}?client_version={CODEX_MODEL_CATALOG_CLIENT_VERSION}"),
             headers: codex_model_catalog_headers(&self.access_token, &account_id),
-            body: Value::Null,
+            body: Arc::new(Value::Null),
         })
     }
 

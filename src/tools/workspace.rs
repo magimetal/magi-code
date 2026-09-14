@@ -24,6 +24,9 @@ pub(super) struct WorkspaceWalkDiagnostics {
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct WorkspaceVisitStatus {
     pub(super) completed: bool,
+    pub(super) entries_visited: usize,
+    pub(super) entry_limit_reached: bool,
+    pub(super) timed_out: bool,
     pub(super) walk_errors: usize,
     pub(super) entries_omitted: usize,
 }
@@ -54,6 +57,12 @@ pub(super) struct WorkspaceWalkOptions<'a> {
     pub(super) cancel_interval: usize,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct WorkspaceWalkBounds {
+    deadline: Option<Instant>,
+    max_entries: Option<usize>,
+}
+
 impl WorkspaceWalker {
     #[cfg(test)]
     pub(super) fn with_forced_diagnostics(walk_errors: usize, entries_omitted: usize) -> Self {
@@ -65,6 +74,7 @@ impl WorkspaceWalker {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn visit_entries<F>(
         &self,
         options: WorkspaceWalkOptions<'_>,
@@ -119,23 +129,23 @@ impl WorkspaceWalker {
     where
         F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
     {
-        self.visit_entries_with_environment_and_deadline(
+        self.visit_entries_with_environment_and_bounds(
             options,
             cancellation,
             environment,
             sorted,
-            None,
+            WorkspaceWalkBounds::default(),
             visitor,
         )
     }
 
-    fn visit_entries_with_environment_and_deadline<F>(
+    fn visit_entries_with_environment_and_bounds<F>(
         &self,
         options: WorkspaceWalkOptions<'_>,
         cancellation: Option<&AgentCancellation>,
         environment: &P4Environment,
         sorted: bool,
-        deadline: Option<Instant>,
+        bounds: WorkspaceWalkBounds,
         mut visitor: F,
     ) -> anyhow::Result<WorkspaceVisitStatus>
     where
@@ -144,17 +154,30 @@ impl WorkspaceWalker {
         if let Some(c) = cancellation {
             c.check()?;
         }
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            return Ok(WorkspaceVisitStatus::default());
+        if bounds
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return Ok(WorkspaceVisitStatus {
+                timed_out: true,
+                ..WorkspaceVisitStatus::default()
+            });
         }
-        let (walker, p4_matcher) = configured_walk(&options, environment, sorted, deadline)?;
+        let (walker, p4_matcher) = configured_walk(&options, environment, sorted, bounds.deadline)?;
         let mut status = WorkspaceVisitStatus {
             completed: true,
             ..WorkspaceVisitStatus::default()
         };
-        for (index, entry) in walker.enumerate() {
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        let max_entries = bounds.max_entries.unwrap_or(usize::MAX);
+        let mut visitor_stopped = false;
+        for (index, entry) in walker.take(max_entries).enumerate() {
+            status.entries_visited = status.entries_visited.saturating_add(1);
+            if bounds
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+            {
                 status.completed = false;
+                status.timed_out = true;
                 break;
             }
             if index % options.cancel_interval.max(1) == 0
@@ -181,13 +204,23 @@ impl WorkspaceWalker {
             }
             if !visitor(path, ty)? {
                 status.completed = false;
+                visitor_stopped = true;
                 break;
             }
+        }
+        if !visitor_stopped
+            && bounds
+                .max_entries
+                .is_some_and(|max_entries| status.entries_visited >= max_entries)
+        {
+            // Do not pull one more directory entry merely to distinguish an exact-boundary
+            // completion. Conservatively report a partial scan at the configured budget.
+            status.completed = false;
+            status.entry_limit_reached = true;
         }
         if let Some(c) = cancellation {
             c.check()?;
         }
-        status.completed &= deadline.is_none_or(|deadline| Instant::now() < deadline);
         if let Some(error) = p4_matcher.take_error() {
             return Err(error);
         }
@@ -218,12 +251,15 @@ impl WorkspaceWalker {
     where
         F: FnMut(PathBuf) -> anyhow::Result<bool>,
     {
-        self.visit_entries_with_environment_and_deadline(
+        self.visit_entries_with_environment_and_bounds(
             options,
             cancellation,
             &P4Environment::process(),
             false,
-            deadline,
+            WorkspaceWalkBounds {
+                deadline,
+                max_entries: None,
+            },
             |path, ty| {
                 if ty.is_file() {
                     visitor(path.to_path_buf())
@@ -231,6 +267,30 @@ impl WorkspaceWalker {
                     Ok(true)
                 }
             },
+        )
+    }
+
+    pub(super) fn visit_entries_with_bounds<F>(
+        &self,
+        options: WorkspaceWalkOptions<'_>,
+        cancellation: Option<&AgentCancellation>,
+        deadline: Instant,
+        max_entries: usize,
+        visitor: F,
+    ) -> anyhow::Result<WorkspaceVisitStatus>
+    where
+        F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
+    {
+        self.visit_entries_with_environment_and_bounds(
+            options,
+            cancellation,
+            &P4Environment::process(),
+            false,
+            WorkspaceWalkBounds {
+                deadline: Some(deadline),
+                max_entries: Some(max_entries),
+            },
+            visitor,
         )
     }
 }
@@ -451,8 +511,10 @@ mod tests {
                 .unwrap()
         };
         assert!(walk(None).completed);
+        assert!(!walk(None).timed_out);
         let status = walk(Some(Instant::now()));
         assert!(!status.completed);
+        assert!(status.timed_out);
         assert_eq!(status.walk_errors, 0);
         assert_eq!(status.entries_omitted, 0);
     }

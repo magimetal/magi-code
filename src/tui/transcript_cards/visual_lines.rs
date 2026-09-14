@@ -1,3 +1,7 @@
+mod streaming;
+#[cfg(test)]
+mod streaming_tests;
+pub(crate) use streaming::StreamingBody;
 mod tables;
 
 use super::{
@@ -31,12 +35,6 @@ use unicode_width::UnicodeWidthStr;
 thread_local! {
     static VISUAL_BLOCK_REBUILDS: Cell<usize> = const { Cell::new(0) };
     static VISUAL_ROW_MEASUREMENTS: Cell<usize> = const { Cell::new(0) };
-    static BODY_LINES_FORMATTED: Cell<usize> = const { Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn take_body_lines_formatted_for_test() -> usize {
-    BODY_LINES_FORMATTED.with(|count| count.replace(0))
 }
 
 #[cfg(test)]
@@ -119,10 +117,9 @@ pub(super) fn visit_visual_lines<T>(
     }
     for span in project_card_spans(state) {
         let block = cached_card_visual_block(state, &span, width);
-        for (line, &rows) in block.lines.iter().zip(&block.line_rows) {
-            if let Some(result) = visit(line, rows) {
-                return Some(result);
-            }
+        if let Some(result) = block.visit_lines(0..block.rows, |line, _, rows, _| visit(line, rows))
+        {
+            return Some(result);
         }
     }
     visit(
@@ -158,7 +155,10 @@ fn visual_lines_with_rows(
         for span in project_card_spans(state) {
             let block = cached_card_visual_block(state, &span, width);
             rows = rows.saturating_add(block.rows);
-            lines.extend(block.lines.iter().cloned());
+            block.visit_lines(0..block.rows, |line, _, _, _| {
+                lines.push(line.clone());
+                None::<()>
+            });
         }
     }
     lines.push(transcript_bottom_padding_visual_line(width, state.theme));
@@ -217,6 +217,11 @@ pub(crate) fn cached_visual_lines_ref(
 
 pub(crate) fn cached_visual_rows(state: &MissionControlState, width: u16) -> usize {
     let width = width.max(1);
+    if state.active_assistant_transcript_index().is_some() {
+        return project_card_spans(state)
+            .map(|span| cached_card_visual_block(state, &span, width).rows)
+            .fold(1usize, usize::saturating_add);
+    }
     let _ = cached_visual_lines_ref(state, width);
     state
         .transcript_cache
@@ -332,36 +337,27 @@ pub(crate) fn visible_visual_lines_windowed(
     let mut byte_base = 0usize;
     let mut copy_line_seen = false;
     for span in project_card_spans(state) {
+        if current_row >= stop_row {
+            break;
+        }
         let block = cached_card_visual_block(state, &span, width);
-        for (line, &rows) in block.lines.iter().zip(&block.line_rows) {
-            if current_row >= stop_row {
-                return VisibleTranscriptVisualLines {
-                    #[cfg(test)]
-                    has_overflow_above: visible_start > 0,
-                    #[cfg(test)]
-                    visual_start_row: visible_start,
-                    lines: visible_lines,
-                    scroll_offset,
-                    scrollbar: TranscriptScrollbarMetrics::new(
-                        current_row,
-                        visible_start,
-                        usize::from(visible_rows),
-                    ),
-                };
-            }
-            let copy_byte_range =
-                advance_copy_byte_range(line, &mut byte_base, &mut copy_line_seen);
-            let next_row = current_row.saturating_add(rows);
-            if next_row > visible_start && current_row < visible_end {
+        byte_base = byte_base.saturating_add(usize::from(copy_line_seen));
+        block.visit_lines(
+            visible_start.saturating_sub(current_row)..visible_end.saturating_sub(current_row),
+            |line, row, _, copy| {
                 if visible_lines.is_empty() {
-                    scroll_offset = visible_start.saturating_sub(current_row);
+                    scroll_offset = visible_start.saturating_sub(current_row + row);
                 }
                 let mut line = line.clone();
-                line.copy_byte_range = copy_byte_range;
+                line.copy_byte_range =
+                    copy.map(|(start, end)| (byte_base + start, byte_base + end));
                 visible_lines.push(line);
-            }
-            current_row = next_row;
-        }
+                None::<()>
+            },
+        );
+        byte_base = byte_base.saturating_add(block.copy_bytes());
+        copy_line_seen = true;
+        current_row = current_row.saturating_add(block.rows);
     }
     append_visible_visual_line_with_rows(
         transcript_bottom_padding_visual_line(width, state.theme),
@@ -568,28 +564,21 @@ fn visible_visual_lines_from_cached_blocks(
     let mut visible_lines = Vec::new();
     let mut scroll_offset = 0usize;
 
-    'blocks: for block in blocks.into_iter().rev() {
-        debug_assert_eq!(block.lines.len(), block.line_rows.len());
-        let next_block_row = current_row.saturating_add(block.rows);
-        if next_block_row <= visible_start {
-            current_row = next_block_row;
-            continue;
+    for block in blocks.into_iter().rev() {
+        if current_row >= visible_end {
+            break;
         }
-        for (visual_line, &rows) in block.lines.iter().zip(&block.line_rows) {
-            let next_row = current_row.saturating_add(rows);
-            if next_row <= visible_start {
-                current_row = next_row;
-                continue;
-            }
-            if current_row >= visible_end {
-                break 'blocks;
-            }
-            if visible_lines.is_empty() {
-                scroll_offset = visible_start.saturating_sub(current_row);
-            }
-            visible_lines.push(visual_line.clone());
-            current_row = next_row;
-        }
+        block.visit_lines(
+            visible_start.saturating_sub(current_row)..visible_end.saturating_sub(current_row),
+            |line, row, _, _| {
+                if visible_lines.is_empty() {
+                    scroll_offset = visible_start.saturating_sub(current_row + row);
+                }
+                visible_lines.push(line.clone());
+                None::<()>
+            },
+        );
+        current_row = current_row.saturating_add(block.rows);
     }
     append_visible_visual_line_with_rows(
         bottom_padding,
@@ -635,7 +624,7 @@ fn cached_card_visual_block(
         0
     };
 
-    {
+    let previous = {
         let mut cache = state.transcript_cache.borrow_mut();
         cache.touch_visual_width(width);
         if let Some(block) = cache
@@ -652,17 +641,47 @@ fn cached_card_visual_block(
         {
             return Arc::clone(block);
         }
-    }
+        if cache
+            .streaming_reuse
+            .as_ref()
+            .is_some_and(|(_, index, _)| *index == cache_index)
+        {
+            cache
+                .streaming_reuse
+                .take()
+                .filter(|(old_width, _, block)| {
+                    *old_width == width
+                        && block.theme_revision == theme_revision
+                        && block.active == active
+                        && block.prepend_blank == prepend_blank
+                        && block.subagent_card_rows == subagent_card_rows
+                })
+                .map(|(_, _, block)| block)
+        } else {
+            None
+        }
+    };
 
     #[cfg(test)]
     VISUAL_BLOCK_REBUILDS.with(|count| count.set(count.get().saturating_add(1)));
     let lines =
         card_visual_lines_uncached(state, &span.card, entry_index, active, width, prepend_blank);
+    let streaming = streaming::is_windowed(&span.card).then(|| {
+        StreamingBody::new(
+            Arc::clone(&span.card),
+            width,
+            state.theme,
+            active,
+            previous.as_ref().and_then(|block| block.streaming.as_ref()),
+        )
+    });
+    drop(previous);
     let line_rows = lines
         .iter()
         .map(|line| visual_line_rows(line, width))
         .collect::<Vec<_>>();
-    let rows = line_rows.iter().copied().sum();
+    let rows =
+        line_rows.iter().copied().sum::<usize>() + streaming.as_ref().map_or(0, |body| body.rows);
     let block = Arc::new(transcript::CachedTranscriptVisualBlock {
         content_marker: span.content_marker,
         theme_revision,
@@ -672,6 +691,7 @@ fn cached_card_visual_block(
         lines,
         line_rows,
         rows,
+        streaming,
     });
     state
         .transcript_cache
@@ -1076,8 +1096,6 @@ fn append_display_body_line(
     body_style: Style,
     width: u16,
 ) {
-    #[cfg(test)]
-    BODY_LINES_FORMATTED.with(|count| count.set(count.get() + 1));
     if let Some(table) = &line.table {
         let available = body_wrap_width(width);
         let indent = available.saturating_sub(1).min(2);
@@ -1119,98 +1137,6 @@ fn append_display_body_line(
     push_wide_assistant_spans(lines, card, spans, true, width, body_style);
 }
 
-fn append_cached_streaming_body(
-    lines: &mut Vec<TranscriptVisualLine>,
-    state: &MissionControlState,
-    card: &TranscriptCard,
-    active: bool,
-    body_style: Style,
-    width: u16,
-) -> bool {
-    if card.role != TranscriptCardRole::Assistant
-        || card.status != TranscriptCardStatus::Running
-        || card.body.len() > transcript::MAX_STREAMING_CACHE_BYTES
-        || !card.children.is_empty()
-        || card.id.entry_index == usize::MAX
-        || card.body_lines.iter().any(|line| line.table.is_some())
-    {
-        return false;
-    }
-    let entry_index = state
-        .transcript_absolute_index(card.id.entry_index)
-        .unwrap_or(card.id.entry_index);
-    let mut retained = {
-        let mut cache = state.transcript_cache.borrow_mut();
-        cache.touch_visual_width(width);
-        let Some(streaming) = cache
-            .streaming
-            .as_mut()
-            .filter(|cached| cached.entry_index == entry_index)
-        else {
-            return false;
-        };
-        // Bound retained padded rows as well as source bytes. Very wide or
-        // newline-heavy bodies use the normal uncached body formatter.
-        if card
-            .body
-            .len()
-            .saturating_add(card.body_lines.len().saturating_mul(usize::from(width)))
-            > transcript::MAX_STREAMING_CACHE_BYTES
-        {
-            streaming.visual_lines.remove(&width);
-            return false;
-        }
-        streaming.visual_lines.remove(&width)
-    }
-    .filter(|cached| {
-        cached.theme_revision == state.theme_revision()
-            && cached.active == active
-            && card.body.starts_with(&cached.completed_prefix)
-    })
-    .unwrap_or_else(|| transcript::CachedStreamingVisualLines {
-        completed_prefix: String::new(),
-        theme_revision: state.theme_revision(),
-        active,
-        lines: Vec::new(),
-    });
-    let previous_lines = retained
-        .completed_prefix
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count();
-    let completed_end = card.body.rfind('\n').map_or(0, |index| index + 1);
-    let completed_lines = card.body[..completed_end]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count();
-    for line in &card.body_lines[previous_lines..completed_lines] {
-        append_display_body_line(
-            &mut retained.lines,
-            card,
-            line,
-            state.theme,
-            body_style,
-            width,
-        );
-    }
-    retained
-        .completed_prefix
-        .push_str(&card.body[retained.completed_prefix.len()..completed_end]);
-    lines.extend(retained.lines.iter().cloned());
-    for line in &card.body_lines[completed_lines..] {
-        append_display_body_line(lines, card, line, state.theme, body_style, width);
-    }
-    state
-        .transcript_cache
-        .borrow_mut()
-        .streaming
-        .as_mut()
-        .expect("streaming projection")
-        .visual_lines
-        .insert(width, retained);
-    true
-}
-
 fn append_card_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
     state: &MissionControlState,
@@ -1235,7 +1161,7 @@ fn append_card_body_lines(
             body_style,
         );
     }
-    if append_cached_streaming_body(lines, state, card, active, body_style, width) {
+    if streaming::is_windowed(card) {
         return;
     }
     if !card.body_lines.is_empty() {

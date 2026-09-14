@@ -133,6 +133,7 @@ pub(crate) struct StreamParser {
     unsafe_chat_tool_call_completion: bool,
     next_tool_call_sequence: u64,
     content_buffer: String,
+    content_search_start: usize,
     thinking_complete: bool,
     gemma_inline_tool_calls_enabled: bool,
     gemma_inline_tool_call_counter: u64,
@@ -1729,6 +1730,44 @@ mod tests {
             ProviderEvent::TextDelta(text) => text.contains("<think>") || text.contains("</think>"),
             _ => false,
         }));
+    }
+
+    #[test]
+    fn chat_completion_long_non_ascii_reasoning_finds_split_close_marker() {
+        let mut parser = StreamParser::default();
+        let reasoning = "界".repeat(4_096);
+        let mut events = Vec::new();
+        for character in reasoning.chars() {
+            let frame = json!({"choices": [{"delta": {"content": character.to_string()}}]});
+            events.extend(parser.push_chunk(&format!("data: {frame}\n\n")).unwrap());
+        }
+        for delta in ["</thi", "nk>答", "案"] {
+            let frame = json!({"choices": [{"delta": {"content": delta}}]});
+            events.extend(parser.push_chunk(&format!("data: {frame}\n\n")).unwrap());
+        }
+        events.extend(parser.push_chunk("data: [DONE]\n\n").unwrap());
+
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::ReasoningSummaryDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            reasoning
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::TextDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            "答案"
+        );
+        assert!(matches!(events.last(), Some(ProviderEvent::Done)));
     }
 
     #[test]

@@ -72,7 +72,7 @@ impl McpConnection {
         }
     }
 
-    fn shutdown(&mut self) {
+    fn shutdown(&self) {
         match self {
             Self::Stdio(connection) => connection.shutdown(),
             Self::Http(connection) => connection.shutdown(),
@@ -304,6 +304,12 @@ impl McpClient {
     }
 
     pub(crate) fn shutdown(&mut self) {
+        self.shutdown_shared();
+    }
+
+    // Request handles share the client, but only transport teardown takes lifecycle locks.
+    // Never wait for active requests before closing: closing must release those requests.
+    pub(crate) fn shutdown_shared(&self) {
         self.connection.shutdown();
     }
 }

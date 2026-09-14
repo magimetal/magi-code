@@ -1119,7 +1119,7 @@ fn codex_model_catalog_request_uses_chatgpt_models_endpoint_and_oauth_headers() 
     assert_eq!(http.headers["originator"], "codex_cli_rs");
     assert_eq!(http.headers["user-agent"], "codex_cli_rs/0.153.2");
     assert_eq!(http.headers["accept"], "application/json");
-    assert_eq!(http.body, Value::Null);
+    assert_eq!(http.body.as_ref(), &Value::Null);
 }
 
 #[test]

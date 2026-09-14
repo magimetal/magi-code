@@ -41,7 +41,7 @@ fn streaming_assistant_renders_markdown_as_plain_text() {
 
     let cards = project_cards(&state);
     assert_eq!(cards[0].status, TranscriptCardStatus::Running);
-    let text = plain_projection(&cards[0].body_lines);
+    let text = visual_text_for_width(&state, 80);
     assert!(text.contains("**bold**"), "{text}");
 }
 

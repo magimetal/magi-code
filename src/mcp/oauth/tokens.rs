@@ -80,7 +80,7 @@ pub(crate) struct TokenProvider {
     inner: Arc<Mutex<TokenProviderInner>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct TokenProviderInner {
     mc_home: PathBuf,
     server_name: String,
@@ -117,11 +117,12 @@ impl TokenProvider {
     }
 
     fn with_inner(&self, force_refresh: bool) -> McpResult<String> {
-        let inner = self
-            .inner
-            .lock()
-            .map_err(|_| McpError::Transport("MCP OAuth token provider lock poisoned".to_string()))?
-            .clone();
+        // Keep shared callers (including session DELETE) behind an in-flight refresh so
+        // rotating refresh tokens are never submitted twice. Disk locks stay confined
+        // to the read/write helpers; MCP requests run after this guard is released.
+        let inner = self.inner.lock().map_err(|_| {
+            McpError::Transport("MCP OAuth token provider lock poisoned".to_string())
+        })?;
         inner.access_token(force_refresh)
     }
 }
@@ -459,3 +460,6 @@ fn discover_token_endpoint(
         select_authorization_server(oauth.authorization_server.as_deref(), protected.as_ref())?;
     Ok(discover_authorization_server(&auth_server, client)?.token_endpoint)
 }
+
+#[cfg(test)]
+mod tests;

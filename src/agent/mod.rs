@@ -65,7 +65,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -476,13 +476,40 @@ struct InitialConversation {
 
 struct PreparedInitialRun<'run> {
     provider_prompt: String,
-    initial_conversation: InitialConversation,
+    session_read_diagnostics: Vec<SessionReadDiagnostic>,
     base_conversation: Arc<[ProviderConversationItem]>,
     prompt_cache_key: Option<String>,
     conversation_id: Option<String>,
     request_projection_cache: RequestTokenProjectionCache,
     session_persistence: SessionPersistence<'run>,
     tool_request_configuration: ToolRequestConfiguration,
+}
+
+// A single-use handoff, never a substitute for current session replay validation.
+struct PreflightRequestProjection {
+    provider_id: String,
+    session_id: String,
+    session_path: PathBuf,
+    replay_generation: u64,
+    request: ProviderRequest,
+    projection: ContextTokenCount,
+}
+
+impl PreflightRequestProjection {
+    fn matching_projection(
+        self,
+        provider_id: &str,
+        request: &ProviderRequest,
+        session: Option<&Session>,
+    ) -> Option<ContextTokenCount> {
+        let session = session?;
+        (self.provider_id == provider_id
+            && self.session_id == session.id()
+            && self.session_path == session.path()
+            && self.replay_generation == session.replay_generation()
+            && self.request == *request)
+            .then_some(self.projection)
+    }
 }
 
 struct PrintTurnState<'run> {
@@ -1078,6 +1105,7 @@ impl AgentSession {
                 None,
                 false,
                 request_sequence,
+                None,
             )
         })
     }
@@ -1103,6 +1131,7 @@ impl AgentSession {
                 Some(steering),
                 false,
                 request_sequence,
+                None,
             )
         })
     }
@@ -1128,6 +1157,7 @@ impl AgentSession {
                 Some(steering),
                 true,
                 request_sequence,
+                None,
             )
         })
     }
@@ -1148,6 +1178,7 @@ impl AgentSession {
             steering,
             defer_final_steering,
             request_sequence,
+            None,
         )
     }
 
@@ -1186,6 +1217,7 @@ impl AgentSession {
             None,
             false,
             request_sequence,
+            None,
         )
     }
 
@@ -1196,13 +1228,14 @@ impl AgentSession {
         steering: Option<AgentSteering>,
         defer_final_steering: bool,
         request_sequence: Arc<AtomicU64>,
+        preflight_projection: Option<PreflightRequestProjection>,
     ) -> anyhow::Result<AgentRunOutput> {
         let cancellation = run.cancellation.clone();
         cancellation.check()?;
 
         let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let request_tools = tool_request_configuration(run.tools);
-        let mut prepared = self.prepare_initial_run(&run, request_tools)?;
+        let mut prepared = self.prepare_initial_run(&run, request_tools, preflight_projection)?;
         self.record_initial_user_input(&mut prepared, &mut run)?;
         let mut tool_execution_expectation = ToolExecutionExpectation::from_request(
             run.prompt,
@@ -1219,10 +1252,7 @@ impl AgentSession {
             }
         }
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());
-        let replay_diagnostics = prepared
-            .initial_conversation
-            .session_read_diagnostics
-            .clone();
+        let replay_diagnostics = std::mem::take(&mut prepared.session_read_diagnostics);
         let provider_prompt = std::mem::take(&mut prepared.provider_prompt);
         let mut state = self.start_print_turn_state(prepared, &run, title_guard, request_sequence);
         let mut ttsr_retry_count = 0_u8;
@@ -1576,6 +1606,7 @@ impl AgentSession {
         &self,
         run: &AgentRunRequest<'run, 'sink>,
         tool_configuration: ToolRequestConfiguration,
+        preflight_projection: Option<PreflightRequestProjection>,
     ) -> anyhow::Result<PreparedInitialRun<'run>> {
         let effective_prompt = run
             .effective_prompt
@@ -1585,25 +1616,38 @@ impl AgentSession {
             .as_deref()
             .unwrap_or(run.prompt)
             .to_string();
-        let initial_conversation =
-            self.build_initial_conversation(&provider_prompt, run.session)?;
-        let base_conversation =
-            Arc::<[ProviderConversationItem]>::from(initial_conversation.conversation.clone());
+        // Always revalidate replay, even when preflight supplied a projection. External
+        // edits, rotation, and fresh diagnostics must be observed before persisting input.
+        let InitialConversation {
+            conversation,
+            session_read_diagnostics,
+        } = self.build_initial_conversation(&provider_prompt, run.session)?;
+        let base_conversation = Arc::<[ProviderConversationItem]>::from(conversation);
         let prompt_cache_key = prompt_cache_key_for_run(run, &self.provider_id, &self.model);
         let conversation_id = run
             .session
             .map(|session| crate::providers::conversation_id_for_session(session.id()));
-        let mut initial_request = self.request_from_conversation_with_configuration(
-            initial_conversation.conversation.clone(),
+        // Transport identity/timeout are applied to the actual turn request, not token input.
+        let initial_request = self.request_from_shared_conversation(
+            Arc::clone(&base_conversation),
+            &[],
             None,
-            prompt_cache_key.as_deref(),
+            None,
             &tool_configuration,
         );
-        if let Some(conversation_id) = conversation_id.as_deref() {
-            initial_request = initial_request.with_conversation_id(conversation_id);
-        }
-        let request_projection_cache =
-            RequestTokenProjectionCache::new_for_request(&self.provider_id, &initial_request);
+        let projection = preflight_projection.and_then(|preflight| {
+            preflight.matching_projection(&self.provider_id, &initial_request, run.session)
+        });
+        let request_projection_cache = match projection {
+            Some(projection) => RequestTokenProjectionCache::new_with_base_projection(
+                &self.provider_id,
+                &self.model,
+                projection,
+            ),
+            None => {
+                RequestTokenProjectionCache::new_for_request(&self.provider_id, &initial_request)
+            }
+        };
         if self.context_budget.enabled {
             self.ensure_request_context_fits(
                 request_projection_cache.initial_projection(),
@@ -1612,7 +1656,7 @@ impl AgentSession {
         }
         Ok(PreparedInitialRun {
             provider_prompt,
-            initial_conversation,
+            session_read_diagnostics,
             base_conversation,
             prompt_cache_key,
             conversation_id,
@@ -2309,6 +2353,31 @@ impl AgentSession {
         Ok(())
     }
 
+    fn project_prompt_for_preflight(
+        &self,
+        prompt: &str,
+        session: &Session,
+        tools: Option<&ToolRuntime>,
+    ) -> anyhow::Result<PreflightRequestProjection> {
+        let initial = self.build_initial_conversation(prompt, Some(session))?;
+        let request = self.request_from_shared_conversation(
+            Arc::from(initial.conversation),
+            &[],
+            None,
+            None,
+            &tool_request_configuration(tools),
+        );
+        let projection = project_provider_request_input_tokens(&self.provider_id, &request);
+        Ok(PreflightRequestProjection {
+            provider_id: self.provider_id.clone(),
+            session_id: session.id().to_string(),
+            session_path: session.path().to_path_buf(),
+            replay_generation: session.replay_generation(),
+            request,
+            projection,
+        })
+    }
+
     fn project_prompt_input_token_count(
         &self,
         prompt: &str,
@@ -2468,18 +2537,19 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tool_configuration: &ToolRequestConfiguration,
     ) -> ProviderRequest {
+        // Stable ordering also permits exact preflight/execution request comparison.
+        let mut disabled_tool_names: Vec<_> = tool_configuration
+            .disabled_tool_names
+            .iter()
+            .cloned()
+            .collect();
+        disabled_tool_names.sort_unstable();
         let mut request = request
             .with_thinking_level(self.thinking_level)
             .with_text_verbosity(self.text_verbosity)
             .with_default_reasoning_summary(self.send_default_reasoning_summary)
             .with_subagents_tool_enabled(tool_configuration.subagents_tool_enabled)
-            .with_disabled_tool_names(
-                tool_configuration
-                    .disabled_tool_names
-                    .iter()
-                    .cloned()
-                    .collect(),
-            )
+            .with_disabled_tool_names(disabled_tool_names)
             .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
         if self.reasoning_updates_enabled {
             request = request.with_reasoning_updates(&self.provider_id);

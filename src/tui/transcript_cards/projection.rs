@@ -19,8 +19,6 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod span_cache;
-#[cfg(test)]
-mod streaming_tests;
 mod subagent_aggregation;
 mod tool_adapters;
 
@@ -98,6 +96,8 @@ pub(crate) struct TranscriptCard {
     pub(crate) title: String,
     pub(crate) metadata: Vec<String>,
     pub(crate) body: String,
+    // Active assistant transcript cards keep this empty: their sanitized body
+    // is wrapped through the viewport index, not a response-sized line vector.
     pub(crate) body_lines: Vec<DisplayLine>,
     pub(crate) children: Vec<TranscriptCardChild>,
     pub(crate) subagent_card: Option<SubagentCardSummary>,
@@ -422,18 +422,22 @@ fn assistant_card(
     state: Option<&MissionControlState>,
 ) -> TranscriptCard {
     let body = transcript::sanitize_preview(body.trim_end_matches('\n'));
-    let body_lines = state
-        .and_then(|state| streaming_assistant_body_lines(state, id.entry_index, &body, streaming))
-        .unwrap_or_else(|| {
-            render(
-                &body,
-                if streaming || plain_first_final {
-                    RenderInputKind::Plain
-                } else {
-                    RenderInputKind::Markdown
-                },
-            )
-        });
+    // Completed hard lines permit validated sparse-index reuse. An unbroken
+    // response has no reusable prefix and benchmarks favor the full formatter.
+    // Sanitize the WHOLE source first: appends can retroactively redact earlier
+    // lines or complete a control sequence. Activity viewers still render fully.
+    let body_lines = if streaming && state.is_some() && body.contains('\n') {
+        Vec::new()
+    } else {
+        render(
+            &body,
+            if streaming || plain_first_final {
+                RenderInputKind::Plain
+            } else {
+                RenderInputKind::Markdown
+            },
+        )
+    };
     TranscriptCard {
         id,
         role: TranscriptCardRole::Assistant,
@@ -453,46 +457,6 @@ fn assistant_card(
         children: Vec::new(),
         subagent_card: None,
     }
-}
-
-fn streaming_assistant_body_lines(
-    state: &MissionControlState,
-    entry_index: usize,
-    body: &str,
-    streaming: bool,
-) -> Option<Vec<DisplayLine>> {
-    let entry_index = state
-        .transcript_absolute_index(entry_index)
-        .unwrap_or(entry_index);
-    let mut cache = state.transcript_cache.borrow_mut();
-    if !streaming || body.len() > transcript::MAX_STREAMING_CACHE_BYTES {
-        if cache
-            .streaming
-            .as_ref()
-            .is_some_and(|cached| cached.entry_index == entry_index)
-        {
-            cache.streaming = None;
-        }
-        return None;
-    }
-    let cached = cache.streaming.get_or_insert_with(Default::default);
-    // Sanitization/redaction can change earlier lines after an append (including
-    // across newlines). Compare sanitized text, never assume a raw append is safe.
-    if cached.entry_index != entry_index || !body.starts_with(&cached.completed_prefix) {
-        *cached = transcript::CachedStreamingTranscript {
-            entry_index,
-            ..Default::default()
-        };
-    }
-    let completed_end = body.rfind('\n').map_or(0, |index| index + 1);
-    let added = &body[cached.completed_prefix.len()..completed_end];
-    cached
-        .completed_lines
-        .extend(added.split_terminator('\n').map(DisplayLine::plain));
-    cached.completed_prefix.push_str(added);
-    let mut lines = cached.completed_lines.clone();
-    lines.extend(render(&body[completed_end..], RenderInputKind::Plain));
-    Some(lines)
 }
 
 fn is_bash_mode_response_card(

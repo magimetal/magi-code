@@ -19,6 +19,7 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 ## Local rules
 
 - Resolve the normal-run provider in preparation; construct it through `../providers/factory.rs`. Keep automatic compaction around the existing request loop.
+- Preflight token projection is a single-use handoff to the first non-compacted execution. Rebuild/validate current replay and compare the complete projection request before reuse; keep fresh diagnostics and invalidate on provider/session/generation changes.
 - Keep stream acceptance in `provider_stream.rs` and terminal partial-text recording in `session_persistence.rs`, not renderers. Accepted assistant text must survive cancellation/failure for replay; a rejected sink delta must not enter accumulated output.
 - Deliver steering at continuation boundaries; acknowledge it only after required persistence succeeds.
 - Review context requires standalone `#diff-changes` in root user input or consumed steering, never implicit loading or subagent/internal prompts. Include unresolved comments once, without bash, changed code or a file list. Reanchor saved paths without scanning the worktree; report tag failures. Persist expanded prompts; resolving/deleting comments cannot rewrite prior messages.

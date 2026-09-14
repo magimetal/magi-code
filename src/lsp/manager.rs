@@ -10,12 +10,36 @@ use crate::{
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, MutexGuard, TryLockError, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 const MAX_UNEXPECTED_FAILURES_PER_SESSION: u8 = 3;
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+fn lock_until<'a, T>(
+    mutex: &'a Mutex<T>,
+    deadline: Instant,
+    cancellation: &AgentCancellation,
+) -> Option<MutexGuard<'a, T>> {
+    loop {
+        if cancellation.is_canceled() || Instant::now() >= deadline {
+            return None;
+        }
+        match mutex.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(TryLockError::Poisoned(_)) => return None,
+            Err(TryLockError::WouldBlock) => {
+                thread::sleep(
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .min(LOCK_POLL_INTERVAL),
+                );
+            }
+        }
+    }
+}
 
 pub(crate) struct LspManager {
     settings: LspSettings,
@@ -47,26 +71,25 @@ struct WatchdogAccess {
 impl WatchdogAccess {
     fn shutdown_idle(&self) {
         let now = Instant::now();
-        let clients = self
+        let entries = self
             .servers
-            .lock()
+            .try_lock()
             .ok()
-            .map(|servers| {
-                servers
-                    .values()
-                    .filter_map(|entry| {
-                        let mut server = entry.lock().ok()?;
-                        if server.client.is_some()
-                            && now.duration_since(server.last_used) >= self.idle_after
-                        {
-                            server.client.take()
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
+            .map(|servers| servers.values().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        let clients = entries
+            .into_iter()
+            .filter_map(|entry| {
+                let mut server = entry.try_lock().ok()?;
+                if server.client.is_some()
+                    && now.duration_since(server.last_used) >= self.idle_after
+                {
+                    server.client.take()
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
         for client in clients {
             client.shutdown();
         }
@@ -147,8 +170,8 @@ impl LspManager {
             return None;
         }
         let route = route_for_path(request.path, &self.settings)?;
-        let server = self.server_entry(route)?;
-        let mut server = server.lock().ok()?;
+        let server = self.server_entry(route, deadline, cancellation)?;
+        let mut server = lock_until(&server, deadline, cancellation)?;
         server.last_used = Instant::now();
         let client = self.client_for(&mut server, deadline, cancellation).ok()?;
         client.drain_pending_notifications();
@@ -207,8 +230,13 @@ impl LspManager {
         }
     }
 
-    fn server_entry(&self, route: LanguageRoute) -> Option<Arc<Mutex<ManagedServer>>> {
-        let mut servers = self.servers.lock().ok()?;
+    fn server_entry(
+        &self,
+        route: LanguageRoute,
+        deadline: Instant,
+        cancellation: &AgentCancellation,
+    ) -> Option<Arc<Mutex<ManagedServer>>> {
+        let mut servers = lock_until(&self.servers, deadline, cancellation)?;
         Some(
             servers
                 .entry(route.server_id.clone())
@@ -230,8 +258,9 @@ impl LspManager {
         &self,
         server: &'a mut ManagedServer,
         deadline: Instant,
-        _cancellation: &AgentCancellation,
+        cancellation: &AgentCancellation,
     ) -> anyhow::Result<&'a mut LspClient> {
+        cancellation.check()?;
         if server.disabled_for_session {
             anyhow::bail!("LSP server disabled for session");
         }
@@ -358,6 +387,8 @@ while True:
     elif method in ('textDocument/didOpen','textDocument/didChange'):
         if mode == 'stale_unversioned':
             continue
+        if mode == 'slow':
+            time.sleep(0.5)
         td = msg['params'].get('textDocument', {{}})
         uri = td.get('uri')
         version = td.get('version')
@@ -460,6 +491,62 @@ while True:
         assert!(second.contains("boom"));
         let server = manager.servers.lock().unwrap()["rust-analyzer"].clone();
         assert_eq!(server.lock().unwrap().unexpected_failures, 0);
+    }
+
+    #[test]
+    fn parallel_edit_diagnostics_do_not_wait_past_their_own_deadline() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("lib.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+        let manager = Arc::new(LspManager::new(
+            settings_with_fake("slow"),
+            temp.path().to_path_buf(),
+        ));
+
+        let first_manager = Arc::clone(&manager);
+        let first_path = path.clone();
+        let first = thread::spawn(move || {
+            first_manager.sync_and_wait_diagnostics(
+                EditDiagnosticsRequest {
+                    path: &first_path,
+                    content: "fn main() { first(); }\n".to_string(),
+                },
+                Instant::now() + Duration::from_secs(2),
+                &AgentCancellation::default(),
+            )
+        });
+
+        let wait_deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let busy = manager
+                .servers
+                .lock()
+                .unwrap()
+                .get("rust-analyzer")
+                .cloned()
+                .is_some_and(|server| server.try_lock().is_err());
+            if busy {
+                break;
+            }
+            assert!(
+                Instant::now() < wait_deadline,
+                "first edit did not acquire LSP server"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let started = Instant::now();
+        let second = manager.sync_and_wait_diagnostics(
+            EditDiagnosticsRequest {
+                path: &path,
+                content: "fn main() { second(); }\n".to_string(),
+            },
+            Instant::now() + Duration::from_millis(50),
+            &AgentCancellation::default(),
+        );
+        assert!(second.is_none());
+        assert!(started.elapsed() < Duration::from_millis(250));
+        assert!(first.join().unwrap().is_some());
     }
 
     #[test]

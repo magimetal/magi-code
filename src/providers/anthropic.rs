@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
     fmt,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 pub(crate) const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -87,13 +87,13 @@ impl<T> AnthropicProvider<T> {
             method: "POST".to_string(),
             url: ANTHROPIC_MESSAGES_URL.to_string(),
             headers: anthropic_headers(&self.api_key, "text/event-stream"),
-            body: anthropic_messages_body_with_cache_ttl(
+            body: Arc::new(anthropic_messages_body_with_cache_ttl(
                 &self.model,
                 request,
                 self.cache_ttl,
                 self.max_output_tokens,
                 self.thinking_level,
-            ),
+            )),
         }
     }
 
@@ -103,7 +103,7 @@ impl<T> AnthropicProvider<T> {
             url: format!("{ANTHROPIC_MODELS_URL}?limit=1000"),
             headers: anthropic_headers(&self.api_key, "application/json"),
 
-            body: Value::Null,
+            body: Arc::new(Value::Null),
         }
     }
 

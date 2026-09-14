@@ -32,6 +32,283 @@ fn agent_prompt_cache_key_session_requests_reuse_bounded_hash() {
 }
 
 #[test]
+fn preflight_projection_preserves_first_request_and_budget() {
+    for (provider_id, model, reasoning_updates) in [
+        ("local-ai", "model", false),
+        ("openai-codex", "gpt-4o", false),
+        ("openai-codex", "gpt-4o", true),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        append_preflight_history(&session, temp.path(), "earlier request");
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        tools.set_tool_enabled("read", false).unwrap();
+        tools.set_tool_enabled("bash", false).unwrap();
+        let agent = AgentSession::from_system_prompt(
+            "system instructions".to_string(),
+            AgentSessionConfig::for_model(model),
+        )
+        .with_provider_id(provider_id)
+        .with_reasoning_updates(reasoning_updates);
+        let preflight = agent
+            .project_prompt_for_preflight("next", &session, Some(&tools))
+            .unwrap();
+        let projection = preflight.projection;
+        let identity = expected_prompt_cache_key_for_session_id(session.id());
+        let expected = preflight
+            .request
+            .to_owned_request()
+            .with_prompt_cache_key(&identity)
+            .with_conversation_id(&identity)
+            .with_semantic_progress_timeout(Duration::from_secs(5));
+        let agent = agent.with_context_budget(ContextBudget {
+            max_tokens: projection.tokens,
+            reserve_tokens: 0,
+            ..ContextBudget::default()
+        });
+        let provider = ScriptedProvider::new(vec![text_done("answer")]);
+        let mut sink = CapturingOutputSink::default();
+        agent
+            .run_print_with_tools_streaming_output_inner(
+                &provider,
+                AgentRunRequest {
+                    session: Some(&session),
+                    tools: Some(&tools),
+                    output_sink: Some(&mut sink),
+                    semantic_progress_timeout: Some(Duration::from_secs(5)),
+                    ..run_request("next", temp.path())
+                },
+                None,
+                false,
+                Arc::new(AtomicU64::new(0)),
+                Some(preflight),
+            )
+            .unwrap();
+
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].to_owned_request(), expected);
+        assert!(
+            requests[0]
+                .messages()
+                .iter()
+                .any(|m| m.content == "earlier request")
+        );
+        assert!(sink.outputs.iter().any(|event| matches!(
+            event,
+            OutputEvent::ContextUsage { current_tokens, source, request_sequence: 0, .. }
+                if *current_tokens == projection.tokens && *source == projection.source
+        )));
+        assert_eq!(
+            session
+                .read_events()
+                .unwrap()
+                .iter()
+                .filter(|event| {
+                    event.event_type == "user_input" && event.payload["text"] == "next"
+                })
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn preflight_projection_rejects_changed_context_before_provider() {
+    for change in [
+        "append",
+        "external rewrite",
+        "rotation",
+        "prompt",
+        "system",
+        "model",
+        "provider",
+        "tools",
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let old_history = "aaaaaaaaaaaaaaaa ".repeat(4_096);
+        let larger_context = "a ".repeat(old_history.len() / 2);
+        append_preflight_history(&session, temp.path(), &old_history);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        tools.set_tool_enabled("read", false).unwrap();
+        let mut agent = AgentSession::from_system_prompt(
+            "system".to_string(),
+            AgentSessionConfig::for_model("gpt-4o"),
+        )
+        .with_provider_id("openai-codex");
+        let preflight = agent
+            .project_prompt_for_preflight("next", &session, Some(&tools))
+            .unwrap();
+        let threshold = preflight.projection.tokens;
+        let mut prompt = "next";
+        match change {
+            "append" => append_preflight_history(&session, temp.path(), &larger_context),
+            "external rewrite" => {
+                let contents = std::fs::read_to_string(session.path()).unwrap();
+                let edited = contents.replace(&old_history, &larger_context);
+                assert_eq!(edited.len(), contents.len());
+                std::fs::write(session.path(), edited).unwrap();
+            }
+            "rotation" => crate::sessions::record_session_compaction(
+                &session,
+                temp.path(),
+                &larger_context,
+                "openai-codex",
+                "gpt-4o",
+                session.read_events().unwrap().len(),
+            )
+            .unwrap(),
+            "prompt" => prompt = &larger_context,
+            "system" => agent = agent.with_appended_system_prompt(&larger_context),
+            "model" => agent = agent.with_model("unknown-model"),
+            "provider" => agent = agent.with_provider_id("local-ai"),
+            "tools" => tools.set_tool_enabled("read", true).unwrap(),
+            _ => unreachable!(),
+        }
+        // Do not refresh the executing agent's replay while computing the reference budget.
+        let current_tokens = agent
+            .clone()
+            .project_prompt_input_tokens(prompt, &session, Some(&tools))
+            .unwrap();
+        assert!(
+            current_tokens > threshold,
+            "{change}: {current_tokens} <= {threshold}"
+        );
+        let agent = agent.with_context_budget(ContextBudget {
+            max_tokens: threshold,
+            reserve_tokens: 0,
+            ..ContextBudget::default()
+        });
+        let before_execution = std::fs::read(session.path()).unwrap();
+        let provider = ScriptedProvider::new(vec![text_done("must not run")]);
+        let error = agent
+            .run_print_with_tools_streaming_output_inner(
+                &provider,
+                AgentRunRequest {
+                    session: Some(&session),
+                    tools: Some(&tools),
+                    ..run_request(prompt, temp.path())
+                },
+                None,
+                false,
+                Arc::new(AtomicU64::new(0)),
+                Some(preflight),
+            )
+            .unwrap_err();
+
+        let budget = error.downcast_ref::<ContextBudgetError>().unwrap();
+        assert_eq!(budget.phase(), ContextBudgetPhase::Initial, "{change}");
+        assert_eq!(budget.estimated_tokens(), current_tokens, "{change}");
+        assert!(provider.requests().is_empty(), "{change}");
+        assert_eq!(
+            std::fs::read(session.path()).unwrap(),
+            before_execution,
+            "{change}"
+        );
+    }
+}
+
+#[test]
+fn preflight_projection_keeps_prompt_snapshot_and_fresh_replay_diagnostics() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    append_preflight_history(&session, temp.path(), "earlier request");
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let effective_prompt = AgentSession::effective_prompt_for_projection(
+        "inspect #git-status",
+        Some(&tools),
+        InvocationMode::Print,
+    );
+    assert!(effective_prompt.contains("success=\"false\""));
+    let preflight = agent
+        .project_prompt_for_preflight(&effective_prompt, &session, Some(&tools))
+        .unwrap();
+
+    // Re-expanding now would produce different git output. Replay must still be
+    // checked independently of that intentionally frozen prompt expansion.
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(temp.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let history = std::fs::read_to_string(session.path()).unwrap();
+    std::fs::write(session.path(), format!("{history}{{not-json}}\n")).unwrap();
+    let provider = ScriptedProvider::new(vec![text_done("answer")]);
+    let mut sink = CapturingOutputSink::default();
+    agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                effective_prompt: Some(&effective_prompt),
+                session: Some(&session),
+                tools: Some(&tools),
+                output_sink: Some(&mut sink),
+                ..run_request("inspect #git-status", temp.path())
+            },
+            None,
+            false,
+            Arc::new(AtomicU64::new(0)),
+            Some(preflight),
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].messages().last().unwrap().content,
+        effective_prompt
+    );
+    assert_eq!(effective_prompt.matches("<context_injections>").count(), 1);
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event, OutputEvent::Diagnostic { level, message }
+            if level == "warning" && message.contains("session replay")
+    )));
+    assert_eq!(
+        session
+            .read_events_tolerant()
+            .unwrap()
+            .events
+            .iter()
+            .filter(|event| {
+                event.event_type == "user_input" && event.payload["text"] == effective_prompt
+            })
+            .count(),
+        1
+    );
+}
+
+fn append_preflight_history(session: &Session, cwd: &Path, text: &str) {
+    for (kind, payload) in [
+        (SessionEventKind::UserInput, json!({"text": text})),
+        (
+            SessionEventKind::AssistantOutput,
+            json!({"text": "earlier answer"}),
+        ),
+        (SessionEventKind::TurnStatus, json!({"status": "completed"})),
+    ] {
+        session
+            .append(&SessionEvent::new_kind(
+                kind,
+                session.id().to_string(),
+                cwd.to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+    }
+}
+
+#[test]
 fn parent_projection_replay_is_reused_by_execution() {
     projection_replay_is_reused_by_execution(crate::output::InvocationMode::Print);
 }

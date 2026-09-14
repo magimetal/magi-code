@@ -2,6 +2,8 @@ pub(in crate::tui) mod activity;
 mod header;
 mod modals;
 mod prompt;
+#[cfg(test)]
+mod text_modal_viewport_tests;
 pub(in crate::tui) mod transcript;
 mod transcript_modal;
 pub(crate) use transcript_modal::TranscriptModal;
@@ -188,6 +190,62 @@ fn render_scroll_view_persistent_impl<W: Widget>(
     );
 }
 
+/// Render plain modal text without allocating a cell buffer for the whole document.
+/// Ratatui still scans the text for its height and wraps the prefix before the viewport.
+fn render_text_scroll_view_with_theme(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    text: &str,
+    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+    theme: MissionControlTheme,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let content_width = scroll_view_content_width(area);
+    // Match ratatui_wrapped_visual_rows, including its final empty line, but borrow
+    // each span. Rendering below deliberately retains Paragraph's string/CRLF rules.
+    let lines = text
+        .split('\n')
+        .map(|line| Line::from(Span::raw(line)))
+        .collect::<Vec<_>>();
+    let content_height = usize_to_u16_saturating(
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .line_count(content_width.max(1)),
+    )
+    .max(area.height);
+    let local_scroll_state = *scroll_state.borrow();
+    let offset = local_scroll_state
+        .offset()
+        .y
+        .min(content_height.saturating_sub(area.height));
+    if content_width > 0 {
+        let viewport = Rect {
+            width: content_width,
+            ..area
+        };
+        // ScrollView copied fresh cells, including blank cells, over the prior frame.
+        frame.render_widget(Clear, viewport);
+        frame.render_widget(
+            Paragraph::new(text)
+                .style(theme.pane())
+                .wrap(ratatui::widgets::Wrap { trim: false })
+                .scroll((offset, 0)),
+            viewport,
+        );
+    }
+    render_scroll_view_gutter_with_theme(
+        frame,
+        area,
+        content_width,
+        content_height,
+        offset,
+        None,
+        theme,
+    );
+}
+
 fn render_prepared_scroll_view_with_theme(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -213,6 +271,26 @@ fn render_prepared_scroll_view_with_theme(
             scroll_state,
         );
     }
+    render_scroll_view_gutter_with_theme(
+        frame,
+        area,
+        content_width,
+        content_height,
+        scroll_state.offset().y,
+        scrollbar_metrics,
+        theme,
+    );
+}
+
+fn render_scroll_view_gutter_with_theme(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    content_width: u16,
+    content_height: u16,
+    offset: u16,
+    scrollbar_metrics: Option<(usize, usize, usize)>,
+    theme: MissionControlTheme,
+) {
     let gutter = Rect::new(
         area.x.saturating_add(content_width),
         area.y,
@@ -224,7 +302,7 @@ fn render_prepared_scroll_view_with_theme(
     let max_scroll = content_height.saturating_sub(area.height);
     let (content_length, position, viewport_length) = scrollbar_metrics.unwrap_or((
         usize::from(max_scroll) + 1,
-        usize::from(scroll_state.offset().y.min(max_scroll)),
+        usize::from(offset.min(max_scroll)),
         usize::from(area.height),
     ));
     render_scrollbar_with_theme(

@@ -33,10 +33,14 @@ type PendingMap = Arc<Mutex<HashMap<RequestId, SyncSender<McpResult<Value>>>>>;
 pub(crate) struct StdioConnection {
     transport: McpStdioTransport,
     pending: PendingMap,
-    reader_thread: Option<JoinHandle<()>>,
-    reader_done: Option<Receiver<()>>,
+    reader: Mutex<Option<StdioReader>>,
     timeout: Duration,
     closed: Arc<AtomicBool>,
+}
+
+struct StdioReader {
+    thread: JoinHandle<()>,
+    done: Receiver<()>,
 }
 
 impl StdioConnection {
@@ -103,8 +107,10 @@ impl StdioConnection {
         Ok(Self {
             transport,
             pending,
-            reader_thread: Some(reader_thread),
-            reader_done: Some(reader_done),
+            reader: Mutex::new(Some(StdioReader {
+                thread: reader_thread,
+                done: reader_done,
+            })),
             timeout: Duration::from_secs(
                 config
                     .timeout
@@ -122,21 +128,29 @@ impl StdioConnection {
         cancellation: Option<&crate::cancellation::AgentCancellation>,
     ) -> McpResult<Value> {
         let started = std::time::Instant::now();
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(McpError::Transport("MCP server is closed".to_string()));
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
         }
-        let (sender, receiver) = mpsc::sync_channel(1);
-        self.pending
-            .lock()
-            .map_err(|_| McpError::Transport("pending request map poisoned".to_string()))?
-            .insert(id.clone(), sender);
         let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, params))
             .map_err(McpError::transport)?;
-        if let Err(error) = self.transport.writer().write(
-            &encode_message(&message)?,
-            started + self.timeout,
-            cancellation,
-        ) {
+        let encoded = encode_message(&message)?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| McpError::Transport("pending request map poisoned".to_string()))?;
+            // Pair admission with the drain on close so a request cannot miss failure delivery.
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(McpError::Transport("MCP server is closed".to_string()));
+            }
+            pending.insert(id.clone(), sender);
+        }
+        if let Err(error) =
+            self.transport
+                .writer()
+                .write(&encoded, started + self.timeout, cancellation)
+        {
             let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
             self.close_after_inflight_failure();
             return Err(if started.elapsed() >= self.timeout {
@@ -178,6 +192,9 @@ impl StdioConnection {
     }
 
     pub(crate) fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(McpError::Transport("MCP server is closed".to_string()));
+        }
         let message = serde_json::to_value(JsonRpcNotification::new(method, params))
             .map_err(McpError::transport)?;
         let result = self
@@ -197,11 +214,11 @@ impl StdioConnection {
 
     fn close_after_inflight_failure(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        self.transport.terminate();
         fail_pending(
             &self.pending,
             McpError::Transport("MCP server closed after in-flight request failure".to_string()),
         );
+        self.transport.terminate();
     }
 
     #[cfg(test)]
@@ -209,14 +226,22 @@ impl StdioConnection {
         self.transport.is_running()
     }
 
-    pub(crate) fn shutdown(&mut self) {
+    pub(crate) fn shutdown(&self) {
+        // Only shutdown uses this lock; request cancellation never waits for reader joins.
+        let mut reader = self
+            .reader
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.closed.store(true, Ordering::SeqCst);
+        fail_pending(
+            &self.pending,
+            McpError::Transport("MCP server closed".to_string()),
+        );
         self.transport.shutdown();
-        if let Some(handle) = self.reader_thread.take()
-            && let Some(receiver) = self.reader_done.take()
-        {
-            match receiver.recv_timeout(PIPE_READER_JOIN_TIMEOUT) {
+        if let Some(reader) = reader.take() {
+            match reader.done.recv_timeout(PIPE_READER_JOIN_TIMEOUT) {
                 Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    let _ = handle.join();
+                    let _ = reader.thread.join();
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     // ponytail: Rust JoinHandle has no timeout; detach reader if escaped descendant keeps stdout open.
@@ -244,7 +269,7 @@ pub(crate) struct McpStdioTransport {
     child: Arc<Mutex<Child>>,
     stdin: Arc<ChildPipeWriter>,
     stdout: Option<BufReader<ChildStdout>>,
-    stderr_receiver: Option<PipeReaderHandle>,
+    stderr_receiver: Mutex<Option<PipeReaderHandle>>,
 }
 
 #[derive(Clone)]
@@ -310,7 +335,7 @@ impl McpStdioTransport {
             child: Arc::new(Mutex::new(child)),
             stdin: Arc::new(stdin),
             stdout: Some(BufReader::new(stdout)),
-            stderr_receiver: Some(stderr_receiver),
+            stderr_receiver: Mutex::new(Some(stderr_receiver)),
         })
     }
 
@@ -343,9 +368,13 @@ impl McpStdioTransport {
             .is_none()
     }
 
-    pub(crate) fn shutdown(&mut self) {
+    pub(crate) fn shutdown(&self) {
+        let mut receiver = self
+            .stderr_receiver
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         self.terminate();
-        if let Some(receiver) = self.stderr_receiver.take() {
+        if let Some(receiver) = receiver.take() {
             let _ = recv_pipe_reader_with_timeout(receiver);
         }
     }
@@ -519,7 +548,7 @@ mod tests {
         );
         assert!(!transport.is_running());
 
-        let mut transport = McpStdioTransport::spawn(&config).unwrap();
+        let transport = McpStdioTransport::spawn(&config).unwrap();
         let writer = transport.writer();
         let _guard = writer.lock().unwrap();
 
@@ -619,7 +648,7 @@ mod tests {
             ],
             Some(1),
         );
-        let mut connection = StdioConnection::connect(&config).unwrap();
+        let connection = StdioConnection::connect(&config).unwrap();
         let started = Instant::now();
 
         connection.shutdown();

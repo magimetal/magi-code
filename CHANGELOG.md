@@ -9,6 +9,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Separate `/theme` into Dark and Light tabs. Open on the current theme’s tab, switch with Tab or Shift-Tab, and search within the active tab while keeping live previews.
+- Reduce repeated request preparation by sharing conversation and HTTP-body storage, reusing validated preflight token counts, and scanning only new Chat Completions reasoning-delimiter candidates.
+- Reduce multiline streaming transcript work with validated completed-prefix indexes and viewport-only row formatting; retain full formatting for unbroken responses. Render system-prompt and session-preview text without document-sized cell buffers.
+- Allow calls to the same MCP server to overlap while keeping connection teardown exclusive and shared OAuth token refresh serialized.
+
+### Fixed
+
+- Make `find` cancellable and limit traversal to 100,000 entries and a cooperative 10-second deadline, with explicit partial-scan and count metadata.
+- Honor edit-diagnostics deadlines and cancellation while waiting for LSP server locks; skip busy servers during idle maintenance.
+
+### Documentation
+
+- Document performance repair boundaries, synthetic render comparisons, and the separate pre-existing long-JSON-secret streaming-redaction follow-up.
 
 ## [0.81.0] - 2026-09-08
 

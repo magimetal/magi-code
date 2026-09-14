@@ -31,6 +31,8 @@ pub(crate) struct CachedTranscriptVisualBlock {
     pub(crate) lines: Vec<crate::tui::transcript_cards::TranscriptVisualLine>,
     pub(crate) line_rows: Vec<usize>,
     pub(crate) rows: usize,
+    // Streaming blocks keep only their chrome plus a bounded sparse body index.
+    pub(crate) streaming: Option<crate::tui::transcript_cards::StreamingBody>,
 }
 
 #[derive(Debug, Clone)]
@@ -62,24 +64,7 @@ pub(crate) struct CachedTranscriptHistoryIndex {
     pub(crate) cumulative_rows: Vec<usize>,
 }
 
-// Only the currently projected streaming assistant is retained, independently of
-// revision-evicted cards. Whole-input sanitization still precedes every reuse.
-#[derive(Debug, Default)]
-pub(crate) struct CachedStreamingTranscript {
-    pub(crate) entry_index: usize,
-    pub(crate) completed_prefix: String,
-    pub(crate) completed_lines: Vec<crate::rendering::DisplayLine>,
-    pub(crate) visual_lines: HashMap<u16, CachedStreamingVisualLines>,
-}
-
-#[derive(Debug)]
-pub(crate) struct CachedStreamingVisualLines {
-    pub(crate) completed_prefix: String,
-    pub(crate) theme_revision: u64,
-    pub(crate) active: bool,
-    pub(crate) lines: Vec<crate::tui::transcript_cards::TranscriptVisualLine>,
-}
-
+// Sparse cursor storage per retained width, independent of response size.
 pub(crate) const MAX_STREAMING_CACHE_BYTES: usize = 256 * 1024;
 
 const MAX_TRANSCRIPT_WIDTH_CACHES: usize = 4;
@@ -93,8 +78,10 @@ pub(crate) struct TranscriptRenderCache {
     pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
     pub(crate) visual_lines: HashMap<u16, CachedTranscriptVisualLines>,
     pub(crate) visual_blocks: HashMap<u16, BTreeMap<usize, Arc<CachedTranscriptVisualBlock>>>,
+    // One active body handoff across revision eviction, shared with the live
+    // block until then. Never retain a chain of historical response copies.
+    pub(crate) streaming_reuse: Option<(u16, usize, Arc<CachedTranscriptVisualBlock>)>,
     pub(crate) history_indices: HashMap<u16, CachedTranscriptHistoryIndex>,
-    pub(crate) streaming: Option<CachedStreamingTranscript>,
     visual_widths: VecDeque<u16>,
 }
 
@@ -102,16 +89,13 @@ impl TranscriptRenderCache {
     pub(crate) fn clear(&mut self) {
         self.clear_visual_projection();
         self.cards.clear();
-        self.streaming = None;
     }
 
     pub(crate) fn clear_visual_projection(&mut self) {
         self.clear_visual_aggregates();
         self.visual_blocks.clear();
+        self.streaming_reuse = None;
         self.visual_widths.clear();
-        if let Some(streaming) = &mut self.streaming {
-            streaming.visual_lines.clear();
-        }
     }
 
     pub(crate) fn clear_visual_aggregates(&mut self) {
@@ -145,8 +129,12 @@ impl TranscriptRenderCache {
             self.visual_lines.remove(&evicted_width);
             self.visual_blocks.remove(&evicted_width);
             self.history_indices.remove(&evicted_width);
-            if let Some(streaming) = &mut self.streaming {
-                streaming.visual_lines.remove(&evicted_width);
+            if self
+                .streaming_reuse
+                .as_ref()
+                .is_some_and(|(width, _, _)| *width == evicted_width)
+            {
+                self.streaming_reuse = None;
             }
         }
         self.visual_widths.push_back(width);
@@ -160,6 +148,15 @@ impl TranscriptRenderCache {
     ) {
         let width = width.max(1);
         self.touch_visual_width(width);
+        if block.streaming.is_some() {
+            self.streaming_reuse = Some((width, entry_index, Arc::clone(&block)));
+        } else if self
+            .streaming_reuse
+            .as_ref()
+            .is_some_and(|(_, index, _)| *index == entry_index)
+        {
+            self.streaming_reuse = None;
+        }
         self.visual_blocks
             .entry(width)
             .or_default()
@@ -185,14 +182,12 @@ impl TranscriptRenderCache {
     }
 
     pub(crate) fn evict_front(&mut self, old_base: usize, drained: usize) {
-        self.evict_cards(old_base..old_base.saturating_add(drained));
-        if self
-            .streaming
-            .as_ref()
-            .is_some_and(|streaming| streaming.entry_index < old_base.saturating_add(drained))
-        {
-            self.streaming = None;
+        if self.streaming_reuse.as_ref().is_some_and(|(_, index, _)| {
+            (old_base..old_base.saturating_add(drained)).contains(index)
+        }) {
+            self.streaming_reuse = None;
         }
+        self.evict_cards(old_base..old_base.saturating_add(drained));
     }
 }
 

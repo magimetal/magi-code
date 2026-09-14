@@ -20,8 +20,11 @@ use crate::providers::{
 };
 use crate::tools::mvp_tool_definitions_json;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[derive(Debug, Clone)]
 struct NoopTransport;
@@ -298,7 +301,7 @@ fn stream_with_transport_returns_stream_parser_errors() {
         method: "POST".to_string(),
         url: "https://provider.test/v1/chat/completions".to_string(),
         headers: BTreeMap::new(),
-        body: Value::Null,
+        body: Arc::new(Value::Null),
     };
 
     let error = stream_with_transport(
@@ -575,7 +578,7 @@ fn custom_responses_catalog_request_still_targets_models() {
     assert_eq!(http.url, "http://localhost:8080/v1/models");
     let expected_bearer = ["Bearer", "runtime-key"].join(" ");
     assert_eq!(http.headers["authorization"], expected_bearer);
-    assert_eq!(http.body, Value::Null);
+    assert_eq!(http.body.as_ref(), &Value::Null);
 }
 
 #[test]
@@ -862,7 +865,7 @@ fn model_catalog_failure_body_is_bounded() {
         method: "GET".to_string(),
         url,
         headers: BTreeMap::new(),
-        body: Value::Null,
+        body: Arc::new(Value::Null),
     };
 
     let error = fetch_model_catalog_response_text_cancellable(
@@ -895,7 +898,7 @@ fn model_catalog_send_error_sanitizes_credential_url() {
         method: "GET".to_string(),
         url: format!("http://user:password@127.0.0.1:9/v1/models?api_key={secret}#frag"),
         headers: BTreeMap::new(),
-        body: Value::Null,
+        body: Arc::new(Value::Null),
     };
 
     let error = fetch_model_catalog_response_text_cancellable(
@@ -944,7 +947,7 @@ fn model_catalog_success_body_is_bounded() {
         method: "GET".to_string(),
         url,
         headers: BTreeMap::new(),
-        body: Value::Null,
+        body: Arc::new(Value::Null),
     };
 
     let error = fetch_model_catalog_response_text_cancellable(
@@ -986,7 +989,7 @@ fn model_catalog_fetch_observes_cancellation_during_header_wait() {
         method: "GET".to_string(),
         url,
         headers: BTreeMap::new(),
-        body: Value::Null,
+        body: Arc::new(Value::Null),
     };
     let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
         AgentCancellation::default().child_token();

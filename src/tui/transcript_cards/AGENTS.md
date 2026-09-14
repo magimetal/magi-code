@@ -17,6 +17,7 @@
 - Preserve source/activity ids for navigation and cache identity without turning cards into session records.
 - Wrapping must respect grapheme boundaries and terminal display columns. Copy mapping must agree with visual wrapping, including narrow panes.
 - Window visible history and reuse cached projections rather than rebuilding every card per frame.
+- Multiline streaming bodies use bounded sparse cursors in `visual_lines/streaming.rs`; unbroken text keeps full formatting. Sanitize the whole source and compare completed prefixes exactly before reusing measured checkpoints. Measure non-ASCII generated lines with Ratatui; grapheme width alone can undercount terminal rows. Copy/navigation use those measured heights too.
 - Use shared rendering roles and tool adapters. Both visible and copied text must be sanitized/redacted; copy must not reveal hidden metadata or control sequences.
 - Main-transcript images reserve fixed non-copyable rows after card text. Preserve source row indices when clipping; do not resize the remaining fragment when its top scrolls away. Activity/subagent viewers remain text-only.
 - Projection must not mutate source transcript rows. Cache reuse must still let final events rebuild meaningful content after dropped previews.
