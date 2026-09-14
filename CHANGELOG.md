@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Simplify the `web` tool description by removing backend implementation details and duplicated parameter guidance while preserving usage constraints and result caveats.
+
 ## [0.82.0] - 2026-09-13
 
 ### Added
