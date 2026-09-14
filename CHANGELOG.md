@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Keep subagent replies in activity-tree order around tool calls, so final answers appear after the tools instead of updating an earlier reply. Restore complete reply previews when streaming updates are dropped.
 - Preserve Diff wheel distance when batching mouse events, keeping gestures in different panes, axes, and directions separate.
 - Allow `null` for unused `ast_grep` arguments so providers that require every field can express valid outline and search calls. Clarify mode-specific instructions and return offending field names with omit-or-null correction examples.
 

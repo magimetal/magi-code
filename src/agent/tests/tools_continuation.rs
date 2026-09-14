@@ -2143,7 +2143,7 @@ fn subagents_final_result_is_sent_to_parent_continuation() {
 }
 
 #[test]
-fn subagent_activity_finishes_tools_before_assistant_finished() {
+fn subagent_activity_keeps_replies_in_order_around_tools() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "child file text").unwrap();
     let provider = Arc::new(ParentSubagentMixedToolProvider {
@@ -2192,39 +2192,80 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
         .unwrap();
 
     let events = sink.sender_events.lock().unwrap();
-    let assistant_started = events
+    let assistants = events
         .iter()
-        .position(|event| {
-            matches!(
-                event,
-                ActivityEvent::Started {
-                    kind: ActivityKind::Assistant,
-                    ..
-                }
-            )
+        .enumerate()
+        .filter_map(|(index, event)| match event {
+            ActivityEvent::Started {
+                id,
+                kind: ActivityKind::Assistant,
+                ..
+            } => Some((index, id)),
+            _ => None,
         })
-        .expect("assistant started");
-    let assistant_delta = events
+        .collect::<Vec<_>>();
+    assert_eq!(
+        assistants.len(),
+        2,
+        "each child reply needs its own activity"
+    );
+    assert_ne!(assistants[0].1, assistants[1].1);
+
+    let tool_started = events
         .iter()
-        .position(|event| matches!(event, ActivityEvent::Delta { preview, .. } if preview == "child will read"))
-        .expect("assistant delta");
-    let tool_preview = events
-        .iter()
-        .position(|event| matches!(event, ActivityEvent::ToolResultDetail { id, .. } if id.as_str().contains("child_read")))
-        .expect("child tool final detail");
+        .position(|event| matches!(event, ActivityEvent::Started { id, kind: ActivityKind::Tool, .. } if id.as_str().ends_with("/child_read")))
+        .expect("child tool started");
     let tool_finished = events
         .iter()
-        .position(|event| matches!(event, ActivityEvent::Finished { id, .. } if id.as_str().contains("child_read")))
+        .position(|event| matches!(event, ActivityEvent::Finished { id, .. } if id.as_str().ends_with("/child_read")))
         .expect("child tool finished");
-    let assistant_finished = events
-        .iter()
-        .position(|event| matches!(event, ActivityEvent::Finished { id, .. } if id.as_str().ends_with("/assistant")))
-        .expect("assistant finished");
+    for ((started, id), text) in assistants.iter().zip(["child will read", " child done"]) {
+        let preview = events
+            .iter()
+            .position(|event| matches!(event, ActivityEvent::FinalPreview { id: event_id, preview, .. } if event_id == *id && preview == text))
+            .expect("complete child reply is recoverable without streaming deltas");
+        let finished = events
+            .iter()
+            .position(|event| matches!(event, ActivityEvent::Finished { id: event_id, status: ActivityStatus::Success, .. } if event_id == *id))
+            .expect("child reply finished");
+        assert!(*started < preview && preview < finished);
+        if *id == assistants[0].1 {
+            assert!(finished < tool_started);
+        } else {
+            assert!(tool_finished < *started);
+        }
+    }
 
-    assert!(assistant_started < assistant_delta);
-    assert!(assistant_delta < tool_preview);
-    assert!(tool_finished < assistant_finished);
-    assert!(tool_preview < assistant_finished);
+    // Exercise the actual tree projection both normally and with best-effort
+    // streaming previews dropped, as can happen while the UI is busy.
+    for drop_deltas in [false, true] {
+        let mut state = crate::tui::state::MissionControlState::default();
+        for event in events.iter() {
+            if drop_deltas && matches!(event, ActivityEvent::Delta { .. }) {
+                continue;
+            }
+            state.apply_activity_event(event.clone());
+        }
+        let parent = state.nodes[assistants[0].1].parent_id.clone().unwrap();
+        state.expanded.extend(state.nodes.keys().cloned());
+        let visible = state.visible_activity_ids();
+        let replies_and_tools = visible
+            .iter()
+            .map(|id| &state.nodes[id])
+            .filter(|node| node.parent_id.as_ref() == Some(&parent))
+            .map(|node| (&node.kind, node.preview.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(replies_and_tools.len(), 3);
+        assert_eq!(
+            replies_and_tools[0],
+            (&ActivityKind::Assistant, "child will read")
+        );
+        assert_eq!(replies_and_tools[1].0, &ActivityKind::Tool);
+        assert_eq!(
+            replies_and_tools[2],
+            (&ActivityKind::Assistant, " child done")
+        );
+    }
 }
 
 #[test]

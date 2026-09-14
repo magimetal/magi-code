@@ -392,6 +392,10 @@ fn subagent_activity_sink_retains_terminal_and_usage_events_after_cancel() {
     sink.assistant_delta("partial").unwrap();
     handle.cancel();
     sink.assistant_delta("late").unwrap();
+    sink.output_event(OutputEvent::AssistantComplete {
+        text: "late completed reply".into(),
+    })
+    .unwrap();
     sink.finish_assistant(ActivityStatus::Failed);
     sink.finish_assistant(ActivityStatus::Failed);
     sink.activity_event(ActivityEvent::Delta {
