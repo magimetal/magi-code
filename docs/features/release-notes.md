@@ -24,7 +24,7 @@ Missing approved files are omitted. Missing current-version notes do not block a
 
 ## Writing and approval
 
-Use [TEMPLATE.md](release-notes/TEMPLATE.md) to draft a proposal. Keep proposals outside the versioned bundle path until the user explicitly agrees on the complete text for the exact version. A request to release, a generated summary, changelog review, or silence does not approve notes. Record the proposal and user agreement in the release record; approval metadata does not belong in the displayed body.
+Use [TEMPLATE.md](release-notes/TEMPLATE.md) to draft a proposal. Keep proposals outside the versioned bundle path until the user explicitly agrees on the complete text for the exact version. A request to release, a generated summary, changelog review, or silence does not approve notes. Keep the proposal and user agreement in the conversation; no separate release record is required. Approval metadata does not belong in the displayed body.
 
 Write for someone who has just installed the release:
 
