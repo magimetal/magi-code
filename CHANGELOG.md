@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Restrict `read` to local files and skills. Remove `session://`, `issue://`, and `pr://` targets and the legacy `offset`/`limit` parameters; use per-target line selectors such as `file.rs:20-40` instead.
+
 ## [0.82.0] - 2026-09-13
 
 ### Added

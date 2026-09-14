@@ -15,7 +15,6 @@ mod exa;
 mod find;
 mod fs;
 mod fs_cache;
-pub(crate) mod github_resource;
 mod grep;
 mod hash_edit;
 mod list_files;

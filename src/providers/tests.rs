@@ -970,11 +970,8 @@ fn assert_tool_schema_contract(tools: &Value) {
     assert_eq!(tools[0]["parameters"]["properties"]["paths"]["minItems"], 1);
     assert_eq!(tools[0]["parameters"]["properties"]["paths"]["maxItems"], 8);
     assert_eq!(tools[0]["parameters"]["x-maxFiles"], 8);
-    assert_eq!(tools[0]["parameters"]["properties"]["offset"]["minimum"], 1);
-    assert_eq!(
-        tools[0]["parameters"]["properties"]["limit"]["maximum"],
-        2000
-    );
+    assert!(tools[0]["parameters"]["properties"].get("offset").is_none());
+    assert!(tools[0]["parameters"]["properties"].get("limit").is_none());
     assert_eq!(tools[0]["parameters"]["x-maxBytes"], 1024 * 1024);
     assert_eq!(
         tools[1]["parameters"]["required"],

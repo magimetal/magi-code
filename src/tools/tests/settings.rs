@@ -111,9 +111,6 @@ fn read_argument_validation_rejects_invalid_path_shapes() {
         json!({"paths":[]}),
         json!({"paths":["a.txt", ""]}),
         json!({"paths": vec!["a.txt"; FILE_READ_MAX_FILES + 1]}),
-        json!({"paths":["a.txt"], "offset":0}),
-        json!({"paths":["a.txt"], "limit":0}),
-        json!({"paths":["a.txt"], "limit":FILE_READ_MAX_LINES + 1}),
     ] {
         let result = runtime.dispatch("read", args);
         assert!(!result.success, "accepted invalid args: {}", result.content);

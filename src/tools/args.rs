@@ -6,7 +6,6 @@ pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_READ_DEFAULT_LINES: usize = 400;
-pub(crate) const FILE_READ_MAX_LINES: usize = 2_000;
 pub(crate) const FILE_READ_MAX_FILES: usize = 8;
 pub(crate) const FILE_WRITE_MAX_BYTES: usize = 1024 * 1024;
 pub(crate) const FILE_EDIT_TARGET_MAX_BYTES: u64 = 1024 * 1024;
@@ -49,21 +48,10 @@ impl ViewImageArgs {
 pub(crate) struct ReadArgs {
     pub(crate) path: Option<String>,
     pub(crate) paths: Option<Vec<String>>,
-    pub(crate) offset: Option<usize>,
-    pub(crate) limit: Option<usize>,
 }
 
 impl ReadArgs {
     pub(crate) fn validate(self) -> anyhow::Result<Self> {
-        if self.offset == Some(0) {
-            anyhow::bail!("offset must be at least 1");
-        }
-        if self.limit == Some(0) {
-            anyhow::bail!("limit must be at least 1");
-        }
-        if self.limit.is_some_and(|limit| limit > FILE_READ_MAX_LINES) {
-            anyhow::bail!("limit must be at most {FILE_READ_MAX_LINES} lines");
-        }
         match (&self.path, &self.paths) {
             (Some(_), Some(_)) => anyhow::bail!("provide either path or paths, not both"),
             (None, None) => anyhow::bail!("read requires paths"),

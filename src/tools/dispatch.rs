@@ -718,14 +718,26 @@ mod tests {
     #[test]
     fn touched_path_outcome_skips_successful_scheme_reads() {
         let temp = tempfile::TempDir::new().unwrap();
-        let sessions = temp.path().join(".magi-code/sessions");
-        std::fs::create_dir_all(&sessions).unwrap();
-        std::fs::write(sessions.join("safe_ID-123.jsonl"), "{}\n").unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let skill_dir = temp.path().join("skills/example");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        let skill_path = skill_dir.join("SKILL.md");
+        std::fs::write(
+            &skill_path,
+            "---\nname: example\ndescription: Example skill\n---\nUse it.\n",
+        )
+        .unwrap();
+        let skill = crate::skills::load_skill_descriptor(&skill_path).unwrap();
+        let runtime =
+            ToolRuntime::new(temp.path())
+                .unwrap()
+                .with_skills(&crate::skills::SkillDiscovery {
+                    skills: std::collections::BTreeMap::from([("example".to_string(), skill)]),
+                    diagnostics: Vec::new(),
+                });
 
         let outcome = runtime.dispatch_with_context_outcome(
             "read",
-            json!({"path":"session://safe_ID-123"}),
+            json!({"paths":["skill://example"]}),
             ToolDispatchContext::new(None, None),
         );
 
