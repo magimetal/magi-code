@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.82.0] - 2026-09-13
+
 ### Added
 
 - Add themed horizontal scrollbars to all three Diff panes, with Shift+mouse-wheel and native horizontal-wheel/trackpad scrolling to reveal long lines and paths.
@@ -22,16 +24,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Make `find` cancellable and limit traversal to 100,000 entries and a cooperative 10-second deadline, with explicit partial-scan and count metadata.
 - Honor edit-diagnostics deadlines and cancellation while waiting for LSP server locks; skip busy servers during idle maintenance.
+- Keep subagent replies in activity-tree order around tool calls, so final answers appear after the tools instead of updating an earlier reply. Restore complete reply previews when streaming updates are dropped.
+- Preserve Diff wheel distance when batching mouse events, keeping gestures in different panes, axes, and directions separate.
+- Allow `null` for unused `ast_grep` arguments so providers that require every field can express valid outline and search calls. Clarify mode-specific instructions and return offending field names with omit-or-null correction examples.
 
 ### Documentation
 
 - Document performance repair boundaries, synthetic render comparisons, and the separate pre-existing long-JSON-secret streaming-redaction follow-up.
-
-### Fixed
-
-- Keep subagent replies in activity-tree order around tool calls, so final answers appear after the tools instead of updating an earlier reply. Restore complete reply previews when streaming updates are dropped.
-- Preserve Diff wheel distance when batching mouse events, keeping gestures in different panes, axes, and directions separate.
-- Allow `null` for unused `ast_grep` arguments so providers that require every field can express valid outline and search calls. Clarify mode-specific instructions and return offending field names with omit-or-null correction examples.
 
 ## [0.81.0] - 2026-09-08
 
