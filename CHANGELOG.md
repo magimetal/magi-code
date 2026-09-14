@@ -6,9 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add themed horizontal scrollbars to all three Diff panes, with Shift+mouse-wheel and native horizontal-wheel/trackpad scrolling to reveal long lines and paths.
+
 ### Changed
 
 - Separate `/theme` into Dark and Light tabs. Open on the current theme’s tab, switch with Tab or Shift-Tab, and search within the active tab while keeping live previews.
+
+### Fixed
+
+- Preserve Diff wheel distance when batching mouse events, keeping gestures in different panes, axes, and directions separate.
 
 ## [0.81.0] - 2026-09-08
 

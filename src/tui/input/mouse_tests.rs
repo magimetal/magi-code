@@ -27,6 +27,19 @@ fn mouse(
         modifiers: crossterm::event::KeyModifiers::NONE,
     }
 }
+fn mouse_with_modifiers(
+    kind: crossterm::event::MouseEventKind,
+    column: u16,
+    row: u16,
+    modifiers: crossterm::event::KeyModifiers,
+) -> crossterm::event::MouseEvent {
+    crossterm::event::MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers,
+    }
+}
 
 #[test]
 fn restart_welcome_blocks_hidden_transcript_mouse_input_but_preserves_prompt() {
@@ -351,6 +364,94 @@ fn mouse_scroll_batch_classifies_same_target_batches_and_excludes_clicks() {
             .coalesces_with(mouse_scroll_batch(detail, area, &state).expect("target differs"))
     );
     assert_eq!(mouse_scroll_batch(click, area, &state), None);
+}
+
+#[test]
+fn diff_wheel_batches_preserve_axis_direction_and_pane_boundaries() {
+    use crossterm::event::{KeyModifiers, MouseEventKind};
+
+    let area = ratatui::layout::Rect::new(0, 0, 120, 35);
+    let mut state = state::MissionControlState::default();
+    state.select_right_column_tab(state::RightColumnTab::Diff);
+    let transcript = render::layout_for(area, &state).transcript;
+    let row = transcript.y.saturating_add(1);
+    let pane_points = (transcript.x..transcript.right())
+        .filter_map(|column| {
+            let event = mouse(MouseEventKind::ScrollUp, column, row);
+            crate::tui::diff::mouse_pane(event, transcript).map(|pane| (pane, column))
+        })
+        .fold(Vec::<(usize, u16)>::new(), |mut points, point| {
+            if points.last().is_none_or(|last| last.0 != point.0) {
+                points.push(point);
+            }
+            points
+        });
+    assert!(
+        pane_points.len() >= 2,
+        "diff should expose multiple wheel targets"
+    );
+    let (first_pane, first_column) = pane_points[0];
+    let (second_pane, second_column) = pane_points[1];
+
+    let shifted_up = mouse_with_modifiers(
+        MouseEventKind::ScrollUp,
+        first_column,
+        row,
+        KeyModifiers::SHIFT,
+    );
+    let shifted_batch = mouse_scroll_batch(shifted_up, area, &state).expect("shift wheel");
+    assert_eq!(
+        shifted_batch,
+        MouseScrollBatch {
+            target: MouseScrollTarget::Diff(first_pane),
+            kind: MouseEventKind::ScrollLeft,
+        }
+    );
+    assert!(
+        shifted_batch.coalesces_with(
+            mouse_scroll_batch(
+                mouse(MouseEventKind::ScrollLeft, first_column, row),
+                area,
+                &state,
+            )
+            .expect("native horizontal wheel")
+        )
+    );
+    for boundary in [
+        mouse(MouseEventKind::ScrollUp, first_column, row),
+        mouse(MouseEventKind::ScrollRight, first_column, row),
+        mouse(MouseEventKind::ScrollLeft, second_column, row),
+    ] {
+        assert!(
+            !shifted_batch.coalesces_with(
+                mouse_scroll_batch(boundary, area, &state).expect("diff wheel boundary")
+            ),
+            "axis, direction, and pane changes must remain queued"
+        );
+    }
+    assert_eq!(
+        mouse_scroll_batch(
+            mouse(MouseEventKind::ScrollLeft, second_column, row),
+            area,
+            &state,
+        )
+        .unwrap()
+        .target,
+        MouseScrollTarget::Diff(second_pane)
+    );
+
+    match classify_mouse_event(shifted_up, area, &state, 11) {
+        Some(input::DisplayCommand::Diff(crate::tui::diff::DiffCommand::Mouse(
+            routed,
+            routed_area,
+            rows,
+        ))) => {
+            assert_eq!(routed.kind, MouseEventKind::ScrollLeft);
+            assert_eq!(routed_area, area);
+            assert_eq!(rows, 11);
+        }
+        command => panic!("unexpected shifted diff command: {command:?}"),
+    }
 }
 
 #[test]
