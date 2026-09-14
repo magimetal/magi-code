@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Display `/system-prompt` as scrollable source cards with per-section token estimates for system instructions, tools, subagents, skills, injected instruction files, and the selected primary agent. Preserve prompt order and show the full-prompt estimate separately.
+
 ## [0.82.0] - 2026-09-13
 
 ### Added

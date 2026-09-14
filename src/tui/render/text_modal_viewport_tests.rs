@@ -3,10 +3,17 @@
 use super::*;
 use crate::tui::state::{
     PreviewMessage, SessionPickerRow, SessionPreview, SessionPreviewPartial, SessionPreviewState,
+    SystemPromptCard, SystemPromptModalState,
 };
-use ratatui::{Terminal, backend::TestBackend, widgets::Wrap};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    layout::Size,
+    text::Line,
+    widgets::{Block, Borders, Paragraph, Wrap},
+};
 use std::cell::RefCell;
-use tui_scrollview::ScrollViewState;
+use tui_scrollview::{ScrollView, ScrollViewState};
 
 fn draw_reference(
     frame: &mut Frame<'_>,
@@ -31,6 +38,97 @@ fn draw_reference(
     );
 }
 
+fn draw_system_prompt_cards_reference(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    modal: &SystemPromptModalState,
+    scroll: &RefCell<ScrollViewState>,
+    theme: MissionControlTheme,
+) {
+    let width = scroll_view_content_width(area);
+    if width == 0 {
+        return;
+    }
+    let summary_rows = Paragraph::new(modal.content.as_str())
+        .wrap(Wrap { trim: false })
+        .line_count(width.max(1));
+    let mut cards = Vec::with_capacity(modal.sections.len());
+    let mut document_rows = summary_rows;
+    for card in &modal.sections {
+        let lines = std::iter::once(Line::from(card.title.as_str()))
+            .chain(std::iter::once(Line::from(format!(
+                "~{} tokens",
+                card.tokens
+            ))))
+            .chain(std::iter::once(Line::default()))
+            .chain(card.content.trim_matches('\n').split('\n').map(Line::from))
+            .collect::<Vec<_>>();
+        let text_rows = Paragraph::new(lines.clone())
+            .wrap(Wrap { trim: false })
+            .line_count(width.saturating_sub(4).max(1));
+        let card_rows = text_rows.saturating_add(2);
+        document_rows = document_rows.saturating_add(1);
+        cards.push((document_rows, card_rows, lines));
+        document_rows = document_rows.saturating_add(card_rows);
+    }
+    let height = usize_to_u16_saturating(document_rows).max(area.height);
+    let mut view = ScrollView::new(Size::new(width, height));
+    view.render_widget(
+        Block::default().style(theme.app()),
+        Rect::new(0, 0, width, height),
+    );
+    view.render_widget(
+        Paragraph::new(modal.content.as_str())
+            .style(theme.muted(false))
+            .wrap(Wrap { trim: false }),
+        Rect::new(0, 0, width, usize_to_u16_saturating(summary_rows)),
+    );
+    for (start, rows, lines) in cards {
+        let card_area = Rect::new(
+            0,
+            usize_to_u16_saturating(start),
+            width,
+            usize_to_u16_saturating(rows),
+        );
+        view.render_widget(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(theme.border(false))
+                .style(theme.app()),
+            card_area,
+        );
+        if width > 4 {
+            let mut lines = lines;
+            lines[0].style = theme.title(true);
+            lines[1].style = theme.accent(true);
+            view.render_widget(
+                Paragraph::new(lines)
+                    .style(theme.pane())
+                    .wrap(Wrap { trim: false }),
+                Rect::new(
+                    2,
+                    usize_to_u16_saturating(start.saturating_add(1)),
+                    width.saturating_sub(4).max(1),
+                    usize_to_u16_saturating(rows.saturating_sub(2)),
+                ),
+            );
+        }
+    }
+    let mut local_scroll = *scroll.borrow();
+    render_prepared_scroll_view_with_theme(frame, area, view, &mut local_scroll, None, theme);
+}
+
+fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+    (buffer.area.y..buffer.area.bottom())
+        .map(|y| {
+            (buffer.area.x..buffer.area.right())
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn assert_modal_matches_reference(state: &MissionControlState, width: u16, height: u16) {
     let prompt_scroll = *state.scroll_views.system_prompt.borrow();
     let preview_scroll = *state.scroll_views.session_preview.borrow();
@@ -46,12 +144,22 @@ fn assert_modal_matches_reference(state: &MissionControlState, width: u16, heigh
         .draw(|frame| {
             let area = frame.area();
             modals::draw_top_modal(frame, area, state);
-            if let Some(prompt) = &state.modals.system_prompt_modal {
-                if let Some(text_area) = system_prompt_text_area(area) {
+            if let Some(prompt) = &state.modals.system_prompt_modal
+                && let Some(text_area) = system_prompt_text_area(area)
+            {
+                if prompt.sections.is_empty() {
                     draw_reference(
                         frame,
                         text_area,
                         &prompt.content,
+                        &state.scroll_views.system_prompt,
+                        state.theme,
+                    );
+                } else {
+                    draw_system_prompt_cards_reference(
+                        frame,
+                        text_area,
+                        prompt,
                         &state.scroll_views.system_prompt,
                         state.theme,
                     );
@@ -85,37 +193,101 @@ fn large_text(label: &str) -> String {
 }
 
 #[test]
-fn system_prompt_top_middle_end_and_resize_match_full_scroll_view() {
+fn system_prompt_source_cards_scroll_top_middle_end_home_replace_and_resize() {
     let mut state = MissionControlState::default();
-    state.open_system_prompt_modal(large_text("policy"));
+    let long_source = (0..90)
+        .map(|index| {
+            format!(
+                "policy-{index:03}: preserve   spaces and wrap abcdefghijklmnopqrstuvwxyz0123456789 界 👩‍💻 e\u{301}\n"
+            )
+        })
+        .collect::<String>();
+    state.show_system_prompt_sections(SystemPromptModalState {
+        content: "~321 tokens / 4096 max (7%) · 2 sections\nEstimates include wrappers.".into(),
+        sections: vec![
+            SystemPromptCard {
+                title: "Instructions · /repo/AGENTS.md".into(),
+                content: format!("\n\n{long_source}"),
+                tokens: 300,
+            },
+            SystemPromptCard {
+                title: "Primary agent · Vérifier 界".into(),
+                content: "\n\n<Your-Role Persona=Vérifier>\n最後の policy line with an extremely-long-unbroken-value-abcdefghijklmnopqrstuvwxyz0123456789\n</Your-Role>\n"
+                    .into(),
+                tokens: 21,
+            },
+        ],
+    });
+    let original_modal = state.modals.system_prompt_modal.clone();
     let area = system_prompt_text_area(Rect::new(0, 0, 120, 40)).unwrap();
     let width = scroll_view_content_width(area).max(1);
+
     assert_modal_matches_reference(&state, 120, 40);
+    let top = render_system_prompt_text(&state, 120, 40);
+    assert!(top.contains("Instructions · /repo/AGENTS.md"), "{top}");
+    assert!(top.contains("~300 tokens"), "{top}");
 
     let middle =
         usize_to_u16_saturating(state.system_prompt_scroll_overflow(area.height, width) / 2);
     assert!(state.scroll_system_prompt_down_by(middle, area.height, width));
     assert_modal_matches_reference(&state, 120, 40);
+    let middle_text = render_system_prompt_text(&state, 120, 40);
+    assert!(middle_text.contains("policy-"), "{middle_text}");
+
     state
         .scroll_views
         .system_prompt
         .borrow_mut()
         .scroll_to_bottom();
     assert_modal_matches_reference(&state, 120, 40);
+    let end = render_system_prompt_text(&state, 120, 40);
+    assert!(end.contains("Primary agent · Vérifier 界"), "{end}");
+    assert!(end.contains("~21 tokens"), "{end}");
+    assert!(end.contains("policy line with an"), "{end}");
+    assert!(end.contains("</Your-Role>"), "{end}");
 
-    // Resizing at End must clamp only the copy used for drawing, including when
-    // the content pane disappears and then becomes visible again.
     for (width, height) in [(78, 24), (160, 42), (30, 10), (12, 5), (4, 2), (120, 40)] {
         assert_modal_matches_reference(&state, width, height);
     }
+    assert_eq!(state.modals.system_prompt_modal, original_modal);
+
     state
         .scroll_views
         .system_prompt
         .borrow_mut()
         .scroll_to_top();
     assert_modal_matches_reference(&state, 120, 40);
-    state.open_system_prompt_modal("replacement prompt\r\n\n".into());
+    let home = render_system_prompt_text(&state, 120, 40);
+    assert!(home.contains("Instructions · /repo/AGENTS.md"), "{home}");
+
+    state.show_system_prompt_sections(SystemPromptModalState {
+        content: "replacement summary".into(),
+        sections: vec![SystemPromptCard {
+            title: "Replacement source".into(),
+            content: "\nreplacement full text\n".into(),
+            tokens: 4,
+        }],
+    });
+    assert_eq!(state.scroll_offset(&state.scroll_views.system_prompt), 0);
     assert_modal_matches_reference(&state, 120, 40);
+    let replacement = render_system_prompt_text(&state, 120, 40);
+    assert!(replacement.contains("Replacement source"), "{replacement}");
+    assert!(replacement.contains("~4 tokens"), "{replacement}");
+    assert!(
+        replacement.contains("replacement full text"),
+        "{replacement}"
+    );
+
+    state.open_system_prompt_modal("plain loading/error path\r\n\n".into());
+    assert_modal_matches_reference(&state, 120, 40);
+}
+
+fn render_system_prompt_text(state: &MissionControlState, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| modals::draw_top_modal(frame, frame.area(), state))
+        .unwrap();
+    buffer_text(terminal.backend().buffer())
 }
 
 #[test]
