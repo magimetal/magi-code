@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add themed horizontal scrollbars to all three Diff panes, with Shift+mouse-wheel and native horizontal-wheel/trackpad scrolling to reveal long lines and paths.
+- Added **Show panel on startup** under Settings → Other → Appearance, stored as `interface.tui.show_panel_on_startup`. Defaults to showing the Panel; users can start with it hidden and still show/hide it with Alt-A without changing the saved default.
+
 ### Changed
 
 - Separate `/theme` into Dark and Light tabs. Open on the current theme’s tab, switch with Tab or Shift-Tab, and search within the active tab while keeping live previews.
@@ -13,6 +18,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Keep subagent replies in activity-tree order around tool calls, so final answers appear after the tools instead of updating an earlier reply. Restore complete reply previews when streaming updates are dropped.
+- Preserve Diff wheel distance when batching mouse events, keeping gestures in different panes, axes, and directions separate.
+- Allow `null` for unused `ast_grep` arguments so providers that require every field can express valid outline and search calls. Clarify mode-specific instructions and return offending field names with omit-or-null correction examples.
 
 ## [0.81.0] - 2026-09-08
 

@@ -7,11 +7,13 @@ use crate::{
     },
 };
 use std::{collections::BTreeMap, sync::Arc};
+use unicode_width::UnicodeWidthStr;
 
 pub(super) struct FileProjection {
     pub original: Arc<Vec<DisplayLine>>,
     pub current: Arc<Vec<DisplayLine>>,
     pub removed: Vec<bool>,
+    pub widths: [usize; 2],
     pending: bool,
 }
 
@@ -26,6 +28,7 @@ pub(crate) struct PreparedSnapshot {
     source: ReviewSnapshot,
     pub(super) files_display: Vec<Arc<FileProjection>>,
     pub(super) tree: Vec<TreeEntry>,
+    pub(super) tree_width: usize,
     pub(super) highlighting_pending: bool,
 }
 
@@ -158,16 +161,55 @@ impl PreparedSnapshot {
                     *removed = true;
                 }
             }
+            let line_width = |line: &DisplayLine| {
+                line.spans
+                    .iter()
+                    .map(|span| span.text.width())
+                    .sum::<usize>()
+            };
+            let original_width = original.iter().map(line_width).max().unwrap_or(0);
+            let diff_width = file
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    if let Some(line) = row.new_line {
+                        current.get(line.saturating_sub(1))
+                    } else {
+                        row.old_line
+                            .and_then(|line| original.get(line.saturating_sub(1)))
+                    }
+                })
+                .map(line_width)
+                .max()
+                .unwrap_or(0);
             files_display[index] = Some(Arc::new(FileProjection {
                 original,
                 current,
                 removed,
+                widths: [original_width, diff_width],
                 pending: jobs.iter().any(SourceHighlightJob::pending),
             }));
         }
         cache.current_first = !cache.current_first;
         budget.cancellation.check()?;
         let tree = build_tree(&source);
+        let tree_width = tree
+            .iter()
+            .map(|entry| {
+                let status_width = if entry.comment.is_none()
+                    && entry
+                        .file
+                        .and_then(|index| source.files.get(index))
+                        .is_some_and(|file| file.change.is_some())
+                {
+                    2
+                } else {
+                    0
+                };
+                entry.label.width() + status_width
+            })
+            .max()
+            .unwrap_or(0);
         let files_display: Vec<_> = files_display
             .into_iter()
             .map(|file| file.expect("every file projected"))
@@ -177,6 +219,7 @@ impl PreparedSnapshot {
             source,
             files_display,
             tree,
+            tree_width,
             highlighting_pending,
         })
     }

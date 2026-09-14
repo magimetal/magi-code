@@ -30,7 +30,7 @@ use ratatui::{
     Frame,
     layout::{Alignment, Margin, Position, Rect, Size},
     style::{Modifier, Style},
-    symbols::scrollbar::{Set, VERTICAL},
+    symbols::scrollbar::{HORIZONTAL, Set, VERTICAL},
     text::{Line, Span},
     widgets::{
         Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Widget,
@@ -254,6 +254,14 @@ pub(super) fn render_scrollbar(
         MissionControlTheme::default(),
     );
 }
+fn scrollbar_styles(theme: MissionControlTheme) -> (Style, Style) {
+    let background = theme.surface_background();
+    (
+        Style::new().fg(theme.border_active()).bg(background),
+        Style::new().fg(theme.text_dim()).bg(background),
+    )
+}
+
 pub(super) fn render_scrollbar_with_theme(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -268,6 +276,7 @@ pub(super) fn render_scrollbar_with_theme(
     let mut scrollbar_state = ScrollbarState::new(content_length.max(1))
         .viewport_content_length(viewport_length)
         .position(position.min(content_length.saturating_sub(1)));
+    let (thumb_style, track_style) = scrollbar_styles(theme);
     let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
         .symbols(Set {
             track: "│",
@@ -275,26 +284,39 @@ pub(super) fn render_scrollbar_with_theme(
             begin: VERTICAL.begin,
             end: VERTICAL.end,
         })
-        .thumb_style(
-            Style::new()
-                .fg(theme.border_active())
-                .bg(theme.surface_background()),
-        )
-        .track_style(
-            Style::new()
-                .fg(theme.text_dim())
-                .bg(theme.surface_background()),
-        )
-        .begin_style(
-            Style::new()
-                .fg(theme.text_dim())
-                .bg(theme.surface_background()),
-        )
-        .end_style(
-            Style::new()
-                .fg(theme.text_dim())
-                .bg(theme.surface_background()),
-        );
+        .thumb_style(thumb_style)
+        .track_style(track_style)
+        .begin_style(track_style)
+        .end_style(track_style);
+    frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
+}
+
+pub(super) fn render_horizontal_scrollbar_with_theme(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    content_length: usize,
+    position: usize,
+    viewport_length: usize,
+    theme: MissionControlTheme,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let mut scrollbar_state = ScrollbarState::new(content_length.max(1))
+        .viewport_content_length(viewport_length)
+        .position(position.min(content_length.saturating_sub(1)));
+    let (thumb_style, track_style) = scrollbar_styles(theme);
+    let scrollbar = Scrollbar::new(ScrollbarOrientation::HorizontalBottom)
+        .symbols(Set {
+            track: "─",
+            thumb: "━",
+            begin: HORIZONTAL.begin,
+            end: HORIZONTAL.end,
+        })
+        .thumb_style(thumb_style)
+        .track_style(track_style)
+        .begin_style(track_style)
+        .end_style(track_style);
     frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
 }
 #[cfg(test)]

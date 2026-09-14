@@ -12,6 +12,8 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph},
 };
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 pub(super) fn columns(area: Rect) -> [Rect; 3] {
     Layout::horizontal([
@@ -74,8 +76,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
         return;
     };
     let entries = page.tree_entries();
-    let visible = inner(columns[0]).height as usize;
+    let visible = content_area(columns[0]).height as usize;
     let offsets = page.viewport_offsets(visible);
+    let horizontal = std::array::from_fn::<_, 3, _>(|index| {
+        page.horizontal_offset(index + 1, content_area(columns[index]).width as usize)
+    });
     let lines: Vec<_> = entries
         .iter()
         .enumerate()
@@ -122,20 +127,32 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
             line
         })
         .collect();
-    frame.render_widget(Paragraph::new(lines), content_area(columns[0]));
+    frame.render_widget(
+        scrolled_paragraph(lines, horizontal[0]),
+        content_area(columns[0]),
+    );
     for (index, column) in columns.iter().enumerate() {
         crate::tui::render::render_scrollbar_with_theme(
             frame,
-            inner(*column),
+            vertical_scrollbar_area(*column),
             page.row_count(index + 1).saturating_sub(visible) + 1,
             offsets[index],
             visible,
             theme,
         );
+        let width = content_area(*column).width as usize;
+        crate::tui::render::render_horizontal_scrollbar_with_theme(
+            frame,
+            horizontal_scrollbar_area(*column),
+            page.content_width(index + 1).saturating_sub(width) + 1,
+            horizontal[index],
+            width,
+            theme,
+        );
     }
     if let Some(file) = snapshot.files.get(page.selected) {
         let display = &snapshot.files_display[page.selected];
-        let visible = inner(columns[1]).height as usize;
+        let visible = content_area(columns[1]).height as usize;
         let original_digits = display.original.len().max(1).ilog10() as usize + 1;
         let current_digits = display.current.len().max(1).ilog10() as usize + 1;
         let original: Vec<_> = display
@@ -155,8 +172,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
                 )
             })
             .collect();
-        frame.render_widget(Paragraph::new(original), content_area(columns[1]));
-        let visible = inner(columns[2]).height as usize;
+        frame.render_widget(
+            scrolled_paragraph(original, horizontal[1]),
+            content_area(columns[1]),
+        );
+        let visible = content_area(columns[2]).height as usize;
         let changed: Vec<_> = file
             .rows
             .iter()
@@ -199,7 +219,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
                 )
             })
             .collect();
-        frame.render_widget(Paragraph::new(changed), content_area(columns[2]));
+        frame.render_widget(
+            scrolled_paragraph(changed, horizontal[2]),
+            content_area(columns[2]),
+        );
         if let Some(notice) = &file.notice {
             footer(frame, columns[2], notice, theme);
         }
@@ -217,7 +240,66 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
 pub(super) fn content_area(area: Rect) -> Rect {
     let mut area = inner(area);
     area.width = area.width.saturating_sub(1);
+    area.height = area.height.saturating_sub(1);
     area
+}
+
+pub(super) fn vertical_scrollbar_area(area: Rect) -> Rect {
+    let mut area = inner(area);
+    area.height = area.height.saturating_sub(1);
+    area
+}
+
+fn horizontal_scrollbar_area(area: Rect) -> Rect {
+    let mut area = inner(area);
+    area.width = area.width.saturating_sub(1);
+    area
+}
+
+// Clip in terminal cells, not bytes; offsets may exceed Paragraph's u16 limit.
+fn scrolled_paragraph(lines: Vec<Line<'_>>, offset: usize) -> Paragraph<'_> {
+    let lines: Vec<_> = lines
+        .into_iter()
+        .map(|mut line| {
+            let mut remaining = offset;
+            line.spans = line
+                .spans
+                .into_iter()
+                .filter_map(|mut span| {
+                    if remaining == 0 {
+                        return Some(span);
+                    }
+                    let width = span.width();
+                    if remaining >= width {
+                        remaining -= width;
+                        return None;
+                    }
+                    for (index, grapheme) in span.content.grapheme_indices(true) {
+                        let width = grapheme.width();
+                        if width > remaining {
+                            // A wide character crossing the left edge leaves blank cells.
+                            let text = if remaining == 0 {
+                                span.content[index..].to_owned()
+                            } else {
+                                format!(
+                                    "{}{}",
+                                    " ".repeat(width - remaining),
+                                    &span.content[index + grapheme.len()..]
+                                )
+                            };
+                            span.content = text.into();
+                            remaining = 0;
+                            return Some(span);
+                        }
+                        remaining -= width;
+                    }
+                    None
+                })
+                .collect();
+            line
+        })
+        .collect();
+    Paragraph::new(lines)
 }
 
 fn inner(area: Rect) -> Rect {
@@ -243,6 +325,18 @@ fn comment_style(theme: MissionControlTheme, comment: &ReviewComment) -> ratatui
     } else {
         DisplayRole::Link
     })
+}
+
+pub(super) fn marker_width(page: &DiffPage, pane: usize) -> usize {
+    let has_marker = page.focus == pane
+        || page.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.files.get(page.selected).is_some_and(|file| {
+                snapshot.comments.iter().any(|comment| {
+                    comment.path == file.path && (pane == 3 || comment.side == ReviewSide::Original)
+                })
+            })
+        });
+    if has_marker { 3 } else { 0 }
 }
 
 fn line_marker(
@@ -274,12 +368,7 @@ fn line_marker(
     } else {
         page.diff_row
     };
-    let reserve_marker = page.focus == pane
-        || comments.is_some_and(|(snapshot, file)| {
-            snapshot.comments.iter().any(|comment| {
-                comment.path == file.path && (pane == 3 || comment.side == ReviewSide::Original)
-            })
-        });
+    let reserve_marker = marker_width(page, pane) > 0;
     Span::styled(
         if page.focus == pane && row == selected_row {
             "[+]"
