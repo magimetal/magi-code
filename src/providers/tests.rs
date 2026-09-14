@@ -1231,6 +1231,7 @@ fn request_construction_includes_tool_result_continuation_items() {
         tool_name: "read".to_string(),
         success: true,
         output: "file text".to_string(),
+        skill_reads: Vec::new(),
     }]);
 
     let http = provider.build_http_request(&request);
@@ -1266,6 +1267,7 @@ fn request_construction_preserves_function_call_before_tool_output() {
         tool_name: "read".to_string(),
         success: true,
         output: "file text".to_string(),
+        skill_reads: Vec::new(),
     }]);
 
     let http = provider.build_http_request(&request);

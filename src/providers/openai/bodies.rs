@@ -725,6 +725,7 @@ mod tests {
                     tool_name: "read".to_string(),
                     success: true,
                     output: "synthetic result".to_string(),
+                    skill_reads: Vec::new(),
                 }),
                 ProviderConversationItem::Message(ChatMessage::user("after")),
             ],

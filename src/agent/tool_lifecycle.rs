@@ -26,6 +26,7 @@ use crate::{
         ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
         contract::tool_name,
         dispatch::{ToolDispatchOutcome, TouchedPath, TouchedPathKind},
+        skill_provenance::validated_skill_reads,
     },
 };
 use serde_json::json;
@@ -207,6 +208,7 @@ pub(crate) fn execute_tool_call(
                     tool_name: result.tool_name.clone(),
                     success: false,
                     output: result.content.clone(),
+                    skill_reads: Vec::new(),
                 };
                 return Ok(ToolExecutionOutcome::Dispatched {
                     provider_result,
@@ -280,11 +282,18 @@ pub(crate) fn execute_tool_call(
     let provider_output = tools
         .and_then(|_| failed_search_diagnostic_output(&call, &result))
         .unwrap_or_else(|| result.content.clone());
+    let skill_reads = validated_skill_reads(
+        &result.tool_name,
+        result.success,
+        &provider_output,
+        &result.metadata,
+    );
     let provider_result = ProviderToolResult {
         call_id: call.id.clone(),
         tool_name: result.tool_name.clone(),
         success: result.success,
         output: provider_output,
+        skill_reads,
     };
 
     let subdir_context_items = discover_and_record_subdir_context_items(

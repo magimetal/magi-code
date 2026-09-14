@@ -8,6 +8,7 @@ mod openai;
 mod openai_stream;
 mod replay_trace;
 mod request;
+mod skill_projection;
 mod sse;
 mod stream;
 mod transport;
