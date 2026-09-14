@@ -14,6 +14,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Separate `/theme` into Dark and Light tabs. Open on the current theme’s tab, switch with Tab or Shift-Tab, and search within the active tab while keeping live previews.
 
+### Fixed
+
+- Allow `null` for unused `ast_grep` arguments so providers that require every field can express valid outline and search calls. Clarify mode-specific instructions and return offending field names with omit-or-null correction examples.
+
 ## [0.81.0] - 2026-09-08
 
 ### Added
