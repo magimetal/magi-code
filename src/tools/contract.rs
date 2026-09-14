@@ -76,7 +76,6 @@ pub(crate) mod metadata_key {
     pub(crate) const TOTAL_LINES: &str = "total_lines";
     pub(crate) const BYTES: &str = "bytes";
     pub(crate) const BYTE_LIMIT: &str = "byte_limit";
-    pub(crate) const LINE_LIMIT: &str = "line_limit";
     pub(crate) const EXIT_CODE: &str = "exit_code";
     pub(crate) const TIMED_OUT: &str = "timed_out";
     pub(crate) const STDOUT: &str = "stdout";

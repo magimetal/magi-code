@@ -1,11 +1,10 @@
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
-        FILE_WRITE_MAX_BYTES, ReadArgs, WriteArgs,
+        FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_WRITE_MAX_BYTES,
+        ReadArgs, WriteArgs,
     },
     contract::{metadata_key as meta, tool_name},
-    github_resource::{GitHubResourceKind, fetch_github_resource},
     hash_edit::{
         format::{compute_file_hash, format_hashline_header},
         normalize::normalize_for_snapshot_storage,
@@ -218,19 +217,14 @@ impl ToolRuntime {
         args: ReadArgs,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
-        let offset = args.offset.unwrap_or(1);
-        let limit = args.limit.unwrap_or(FILE_READ_DEFAULT_LINES);
         if !args.is_multi_file() {
             let requested_path = args
                 .requested_paths()
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("read requires paths"))?;
-            let resource = self.read_one_resource(requested_path, offset, limit, cancellation)?;
+            let resource = self.read_one_resource(requested_path, cancellation)?;
             let mut metadata = resource.metadata;
-            metadata.insert(meta::OFFSET.to_string(), json!(offset));
-            metadata.insert(meta::LIMIT.to_string(), json!(limit));
             metadata.insert(meta::BYTE_LIMIT.to_string(), json!(FILE_READ_MAX_BYTES));
-            metadata.insert(meta::LINE_LIMIT.to_string(), json!(FILE_READ_MAX_LINES));
             return Ok(ToolResult {
                 tool_name: tool_name::READ.to_string(),
                 success: true,
@@ -250,7 +244,7 @@ impl ToolRuntime {
         let mut aggregate_truncated = false;
 
         for (index, requested_path) in requested_paths.iter().enumerate() {
-            match self.read_one_resource(requested_path, offset, limit, cancellation) {
+            match self.read_one_resource(requested_path, cancellation) {
                 Ok(resource) => {
                     let body = resource.content;
                     let mut summary = resource.metadata;
@@ -350,10 +344,7 @@ impl ToolRuntime {
                 (meta::SUCCEEDED): succeeded,
                 (meta::FAILED): failed,
                 "omitted": omitted,
-                (meta::OFFSET): offset,
-                (meta::LIMIT): limit,
                 (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES,
-                (meta::LINE_LIMIT): FILE_READ_MAX_LINES,
                 "file_limit": FILE_READ_MAX_FILES,
                 (meta::TRUNCATED): truncated,
                 "aggregate_truncated": aggregate_truncated,
@@ -366,14 +357,11 @@ impl ToolRuntime {
     fn read_one_resource(
         &self,
         requested: &str,
-        offset: usize,
-        limit: usize,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ReadResourceOutput> {
         cancellation.check()?;
         let (target, selector) = self.split_read_target(requested)?;
-        let mut text = self.resolve_read_text(target, cancellation)?;
-        let selector_used = !selector.is_empty();
+        let mut text = self.resolve_read_text(target)?;
         let is_hashline_file = text.kind == "file" && !selector.raw;
         if is_hashline_file {
             let raw = std::mem::take(&mut text.content);
@@ -381,7 +369,7 @@ impl ToolRuntime {
         }
         let mut hashline_seen_lines = None;
         let (content, total_lines, selector_truncated) = if is_hashline_file {
-            let selection = select_file_lines(&text.content, offset, limit, selector);
+            let selection = select_file_lines(&text.content, selector);
             let path = metadata_path(&text.metadata)?;
             let formatted = format_hashline_read(&path, &text.content, &selection)?;
             hashline_seen_lines = Some(formatted.seen_lines);
@@ -390,10 +378,6 @@ impl ToolRuntime {
                 selection.total_lines,
                 selection.truncated || formatted.truncated,
             )
-        } else if selector_used {
-            selector.apply(&text.content)
-        } else if text.kind == "file" {
-            apply_legacy_slice(&text.content, offset, limit)
         } else {
             selector.apply(&text.content)
         };
@@ -423,10 +407,6 @@ impl ToolRuntime {
         text.metadata
             .insert("selector".to_string(), selector.metadata());
         text.metadata.insert("raw".to_string(), json!(selector.raw));
-        if selector_used && (offset != 1 || limit != FILE_READ_DEFAULT_LINES) {
-            text.metadata
-                .insert("legacy_slice_ignored".to_string(), json!(true));
-        }
         Ok(ReadResourceOutput {
             content,
             metadata: text.metadata,
@@ -436,17 +416,9 @@ impl ToolRuntime {
 
     fn split_read_target<'a>(&self, requested: &'a str) -> anyhow::Result<(&'a str, ReadSelector)> {
         if requested.starts_with("http://") || requested.starts_with("https://") {
-            if let Ok(parsed) = reqwest::Url::parse(requested)
-                && parsed.port().is_some()
-                && parsed.path() == "/"
-                && parsed.query().is_none()
-            {
-                return Ok((requested, ReadSelector::default()));
-            }
-            let split = split_selector_suffix(requested)?;
-            return Ok((split.target, split.selector));
+            return Ok((requested, ReadSelector::default()));
         }
-        if is_url_or_scheme(requested) {
+        if requested.contains("://") {
             let split = split_selector_suffix(requested)?;
             return Ok((split.target, split.selector));
         }
@@ -460,11 +432,7 @@ impl ToolRuntime {
         Ok((split.target, split.selector))
     }
 
-    fn resolve_read_text(
-        &self,
-        target: &str,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<ReadText> {
+    fn resolve_read_text(&self, target: &str) -> anyhow::Result<ReadText> {
         if target.starts_with("http://") || target.starts_with("https://") {
             anyhow::bail!("read does not support HTTP(S) URLs; use web open with url instead");
         }
@@ -498,37 +466,10 @@ impl ToolRuntime {
                 truncated: false,
             });
         }
-        if let Some(id) = target.strip_prefix("session://") {
-            return self.read_session(id);
-        }
-        if let Some(id) = target.strip_prefix("issue://") {
-            let content = fetch_github_resource(GitHubResourceKind::Issue, id, cancellation)?;
-            let mut metadata = Map::new();
-            metadata.insert("issue".to_string(), json!(id));
-            metadata.insert(meta::BYTES.to_string(), json!(content.len()));
-            return Ok(ReadText {
-                source: format!("issue://{id}"),
-                kind: "issue",
-                content,
-                metadata,
-                truncated: false,
-            });
-        }
-        if let Some(id) = target.strip_prefix("pr://") {
-            let content = fetch_github_resource(GitHubResourceKind::Pr, id, cancellation)?;
-            let mut metadata = Map::new();
-            metadata.insert("pr".to_string(), json!(id));
-            metadata.insert(meta::BYTES.to_string(), json!(content.len()));
-            return Ok(ReadText {
-                source: format!("pr://{id}"),
-                kind: "pr",
-                content,
-                metadata,
-                truncated: false,
-            });
-        }
         if target.contains("://") {
-            anyhow::bail!("unsupported read resource scheme");
+            anyhow::bail!(
+                "unsupported read resource scheme; only local files and skill:// are supported"
+            );
         }
         self.read_file_text(target)
     }
@@ -544,28 +485,6 @@ impl ToolRuntime {
         Ok(ReadText {
             source: requested_path.to_string(),
             kind: "file",
-            content,
-            metadata,
-            truncated: false,
-        })
-    }
-
-    fn read_session(&self, id: &str) -> anyhow::Result<ReadText> {
-        if id.is_empty() {
-            anyhow::bail!("session:// resource requires a session id");
-        }
-        let session = self.session_manager.open(id.to_string())?;
-        let path = session.path();
-        let file = open_regular_file(path, false)?;
-        let content = String::from_utf8(read_regular_file_bounded(&file, FILE_READ_MAX_BYTES)?)?;
-        let byte_len = content.len();
-        let mut metadata = Map::new();
-        metadata.insert("session_id".to_string(), json!(session.id()));
-        metadata.insert(meta::BYTES.to_string(), json!(byte_len));
-        metadata.insert("records".to_string(), json!(content.lines().count()));
-        Ok(ReadText {
-            source: format!("session://{}", session.id()),
-            kind: "session",
             content,
             metadata,
             truncated: false,
@@ -744,12 +663,7 @@ fn metadata_path(metadata: &Map<String, Value>) -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 
-fn select_file_lines(
-    normalized_text: &str,
-    offset: usize,
-    limit: usize,
-    selector: ReadSelector,
-) -> FileLineSelection {
+fn select_file_lines(normalized_text: &str, selector: ReadSelector) -> FileLineSelection {
     let total = count_lines_lossless(normalized_text);
     let (start, end_limit) = match selector.lines {
         Some(LineSelector::Single(line)) => (line.saturating_sub(1), line),
@@ -760,10 +674,7 @@ fn select_file_lines(
             let zero = start.saturating_sub(1);
             (zero, zero.saturating_add(count))
         }
-        None => {
-            let start = offset.saturating_sub(1);
-            (start, start.saturating_add(limit))
-        }
+        None => (0, FILE_READ_DEFAULT_LINES),
     };
     let end = end_limit.min(total);
     let truncated = end < total;
@@ -832,35 +743,6 @@ fn decimal_digits(mut value: usize) -> usize {
 
 fn count_lines_lossless(text: &str) -> usize {
     text.split_inclusive('\n').count()
-}
-
-fn is_url_or_scheme(target: &str) -> bool {
-    target.starts_with("http://")
-        || target.starts_with("https://")
-        || target.starts_with("skill://")
-        || target.starts_with("session://")
-        || target.starts_with("issue://")
-        || target.starts_with("pr://")
-}
-
-fn apply_legacy_slice(text: &str, offset: usize, limit: usize) -> (String, Option<usize>, bool) {
-    let start = offset.saturating_sub(1);
-    let end = start.saturating_add(limit);
-    let mut selected = Vec::new();
-    let mut total_lines = Some(0usize);
-    let mut truncated = false;
-    for (index, line) in text.lines().enumerate() {
-        if index >= end {
-            truncated = true;
-            total_lines = None;
-            break;
-        }
-        if index >= start {
-            selected.push(line.to_string());
-        }
-        total_lines = Some(index + 1);
-    }
-    (selected.join("\n"), total_lines, truncated)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -993,8 +875,6 @@ mod tests {
                 ReadArgs {
                     path: Some("file.txt".to_string()),
                     paths: None,
-                    offset: None,
-                    limit: None,
                 },
                 &AgentCancellation::default(),
             )
@@ -1027,8 +907,6 @@ mod tests {
                 ReadArgs {
                     path: Some("file.txt:2-3".to_string()),
                     paths: None,
-                    offset: None,
-                    limit: None,
                 },
                 &AgentCancellation::default(),
             )
@@ -1058,8 +936,6 @@ mod tests {
                 ReadArgs {
                     path: Some("file.txt:2-3".to_string()),
                     paths: None,
-                    offset: None,
-                    limit: None,
                 },
                 &AgentCancellation::default(),
             )
@@ -1088,8 +964,6 @@ mod tests {
                 ReadArgs {
                     path: Some("file.txt:raw".to_string()),
                     paths: None,
-                    offset: None,
-                    limit: None,
                 },
                 &AgentCancellation::default(),
             )
