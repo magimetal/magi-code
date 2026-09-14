@@ -3,7 +3,7 @@ use super::MissionControlApp;
 
 struct SystemPromptWorker {
     generation: u64,
-    handle: super::completion_worker::CompletionWorker<String>,
+    handle: super::completion_worker::CompletionWorker<state::SystemPromptModalState>,
 }
 
 #[derive(Default)]
@@ -49,66 +49,98 @@ impl MissionControlApp {
         let instructions = self.instructions.clone();
         let skills = self.skills.clone();
         let primary_agent = ui.selected_primary_agent_profile();
-        let handle =
-            super::completion_worker::CompletionWorker::spawn(
-                "magi-system-prompt",
-                self.events.clone(),
-                move || {
-                    let disabled_tools = disabled_tools
-                        .lock()
-                        .map(|disabled| disabled.clone())
-                        .unwrap_or_else(|_| {
-                            crate::tools::MVP_TOOL_CAPABILITIES
-                                .iter()
-                                .map(|tool| tool.canonical_name().to_string())
-                                .collect()
-                        });
-                    let disabled_profiles = disabled_profiles
+        let handle = super::completion_worker::CompletionWorker::spawn(
+            "magi-system-prompt",
+            self.events.clone(),
+            move || {
+                let disabled_tools = disabled_tools
+                    .lock()
+                    .map(|disabled| disabled.clone())
+                    .unwrap_or_else(|_| {
+                        crate::tools::MVP_TOOL_CAPABILITIES
+                            .iter()
+                            .map(|tool| tool.canonical_name().to_string())
+                            .collect()
+                    });
+                let disabled_profiles =
+                    disabled_profiles
                         .lock()
                         .map(|disabled| disabled.clone())
                         .map_err(|_| "disabled subagent profiles lock poisoned".to_string())?;
-                    let discovery = crate::subagents::profiles::filter_enabled_profiles(
-                        &discovery,
-                        &disabled_profiles,
-                    );
-                    let section =
-                        if disabled_tools.contains(crate::tools::contract::tool_name::SUBAGENTS) {
-                            None
-                        } else {
-                            crate::subagents::profiles::render_subagent_profiles_prompt(
-                                Some(&run_config.paths.prompts),
-                                &discovery,
-                            )
-                            .map_err(|error| error.to_string())?
-                        };
-                    let agent = crate::agent::AgentSession::new_with_prompt_dir_and_subagents(
-                        run_config
-                            .model
-                            .clone()
-                            .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string()),
+                let discovery = crate::subagents::profiles::filter_enabled_profiles(
+                    &discovery,
+                    &disabled_profiles,
+                );
+                let section =
+                    if disabled_tools.contains(crate::tools::contract::tool_name::SUBAGENTS) {
+                        None
+                    } else {
+                        crate::subagents::profiles::render_subagent_profiles_prompt(
+                            Some(&run_config.paths.prompts),
+                            &discovery,
+                        )
+                        .map_err(|error| error.to_string())?
+                    };
+                let mut sections =
+                    crate::agent::build_system_prompt_sections_with_prompt_dir_and_subagents(
                         Some(&run_config.paths.prompts),
                         &instructions,
                         &skills,
                         section.as_deref(),
                     )
                     .map_err(|error| error.to_string())?;
-                    let agent = append_primary_agent_to_main_prompt(agent, primary_agent.as_ref());
-                    let prompt = agent.system_prompt();
-                    let provider_id = run_config.provider_id();
-                    let model = run_config.model.as_deref().unwrap_or_else(|| {
-                        crate::providers::default_model_for_provider(provider_id)
+                if let Some(profile) = primary_agent.as_ref() {
+                    sections.push(crate::agent::SystemPromptSection {
+                        title: format!("Primary agent · {}", profile.name),
+                        content: format!(
+                            "\n\n{}",
+                            crate::primary_agents::render_primary_agent_prompt_append(profile)
+                                .trim()
+                        ),
                     });
-                    let count = crate::context::project_text_tokens(provider_id, model, prompt);
-                    let max_tokens = crate::config::load_context_budget(&run_config)
-                        .unwrap_or_default()
-                        .max_tokens;
-                    let percent = count.tokens.saturating_mul(100) / max_tokens.max(1);
-                    Ok(format!(
-                        "~{} tokens / {} max ({}%)\n\n{}",
-                        count.tokens, max_tokens, percent, prompt
-                    ))
-                },
-            );
+                }
+                let prompt = sections
+                    .iter()
+                    .map(|section| section.content.as_str())
+                    .collect::<String>();
+                let provider_id = run_config.provider_id();
+                let model = run_config
+                    .model
+                    .as_deref()
+                    .unwrap_or_else(|| crate::providers::default_model_for_provider(provider_id));
+                let count = crate::context::project_text_tokens(provider_id, model, &prompt);
+                let sections = sections
+                    .into_iter()
+                    .map(|section| {
+                        let tokens = crate::context::project_text_tokens(
+                            provider_id,
+                            model,
+                            &section.content,
+                        )
+                        .tokens;
+                        state::SystemPromptCard {
+                            title: section.title,
+                            content: section.content,
+                            tokens,
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let max_tokens = crate::config::load_context_budget(&run_config)
+                    .unwrap_or_default()
+                    .max_tokens;
+                let percent = count.tokens.saturating_mul(100) / max_tokens.max(1);
+                Ok(state::SystemPromptModalState {
+                    content: format!(
+                        "~{} tokens / {} max ({}%) · {} sections\nEstimates include prompt wrappers. Section estimates may not sum to the total.",
+                        count.tokens,
+                        max_tokens,
+                        percent,
+                        sections.len()
+                    ),
+                    sections,
+                })
+            },
+        );
         match handle {
             Ok(handle) => {
                 self.system_prompt.worker = Some(SystemPromptWorker {
@@ -145,7 +177,7 @@ impl MissionControlApp {
         }
         match result {
             Ok(prompt) => {
-                ui.open_system_prompt_modal(prompt);
+                ui.show_system_prompt_sections(prompt);
                 ui.status = "showing current computed system prompt".into();
             }
             Err(error) => {

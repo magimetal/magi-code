@@ -31,8 +31,31 @@ pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
 ) -> anyhow::Result<String> {
+    Ok(build_system_prompt_sections_with_prompt_dir_and_subagents(
+        prompt_dir,
+        instructions,
+        skills,
+        subagents_section,
+    )?
+    .into_iter()
+    .map(|section| section.content)
+    .collect())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SystemPromptSection {
+    pub(crate) title: String,
+    pub(crate) content: String,
+}
+
+pub(crate) fn build_system_prompt_sections_with_prompt_dir_and_subagents(
+    prompt_dir: Option<&Path>,
+    instructions: &[InstructionFile],
+    skills: &SkillDiscovery,
+    subagents_section: Option<&str>,
+) -> anyhow::Result<Vec<SystemPromptSection>> {
     let defaults = PromptTemplateDefaults::bundled();
-    build_system_prompt_from_templates(
+    build_system_prompt_sections_from_templates(
         prompt_dir,
         &defaults,
         instructions,
@@ -52,6 +75,7 @@ pub(crate) fn load_compact_prompt(prompt_dir: Option<&Path>) -> anyhow::Result<S
     )
 }
 
+#[cfg(test)]
 fn build_system_prompt_from_templates(
     prompt_dir: Option<&Path>,
     defaults: &PromptTemplateDefaults<'_>,
@@ -59,8 +83,27 @@ fn build_system_prompt_from_templates(
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
 ) -> anyhow::Result<String> {
+    Ok(build_system_prompt_sections_from_templates(
+        prompt_dir,
+        defaults,
+        instructions,
+        skills,
+        subagents_section,
+    )?
+    .into_iter()
+    .map(|section| section.content)
+    .collect())
+}
+
+fn build_system_prompt_sections_from_templates(
+    prompt_dir: Option<&Path>,
+    defaults: &PromptTemplateDefaults<'_>,
+    instructions: &[InstructionFile],
+    skills: &SkillDiscovery,
+    subagents_section: Option<&str>,
+) -> anyhow::Result<Vec<SystemPromptSection>> {
     let values = TemplateValues::from_skills(skills);
-    build_system_prompt_from_templates_with_values(
+    build_system_prompt_sections_from_templates_with_values(
         prompt_dir,
         defaults,
         instructions,
@@ -69,6 +112,7 @@ fn build_system_prompt_from_templates(
     )
 }
 
+#[cfg(test)]
 fn build_system_prompt_from_templates_with_values(
     prompt_dir: Option<&Path>,
     defaults: &PromptTemplateDefaults<'_>,
@@ -76,26 +120,62 @@ fn build_system_prompt_from_templates_with_values(
     subagents_section: Option<&str>,
     values: &TemplateValues,
 ) -> anyhow::Result<String> {
-    let system = render_fragment(
-        &load_fragment(prompt_dir, SYSTEM_FRAGMENT, defaults.system)?,
+    Ok(build_system_prompt_sections_from_templates_with_values(
+        prompt_dir,
+        defaults,
+        instructions,
+        subagents_section,
         values,
-    )?;
-    let tools = render_fragment(
-        &load_fragment(prompt_dir, TOOLS_FRAGMENT, defaults.tools)?,
-        values,
-    )?;
-    let skills = render_fragment(
-        &load_fragment(prompt_dir, SKILLS_FRAGMENT, defaults.skills)?,
-        values,
-    )?;
+    )?
+    .into_iter()
+    .map(|section| section.content)
+    .collect())
+}
 
-    Ok(join_prompt_sections([
-        system,
-        tools,
+fn build_system_prompt_sections_from_templates_with_values(
+    prompt_dir: Option<&Path>,
+    defaults: &PromptTemplateDefaults<'_>,
+    instructions: &[InstructionFile],
+    subagents_section: Option<&str>,
+    values: &TemplateValues,
+) -> anyhow::Result<Vec<SystemPromptSection>> {
+    let mut sections = Vec::new();
+    push_prompt_section(
+        &mut sections,
+        "System instructions",
+        render_fragment(
+            &load_fragment(prompt_dir, SYSTEM_FRAGMENT, defaults.system)?,
+            values,
+        )?,
+    );
+    push_prompt_section(
+        &mut sections,
+        "Tools",
+        render_fragment(
+            &load_fragment(prompt_dir, TOOLS_FRAGMENT, defaults.tools)?,
+            values,
+        )?,
+    );
+    push_prompt_section(
+        &mut sections,
+        "Subagents",
         subagents_section.unwrap_or_default().to_string(),
-        skills,
-        render_dynamic_instructions(instructions),
-    ]))
+    );
+    push_prompt_section(
+        &mut sections,
+        "Skills",
+        render_fragment(
+            &load_fragment(prompt_dir, SKILLS_FRAGMENT, defaults.skills)?,
+            values,
+        )?,
+    );
+    push_instruction_sections(&mut sections, instructions);
+    sections
+        .last_mut()
+        .expect("instruction rendering always creates a section")
+        .content
+        .push('\n');
+    Ok(sections)
 }
 
 fn load_fragment(
@@ -187,41 +267,73 @@ fn render_fragment(fragment: &PromptFragment, values: &TemplateValues) -> anyhow
     }
 }
 
-fn render_dynamic_instructions(instructions: &[InstructionFile]) -> String {
-    let mut prompt = String::new();
-    if instructions.is_empty() {
-        prompt.push_str("No AGENTS.md instruction files were discovered.\n");
-    } else {
-        prompt.push_str("<Additional-Context-Files>\n");
-        prompt.push_str(
-            "  These files are automatically injected and MUST ALWAYS be remembered and considered in every action, do NOT read these files again:\n",
-        );
-        for instruction in instructions {
-            prompt.push_str(&format!(
-                "  <Context File={}>\n{}\n  </Context>\n",
-                instruction.path.display(),
-                instruction.content
-            ));
-        }
-        prompt.push_str("</Additional-Context-Files>\n");
+fn push_prompt_section(
+    sections: &mut Vec<SystemPromptSection>,
+    title: impl Into<String>,
+    content: String,
+) {
+    let content = content.trim_end();
+    if content.is_empty() {
+        return;
     }
-    prompt
+    let mut content = content.to_string();
+    if !sections.is_empty() {
+        content.insert_str(0, "\n\n");
+    }
+    sections.push(SystemPromptSection {
+        title: title.into(),
+        content,
+    });
 }
 
-fn join_prompt_sections(sections: impl IntoIterator<Item = String>) -> String {
-    let mut prompt = String::new();
-    for section in sections {
-        let section = section.trim_end();
-        if section.is_empty() {
-            continue;
-        }
-        if !prompt.is_empty() {
-            prompt.push_str("\n\n");
-        }
-        prompt.push_str(section);
+fn push_instruction_sections(
+    sections: &mut Vec<SystemPromptSection>,
+    instructions: &[InstructionFile],
+) {
+    if instructions.is_empty() {
+        push_prompt_section(
+            sections,
+            "Instructions",
+            "No AGENTS.md instruction files were discovered.".to_string(),
+        );
+        return;
     }
-    prompt.push('\n');
-    prompt
+
+    for (index, instruction) in instructions.iter().enumerate() {
+        let mut content = String::new();
+        if index == 0 {
+            if !sections.is_empty() {
+                content.push_str("\n\n");
+            }
+            content.push_str("<Additional-Context-Files>\n");
+            content.push_str(
+                "  These files are automatically injected and MUST ALWAYS be remembered and considered in every action, do NOT read these files again:\n",
+            );
+        }
+        content.push_str(&format!(
+            "  <Context File={}>\n{}\n  </Context>\n",
+            instruction.path.display(),
+            instruction.content
+        ));
+        if index + 1 == instructions.len() {
+            content.push_str("</Additional-Context-Files>");
+        }
+        sections.push(SystemPromptSection {
+            title: format!("Instructions · {}", instruction.path.display()),
+            content,
+        });
+    }
+}
+
+#[cfg(test)]
+fn render_dynamic_instructions(instructions: &[InstructionFile]) -> String {
+    let mut sections = Vec::new();
+    push_instruction_sections(&mut sections, instructions);
+    sections.last_mut().unwrap().content.push('\n');
+    sections
+        .into_iter()
+        .map(|section| section.content)
+        .collect()
 }
 
 fn render_skills_list(skills: &SkillDiscovery) -> String {
@@ -484,6 +596,83 @@ mod tests {
         assert!(
             error.contains(&prompt_dir.join("compact.md").display().to_string()),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn source_sections_preserve_custom_provider_prompt_across_instruction_files() {
+        let temp = TempDir::new().unwrap();
+        let prompt_dir = temp.path().join("prompts");
+        fs::create_dir_all(&prompt_dir).unwrap();
+        fs::write(prompt_dir.join("system.md"), "CUSTOM SYSTEM  \n").unwrap();
+        fs::write(prompt_dir.join("tools.md"), " \n\t").unwrap();
+        fs::write(
+            prompt_dir.join("skills.md"),
+            "CUSTOM SKILLS {{SKILLS_LIST}}\n",
+        )
+        .unwrap();
+        let instructions = vec![
+            InstructionFile {
+                kind: InstructionSourceKind::User,
+                path: PathBuf::from("/user/AGENTS.md"),
+                content: "user rules".to_string(),
+            },
+            InstructionFile {
+                kind: InstructionSourceKind::Repository,
+                path: PathBuf::from("/repo/AGENTS.md"),
+                content: "repo rules".to_string(),
+            },
+        ];
+        let mut skills = SkillDiscovery::default();
+        skills.skills.insert("review".to_string(), skill("review"));
+
+        let sections = build_system_prompt_sections_with_prompt_dir_and_subagents(
+            Some(&prompt_dir),
+            &instructions,
+            &skills,
+            Some("CUSTOM SUBAGENTS\n"),
+        )
+        .unwrap();
+        let provider_prompt = sections
+            .iter()
+            .map(|section| section.content.as_str())
+            .collect::<String>();
+
+        assert_eq!(
+            sections
+                .iter()
+                .map(|section| section.title.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "System instructions",
+                "Subagents",
+                "Skills",
+                "Instructions · /user/AGENTS.md",
+                "Instructions · /repo/AGENTS.md",
+            ]
+        );
+        assert_eq!(
+            provider_prompt,
+            concat!(
+                "CUSTOM SYSTEM\n\n",
+                "CUSTOM SUBAGENTS\n\n",
+                "CUSTOM SKILLS - review\n\n",
+                "<Additional-Context-Files>\n",
+                "  These files are automatically injected and MUST ALWAYS be remembered and considered in every action, do NOT read these files again:\n",
+                "  <Context File=/user/AGENTS.md>\nuser rules\n  </Context>\n",
+                "  <Context File=/repo/AGENTS.md>\nrepo rules\n  </Context>\n",
+                "</Additional-Context-Files>\n",
+            )
+        );
+        assert_eq!(
+            provider_prompt,
+            build_system_prompt_with_prompt_dir_and_subagents(
+                Some(&prompt_dir),
+                &instructions,
+                &skills,
+                Some("CUSTOM SUBAGENTS\n"),
+            )
+            .unwrap()
         );
     }
 

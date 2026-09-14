@@ -85,11 +85,13 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/sessions` | Open the Mission Control session list and preview. |
 | `/skills`, `/tools`, `/subagents` | Enable/disable discovered items in Mission Control. |
 | `/mcp` | Toggle configured MCP servers; changes apply on the next launch, not `/new`. |
-| `/system-prompt` | Inspect the computed system prompt in a read-only Mission Control modal. |
+| `/system-prompt` | Inspect the computed system prompt as read-only source cards, each with its token estimate. |
 | `/theme` | Change appearance; see [Runtime theming](runtime-theming.md). |
 | `/quit` | Exit. |
 
 Slash commands belong to Mission Control. Unknown slash commands report an error and record a diagnostic when a session is active.
+
+The system-prompt modal keeps prompt order and shows separate cards for system instructions, tools, subagents, skills, each injected instruction file, and the selected primary persona. Counts use the active model's local estimator, include prompt wrappers, and are not provider billing. Sections are estimated separately, so their counts may not sum exactly to the full-prompt total. Use arrows, Page Up/Down, or Home/End to scroll; `Esc` or `q` closes the modal.
 
 ### Mission Control provider connection
 

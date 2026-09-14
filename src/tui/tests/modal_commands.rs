@@ -56,7 +56,7 @@ fn submit_system_prompt_and_quit_preserve_active_run_bypass_behavior() {
 }
 
 #[test]
-fn submit_system_prompt_prepares_modal_without_provider_worker_or_session_event() {
+fn submit_system_prompt_prepares_named_source_cards_without_provider_or_session_work() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let session = SessionManager::new(temp.path().join("sessions"))
@@ -69,7 +69,23 @@ fn submit_system_prompt_prepares_modal_without_provider_worker_or_session_event(
         "---\nname: Reviewer\ndescription: Code review\n---\nSECRET REVIEW PROMPT\n",
     )
     .unwrap();
+    fs::create_dir_all(paths.user_agents.parent().unwrap()).unwrap();
+    fs::create_dir_all(temp.path().join("project")).unwrap();
+    fs::write(&paths.user_agents, "USER POLICY  \nkeep spacing\n").unwrap();
+    fs::write(
+        temp.path().join("project/AGENTS.md"),
+        "REPOSITORY POLICY\nsecond line\n",
+    )
+    .unwrap();
     let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+    app.instructions = crate::instructions::discover_agents_with_additional_markdown(
+        &paths.user_agents,
+        &temp.path().join("project"),
+        &[],
+    )
+    .unwrap();
+    app.subagent_profile_discovery =
+        crate::subagents::profiles::discover_subagent_profiles(&paths.subagents);
     let mut ui_state = state::MissionControlState {
         prompt_editor: state::PromptEditor::new("preserved draft", "preserved draft".len()),
         transcript: vec!["existing transcript".to_string()].into(),
@@ -77,6 +93,13 @@ fn submit_system_prompt_prepares_modal_without_provider_worker_or_session_event(
         provider_ready: false,
         ..Default::default()
     };
+    ui_state.set_primary_agents(vec![state::PrimaryAgentEntry {
+        id: "specialist".into(),
+        name: "Specialist".into(),
+        description: "Focused verification".into(),
+        prompt: "PERSONA POLICY\nverify user-visible behavior".into(),
+    }]);
+    assert!(ui_state.set_selected_primary_agent_id(Some("specialist")));
     ui_state.set_scroll_offset(&ui_state.scroll_views.detail, 3);
 
     app.submit(
@@ -93,24 +116,68 @@ fn submit_system_prompt_prepares_modal_without_provider_worker_or_session_event(
     );
 
     let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
-    assert!(!modal.content.trim().is_empty());
     assert!(modal.content.contains("tokens /"));
     assert!(modal.content.contains("max ("));
-    assert!(modal.content.contains("<Tools>"));
-    assert!(!modal.content.contains("Available tools:"));
-    assert!(modal.content.contains("<Subagents>"));
-    assert!(modal.content.contains("- `reviewer` — Code review"));
-    let tools_index = modal.content.find("<Tools>").unwrap();
-    let subagents_index = modal.content.find("<Subagents>").unwrap();
-    let skills_index = modal.content.find("<Available-Skills>").unwrap();
-    let instructions_index = modal
-        .content
-        .find("No AGENTS.md instruction files")
-        .unwrap();
-    assert!(tools_index < subagents_index);
-    assert!(subagents_index < skills_index);
-    assert!(skills_index < instructions_index);
-    assert!(!modal.content.contains("SECRET REVIEW PROMPT"));
+    assert_eq!(modal.sections.len(), 7);
+    assert_eq!(
+        modal
+            .sections
+            .iter()
+            .map(|section| section.title.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "System instructions",
+            "Tools",
+            "Subagents",
+            "Skills",
+            &format!("Instructions · {}", paths.user_agents.display()),
+            &format!(
+                "Instructions · {}",
+                temp.path().join("project/AGENTS.md").display()
+            ),
+            "Primary agent · Specialist",
+        ]
+    );
+    assert!(modal.sections.iter().all(|section| section.tokens > 0));
+    let provider_id = app
+        .state
+        .config
+        .as_ref()
+        .unwrap_or(&app.config)
+        .provider_id();
+    for section in &modal.sections {
+        assert_eq!(
+            section.tokens,
+            crate::context::project_text_tokens(provider_id, &app.state.model, &section.content)
+                .tokens,
+            "token estimate for {}",
+            section.title
+        );
+    }
+    let provider_prompt = modal
+        .sections
+        .iter()
+        .map(|section| section.content.as_str())
+        .collect::<String>();
+    assert!(provider_prompt.contains("<Tools>"));
+    assert!(!provider_prompt.contains("Available tools:"));
+    assert!(provider_prompt.contains("<Subagents>"));
+    assert!(provider_prompt.contains("- `reviewer` — Code review"));
+    assert!(!provider_prompt.contains("SECRET REVIEW PROMPT"));
+    assert!(provider_prompt.contains("USER POLICY  \nkeep spacing"));
+    assert!(provider_prompt.contains("REPOSITORY POLICY\nsecond line"));
+    assert!(provider_prompt.contains("<Your-Role Persona=Specialist>"));
+    assert!(provider_prompt.contains("PERSONA POLICY\nverify user-visible behavior"));
+    let positions = [
+        "<Tools>",
+        "<Subagents>",
+        "<Available-Skills>",
+        "USER POLICY  ",
+        "REPOSITORY POLICY",
+        "<Your-Role Persona=Specialist>",
+    ]
+    .map(|needle| provider_prompt.find(needle).unwrap());
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
     assert_eq!(
         ui_state.scroll_offset(&ui_state.scroll_views.system_prompt),
         0

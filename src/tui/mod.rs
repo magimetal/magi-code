@@ -56,8 +56,7 @@ use self::{
 };
 use crate::{
     agent::runner::{
-        ProviderRunOptions, append_primary_agent_to_main_prompt, run_bash_mode_once,
-        run_provider_once_streaming_with_steering,
+        ProviderRunOptions, run_bash_mode_once, run_provider_once_streaming_with_steering,
     },
     commands::CommandRegistry,
     config::EffectiveConfig,

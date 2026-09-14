@@ -122,7 +122,10 @@ fn inject_steering_update_at_continuation_boundary(
     Ok(true)
 }
 
-pub(crate) use self::prompt::load_compact_prompt;
+pub(crate) use self::prompt::{
+    SystemPromptSection, build_system_prompt_sections_with_prompt_dir_and_subagents,
+    load_compact_prompt,
+};
 
 // Retained for crate-internal compatibility tests around text-delta callbacks;
 // normal CLI/TUI paths use `AgentOutputSink`.
@@ -945,6 +948,7 @@ impl AgentSession {
             .with_context_budget(config.context_budget)
     }
 
+    #[cfg(test)]
     pub(crate) fn system_prompt(&self) -> &str {
         &self.system_prompt
     }
