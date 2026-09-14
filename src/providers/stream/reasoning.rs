@@ -100,18 +100,34 @@ impl StreamParser {
             return (None, (!delta.is_empty()).then(|| delta.to_string()));
         }
 
+        const CLOSE_MARKER: &str = "</think>";
         self.content_buffer.push_str(delta);
 
-        if let Some(close_index) = self.content_buffer.find("</think>") {
+        if let Some(relative_index) =
+            self.content_buffer[self.content_search_start..].find(CLOSE_MARKER)
+        {
+            let close_index = self.content_search_start + relative_index;
             let reasoning = self.content_buffer[..close_index].to_string();
-            let visible_start = close_index + "</think>".len();
+            let visible_start = close_index + CLOSE_MARKER.len();
             let visible = self.content_buffer[visible_start..].to_string();
             self.content_buffer.clear();
+            self.content_search_start = 0;
             self.thinking_complete = true;
             return (
                 (!reasoning.is_empty()).then_some(reasoning),
                 (!visible.is_empty()).then_some(visible),
             );
+        }
+
+        self.content_search_start = self
+            .content_buffer
+            .len()
+            .saturating_sub(CLOSE_MARKER.len().saturating_sub(1));
+        while !self
+            .content_buffer
+            .is_char_boundary(self.content_search_start)
+        {
+            self.content_search_start -= 1;
         }
 
         (None, None)
@@ -121,6 +137,7 @@ impl StreamParser {
         if self.content_buffer.is_empty() {
             return;
         }
+        self.content_search_start = 0;
         let text = std::mem::take(&mut self.content_buffer);
         // ponytail: if </think> never arrived, treat buffered content as visible text.
         self.thinking_complete = true;

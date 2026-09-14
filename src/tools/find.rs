@@ -4,12 +4,17 @@ use super::{
     contract::{metadata_key as meta, tool_name},
     workspace,
 };
+use crate::cancellation::AgentCancellation;
 use serde_json::json;
 use std::{
     cmp::Ordering,
     collections::BinaryHeap,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
+
+pub(crate) const FIND_MAX_VISITED_ENTRIES: usize = 100_000;
+pub(crate) const FIND_DEADLINE_SECS: u64 = 10;
 
 #[derive(Debug, Default)]
 pub(super) struct FindSearchService;
@@ -19,7 +24,26 @@ impl FindSearchService {
         &self,
         walker: &workspace::WorkspaceWalker,
         request: FindPathSearchRequest,
+        cancellation: &AgentCancellation,
     ) -> anyhow::Result<FindPathSearchResult> {
+        self.path_search_with_bounds(
+            walker,
+            request,
+            cancellation,
+            Instant::now() + Duration::from_secs(FIND_DEADLINE_SECS),
+            FIND_MAX_VISITED_ENTRIES,
+        )
+    }
+
+    fn path_search_with_bounds(
+        &self,
+        walker: &workspace::WorkspaceWalker,
+        request: FindPathSearchRequest,
+        cancellation: &AgentCancellation,
+        deadline: Instant,
+        max_entries: usize,
+    ) -> anyhow::Result<FindPathSearchResult> {
+        cancellation.check()?;
         let cwd = request.cwd.canonicalize()?;
         let (search_root, output_prefix) = match request.path_filter.as_ref() {
             Some(path_filter) => {
@@ -43,14 +67,54 @@ impl FindSearchService {
                 .unwrap_or_else(|| request.query.clone())
         };
         let normalized_query = normalize_query(&scoped_query);
-        let matches = collect_path_matches(
-            walker,
-            &cwd,
-            &search_root,
-            &output_prefix,
-            &normalized_query,
-            request.kind,
-            request.offset.saturating_add(request.limit),
+        let mut matches = PathMatchAccumulator::new(request.offset.saturating_add(request.limit));
+        let search_root_relative = search_root.starts_with(&cwd);
+        let status = walker.visit_entries_with_bounds(
+            workspace::WorkspaceWalkOptions {
+                root: &search_root,
+                skip_dirs: &[".git", "target"],
+                cancel_interval: 32,
+            },
+            Some(cancellation),
+            deadline,
+            max_entries,
+            |path, file_type| {
+                let item_kind = if file_type.is_file() {
+                    FindPathKind::File
+                } else if file_type.is_dir() {
+                    FindPathKind::Directory
+                } else {
+                    return Ok(true);
+                };
+                if !kind_includes(request.kind, item_kind) {
+                    return Ok(true);
+                }
+                let relative = if search_root_relative {
+                    normalize_relative_path(path.strip_prefix(&cwd).unwrap_or(path))
+                } else {
+                    path.to_string_lossy().replace('\\', "/")
+                };
+                if relative.is_empty()
+                    || (search_root_relative && relative.starts_with('/'))
+                    || (search_root_relative && relative.contains(":/"))
+                {
+                    return Ok(true);
+                }
+                if !output_prefix.is_empty() && !path_matches_filter(&relative, &output_prefix) {
+                    return Ok(true);
+                }
+                let Some(score) = fuzzy_score(&relative, &normalized_query) else {
+                    return Ok(true);
+                };
+                matches.push(ScoredPathMatch {
+                    item: FindPathMatch {
+                        relative_path: relative,
+                        kind: item_kind,
+                    },
+                    score,
+                });
+                Ok(true)
+            },
         )?;
         let total_matched = matches.total_matched;
         let items = matches
@@ -60,13 +124,20 @@ impl FindSearchService {
             .take(request.limit)
             .map(|matched| matched.item)
             .collect::<Vec<_>>();
-        let truncated = request.offset.saturating_add(items.len()) < total_matched;
+        let truncated =
+            !status.completed || request.offset.saturating_add(items.len()) < total_matched;
 
         Ok(FindPathSearchResult {
             items,
             total_matched,
             truncated,
-            index_ready: true,
+            index_ready: status.completed,
+            scan_complete: status.completed,
+            entries_scanned: status.entries_visited,
+            entry_limit_reached: status.entry_limit_reached,
+            timed_out: status.timed_out,
+            walk_errors: status.walk_errors,
+            walk_entries_omitted: status.entries_omitted,
         })
     }
 
@@ -105,9 +176,16 @@ impl FindKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FindPathSearchResult {
     pub(super) items: Vec<FindPathMatch>,
+    /// Matches observed so far; exact only when `scan_complete` is true.
     pub(super) total_matched: usize,
     pub(super) truncated: bool,
     pub(super) index_ready: bool,
+    pub(super) scan_complete: bool,
+    pub(super) entries_scanned: usize,
+    pub(super) entry_limit_reached: bool,
+    pub(super) timed_out: bool,
+    pub(super) walk_errors: usize,
+    pub(super) walk_entries_omitted: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,7 +271,11 @@ impl PartialOrd for HeapScoredPathMatch {
 }
 
 impl ToolRuntime {
-    pub(super) fn find(&self, args: FindArgs) -> anyhow::Result<ToolResult> {
+    pub(super) fn find(
+        &self,
+        args: FindArgs,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
         let kind = match args.kind.unwrap_or(FindKindArg::Files) {
             FindKindArg::Files => FindKind::Files,
             FindKindArg::Directories => FindKind::Directories,
@@ -217,6 +299,7 @@ impl ToolRuntime {
                 offset,
                 limit,
             },
+            cancellation,
         )?;
         let output = result
             .items
@@ -243,6 +326,14 @@ impl ToolRuntime {
                 (meta::TOTAL_MATCHED): result.total_matched,
                 (meta::TRUNCATED): result.truncated,
                 (meta::INDEX_READY): result.index_ready,
+                "scan_complete": result.scan_complete,
+                "entries_scanned": result.entries_scanned,
+                "entry_limit_reached": result.entry_limit_reached,
+                (meta::TIMED_OUT): result.timed_out,
+                "walk_errors": result.walk_errors,
+                "walk_entries_omitted": result.walk_entries_omitted,
+                "total_matched_exact": result.scan_complete,
+                "has_more": if result.scan_complete { Some(result.truncated) } else { None },
             }),
             display: ToolResultDisplay::default(),
         })
@@ -264,66 +355,6 @@ impl ToolRuntime {
             .unwrap_or(&resolved)
             .to_path_buf())
     }
-}
-
-fn collect_path_matches(
-    walker: &workspace::WorkspaceWalker,
-    cwd: &Path,
-    search_root: &Path,
-    output_prefix: &str,
-    normalized_query: &str,
-    kind: FindKind,
-    capacity: usize,
-) -> anyhow::Result<PathMatchAccumulator> {
-    let mut matches = PathMatchAccumulator::new(capacity);
-    let search_root_relative = search_root.starts_with(cwd);
-    walker.visit_entries(
-        workspace::WorkspaceWalkOptions {
-            root: search_root,
-            skip_dirs: &[".git", "target"],
-            cancel_interval: 32,
-        },
-        None,
-        |path, file_type| {
-            let item_kind = if file_type.is_file() {
-                FindPathKind::File
-            } else if file_type.is_dir() {
-                FindPathKind::Directory
-            } else {
-                return Ok(true);
-            };
-            if !kind_includes(kind, item_kind) {
-                return Ok(true);
-            }
-            let relative = if search_root_relative {
-                normalize_relative_path(path.strip_prefix(cwd).unwrap_or(path))
-            } else {
-                path.to_string_lossy().replace('\\', "/")
-            };
-            if relative.is_empty()
-                || (search_root_relative && relative.starts_with('/'))
-                || (search_root_relative && relative.contains(":/"))
-            {
-                return Ok(true);
-            }
-            if !output_prefix.is_empty() && !path_matches_filter(&relative, output_prefix) {
-                return Ok(true);
-            }
-            let Some(score) = fuzzy_score(&relative, normalized_query) else {
-                return Ok(true);
-            };
-            matches.push(ScoredPathMatch {
-                item: FindPathMatch {
-                    relative_path: relative,
-                    kind: item_kind,
-                },
-                score,
-            });
-            Ok(true)
-        },
-    )?;
-
-    Ok(matches)
 }
 
 fn kind_includes(kind: FindKind, item_kind: FindPathKind) -> bool {
@@ -447,13 +478,16 @@ mod tests {
         let runtime = ToolRuntime::new(temp.path()).unwrap();
 
         let result = runtime
-            .find(FindArgs {
-                query: "txt".to_string(),
-                path: None,
-                kind: Some(FindKindArg::Files),
-                limit: Some(10),
-                offset: Some(0),
-            })
+            .find(
+                FindArgs {
+                    query: "txt".to_string(),
+                    path: None,
+                    kind: Some(FindKindArg::Files),
+                    limit: Some(10),
+                    offset: Some(0),
+                },
+                &AgentCancellation::default(),
+            )
             .unwrap();
         let list_result = runtime
             .list_files(ListFilesArgs {
@@ -525,6 +559,7 @@ mod tests {
                     offset: 0,
                     limit: 10,
                 },
+                &AgentCancellation::default(),
             )
             .unwrap();
 
@@ -561,6 +596,7 @@ mod tests {
                     offset: 0,
                     limit: 10,
                 },
+                &AgentCancellation::default(),
             )
             .unwrap();
 
@@ -598,6 +634,7 @@ mod tests {
                     offset: 0,
                     limit: 2,
                 },
+                &AgentCancellation::default(),
             )
             .unwrap();
 
@@ -617,6 +654,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         fs::create_dir_all(temp.path().join("src/target_dir")).unwrap();
         fs::write(temp.path().join("src/target_file.txt"), "").unwrap();
+
         let service = FindSearchService;
 
         let result = service
@@ -630,11 +668,71 @@ mod tests {
                     offset: 0,
                     limit: 10,
                 },
+                &AgentCancellation::default(),
             )
             .unwrap();
 
         assert_eq!(result.items[0].relative_path, "src/target_file.txt");
     }
+
+    #[test]
+    fn partial_scan_pages_observed_matches_without_claiming_exact_counts() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for index in 0..20 {
+            fs::write(temp.path().join(format!("match_{index:02}.rs")), "").unwrap();
+        }
+
+        let result = FindSearchService
+            .path_search_with_bounds(
+                &workspace::WorkspaceWalker::default(),
+                FindPathSearchRequest {
+                    cwd: temp.path().to_path_buf(),
+                    query: "match".to_string(),
+                    path_filter: None,
+                    kind: FindKind::Files,
+                    offset: 1,
+                    limit: 2,
+                },
+                &AgentCancellation::default(),
+                Instant::now() + Duration::from_secs(1),
+                6,
+            )
+            .unwrap();
+
+        assert_eq!(result.items.len(), 2);
+        assert!(!result.scan_complete);
+        assert!(result.truncated);
+        assert!(result.entry_limit_reached);
+        assert_eq!(result.entries_scanned, 6);
+        assert!(result.total_matched >= 3);
+    }
+
+    #[test]
+    fn canceled_find_does_not_scan_or_return_a_partial_page() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for index in 0..512 {
+            fs::write(temp.path().join(format!("match_{index:04}.rs")), "").unwrap();
+        }
+        let (cancellation, handle) = AgentCancellation::default().child_token();
+        handle.cancel();
+
+        let error = ToolRuntime::new(temp.path())
+            .unwrap()
+            .find(
+                FindArgs {
+                    query: "match".to_string(),
+                    path: None,
+                    kind: Some(FindKindArg::Files),
+                    limit: Some(10),
+                    offset: Some(0),
+                },
+                &cancellation,
+            )
+            .unwrap_err();
+
+        assert!(crate::cancellation::is_run_canceled(&error));
+    }
+
     #[test]
     fn bounded_matches_preserve_exact_rank_order_for_pagination() {
         let candidates = vec![
@@ -691,5 +789,37 @@ mod tests {
 
         assert_eq!(bounded.total_matched, 6);
         assert_eq!(bounded.into_ranked(), expected[..4].to_vec());
+    }
+
+    #[test]
+    fn entry_budget_is_reported_alongside_walk_diagnostics() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for index in 0..20 {
+            fs::write(temp.path().join(format!("match_{index:02}.rs")), "").unwrap();
+        }
+
+        let result = FindSearchService
+            .path_search_with_bounds(
+                &workspace::WorkspaceWalker::with_forced_diagnostics(1, 2),
+                FindPathSearchRequest {
+                    cwd: temp.path().to_path_buf(),
+                    query: "match".to_string(),
+                    path_filter: None,
+                    kind: FindKind::Files,
+                    offset: 0,
+                    limit: 2,
+                },
+                &AgentCancellation::default(),
+                Instant::now() + Duration::from_secs(1),
+                6,
+            )
+            .unwrap();
+
+        assert!(!result.scan_complete);
+        assert!(result.truncated);
+        assert!(result.entry_limit_reached);
+        assert!(!result.timed_out);
+        assert_eq!(result.walk_errors, 1);
+        assert_eq!(result.walk_entries_omitted, 2);
     }
 }

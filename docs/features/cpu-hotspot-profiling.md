@@ -109,6 +109,28 @@ Interpretation rules:
 4. If `stdout_bytes`, `write_ms`, or `flush_ms` rise in crossterm modes, terminal I/O may cap real-world FPS even when `TestBackend` is fast.
 5. Treat `TestBackend` results as process-side render ceiling only. Real-world ceiling depends on terminal emulator write/flush/paint behavior.
 
+## Large-response and text-modal comparisons
+
+These ignored, credential-free workflows compare current render paths with local reference algorithms, not historical binaries or terminal-emulator paint:
+
+```sh
+cargo test --release --locked --lib streaming_viewport_large_response_workload -- --ignored --nocapture
+cargo test --release --locked --lib text_modal_large_document_workload -- --ignored --nocapture
+```
+
+Streaming uses independent states with identical synthetic events and alternates measurement order. It reports initial indexing separately, then medians across 30 appends. `rebuild` disables only completed-prefix reuse; `full_reference` materializes and measures every line. Text-modal results include `Terminal::draw` with `TestBackend`, across 21 top/middle/end draws.
+
+Representative local results on macOS with Rust 1.98.1, release profile, September 2026:
+
+| Synthetic workload | Viewport median | Sparse rebuild median | Full-reference median |
+| --- | ---: | ---: | ---: |
+| 390,000-byte multiline ASCII, 80×24 | 0.89 ms | 8.00 ms | 36.53 ms |
+| 430,000-byte multiline Unicode, 80×24 | 1.30 ms | 45.57 ms | 38.33 ms |
+| 276,000-byte unbroken Unicode, 80×24 | 9.96 ms | 9.96 ms | 10.08 ms |
+| Large system-prompt text, 120×40 | 5.66 ms | — | 16.29 ms |
+
+The multiline Unicode cold index took 45.52 ms versus 38.24 ms for full formatting. Completed-prefix reuse—not faster cold Unicode wrapping—produces the steady append improvement. Reuse requires exact equality of the fully sanitized completed prefix and compatible row/layout identity. Unbroken responses retain full formatting because sparse rebuilding measured slower. Whole-source sanitization, cold indexing, final Markdown, explicit copying, and modal height/prefix scans remain full-work paths. Allocations and physical-terminal latency were not measured.
+
 ## Scenarios
 
 | scenario | harness | exercises |

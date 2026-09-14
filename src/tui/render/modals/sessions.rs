@@ -1,4 +1,4 @@
-use super::super::render_scroll_view_persistent_state_with_theme;
+use super::super::render_text_scroll_view_with_theme;
 use super::{SESSIONS_MODAL, block_inner, draw_modal_panel_with_hotkeys, modal_text_area};
 use crate::tui::state::MissionControlState;
 use ratatui::{
@@ -122,17 +122,10 @@ pub(in crate::tui::render) fn draw_sessions_modal(
         );
         if preview_area.height > 0 && preview_area.width > 0 {
             let preview_text = state.session_picker_preview_text();
-            let content_width = super::super::scroll_view_content_width(preview_area).max(1);
-            let content_height = super::super::usize_to_u16_saturating(
-                crate::tui::transcript::ratatui_wrapped_visual_rows(&preview_text, content_width),
-            );
-            render_scroll_view_persistent_state_with_theme(
+            render_text_scroll_view_with_theme(
                 frame,
                 preview_area,
-                content_height,
-                Paragraph::new(preview_text)
-                    .style(theme.pane())
-                    .wrap(ratatui::widgets::Wrap { trim: false }),
+                &preview_text,
                 &state.scroll_views.session_preview,
                 theme,
             );

@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, fmt};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use super::{
     Provider,
@@ -155,7 +155,7 @@ impl<T> OpenAiCompatibleProvider<T> {
             method: "POST".to_string(),
             url,
             headers,
-            body,
+            body: Arc::new(body),
         }
     }
 
@@ -164,7 +164,7 @@ impl<T> OpenAiCompatibleProvider<T> {
             method: "GET".to_string(),
             url: self.models_url.clone(),
             headers: model_catalog_headers(self.api_key.as_deref()),
-            body: Value::Null,
+            body: Arc::new(Value::Null),
         }
     }
 

@@ -7,11 +7,7 @@ use crate::{
     mcp::{CallToolResult, McpClient, McpError, McpResult, QualifiedMcpToolName, Tool},
 };
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 #[derive(Debug)]
 pub(crate) struct McpManager {
@@ -23,23 +19,20 @@ pub(crate) struct McpManager {
 
 #[derive(Debug)]
 pub(crate) struct McpServerHandle {
-    client: Arc<Mutex<McpClient>>,
+    client: Arc<McpClient>,
     pub(crate) tools: Vec<Tool>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedMcpToolCall {
-    client: Arc<Mutex<McpClient>>,
+    client: Arc<McpClient>,
     raw_tool_name: String,
 }
 
 impl ResolvedMcpToolCall {
     #[cfg(test)]
     pub(crate) fn call_tool(&self, arguments: Option<Value>) -> McpResult<CallToolResult> {
-        self.client
-            .lock()
-            .map_err(|_| McpError::Transport("MCP server client lock poisoned".to_string()))?
-            .call_tool(&self.raw_tool_name, arguments)
+        self.client.call_tool(&self.raw_tool_name, arguments)
     }
 
     pub(crate) fn call_tool_cancellable(
@@ -48,8 +41,6 @@ impl ResolvedMcpToolCall {
         cancellation: &AgentCancellation,
     ) -> McpResult<CallToolResult> {
         self.client
-            .lock()
-            .map_err(|_| McpError::Transport("MCP server client lock poisoned".to_string()))?
             .call_tool_cancellable(&self.raw_tool_name, arguments, cancellation)
     }
 }
@@ -91,7 +82,7 @@ impl McpManager {
                     match route_result {
                         Ok(routes) => {
                             manager.servers.push(McpServerHandle {
-                                client: Arc::new(Mutex::new(client)),
+                                client: Arc::new(client),
                                 tools,
                             });
                             manager.routes.extend(routes);
@@ -176,7 +167,7 @@ impl McpManager {
                 }
             };
             manager.servers.push(McpServerHandle {
-                client: Arc::new(Mutex::new(client)),
+                client: Arc::new(client),
                 tools,
             });
             manager.routes.extend(routes);
@@ -342,9 +333,7 @@ impl McpManager {
     pub(crate) fn shutdown(&mut self) {
         self.shutting_down = true;
         for server in &self.servers {
-            if let Ok(mut client) = server.client.lock() {
-                client.shutdown();
-            }
+            server.client.shutdown_shared();
         }
     }
 }

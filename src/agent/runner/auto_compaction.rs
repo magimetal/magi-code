@@ -43,6 +43,7 @@ pub(super) fn run(
     let request_sequence = Arc::new(AtomicU64::new(0));
     let mut projected_candidate: Option<(String, String)> = None;
     let mut steering_reservation = None;
+    let mut preflight_projection = None;
 
     if auto_eligible {
         cancellation.check()?;
@@ -59,12 +60,15 @@ pub(super) fn run(
             .project_prompt_input_tokens_without_session(&effective_current_prompt, Some(&tools))?;
         effective_prompt = Some(effective_current_prompt.clone());
         if static_tokens <= hard_threshold && compaction_limit.allows(auto_compaction_count) {
-            let current_tokens = parent_agent_for_provider.project_prompt_input_tokens(
+            let projected = parent_agent_for_provider.project_prompt_for_preflight(
                 &effective_current_prompt,
                 session,
                 Some(&tools),
             )?;
+            let current_tokens = projected.projection.tokens;
             if current_tokens > hard_threshold {
+                // Compaction invalidates this handoff; release the old request before work.
+                drop(projected);
                 preflight_compaction_used = true;
                 if let Some(sink) = options.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::CompactionTriggered {
@@ -188,6 +192,8 @@ pub(super) fn run(
                     }
                 };
                 auto_compaction_count = auto_compaction_count.saturating_add(1);
+            } else {
+                preflight_projection = Some(projected);
             }
         }
     }
@@ -218,32 +224,14 @@ pub(super) fn run(
             .then(|| auto_policy.clone())
             .flatten(),
         };
-        let output_result = match steering.as_ref() {
-            Some(steering) if auto_eligible => parent_agent_for_provider
-                .run_print_with_tools_streaming_output_cancellable_untracked(
-                    provider.as_ref(),
-                    request,
-                    Some(steering.clone()),
-                    true,
-                    Arc::clone(&request_sequence),
-                ),
-            Some(steering) => parent_agent_for_provider
-                .run_print_with_tools_streaming_output_cancellable_untracked(
-                    provider.as_ref(),
-                    request,
-                    Some(steering.clone()),
-                    false,
-                    Arc::clone(&request_sequence),
-                ),
-            None => parent_agent_for_provider
-                .run_print_with_tools_streaming_output_cancellable_untracked(
-                    provider.as_ref(),
-                    request,
-                    None,
-                    false,
-                    Arc::clone(&request_sequence),
-                ),
-        };
+        let output_result = parent_agent_for_provider.run_print_with_tools_streaming_output_inner(
+            provider.as_ref(),
+            request,
+            steering.clone(),
+            steering.is_some() && auto_eligible,
+            Arc::clone(&request_sequence),
+            preflight_projection.take(),
+        );
         // Preparation has either persisted the reserved prompt or failed. Release
         // any unacknowledged prefix before considering another continuation.
         drop(steering_reservation.take());

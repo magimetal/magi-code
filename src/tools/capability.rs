@@ -1,4 +1,5 @@
 use super::exa::OUTPUT_MAX_BYTES;
+use super::find::{FIND_DEADLINE_SECS, FIND_MAX_VISITED_ENTRIES};
 use super::{
     args::{
         AST_GREP_DEFAULT_LIMIT, AST_GREP_MAX_LIMIT, AST_GREP_STDOUT_MAX_BYTES,
@@ -109,7 +110,7 @@ impl ToolCapability {
                 "**Tool Name**: `grep`\nSearch file contents with native bounded search. `patterns` is an OR list (1–8); each item is independently treated as a case-sensitive regex with literal fallback. Results are ranked heuristically by default; use `mode: \"raw\"` for deterministic path/line order. `limit` and `offset` paginate unique primary matching lines; context is optional, does not consume the primary limit, and may be omitted at the output cap. Per-file, scan, traversal, deadline, and output budgets are reported in metadata when results are partial. Use `read` for full source and `ast_grep` for structural searches."
             }
             Self::Find => {
-                "**Tool Name**: `find`\nRecursively fuzzy-search file and directory paths, not contents. Ignored and hidden paths are omitted. Use `list_files` for direct children and `grep` or `ast_grep` for content."
+                "**Tool Name**: `find`\nRecursively fuzzy-search file and directory paths, not contents. Ignored and hidden paths are omitted. Traversal is cancellable and bounded by an entry budget and deadline; partial scans are identified in result metadata. Use `list_files` for direct children and `grep` or `ast_grep` for content."
             }
             Self::ListFiles => {
                 "**Tool Name**: `list_files`\nList up to 1000 sorted names of a directory's direct children. Includes hidden and ignored entries; returns non-symlink regular files by default and also directories when requested. Non-recursive; use `find` for recursive fuzzy path search."
@@ -239,7 +240,9 @@ impl ToolCapability {
                 },
                 "required": [arg_key::QUERY],
                 "additionalProperties": false,
-                "x-defaultLimit": FIND_DEFAULT_LIMIT
+                "x-defaultLimit": FIND_DEFAULT_LIMIT,
+                "x-maxVisitedEntries": FIND_MAX_VISITED_ENTRIES,
+                "x-deadlineSeconds": FIND_DEADLINE_SECS
             }),
             Self::ListFiles => json!({
                 "type": "object",
@@ -638,6 +641,11 @@ mod tests {
         assert_eq!(parameters["required"], json!(["query"]));
         assert_eq!(parameters["additionalProperties"], false);
         assert_eq!(parameters["x-defaultLimit"], json!(FIND_DEFAULT_LIMIT));
+        assert_eq!(
+            parameters["x-maxVisitedEntries"],
+            json!(FIND_MAX_VISITED_ENTRIES)
+        );
+        assert_eq!(parameters["x-deadlineSeconds"], json!(FIND_DEADLINE_SECS));
 
         let properties = &parameters["properties"];
         assert_eq!(properties["query"]["type"], "string");

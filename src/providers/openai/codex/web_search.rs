@@ -1,7 +1,7 @@
 use super::*;
 use crate::providers::{ChatMessage, sse::sse_data};
 use serde_json::json;
-use std::sync::{Mutex, atomic::AtomicU64};
+use std::sync::{Arc, Mutex, OnceLock, atomic::AtomicU64};
 
 const MAX_SEARCH_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -17,6 +17,7 @@ impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
         let transport = SearchTransport {
             inner: &self.transport,
             response: Mutex::new(String::new()),
+            request_body: OnceLock::new(),
         };
         let provider = OpenAiCodexProvider {
             model: self.model.clone(),
@@ -50,6 +51,7 @@ impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
 struct SearchTransport<'a, T> {
     inner: &'a T,
     response: Mutex<String>,
+    request_body: OnceLock<Arc<Value>>,
 }
 
 impl<T: HttpTransport> HttpTransport for SearchTransport<'_, T> {
@@ -102,10 +104,18 @@ impl<T: HttpTransport> HttpTransport for SearchTransport<'_, T> {
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         cancellation.check()?;
-        request.body["tools"] = json!([{"type":"web_search", "external_web_access":true, "search_context_size":"medium"}]);
-        request.body["tool_choice"] = json!("required");
-        request.body["parallel_tool_calls"] = json!(true);
-        request.body["include"] = json!([]);
+        request.body = Arc::clone(self.request_body.get_or_init(|| {
+            let mut body = request.body.as_ref().clone();
+            body["tools"] = json!([{
+                "type": "web_search",
+                "external_web_access": true,
+                "search_context_size": "medium"
+            }]);
+            body["tool_choice"] = json!("required");
+            body["parallel_tool_calls"] = json!(true);
+            body["include"] = json!([]);
+            Arc::new(body)
+        }));
         let mut response = self
             .response
             .lock()

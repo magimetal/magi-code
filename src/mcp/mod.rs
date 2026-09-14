@@ -33,3 +33,6 @@ impl McpError {
 }
 
 pub(crate) type McpResult<T> = Result<T, McpError>;
+
+#[cfg(test)]
+mod concurrency_tests;

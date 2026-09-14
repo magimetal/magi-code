@@ -1,6 +1,7 @@
 mod copy_mapping;
 mod projection;
 mod visual_lines;
+pub(crate) use visual_lines::StreamingBody;
 
 #[cfg(test)]
 pub(crate) use copy_mapping::visual_text;

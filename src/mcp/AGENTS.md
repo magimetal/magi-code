@@ -23,5 +23,6 @@ Connects configured servers, discovers tools, and routes cancellable calls.
 - POST accepts JSON/SSE and carries the HTTP session id. GET notification SSE is best effort; unsupported GET cannot break POST calls.
 - GET-SSE owns isolated runtime shutdown/cancellation; preserve HTTP-session DELETE teardown.
 - A request timeout terminates the connection; do not leave it usable for later calls.
+- Shared `Arc<McpClient>` requests may overlap. Keep remote calls outside teardown locks; close admission and fail pending siblings before cleanup. Serialize shared OAuth refreshes, not tool requests, to protect rotating tokens.
 - Settings own structural parsing, one-time expansion and approval (see `../config/AGENTS.md`). Runtime accepts resulting literal headers, including sensitive ones, without expanding again. Redact every header value in all output paths.
 - OAuth storage stays behind its private facade with token locks and protected files under configured home.

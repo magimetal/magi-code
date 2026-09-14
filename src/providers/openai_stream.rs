@@ -582,7 +582,7 @@ mod tests {
         },
         stream::StreamParseOutcome,
     };
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use std::{
         collections::{BTreeMap, VecDeque},
         sync::{
@@ -774,6 +774,7 @@ mod tests {
     struct ScriptedTransport {
         steps: Mutex<VecDeque<ScriptStep>>,
         attempts: Arc<Mutex<usize>>,
+        request_bodies: Arc<Mutex<Vec<String>>>,
     }
 
     impl ScriptedTransport {
@@ -781,11 +782,16 @@ mod tests {
             Self {
                 steps: Mutex::new(steps.into()),
                 attempts: Arc::new(Mutex::new(0)),
+                request_bodies: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
         fn attempts_handle(&self) -> Arc<Mutex<usize>> {
             Arc::clone(&self.attempts)
+        }
+
+        fn request_bodies_handle(&self) -> Arc<Mutex<Vec<String>>> {
+            Arc::clone(&self.request_bodies)
         }
     }
 
@@ -801,12 +807,16 @@ mod tests {
 
         fn stream_json_cancellable(
             &self,
-            _request: HttpRequest,
+            request: HttpRequest,
             cancellation: &AgentCancellation,
             on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             cancellation.check()?;
             *self.attempts.lock().unwrap() += 1;
+            self.request_bodies
+                .lock()
+                .unwrap()
+                .push(serde_json::to_string(request.body.as_ref()).unwrap());
             match self.steps.lock().unwrap().pop_front().unwrap() {
                 ScriptStep::RateLimit => Err(rate_limit_error()),
                 ScriptStep::TierThenRateLimit(tier) => {
@@ -1004,7 +1014,7 @@ mod tests {
             method: "POST".to_string(),
             url: "https://provider.test/v1/chat/completions".to_string(),
             headers: BTreeMap::new(),
-            body: Value::Null,
+            body: Arc::new(Value::Null),
         }
     }
 
@@ -1128,6 +1138,15 @@ mod tests {
             ScriptStep::Done,
         ]);
         let attempts = transport.attempts_handle();
+        let request_bodies = transport.request_bodies_handle();
+        let body = json!({
+            "model": "model-a",
+            "messages": [{"role": "user", "content": "界".repeat(16_384)}],
+            "stream": true
+        });
+        let expected_body = serde_json::to_string(&body).unwrap();
+        let mut http_request = request();
+        http_request.body = Arc::new(body);
         let mut sleeps = Vec::new();
         let mut events = Vec::new();
 
@@ -1137,7 +1156,7 @@ mod tests {
             _,
         >(
             &transport,
-            request(),
+            http_request,
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
             crate::providers::stream::StreamParser::default,
@@ -1163,6 +1182,15 @@ mod tests {
             ]
         );
         assert_eq!(events, vec![ProviderEvent::Done]);
+        assert_eq!(
+            request_bodies.lock().unwrap().as_slice(),
+            [
+                expected_body.clone(),
+                expected_body.clone(),
+                expected_body.clone(),
+                expected_body,
+            ]
+        );
     }
 
     #[test]

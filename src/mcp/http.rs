@@ -59,6 +59,7 @@ pub(crate) struct HttpConnection {
     last_event_id: Arc<Mutex<Option<String>>>,
     shutdown_sender: watch::Sender<bool>,
     get_thread: Mutex<Option<JoinHandle<()>>>,
+    shutdown_complete: Mutex<bool>,
 }
 
 impl std::fmt::Debug for HttpConnection {
@@ -134,6 +135,7 @@ impl HttpConnection {
             last_event_id: Arc::new(Mutex::new(None)),
             shutdown_sender,
             get_thread: Mutex::new(None),
+            shutdown_complete: Mutex::new(false),
         })
     }
 
@@ -144,25 +146,29 @@ impl HttpConnection {
         params: Option<Value>,
         cancellation: Option<&AgentCancellation>,
     ) -> McpResult<Value> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(McpError::Transport("MCP HTTP server is closed".to_string()));
-        }
         if let Some(cancellation) = cancellation
             && let Err(error) = cancellation.check()
         {
             return Err(McpError::Transport(error.to_string()));
         }
-        let (sender, receiver) = mpsc::sync_channel(1);
-        self.pending
-            .lock()
-            .map_err(|_| McpError::Transport("pending request map poisoned".to_string()))?
-            .insert(id.clone(), sender);
         let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, params))
             .map_err(McpError::transport)?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| McpError::Transport("pending request map poisoned".to_string()))?;
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(McpError::Transport("MCP HTTP server is closed".to_string()));
+            }
+            pending.insert(id.clone(), sender);
+        }
         // This is a blocking reqwest POST. Cancellation is checked around it, not inside
         // reqwest's send/body operation; after POST starts it remains subject to the timeout.
         // Notifications use the same blocking path and have no cancellation parameter.
 
+        let started = Instant::now();
         let posted = self.post_json(message, true, Some(&id));
         match posted {
             Ok(Some(value)) => {
@@ -173,13 +179,24 @@ impl HttpConnection {
                 if let Some(cancellation) = cancellation
                     && let Err(error) = cancellation.check()
                 {
+                    self.close();
                     return Err(McpError::Transport(error.to_string()));
+                }
+                if self.closed.load(Ordering::SeqCst) {
+                    return Err(McpError::Transport("MCP HTTP server is closed".to_string()));
                 }
                 Ok(value)
             }
             Ok(None) => self.wait_for_pending(id, receiver, cancellation),
             Err(error) => {
                 let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
+                // Body readers sanitize I/O errors; elapsed time catches their timeouts too.
+                if matches!(error, McpError::Timeout { .. })
+                    || started.elapsed() >= self.timeout
+                    || cancellation.is_some_and(AgentCancellation::is_canceled)
+                {
+                    self.close();
+                }
                 Err(error)
             }
         }
@@ -207,21 +224,34 @@ impl HttpConnection {
         }
     }
 
-    pub(crate) fn shutdown(&mut self) {
-        if self.closed.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let _ = self.shutdown_sender.send(true);
+    // Stop admission and wake siblings without waiting on teardown or another request.
+    // A blocking POST already in progress still obeys its configured reqwest timeout.
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.shutdown_sender.send_replace(true);
         fail_pending(
             &self.pending,
             McpError::Transport("MCP HTTP server closed".to_string()),
         );
+    }
+
+    pub(crate) fn shutdown(&self) {
+        // Closing a failed request must not skip the eventual join and session DELETE.
+        let mut complete = self
+            .shutdown_complete
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if *complete {
+            return;
+        }
+        self.close();
         if let Ok(mut handle) = self.get_thread.lock()
             && let Some(handle) = handle.take()
         {
             let _ = handle.join();
         }
         self.delete_session_best_effort();
+        *complete = true;
     }
 
     fn post_json(
@@ -389,6 +419,7 @@ impl HttpConnection {
                 && let Err(error) = cancellation.check()
             {
                 let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
+                self.close();
                 return Err(McpError::Transport(error.to_string()));
             }
             if let Some(reason) = self
@@ -405,6 +436,7 @@ impl HttpConnection {
             let remaining = self.timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
+                self.close();
                 return Err(McpError::Timeout {
                     seconds: self.timeout.as_secs(),
                 });
@@ -476,11 +508,10 @@ impl HttpConnection {
     }
 
     fn start_notification_stream(&self) {
-        if self
-            .get_thread
-            .lock()
-            .map_or(true, |handle| handle.is_some())
-        {
+        let Ok(mut slot) = self.get_thread.lock() else {
+            return;
+        };
+        if self.closed.load(Ordering::SeqCst) || slot.is_some() {
             return;
         }
         let url = self.url.clone();
@@ -552,9 +583,7 @@ impl HttpConnection {
                 shutdown,
             }));
         });
-        if let Ok(mut slot) = self.get_thread.lock() {
-            *slot = Some(handle);
-        }
+        *slot = Some(handle);
     }
 
     fn delete_session_best_effort(&self) {
@@ -1484,6 +1513,8 @@ mod tests {
         let error = client.initialize().unwrap_err().to_string();
         assert!(error.contains("timed out"), "{error}");
         assert!(!error.contains(&server.url), "{error}");
+        let error = client.initialize().unwrap_err().to_string();
+        assert!(error.contains("closed"), "{error}");
     }
 
     #[test]
@@ -1672,6 +1703,11 @@ mod tests {
         );
         assert_eq!(error, "MCP request timed out after 1s");
         assert!(!error.contains(&server.url), "{error}");
+        let error = connection
+            .send_request(RequestId::Number(2), METHOD_INITIALIZE, None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("closed"), "{error}");
     }
 
     #[test]

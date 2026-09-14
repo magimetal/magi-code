@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     io::Read,
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -82,7 +82,7 @@ pub struct HttpRequest {
     pub method: String,
     pub url: String,
     pub headers: BTreeMap<String, String>,
-    pub body: Value,
+    pub body: Arc<Value>,
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -261,7 +261,7 @@ impl HttpTransport for ReqwestHttpTransport {
 
 fn send_provider_request_with_header_timeout(
     builder: reqwest::blocking::RequestBuilder,
-    body: Value,
+    body: Arc<Value>,
     url: &str,
     idle_timeout: Duration,
     cancellation: &AgentCancellation,
@@ -269,7 +269,7 @@ fn send_provider_request_with_header_timeout(
     let endpoint = sanitize_provider_error_url(url);
     run_provider_header_wait_with_idle_timeout(
         move || {
-            builder.json(&body).send().map_err(|error| {
+            builder.json(body.as_ref()).send().map_err(|error| {
                 let error = error.without_url();
                 ProviderError::transport(format!(
                     "provider request send failed for {endpoint}: {error}"
@@ -940,7 +940,7 @@ mod tests {
                 ),
                 ("accept".to_string(), "application/json".to_string()),
             ]),
-            body: serde_json::Value::Null,
+            body: Arc::new(serde_json::Value::Null),
         };
 
         let debug = format!("{request:?}");
@@ -960,7 +960,7 @@ mod tests {
             method: "bad method".to_string(),
             url: "https://provider.test/v1".to_string(),
             headers: std::collections::BTreeMap::new(),
-            body: serde_json::Value::Null,
+            body: Arc::new(serde_json::Value::Null),
         };
 
         let error = super::ReqwestHttpTransport
@@ -992,7 +992,7 @@ mod tests {
             method: "GET".to_string(),
             url,
             headers: std::collections::BTreeMap::new(),
-            body: serde_json::Value::Null,
+            body: Arc::new(serde_json::Value::Null),
         };
 
         super::ReqwestHttpTransport
@@ -1023,7 +1023,7 @@ mod tests {
             method: "POST".to_string(),
             url: format!("http://user:password@127.0.0.1:9/v1/responses?api_key={secret}#frag"),
             headers: std::collections::BTreeMap::new(),
-            body: serde_json::Value::Null,
+            body: Arc::new(serde_json::Value::Null),
         };
 
         let error = super::ReqwestHttpTransport
