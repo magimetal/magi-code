@@ -161,6 +161,11 @@ impl ToolCapability {
             Self::Bash => json!({
                 "type": "object",
                 "properties": {
+                    (arg_key::INTENT): {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Required nonblank, concise explanation of why this command is being run. Shown to the user on the bash transcript card."
+                    },
                     (arg_key::COMMAND): {
                         "type": "string",
                         "minLength": 1,
@@ -168,7 +173,7 @@ impl ToolCapability {
                     },
                     (arg_key::TIMEOUT): {"type": "integer", "minimum": 1, "maximum": 300, "description": "Timeout in seconds; defaults to 30."}
                 },
-                "required": [arg_key::COMMAND],
+                "required": [arg_key::COMMAND, arg_key::INTENT],
                 "additionalProperties": false,
                 "x-stdoutMaxBytes": BASH_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": BASH_STDERR_MAX_BYTES,

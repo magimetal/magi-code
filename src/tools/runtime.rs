@@ -724,17 +724,26 @@ mod disabled_tool_tests {
             .clone_for_cwd_with_subagent_depth(temp.path(), 1)
             .unwrap();
 
-        let result = child.dispatch("shell", serde_json::json!({"command":"true"}));
+        let result = child.dispatch(
+            "shell",
+            serde_json::json!({"command":"true", "intent":"Check shell access"}),
+        );
         assert!(!result.success, "{}", result.content);
         assert_eq!(result.content, "tool disabled for this session: shell");
         assert!(
             parent
-                .dispatch("shell", serde_json::json!({"command":"true"}))
+                .dispatch(
+                    "shell",
+                    serde_json::json!({"command":"true", "intent":"Check shell access"})
+                )
                 .success
         );
         assert!(
             sibling
-                .dispatch("shell", serde_json::json!({"command":"true"}))
+                .dispatch(
+                    "shell",
+                    serde_json::json!({"command":"true", "intent":"Check shell access"})
+                )
                 .success
         );
     }

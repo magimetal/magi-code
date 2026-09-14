@@ -108,6 +108,7 @@ impl ListFilesArgs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BashArgs {
+    pub(crate) intent: String,
     pub(crate) command: Option<String>,
     pub(crate) cmd: Option<String>,
     pub(crate) timeout: Option<u64>,
@@ -119,6 +120,9 @@ impl BashArgs {
     }
 
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        if self.intent.trim().is_empty() {
+            anyhow::bail!("intent must not be empty");
+        }
         let command = self
             .effective_command()
             .ok_or_else(|| anyhow::anyhow!("missing command"))?;
