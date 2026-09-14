@@ -9,6 +9,7 @@
 
 - `index.html` owns the homepage, feature showcases, native `<details>` demos/FAQ, and navigation; `styles.css` owns the site layout, palette, and page effects.
 - `mission-control.css` styles the static HTML terminal in `index.html`. Its Unicode logo comes from `src/tui/render/transcript/welcome.rs`; keep it as text, not an image, canvas, or SVG. Keep mock controls non-interactive. Readability takes precedence over the original screenshot's aspect ratio: terminal body text has a `calc(1rem - 1pt)` floor; panels and status text reflow on narrow screens.
+- `tui-examples.css` owns feature excerpts separately from the welcome replica. Follow the renderer map in `README.md`: flat transcript bands; reason-suffix file trees; subagent chip/feed card; Summary status/entries; three-pane diff and comment modal. Label synthetic content and conceptual diagrams. Do not add invented app chrome or make mock controls interactive.
 - `landing.js` enhances the decorative hero canvas, one-shot section entrances, and install-copy button. The canvas is outside the terminal replica. Keep content visible before JavaScript and the copy button hidden until the secure Clipboard API is available; copy only `#install-command` and announce failures in `#copy-status`.
 - `assets/jetbrains-mono-*.woff2` provides consistent terminal glyphs; preserve the accompanying SIL Open Font License. `assets/mission-control-mocha.png` is reference/social-preview material only, never the rendered hero.
 - `_headers`, `404.html`, `robots.txt`, and `sitemap.xml` are deployment resources.
@@ -16,9 +17,10 @@
 
 ## Local conventions
 
-- Keep navigation, FAQ/tool details, installation, and the motion checkbox usable without JavaScript. Assets, scripts, and fonts are local/system, with no runtime third-party requests. `_headers` permits same-origin scripts but no inline scripts or external services.
+- Keep navigation, FAQ/Activity disclosure, installation, motion and preview-contrast checkboxes usable without JavaScript. Assets, scripts, and fonts are local/system, with no runtime third-party requests. `_headers` permits same-origin scripts but no inline scripts or external services.
 - Until dedicated pages exist, Features links to `#features`; Documentation and guide links point to the existing repository docs. Keep canonical/social/sitemap URLs on `https://magi-code.app`.
 - The screenshot's version/provider text is historical, not current-release copy. Label feature demos illustrative. Keep product claims grounded in the repository documentation; `README.md` records caveats for prompt size, search, local storage, rewind, and observers.
+- Keep fixed-column feature excerpts keyboard-scrollable on small screens; do not shrink type or stack actual TUI panes. Default Mocha roles preserve source colors; `#example-contrast` and `prefers-contrast: more` explicitly lift low-contrast roles without changing the welcome replica. Test both modes and report source-palette contrast findings honestly.
 - `#pause-motion` pauses the canvas, logo shimmer, and CSS orbits and suppresses entrance effects. The logo remains CSS-only: seven 83ms color steps. Do not animate the glyph geometry or other terminal content.
 - Keep reduced-motion and forced-colors rendering static. Canvas work must stop while offscreen or the document is hidden; it is omitted without Canvas2D or IntersectionObserver. Preserve the particle/DPR bounds and at-most-30Hz scheduling; no perpetual high-refresh callback loop.
 
