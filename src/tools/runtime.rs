@@ -1,7 +1,6 @@
 use crate::{
     lsp::LspManager,
     output::ToolDispatchContext,
-    sessions::SessionManager,
     skills::SkillDiscovery,
     tools::{
         ToolResult, exa::WebCache, find, fs_cache, hash_edit::HashlineSnapshotStore, workspace,
@@ -26,7 +25,6 @@ pub struct ToolRuntime {
     pub(super) view_image_paths: Option<crate::config::McPaths>,
     pub(super) view_image_text_verbosity: Option<crate::config::TextVerbosity>,
     pub(super) view_image_codex_text_verbosity: crate::config::TextVerbosity,
-    pub(super) session_manager: Arc<SessionManager>,
     pub(super) checkpoint_context: Arc<Mutex<Option<crate::checkpoints::SnapshotContext>>>,
     pub(super) hashline_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
@@ -78,7 +76,6 @@ impl std::fmt::Debug for ToolRuntime {
                 &self.view_image_custom_providers.keys().collect::<Vec<_>>(),
             )
             .field("view_image_has_paths", &self.view_image_paths.is_some())
-            .field("session_root", &"<configured>")
             .field("hashline_absolute_paths", &self.hashline_absolute_paths)
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("grep_absolute_paths", &self.grep_absolute_paths)
@@ -165,9 +162,6 @@ impl ToolRuntime {
             view_image_paths: None,
             view_image_text_verbosity: None,
             view_image_codex_text_verbosity: crate::config::TextVerbosity::Low,
-            session_manager: Arc::new(SessionManager::new(
-                cwd_canonical.join(".magi-code/sessions"),
-            )),
             checkpoint_context: Arc::new(Mutex::new(None)),
             hashline_absolute_paths: settings.hash_edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
@@ -253,7 +247,6 @@ impl ToolRuntime {
             )));
         }
         runtime.view_image_custom_providers = custom_providers;
-        runtime.session_manager = Arc::new(SessionManager::new(paths.sessions.clone()));
         runtime.view_image_paths = Some(paths);
         runtime.subdir_discovery = settings.instructions.subdir_discovery;
         Ok(runtime)
@@ -359,7 +352,6 @@ impl ToolRuntime {
             view_image_paths: self.view_image_paths.clone(),
             view_image_text_verbosity: self.view_image_text_verbosity,
             view_image_codex_text_verbosity: self.view_image_codex_text_verbosity,
-            session_manager: Arc::clone(&self.session_manager),
             // Each agent run sets its own session and turn before capturing mutations.
             checkpoint_context: Arc::new(Mutex::new(None)),
             hashline_absolute_paths: self.hashline_absolute_paths,

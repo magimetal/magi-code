@@ -1,4 +1,7 @@
-use super::{ToolRuntime, args::FILE_READ_MAX_BYTES, contract::metadata_key as meta};
+use super::{
+    ToolRuntime, args::FILE_READ_MAX_BYTES, contract::metadata_key as meta,
+    skill_provenance::digest_hex,
+};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
@@ -28,7 +31,11 @@ impl ToolRuntime {
         if skill.path.file_name().and_then(|name| name.to_str()) != Some("SKILL.md") {
             anyhow::bail!("selected skill file must be named SKILL.md");
         }
-        load_primary_skill_file(name, &skill.path)
+        load_primary_skill_file(
+            name,
+            &skill.path,
+            &digest_hex(skill.path.as_os_str().as_encoded_bytes()),
+        )
     }
 
     pub(super) fn load_skill_reference(
@@ -52,6 +59,7 @@ impl ToolRuntime {
             Some(reference),
             &canonical_skill_dir,
             resolve_reference_path(skill_dir, reference)?,
+            &digest_hex(skill.path.as_os_str().as_encoded_bytes()),
         )
     }
 }
@@ -86,7 +94,11 @@ fn resolve_reference_path(skill_dir: &Path, reference: &str) -> anyhow::Result<P
     Ok(skill_dir.join(reference_path))
 }
 
-fn load_primary_skill_file(skill_name: &str, candidate: &Path) -> anyhow::Result<LoadedSkillFile> {
+fn load_primary_skill_file(
+    skill_name: &str,
+    candidate: &Path,
+    descriptor_path_sha256: &str,
+) -> anyhow::Result<LoadedSkillFile> {
     let skill_dir = candidate
         .parent()
         .ok_or_else(|| anyhow::anyhow!("selected skill has no directory"))?;
@@ -124,7 +136,13 @@ fn load_primary_skill_file(skill_name: &str, candidate: &Path) -> anyhow::Result
             }
         },
     )?;
-    Ok(loaded_skill_file(skill_name, "skill", None, file.text))
+    Ok(loaded_skill_file(
+        skill_name,
+        "skill",
+        None,
+        file.text,
+        descriptor_path_sha256,
+    ))
 }
 
 fn load_skill_file(
@@ -133,6 +151,7 @@ fn load_skill_file(
     reference: Option<&str>,
     canonical_skill_dir: &Path,
     candidate: PathBuf,
+    descriptor_path_sha256: &str,
 ) -> anyhow::Result<LoadedSkillFile> {
     let canonical_candidate = match candidate.canonicalize() {
         Ok(path) => path,
@@ -175,7 +194,13 @@ fn load_skill_file(
     }
     let content = fs::read_to_string(&canonical_candidate)
         .map_err(|error| anyhow::anyhow!("{kind} target must be UTF-8 text: {error}"))?;
-    Ok(loaded_skill_file(skill_name, kind, reference, content))
+    Ok(loaded_skill_file(
+        skill_name,
+        kind,
+        reference,
+        content,
+        descriptor_path_sha256,
+    ))
 }
 
 fn loaded_skill_file(
@@ -183,6 +208,7 @@ fn loaded_skill_file(
     kind: &'static str,
     reference: Option<&str>,
     content: String,
+    descriptor_path_sha256: &str,
 ) -> LoadedSkillFile {
     let bytes = content.len();
     let reference = reference.map(str::to_string);
@@ -192,6 +218,16 @@ fn loaded_skill_file(
     metadata.insert(meta::REFERENCE.to_string(), json!(reference.clone()));
     metadata.insert(meta::BYTES.to_string(), json!(bytes));
     metadata.insert(meta::BYTE_LIMIT.to_string(), json!(FILE_READ_MAX_BYTES));
+    metadata.insert(
+        "_skill_provenance".to_string(),
+        json!({
+            "access_policy_version": 1,
+            "descriptor_path_sha256": descriptor_path_sha256,
+            "snapshot_sha256": digest_hex(content.as_bytes()),
+            "skill": skill_name,
+            "reference": reference,
+        }),
+    );
     LoadedSkillFile {
         kind,
         reference,

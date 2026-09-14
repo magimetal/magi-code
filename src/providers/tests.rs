@@ -970,11 +970,8 @@ fn assert_tool_schema_contract(tools: &Value) {
     assert_eq!(tools[0]["parameters"]["properties"]["paths"]["minItems"], 1);
     assert_eq!(tools[0]["parameters"]["properties"]["paths"]["maxItems"], 8);
     assert_eq!(tools[0]["parameters"]["x-maxFiles"], 8);
-    assert_eq!(tools[0]["parameters"]["properties"]["offset"]["minimum"], 1);
-    assert_eq!(
-        tools[0]["parameters"]["properties"]["limit"]["maximum"],
-        2000
-    );
+    assert!(tools[0]["parameters"]["properties"].get("offset").is_none());
+    assert!(tools[0]["parameters"]["properties"].get("limit").is_none());
     assert_eq!(tools[0]["parameters"]["x-maxBytes"], 1024 * 1024);
     assert_eq!(
         tools[1]["parameters"]["required"],
@@ -1234,6 +1231,7 @@ fn request_construction_includes_tool_result_continuation_items() {
         tool_name: "read".to_string(),
         success: true,
         output: "file text".to_string(),
+        skill_reads: Vec::new(),
     }]);
 
     let http = provider.build_http_request(&request);
@@ -1269,6 +1267,7 @@ fn request_construction_preserves_function_call_before_tool_output() {
         tool_name: "read".to_string(),
         success: true,
         output: "file text".to_string(),
+        skill_reads: Vec::new(),
     }]);
 
     let http = provider.build_http_request(&request);

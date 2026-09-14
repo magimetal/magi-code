@@ -1,17 +1,15 @@
 use super::*;
 use crate::skills::{SkillDiscovery, load_skill_descriptor};
-#[cfg(unix)]
-use crate::tools::github_resource::set_test_gh_command;
 use std::collections::BTreeMap;
 
 #[test]
-fn read_supports_offset_limit_and_rejects_escape() {
+fn read_supports_line_selectors_and_rejects_escape() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
-    let result = runtime.dispatch("read", json!({"paths":["a.txt"],"offset":2,"limit":2}));
+    let result = runtime.dispatch("read", json!({"paths":["a.txt:2-3"]}));
     assert!(result.success);
     assert!(
-        result.content.contains("--- FILE: a.txt ---\n["),
+        result.content.contains("--- FILE: a.txt:2-3 ---\n["),
         "{}",
         result.content
     );
@@ -27,7 +25,7 @@ fn read_supports_offset_limit_and_rejects_escape() {
 }
 
 #[test]
-fn read_without_limit_defaults_to_400_lines() {
+fn read_without_selector_defaults_to_400_lines() {
     let (temp, runtime) = runtime();
     let content = (1..=FILE_READ_DEFAULT_LINES + 1)
         .map(|line| format!("line {line}\n"))
@@ -37,7 +35,7 @@ fn read_without_limit_defaults_to_400_lines() {
     let result = runtime.dispatch("read", json!({"path":"long.txt"}));
 
     assert!(result.success, "{}", result.content);
-    assert_eq!(result.metadata["limit"], FILE_READ_DEFAULT_LINES);
+    assert!(result.metadata["total_lines"].is_null());
     assert!(
         result.content.contains("400:line 400"),
         "{}",
@@ -63,7 +61,7 @@ fn read_selector_suffix_variants_apply_to_files() {
         ("lines.txt:3+", "\n3:three\n4:four"),
         ("lines.txt:3+1", "\n3:three"),
     ] {
-        let result = runtime.dispatch("read", json!({"path": target, "offset": 1, "limit": 1}));
+        let result = runtime.dispatch("read", json!({"path": target}));
         assert!(result.success, "{}", result.content);
         assert!(
             result.content.starts_with("["),
@@ -76,10 +74,7 @@ fn read_selector_suffix_variants_apply_to_files() {
             result.content
         );
     }
-    let raw = runtime.dispatch(
-        "read",
-        json!({"path": "lines.txt:raw:2-3", "offset": 1, "limit": 1}),
-    );
+    let raw = runtime.dispatch("read", json!({"path": "lines.txt:raw:2-3"}));
     assert!(raw.success, "{}", raw.content);
     assert_eq!(raw.content, "two\nthree");
 }
@@ -101,11 +96,11 @@ fn read_existing_colon_filename_wins_over_selector() {
 }
 
 #[test]
-fn read_stops_after_requested_slice_and_marks_unknown_total_lines() {
+fn read_stops_after_requested_selector_and_reports_total_lines() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("mixed.txt"), "one\ntwo\nthree\n").unwrap();
 
-    let result = runtime.dispatch("read", json!({"path":"mixed.txt","offset":1,"limit":2}));
+    let result = runtime.dispatch("read", json!({"path":"mixed.txt:1-2"}));
 
     assert!(result.success, "{}", result.content);
     assert!(result.content.starts_with("["), "{}", result.content);
@@ -116,7 +111,7 @@ fn read_stops_after_requested_slice_and_marks_unknown_total_lines() {
     );
     assert!(!result.content.contains("three"));
     assert_eq!(result.metadata["truncated"], true);
-    assert!(result.metadata["total_lines"].is_null());
+    assert_eq!(result.metadata["total_lines"], 3);
 }
 
 #[test]
@@ -124,7 +119,7 @@ fn read_reports_exact_total_lines_when_slice_reaches_eof() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("short.txt"), "one\ntwo\n").unwrap();
 
-    let result = runtime.dispatch("read", json!({"path":"short.txt","offset":1,"limit":10}));
+    let result = runtime.dispatch("read", json!({"path":"short.txt:1-10"}));
 
     assert!(result.success, "{}", result.content);
     assert_eq!(result.metadata["truncated"], false);
@@ -132,35 +127,32 @@ fn read_reports_exact_total_lines_when_slice_reaches_eof() {
 }
 
 #[test]
-fn read_supports_multiple_paths_in_order_and_shared_range() {
+fn read_supports_multiple_paths_in_order_and_independent_selectors() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), "a1\na2\na3\n").unwrap();
     fs::write(temp.path().join("b.txt"), "b1\nb2\nb3\n").unwrap();
 
-    let result = runtime.dispatch(
-        "read",
-        json!({"paths":["a.txt", "b.txt"], "offset": 2, "limit": 1}),
-    );
+    let result = runtime.dispatch("read", json!({"paths":["a.txt:2", "b.txt:3"]}));
 
     assert!(result.success, "{}", result.content);
     assert!(
-        result.content.contains("--- FILE: a.txt ---\n["),
+        result.content.contains("--- FILE: a.txt:2 ---\n["),
         "{}",
         result.content
     );
     assert!(result.content.contains("\n2:a2"), "{}", result.content);
     assert!(
-        result.content.contains("--- FILE: b.txt ---\n["),
+        result.content.contains("--- FILE: b.txt:3 ---\n["),
         "{}",
         result.content
     );
-    assert!(result.content.contains("\n2:b2"), "{}", result.content);
+    assert!(result.content.contains("\n3:b3"), "{}", result.content);
     assert!(result.content.find("a.txt").unwrap() < result.content.find("b.txt").unwrap());
     assert_eq!(result.metadata["files"], 2);
     assert_eq!(result.metadata["succeeded"], 2);
     assert_eq!(result.metadata["failed"], 0);
-    assert_eq!(result.metadata["offset"], 2);
-    assert_eq!(result.metadata["limit"], 1);
+    assert!(result.metadata.get("offset").is_none());
+    assert!(result.metadata.get("limit").is_none());
 }
 
 #[test]
@@ -341,7 +333,7 @@ fn read_allows_absolute_paths_by_default_and_can_disable_them() {
 }
 
 #[test]
-fn read_rejects_or_truncates_oversized_files() {
+fn read_rejects_oversized_files() {
     let (temp, runtime) = runtime();
     fs::write(
         temp.path().join("big.txt"),
@@ -351,18 +343,6 @@ fn read_rejects_or_truncates_oversized_files() {
     let result = runtime.dispatch("read", json!({"path":"big.txt"}));
     assert!(!result.success);
     assert!(result.content.contains("read limit"), "{}", result.content);
-
-    fs::write(temp.path().join("lines.txt"), "a\nb\nc\n").unwrap();
-    let limited = runtime.dispatch(
-        "read",
-        json!({"path":"lines.txt", "limit": FILE_READ_MAX_LINES + 1}),
-    );
-    assert!(!limited.success);
-    assert!(
-        limited.content.contains("limit must be at most"),
-        "{}",
-        limited.content
-    );
 }
 
 fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime {
@@ -484,46 +464,64 @@ fn read_skill_scheme_rejects_symlink_reference_escape() {
 }
 
 #[test]
-fn read_session_scheme_uses_session_root_and_selector() {
+fn read_rejects_removed_resource_schemes_and_preserves_local_success() {
     let (temp, runtime) = runtime();
-    let sessions = temp.path().join(".magi-code/sessions");
-    fs::create_dir_all(&sessions).unwrap();
-    fs::write(sessions.join("safe_ID-123.jsonl"), "{\"a\":1}\n{\"b\":2}\n").unwrap();
-
-    let result = runtime.dispatch("read", json!({"path":"session://safe_ID-123:2"}));
+    fs::write(temp.path().join("local.txt"), "local content\n").unwrap();
+    let result = runtime.dispatch(
+        "read",
+        json!({"paths": ["session://safe_ID-123:2", "issue://239", "pr://7:raw", "local.txt"]}),
+    );
 
     assert!(result.success, "{}", result.content);
-    assert_eq!(result.content, "{\"b\":2}");
-    assert_eq!(result.metadata["kind"], "session");
-    assert_eq!(result.metadata["session_id"], "safe_ID-123");
-
-    let invalid = runtime.dispatch("read", json!({"path":"session://../escape"}));
-    assert!(!invalid.success);
+    assert_eq!(result.metadata["succeeded"], 1);
+    assert_eq!(result.metadata["failed"], 3);
+    for entry in &result.metadata["results"].as_array().unwrap()[..3] {
+        assert_eq!(entry["success"], false);
+        assert!(
+            entry["error"]
+                .as_str()
+                .unwrap()
+                .contains("only local files and skill://")
+        );
+    }
+    assert!(
+        result.content.contains("1:local content"),
+        "{}",
+        result.content
+    );
 }
 
-#[cfg(unix)]
 #[test]
-fn read_issue_and_pr_schemes_use_mock_gh_and_selectors() {
+fn read_rejects_legacy_offset_and_limit_parameters() {
     let (temp, runtime) = runtime();
-    let gh = temp.path().join("gh");
-    fs::write(&gh, "#!/bin/sh\ncase \"$1\" in\nissue) printf '%s' '{\"number\":239,\"title\":\"Issue title\",\"state\":\"OPEN\",\"url\":\"https://example.test/i\",\"body\":\"issue body\",\"comments\":[]}' ;;\npr) printf '%s' '{\"number\":7,\"title\":\"PR title\",\"state\":\"OPEN\",\"url\":\"https://example.test/p\",\"body\":\"pr body\",\"headRefName\":\"h\",\"baseRefName\":\"b\",\"comments\":[],\"reviews\":[]}' ;;\nesac\n").unwrap();
-    make_executable(&gh);
-    let _guard = set_test_gh_command(gh);
-
-    let issue = runtime.dispatch("read", json!({"path":"issue://239:1"}));
-    let pr = runtime.dispatch("read", json!({"path":"pr://7"}));
-
-    assert!(issue.success, "{}", issue.content);
-    assert_eq!(issue.content, "# Issue #239: Issue title");
-    assert!(pr.success, "{}", pr.content);
-    assert!(pr.content.contains("# PR #7: PR title"));
-    assert!(pr.content.contains("pr body"));
+    fs::write(temp.path().join("local.txt"), "one\ntwo\n").unwrap();
+    for target in [
+        json!({"paths": ["local.txt"]}),
+        json!({"path": "local.txt:2"}),
+    ] {
+        for field in ["offset", "limit"] {
+            let mut args = target.clone();
+            args[field] = json!(1);
+            let result = runtime.dispatch("read", args);
+            assert!(!result.success, "{}", result.content);
+            assert!(
+                result.content.contains(&format!("unknown field `{field}`")),
+                "{}",
+                result.content
+            );
+        }
+    }
 }
 
 #[test]
 fn read_rejects_http_urls_and_recommends_web_open() {
     let (_temp, runtime) = runtime();
-    for url in ["http://127.0.0.1/", "https://example.com/page"] {
+    for url in [
+        "http://127.0.0.1/",
+        "https://example.com/page",
+        "http://127.0.0.1:8080",
+        "https://example.com/page:raw:1-2",
+    ] {
         let result = runtime.dispatch("read", json!({"paths":[url]}));
         assert!(!result.success);
         assert!(
@@ -532,12 +530,4 @@ fn read_rejects_http_urls_and_recommends_web_open() {
             result.content
         );
     }
-}
-
-#[cfg(unix)]
-fn make_executable(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = std::fs::metadata(path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(path, perms).unwrap();
 }

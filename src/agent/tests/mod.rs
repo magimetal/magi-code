@@ -984,6 +984,7 @@ mod misc;
 mod prompt_context;
 mod reasoning_updates;
 mod session_replay;
+mod skill_delivery;
 mod titles_herdr;
 mod tools_continuation;
 mod ttsr;

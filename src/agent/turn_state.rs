@@ -289,6 +289,7 @@ mod tests {
             tool_name: "read".to_string(),
             success: true,
             output: "file text".to_string(),
+            skill_reads: Vec::new(),
         });
         state.append_provider_context_items(vec![ProviderConversationItem::Message(
             ChatMessage::user("injected"),

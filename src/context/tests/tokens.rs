@@ -72,6 +72,7 @@ fn supported_tool_item_count_includes_metadata_and_item_framing() {
         tool_name: "read".to_string(),
         success: true,
         output: "same output".to_string(),
+        skill_reads: Vec::new(),
     });
     let output_tokens = project_text_tokens(
         crate::providers::OPENAI_CODEX_PROVIDER,
@@ -162,6 +163,7 @@ fn context_tokenizer_counts_request_item_variants_without_panic() {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "file text".to_string(),
+                skill_reads: Vec::new(),
             }),
             ProviderConversationItem::LegacyReplayNote {
                 event_type: "legacy".to_string(),
@@ -214,6 +216,7 @@ fn branch_complete_token_fixture() -> Vec<ProviderConversationItem> {
             tool_name: "read".to_string(),
             success: true,
             output: "tool output".to_string(),
+            skill_reads: Vec::new(),
         }),
         ProviderConversationItem::LegacyReplayNote {
             event_type: "legacy_note".to_string(),

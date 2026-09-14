@@ -9,6 +9,7 @@ use crate::{
         BoundedReadError, Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
         SessionReadStats, TurnStatus, latest_valid_compaction_checkpoint_for_replay,
     },
+    tools::skill_provenance::validated_skill_reads,
 };
 use serde_json::{Value, json};
 use std::{
@@ -795,6 +796,16 @@ impl ConversationReplayBuilder {
             .unwrap_or(false);
         let original_chars = output.chars().count();
         let output = compact_historical_tool_output(output, &tool_name, success);
+        let skill_reads = if original_chars <= REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT {
+            validated_skill_reads(
+                &tool_name,
+                success,
+                output.as_str(),
+                result.get("metadata").unwrap_or(&Value::Null),
+            )
+        } else {
+            Vec::new()
+        };
         if original_chars > REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT {
             self.replay_diagnostics.push(format!(
                 "compacted_historical_tool_result_output tool={tool_name} success={success} chars={original_chars} limit={REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT}"
@@ -806,6 +817,7 @@ impl ConversationReplayBuilder {
                 tool_name,
                 success,
                 output,
+                skill_reads,
             },
             original_chars,
         );

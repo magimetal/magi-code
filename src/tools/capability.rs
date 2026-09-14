@@ -5,9 +5,9 @@ use super::{
         AST_GREP_DEFAULT_LIMIT, AST_GREP_MAX_LIMIT, AST_GREP_STDOUT_MAX_BYTES,
         AST_GREP_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES,
         FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_DEFAULT_LINES,
-        FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT,
-        GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET,
+        FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT,
+        FIND_MAX_LIMIT, GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT,
+        GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET,
         GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS, GREP_MAX_PATTERN_TOTAL_BYTES,
         GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES, GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE,
         VIEW_IMAGE_RESPONSE_MAX_BYTES,
@@ -92,7 +92,7 @@ impl ToolCapability {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => {
-                "**Tool Name**: `read`\nRead ordered local or internal text resources. Prefer focused local-file reads: provide `offset` and `limit`, or use a line selector, instead of reading an entire file. For local files without a selector, omitting `limit` reads up to 400 lines. Use web open for HTTP(S) URLs. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices."
+                "**Tool Name**: `read`\nRead ordered local files and skills. Prefer focused reads with line selectors instead of reading an entire file. Local files without a selector return up to 400 lines. Use web open for HTTP(S) URLs. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices."
             }
             Self::ViewImage => {
                 "**Tool Name**: `view_image`\nInspect one local image with the configured vision model; provide an absolute path and specific visual details to report."
@@ -119,7 +119,7 @@ impl ToolCapability {
                 "**Tool Name**: `subagents`\nDelegate independent or parallel work to child agents with self-contained context. Use a listed `identity` for specialized work; the call returns after every task finishes."
             }
             Self::Web => {
-                "**Tool Name**: `web`\nResearch public web information and programming documentation. Use search with query or open with url or cached reference. With active openai-codex, search uses the active model and Codex OAuth to return a labeled synthesis with URL citations, not page extracts or cached references. Other providers use Exa search, requiring EXA_API_KEY. URL open fetches public HTTP(S) directly without credentials or an Exa key, returning bounded readable text. No redirects, private networks, JavaScript, or browser interaction. No error fallback between search backends. Cached references last only for this runtime and may be evicted. Unused fields must be omitted or null.\nExa search accepts optional domainFilter (up to 20 bare ASCII domains, 253 characters per domain and 63 per label; prefix '-' to exclude) and recencyFilter (day/week/month/year: publication dates within 1/7/30/365 days from the current UTC date, not crawl freshness). Codex search rejects both filters; omit them. Search limit is a source-count target on Codex, not a guaranteed count. Filters are search-only. Cached open never refreshes. Output supplies no publication/crawl/fetch timestamps, so do not infer freshness."
+                "**Tool Name**: `web`\nResearch public web information and programming documentation. Use search with query, or open with either url or a prior cached reference. Omit unused fields or set them to null. URL open returns bounded readable text from public HTTP(S) pages; no credentials, redirects, private networks, JavaScript, or browser interaction. Cached references are temporary, available only in this runtime, and never refresh content. With active openai-codex, search returns synthesized answers with URL citations, not page extracts or cached references; omit domainFilter and recencyFilter. Output supplies no publication/crawl/fetch timestamps, so do not infer freshness."
             }
             Self::AstGrep => {
                 "**Tool Name**: `ast_grep`\nSearch source code by AST structure (operation search, the default), or inspect symbols before reading source (operation outline). Search, read-only rewrite previews, and outline are embedded; no CLI installation is needed. Search requires a nonempty pattern; omit outline-only fields or set them to null. For outline, omit pattern/rewrite or set both to null, never empty strings or placeholder patterns. Unused optional fields may be omitted or null. Outline defaults to items structure and view digest (including internal symbols), and returns bounded complete top-level entries with direct members and 1-based ranges. Narrow outline with name regex, symbol_type, items, view, and pub_members. Check partial/truncated metadata; files over byte/tree budgets are skipped. Deadlines are cooperative between bounded library calls. Project configs and custom extractors are disabled. Use grep for literal text, including comments and string contents."
@@ -137,17 +137,13 @@ impl ToolCapability {
                         "minItems": 1,
                         "maxItems": FILE_READ_MAX_FILES,
                         "items": {"type": "string", "minLength": 1},
-                        "description": "Ordered targets: local files, skill://<name>[/relative-reference], session://<id>, issue://<number>, or pr://<number>. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector. Selectors override offset and limit. Raw disables hashline formatting only. Use web open for HTTP(S) URLs."
-                    },
-                    (arg_key::OFFSET): {"type": "integer", "minimum": 1, "description": "Legacy 1-based starting line for local files without selectors; defaults to 1."},
-                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES, "description": "Legacy line count per local file without selectors; defaults to 400, maximum 2000."}
+                        "description": "Ordered targets: local files or skill://<name>[/relative-reference]. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector. Raw disables hashline formatting only. Use web open for HTTP(S) URLs."
+                    }
                 },
                 "required": [arg_key::PATHS],
                 "additionalProperties": false,
-                "x-defaultOffset": 1,
-                "x-defaultLimit": FILE_READ_DEFAULT_LINES,
+                "x-defaultLines": FILE_READ_DEFAULT_LINES,
                 "x-maxBytes": FILE_READ_MAX_BYTES,
-                "x-maxLines": FILE_READ_MAX_LINES,
                 "x-maxFiles": FILE_READ_MAX_FILES
             }),
             Self::ViewImage => json!({
@@ -595,15 +591,13 @@ mod tests {
     }
 
     #[test]
-    fn read_schema_describes_selectors_and_legacy_defaults() {
+    fn read_schema_describes_local_files_skills_and_selectors() {
         let definition = ToolCapability::Read.provider_definition_json();
         let parameters = &definition["parameters"];
         assert_eq!(parameters["required"], json!(["paths"]));
         assert_eq!(parameters["additionalProperties"], false);
-        assert_eq!(parameters["x-defaultOffset"], json!(1));
-        assert_eq!(parameters["x-defaultLimit"], json!(FILE_READ_DEFAULT_LINES));
+        assert_eq!(parameters["x-defaultLines"], json!(FILE_READ_DEFAULT_LINES));
         assert_eq!(parameters["x-maxBytes"], json!(FILE_READ_MAX_BYTES));
-        assert_eq!(parameters["x-maxLines"], json!(FILE_READ_MAX_LINES));
         assert_eq!(parameters["x-maxFiles"], json!(FILE_READ_MAX_FILES));
 
         let properties = &parameters["properties"];
@@ -619,19 +613,12 @@ mod tests {
                 .unwrap()
                 .contains("Selectors:")
         );
-        assert_eq!(properties["offset"]["type"], "integer");
-        assert_eq!(properties["offset"]["minimum"], json!(1));
-        assert_eq!(
-            properties["offset"]["description"],
-            "Legacy 1-based starting line for local files without selectors; defaults to 1."
-        );
-        assert_eq!(properties["limit"]["type"], "integer");
-        assert_eq!(properties["limit"]["minimum"], json!(1));
-        assert_eq!(properties["limit"]["maximum"], json!(FILE_READ_MAX_LINES));
-        assert_eq!(
-            properties["limit"]["description"],
-            "Legacy line count per local file without selectors; defaults to 400, maximum 2000."
-        );
+        assert_eq!(properties.as_object().unwrap().len(), 1);
+        let validator = jsonschema::validator_for(parameters).unwrap();
+        assert!(validator.is_valid(&json!({"paths": ["src/lib.rs:20-40", "skill://rust-dev"]})));
+        for field in ["offset", "limit"] {
+            assert!(!validator.is_valid(&json!({"paths": ["src/lib.rs"], (field): 1})));
+        }
     }
 
     #[test]

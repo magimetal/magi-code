@@ -9,6 +9,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Display `/system-prompt` as scrollable source cards with per-section token estimates for system instructions, tools, subagents, skills, injected instruction files, and the selected primary agent. Preserve prompt order and show the full-prompt estimate separately.
+## [0.82.1] - 2026-09-14
+
+### Changed
+
+- **Breaking:** Restrict `read` to local files and skills. Remove `session://`, `issue://`, and `pr://` targets and the legacy `offset`/`limit` parameters; use per-target line selectors such as `file.rs:20-40` instead.
+- Simplify the `web` tool description by removing backend implementation details and duplicated parameter guidance while preserving usage constraints and result caveats.
+
+### Fixed
+
+- Avoid sending repeated unchanged skill bodies when a complete matching read remains in the outgoing provider request. Preserve full displayed and recorded results, recheck every explicit read, and count the same projected content used for execution.
 
 ## [0.82.0] - 2026-09-13
 
