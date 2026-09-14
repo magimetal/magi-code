@@ -24,7 +24,7 @@ Run `/settings` to open the editor. It starts in **Global** scope; **Project** s
 | Agent settings | **Subagents:** outside-project access and nesting depth. **Side agent:** separate conversation provider/model. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
 | Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
 | Tools | **View image:** image access/size limits and image provider/model. |
-| Other | **Integrations:** Herdr. **Appearance:** subagent card rows and whether file autocomplete respects gitignore. |
+| Other | **Integrations:** Herdr. **Appearance:** show panel on startup, subagent card rows, and whether file autocomplete respects gitignore. |
 
 Category headings are not selectable. The modal keeps the same height across tabs and value edits, sized for the longest tab including heading rows and limited by terminal height. Short terminals scroll the field list to keep the selection visible.
 
@@ -387,6 +387,7 @@ After a generated primary-session title is saved, the title worker also renames 
 
 - `interface.tui.autocomplete.respects_gitignore` defaults true. Despite its name, it applies the recursive tools' `.ignore`, Git (including global ignores and `.git/info/exclude`), and Perforce ignore rules. `.gitignore` also applies outside Git repositories. Mission Control `@filename` stays cwd-scoped, does not follow symlinks, and always excludes `.git` entries and their contents. Collection visits ordinary paths (including root dotfiles) before dotfolder contents, sharing limits of 2,000 candidates and 10,000 visited entries across both passes. Hidden candidates remain available for explicit matching if the budget permits. False disables ignore-file filtering, not `.git` exclusion, and does not change file permissions or attach contents.
 - General file suggestions hide dotfolder contents; type a path such as `@.github/` or `@app/.config/` to target them. Root dotfiles remain discoverable. Filename-only queries rank exact filenames, filename prefixes, path matches, then loose fuzzy matches; queries containing `/` favor matching paths. Bare `@` uses alphabetical order among visible candidates.
+- `interface.tui.show_panel_on_startup` defaults `true`. Set it to `false` to launch with the Panel hidden, or change **Show panel on startup** under **Other → Appearance** in `/settings`. Global and project scopes are supported. This only sets initial visibility on the next launch; `Alt-A` still shows/hides the Panel without changing the saved default.
 - `interface.tui.subagent_card_rows` defaults `16`, range `1..=50`, for the fixed activity area in live child cards.
 - `interface.appearance` is global-only.
 - TachyonFX effects and `tui.effects` were removed by issue #128 / ADR-0040. Leftover nested values have no active user-facing behavior; there is no supported effects setting.
