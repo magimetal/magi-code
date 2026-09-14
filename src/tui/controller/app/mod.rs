@@ -1182,6 +1182,7 @@ impl MissionControlApp {
             ),
             fast_mode_enabled: self.settings.fast.enabled,
             auto_compaction: self.settings.compaction.auto.clone(),
+            activity_column_hidden: !self.settings.tui.show_panel_on_startup,
             fast_mode_capable: false,
             fast_mode_effective: false,
             thinking_level: self.config.thinking_level,

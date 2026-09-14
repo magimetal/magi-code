@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added **Show panel on startup** under Settings → Other → Appearance, stored as `interface.tui.show_panel_on_startup`. Defaults to showing the Panel; users can start with it hidden and still show/hide it with Alt-A without changing the saved default.
+
 ### Changed
 
 - Separate `/theme` into Dark and Light tabs. Open on the current theme’s tab, switch with Tab or Shift-Tab, and search within the active tab while keeping live previews.

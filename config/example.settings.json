@@ -173,6 +173,7 @@
   "interface": {
     "no_color": false,
     "tui": {
+      "show_panel_on_startup": true,
       "subagent_card_rows": 16,
       "autocomplete": {
         "respects_gitignore": true
