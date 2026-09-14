@@ -13,7 +13,11 @@ use serde_json::Value;
 use serde_json::json;
 #[cfg(test)]
 use std::borrow::Cow;
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSelection {
@@ -112,6 +116,8 @@ pub struct ProviderToolResult {
     pub tool_name: String,
     pub success: bool,
     pub output: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) skill_reads: Vec<crate::tools::skill_provenance::SkillReadProvenance>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -162,11 +168,12 @@ enum ProviderConversation {
 }
 
 impl ProviderConversation {
-    fn iter(&self) -> Box<dyn Iterator<Item = &ProviderConversationItem> + '_> {
-        match self {
-            Self::Owned(items) => Box::new(items.iter()),
-            Self::Shared { base, turn } => Box::new(base.iter().chain(turn.iter())),
-        }
+    fn iter(&self) -> impl Iterator<Item = &ProviderConversationItem> + Clone {
+        let (base, turn) = match self {
+            Self::Owned(items) => (items.as_slice(), &[][..]),
+            Self::Shared { base, turn } => (base.as_ref(), turn.as_slice()),
+        };
+        base.iter().chain(turn.iter())
     }
 
     #[cfg(test)]
@@ -194,6 +201,8 @@ pub(crate) fn conversation_id_for_session(session_id: &str) -> String {
 pub struct ProviderRequest {
     pub model: String,
     conversation_items: ProviderConversation,
+    // Deterministic, request-local replacements; conversation_items always retains raw bodies.
+    skill_projection: BTreeMap<usize, ProviderConversationItem>,
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
@@ -254,20 +263,38 @@ impl ProviderRequest {
 
     #[cfg(test)]
     pub fn conversation_items(&self) -> Cow<'_, [ProviderConversationItem]> {
-        self.conversation_items.to_cow()
+        if self.skill_projection.is_empty() {
+            self.conversation_items.to_cow()
+        } else {
+            Cow::Owned(self.conversation_items_iter().cloned().collect())
+        }
     }
 
+    /// Provider-visible view only. Rebuilds and snapshots must use raw storage so
+    /// removing a witness can restore previously projected skill bodies.
     pub(crate) fn conversation_items_iter(
         &self,
     ) -> Box<dyn Iterator<Item = &ProviderConversationItem> + '_> {
-        self.conversation_items.iter()
+        Box::new(
+            self.conversation_items
+                .iter()
+                .enumerate()
+                .map(|(index, raw)| self.skill_projection.get(&index).unwrap_or(raw)),
+        )
+    }
+
+    /// Raw provenance disables additive raw token estimates even when projection fails open.
+    pub(crate) fn has_skill_read_provenance(&self) -> bool {
+        self.conversation_items.iter().any(|item| {
+            matches!(item, ProviderConversationItem::ToolResult(result) if !result.skill_reads.is_empty())
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn to_owned_request(&self) -> Self {
         let mut request = Self::from_conversation_with_tool_mode(
             self.model.clone(),
-            self.conversation_items_iter().cloned().collect(),
+            self.conversation_items.iter().cloned().collect(),
             self.tool_mode,
         )
         .with_thinking_level(self.thinking_level)
@@ -325,7 +352,14 @@ impl ProviderRequest {
     #[cfg(test)]
     pub fn with_response_items(mut self, response_items: Vec<Value>) -> Self {
         let messages = self.messages();
-        let tool_results = self.tool_results();
+        let tool_results = self
+            .conversation_items
+            .iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::ToolResult(result) => Some(result.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         self.conversation_items = ProviderConversation::Owned(
             messages
                 .into_iter()
@@ -342,6 +376,7 @@ impl ProviderRequest {
                 )
                 .collect(),
         );
+        self.refresh_skill_projection();
         self
     }
 
@@ -367,6 +402,7 @@ impl ProviderRequest {
                 )
                 .collect(),
         );
+        self.refresh_skill_projection();
         self
     }
 
@@ -388,7 +424,8 @@ impl ProviderRequest {
         // Default has no documented update representation. Start a new baseline
         // instead of guessing a provider default when returning to it.
         let reset_index = self
-            .conversation_items_iter()
+            .conversation_items
+            .iter()
             .enumerate()
             .filter(|(_, item)| selected_effort(item) == Some(ThinkingLevel::Default))
             .map(|(index, _)| index)
@@ -397,7 +434,7 @@ impl ProviderRequest {
         let mut baseline = None;
         let mut effective = None;
         let mut items = Vec::new();
-        for (index, item) in self.conversation_items_iter().enumerate() {
+        for (index, item) in self.conversation_items.iter().enumerate() {
             if let Some(effort) = selected_effort(item) {
                 if index < reset_index {
                     continue;
@@ -420,6 +457,7 @@ impl ProviderRequest {
             self.thinking_level = baseline;
         }
         self.conversation_items = ProviderConversation::Owned(items);
+        self.refresh_skill_projection();
         self
     }
 
@@ -554,9 +592,11 @@ impl ProviderRequest {
         conversation_items: ProviderConversation,
         tool_mode: ProviderToolMode,
     ) -> Self {
+        let skill_projection = super::skill_projection::project(conversation_items.iter());
         Self {
             model: model.into(),
             conversation_items,
+            skill_projection,
             stream: true,
             tool_mode,
             thinking_level: ThinkingLevel::Default,
@@ -571,9 +611,14 @@ impl ProviderRequest {
         }
     }
 
+    fn refresh_skill_projection(&mut self) {
+        self.skill_projection = super::skill_projection::project(self.conversation_items.iter());
+    }
+
     #[cfg(test)]
     fn stored_response_items(&self) -> Vec<Value> {
-        self.conversation_items_iter()
+        self.conversation_items
+            .iter()
             .filter_map(|item| match item {
                 ProviderConversationItem::ResponseItem(item) => Some(item.clone()),
                 _ => None,
@@ -625,6 +670,7 @@ mod tests {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "ok".to_string(),
+                skill_reads: Vec::new(),
             }),
         ];
 
@@ -667,6 +713,7 @@ mod tests {
             tool_name: "read".to_string(),
             success: true,
             output: "ok".to_string(),
+            skill_reads: Vec::new(),
         })];
 
         let request =
@@ -695,6 +742,7 @@ mod tests {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "ok".to_string(),
+                skill_reads: Vec::new(),
             }),
             ProviderConversationItem::Message(ChatMessage::user("new")),
         ];
@@ -722,6 +770,7 @@ mod tests {
                     tool_name: "read".to_string(),
                     success: true,
                     output: "ok".to_string(),
+                    skill_reads: Vec::new(),
                 }),
             ],
         );
@@ -742,6 +791,7 @@ mod tests {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "ok".to_string(),
+                skill_reads: Vec::new(),
             }]);
         assert!(matches!(
             request.conversation_items()[0],

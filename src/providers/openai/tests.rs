@@ -36,6 +36,7 @@ fn raw_tool_request() -> ProviderRequest {
             tool_name: "bash".to_string(),
             success: true,
             output: "stdout:\n M src/main.rs\n?? notes.txt\n\nstderr:\n".to_string(),
+            skill_reads: Vec::new(),
         })],
     )
 }
@@ -607,6 +608,7 @@ fn custom_responses_body_scrubs_unstored_response_item_ids() {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "file contents".to_string(),
+                skill_reads: Vec::new(),
             }),
         ],
     );
@@ -655,6 +657,7 @@ fn custom_responses_body_preserves_tool_continuation_and_reasoning_shape() {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "file contents".to_string(),
+                skill_reads: Vec::new(),
             }),
         ],
     )
@@ -1236,6 +1239,7 @@ fn chat_ordered_conversation_replay_preserves_tool_boundaries() {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "file contents".to_string(),
+                skill_reads: Vec::new(),
             }),
             ProviderConversationItem::Message(ChatMessage::assistant("done")),
             ProviderConversationItem::Message(ChatMessage::user("current")),
@@ -1273,6 +1277,7 @@ fn codex_ordered_conversation_replay_preserves_tool_boundaries() {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "file contents".to_string(),
+                skill_reads: Vec::new(),
             }),
             ProviderConversationItem::Message(ChatMessage::assistant("done")),
             ProviderConversationItem::Message(ChatMessage::user("current")),
@@ -1313,6 +1318,7 @@ fn openai_compatible_chat_body_converts_response_tool_items_to_chat_messages() {
             tool_name: "read".to_string(),
             success: true,
             output: "file contents".to_string(),
+            skill_reads: Vec::new(),
         }]);
 
     let body = openai_compatible_chat_completions_body("model-a", &request);
@@ -1414,6 +1420,7 @@ fn openai_compatible_chat_body_deduplicates_long_interleaved_tool_history() {
             tool_name: "read".to_string(),
             success: true,
             output: "duplicate prior output".to_string(),
+            skill_reads: Vec::new(),
         }),
     ];
     for index in 0..tool_pair_count {
@@ -1439,6 +1446,7 @@ fn openai_compatible_chat_body_deduplicates_long_interleaved_tool_history() {
             tool_name: "read".to_string(),
             success: true,
             output: format!("file contents {index}"),
+            skill_reads: Vec::new(),
         }));
         if index % 12 == 0 {
             items.push(ProviderConversationItem::ResponseItem(json!({
@@ -1451,6 +1459,7 @@ fn openai_compatible_chat_body_deduplicates_long_interleaved_tool_history() {
                 tool_name: "read".to_string(),
                 success: true,
                 output: "duplicate output".to_string(),
+                skill_reads: Vec::new(),
             }));
         }
     }
@@ -1514,6 +1523,7 @@ fn optimization_harness_chat_body_keeps_large_synthetic_tool_pairs() {
             tool_name: "read".to_string(),
             success: true,
             output: format!("file contents {index}"),
+            skill_reads: Vec::new(),
         }));
     }
     let request = ProviderRequest::from_conversation("model-a", items);
@@ -1563,6 +1573,7 @@ fn optimization_harness_measures_large_chat_body_construction() {
             tool_name: "read".to_string(),
             success: true,
             output: format!("file contents {index}"),
+            skill_reads: Vec::new(),
         }));
     }
     let request = ProviderRequest::from_conversation("model-a", items);

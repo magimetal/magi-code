@@ -1562,12 +1562,31 @@ impl AgentSession {
                     .as_ref()
                     .map(|text| ProviderConversationItem::Message(ChatMessage::user(text.clone())));
                 let temporary_suffix = temporary_steering.as_slice();
-                let projection = state
-                    .request_projection_cache
-                    .project_deterministic_turn_items(
-                        state.turn_state.request_items_slice(),
-                        temporary_suffix,
+                let turn_items = state.turn_state.request_items_slice();
+                let has_skill_reads = state.base_conversation.iter().chain(turn_items).any(|item| {
+                    matches!(item, ProviderConversationItem::ToolResult(result) if !result.skill_reads.is_empty())
+                });
+                let projection = if has_skill_reads {
+                    // Skill references depend on the complete retained request, not an
+                    // additive estimate of raw suffix items (or past provider usage).
+                    let turn_with_steering = turn_items
+                        .iter()
+                        .chain(temporary_suffix)
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let request = self.request_from_shared_conversation(
+                        Arc::clone(&state.base_conversation),
+                        &turn_with_steering,
+                        run.semantic_progress_timeout,
+                        state.prompt_cache_key.as_deref(),
+                        &state.tool_request_configuration,
                     );
+                    project_provider_request_input_tokens(&self.provider_id, &request)
+                } else {
+                    state
+                        .request_projection_cache
+                        .project_deterministic_turn_items(turn_items, temporary_suffix)
+                };
                 if projection.tokens >= *soft_threshold {
                     let _ = state.session_persistence.record_terminal_status(
                         TurnStatus::CompactionRequired,
@@ -1876,12 +1895,15 @@ impl AgentSession {
         if let Some(conversation_id) = state.conversation_id.as_deref() {
             request = request.with_conversation_id(conversation_id);
         }
-        let context_projection = self.ensure_request_context_fits(
+        let projection = if request.has_skill_read_provenance() {
+            project_provider_request_input_tokens(&self.provider_id, &request)
+        } else {
             state
                 .request_projection_cache
-                .project_turn_items(state.turn_state.request_items_slice()),
-            ContextBudgetPhase::Continuation,
-        )?;
+                .project_turn_items(state.turn_state.request_items_slice())
+        };
+        let context_projection =
+            self.ensure_request_context_fits(projection, ContextBudgetPhase::Continuation)?;
         let current_request_sequence = next_request_sequence(&state.request_sequence);
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::ContextUsage {

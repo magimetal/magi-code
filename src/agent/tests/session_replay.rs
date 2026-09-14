@@ -758,6 +758,7 @@ fn unsafe_tool_call_replay_preserves_completed_pre_failure_session_replay_items(
             tool_name: _,
             success: _,
             output,
+            ..
         }) if call_id == "call_1" && output == "file body"
     )));
     let replay_debug = format!("{replay:?}");

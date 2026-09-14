@@ -24,6 +24,7 @@ mod read_selector;
 mod result;
 mod runtime;
 mod skill;
+pub(crate) mod skill_provenance;
 pub(crate) mod url_fetch;
 mod view_image;
 mod workspace;

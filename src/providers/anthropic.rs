@@ -887,7 +887,7 @@ mod tests {
     fn anthropic_request_converts_canonical_function_call_and_tool_result() {
         let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
             .with_response_items(vec![json!({"type":"function_call","call_id":"call_1","name":"read","arguments":"{\"path\":\"a.txt\"}"})])
-            .with_tool_results(vec![ProviderToolResult { call_id: "call_1".into(), tool_name: "read".into(), success: false, output: "boom".into() }]);
+            .with_tool_results(vec![ProviderToolResult { call_id: "call_1".into(), tool_name: "read".into(), success: false, output: "boom".into(), skill_reads: Vec::new() }]);
         let body = anthropic_messages_body("claude-test", &request, None);
         assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
         assert_eq!(
@@ -913,6 +913,7 @@ mod tests {
                 tool_name: "shell".into(),
                 success: true,
                 output: raw_output.to_string(),
+                skill_reads: Vec::new(),
             }]);
 
         let body = anthropic_messages_body("claude-test", &request, None);
@@ -936,6 +937,7 @@ mod tests {
                 tool_name: "read".into(),
                 success: true,
                 output: "file text".into(),
+                skill_reads: Vec::new(),
             }]);
         let body = anthropic_messages_body("claude-test", &request, None);
 
@@ -964,6 +966,7 @@ mod tests {
                 tool_name: "grep".into(),
                 success: false,
                 output: "".into(),
+                skill_reads: Vec::new(),
             }]);
         let body = anthropic_messages_body("claude-test", &request, None);
 
@@ -986,6 +989,7 @@ mod tests {
                 tool_name: "grep".into(),
                 success: true,
                 output: "".into(),
+                skill_reads: Vec::new(),
             }]);
         let body = anthropic_messages_body("claude-test", &request, None);
 

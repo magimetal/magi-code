@@ -591,6 +591,7 @@ fn tool_result(call_id: &str, tool_name: &str, output: &str) -> ProviderConversa
         tool_name: tool_name.to_string(),
         success: true,
         output: output.to_string(),
+        skill_reads: Vec::new(),
     })
 }
 

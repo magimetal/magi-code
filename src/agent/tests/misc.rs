@@ -72,6 +72,7 @@ fn request_token_projection_cache_projects_only_appended_turn_items() {
         tool_name: "read".to_string(),
         success: true,
         output: "file text".to_string(),
+        skill_reads: Vec::new(),
     });
     let mut turn_items = vec![first_turn_item.clone()];
     let mut cache = RequestTokenProjectionCache::new("local-ai", "model", &base_items);
@@ -163,6 +164,7 @@ fn deterministic_projection_processes_each_committed_item_once() {
             tool_name: "read".to_string(),
             success: true,
             output: "x".to_string(),
+            skill_reads: Vec::new(),
         }));
         let incremental = cache.project_deterministic_turn_items(&turn_items, &[]);
         if matches!(index, 99 | 499 | 999) {

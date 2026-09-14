@@ -10,6 +10,7 @@ use super::{
         normalize::normalize_for_snapshot_storage,
     },
     read_selector::{LineSelector, ReadSelector, split_selector_suffix},
+    skill_provenance::{SkillReadProvenance, digest_hex},
 };
 use crate::{
     cancellation::AgentCancellation,
@@ -224,6 +225,9 @@ impl ToolRuntime {
                 .ok_or_else(|| anyhow::anyhow!("read requires paths"))?;
             let resource = self.read_one_resource(requested_path, cancellation)?;
             let mut metadata = resource.metadata;
+            if let Some(provenance) = resource.provenance {
+                metadata.insert("skill_reads".to_string(), json!([provenance]));
+            }
             metadata.insert(meta::BYTE_LIMIT.to_string(), json!(FILE_READ_MAX_BYTES));
             return Ok(ToolResult {
                 tool_name: tool_name::READ.to_string(),
@@ -242,11 +246,13 @@ impl ToolRuntime {
         let mut omitted = 0usize;
         let mut truncated = false;
         let mut aggregate_truncated = false;
+        let mut skill_reads = Vec::new();
 
         for (index, requested_path) in requested_paths.iter().enumerate() {
             match self.read_one_resource(requested_path, cancellation) {
                 Ok(resource) => {
                     let body = resource.content;
+                    let provenance = resource.provenance;
                     let mut summary = resource.metadata;
                     summary.insert("requested_path".to_string(), json!(requested_path));
                     match append_multi_read_section(
@@ -260,6 +266,14 @@ impl ToolRuntime {
                             truncated |= resource.truncated;
                             summary.insert("success".to_string(), json!(true));
                             summaries.push(Value::Object(summary));
+                            if let Some(mut provenance) = provenance {
+                                provenance.start = output.len() - body.len();
+                                provenance.end = output.len();
+                                provenance.sha256 = digest_hex(
+                                    &output.as_bytes()[provenance.start..provenance.end],
+                                );
+                                skill_reads.push(provenance);
+                            }
                         }
                         MultiReadAppend::Truncated => {
                             succeeded += 1;
@@ -334,6 +348,9 @@ impl ToolRuntime {
             }
         }
 
+        if failed > 0 || truncated || aggregate_truncated || skill_reads.len() > 8 {
+            skill_reads.clear();
+        }
         Ok(ToolResult {
             tool_name: tool_name::READ.to_string(),
             success: succeeded > 0,
@@ -349,6 +366,7 @@ impl ToolRuntime {
                 (meta::TRUNCATED): truncated,
                 "aggregate_truncated": aggregate_truncated,
                 "results": summaries,
+                "skill_reads": skill_reads,
             }),
             display: ToolResultDisplay::default(),
         })
@@ -396,21 +414,34 @@ impl ToolRuntime {
         }
         text.metadata
             .insert(meta::TOTAL_LINES.to_string(), json!(total_lines));
-        text.metadata.insert(
-            meta::TRUNCATED.to_string(),
-            json!(text.truncated || selector_truncated),
-        );
+        let truncated = text.truncated || selector_truncated;
         text.metadata
-            .insert("source".to_string(), json!(text.source));
+            .insert(meta::TRUNCATED.to_string(), json!(truncated));
+        text.metadata
+            .insert("source".to_string(), json!(text.source.clone()));
         text.metadata
             .insert(meta::KIND.to_string(), json!(text.kind));
+        let selector_metadata = selector.metadata();
         text.metadata
-            .insert("selector".to_string(), selector.metadata());
+            .insert("selector".to_string(), selector_metadata.clone());
         text.metadata.insert("raw".to_string(), json!(selector.raw));
+        let provenance = if truncated || content.is_empty() {
+            text.metadata.remove("_skill_provenance");
+            None
+        } else {
+            finalize_skill_provenance(
+                &mut text.metadata,
+                &text.source,
+                &selector_metadata,
+                selector.raw,
+                &content,
+            )
+        };
         Ok(ReadResourceOutput {
             content,
             metadata: text.metadata,
-            truncated: text.truncated || selector_truncated,
+            truncated,
+            provenance,
         })
     }
 
@@ -638,6 +669,7 @@ struct ReadResourceOutput {
     content: String,
     metadata: Map<String, Value>,
     truncated: bool,
+    provenance: Option<SkillReadProvenance>,
 }
 
 #[derive(Debug)]
@@ -653,6 +685,38 @@ struct FormattedHashlineRead {
     content: String,
     seen_lines: Vec<usize>,
     truncated: bool,
+}
+
+fn finalize_skill_provenance(
+    metadata: &mut Map<String, Value>,
+    source: &str,
+    selector: &Value,
+    raw: bool,
+    selected: &str,
+) -> Option<SkillReadProvenance> {
+    let seed = metadata.remove("_skill_provenance")?;
+    if source.len() > 1024 || source.chars().any(char::is_control) {
+        return None;
+    }
+    let identity_material = json!({
+        "version": 1,
+        "access_policy_version": seed.get("access_policy_version")?,
+        "descriptor_path_sha256": seed.get("descriptor_path_sha256")?,
+        "snapshot_sha256": seed.get("snapshot_sha256")?,
+        "skill": seed.get("skill")?,
+        "reference": seed.get("reference")?,
+        "selector": selector,
+        "raw": raw,
+    });
+    let encoded = serde_json::to_vec(&identity_material).ok()?;
+    Some(SkillReadProvenance {
+        version: 1,
+        identity: digest_hex(&encoded),
+        source: source.to_string(),
+        start: 0,
+        end: selected.len(),
+        sha256: digest_hex(selected.as_bytes()),
+    })
 }
 
 fn metadata_path(metadata: &Map<String, Value>) -> anyhow::Result<PathBuf> {
