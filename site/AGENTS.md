@@ -3,25 +3,27 @@
 
 ## Scope
 
-`site/` is the standalone static website for `https://magi-code.app`, separate from the Rust CLI. It is the Cloudflare Pages output directory. No framework, JavaScript, package manager, or build step is required.
+`site/` is the standalone static website for `https://magi-code.app`, separate from the Rust CLI. It is the Cloudflare Pages output directory. HTML/CSS provides the complete page; optional `landing.js` adds motion and clipboard copying. No framework, package manager, or build step is required.
 
 ## Entry points
 
-- `index.html` owns the homepage and navigation; `styles.css` owns the site layout and palette.
+- `index.html` owns the homepage, feature showcases, native `<details>` demos/FAQ, and navigation; `styles.css` owns the site layout, palette, and page effects.
 - `mission-control.css` styles the static HTML terminal in `index.html`. Its Unicode logo comes from `src/tui/render/transcript/welcome.rs`; keep it as text, not an image, canvas, or SVG. Keep mock controls non-interactive. Readability takes precedence over the original screenshot's aspect ratio: terminal body text has a `calc(1rem - 1pt)` floor; panels and status text reflow on narrow screens.
+- `landing.js` enhances the decorative hero canvas, one-shot section entrances, and install-copy button. The canvas is outside the terminal replica. Keep content visible before JavaScript and the copy button hidden until the secure Clipboard API is available; copy only `#install-command` and announce failures in `#copy-status`.
 - `assets/jetbrains-mono-*.woff2` provides consistent terminal glyphs; preserve the accompanying SIL Open Font License. `assets/mission-control-mocha.png` is reference/social-preview material only, never the rendered hero.
 - `_headers`, `404.html`, `robots.txt`, and `sitemap.xml` are deployment resources.
 - `README.md` describes preview commands, deployment settings, and intentional scope limits.
 
 ## Local conventions
 
-- Keep navigation and content usable without JavaScript. Assets and fonts are local/system, with no runtime third-party requests.
+- Keep navigation, FAQ/tool details, installation, and the motion checkbox usable without JavaScript. Assets, scripts, and fonts are local/system, with no runtime third-party requests. `_headers` permits same-origin scripts but no inline scripts or external services.
 - Until dedicated pages exist, Features links to `#features`; Documentation and guide links point to the existing repository docs. Keep canonical/social/sitemap URLs on `https://magi-code.app`.
-- The screenshot's version/provider text is historical, not current-release copy. Keep product claims grounded in the repository documentation.
-- The logo shimmer is CSS-only: seven 83ms color steps, with a pause checkbox outside the mock. Keep reduced-motion and forced-colors rendering static; do not animate the glyph geometry or other terminal content.
+- The screenshot's version/provider text is historical, not current-release copy. Label feature demos illustrative. Keep product claims grounded in the repository documentation; `README.md` records caveats for prompt size, search, local storage, rewind, and observers.
+- `#pause-motion` pauses the canvas, logo shimmer, and CSS orbits and suppresses entrance effects. The logo remains CSS-only: seven 83ms color steps. Do not animate the glyph geometry or other terminal content.
+- Keep reduced-motion and forced-colors rendering static. Canvas work must stop while offscreen or the document is hidden; it is omitted without Canvas2D or IntersectionObserver. Preserve the particle/DPR bounds and at-most-30Hz scheduling; no perpetual high-refresh callback loop.
 
 ## Verification
 
-From the repository root, run `python3 -m http.server 4173 --bind 127.0.0.1 --directory site`. Check narrow mobile and desktop layouts, keyboard navigation (including the scrollable installation code), section anchors, terminal text sizes, and browser text enlargement in a real browser. The hero must render without loading the reference PNG. Rust checks do not verify this website.
+From the repository root, run `python3 -m http.server 4173 --bind 127.0.0.1 --directory site`, `node --check site/landing.js`, and `git diff --check`. In a real browser, check mobile/desktop widths, 200% text enlargement, keyboard navigation/details, scrollable installation code, clipboard success/denial, global pause/resume, reduced motion, forced colors, and disabled/failed JavaScript. The terminal must remain readable and must not load the reference PNG. Rust checks do not verify this website.
 
-Verify Pages headers and custom 404 routing on a Pages preview; Python's file server does not emulate them. There are currently no automated site test or build commands.
+Check runtime/CSP errors with `_headers` applied. Verify Pages headers and custom 404 routing on a Pages preview; Python's file server does not emulate them. Automated accessibility scans need manual review for gradients and decorative terminal glyphs. There are no committed site tests or build commands; see `README.md` for observed coverage and remaining limits.

@@ -4,11 +4,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#11111b">
-    <meta name="description" content="magi-code is a repository-aware coding harness for your terminal. Work with agents, tools, and saved sessions in Mission Control—and make it your own.">
+    <meta name="description" content="A terminal coding harness with visible tool activity, parallel agents, diff review, session rewind, and local-first storage. Bring your models. Make the workflow yours.">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="magi-code">
-    <meta property="og:title" content="magi-code — Your terminal. Your way.">
-    <meta property="og:description" content="A repository-aware coding harness. Your agents, your tools, your workflow—all in your terminal.">
+    <meta property="og:title" content="magi-code — A coding harness. Not a black box.">
+    <meta property="og:description" content="Your models, your agents, your context. See the work, shape the workflow, and stay in control—all from your terminal.">
     <meta property="og:url" content="https://magi-code.app/">
     <meta property="og:image" content="https://magi-code.app/assets/mission-control-mocha.png">
     <meta property="og:image:alt" content="The magi-code Mission Control welcome screen in Catppuccin Mocha.">
@@ -17,7 +17,8 @@
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/mission-control.css">
-    <title>magi-code — Your terminal. Your way.</title>
+    <script src="/landing.js" defer></script>
+    <title>magi-code — A coding harness. Not a black box.</title>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -44,19 +45,20 @@
     </header>
 
     <main id="main">
-      <section class="hero container" aria-labelledby="hero-title">
+      <section class="hero" aria-labelledby="hero-title">
+        <canvas id="hero-field" aria-hidden="true"></canvas>
+        <div class="hero-orbit hero-orbit-one" aria-hidden="true"></div>
+        <div class="hero-orbit hero-orbit-two" aria-hidden="true"></div>
+        <div class="container hero-content">
         <div class="hero-intro">
-          <div>
-            <p class="eyebrow"><span class="prompt-symbol" aria-hidden="true">›</span> A repository-aware coding harness</p>
-            <h1 id="hero-title">Your terminal.<br><span>Your way.</span></h1>
+          <p class="hero-kicker"><span class="status-dot" aria-hidden="true"></span> IN YOUR TERMINAL. ON YOUR TERMS.</p>
+          <h1 id="hero-title">A coding harness.<br><span>Not a black box.</span></h1>
+          <p class="hero-description">See what your agents see. Follow every tool call. Shape the way they work.<br class="desktop-break"> magi-code puts the whole coding workflow within reach.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="#install">Enter Mission Control <span aria-hidden="true">→</span></a>
+            <a class="button button-secondary" href="#features">Explore the harness <span aria-hidden="true">↓</span></a>
           </div>
-          <div class="hero-description">
-            <p>From the first prompt to the final diff.<br class="desktop-break"> Work with agents, tools, and your code in one terminal workspace. Make it your own.</p>
-            <div class="hero-actions">
-              <a class="button button-primary" href="#install">Get started <span aria-hidden="true">→</span></a>
-              <a class="text-link" href="#features">Explore features <span aria-hidden="true">↓</span></a>
-            </div>
-          </div>
+          <div class="hero-specs"><span>Written in Rust</span><span>Bring your own model</span><span>Local-first sessions</span></div>
         </div>
 
         <figure class="terminal-figure">
@@ -130,70 +132,140 @@
           <figcaption>
             <span>Follow the white rabbit, but take your time.</span>
             <span>Welcome screen · HTML / CSS</span>
-            <label class="tui-shimmer-control"><input class="tui-shimmer-toggle" type="checkbox"> Pause shimmer</label>
+            <label class="tui-shimmer-control"><input id="pause-motion" class="tui-shimmer-toggle" type="checkbox"> Pause motion</label>
           </figcaption>
         </figure>
-        <div class="hero-notes">
-          <span>Built in Rust</span><span>Runs in your terminal</span><span>Works in your repository</span>
         </div>
       </section>
 
-      <section class="features-section container" id="features" aria-labelledby="features-title">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">Inside the harness</p>
-            <h2 id="features-title">Everything in reach.<br>Nothing in your way.</h2>
-          </div>
-          <p>Keep the conversation, the work, and the context together. Choose how the pieces fit.</p>
+      <nav class="chapter-nav container" aria-label="Explore the harness">
+        <a href="#visibility"><span>01</span> See the work</a>
+        <a href="#agents"><span>02</span> Shape your agents</a>
+        <a href="#context"><span>03</span> Keep the thread</a>
+        <a href="#customize"><span>04</span> Make it yours</a>
+      </nav>
+
+      <section class="section container introduction" id="features" aria-labelledby="features-title" data-reveal>
+        <p class="eyebrow">A little closer to the code</p>
+        <div class="intro-grid">
+          <h2 id="features-title">Powerful agents.<br><span class="muted-heading">No disappearing act.</span></h2>
+          <div class="section-copy"><p>Delegating work shouldn’t mean losing sight of it. magi-code brings the conversation, the tools, and the changes into one terminal workspace.</p><p>A compact core prompt. Purpose-built tools. Agents you can customize. And enough visibility to understand what’s actually happening.</p></div>
         </div>
-        <div class="feature-grid">
-          <article class="feature">
-            <div class="feature-topline"><span class="feature-index">01 / WORKSPACE</span><span class="feature-symbol" aria-hidden="true">⌘</span></div>
-            <h3>One Mission Control.</h3>
-            <p>Prompt, follow agent activity, inspect session files, and review diffs without leaving your terminal.</p>
-            <a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/mission-control-tui.md">Meet the workspace <span aria-hidden="true">↗</span></a>
+        <div class="principles"><span><b>Inspect</b> the work as it happens</span><span><b>Direct</b> the workflow, not just the prompt</span><span><b>Own</b> your session history and settings</span></div>
+      </section>
+
+      <section class="section container" id="visibility" aria-labelledby="visibility-title">
+        <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">01 /</span> Visibility</p><h2 id="visibility-title">Less guessing.<br><span class="accent-text">More seeing.</span></h2></div><p>Not just a stream of answers. A clear view of the steps, context, and changes behind them.</p></div>
+        <div class="visibility-grid">
+          <article class="showcase-card activity-card" data-reveal>
+            <div class="card-copy"><span class="card-kicker">TRANSCRIPT + ACTIVITY</span><h3>Every tool has a story.</h3><p>Individual tool cards keep the transcript legible. Open the optional Activity panel to inspect turn-by-turn calls, submitted parameters, and captured output.</p></div>
+            <div class="demo-panel activity-demo" role="group" aria-label="Illustrative tool activity">
+              <div class="demo-toolbar"><span><span class="status-dot" aria-hidden="true"></span> Repository work</span><span>ILLUSTRATIVE</span></div>
+              <div class="demo-turn"><span class="turn-marker">01</span><div><b>Understand the code</b><span>Find the route. Read what matters.</span></div></div>
+              <details class="demo-tool" open><summary><span class="tool-badge">read</span><span>src/routes.ts</span><span class="demo-success">✓</span></summary><div class="tool-content"><p class="code-comment">Params</p><code>{ "paths": ["src/routes.ts:18-42"] }</code><div class="mini-code"><span>18</span> export const routes = [<br><span>19</span> &nbsp;{ path: "/", view: Home },<br><span>20</span> ];</div></div></details>
+              <details class="demo-tool"><summary><span class="tool-badge">hash_edit</span><span>src/routes.ts</span><span class="demo-success">✓</span></summary><div class="tool-content">A focused edit against the file’s read anchors. The tool card shows the result; diff review provides the wider view.</div></details>
+              <div class="demo-turn"><span class="turn-marker">02</span><div><b>Make the change. Check the result.</b><span>Keep the evidence beside the conversation.</span></div></div>
+            </div>
+            <a class="text-link card-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/mission-control-tui.md">Inside Mission Control <span aria-hidden="true">↗</span></a>
           </article>
-          <article class="feature">
-            <div class="feature-topline"><span class="feature-index">02 / TOOLS</span><span class="feature-symbol" aria-hidden="true">&gt;_</span></div>
-            <h3>Work where your code lives.</h3>
-            <p>Read and edit files, search code, run shell commands, and research public pages. Connect MCP tools when you need more.</p>
-            <a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/tools-and-safety.md">Explore the tools <span aria-hidden="true">↗</span></a>
+          <article class="showcase-card files-card" data-reveal>
+            <div class="card-copy"><span class="card-kicker">SESSION FILES</span><h3>What’s entering context?</h3><p>See the files your agent reads, writes, and edits through the dedicated file tools—including subagent activity. You might learn something about how it works.</p></div>
+            <div class="file-tree demo-panel" role="group" aria-label="Illustrative session file activity"><div class="demo-toolbar"><span>Session files</span><span>ILLUSTRATIVE</span></div><p class="tree-folder">⌄ &nbsp;src/</p><p><span class="file-reason read-reason">R</span> routes.ts <span>read</span></p><p><span class="file-reason edit-reason">E</span> auth.ts <span>edited</span></p><p><span class="file-reason write-reason">W</span> session.ts <span>written</span></p><p class="tree-folder">⌄ &nbsp;tests/</p><p><span class="file-reason read-reason">R</span> auth.test.ts <span>read</span></p></div>
+            <p class="fine-print card-note">A view of captured file-tool activity, not a full filesystem audit. Shell activity and capture limits can leave gaps.</p>
           </article>
-          <article class="feature">
-            <div class="feature-topline"><span class="feature-index">03 / CONTEXT</span><span class="feature-symbol" aria-hidden="true">↳</span></div>
-            <h3>Pick up the thread.</h3>
-            <p>Resume saved sessions, manage conversation context, and compact long conversations when it’s time to make room.</p>
-            <a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/sessions-context-cache.md">Understand sessions <span aria-hidden="true">↗</span></a>
-          </article>
-          <article class="feature">
-            <div class="feature-topline"><span class="feature-index">04 / CUSTOMIZATION</span><span class="feature-symbol" aria-hidden="true">[*]</span></div>
-            <h3>Your workflow, not a preset.</h3>
-            <p>Choose providers and models. Add instructions, skills, and agent profiles. Delegate work to parallel subagents.</p>
-            <a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/instructions-prompts-skills-and-agents.md">Make it yours <span aria-hidden="true">↗</span></a>
+          <article class="showcase-card diff-card" data-reveal>
+            <div class="card-copy"><span class="card-kicker">DIFF REVIEW</span><h3>Don’t just read the answer.<br>Review the change.</h3><p>Inspect side-by-side diffs with synchronized scrolling. Leave comments on the code, then send unresolved feedback to the agent with <code>#diff-changes</code>.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/diff-review.md">Close the review loop <span aria-hidden="true">↗</span></a></div>
+            <div class="diff-demo demo-panel" role="group" aria-label="Illustrative diff review, not a live editor">
+              <div class="demo-toolbar"><span>src/session.ts</span><span>ILLUSTRATIVE</span></div>
+              <div class="diff-columns"><div><p class="diff-column-label">ORIGINAL</p><pre><code>function restore(id) {
+<span class="diff-removed">− return load(id);</span>
+}</code></pre></div><div><p class="diff-column-label">CHANGED</p><pre><code>function restore(id) {
+<span class="diff-added">+ return loadSaved(id);</span>
+}</code></pre></div></div>
+              <div class="review-comment"><span class="comment-avatar" aria-hidden="true">M</span><div><b>Your review</b><p>What happens if the session no longer exists? Let’s handle that before we continue.</p></div></div>
+              <div class="review-send"><code>#diff-changes</code><span>Feedback → next agent turn</span></div>
+            </div>
           </article>
         </div>
       </section>
 
-      <section class="install-section container" id="install" aria-labelledby="install-title">
-        <div class="install-copy">
-          <p class="eyebrow"><span class="prompt-symbol" aria-hidden="true">›</span> Start here</p>
-          <h2 id="install-title">A new session awaits.</h2>
-          <p>Install magi-code, open your repository, and connect a provider. Then tell it what you’re working on.</p>
-          <a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/installation-and-updates.md">Read the installation guide <span aria-hidden="true">↗</span></a>
-        </div>
-        <div class="install-steps">
-          <div class="code-panel">
-            <div class="code-heading"><span>Terminal</span><span>Rust 1.88+ &amp; Cargo</span></div>
-            <pre tabindex="0" role="region" aria-label="Installation commands"><code><span class="code-comment"># Install the latest release</span>
-cargo install magi-code --locked
-
-<span class="code-comment"># Open your repository and start</span>
-cd /path/to/your/repository
-magi-code</code></pre>
+      <section class="section agent-section" id="agents" aria-labelledby="agents-title">
+        <div class="container">
+          <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">02 /</span> Agents, with intention</p><h2 id="agents-title">One conversation.<br><span class="accent-text">More ways to work.</span></h2></div><p>A primary agent to carry the task. Specialists to split the work. A second conversation when you need to think sideways.</p></div>
+          <div class="agent-grid">
+            <article class="agent-primary showcase-card" data-reveal>
+              <div class="agent-topology" role="group" aria-label="You direct the primary agent, which can delegate to specialist subagents">
+                <span class="topology-you">YOU</span><span class="topology-line" aria-hidden="true"></span><div class="topology-primary"><span class="orbit-ring" aria-hidden="true"></span><span class="primary-mark" aria-hidden="true">M</span><b>Primary agent</b><span>Your task. Your persona.</span></div><div class="topology-branches"><span>Explore</span><span>Implement</span><span>Review</span></div>
+              </div>
+              <div class="crew-preview demo-panel" role="group" aria-label="Illustrative subagent activity card">
+                <div class="demo-toolbar"><span>Subagents · 2 tasks</span><span>ILLUSTRATIVE</span></div>
+                <div class="crew-row"><span class="crew-state">✓ Done</span><div><b>Explore session recovery</b><span>Explorer · found the restore path</span></div></div>
+                <div class="crew-row"><span class="crew-state crew-working">◌ Working</span><div><b>Review the missing-session case</b><span>Reviewer · reading error handling</span></div></div>
+              </div>
+              <div class="card-copy"><span class="card-kicker">PRIMARY + PARALLEL SUBAGENTS</span><h3>Give the right work<br>to the right agent.</h3><p>Your primary agent is the assistant in the main conversation: it follows your request, uses tools, and coordinates the task. Choose a persona to shape how it approaches the work.</p><p>Delegate independent tasks to subagents with their own instructions, models, reasoning settings, and tool restrictions. Live cards show each child’s intent, recent activity, and progress.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/parallel-subagents.md">Meet your subagents <span aria-hidden="true">↗</span></a></div>
+            </article>
+            <div class="agent-secondary">
+              <article class="showcase-card" data-reveal><div class="card-copy"><span class="card-kicker">THE SUMMARY OBSERVER</span><h3>Keep the big picture.</h3><p>Enable an optional observer, choose its model, and get human-readable summaries of changes and decisions in a dedicated panel.</p><div class="summary-example"><span>ILLUSTRATIVE SUMMARY</span><p>Separated session loading from route handling. Next: handle missing sessions and verify the recovery path.</p></div><p class="fine-print">Off by default. The observer has no tools, makes additional provider calls, and does not replace session history.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/session-summarizer.md">How summaries work <span aria-hidden="true">↗</span></a></div></article>
+              <article class="showcase-card side-card" data-reveal><div class="card-copy"><span class="card-kicker">SIDE CONVERSATIONS</span><h3>A tangent, not a detour.</h3><p>Open <code>/side</code> for a separate conversation without the primary session’s context. Ask a question or explore an idea while the main task continues.</p><p class="fine-print">Separate conversation, shared working directory. A side agent can still change the same files.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/side-agent.md">Step to the side <span aria-hidden="true">↗</span></a></div></article>
+            </div>
           </div>
-          <p class="setup-note">Bring a supported provider account or API key. <a href="https://github.com/magimetal/magi-code/blob/main/docs/features/provider-authentication.md">Provider setup <span aria-hidden="true">↗</span></a></p>
-          <p class="safety-note">magi-code can edit files and run commands. Shell guardrails are not an OS-level sandbox.</p>
         </div>
+      </section>
+
+      <section class="section container" id="context" aria-labelledby="context-title">
+        <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">03 /</span> Sessions + context</p><h2 id="context-title">The thread doesn’t<br>have to end.</h2></div><p>Explore a different direction. Return to an earlier conversation. Make room for the next part of the task.</p></div>
+        <div class="continuity-track" aria-hidden="true"><span>Start</span><i></i><span>Work</span><i></i><span>Compact</span><i></i><span>Continue →</span></div>
+        <div class="three-grid">
+          <article class="editorial-card" data-reveal><span class="large-symbol" aria-hidden="true">↶</span><h3>Rewind with intent.</h3><p>Rewind the conversation, captured file changes, or both. Conversation rewind forks history, so a fresh direction doesn’t overwrite the path you took.</p><p class="fine-print">File restore covers captured <code>write</code>/<code>hash_edit</code> changes—not shell commands or external edits. Conflicts can be skipped.</p></article>
+          <article class="editorial-card" data-reveal><span class="large-symbol" aria-hidden="true">≡</span><h3>Find the right thread.</h3><p>The session switcher shows first and recent message previews. Pick up a saved conversation without guessing what an opaque session ID meant.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/mission-control-tui.md">Explore session navigation <span aria-hidden="true">↗</span></a></article>
+          <article class="editorial-card" data-reveal><span class="large-symbol" aria-hidden="true">∞</span><h3>Make room. Keep going.</h3><p>Automatic compaction helps primary and subagent sessions continue as context fills. Each child manages its own context; configurable limits keep continuation bounded.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/sessions-context-cache.md">Sessions, rewind &amp; compaction <span aria-hidden="true">↗</span></a></article>
+        </div>
+      </section>
+
+      <section class="section customization-section" id="customize" aria-labelledby="customize-title">
+        <div class="container">
+          <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">04 /</span> Yours, all the way down</p><h2 id="customize-title">A workflow that fits.<br><span class="accent-text">Not one you fit into.</span></h2></div><p>Start with a capable harness. Tune the models, instructions, skills, and appearance as your workflow takes shape.</p></div>
+          <div class="customize-grid">
+            <article class="showcase-card" data-reveal><div class="card-copy"><span class="card-kicker">GLOBAL DEFAULTS. PROJECT CHOICES.</span><h3>Set it once.<br>Override it where it matters.</h3><p>Manage settings at global and project scope. Enable or disable skills, tools, and subagents for the environment you’re working in.</p><p>Use repository instructions for local conventions, primary personas for the main assistant, and subagent profiles for specialist work. Then choose a theme that feels at home.</p><div class="config-rows"><div><code>/settings</code><span>Models &amp; preferences</span></div><div><code>/skills</code><span>Global / project skills</span></div><div><code>/subagents</code><span>Available specialists</span></div><div><code>/theme</code><span>Your terminal palette</span></div></div><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/configuration.md">Explore configuration <span aria-hidden="true">↗</span></a></div></article>
+            <article class="showcase-card local-card" data-reveal><div class="card-copy"><span class="card-kicker">LOCAL-FIRST, PLAIN FILES</span><h3>Your work has an address.</h3><p>Sessions, settings, checkpoints, and agent profiles live on your machine. No opaque workspace service to keep your history for you.</p><div class="storage-tree" role="group" aria-label="Default local storage structure"><p class="storage-root">~/.magi-code/</p><p><span>├──</span> settings.json</p><p><span>├──</span> sessions/ <small>JSONL history</small></p><p><span>├──</span> agents/ <small>Primary personas</small></p><p><span>└──</span> subagents/ <small>Specialist profiles</small></p></div><p>Move the runtime home with <code>MC_HOME</code>. Keep project settings in <code>.magi-code/settings.json</code> inside the working directory.</p><p class="fine-print">Local storage is not offline inference: prompts, selected context, and tool results are sent to your configured provider.</p></div></article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section container" id="toolkit" aria-labelledby="toolkit-title">
+        <div class="section-heading" data-reveal><div><p class="eyebrow">Small core. Capable toolkit.</p><h2 id="toolkit-title">Built to work.<br>Not to waste context.</h2></div><p>Purpose-built tools for the actual coding loop: find, understand, change, verify. Useful defaults, without a stack of required integrations.</p></div>
+        <div class="toolkit-grid">
+          <article class="prompt-card showcase-card" data-reveal><div class="card-copy"><span class="card-kicker">COMPACT BY DESIGN</span><div class="prompt-glyph" aria-hidden="true">{ <span>…</span> }</div><h3>More room for your work.</h3><p>The core prompt avoids duplicating provider-native tool schemas. Focused reads, structural search, and bounded output help keep repository exploration deliberate.</p><p>Inspect the assembled prompt and its local token estimate with <code>/system-prompt</code>.</p><p class="fine-print">Prompt size grows with your instructions, skills, and profiles. Provider tool schemas are sent separately.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/prompt-construction.md">See how prompts are built <span aria-hidden="true">↗</span></a></div></article>
+          <div class="tool-list" data-reveal><article><span class="tool-list-icon" aria-hidden="true">⌕</span><div><h3>Find the right context</h3><p>File discovery, bounded text search, and AST-aware code search. Read the relevant lines instead of dumping the repository.</p></div></article><article><span class="tool-list-icon" aria-hidden="true">±</span><div><h3>Make targeted changes</h3><p>Anchored edits and file writes with explicit results. Run shell commands to build, check, and investigate.</p></div></article><article><span class="tool-list-icon" aria-hidden="true">↗</span><div><h3>Bring the outside in</h3><p>Search the web, open public pages, and inspect images. Add external capabilities through skills and MCP when you need them.</p></div></article><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/tools-and-safety.md">Meet the built-in tools <span aria-hidden="true">↗</span></a></div>
+        </div>
+        <div class="integration-strip" data-reveal><div><span class="card-kicker">EXTEND, DON’T REBUILD</span><h3>Already part of your setup.</h3></div><a href="https://github.com/magimetal/magi-code/blob/main/docs/features/mcp-stdio-tools.md"><b>MCP</b><span>External tool servers ↗</span></a><a href="https://github.com/magimetal/magi-code/blob/main/docs/features/lsp-diagnostics.md"><b>LSP</b><span>Language diagnostics ↗</span></a><a href="https://github.com/magimetal/magi-code/blob/main/docs/features/tool-call-hooks.md"><b>Hooks</b><span>Scripts around tool calls ↗</span></a><a href="https://github.com/magimetal/magi-code/blob/main/docs/features/configuration.md#herdr-reporting"><b>Herdr</b><span>Opt-in pane state reporting ↗</span></a></div>
+      </section>
+
+      <section class="section providers-section" id="providers" aria-labelledby="providers-title">
+        <div class="container">
+          <div class="section-heading" data-reveal><div><p class="eyebrow">Bring your model</p><h2 id="providers-title">The harness is yours.<br><span class="accent-text">So is the choice.</span></h2></div><p>Use your existing provider access. Choose models for the primary agent, specialists, and optional summaries.</p></div>
+          <div class="three-grid provider-grid">
+            <article class="showcase-card" data-reveal><div class="card-copy"><span class="provider-icon" aria-hidden="true">◎</span><h3>Codex</h3><p>Connect your Codex-enabled ChatGPT account through browser OAuth. Keep quota windows and reset times within reach in Mission Control.</p><code class="provider-command">/login openai-codex</code></div></article>
+            <article class="showcase-card" data-reveal><div class="card-copy"><span class="provider-icon anthropic-icon" aria-hidden="true">✳</span><h3>Anthropic</h3><p>Bring your Anthropic API key and choose an available Claude model. Use the same workspace, tools, and session controls.</p><span class="provider-command">Your Anthropic API key</span></div></article>
+            <article class="showcase-card" data-reveal><div class="card-copy"><span class="provider-icon compatible-icon" aria-hidden="true">&lt;/&gt;</span><h3>OpenAI-compatible</h3><p>Configure an API-root base URL and optional environment-backed key. Connect compatible hosted services or local endpoints.</p><span class="provider-command">Your endpoint. Your models.</span></div></article>
+          </div>
+          <div class="search-note" data-reveal><span class="search-mark" aria-hidden="true">⌕</span><div><h3>Research, without changing workspaces.</h3><p>With Codex active, web search uses the Codex backend. Other providers use Exa with <code>EXA_API_KEY</code>. Public URL opening needs no search key; explicit shell <code>curl</code> handles custom HTTP work. These are distinct paths, not automatic fallbacks.</p></div><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/provider-authentication.md">Provider setup <span aria-hidden="true">↗</span></a></div>
+        </div>
+      </section>
+
+      <section class="section container faq-section" aria-labelledby="faq-title" data-reveal>
+        <div><p class="eyebrow">Before your first prompt</p><h2 id="faq-title">Good questions.<br>Straight answers.</h2></div>
+        <div class="faq-list"><details><summary>What do I need to get started?</summary><p>Rust 1.88 or newer, Cargo, a terminal, and a supported provider account or API key. Install magi-code, launch it in a repository, and connect your provider. Built-in file, search, edit, and shell tools are ready without MCP setup.</p></details><details><summary>Is my code kept entirely on my machine?</summary><p>Your session history and configuration are stored locally. Inference still sends prompts, selected repository context, and tool results to the provider you configure. Optional summaries and compaction also make provider calls.</p></details><details><summary>Can I undo everything an agent does?</summary><p>Rewind can fork the conversation and restore captured file-tool changes. It is not a complete worktree backup: shell commands, external edits, unsupported paths, and conflicts have limits. Keep normal version-control and backup practices.</p></details><details><summary>Do I have to use subagents or the extra panels?</summary><p>No. Work with a primary agent and a clean transcript, or enable the panels and specialists you need. The Summary observer and Herdr reporting are opt-in.</p></details><details><summary>Where are the detailed guides?</summary><p>The <a href="https://github.com/magimetal/magi-code/blob/main/docs/features/README.md">feature documentation on GitHub</a> covers setup, everyday workflows, exact settings, integrations, and limits. Dedicated pages on this site are coming in a later phase.</p></details></div>
+      </section>
+
+      <section class="install-section container" id="install" aria-labelledby="install-title" data-reveal>
+        <div class="install-copy"><p class="eyebrow"><span class="prompt-symbol" aria-hidden="true">›</span> Your next session starts here</p><h2 id="install-title">Follow the<br><span class="accent-text">white rabbit.</span></h2><p>Open your repository. Bring your model.<br>Tell magi-code what you’re working on.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/installation-and-updates.md">Read the installation guide <span aria-hidden="true">↗</span></a></div>
+        <div class="install-steps"><div class="code-panel"><div class="code-heading"><span>Terminal · Rust 1.88+ &amp; Cargo</span><button class="copy-button" type="button" data-copy-install hidden>Copy install <span aria-hidden="true">⧉</span></button></div><pre tabindex="0" role="region" aria-label="Installation commands"><span class="code-comment"># Install the latest release</span>
+<code id="install-command">cargo install magi-code --locked</code>
+
+<span class="code-comment"># Open a repository and start</span>
+<code>cd /path/to/your/repository
+magi-code</code></pre></div><p id="copy-status" class="copy-status" role="status"></p><p class="setup-note">Connect your provider with <code>/login</code> in Mission Control. <a href="https://github.com/magimetal/magi-code/blob/main/docs/features/provider-authentication.md">Setup guide <span aria-hidden="true">↗</span></a></p><p class="safety-note">magi-code can edit files and run commands. Shell guardrails are not an OS-level sandbox.</p></div>
       </section>
     </main>
 
