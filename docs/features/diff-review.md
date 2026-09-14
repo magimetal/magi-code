@@ -28,6 +28,7 @@ If the view appears stuck, click **Refresh · F5** at the bottom of Files or pre
 | `Esc` | Return to Prompt, or cancel an open comment dialog before saving starts. |
 | Click | Select a file or open a saved comment. In Original or Diff, the first click selects a line and shows `[ + ]`; a second click on that line opens its comment dialog. |
 | Mouse wheel | Scroll the hovered pane without changing focus or the selected line. Original and Diff scroll together using corresponding source lines. |
+| `Shift` + mouse wheel | Scroll horizontally in the hovered pane: wheel down moves right, wheel up moves left. Native horizontal-wheel/trackpad events also work. |
 
 The comment dialog is nine rows tall (or smaller to fit the terminal). Its text field wraps and scrolls to keep the cursor visible. `Enter` inserts a newline; `Alt+S` saves and `Esc` cancels. Existing comments also support `Alt+R` to resolve or reopen. `Alt+D` discards a new draft or deletes an existing comment; `Delete` and `Backspace` only edit text. Actions appear as inline shortcut hints, not buttons, and `Tab` does not switch actions. Saving runs in the background; the dialog closes after a successful write and stays open on failure. Once a write starts, dialog cancellation is disabled.
 
@@ -56,7 +57,7 @@ Submitted transcript cards show the expanded prompt, including comments or expan
 - The changed-file scan includes at most 128 files. Stored comments can retain additional file entries.
 - Each original/current source is limited to 128 KiB, with a shared 4 MiB source budget per snapshot. Oversized sources are omitted, not presented as complete.
 - Syntax highlighting runs progressively on the worker, preserving parser state and sharing time between Original and Diff. Unfinished highlighting continues automatically; source stays visible while it catches up. Added and removed lines retain themed diff colors.
-- All three panes use the shared themed scrollbars. Line-number gutters fit the source length. Colored `[•]` markers identify comments; resolved comments show `[✓]`.
+- All three panes use shared themed vertical and horizontal scrollbars. Horizontal positions are independent; changing files resets the source panes to the left edge. Line-number gutters fit the source length. Colored `[•]` markers identify comments; resolved comments show `[✓]`.
 - Provider comment context is bounded to 64 KiB of text, followed by a truncation notice when needed.
 - Each worktree stores at most 256 comments, with nonblank text up to 8 KiB per comment and a 1 MiB JSON store limit.
 - Binary/non-UTF-8 files, symlinks, submodules, and other non-regular files are unsupported. Omitted files/sources and read failures have explicit notices; new comments cannot be saved on omitted source.

@@ -16,7 +16,7 @@ pub(crate) use render::{draw, draw_dialog};
 pub(crate) enum DiffCommand {
     Key(KeyEvent),
     Paste(String),
-    Mouse(MouseEvent, Rect),
+    Mouse(MouseEvent, Rect, u16),
 }
 
 #[derive(Default)]
@@ -31,6 +31,7 @@ pub(crate) struct DiffPage {
     pub(crate) original_row: usize,
     pub(crate) diff_row: usize,
     viewport: DiffViewport,
+    horizontal: [usize; 3],
     original_anchors: Vec<usize>,
     // 0 is prompt, followed by tree, original and changed.
     pub(crate) focus: usize,
@@ -101,6 +102,14 @@ impl DiffPage {
         self.selected = selected_path
             .and_then(|path| snapshot.files.iter().position(|file| file.path == path))
             .unwrap_or(0);
+        if selected_path
+            != snapshot
+                .files
+                .get(self.selected)
+                .map(|file| file.path.as_str())
+        {
+            self.horizontal[1..].fill(0);
+        }
         self.original_row = self
             .original_row
             .min(snapshot.files.get(self.selected).map_or(0, |_| {
@@ -140,6 +149,10 @@ impl DiffPage {
             .original
             .min(self.row_count(2).saturating_sub(1));
         self.viewport.diff = self.viewport.diff.min(self.row_count(3).saturating_sub(1));
+        for pane in 1..=3 {
+            self.horizontal[pane - 1] =
+                self.horizontal[pane - 1].min(self.content_width(pane).saturating_sub(1));
+        }
     }
 
     fn tree_entries(&self) -> &[projection::TreeEntry] {
@@ -207,6 +220,7 @@ impl DiffPage {
             self.diff_row = 0;
             self.viewport.original = 0;
             self.viewport.diff = 0;
+            self.horizontal[1..].fill(0);
             self.viewport.reveal = 0;
             self.rebuild_scroll_mapping();
         }
@@ -420,7 +434,42 @@ impl DiffPage {
         offsets
     }
 
-    fn scroll_viewport(&mut self, pane: usize, down: bool, visible: usize) {
+    fn content_width(&self, pane: usize) -> usize {
+        let Some(snapshot) = &self.snapshot else {
+            return 0;
+        };
+        if pane == 1 {
+            return snapshot.tree_width;
+        }
+        let Some(display) = snapshot.files_display.get(self.selected) else {
+            return 0;
+        };
+        let original_digits = display.original.len().max(1).ilog10() as usize + 1;
+        let gutter = if pane == 2 {
+            original_digits + 1
+        } else {
+            let current_digits = display.current.len().max(1).ilog10() as usize + 1;
+            original_digits + current_digits + 2
+        };
+        display.widths[pane - 2] + gutter + render::marker_width(self, pane)
+    }
+
+    fn horizontal_offset(&self, pane: usize, visible: usize) -> usize {
+        self.horizontal[pane - 1].min(self.content_width(pane).saturating_sub(visible.max(1)))
+    }
+
+    fn scroll_horizontal(&mut self, pane: usize, right: bool, visible: usize, amount: usize) {
+        let offset = self.horizontal_offset(pane, visible);
+        self.horizontal[pane - 1] = if right {
+            offset
+                .saturating_add(amount)
+                .min(self.content_width(pane).saturating_sub(visible.max(1)))
+        } else {
+            offset.saturating_sub(amount)
+        };
+    }
+
+    fn scroll_viewport(&mut self, pane: usize, down: bool, visible: usize, amount: usize) {
         let [tree, original, diff] = self.viewport_offsets(visible);
         self.viewport = DiffViewport {
             tree,
@@ -431,10 +480,10 @@ impl DiffPage {
         let offset = [tree, original, diff][pane - 1];
         let offset = if down {
             offset
-                .saturating_add(1)
+                .saturating_add(amount)
                 .min(self.row_count(pane).saturating_sub(1))
         } else {
-            offset.saturating_sub(1)
+            offset.saturating_sub(amount)
         };
         if pane == 1 {
             self.viewport.tree = offset;
@@ -511,11 +560,18 @@ pub(crate) fn apply(state: &mut MissionControlState, command: DiffCommand) {
             }
             _ => {}
         },
-        DiffCommand::Mouse(mouse, area) => mouse_input(state, mouse, area),
+        DiffCommand::Mouse(mouse, area, amount) => mouse_input(state, mouse, area, amount),
     }
 }
 
-fn mouse_input(state: &mut MissionControlState, mouse: MouseEvent, area: Rect) {
+pub(crate) fn mouse_pane(mouse: MouseEvent, transcript: Rect) -> Option<usize> {
+    render::columns(transcript)
+        .iter()
+        .position(|column| column.contains((mouse.column, mouse.row).into()))
+        .map(|index| index + 1)
+}
+
+fn mouse_input(state: &mut MissionControlState, mouse: MouseEvent, area: Rect, amount: u16) {
     if state.diff.dialog.is_some() {
         return;
     }
@@ -530,13 +586,33 @@ fn mouse_input(state: &mut MissionControlState, mouse: MouseEvent, area: Rect) {
         if !column.contains((mouse.column, mouse.row).into()) {
             continue;
         }
-        let visible = column.height.saturating_sub(2).max(1) as usize;
+        let content = render::content_area(*column);
+        let visible = content.height.max(1) as usize;
+        let amount = usize::from(amount);
         match mouse.kind {
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => state.diff.scroll_viewport(
-                index + 1,
-                mouse.kind == MouseEventKind::ScrollDown,
-                visible,
-            ),
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => {
+                state.diff.scroll_horizontal(
+                    index + 1,
+                    mouse.kind == MouseEventKind::ScrollRight,
+                    content.width as usize,
+                    amount,
+                );
+            }
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let forward = mouse.kind == MouseEventKind::ScrollDown;
+                if mouse.modifiers.contains(KeyModifiers::SHIFT) {
+                    state.diff.scroll_horizontal(
+                        index + 1,
+                        forward,
+                        content.width as usize,
+                        amount,
+                    );
+                } else {
+                    state
+                        .diff
+                        .scroll_viewport(index + 1, forward, visible, amount);
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 state.diff.focus = index + 1;
                 state.focus_pane = TuiFocusPane::Transcript;

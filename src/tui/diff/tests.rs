@@ -274,6 +274,7 @@ fn refresh_button_is_drawn_and_clickable_without_a_snapshot() {
                 modifiers: KeyModifiers::NONE,
             },
             area,
+            1,
         ),
     );
     assert!(state.diff.full_refresh_requested);
@@ -388,7 +389,7 @@ fn mouse_source_selects_before_opening_and_escape_cancels() {
     };
     apply(
         &mut state,
-        DiffCommand::Mouse(click(columns[1].x + 1, columns[1].y + 1), area),
+        DiffCommand::Mouse(click(columns[1].x + 1, columns[1].y + 1), area, 1),
     );
     assert!(state.diff.dialog.is_none());
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
@@ -409,7 +410,7 @@ fn mouse_source_selects_before_opening_and_escape_cancels() {
     assert_eq!(marker, "[+]");
     apply(
         &mut state,
-        DiffCommand::Mouse(click(columns[1].x + 1, columns[1].y + 1), area),
+        DiffCommand::Mouse(click(columns[1].x + 1, columns[1].y + 1), area, 1),
     );
     assert_eq!(
         state.diff.dialog.as_ref().unwrap().side,
@@ -547,6 +548,7 @@ fn clicking_source_borders_does_not_open_a_comment() {
         for (x, y) in [
             (column.x, column.y),
             (column.x + 2, column.bottom() - 1),
+            (column.x + 2, column.bottom() - 2),
             (column.right() - 1, column.y + 1),
             (column.right() - 2, column.y + 1),
         ] {
@@ -559,6 +561,7 @@ fn clicking_source_borders_does_not_open_a_comment() {
                     modifiers: KeyModifiers::NONE,
                 },
                 area,
+                1,
             );
             assert!(state.diff.dialog.is_none());
         }
@@ -611,7 +614,7 @@ fn wheel_keeps_focus_and_selection_and_click_targets_scrolled_line() {
     for pane in [1, 2, 0] {
         apply(
             &mut state,
-            DiffCommand::Mouse(mouse(MouseEventKind::ScrollDown, pane), area),
+            DiffCommand::Mouse(mouse(MouseEventKind::ScrollDown, pane), area, 1),
         );
     }
     assert_eq!(state.focus_pane, focus);
@@ -627,12 +630,12 @@ fn wheel_keeps_focus_and_selection_and_click_targets_scrolled_line() {
     assert_eq!(state.diff.viewport_offsets(5)[1..], [1, 2]);
     apply(
         &mut state,
-        DiffCommand::Mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2), area),
+        DiffCommand::Mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2), area, 1),
     );
     assert!(state.diff.dialog.is_none());
     apply(
         &mut state,
-        DiffCommand::Mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2), area),
+        DiffCommand::Mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2), area, 1),
     );
     let dialog = state.diff.dialog.as_ref().unwrap();
     assert_eq!((dialog.side, dialog.line), (ReviewSide::Changed, 2));
@@ -642,14 +645,14 @@ fn wheel_keeps_focus_and_selection_and_click_targets_scrolled_line() {
 fn scroll_mapping_handles_additions_deletions_and_keyboard_visibility() {
     let mut state = scrolling_state();
     let page = &mut state.diff;
-    page.scroll_viewport(3, true, 5);
+    page.scroll_viewport(3, true, 5, 1);
     assert_eq!(page.viewport_offsets(5)[1..], [1, 1]);
-    page.scroll_viewport(3, true, 5);
+    page.scroll_viewport(3, true, 5, 1);
     assert_eq!(page.viewport_offsets(5)[1..], [1, 2]);
-    page.scroll_viewport(2, true, 5);
+    page.scroll_viewport(2, true, 5, 1);
     assert_eq!(page.viewport_offsets(5)[1..], [2, 3]);
     for _ in 0..15 {
-        page.scroll_viewport(3, true, 5);
+        page.scroll_viewport(3, true, 5, 1);
     }
     page.focus = 3;
     page.navigate(true);
@@ -999,6 +1002,259 @@ fn compact_gutter_keeps_source_visible_and_colors_comment_status() {
     }
 }
 
+fn wide_diff_state(padding: &str, rows: usize) -> MissionControlState {
+    let mut state = state();
+    let mut snapshot = (***state.diff.snapshot.as_ref().unwrap()).clone();
+    let file = &mut snapshot.files[0];
+    file.path = format!("src/{}PATH_END.rs", "long_name_".repeat(12));
+    file.original = (1..=rows)
+        .map(|line| format!("let line_{line} = \"{padding}e\u{301}TAIL\";\n"))
+        .collect();
+    file.current = file.original.clone();
+    file.rows = file
+        .original
+        .lines()
+        .enumerate()
+        .map(|(index, text)| ReviewLine {
+            old_line: Some(index + 1),
+            new_line: Some(index + 1),
+            text: text.to_owned(),
+            kind: ReviewLineKind::Context,
+        })
+        .collect();
+    state
+        .diff
+        .apply_snapshot(Arc::new(PreparedSnapshot::new(snapshot, None)));
+    state
+}
+
+fn routed_diff_mouse(
+    state: &mut MissionControlState,
+    area: Rect,
+    pane: usize,
+    kind: MouseEventKind,
+    modifiers: KeyModifiers,
+    amount: u16,
+) {
+    let column = render::columns(crate::tui::layout::layout_for(area, state).transcript)[pane - 1];
+    let mouse = MouseEvent {
+        kind,
+        modifiers,
+        column: column.x + 1,
+        row: column.y + 1,
+    };
+    let command =
+        crate::tui::input::mouse::classify_mouse_event(mouse, area, state, amount).unwrap();
+    let crate::tui::input::DisplayCommand::Diff(command) = command else {
+        panic!("diff owns this mouse event")
+    };
+    apply(state, command);
+}
+
+fn diff_buffer(state: &MissionControlState, area: Rect) -> ratatui::buffer::Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    let body = crate::tui::layout::layout_for(area, state).transcript;
+    terminal.draw(|frame| draw(frame, body, state)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+fn buffer_row(buffer: &ratatui::buffer::Buffer, area: Rect, row: u16) -> String {
+    (area.x..area.right())
+        .map(|x| buffer[(x, area.y + row)].symbol())
+        .collect()
+}
+
+#[test]
+fn horizontal_wheel_reveals_long_lines_and_paths_without_moving_selection() {
+    let mut state = wide_diff_state(&"界".repeat(60), 30);
+    let area = Rect::new(0, 0, 120, 30);
+    let columns = render::columns(crate::tui::layout::layout_for(area, &state).transcript);
+    let initial = diff_buffer(&state, area);
+    let focus = state.focus_pane;
+    let selection = (
+        state.diff.selected,
+        state.diff.tree_row,
+        state.diff.original_row,
+        state.diff.diff_row,
+    );
+    let vertical = state.diff.viewport_offsets(10);
+    for pane in 1..=3 {
+        let content = render::content_area(columns[pane - 1]);
+        let row = u16::from(pane == 1);
+        let suffix = if pane == 1 {
+            "PATH_END.rs"
+        } else {
+            "e\u{301}TAIL\";"
+        };
+        assert!(!buffer_row(&initial, content, row).contains(suffix));
+        routed_diff_mouse(
+            &mut state,
+            area,
+            pane,
+            MouseEventKind::ScrollDown,
+            KeyModifiers::SHIFT,
+            u16::MAX,
+        );
+        let buffer = diff_buffer(&state, area);
+        assert!(
+            buffer_row(&buffer, content, row)
+                .trim_end()
+                .ends_with(suffix)
+        );
+        assert_eq!(state.focus_pane, focus);
+        assert_eq!(
+            (
+                state.diff.selected,
+                state.diff.tree_row,
+                state.diff.original_row,
+                state.diff.diff_row
+            ),
+            selection
+        );
+        assert_eq!(state.diff.viewport_offsets(10), vertical);
+        assert!(
+            state
+                .diff
+                .horizontal
+                .iter()
+                .enumerate()
+                .all(|(index, offset)| index == pane - 1 || *offset == 0)
+        );
+        let track = buffer_row(&buffer, content, content.height);
+        assert!(track.contains('━') && track.contains('─'), "{track}");
+        for x in content.x..content.right() {
+            let cell = &buffer[(x, content.bottom())];
+            assert_eq!(cell.bg, state.theme.surface_background());
+            assert_eq!(
+                cell.fg,
+                if cell.symbol() == "━" {
+                    state.theme.border_active()
+                } else {
+                    state.theme.text_dim()
+                }
+            );
+        }
+        routed_diff_mouse(
+            &mut state,
+            area,
+            pane,
+            MouseEventKind::ScrollLeft,
+            KeyModifiers::NONE,
+            u16::MAX,
+        );
+        assert_eq!(
+            buffer_row(&diff_buffer(&state, area), content, row),
+            buffer_row(&initial, content, row)
+        );
+        routed_diff_mouse(
+            &mut state,
+            area,
+            pane,
+            MouseEventKind::ScrollRight,
+            KeyModifiers::NONE,
+            3,
+        );
+        routed_diff_mouse(
+            &mut state,
+            area,
+            pane,
+            MouseEventKind::ScrollUp,
+            KeyModifiers::SHIFT,
+            3,
+        );
+        assert_eq!(
+            buffer_row(&diff_buffer(&state, area), content, row),
+            buffer_row(&initial, content, row)
+        );
+    }
+    // Vertical scrolling still moves both source panes and keeps the horizontal offset.
+    routed_diff_mouse(
+        &mut state,
+        area,
+        3,
+        MouseEventKind::ScrollRight,
+        KeyModifiers::NONE,
+        20,
+    );
+    routed_diff_mouse(
+        &mut state,
+        area,
+        3,
+        MouseEventKind::ScrollDown,
+        KeyModifiers::NONE,
+        5,
+    );
+    assert_eq!(state.diff.viewport_offsets(10)[1..], [5, 5]);
+    assert_eq!(state.diff.horizontal[2], 20);
+    for _ in 0..2 {
+        routed_diff_mouse(
+            &mut state,
+            area,
+            3,
+            MouseEventKind::Down(MouseButton::Left),
+            KeyModifiers::NONE,
+            1,
+        );
+    }
+    let dialog = state.diff.dialog.as_ref().unwrap();
+    assert_eq!((dialog.side, dialog.line), (ReviewSide::Changed, 6));
+}
+
+#[test]
+fn horizontal_scroll_handles_very_long_lines_resize_refresh_and_file_selection() {
+    let mut state = wide_diff_state(&"界".repeat(36_000), 1);
+    let area = Rect::new(0, 0, 120, 30);
+    let column = render::columns(crate::tui::layout::layout_for(area, &state).transcript)[1];
+    let content = render::content_area(column);
+    for _ in 0..2 {
+        routed_diff_mouse(
+            &mut state,
+            area,
+            2,
+            MouseEventKind::ScrollDown,
+            KeyModifiers::SHIFT,
+            u16::MAX,
+        );
+    }
+    assert!(
+        buffer_row(&diff_buffer(&state, area), content, 0)
+            .trim_end()
+            .ends_with("TAIL\";")
+    );
+    // Expanding, shrinking, and tiny panes must remain drawable at the right edge.
+    for width in [240, 60, 5, 1] {
+        diff_buffer(&state, Rect::new(0, 0, width, 30));
+    }
+    for height in 1..=5 {
+        diff_buffer(&state, Rect::new(0, 0, 120, height));
+    }
+    let mut snapshot = (***state.diff.snapshot.as_ref().unwrap()).clone();
+    snapshot.files[0].original = "short\n".into();
+    state
+        .diff
+        .apply_snapshot(Arc::new(PreparedSnapshot::new(snapshot, None)));
+    assert!(buffer_row(&diff_buffer(&state, area), content, 0).contains("short"));
+    routed_diff_mouse(
+        &mut state,
+        area,
+        3,
+        MouseEventKind::ScrollRight,
+        KeyModifiers::NONE,
+        100,
+    );
+    let mut snapshot = (***state.diff.snapshot.as_ref().unwrap()).clone();
+    let mut file = snapshot.files[0].clone();
+    file.path = "src/other.rs".into();
+    snapshot.files.push(file);
+    state
+        .diff
+        .apply_snapshot(Arc::new(PreparedSnapshot::new(snapshot, None)));
+    key(&mut state, KeyCode::Tab);
+    key(&mut state, KeyCode::Down);
+    assert_eq!(state.diff.selected, 1);
+    assert_eq!(state.diff.horizontal[1..], [0, 0]);
+}
+
 #[test]
 fn diff_scrollbars_match_shared_widget_at_each_viewport_offset() {
     let mut state = scrolling_state();
@@ -1012,7 +1268,7 @@ fn diff_scrollbars_match_shared_widget_at_each_viewport_offset() {
         .diff
         .apply_snapshot(Arc::new(PreparedSnapshot::new(snapshot, None)));
     let area = Rect::new(0, 0, 100, 10);
-    let visible = 8;
+    let visible = 7;
     for position in [0, 1, 20, 100] {
         state.diff.viewport = DiffViewport {
             tree: position,
@@ -1024,7 +1280,7 @@ fn diff_scrollbars_match_shared_widget_at_each_viewport_offset() {
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
         terminal.draw(|frame| draw(frame, area, &state)).unwrap();
         for (index, column) in render::columns(area).iter().enumerate() {
-            let scrollbar_area = column.inner(ratatui::layout::Margin::new(1, 1));
+            let scrollbar_area = render::vertical_scrollbar_area(*column);
             let mut expected = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
             expected
                 .draw(|frame| {
@@ -1109,7 +1365,7 @@ fn diff_gutters_keep_old_and_new_identities_when_scrolled() {
         .apply_snapshot(Arc::new(PreparedSnapshot::new(snapshot, None)));
     state.diff.focus = 3;
     state.diff.diff_row = 252;
-    let area = Rect::new(0, 0, 120, 6);
+    let area = Rect::new(0, 0, 120, 7);
     let content = render::content_area(render::columns(area)[2]);
     let expected = [
         "   106 251 let value_106 = 106;",

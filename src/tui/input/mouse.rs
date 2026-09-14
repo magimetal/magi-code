@@ -47,6 +47,7 @@ pub(crate) enum MouseScrollTarget {
     Usage,
     SubagentViewer,
     Transcript,
+    Diff(usize),
     ReleaseNotes,
     ActivityTree,
     Detail,
@@ -70,6 +71,20 @@ pub(crate) fn mouse_scroll_batch(
         Some(state::ModalKind::ThemePicker | state::ModalKind::Settings)
     ) {
         return None;
+    }
+    if top_modal.is_none()
+        && state.diff.dialog.is_none()
+        && state.right_column_tab == state::RightColumnTab::Diff
+    {
+        let layout = render::layout_for(terminal_area, state);
+        if let Some(kind) = normalized_diff_scroll_kind(mouse)
+            && let Some(pane) = crate::tui::diff::mouse_pane(mouse, layout.transcript)
+        {
+            return Some(MouseScrollBatch {
+                target: MouseScrollTarget::Diff(pane),
+                kind,
+            });
+        }
     }
     use crossterm::event::MouseEventKind;
     if !matches!(
@@ -228,8 +243,14 @@ pub(crate) fn classify_mouse_event(
                     .transcript
                     .contains((mouse.column, mouse.row).into())))
     {
+        let mut mouse = mouse;
+        if state.diff.dialog.is_none()
+            && let Some(kind) = normalized_diff_scroll_kind(mouse)
+        {
+            mouse.kind = kind;
+        }
         return Some(input::DisplayCommand::Diff(
-            crate::tui::diff::DiffCommand::Mouse(mouse, terminal_area),
+            crate::tui::diff::DiffCommand::Mouse(mouse, terminal_area, scroll_rows),
         ));
     }
     if matches!(
@@ -752,6 +773,24 @@ pub(crate) fn apply_copy_request<C: clipboard::ClipboardWriter + ?Sized>(
         state.show_copy_failure_toast(now);
     }
     true
+}
+
+fn normalized_diff_scroll_kind(
+    mouse: crossterm::event::MouseEvent,
+) -> Option<crossterm::event::MouseEventKind> {
+    use crossterm::event::{KeyModifiers, MouseEventKind};
+
+    match mouse.kind {
+        MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => Some(mouse.kind),
+        MouseEventKind::ScrollUp if mouse.modifiers.contains(KeyModifiers::SHIFT) => {
+            Some(MouseEventKind::ScrollLeft)
+        }
+        MouseEventKind::ScrollDown if mouse.modifiers.contains(KeyModifiers::SHIFT) => {
+            Some(MouseEventKind::ScrollRight)
+        }
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => Some(mouse.kind),
+        _ => None,
+    }
 }
 
 fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
