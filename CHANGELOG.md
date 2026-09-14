@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Separate `/theme` into Dark and Light tabs. Open on the current theme’s tab, switch with Tab or Shift-Tab, and search within the active tab while keeping live previews.
 
+### Fixed
+
+- Keep subagent replies in activity-tree order around tool calls, so final answers appear after the tools instead of updating an earlier reply. Restore complete reply previews when streaming updates are dropped.
+
 ## [0.81.0] - 2026-09-08
 
 ### Added

@@ -231,12 +231,19 @@ impl SubagentActivitySink {
             return;
         }
         self.assistant_started = false;
+        // A completed reply must never be reopened after a tool or steering
+        // boundary: the activity tree retains each node's insertion position.
+        let id = std::mem::replace(
+            &mut self.assistant_id,
+            self.parent_id
+                .child(format!("assistant/{}", uuid::Uuid::new_v4())),
+        );
         if self.cancellation.is_canceled()
             && matches!(status, ActivityStatus::Canceled | ActivityStatus::Failed)
         {
             if let Some(sender) = &self.activity_sender {
                 sender(ActivityEvent::Finished {
-                    id: self.assistant_id.clone(),
+                    id,
                     status: ActivityStatus::Canceled,
                     metadata: None,
                 });
@@ -244,7 +251,7 @@ impl SubagentActivitySink {
             return;
         }
         let _ = self.emit_activity_event_raw(ActivityEvent::Finished {
-            id: self.assistant_id.clone(),
+            id,
             status,
             metadata: None,
         });
@@ -254,7 +261,6 @@ impl SubagentActivitySink {
         self.close_reasoning_summary_group();
         self.finish_assistant(ActivityStatus::Success);
         let sequence = uuid::Uuid::new_v4();
-        self.assistant_id = self.parent_id.child(format!("assistant/{sequence}"));
         let text = text
             .strip_prefix(crate::agent::steering::STEERING_HEADER)
             .unwrap_or(text)
@@ -543,6 +549,18 @@ impl AgentOutputSink for SubagentActivitySink {
                 })
             }
             OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
+            OutputEvent::AssistantComplete { text } => {
+                if self.assistant_started {
+                    self.activity_event(ActivityEvent::FinalPreview {
+                        id: self.assistant_id.clone(),
+                        preview: text,
+                        metadata: None,
+                        status: Some(ActivityStatus::Success),
+                    })?;
+                    self.finish_assistant(ActivityStatus::Success);
+                }
+                Ok(())
+            }
             OutputEvent::ThinkingSummaryComplete { text } => {
                 self.emit_reasoning_summary_lines(&text)
             }
@@ -617,7 +635,6 @@ impl AgentOutputSink for SubagentActivitySink {
             | OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::AutomaticUserPrompt { .. }
-            | OutputEvent::AssistantComplete { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::ProviderContextInjection { .. }
             | OutputEvent::SubdirInstructionInjection { .. }
