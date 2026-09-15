@@ -5,7 +5,7 @@ fn bash_output_is_bounded() {
     let (_temp, runtime) = runtime();
     let stdout = runtime.dispatch(
         "bash",
-        json!({"command": format!("yes x | head -c {}", BASH_STDOUT_MAX_BYTES + 4096)}),
+        json!({"command": format!("yes x | head -c {}", BASH_STDOUT_MAX_BYTES + 4096), "intent":"Produce bounded stdout"}),
     );
     assert!(!stdout.success);
     assert_eq!(
@@ -18,7 +18,7 @@ fn bash_output_is_bounded() {
 
     let stderr = runtime.dispatch(
         "bash",
-        json!({"command": format!("yes err >&2 | head -c {}", BASH_STDERR_MAX_BYTES + 4096)}),
+        json!({"command": format!("yes err >&2 | head -c {}", BASH_STDERR_MAX_BYTES + 4096), "intent":"Produce bounded stderr"}),
     );
     assert!(!stderr.success);
     assert_eq!(
@@ -32,7 +32,7 @@ fn bash_output_is_bounded() {
 #[test]
 fn bash_captures_stdout_stderr_and_exit_code() {
     let (_temp, runtime) = runtime();
-    let result = runtime.dispatch("bash", json!({"command":"echo out; echo err >&2; exit 7"}));
+    let result = runtime.dispatch("bash", json!({"command":"echo out; echo err >&2; exit 7", "intent":"Report output and a failure exit code"}));
     assert!(!result.success);
     assert_eq!(result.metadata["exit_code"], 7);
     assert!(result.metadata["stdout"].as_str().unwrap().contains("out"));
@@ -45,7 +45,7 @@ fn bash_runs_powershell_stdout_stderr_and_exit_code() {
     let (_temp, runtime) = runtime();
     let result = runtime.dispatch(
         "bash",
-        json!({"command":"Write-Output ok; Write-Error err; exit 7"}),
+        json!({"command":"Write-Output ok; Write-Error err; exit 7", "intent":"Report PowerShell output and a failure exit code"}),
     );
     assert!(!result.success);
     assert_eq!(result.tool_name, "bash");
@@ -57,7 +57,10 @@ fn bash_runs_powershell_stdout_stderr_and_exit_code() {
 #[test]
 fn shell_alias_dispatches_to_bash_and_unknown_tool_reports_original_name() {
     let (_temp, runtime) = runtime();
-    let result = runtime.dispatch("shell", json!({"command":"echo alias"}));
+    let result = runtime.dispatch(
+        "shell",
+        json!({"command":"echo alias", "intent":"Print through the shell alias"}),
+    );
     assert!(result.success, "{}", result.content);
     assert_eq!(result.tool_name, "bash");
     assert!(
@@ -182,7 +185,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     );
     assert!(bash["parameters"]["properties"].get("cmd").is_none());
     assert!(bash["parameters"].get("anyOf").is_none());
-    assert_eq!(bash["parameters"]["required"], json!(["command"]));
+    assert_eq!(bash["parameters"]["required"], json!(["command", "intent"]));
     assert_eq!(bash["parameters"]["additionalProperties"], false);
     assert_eq!(bash["parameters"]["x-notSandboxed"], true);
     assert_eq!(
@@ -214,7 +217,10 @@ fn bash_rejects_obvious_cwd_escape_constructs_before_execution() {
         "type '..\\magi-code-outside-marker'",
         "type \"..\\magi-code-outside-marker\"",
     ] {
-        let result = runtime.dispatch("bash", json!({"command": command}));
+        let result = runtime.dispatch(
+            "bash",
+            json!({"command": command, "intent":"Access a parent directory"}),
+        );
         assert!(!result.success, "accepted unsafe command: {command}");
         assert!(
             result.content.contains("cwd-scope preflight"),
@@ -298,7 +304,7 @@ fn bash_timeout_terminates_process_tree() {
     let marker = temp.path().join("late-marker");
     let result = runtime.dispatch(
         "bash",
-        json!({"command":"(sleep 2; printf late > late-marker) & sleep 5", "timeout":1}),
+        json!({"command":"(sleep 2; printf late > late-marker) & sleep 5", "intent":"Wait for background work", "timeout":1}),
     );
     assert!(!result.success);
     assert_eq!(result.metadata["timed_out"], true);
@@ -314,7 +320,7 @@ fn bash_allows_safe_relative_commands() {
     let (temp, runtime) = runtime();
     let result = runtime.dispatch(
         "bash",
-        json!({"command":"mkdir -p dir && printf ok > dir/file.txt && cat dir/file.txt"}),
+        json!({"command":"mkdir -p dir && printf ok > dir/file.txt && cat dir/file.txt", "intent":"Create and read a relative file"}),
     );
     assert!(result.success, "{}", result.content);
     assert_eq!(
@@ -323,6 +329,9 @@ fn bash_allows_safe_relative_commands() {
     );
     assert!(result.metadata["stdout"].as_str().unwrap().contains("ok"));
 
-    let cd_current = runtime.dispatch("bash", json!({"command":"cd . && pwd"}));
+    let cd_current = runtime.dispatch(
+        "bash",
+        json!({"command":"cd . && pwd", "intent":"Show the current directory"}),
+    );
     assert!(cd_current.success, "{}", cd_current.content);
 }

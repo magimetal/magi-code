@@ -102,7 +102,7 @@ mod tests {
 
         let result = runtime.dispatch(
             "bash",
-            serde_json::json!({"command":"printf left && printf right"}),
+            serde_json::json!({"command":"printf left && printf right", "intent":"Print both sides of a chained command"}),
         );
 
         assert!(result.success, "{}", result.content);
@@ -118,7 +118,10 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new_with_settings(temp.path(), ToolSettings::default()).unwrap();
 
-        let result = runtime.dispatch("bash", serde_json::json!({"command":"echo $PWD"}));
+        let result = runtime.dispatch(
+            "bash",
+            serde_json::json!({"command":"echo $PWD", "intent":"Show the working directory"}),
+        );
 
         assert!(result.success, "{}", result.content);
     }
@@ -138,7 +141,10 @@ mod tests {
         )
         .unwrap();
 
-        let result = runtime.dispatch("bash", serde_json::json!({"command":"echo $PWD"}));
+        let result = runtime.dispatch(
+            "bash",
+            serde_json::json!({"command":"echo $PWD", "intent":"Show the working directory"}),
+        );
 
         assert!(!result.success);
         assert!(
@@ -164,7 +170,7 @@ mod tests {
 
         let result = runtime.dispatch_with_context(
             "bash",
-            serde_json::json!({"command":"sleep 2", "timeout":10}),
+            serde_json::json!({"command":"sleep 2", "intent":"Wait for cancellation", "timeout":10}),
             context,
         );
         canceller.join().unwrap();
@@ -195,7 +201,7 @@ mod tests {
 
         let result = runtime.dispatch(
             "bash",
-            serde_json::json!({"command":"cat /tmp/magi-code-marker"}),
+            serde_json::json!({"command":"cat /tmp/magi-code-marker", "intent":"Read the marker"}),
         );
         assert!(!result.success);
         assert!(

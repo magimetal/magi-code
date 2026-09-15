@@ -752,7 +752,7 @@ mod tests {
 
         let outcome = runtime.dispatch_with_context_outcome(
             "bash",
-            json!({"command":"printf ok"}),
+            json!({"command":"printf ok", "intent":"Print a message"}),
             ToolDispatchContext::new(None, None),
         );
 

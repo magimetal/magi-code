@@ -967,7 +967,11 @@ fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {
 }
 
 fn bash_call(id: &str, command: &str) -> ProviderEvent {
-    tool_call(id, "bash", json!({"command": command}))
+    tool_call(
+        id,
+        "bash",
+        json!({"command": command, "intent": "Run the requested check"}),
+    )
 }
 
 fn edit_call(id: &str, path: &str, _old_text: &str, new_text: &str) -> ProviderEvent {

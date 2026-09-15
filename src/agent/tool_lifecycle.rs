@@ -1400,7 +1400,7 @@ while True:
             ToolCall {
                 id: "call_cancel".to_string(),
                 name: tool_name::BASH.to_string(),
-                arguments: json!({"command":"printf done > dispatched.txt; sleep 5"}),
+                arguments: json!({"command":"printf done > dispatched.txt; sleep 5", "intent":"Wait for cancellation after writing the marker"}),
             },
             context,
         )

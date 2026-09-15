@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Add local-only Codex request-prefix diagnostics with turn-scoped salted fingerprints, attempt timing, and routing-header presence; never persist raw routing values or fingerprint salts.
+- Add `scripts/audit_tool_usage.py` to reproduce the September 12–14 session audit, reporting tool usage, failures, output sizes, and AST-tool retry and fallback patterns with the original cutoff and session exclusion.
 
 ### Changed
 
@@ -18,6 +19,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Send stable Codex conversation-affinity headers and forward server-issued routing state across retries and tool continuations within a turn, isolating new turns, child sessions, and account ownership changes.
 - Preserve structured file-mutation evidence independently of model summaries through restores, compaction, and resume, including partial edits. Count shell calls without claiming their filesystem effects or restoration completeness are verified.
+- **Breaking:** Require a nonblank `intent` for `bash` calls and show it above the command on transcript cards. Preserve older transcript entries and automatically supply intent for manual `!` commands and prompt-context commands.
+
+### Fixed
+
+- Add `Ctrl-J` as a portable prompt-newline fallback and `Ctrl-Enter` as an alias where supported. Keep `Shift-Enter` unchanged and document that terminals which drop Enter modifiers, including some WSL setups, require `Ctrl-J` to avoid submitting.
 
 ## [0.82.1] - 2026-09-14
 
