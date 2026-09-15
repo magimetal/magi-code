@@ -29,6 +29,7 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 - Fast service-tier metadata alone is not semantic progress. Preserve call ids, partial arguments, response-item order and terminal events; bound SSE-event and argument buffers. Retry decisions belong above parsers.
 - Distinguish byte-idle transport failures from semantic-progress failures; use configured request timeouts rather than one assumed timeout for all workloads.
 - Redact catalog/wire diagnostics. Terminal streaming-redaction boundaries belong to output renderers, not parsers.
+- `codex_session.rs` owns turn-scoped routing and salted prefix diagnostics. Keep `session-id` stable per conversation, child identities distinct, and server turn state private, bounded, and unchanged across retries. Reset state across turns/account ownership changes; never persist routing values or salts. Diagnostics are local-only, not semantic progress.
 - Quota reads use stored Codex OAuth, bounded direct HTTP and one refresh on 401. Never substitute cached quota after failure.
 
 ## Verification landmarks

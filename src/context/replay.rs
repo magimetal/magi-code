@@ -226,6 +226,17 @@ fn build_conversation_replay_from_events_with_diagnostics(
         .unwrap_or(0);
     if let Some(checkpoint) = checkpoint {
         builder.push_compaction_summary(&checkpoint.summary);
+        if let Some(note) = crate::sessions::effects::ExecutionEffects::from_checkpoint(
+            events[checkpoint.event_index]
+                .payload
+                .get("execution_effects"),
+        )
+        .provider_note()
+        {
+            builder
+                .items
+                .push(ProviderConversationItem::Message(ChatMessage::user(note)));
+        }
     }
     for event in events.iter().skip(start_index) {
         if event.session_id == session_id {

@@ -28,6 +28,8 @@ pub(crate) struct ResponseAttemptIdentity {
     pub(crate) provider_response_model: Option<String>,
     pub(crate) request_id: Option<String>,
     pub(crate) outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cache: Option<Box<super::codex_session::CacheDiagnostics>>,
 }
 
 pub(crate) fn bounded_response_identity_string(value: &str) -> String {

@@ -18,6 +18,12 @@ Provider requests replay the ordered conversation until a valid compaction check
 
 Local-only events (`hook_diagnostic`, `hook_lifecycle`, `context_cache`, `session_title`, and `diagnostic`) are excluded from provider replay. Hook lifecycle records preserve sanitized start/success/failure history for local audit and TUI replay without rerunning hooks; they also stay out of recent-context helpers, budget accounting, and cache keys.
 
+### Provider cache affinity and diagnostics
+
+Codex requests send a stable `session-id` and `thread-id` for the conversation. Child sessions use their own identities. The runtime retains a bounded server-issued `x-codex-turn-state` value only within one execution turn, including tool continuations and retries; new turns and account ownership changes do not inherit it. This improves routing consistency but cannot guarantee cache hits.
+
+New Codex `provider_stream_trace` records include `request_sequence` and `response_identity.cache`: attempt timing, a turn identifier, salted fingerprints of instructions/tools/input/configuration, routing-header presence, and whether the preceding attempt's complete input prefix and configuration were preserved. Fingerprints are comparable only within that turn; salts and raw routing values are never saved. These diagnostics remain local-only. Join the sequence to finalized usage in the same execution run to distinguish prefix changes from unexplained cache losses. A retry is an attempt, not an additional successful request. Old logs cannot supply these fields retroactively.
+
 ### Compact a long session
 
 Run `/compact [custom instructions]` to summarize an active persisted session. It uses the active provider/model unless both non-blank `agent.compaction.provider` and `agent.compaction.model` are set. A partial/blank override, missing session, disabled persistence, auth/config failure, or oversized compaction request fails without a checkpoint.
@@ -25,6 +31,8 @@ Run `/compact [custom instructions]` to summarize an active persisted session. I
 Summary instructions come from bundled `prompts/compact.md` or its user override (`$MC_HOME/prompts/compact.md`). The request includes current structured replay, including historical tool calls/results, but has no tools or tool definitions.
 
 On success, compaction copies the current JSONL byte-for-byte into an immutable `.history/<session-id>/` generation, then atomically replaces the active file with a checkpoint plus events appended after the bounded snapshot. Future requests use only the latest valid summary and later provider-visible events. Archives retain raw audit history but never supply normal replay, listing, or title reads. Repeated compaction rotates each active generation; `/new` instead starts a separate session.
+
+Compaction also checkpoints structured `execution_effects` independently of the generated summary. Dispatched tool results record bounded mutation-path evidence, including partial edits; counters and call/path samples survive subsequent restores and repeated compaction. Summarizers and resumed agents receive a separate recorded-evidence note: a clean working tree does not mean no edits occurred. This is an audit record, not permission enforcement or a filesystem sandbox. Shell calls are counted, but their side effects and whether a restore fully reverted them are not independently verified. Legacy or malformed evidence is marked incomplete, never treated as proof of no mutations. Full tool-call/result records remain in `.history`.
 
 ### Configure automatic compaction
 

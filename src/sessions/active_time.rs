@@ -164,8 +164,12 @@ mod tests {
         let resumed = SessionActiveTime::from_events(&events);
         assert_eq!(resumed.elapsed(Instant::now()).as_secs(), 858);
         let bytes = std::fs::read(session.path()).unwrap();
-        let payload =
-            super::super::usage::checkpoint_usage(bytes.as_slice(), bytes.len() as u64).unwrap();
+        let payload = super::super::usage::checkpoint_usage(
+            session.id(),
+            bytes.as_slice(),
+            bytes.len() as u64,
+        )
+        .unwrap();
         let checkpoint = super::super::SessionEvent::new_kind(
             super::super::SessionEventKind::Compaction,
             session.id().to_string(),

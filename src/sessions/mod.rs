@@ -3,6 +3,7 @@
 //! helpers remain crate-private implementation details.
 
 pub(crate) mod active_time;
+pub(crate) mod effects;
 mod event;
 mod export;
 mod manager;

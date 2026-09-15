@@ -304,6 +304,11 @@ pub(crate) fn build_compaction_request_from_events(
         prompt,
     )));
     conversation.extend(replay.items);
+    if let Some(note) =
+        crate::sessions::effects::ExecutionEffects::from_events(session_id, events).provider_note()
+    {
+        conversation.push(ProviderConversationItem::Message(ChatMessage::user(note)));
+    }
     let mut final_instruction = custom_instructions
         .map(str::trim)
         .filter(|instructions| !instructions.is_empty())

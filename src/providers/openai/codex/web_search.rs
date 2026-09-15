@@ -100,7 +100,7 @@ impl<T: HttpTransport> HttpTransport for SearchTransport<'_, T> {
         mut request: HttpRequest,
         cancellation: &AgentCancellation,
         semantic_deadline: &AtomicU64,
-        on_response_id: &mut dyn FnMut(Option<String>),
+        on_response_id: &mut dyn FnMut(crate::providers::HttpResponseMetadata),
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         cancellation.check()?;

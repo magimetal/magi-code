@@ -1,4 +1,6 @@
 mod anthropic;
+mod codex_session;
+pub(crate) use codex_session::CodexTurnContext;
 pub(crate) mod codex_usage;
 pub(crate) mod error;
 mod factory;
@@ -45,7 +47,7 @@ pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
 pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
 #[cfg(test)]
 pub(crate) use transport::dispatch_utf8_bytes;
-pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};
+pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHttpTransport};
 
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";

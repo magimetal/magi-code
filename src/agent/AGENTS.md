@@ -24,6 +24,7 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 - Deliver steering at continuation boundaries; acknowledge it only after required persistence succeeds.
 - Review context requires standalone `#diff-changes` in root user input or consumed steering, never implicit loading or subagent/internal prompts. Include unresolved comments once, without bash, changed code or a file list. Reanchor saved paths without scanning the worktree; report tag failures. Persist expanded prompts; resolving/deleting comments cannot rewrite prior messages.
 - Preserve tool call/result identities and order through retries and continuation. Flush assistant completion before the tool phase.
+- Persist `execution_effects` alongside each dispatched tool result in the same required append, using dispatch mutation evidence even for partially failed edits. Codex turn context is execution-owned and shared only across requests/retries in that run.
 - Preserve raw tool content in local output and session storage. Provider-only exceptions are validated skill references (`../providers/skill_projection.rs`) and, with a tool runtime, empty failed grep/ffgrep diagnostics from stderr then stdout. Never mutate stored results.
 - Requests carrying skill-read provenance use whole projected-request token counts for hard limits and soft compaction; raw additive suffix estimates and usage calibration cannot prove skill coverage.
 

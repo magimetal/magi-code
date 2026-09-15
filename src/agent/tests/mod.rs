@@ -982,7 +982,9 @@ fn edit_call(id: &str, path: &str, _old_text: &str, new_text: &str) -> ProviderE
     )
 }
 
+mod cache_affinity;
 mod cancellation;
+mod execution_evidence;
 mod hooks_redaction;
 mod misc;
 mod prompt_context;

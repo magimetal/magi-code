@@ -115,9 +115,25 @@ fn is_sensitive_header_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     matches!(
         name.as_str(),
-        "authorization" | "x-api-key" | "api-key" | "anthropic-api-key"
+        "authorization" | "x-api-key" | "api-key" | "anthropic-api-key" | "x-codex-turn-state"
     ) || name.contains("token")
         || name.contains("key")
+}
+
+/// Allowlisted response metadata. Opaque routing state must never enter logs/history.
+#[derive(Clone, Default)]
+pub struct HttpResponseMetadata {
+    pub request_id: Option<String>,
+    pub codex_turn_state: Option<String>,
+}
+
+impl std::fmt::Debug for HttpResponseMetadata {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpResponseMetadata")
+            .field("request_id", &self.request_id)
+            .field("codex_turn_state_present", &self.codex_turn_state.is_some())
+            .finish()
+    }
 }
 
 pub trait HttpTransport {
@@ -148,7 +164,7 @@ pub trait HttpTransport {
         request: HttpRequest,
         cancellation: &AgentCancellation,
         semantic_deadline: &std::sync::atomic::AtomicU64,
-        on_response_id: &mut dyn FnMut(Option<String>),
+        on_response_id: &mut dyn FnMut(HttpResponseMetadata),
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let _ = on_response_id;
@@ -209,7 +225,7 @@ impl HttpTransport for ReqwestHttpTransport {
         request: HttpRequest,
         cancellation: &AgentCancellation,
         semantic_deadline: &std::sync::atomic::AtomicU64,
-        on_response_id: &mut dyn FnMut(Option<String>),
+        on_response_id: &mut dyn FnMut(HttpResponseMetadata),
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let HttpRequest {
@@ -238,7 +254,16 @@ impl HttpTransport for ReqwestHttpTransport {
             .get("x-request-id")
             .and_then(|value| value.to_str().ok())
             .map(crate::providers::error::bounded_response_identity_string);
-        on_response_id(request_id);
+        let codex_turn_state = response
+            .headers()
+            .get(super::codex_session::TURN_STATE_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| super::codex_session::valid_turn_state(value))
+            .map(str::to_owned);
+        on_response_id(HttpResponseMetadata {
+            request_id,
+            codex_turn_state,
+        });
         if !response.status().is_success() {
             let status = response.status();
             let body = read_bounded_redacted_response_body(response);

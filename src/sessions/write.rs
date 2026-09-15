@@ -346,14 +346,14 @@ fn rotate_session_history_with_injected_failure(
         .unwrap_or(0);
     let suffix_start = cutoff_byte_offset.min(old_len);
     let usage_checkpoint = match open_secure_session_path(&session.path)? {
-        Some(source) => super::usage::checkpoint_usage(source, suffix_start)?,
-        None => super::usage::checkpoint_usage(std::io::empty(), 0)?,
+        Some(source) => super::usage::checkpoint_usage(session.id(), source, suffix_start)?,
+        None => super::usage::checkpoint_usage(session.id(), std::io::empty(), 0)?,
     };
     let checkpoint = SessionEvent::new_kind(
         SessionEventKind::Compaction,
         session.id.to_string(),
         cwd.to_path_buf(),
-        serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({})), "session_usage": usage_checkpoint["session_usage"], "primary_usage_since_output": usage_checkpoint["primary_usage_since_output"], "session_active_ms": usage_checkpoint["session_active_ms"]}),
+        serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({})), "session_usage": usage_checkpoint["session_usage"], "primary_usage_since_output": usage_checkpoint["primary_usage_since_output"], "session_active_ms": usage_checkpoint["session_active_ms"], "execution_effects": usage_checkpoint["execution_effects"]}),
     );
     let history_parent = parent.join(".history");
     ensure_directory_or_create(&history_parent)?;
