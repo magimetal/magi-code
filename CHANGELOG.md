@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.83.2] - 2026-09-15
+
 ### Fixed
 
 - Keep transcript position stable after manual scrolling while new output arrives. Resume automatic scrolling only when the user scrolls back to the bottom.
