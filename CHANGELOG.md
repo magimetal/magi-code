@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.83.0] - 2026-09-14
+
 ### Added
 
 - Add explicit subagent inspection mode with schema and dispatch enforcement. Preserve original delegated tasks, fixed tool/path ceilings and acknowledged steering independently of compaction summaries and across session replay; invalid new-format policy state blocks execution.
@@ -15,15 +17,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Display `/system-prompt` as scrollable source cards with per-section token estimates for system instructions, tools, subagents, skills, injected instruction files, and the selected primary agent. Preserve prompt order and show the full-prompt estimate separately.
+- **Breaking:** Require a nonblank `intent` for `bash` calls and show it above the command on transcript cards. Preserve older transcript entries and automatically supply intent for manual `!` commands and prompt-context commands.
 
 ### Fixed
 
 - Send stable Codex conversation-affinity headers and forward server-issued routing state across retries and tool continuations within a turn, isolating new turns, child sessions, and account ownership changes.
 - Preserve structured file-mutation evidence independently of model summaries through restores, compaction, and resume, including partial edits. Count shell calls without claiming their filesystem effects or restoration completeness are verified.
-- **Breaking:** Require a nonblank `intent` for `bash` calls and show it above the command on transcript cards. Preserve older transcript entries and automatically supply intent for manual `!` commands and prompt-context commands.
-
-### Fixed
-
 - Add `Ctrl-J` as a portable prompt-newline fallback and `Ctrl-Enter` as an alias where supported. Keep `Shift-Enter` unchanged and document that terminals which drop Enter modifiers, including some WSL setups, require `Ctrl-J` to avoid submitting.
 
 ## [0.82.1] - 2026-09-14
