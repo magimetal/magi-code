@@ -14,7 +14,7 @@
         await navigator.clipboard.writeText(command.textContent.trim());
         status.textContent = "Install command copied.";
       } catch {
-        status.textContent = "Copy failed — select the command manually.";
+        status.textContent = "Copy failed. Select the command manually.";
       }
     });
   }

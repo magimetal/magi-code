@@ -169,8 +169,10 @@ Default terminal timestamps and line-number gutters have known low-contrast comb
 Use the system sans stack for headlines, navigation, descriptions, and controls. Reserve system monospace for the wordmark, code, eyebrows, and technical labels. The terminal uses locally hosted JetBrains Mono under the CSS family `Magi Terminal`, with regular and bold weights. Keep its bundled font license.
 
 - Body copy is 18px at the default browser font size; hero copy is 20px. Navigation and buttons are 17px. Supporting copy is generally 14–15px.
-- Main headline: `clamp(3.5rem, 7.3vw, 6.5rem)`. At 850px and below use `clamp(3.3rem, 9vw, 5.5rem)`; at 540px use `3.2rem`; at 380px use `2.9rem`.
-- Section headings: `clamp(2.25rem, 4vw, 3.625rem)`. Card headings are normally `1.625rem`. Keep tight heading tracking and short line lengths; body text stays uncompressed.
+- Main headline: `clamp(3.5rem, 7.3vw, 6.5rem)`, with `1.08` line-height and `-.05em` tracking. At 850px and below use `clamp(3.3rem, 9vw, 5.5rem)`; at 540px use `clamp(2.5rem, 12vw, 3.2rem)` so the revised headline fits narrow screens.
+- Section headings: `clamp(2.25rem, 4vw, 3.625rem)`, with `1.16` line-height and `-.035em` tracking. Card headings are normally `1.625rem` with `-.015em` tracking. Body text stays uncompressed.
+- Website headings use balanced wrapping, with 18ch section/intro and 26ch card heading limits. Short emphasized phrases stay together when they fit and wrap when necessary. Only the hero and installation headings retain deliberate HTML line breaks; other copy reflows naturally.
+- Hero, section introductions, and installation copy use balanced lines; longer prose uses `text-wrap: pretty` to reduce orphan words. Browsers without these CSS features use normal wrapping. Inline code stays together when it fits and can wrap within narrower containers. These rules do not change terminal examples.
 - Eyebrows use uppercase monospace with 1.5px tracking. The hero kicker uses 2px tracking before its mobile adjustments. Do not apply uppercase styling to paragraphs.
 - Feature TUI excerpts use `0.9375rem / 1.4`, preserved whitespace, no ligatures, and no synthesized font styles.
 - The welcome replica uses `calc(clamp(1rem, 1.22cqw, 1.125rem) - 1pt)`, with a readable floor near 14.67px at default settings. Only its decorative 96-column logo scales to fit the container.
@@ -184,6 +186,8 @@ The page is a single scrolling showcase: visible navigation, centered hero and w
 The main container is `min(1320px, calc(100% - 96px))`. Side gutters step from 48px to 32px at 1100px, 20px at 850px, and 16px at 380px. These are viewport breakpoints, not device categories.
 
 Desktop feature sections use two-column compositions, occasional three-column groups, and a full-width diff example. Typical card gaps are 24px; card copy starts at 32px padding and reduces through 26px, 24px, and 20px. Spacing follows recurring 8px-based values with deliberate optical exceptions, not a strict mathematical scale. Standard sections have 104px top/bottom padding, reduced to 64px at 850px.
+
+Section introductions use a 1.4:1 heading/description grid, with description widths capped at 26rem. At 850px they stack, with descriptions capped at 38rem.
 
 At 850px, major grids stack and navigation wraps visibly onto another row. Chapter links form a two-by-two grid. At 540px, hero actions stack and installation code can scroll independently. Do not replace navigation with a JavaScript-dependent menu.
 
