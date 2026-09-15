@@ -66,9 +66,18 @@ impl Provider for SteeredChildProvider {
 }
 
 fn run_child(id: &str, cfg: &SubagentRunConfig) -> SubagentTaskResult {
+    run_child_with_mode(id, cfg, crate::subagents::SubagentMode::Inspect)
+}
+
+fn run_child_with_mode(
+    id: &str,
+    cfg: &SubagentRunConfig,
+    mode: crate::subagents::SubagentMode,
+) -> SubagentTaskResult {
     run_one_subagent(SubagentRunInput {
         id: id.into(),
         task: SubagentTask {
+            mode,
             intent: "inspect changes".into(),
             agent: None,
             identity: None,
@@ -265,7 +274,7 @@ fn nested_children_share_registry_with_distinct_runtime_activity_ids() {
             captured.lock().unwrap().insert(id);
         }
     }));
-    let result = run_child("g1", &cfg);
+    let result = run_child_with_mode("g1", &cfg, crate::subagents::SubagentMode::Standard);
     assert_eq!(
         result.status,
         SubagentStatus::Completed,

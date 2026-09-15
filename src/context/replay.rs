@@ -26,6 +26,7 @@ pub(crate) struct ConversationReplay {
     pub legacy_lossy_events: Vec<String>,
     pub session_read_diagnostics: Vec<SessionReadDiagnostic>,
     pub replay_diagnostics: Vec<String>,
+    pub(crate) task_scope: Result<Option<crate::sessions::task_scope::TaskScope>, String>,
 }
 
 pub(super) struct ConversationReplayLoad {
@@ -107,6 +108,7 @@ fn empty_conversation_replay() -> ConversationReplay {
         legacy_lossy_events: Vec::new(),
         session_read_diagnostics: Vec::new(),
         replay_diagnostics: Vec::new(),
+        task_scope: Ok(None),
     }
 }
 
@@ -139,6 +141,12 @@ fn build_conversation_replay_with_limits_and_stats(
         sessions_root.as_deref(),
     );
     replay.session_read_diagnostics = tolerant.diagnostics;
+    if !replay.session_read_diagnostics.is_empty()
+        && replay.task_scope.as_ref().is_ok_and(Option::is_some)
+    {
+        replay.task_scope =
+            Err("Unreadable delegated session control history; execution blocked".to_string());
+    }
     Ok(ConversationReplayLoad {
         replay,
         read: read_stats,
@@ -250,6 +258,7 @@ fn build_conversation_replay_from_events_with_diagnostics(
         legacy_lossy_events: builder.legacy_lossy_events,
         session_read_diagnostics: Vec::new(),
         replay_diagnostics,
+        task_scope: crate::sessions::task_scope::from_events(session_id, events),
     }
 }
 

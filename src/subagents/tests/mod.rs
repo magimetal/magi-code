@@ -4,6 +4,7 @@ mod cwd;
 #[cfg(unix)]
 mod hooks;
 mod identity;
+mod inspection;
 mod nested;
 mod scheduler;
 mod serialization;

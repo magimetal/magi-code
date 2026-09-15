@@ -60,9 +60,23 @@ impl ConversationReplayCache {
         &mut self,
         session: Option<&Session>,
     ) -> anyhow::Result<ConversationReplay> {
-        let Some(session) = session else {
-            return build_conversation_replay(None);
-        };
+        match session {
+            Some(session) => self.replay_session(session).cloned(),
+            None => build_conversation_replay(None),
+        }
+    }
+
+    pub(crate) fn task_scope(
+        &mut self,
+        session: &Session,
+    ) -> anyhow::Result<Option<crate::sessions::task_scope::TaskScope>> {
+        self.replay_session(session)?
+            .task_scope
+            .clone()
+            .map_err(anyhow::Error::msg)
+    }
+
+    fn replay_session(&mut self, session: &Session) -> anyhow::Result<&ConversationReplay> {
         let generation = session.replay_generation();
         let stamp = session_file_stamp(session.path())?;
         let same_cached_session = self.entry.as_ref().is_some_and(|entry| {
@@ -77,12 +91,7 @@ impl ConversationReplayCache {
                 .is_some_and(|entry| stamp_supports_fast_reuse(stamp) && entry.stamp == stamp);
             if fast_hit {
                 self.metrics.cache_hits = self.metrics.cache_hits.saturating_add(1);
-                return Ok(self
-                    .entry
-                    .as_ref()
-                    .expect("cached session checked")
-                    .replay
-                    .clone());
+                return Ok(&self.entry.as_ref().expect("cached session checked").replay);
             }
 
             // Coarse timestamps and ambiguous same-generation metadata require comparing the
@@ -92,11 +101,16 @@ impl ConversationReplayCache {
                 .content_fingerprint_bounded(REPLAY_JSONL_MAX_BYTES)
                 .map_err(map_replay_read_error)?;
             self.metrics.bytes_read = self.metrics.bytes_read.saturating_add(bytes_read as u64);
-            let entry = self.entry.as_mut().expect("cached session checked");
-            if entry.content_digest == digest {
-                entry.stamp = stamp;
+            if self
+                .entry
+                .as_ref()
+                .expect("cached session checked")
+                .content_digest
+                == digest
+            {
+                self.entry.as_mut().expect("cached session checked").stamp = stamp;
                 self.metrics.cache_hits = self.metrics.cache_hits.saturating_add(1);
-                return Ok(entry.replay.clone());
+                return Ok(&self.entry.as_ref().expect("cached session checked").replay);
             }
         }
         if self.entry.is_some() {
@@ -125,9 +139,8 @@ impl ConversationReplayCache {
             .metrics
             .events_after_cutoff
             .saturating_add(load.events_after_cutoff as u64);
-        let replay = entry.replay.clone();
         self.entry = Some(entry);
-        Ok(replay)
+        Ok(&self.entry.as_ref().expect("entry just populated").replay)
     }
 
     #[cfg(test)]

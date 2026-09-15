@@ -575,10 +575,10 @@ mod tests {
             &discovery,
         )
         .unwrap();
-        assert_eq!(
-            rendered,
-            "<Subagents>\nProactively spawn subagents using the `subagents` tool. Subagents are given their own context window, have specific specialties, and can work in parallel on tasks you delegate to them. The `subagents` tool is synchronous, so all subagents must finish before the tool is considered complete. A specific identity is often better than no identity.\n- none\n</Subagents>"
-        );
+        assert!(rendered.starts_with("<Subagents>\n"));
+        assert!(rendered.ends_with("- none\n</Subagents>"));
+        assert!(!rendered.contains("{{LIST_SUBAGENTS}}"));
+        assert!(rendered.contains("mode: \"inspect\""));
         assert!(rendered.lines().all(|line| line.trim_end() == line));
         assert!(!rendered.contains("  "));
         assert!(!rendered.ends_with('\n'));

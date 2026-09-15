@@ -49,7 +49,9 @@ pub struct ToolRuntime {
     pub(super) web_cache: Arc<Mutex<WebCache>>,
     pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
     lsp_manager: Option<Arc<LspManager>>,
-    disabled_tools: Arc<Mutex<HashSet<String>>>,
+    pub(super) disabled_tools: Arc<Mutex<HashSet<String>>>,
+    pub(super) inspection: bool,
+    pub(crate) task_scope: Option<Arc<Mutex<crate::sessions::task_scope::TaskScope>>>,
 }
 
 impl std::fmt::Debug for ToolRuntime {
@@ -188,6 +190,8 @@ impl ToolRuntime {
             mcp: None,
             disabled_tools,
             lsp_manager: None,
+            inspection: false,
+            task_scope: None,
         })
     }
 
@@ -314,13 +318,26 @@ impl ToolRuntime {
     }
 
     pub(crate) fn disabled_tool_names(&self) -> anyhow::Result<HashSet<String>> {
-        self.disabled_tools
+        let mut disabled = self
+            .disabled_tools
             .lock()
             .map(|disabled| disabled.clone())
-            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))
+            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+        if self.inspection {
+            disabled.extend(
+                super::MVP_TOOL_CAPABILITIES
+                    .iter()
+                    .filter(|tool| !super::ceiling::inspection_allows(tool.canonical_name()))
+                    .map(|tool| tool.canonical_name().to_string()),
+            );
+        }
+        Ok(disabled)
     }
 
     pub(crate) fn is_tool_disabled(&self, name: &str) -> bool {
+        if self.inspection && !super::ceiling::inspection_allows(name) {
+            return true;
+        }
         let Ok(key) = Self::canonical_disabled_key(name) else {
             return false;
         };
@@ -328,6 +345,19 @@ impl ToolRuntime {
             .lock()
             .map(|disabled| disabled.contains(&key))
             .unwrap_or(true)
+    }
+
+    pub(crate) fn restrict_to_inspection(&mut self, inspect: bool) {
+        self.inspection |= inspect;
+    }
+
+    pub(crate) fn with_task_scope(
+        mut self,
+        scope: crate::sessions::task_scope::TaskScope,
+    ) -> anyhow::Result<Self> {
+        scope.apply(&mut self)?;
+        self.task_scope = Some(Arc::new(Mutex::new(scope)));
+        Ok(self)
     }
 
     pub fn clone_for_cwd_with_subagent_depth(
@@ -377,6 +407,8 @@ impl ToolRuntime {
             mcp: self.mcp.clone(),
             disabled_tools: Arc::clone(&self.disabled_tools),
             lsp_manager,
+            inspection: self.inspection,
+            task_scope: None,
         })
     }
 
@@ -391,6 +423,10 @@ impl ToolRuntime {
     pub(crate) fn subagents_schema_enabled(&self) -> bool {
         self.subagent_depth < self.subagents_max_depth
             && !self.is_tool_disabled(crate::tools::contract::tool_name::SUBAGENTS)
+    }
+
+    pub(crate) fn is_subagent(&self) -> bool {
+        self.subagent_depth > 0
     }
 
     pub(crate) fn subdir_discovery_enabled(&self) -> bool {
@@ -439,6 +475,9 @@ impl ToolRuntime {
     }
 
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
+        if self.inspection {
+            return Vec::new();
+        }
         self.mcp
             .as_ref()
             .and_then(|manager| {

@@ -28,6 +28,7 @@ fn child_cwd_write_stays_inside_requested_child_directory() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "write child file".into(),
                 agent: None,
                 identity: None,
@@ -94,6 +95,7 @@ fn multiple_child_sessions_are_unique() {
             concurrency: Some(2),
             tasks: vec![
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "one".into(),
                     agent: None,
                     identity: None,
@@ -101,6 +103,7 @@ fn multiple_child_sessions_are_unique() {
                     cwd: None,
                 },
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "two".into(),
                     agent: None,
                     identity: None,

@@ -145,6 +145,7 @@ pub(super) fn checkpoint_usage(
     let mut reader = std::io::BufReader::new(reader.take(prefix_bytes));
     let mut ledger = SessionUsageLedger::default();
     let mut effects = super::effects::ExecutionEffects::default();
+    let mut task_scope = None;
     let mut primary_usage_since_output = false;
     let mut active_run = None;
     let mut session_active_ms = 0;
@@ -159,6 +160,10 @@ pub(super) fn checkpoint_usage(
             "session usage checkpoint exceeds line limit"
         );
         let Ok(event) = serde_json::from_slice::<super::SessionEvent>(&line) else {
+            anyhow::ensure!(
+                task_scope.is_none(),
+                "unreadable delegated task control history; compaction blocked"
+            );
             ledger.incomplete = true;
             effects.mark_incomplete();
             continue;
@@ -167,6 +172,9 @@ pub(super) fn checkpoint_usage(
             session_active_ms = session_active_ms.max(millis);
         }
         effects.observe_event(session_id, index, &event);
+        if event.session_id == session_id {
+            super::task_scope::observe(&mut task_scope, &event, index)?;
+        }
         match event.kind() {
             Some(super::SessionEventKind::Compaction) => {
                 if let Some(value) = event.payload.get("session_usage") {
@@ -244,7 +252,7 @@ pub(super) fn checkpoint_usage(
         }
     }
     Ok(
-        serde_json::json!({"session_usage": ledger, "primary_usage_since_output": primary_usage_since_output, "session_active_ms": session_active_ms, "execution_effects": effects}),
+        serde_json::json!({"session_usage": ledger, "primary_usage_since_output": primary_usage_since_output, "session_active_ms": session_active_ms, "execution_effects": effects, "task_scope": task_scope}),
     )
 }
 

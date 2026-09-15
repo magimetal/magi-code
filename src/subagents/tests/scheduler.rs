@@ -15,6 +15,7 @@ fn subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result
             concurrency: Some(1),
             tasks: vec![
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "run bash then stall".into(),
                     agent: None,
                     identity: None,
@@ -22,6 +23,7 @@ fn subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result
                     cwd: None,
                 },
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "must not start after sibling stall".into(),
                     agent: None,
                     identity: None,
@@ -144,6 +146,7 @@ fn scheduler_preserves_order_and_isolates_failures() {
             concurrency: Some(2),
             tasks: vec![
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "first".into(),
                     agent: Some("a".into()),
                     identity: None,
@@ -151,6 +154,7 @@ fn scheduler_preserves_order_and_isolates_failures() {
                     cwd: None,
                 },
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "fail this".into(),
                     agent: None,
                     identity: None,
@@ -158,6 +162,7 @@ fn scheduler_preserves_order_and_isolates_failures() {
                     cwd: None,
                 },
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "third".into(),
                     agent: None,
                     identity: None,
@@ -215,6 +220,7 @@ fn subagents_output_includes_total_tokens_when_provider_reports_usage() {
             concurrency: Some(2),
             tasks: vec![
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "first".into(),
                     agent: None,
                     identity: None,
@@ -222,6 +228,7 @@ fn subagents_output_includes_total_tokens_when_provider_reports_usage() {
                     cwd: None,
                 },
                 SubagentTask {
+                    mode: Default::default(),
                     intent: "second".into(),
                     agent: None,
                     identity: None,
@@ -253,6 +260,7 @@ fn scheduler_cancellation_returns_collected_results_in_order() {
     let mut scheduler = SubagentScheduler::new(
         vec![
             SubagentTask {
+                mode: Default::default(),
                 intent: "first".into(),
                 agent: None,
                 identity: None,
@@ -260,6 +268,7 @@ fn scheduler_cancellation_returns_collected_results_in_order() {
                 cwd: None,
             },
             SubagentTask {
+                mode: Default::default(),
                 intent: "second".into(),
                 agent: None,
                 identity: None,
@@ -267,6 +276,7 @@ fn scheduler_cancellation_returns_collected_results_in_order() {
                 cwd: None,
             },
             SubagentTask {
+                mode: Default::default(),
                 intent: "third".into(),
                 agent: None,
                 identity: None,
@@ -302,6 +312,7 @@ fn scheduler_cancellation_returns_collected_results_in_order() {
                 result: Box::new(failed_result(
                     "g2".to_string(),
                     SubagentTask {
+                        mode: Default::default(),
                         intent: "second".into(),
                         agent: None,
                         identity: None,
@@ -349,6 +360,7 @@ fn parent_cancellation_reaches_child_agent_run() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "cancel child".into(),
                 agent: None,
                 identity: None,
@@ -393,6 +405,7 @@ fn parent_cancellation_drains_worker_before_returning() {
             SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
+                    mode: Default::default(),
                     intent: "wait for cancellation".into(),
                     agent: None,
                     identity: None,
@@ -451,6 +464,7 @@ fn parent_cancellation_blocked_worker_released_before_return() {
             SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
+                    mode: Default::default(),
                     intent: "stay blocked after cancellation".into(),
                     agent: None,
                     identity: None,
@@ -513,6 +527,7 @@ fn stalled_child_scheduler_drains_worker_before_returning() {
             SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
+                    mode: Default::default(),
                     intent: "stall until canceled".into(),
                     agent: None,
                     identity: None,
@@ -558,6 +573,7 @@ fn scheduler_cancellation_drain_retains_task_finished_before_deadline() {
     let temp = tempfile::TempDir::new().unwrap();
     let mut scheduler = SubagentScheduler::new(
         vec![SubagentTask {
+            mode: Default::default(),
             intent: "race completion with cancellation".into(),
             agent: None,
             identity: None,
@@ -722,6 +738,7 @@ fn worker_failure_cancels_unfinished_siblings_without_changing_child_failures() 
     let mut scheduler = SubagentScheduler::new(
         vec![
             SubagentTask {
+                mode: Default::default(),
                 intent: "one".into(),
                 agent: None,
                 identity: None,
@@ -729,6 +746,7 @@ fn worker_failure_cancels_unfinished_siblings_without_changing_child_failures() 
                 cwd: None,
             },
             SubagentTask {
+                mode: Default::default(),
                 intent: "two".into(),
                 agent: None,
                 identity: None,
@@ -756,6 +774,7 @@ fn scheduler_mutex_poisoning_returns_errors() {
         index: 0,
         id: "g1".to_string(),
         task: SubagentTask {
+            mode: Default::default(),
             intent: "one".to_string(),
             agent: None,
             identity: None,
@@ -791,6 +810,7 @@ fn scheduler_mutex_poisoning_returns_errors() {
         failed_result(
             "g1".to_string(),
             SubagentTask {
+                mode: Default::default(),
                 intent: "one".to_string(),
                 agent: None,
                 identity: None,
@@ -835,6 +855,7 @@ fn validates_min_one_and_max_ten_tasks() {
             concurrency: None,
             tasks: (0..11)
                 .map(|i| SubagentTask {
+                    mode: Default::default(),
                     intent: format!("t{i}"),
                     agent: None,
                     identity: None,
@@ -859,6 +880,7 @@ fn validates_subagent_task_text_size_caps() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "x".repeat(MAX_SUBAGENT_TASK_INTENT_BYTES + 1),
                 agent: None,
                 identity: None,
@@ -881,6 +903,7 @@ fn validates_subagent_task_text_size_caps() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "within cap".to_string(),
                 agent: None,
                 identity: None,
@@ -902,6 +925,7 @@ fn validates_subagent_task_text_size_caps() {
     SubagentsArgs {
         concurrency: Some(1),
         tasks: vec![SubagentTask {
+            mode: Default::default(),
             intent: "x".repeat(MAX_SUBAGENT_TASK_INTENT_BYTES),
             agent: None,
             identity: None,
@@ -921,6 +945,7 @@ fn rejects_empty_task_intent() {
         SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "   ".into(),
                 agent: None,
                 identity: None,
@@ -944,6 +969,7 @@ fn rejects_out_of_range_concurrency() {
             SubagentsArgs {
                 concurrency: Some(concurrency),
                 tasks: vec![SubagentTask {
+                    mode: Default::default(),
                     intent: "one".into(),
                     agent: None,
                     identity: None,

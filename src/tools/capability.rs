@@ -270,6 +270,7 @@ impl ToolCapability {
                                     "minLength": 1,
                                     "description": format!("Required nonblank objective; runtime maximum is {MAX_SUBAGENT_TASK_INTENT_BYTES} UTF-8 bytes.")
                                 },
+                                "mode": {"type": "string", "enum": ["inspect", "standard"], "description": "Select inspect for read-only discovery: only local/skill read, find, list_files, grep and ast_grep; no shell, tests, edits, network, MCP or delegation. Fixed for the task; implementation requires a separate authorized standard task. Omission means standard, still subject to inherited/profile restrictions."},
                                 "agent": {"type": "string", "description": "Optional label/persona included with the task; it does not select an identity profile."},
                                 (arg_key::IDENTITY): {"type": "string", "description": "Optional profile ID from available identities listed in the system prompt. IDs use ASCII letters, digits, `_`, or `-`; availability is dynamic."},
                                 "context": {

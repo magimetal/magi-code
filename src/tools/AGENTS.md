@@ -20,6 +20,7 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 ## Local contracts
 
 - `MVP_TOOL_CAPABILITIES` is the canonical built-in registry, not a directory inventory. Keep its order, aliases, typed arguments, dispatch, descriptions, and schemas aligned.
+- `ceiling.rs` intersects persisted task permissions with the runtime; inspection is a deny-by-default allowlist enforced in schemas and dispatch, including MCP and aliases. Never relax it through text or command matching. Trusted hooks/runtime persistence remain outside this tool-level guarantee.
 - Resolve paths with each tool's runtime absolute-path setting and filesystem policy; neither blanket root-only checks nor string-prefix checks replace these policies.
 - Mutation locks use canonical paths, with lexical normalization for missing paths. Preserve final-symlink rejection, cross-process locks, and atomic writes. `fs.rs` rechecks parents after creation; this reduces races but is not a complete OS sandbox.
 - Keep provider content separate from local `ToolResultDisplay` data. Preserve cancellation and output-limit reporting across bridges.

@@ -15,6 +15,7 @@ pub(crate) enum SessionEventKind {
     ToolResult,
     ToolDisplayResult,
     SubagentSession,
+    TaskScope,
     ProviderContextItem,
     HookDiagnostic,
     HookLifecycle,
@@ -45,6 +46,7 @@ impl SessionEventKind {
             Self::ToolResult => "tool_result",
             Self::ToolDisplayResult => "tool_display_result",
             Self::SubagentSession => "subagent_session",
+            Self::TaskScope => "task_scope",
             Self::ProviderContextItem => "provider_context_item",
             Self::HookDiagnostic => "hook_diagnostic",
             Self::HookLifecycle => "hook_lifecycle",
@@ -75,6 +77,7 @@ impl SessionEventKind {
             "tool_result" => Some(Self::ToolResult),
             "tool_display_result" => Some(Self::ToolDisplayResult),
             "subagent_session" => Some(Self::SubagentSession),
+            "task_scope" => Some(Self::TaskScope),
             "provider_context_item" => Some(Self::ProviderContextItem),
             "hook_diagnostic" => Some(Self::HookDiagnostic),
             "hook_lifecycle" => Some(Self::HookLifecycle),
@@ -101,6 +104,7 @@ impl SessionEventKind {
             Self::HookDiagnostic
                 | Self::ToolDisplayResult
                 | Self::SubagentSession
+                | Self::TaskScope
                 | Self::HookLifecycle
                 | Self::HookContextInjection
                 | Self::TurnStatus

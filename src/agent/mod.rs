@@ -1229,7 +1229,7 @@ impl AgentSession {
     fn run_print_with_tools_streaming_output_inner<P: Provider + ?Sized>(
         &self,
         provider: &P,
-        mut run: AgentRunRequest<'_, '_>,
+        run: AgentRunRequest<'_, '_>,
         steering: Option<AgentSteering>,
         defer_final_steering: bool,
         request_sequence: Arc<AtomicU64>,
@@ -1237,6 +1237,12 @@ impl AgentSession {
     ) -> anyhow::Result<AgentRunOutput> {
         let cancellation = run.cancellation.clone();
         cancellation.check()?;
+        // Reuse validated durable replay before prompt expansion or any tool invocation.
+        let scoped_tools = self.tools_for_task_scope(run.session, run.tools)?;
+        let mut run = AgentRunRequest {
+            tools: scoped_tools.as_ref().or(run.tools),
+            ..run
+        };
 
         let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let request_tools = tool_request_configuration(run.tools);
@@ -1645,7 +1651,7 @@ impl AgentSession {
         let InitialConversation {
             conversation,
             session_read_diagnostics,
-        } = self.build_initial_conversation(&provider_prompt, run.session)?;
+        } = self.build_initial_conversation(&provider_prompt, run.session, run.tools)?;
         let base_conversation = Arc::<[ProviderConversationItem]>::from(conversation);
         let prompt_cache_key = prompt_cache_key_for_run(run, &self.provider_id, &self.model);
         let conversation_id = run
@@ -1685,7 +1691,8 @@ impl AgentSession {
             prompt_cache_key,
             conversation_id,
             request_projection_cache,
-            session_persistence: SessionPersistence::new(run.session, run.cwd),
+            session_persistence: SessionPersistence::new(run.session, run.cwd)
+                .with_task_scope(run.tools),
             tool_request_configuration: tool_configuration,
         })
     }
@@ -1757,6 +1764,14 @@ impl AgentSession {
     ) -> anyhow::Result<()> {
         let mut payload =
             json!({"text": prepared.provider_prompt, "origin": run.prompt_origin.label()});
+        // A real caller resuming a delegated session can clarify its task, not raise its ceiling.
+        // Child launch/schema-recovery prompts are runtime-generated, not new authorization.
+        if run.prompt_origin == crate::output::UserPromptOrigin::User
+            && run.invocation_mode != InvocationMode::Subagent
+            && run.tools.is_some_and(|tools| tools.task_scope.is_some())
+        {
+            payload["task_clarification"] = true.into();
+        }
         if self.reasoning_updates_enabled {
             payload["reasoning_selection"] = self.reasoning_selection_payload();
         }
@@ -2394,7 +2409,9 @@ impl AgentSession {
         session: &Session,
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<PreflightRequestProjection> {
-        let initial = self.build_initial_conversation(prompt, Some(session))?;
+        let scoped_tools = self.tools_for_task_scope(Some(session), tools)?;
+        let tools = scoped_tools.as_ref().or(tools);
+        let initial = self.build_initial_conversation(prompt, Some(session), tools)?;
         let request = self.request_from_shared_conversation(
             Arc::from(initial.conversation),
             &[],
@@ -2419,7 +2436,9 @@ impl AgentSession {
         session: Option<&Session>,
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<ContextTokenCount> {
-        let conversation = self.build_initial_conversation(prompt, session)?;
+        let scoped_tools = self.tools_for_task_scope(session, tools)?;
+        let tools = scoped_tools.as_ref().or(tools);
+        let conversation = self.build_initial_conversation(prompt, session, tools)?;
         let request = self.request_from_conversation(conversation.conversation, None, None, tools);
         Ok(project_provider_request_input_tokens(
             &self.provider_id,
@@ -2474,10 +2493,58 @@ impl AgentSession {
         self.context_budget.max_tokens
     }
 
+    fn task_scope_for_run(
+        &self,
+        session: Option<&Session>,
+        tools: Option<&ToolRuntime>,
+    ) -> anyhow::Result<Option<crate::sessions::task_scope::TaskScope>> {
+        let memory = tools.and_then(|tools| tools.task_scope.as_ref());
+        if let Some(session) = session {
+            let scope = self
+                .replay_cache
+                .lock()
+                .map_err(|_| anyhow::anyhow!("session replay cache was poisoned"))?
+                .task_scope(session)?;
+            anyhow::ensure!(
+                scope.is_some() || memory.is_none(),
+                "missing required delegated task scope; execution blocked"
+            );
+            Ok(scope)
+        } else {
+            memory
+                .map(|scope| {
+                    scope
+                        .lock()
+                        .map(|scope| scope.clone())
+                        .map_err(|_| anyhow::anyhow!("task scope lock poisoned"))
+                })
+                .transpose()
+        }
+    }
+
+    fn tools_for_task_scope(
+        &self,
+        session: Option<&Session>,
+        tools: Option<&ToolRuntime>,
+    ) -> anyhow::Result<Option<ToolRuntime>> {
+        let Some(scope) = self.task_scope_for_run(session, tools)? else {
+            return Ok(None);
+        };
+        let tools = tools.ok_or_else(|| {
+            anyhow::anyhow!("delegated task requires its capability-enforced tool runtime")
+        })?;
+        // Durable sessions rebuild the derived state; memory-only children share committed steering.
+        if session.is_none() {
+            return Ok(Some(tools.clone()));
+        }
+        Ok(Some(tools.clone().with_task_scope(scope)?))
+    }
+
     fn build_initial_conversation(
         &self,
         prompt: &str,
         session: Option<&Session>,
+        tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<InitialConversation> {
         let replay = self
             .replay_cache
@@ -2489,6 +2556,31 @@ impl AgentSession {
         conversation.push(ProviderConversationItem::Message(ChatMessage::system(
             self.system_prompt.clone(),
         )));
+        let scope = if session.is_some() {
+            replay.task_scope.map_err(anyhow::Error::msg)?
+        } else {
+            self.task_scope_for_run(None, tools)?
+        };
+        if let Some(scope) = scope {
+            conversation.push(ProviderConversationItem::Message(ChatMessage::system(
+                crate::sessions::task_scope::SCOPE_RULES,
+            )));
+            conversation.push(ProviderConversationItem::Message(ChatMessage::user(
+                scope.provider_note()?,
+            )));
+        } else if tools.is_some_and(ToolRuntime::is_subagent)
+            || session.is_some_and(|session| {
+                session
+                    .path()
+                    .parent()
+                    .and_then(|path| path.file_name())
+                    .is_some_and(|name| name == "subagents")
+            })
+        {
+            conversation.push(ProviderConversationItem::Message(ChatMessage::system(
+                crate::sessions::task_scope::LEGACY_SCOPE_NOTE,
+            )));
+        }
         conversation.extend(replay.items);
         if self.reasoning_updates_enabled && session.is_some() {
             conversation.push(ProviderConversationItem::ReasoningSelection {

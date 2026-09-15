@@ -20,6 +20,7 @@ fn nested_subagents_tool_call_is_rejected() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "launch nested".into(),
                 agent: None,
                 identity: None,
@@ -52,6 +53,7 @@ fn default_max_depth_allows_one_nested_batch_and_hides_schema_at_limit() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "launch nested".into(),
                 agent: None,
                 identity: None,
@@ -97,6 +99,7 @@ fn nested_child_at_subagents_tool_depth_limit_does_not_inherit_identity_list() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "launch nested".into(),
                 agent: None,
                 identity: None,
@@ -146,6 +149,7 @@ fn nesting_cap_rejects_recursive_batches() {
         SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "one".into(),
                 agent: None,
                 identity: None,

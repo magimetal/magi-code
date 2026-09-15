@@ -191,7 +191,18 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         None => config
             .parent_tools
             .clone_for_cwd_with_subagent_depth(&cwd, config.depth + 1),
-    };
+    }
+    .and_then(|mut tools| {
+        tools.restrict_to_inspection(task.mode == crate::subagents::SubagentMode::Inspect);
+        let scope = crate::sessions::task_scope::TaskScope::new(&task, &tools)?;
+        crate::sessions::record_session_event(
+            session.as_ref(),
+            &cwd,
+            SessionEventKind::TaskScope,
+            serde_json::to_value(&scope)?,
+        )?;
+        tools.with_task_scope(scope)
+    });
     let mut tools = match cloned_tools {
         Ok(tools) => tools,
         Err(error) => {
@@ -735,6 +746,7 @@ const SUBAGENT_COMPACTION_SCOPE_DIRECTIVE: &str = "The original task payload is 
 #[derive(Serialize)]
 struct SubagentCompactionTaskPayload<'a> {
     intent: &'a str,
+    mode: crate::subagents::SubagentMode,
     agent: Option<&'a str>,
     identity: Option<&'a str>,
     context: Option<&'a str>,
@@ -745,6 +757,7 @@ impl<'a> From<&'a SubagentTask> for SubagentCompactionTaskPayload<'a> {
     fn from(task: &'a SubagentTask) -> Self {
         Self {
             intent: &task.intent,
+            mode: task.mode,
             agent: task.agent.as_deref(),
             identity: task.identity.as_deref(),
             context: task.context.as_deref(),

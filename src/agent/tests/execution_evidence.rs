@@ -21,7 +21,7 @@ fn edit_then_shell_restore_remains_evidence_after_repeated_compaction_and_resume
             tool_call(
                 "restore-1",
                 "bash",
-                json!({"command":"printf 'original\\n' > sample.txt"}),
+                json!({"command":"printf 'original\\n' > sample.txt", "intent":"Restore the inspected fixture"}),
             ),
             done(),
         ],

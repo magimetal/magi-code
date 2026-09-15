@@ -14,10 +14,20 @@ pub const MAX_SUBAGENT_TASK_INTENT_BYTES: usize = 32 * 1024;
 /// Maximum accepted size for a task `context` field (provider-bound text).
 pub const MAX_SUBAGENT_TASK_CONTEXT_BYTES: usize = 256 * 1024;
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentMode {
+    Inspect,
+    #[default]
+    Standard,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SubagentTask {
     pub intent: String,
+    #[serde(default)]
+    pub mode: SubagentMode,
     pub agent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
@@ -62,6 +72,17 @@ impl SubagentsArgs {
                 anyhow::bail!(
                     "task {index} context exceeds {MAX_SUBAGENT_TASK_CONTEXT_BYTES} bytes"
                 );
+            }
+            for text in [
+                task.agent.as_deref(),
+                task.cwd.as_ref().and_then(|p| p.to_str()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if text.len() > MAX_SUBAGENT_TASK_INTENT_BYTES {
+                    anyhow::bail!("task {index} label or cwd exceeds size limit");
+                }
             }
             if let Some(identity) = &task.identity {
                 profiles::validate_subagent_identity_id(identity).map_err(|error| {

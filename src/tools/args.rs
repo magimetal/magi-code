@@ -402,6 +402,8 @@ pub(crate) struct SubagentsArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SubagentTaskArgs {
     pub(crate) intent: String,
+    #[serde(default)]
+    pub(crate) mode: crate::subagents::SubagentMode,
     pub(crate) agent: Option<String>,
     pub(crate) identity: Option<String>,
     pub(crate) context: Option<String>,
@@ -421,6 +423,7 @@ impl TryFrom<SubagentsArgs> for crate::subagents::SubagentsArgs {
                 }
                 Ok(SubagentTask {
                     intent: task.intent,
+                    mode: task.mode,
                     agent: task.agent,
                     identity: task.identity,
                     context: task.context,

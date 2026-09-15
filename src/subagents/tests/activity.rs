@@ -958,6 +958,7 @@ fn failed_subagent_emits_one_failed_task_finish() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "generic".into(),
                 agent: None,
                 identity: Some("missing".into()),
@@ -985,6 +986,7 @@ fn failed_subagent_emits_one_failed_task_finish() {
 #[test]
 fn subagent_task_activity_metadata_includes_prompt_detail() {
     let task = SubagentTask {
+        mode: Default::default(),
         intent: "inspect parent detail payload".into(),
         agent: Some("issue-43-plan".into()),
         identity: Some("frontend-dev".into()),
@@ -1030,6 +1032,7 @@ fn subagent_task_activity_metadata_includes_identity_and_agent_when_present() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "one".into(),
                 agent: Some("reviewer".into()),
                 identity: Some("frontend-dev".into()),
@@ -1173,6 +1176,7 @@ fn prefinished_subagent_does_not_emit_late_started_event() {
     let result = run_one_subagent(SubagentRunInput {
         id: "g1".to_string(),
         task: SubagentTask {
+            mode: Default::default(),
             intent: "resolve missing identity after stall".to_string(),
             agent: None,
             identity: Some("missing-profile".to_string()),
@@ -1212,6 +1216,7 @@ fn child_agent_resolution_failure_emits_started_before_finished_without_model_fi
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "resolve missing identity".into(),
                 agent: None,
                 identity: Some("missing-profile".into()),
@@ -1270,6 +1275,7 @@ fn child_tasks_attach_directly_to_parent_activity_without_synthetic_batch() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "one".into(),
                 agent: None,
                 identity: None,

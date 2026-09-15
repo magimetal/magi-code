@@ -28,6 +28,7 @@ fn inherited_subagent_hook_payload_uses_child_metadata() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "write from child".into(),
                 agent: Some("reviewer".into()),
                 identity: None,
@@ -96,6 +97,7 @@ fn inherited_hooks_run_child_write_with_child_cwd_and_session_only() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "write child file".into(),
                 agent: None,
                 identity: None,
@@ -150,6 +152,7 @@ fn absent_inherited_hooks_leave_child_session_without_hook_records() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "write child file".into(),
                 agent: None,
                 identity: None,
@@ -205,6 +208,7 @@ fn inherited_hook_failure_policies_preserve_local_records_and_parent_safety() {
             SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
+                    mode: Default::default(),
                     intent: format!("policy {}", policy.as_str()),
                     agent: None,
                     identity: None,
@@ -301,6 +305,7 @@ fn inherited_hook_activity_is_local_only_and_respects_visibility_setting() {
             SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
+                    mode: Default::default(),
                     intent: "visible hook activity".into(),
                     agent: None,
                     identity: None,
