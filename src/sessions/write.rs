@@ -349,12 +349,16 @@ fn rotate_session_history_with_injected_failure(
         Some(source) => super::usage::checkpoint_usage(session.id(), source, suffix_start)?,
         None => super::usage::checkpoint_usage(session.id(), std::io::empty(), 0)?,
     };
-    let checkpoint = SessionEvent::new_kind(
+    let mut checkpoint = SessionEvent::new_kind(
         SessionEventKind::Compaction,
         session.id.to_string(),
         cwd.to_path_buf(),
         serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({})), "session_usage": usage_checkpoint["session_usage"], "primary_usage_since_output": usage_checkpoint["primary_usage_since_output"], "session_active_ms": usage_checkpoint["session_active_ms"], "execution_effects": usage_checkpoint["execution_effects"]}),
     );
+    if !usage_checkpoint["task_scope"].is_null() {
+        checkpoint.payload["task_scope_version"] = 1.into();
+        checkpoint.payload["task_scope"] = usage_checkpoint["task_scope"].clone();
+    }
     let history_parent = parent.join(".history");
     ensure_directory_or_create(&history_parent)?;
     let history_root = history_parent.join(&session.id);

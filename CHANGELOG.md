@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add explicit subagent inspection mode with schema and dispatch enforcement. Preserve original delegated tasks, fixed tool/path ceilings and acknowledged steering independently of compaction summaries and across session replay; invalid new-format policy state blocks execution.
 - Add local-only Codex request-prefix diagnostics with turn-scoped salted fingerprints, attempt timing, and routing-header presence; never persist raw routing values or fingerprint salts.
 - Add `scripts/audit_tool_usage.py` to reproduce the September 12–14 session audit, reporting tool usage, failures, output sizes, and AST-tool retry and fallback patterns with the original cutoff and session exclusion.
 

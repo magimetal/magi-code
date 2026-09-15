@@ -54,6 +54,7 @@ fn child_prompt_reuses_parent_agents_and_filtered_skills_without_tool_inventory(
         SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "inspect".into(),
                 agent: Some("label".into()),
                 identity: None,
@@ -75,7 +76,10 @@ fn child_prompt_reuses_parent_agents_and_filtered_skills_without_tool_inventory(
     assert!(requests[0].messages()[0].content.contains("<Tools>"));
     assert!(!requests[0].messages()[0].content.contains("**Tool Name**"));
     assert!(
-        requests[0].messages()[1]
+        requests[0]
+            .messages()
+            .last()
+            .unwrap()
             .content
             .contains("Agent label/persona: label")
     );
@@ -98,6 +102,7 @@ fn subagent_with_subagents_tool_receives_available_identity_list() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "inspect available identities".into(),
                 agent: None,
                 identity: None,
@@ -148,6 +153,7 @@ fn subagent_at_subagents_tool_depth_limit_does_not_receive_identity_list() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "at max depth".into(),
                 agent: None,
                 identity: None,
@@ -182,6 +188,7 @@ fn selected_identity_receives_profile_prompt_and_available_identity_list() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "inspect ui".into(),
                 agent: None,
                 identity: Some("frontend-dev".into()),
@@ -216,6 +223,7 @@ fn selected_identity_appends_profile_prompt_to_child_system_only() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "inspect ui".into(),
                 agent: Some("legacy label".into()),
                 identity: Some("frontend-dev".into()),
@@ -238,12 +246,18 @@ fn selected_identity_appends_profile_prompt_to_child_system_only() {
         "{system}"
     );
     assert!(
-        !requests[0].messages()[1]
+        !requests[0]
+            .messages()
+            .last()
+            .unwrap()
             .content
             .contains("PROFILE BODY ONLY FOR FRONTEND")
     );
     assert!(
-        requests[0].messages()[1]
+        requests[0]
+            .messages()
+            .last()
+            .unwrap()
             .content
             .contains("Agent label/persona: legacy label")
     );
@@ -268,6 +282,7 @@ fn nested_selected_identities_append_exact_wrappers_and_keep_ancestor_prompt() {
     let base_prompt = cfg.parent_agent.system_prompt().to_string();
     let builder_child = child_agent_for_task(
         &SubagentTask {
+            mode: Default::default(),
             intent: "build".to_string(),
             agent: None,
             identity: Some("builder".to_string()),
@@ -282,6 +297,7 @@ fn nested_selected_identities_append_exact_wrappers_and_keep_ancestor_prompt() {
     nested_cfg.parent_agent = builder_child.agent.clone();
     let reviewer_child = child_agent_for_task(
         &SubagentTask {
+            mode: Default::default(),
             intent: "review".to_string(),
             agent: None,
             identity: Some("reviewer".to_string()),
@@ -318,6 +334,7 @@ fn selected_identity_filters_disabled_tools_from_child_provider_schema() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "inspect ui".into(),
                 agent: None,
                 identity: Some("frontend-dev".into()),
@@ -358,6 +375,7 @@ fn selected_profile_disabling_subagents_hides_schema_and_identity_prompt() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "inspect ui".into(),
                 agent: None,
                 identity: Some("frontend-dev".into()),
@@ -451,6 +469,7 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
             concurrency: Some(2),
             tasks: (0..2)
                 .map(|_| SubagentTask {
+                    mode: Default::default(),
                     intent: "inspect ui".into(),
                     agent: None,
                     identity: Some("frontend-dev".into()),
@@ -519,6 +538,7 @@ fn selected_primary_agent_is_excluded_from_subagent_identity_child_prompt() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "inspect ui".into(),
                 agent: None,
                 identity: Some("frontend-dev".into()),
@@ -556,6 +576,7 @@ fn no_identity_preserves_base_child_prompt_without_profiles_or_discovery_metadat
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "generic".into(),
                 agent: None,
                 identity: None,
@@ -582,6 +603,7 @@ fn unknown_identity_fails_without_provider_call() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "generic".into(),
                 agent: None,
                 identity: Some("missing".into()),

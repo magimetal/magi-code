@@ -104,6 +104,11 @@ impl ToolRuntime {
         context: ToolDispatchContext,
     ) -> anyhow::Result<ToolDispatchOutcome> {
         context.cancellation.check()?;
+        if self.inspection && !super::ceiling::inspection_allows(name) {
+            anyhow::bail!(
+                "Scope limitation: inspection task cannot invoke '{name}'. Return partial findings or request a separately authorized execution task; do not retry through another tool."
+            );
+        }
         let explicit_path = explicit_path_for_dispatch(name, &arguments);
         if name.starts_with(MCP_TOOL_PREFIX) {
             if self.is_tool_disabled(name) {

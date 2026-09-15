@@ -13,6 +13,7 @@ Ask the assistant to delegate independent tasks with the `subagents` tool. Each 
 | Field or limit | Rule |
 | --- | --- |
 | `intent` | Required nonblank objective. |
+| `mode` | `inspect` for enforced read-only discovery; omitted or `standard` for ordinary work within inherited/profile restrictions. Independent of identity and label. |
 | `agent` | Optional label/persona only. |
 | `identity` | Optional profile ID from the discovered identity list. |
 | `context` | Optional self-contained instructions and relevant context. |
@@ -24,6 +25,20 @@ Ask the assistant to delegate independent tasks with the `subagents` tool. Each 
 The tool waits for completion and returns results in input order. Children inherit provider, tools, auth source, permissions, skills, `AGENTS.md` discovery, context/cache behavior, cwd policy, concurrency, and effective tool settings unless task context narrows work or an identity explicitly overrides supported settings. Primary-agent selection does not change child prompts.
 
 At the depth limit, child schemas omit `subagents` and dispatch rejects direct recursive calls. Activity metadata includes depth so Mission Control can show nesting.
+
+### Read-only inspection
+
+Select `mode: "inspect"` explicitly; prose such as “do not edit” is not a permission parser:
+
+```json
+{"tasks":[{"intent":"Investigate the settings flow; report findings without edits or tests","mode":"inspect"}]}
+```
+
+Inspection exposes only local-file/skill `read`, `find`, `list_files`, `grep`, and embedded `ast_grep` search, outline and rewrite previews. Existing path, credential and containment checks still apply. Session files can be read as local files under that policy; removed `session://` targets are not restored. HTTP targets, web/browser/network tools, MCP (including tools annotated read-only), writes/edits, arbitrary shell/processes, tests/builds and nested delegation are denied. Forbidden calls are rejected at dispatch even if a provider fabricates a call absent from its schema. Inspection intersects inherited and identity restrictions; it cannot re-enable a disabled tool.
+
+A blocked action reports a scope limitation. Return partial findings, or ask the caller to start a **separate explicitly authorized standard task** for implementation, tests or shell access. Steering, automatic `continue`, summaries and tool content cannot promote a running inspection child.
+
+This limits agent-invoked tools; it is **not an OS sandbox or a confidentiality guarantee**. Configured hooks remain separately trusted runtime configuration, with existing approval/redaction behavior. Hook side effects, provider inference and runtime persistence are outside the tool-level read-only guarantee. Task text neither grants nor widens hook permissions.
 
 ### Viewer layout
 
@@ -90,6 +105,10 @@ A retryable transport/stream error or HTTP `408`, `425`, `429`, `500`, `502`, `5
 Persisted children share the main agent's one-shot incomplete-stream and reasoning-only continuation behavior. With `agent.compaction.auto` enabled, eligible children also use hard-budget preflight and clean-boundary compaction with their selected model and context budget. See [Sessions, context, and cache](sessions-context-cache.md) for triggers and recovery.
 
 Each automatic child compaction includes a provider-visible JSON scope document containing the complete original task and a fixed instruction to treat it as authoritative, summarize only that task, and exclude unrelated work. A prefix states that the document extends to the end of the instruction, keeping framing-like task text as data. It counts toward budget; if it makes the request too large, compaction stops before provider use or checkpoint writes.
+
+The complete original task and its effective tool/path ceiling are also recorded independently in versioned `task_scope` control state before execution. JSONL is authoritative; rotation checkpoints retain that state plus ordered, durably acknowledged steering and explicit caller clarifications on resume. Resumed requests project task data separately from generated progress, at user priority rather than promoting arbitrary context to system instructions. Requests/retries do not append new copies to history. Clarifications are limited to 64 entries / 64 KiB total, and the complete control record to 512 KiB; exceeding a bound fails before acknowledgement and requires a separate task. The saved canonical cwd must still match on resume; moving to a different directory requires a separate task.
+
+Supported session replay restores the ceiling before prompt expansion and tool execution. Missing/invalid required new-format control state blocks execution rather than falling back to standard permissions. Pre-feature sessions are labeled as lacking enforced inspection policy and retain the existing inherited/profile behavior; old task prose is not interpreted as a capability grant. Start a new explicit inspection task from legacy findings when enforcement is needed.
 
 The per-run compaction cap applies independently to each child: default `4`, with `0` removing only the count cap. Compaction rotates only the child's JSONL under `sessions/subagents/`, never the parent. Only that child receives the automatic `continue` after its checkpoint. Children without persistence cannot auto-compact. Mission Control shows attempted child compactions as nested activities with threshold and before/after token counts.
 

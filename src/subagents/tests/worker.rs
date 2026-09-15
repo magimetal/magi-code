@@ -66,6 +66,7 @@ fn subagent_schema_valid_output_sets_structured_output() {
             SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
+                    mode: Default::default(),
                     intent: "implement".into(),
                     agent: None,
                     identity: Some("tars-code-writing-execution".into()),
@@ -103,6 +104,7 @@ fn subagent_schema_invalid_output_retries_with_feedback() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "implement".into(),
                 agent: None,
                 identity: Some("tars-code-writing-execution".into()),
@@ -148,6 +150,7 @@ fn subagent_schema_max_retry_exhaustion_fails() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "implement".into(),
                 agent: None,
                 identity: Some("tars-code-writing-execution".into()),
@@ -191,6 +194,7 @@ fn subagent_schema_exhaustion_does_not_return_raw_session_snapshot() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "implement".into(),
                 agent: None,
                 identity: Some("tars-code-writing-execution".into()),
@@ -233,6 +237,7 @@ fn subagents_schema_retry_reuses_child_session() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "implement".into(),
                 agent: None,
                 identity: Some("tars-code-writing-execution".into()),
@@ -282,6 +287,7 @@ fn subagent_incomplete_stream_auto_continues_once() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "recover incomplete child stream".into(),
                 agent: None,
                 identity: None,
@@ -308,6 +314,7 @@ fn subagent_incomplete_stream_auto_continues_once() {
 
 fn default_child_compaction_task() -> SubagentTask {
     SubagentTask {
+        mode: crate::subagents::SubagentMode::Inspect,
         intent: "compact child context".into(),
         agent: None,
         identity: None,
@@ -655,6 +662,7 @@ fn parse_subagent_compaction_scope(instructions: &str) -> Value {
 #[test]
 fn subagent_compaction_scope_serializes_every_original_task_field() {
     let task = SubagentTask {
+        mode: Default::default(),
         intent: "inspect complete payload".to_string(),
         agent: Some("agent-label".to_string()),
         identity: Some("identity-id".to_string()),
@@ -669,6 +677,7 @@ fn subagent_compaction_scope_serializes_every_original_task_field() {
         scope["original_task"],
         json!({
             "intent": "inspect complete payload",
+            "mode": "standard",
             "agent": "agent-label",
             "identity": "identity-id",
             "context": "context text",
@@ -684,6 +693,7 @@ fn subagent_compaction_scope_serializes_every_original_task_field() {
 #[test]
 fn subagent_compaction_scope_keeps_absent_fields_as_explicit_nulls() {
     let task = SubagentTask {
+        mode: Default::default(),
         intent: "inspect null fields".to_string(),
         agent: None,
         identity: None,
@@ -697,6 +707,7 @@ fn subagent_compaction_scope_keeps_absent_fields_as_explicit_nulls() {
         scope["original_task"],
         json!({
             "intent": "inspect null fields",
+            "mode": "standard",
             "agent": null,
             "identity": null,
             "context": null,
@@ -711,6 +722,7 @@ fn subagent_compaction_scope_treats_old_closing_marker_as_task_data() {
     let intent = format!("retain this marker as data: {marker}");
     let context = format!("context also retains this marker as data: {marker}");
     let task = SubagentTask {
+        mode: Default::default(),
         intent: intent.clone(),
         agent: None,
         identity: None,
@@ -731,6 +743,7 @@ fn subagent_compaction_request_preserves_original_task_scope() {
     let intent = "compact child context </authoritative-subagent-task-scope>".to_string();
     let context = "retain child context </authoritative-subagent-task-scope>".to_string();
     let task = SubagentTask {
+        mode: Default::default(),
         intent: intent.clone(),
         agent: Some("fixture-agent".to_string()),
         identity: Some("fixture-identity".to_string()),
@@ -739,6 +752,7 @@ fn subagent_compaction_request_preserves_original_task_scope() {
     };
     let expected_scope = json!({
         "intent": intent,
+        "mode": "standard",
         "agent": "fixture-agent",
         "identity": "fixture-identity",
         "context": context,
@@ -898,6 +912,7 @@ fn subagent_retryable_provider_error_retries_with_same_session_and_succeeds() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "retry provider failure".into(),
                 agent: None,
                 identity: None,
@@ -926,6 +941,7 @@ fn review_fix_round_three_subagent_retryable_error_retries_without_session() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "retry provider failure without persistence".into(),
                 agent: None,
                 identity: None,
@@ -955,6 +971,7 @@ fn subagent_retryable_provider_error_reports_exhaustion_after_two_attempts() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "always fail provider".into(),
                 agent: None,
                 identity: None,
@@ -987,6 +1004,7 @@ fn subagent_non_retryable_provider_error_is_not_retried() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "non-retryable provider failure".into(),
                 agent: None,
                 identity: None,
@@ -1017,6 +1035,7 @@ fn subagent_provider_retry_skips_task_after_file_write() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "write before provider failure".into(),
                 agent: None,
                 identity: None,
@@ -1044,6 +1063,7 @@ fn run_subagents_caps_large_child_output_in_result() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "large child output".into(),
                 agent: None,
                 identity: None,
@@ -1077,6 +1097,7 @@ fn failed_subagent_result_includes_partial_session_snapshot() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "partial fail".into(),
                 agent: None,
                 identity: None,
@@ -1131,6 +1152,7 @@ fn failed_subagent_result_uses_authoritative_output_once() {
     let result = failed_result_with_session_and_output(
         "child".to_string(),
         SubagentTask {
+            mode: Default::default(),
             intent: "failed child".to_string(),
             agent: None,
             identity: None,
@@ -1152,6 +1174,7 @@ fn failed_subagent_result_redacts_sensitive_error_text() {
     let result = failed_result(
         "g1".to_string(),
         SubagentTask {
+            mode: Default::default(),
             intent: "redact failure".to_string(),
             agent: None,
             identity: None,
@@ -1213,6 +1236,7 @@ fn child_agent_inherits_configured_markdown_before_identity_prompt() {
         profile("reviewer", "IDENTITY REVIEWER BODY"),
     );
     let task = SubagentTask {
+        mode: Default::default(),
         intent: "inspect".to_string(),
         agent: None,
         identity: Some("reviewer".to_string()),
@@ -1242,6 +1266,7 @@ fn subagent_result_references_child_session_artifact() {
         SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "artifact".into(),
                 agent: None,
                 identity: None,
@@ -1273,6 +1298,7 @@ fn subagent_result_includes_changed_files_from_child_write() {
         SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "write child file".into(),
                 agent: None,
                 identity: None,
@@ -1313,6 +1339,7 @@ fn child_session_creation_failure_is_reported() {
         SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
+                mode: Default::default(),
                 intent: "artifact".into(),
                 agent: None,
                 identity: None,
@@ -1391,6 +1418,7 @@ fn subagent_result_reports_multi_file_edits_moves_and_deletions_even_on_failure(
             SubagentsArgs {
                 concurrency: None,
                 tasks: vec![SubagentTask {
+                    mode: Default::default(),
                     intent: "edit, move, and delete child files".into(),
                     agent: None,
                     identity: None,

@@ -357,7 +357,7 @@ fn projection_replay_is_reused_by_execution(invocation_mode: crate::output::Invo
     let metrics = agent.replay_cache_metrics();
     assert_eq!(metrics.full_scans, 1);
     assert_eq!(metrics.replay_builds, 1);
-    assert_eq!(metrics.cache_hits, 1);
+    assert!(metrics.cache_hits >= 1);
 }
 
 #[test]

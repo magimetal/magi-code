@@ -15,6 +15,7 @@ pub(super) struct SessionPersistence<'a> {
     warning_emitted: bool,
     incomplete_marker_attempted: bool,
     terminal_status_recorded: bool,
+    task_scope: Option<std::sync::Arc<std::sync::Mutex<crate::sessions::task_scope::TaskScope>>>,
 }
 
 impl<'a> SessionPersistence<'a> {
@@ -25,7 +26,13 @@ impl<'a> SessionPersistence<'a> {
             warning_emitted: false,
             incomplete_marker_attempted: false,
             terminal_status_recorded: false,
+            task_scope: None,
         }
+    }
+
+    pub(super) fn with_task_scope(mut self, tools: Option<&crate::tools::ToolRuntime>) -> Self {
+        self.task_scope = tools.and_then(|tools| tools.task_scope.clone());
+        self
     }
 
     pub(super) fn is_degraded(&self) -> bool {
@@ -129,8 +136,19 @@ impl<'a> SessionPersistence<'a> {
     pub(super) fn record_required(
         &self,
         kind: SessionEventKind,
-        payload: Value,
+        mut payload: Value,
     ) -> anyhow::Result<()> {
+        if kind == SessionEventKind::UserInput
+            && let Some(scope) = &self.task_scope
+        {
+            let mut scope = scope
+                .lock()
+                .map_err(|_| anyhow::anyhow!("task scope lock poisoned"))?;
+            let updated = scope.with_input(&mut payload)?;
+            record_session_event(self.session, self.cwd, kind, payload)?;
+            *scope = updated;
+            return Ok(());
+        }
         record_session_event(self.session, self.cwd, kind, payload).map(|_| ())
     }
 }

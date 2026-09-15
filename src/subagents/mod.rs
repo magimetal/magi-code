@@ -16,8 +16,8 @@ pub(crate) use config::{ResolvedProviderOverride, SubagentProviderOverride};
 pub(crate) use dto::{
     DEFAULT_SUBAGENT_CONCURRENCY, DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_CONCURRENCY,
     MAX_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_TASK_CONTEXT_BYTES, MAX_SUBAGENT_TASK_INTENT_BYTES,
-    MAX_SUBAGENT_TASKS, SubagentStatus, SubagentTask, SubagentTaskResult, SubagentsArgs,
-    SubagentsOutput, SubagentsSummary,
+    MAX_SUBAGENT_TASKS, SubagentMode, SubagentStatus, SubagentTask, SubagentTaskResult,
+    SubagentsArgs, SubagentsOutput, SubagentsSummary,
 };
 
 use crate::{

@@ -13,6 +13,7 @@ mod read;
 mod rewind;
 mod scope;
 mod store;
+pub(crate) mod task_scope;
 pub(crate) mod usage;
 mod write;
 mod writer;

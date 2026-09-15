@@ -405,6 +405,9 @@ fn prepare_with_codex_auth<'config>(
             }
         }),
     );
+    let base_tools = parent_agent_for_provider
+        .tools_for_task_scope(options.session, Some(&base_tools))?
+        .unwrap_or(base_tools);
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: agent.clone(),
         provider: Arc::clone(&provider),

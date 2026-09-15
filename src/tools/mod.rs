@@ -9,6 +9,7 @@ mod args;
 mod ast_grep;
 mod bash;
 mod capability;
+mod ceiling;
 pub(crate) mod contract;
 pub(crate) mod dispatch;
 mod exa;
@@ -34,6 +35,7 @@ pub use capability::ToolCapability;
 pub(crate) use capability::mvp_tool_definitions_json;
 pub(crate) use capability::mvp_tool_definitions_json_with_subagents;
 pub(crate) use capability::{MVP_TOOL_CAPABILITIES, tool_definitions_json_with_dynamic};
+pub(crate) use ceiling::ToolCeiling;
 pub(crate) use hash_edit::{
     HashEditOperationSummary, operation_summaries as hash_edit_operation_summaries,
 };
