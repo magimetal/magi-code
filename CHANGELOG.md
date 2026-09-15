@@ -9,6 +9,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Display `/system-prompt` as scrollable source cards with per-section token estimates for system instructions, tools, subagents, skills, injected instruction files, and the selected primary agent. Preserve prompt order and show the full-prompt estimate separately.
+
+### Fixed
+
+- Add `Ctrl-J` as a portable prompt-newline fallback and `Ctrl-Enter` as an alias where supported. Keep `Shift-Enter` unchanged and document that terminals which drop Enter modifiers, including some WSL setups, require `Ctrl-J` to avoid submitting.
+
 ## [0.82.1] - 2026-09-14
 
 ### Changed

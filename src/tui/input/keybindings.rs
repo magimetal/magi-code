@@ -268,6 +268,20 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "insert newline",
     },
     KeyBinding {
+        action: KeyCommand::InsertPromptNewline,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+        label: "Ctrl-J",
+        description: "insert newline (portable fallback)",
+    },
+    KeyBinding {
+        action: KeyCommand::InsertPromptNewline,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Enter, KeyModifiers::CONTROL),
+        label: "Ctrl-Enter",
+        description: "insert newline (requires terminal support)",
+    },
+    KeyBinding {
         action: KeyCommand::MovePromptCursorLeft,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Left, KeyModifiers::NONE),
@@ -557,6 +571,7 @@ fn build_help_text() -> String {
         "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree and Session files or Summary; [Shift-Tab] cycles panes backwards. Tabs: [Alt-1] Activity, [Alt-2] Summary, [Alt-3] Diff; selecting Activity preserves focus unless Summary is focused; selecting Summary or Diff keeps focus on Prompt."
             .to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
+        "Newline compatibility: [Ctrl-J] is the portable fallback; [Ctrl-Enter] is another newline shortcut where supported. Some terminals send [Shift-Enter] and [Ctrl-Enter] as plain [Enter], which submits instead.".to_string(),
         "Running prompt: [Alt-C] restores queued steering to the editor, joined by newlines; with none queued, it cancels the run.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
         "Activity Tree: click a row or press [Enter] to open details; [Up]/[Down] move selection; [Left]/[Right] collapse/expand; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
@@ -626,6 +641,8 @@ mod tests {
         for label in [
             "[Alt-A]",
             "[Shift-Enter]",
+            "[Ctrl-J]",
+            "[Ctrl-Enter]",
             "[Alt-C]",
             "[Ctrl-Shift-Right]",
             "[Enter]",
