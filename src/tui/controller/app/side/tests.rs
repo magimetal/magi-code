@@ -199,6 +199,31 @@ fn side_escape_dismisses_autocomplete_before_closing_conversation() {
 }
 
 #[test]
+fn side_close_click_hides_without_losing_draft_and_respects_nested_modal() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let temp = tempfile::TempDir::new().unwrap();
+    let (mut app, mut ui) = ready_app(&temp);
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let control = TranscriptModal::close_control_area(area).unwrap();
+    let event = TerminalInputEvent::Event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: control.right() - 2,
+        row: control.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+    let modal = ui.conversation_modal.as_mut().unwrap();
+    modal.state.set_prompt_text("keep draft", 10);
+    modal.state.open_system_prompt_modal("nested".into());
+    app.handle_side_input(event.clone(), &mut ui, area, &mut Clipboard::default(), &[]);
+    assert!(ui.conversation_modal.as_ref().unwrap().visible);
+    key(&mut app, &mut ui, KeyCode::Esc, KeyModifiers::NONE);
+    app.handle_side_input(event, &mut ui, area, &mut Clipboard::default(), &[]);
+    let modal = ui.conversation_modal.as_ref().unwrap();
+    assert!(!modal.visible);
+    assert_eq!(modal.state.prompt_plain_text(), "keep draft");
+}
+
+#[test]
 fn update_waits_for_hidden_side_worker_and_reset() {
     let temp = tempfile::TempDir::new().unwrap();
     let (mut app, mut ui) = ready_app(&temp);

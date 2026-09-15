@@ -27,6 +27,10 @@ impl TranscriptModal {
         crate::tui::modal_container::modal_area(area, 60, 60)
     }
 
+    pub(crate) fn close_control_area(area: Rect) -> Option<Rect> {
+        crate::tui::modal_container::close_control_area(Self::modal_area(area), Some("[Esc] close"))
+    }
+
     pub(crate) fn content_area(area: Rect) -> Rect {
         Self::modal_area(area).inner(Margin {
             horizontal: 1,

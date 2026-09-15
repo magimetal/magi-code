@@ -115,6 +115,31 @@ pub(super) fn models_geometry(area: Rect, editor: &SettingsEditor) -> (Rect, Rec
     (button, list)
 }
 
+fn close_hint(editor: &SettingsEditor) -> Option<&'static str> {
+    if editor.busy {
+        None
+    } else if editor.editing.is_some() || editor.model_picker.is_some() {
+        Some("[Esc] cancel")
+    } else if editor.discard_armed {
+        Some("[Esc] discard")
+    } else if editor
+        .fields
+        .iter()
+        .any(|field| field.value != field.original)
+    {
+        Some("[Esc] confirm discard")
+    } else {
+        Some("[Esc] close")
+    }
+}
+
+pub(crate) fn close_control_area(area: Rect, editor: &SettingsEditor) -> Option<Rect> {
+    crate::tui::modal_container::close_control_area(
+        modal_layout(area, editor).0,
+        close_hint(editor),
+    )
+}
+
 pub(crate) fn draw(
     frame: &mut Frame<'_>,
     terminal_area: Rect,
@@ -137,17 +162,7 @@ pub(crate) fn draw(
     } else {
         ""
     };
-    let close_hint = if editor.busy {
-        None
-    } else if editor.editing.is_some() || editor.model_picker.is_some() {
-        Some("[Esc] cancel")
-    } else if editor.discard_armed {
-        Some("[Esc] discard")
-    } else if dirty {
-        Some("[Esc] confirm discard")
-    } else {
-        Some("[Esc] close")
-    };
+    let close_hint = close_hint(editor);
     let shortcuts = if editor.busy {
         ""
     } else if editor.editing.is_some() || editor.model_picker.is_some() {

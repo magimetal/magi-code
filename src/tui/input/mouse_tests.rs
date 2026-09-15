@@ -41,6 +41,167 @@ fn mouse_with_modifiers(
     }
 }
 
+fn rendered_close_click(
+    state: &state::MissionControlState,
+    area: ratatui::layout::Rect,
+) -> crossterm::event::MouseEvent {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(
+        area.right(),
+        area.bottom(),
+    ))
+    .unwrap();
+    terminal
+        .draw(|frame| render::draw_in_area(frame, area, state))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let (column, row) = (area.y..area.bottom())
+        .find_map(|y| {
+            (area.x + 1..area.right().saturating_sub(1)).find_map(|x| {
+                (buffer[(x, y)].symbol() == "X"
+                    && buffer[(x - 1, y)].symbol() == "["
+                    && buffer[(x + 1, y)].symbol() == "]")
+                    .then_some((x, y))
+            })
+        })
+        .expect("visible [X] close control");
+    mouse(
+        crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column,
+        row,
+    )
+}
+
+#[test]
+fn modal_close_clicks_follow_rendered_controls_and_only_close_top_modal() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    for area in [
+        ratatui::layout::Rect::new(3, 2, 100, 30),
+        ratatui::layout::Rect::new(3, 2, 32, 12),
+    ] {
+        for kind in [
+            state::ModalKind::SystemPrompt,
+            state::ModalKind::Usage,
+            state::ModalKind::ModelPicker,
+        ] {
+            let mut state = state::MissionControlState::default();
+            match kind {
+                state::ModalKind::SystemPrompt => {
+                    state.open_system_prompt_modal("system prompt".into())
+                }
+                state::ModalKind::Usage => state.open_usage_modal_loading(),
+                state::ModalKind::ModelPicker => {
+                    state.open_model_picker(Vec::new(), Default::default(), None, 10)
+                }
+                _ => unreachable!(),
+            }
+            state.show_help = true;
+            let click = rendered_close_click(&state, area);
+            let close = classify_mouse_input(click, area, &state, 1);
+            assert!(!matches!(close, input::InputCommand::None));
+            for kind in [
+                MouseEventKind::Down(MouseButton::Right),
+                MouseEventKind::Up(MouseButton::Left),
+                MouseEventKind::Drag(MouseButton::Left),
+                MouseEventKind::ScrollDown,
+            ] {
+                assert_ne!(
+                    classify_mouse_input(
+                        crossterm::event::MouseEvent { kind, ..click },
+                        area,
+                        &state,
+                        1
+                    ),
+                    close
+                );
+            }
+            assert_ne!(
+                classify_mouse_input(
+                    mouse(click.kind, click.column + 2, click.row),
+                    area,
+                    &state,
+                    1
+                ),
+                close
+            );
+            // The Esc label is clickable too, not just the X.
+            assert_eq!(
+                classify_mouse_input(
+                    mouse(click.kind, click.column - 8, click.row),
+                    area,
+                    &state,
+                    1
+                ),
+                close
+            );
+            let (action, display) = close.into_parts();
+            assert_eq!(action, input::InputAction::None);
+            crate::tui::controller::apply_display_command_for_test(
+                display.unwrap(),
+                &mut state,
+                &[],
+            );
+            assert!(state.top_modal().is_none());
+            assert!(state.show_help);
+            let click = rendered_close_click(&state, area);
+            let (_, display) = classify_mouse_input(click, area, &state, 1).into_parts();
+            crate::tui::controller::apply_display_command_for_test(
+                display.unwrap(),
+                &mut state,
+                &[],
+            );
+            assert!(!state.show_help);
+        }
+    }
+}
+
+#[test]
+fn settings_close_click_preserves_discard_confirmation_and_busy_guard() {
+    use crate::tui::settings_editor::{EditorRequest, SettingsEditor};
+    let area = ratatui::layout::Rect::new(0, 0, 140, 50);
+    let mut state = state::MissionControlState::default();
+    let mut editor = SettingsEditor::loading(crate::config::SettingsScope::Global);
+    editor.loaded(&crate::config::Settings::default());
+    editor.key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    state.modals.settings_editor = Some(editor);
+    for closes in [false, true] {
+        let click = rendered_close_click(&state, area);
+        let (action, _) = classify_mouse_input(click, area, &state, 1).into_parts();
+        let input::InputAction::SettingsEditorKey(key) = action else {
+            panic!("close must use Settings Esc handling")
+        };
+        let result = state.modals.settings_editor.as_mut().unwrap().key(key);
+        assert_eq!(matches!(result, EditorRequest::Close), closes);
+    }
+    let click = rendered_close_click(&state, area);
+    state.modals.settings_editor.as_mut().unwrap().busy = true;
+    assert!(render::top_modal_close_control_area(area, &state).is_none());
+    assert!(matches!(
+        classify_mouse_input(click, area, &state, 1),
+        input::InputCommand::Action(input::InputAction::SettingsEditorMouse(..))
+    ));
+}
+
+#[test]
+fn saving_login_has_no_clickable_close_control() {
+    let area = ratatui::layout::Rect::new(0, 0, 140, 50);
+    let mut state = state::MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    let click = rendered_close_click(&state, area);
+    assert_eq!(
+        classify_mouse_input(click, area, &state, 1).into_parts().0,
+        input::InputAction::CancelConnectProvider
+    );
+    state.modals.connect_provider.as_mut().unwrap().stage = state::ConnectProviderStage::Saving;
+    assert!(render::top_modal_close_control_area(area, &state).is_none());
+    assert_eq!(
+        classify_mouse_input(click, area, &state, 1).into_parts().0,
+        input::InputAction::None
+    );
+}
+
 #[test]
 fn restart_welcome_blocks_hidden_transcript_mouse_input_but_preserves_prompt() {
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};

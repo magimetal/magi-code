@@ -214,7 +214,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         " Selected Activity Detail ",
         " Up/Down · PageUp/PageDown scroll ",
         theme,
-        Some(" Esc close "),
+        Some("[Esc] close"),
     );
     let text_area = pane_text_area(inner);
     if text_area.height == 0 || text_area.width == 0 {
