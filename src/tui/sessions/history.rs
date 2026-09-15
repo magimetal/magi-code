@@ -1739,7 +1739,7 @@ mod tests {
                 "tool_call",
                 session_id.to_string(),
                 temp.path().to_path_buf(),
-                serde_json::json!({"id":"call_bash","name":"bash","arguments":{"command":"false","timeout":5}}),
+                serde_json::json!({"id":"call_bash","name":"bash","arguments":{"command":"false","intent":"Check failure reporting","timeout":5}}),
             ),
             crate::sessions::SessionEvent::new(
                 "tool_result",
@@ -1765,6 +1765,11 @@ mod tests {
                 .transcript
                 .iter()
                 .any(|line| line.starts_with("tool:") && line.contains("bash"))
+        );
+        let transcript = ui_state.transcript_visual_text();
+        assert!(
+            transcript.contains("Check failure reporting\n  false"),
+            "{transcript}"
         );
     }
 

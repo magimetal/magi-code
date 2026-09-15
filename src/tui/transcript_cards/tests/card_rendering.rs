@@ -56,7 +56,7 @@ fn bash_tool_card_header_and_body_use_dedicated_projection() {
         "call_bash_header",
         "bash",
         ActivityStatus::Success,
-        serde_json::json!({"command":"cargo check"}),
+        serde_json::json!({"command":"cargo check", "intent":"Check compilation"}),
         serde_json::json!({"exit_code":0,"timed_out":false,"stdout":"ok","stderr":""}),
         "stdout:\nok\nstderr:\n",
     );
@@ -67,7 +67,10 @@ fn bash_tool_card_header_and_body_use_dedicated_projection() {
     assert!(!wide_header.contains("cargo check"), "{wide_header}");
 
     let visual = state.transcript_visual_text();
-    assert_eq!(visual, "✓ Bash • exit 0\n  cargo check\n  1 line");
+    assert_eq!(
+        visual,
+        "✓ Bash • exit 0\n  Check compilation\n  cargo check\n  1 line"
+    );
 }
 
 #[test]

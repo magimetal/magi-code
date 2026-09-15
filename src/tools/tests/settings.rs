@@ -302,7 +302,10 @@ fn search_tools_preserve_find_cwd_policy_and_grep_absolute_policy() {
 #[test]
 fn bash_argument_validation_accepts_command_and_cmd_alias() {
     let (_temp, runtime) = runtime();
-    let command = runtime.dispatch("bash", json!({"command":"printf command"}));
+    let command = runtime.dispatch(
+        "bash",
+        json!({"command":"printf command", "intent":"Print a message"}),
+    );
     assert!(command.success, "{}", command.content);
     assert!(
         command.metadata["stdout"]
@@ -311,33 +314,65 @@ fn bash_argument_validation_accepts_command_and_cmd_alias() {
             .contains("command")
     );
 
-    let cmd = runtime.dispatch("bash", json!({"cmd":"printf cmd"}));
+    let cmd = runtime.dispatch(
+        "bash",
+        json!({"cmd":"printf cmd", "intent":"Print using the command alias"}),
+    );
     assert!(cmd.success, "{}", cmd.content);
     assert!(cmd.metadata["stdout"].as_str().unwrap().contains("cmd"));
 
     let precedence = runtime.dispatch(
         "bash",
-        json!({"command":"printf command", "cmd":"printf cmd"}),
+        json!({"command":"printf command", "cmd":"printf cmd", "intent":"Print the preferred command"}),
     );
     assert!(precedence.success, "{}", precedence.content);
     assert_eq!(precedence.metadata["stdout"], "command");
 }
 
 #[test]
+fn bash_requires_nonblank_intent_before_executing_commands() {
+    let (temp, runtime) = runtime();
+    for name in ["bash", "shell"] {
+        for key in ["command", "cmd"] {
+            let command = json!({key: "printf ran > marker"});
+            let mut invalid_args = vec![command.clone()];
+            for intent in [json!(null), json!(42), json!(""), json!(" \n\t ")] {
+                let mut args = command.clone();
+                args["intent"] = intent;
+                invalid_args.push(args);
+            }
+            for args in invalid_args {
+                let result = runtime.dispatch(name, args);
+                assert!(!result.success, "{}", result.content);
+                assert!(!temp.path().join("marker").exists());
+            }
+        }
+    }
+
+    let result = runtime.dispatch(
+        "bash",
+        json!({"command":"printf ok", "intent":" Explain $(printf ran > marker) without executing it "}),
+    );
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.metadata["stdout"], "ok");
+    assert!(!temp.path().join("marker").exists());
+}
+
+#[test]
 fn bash_argument_validation_rejects_empty_command_and_invalid_timeout() {
     let (_temp, runtime) = runtime();
-    let empty = runtime.dispatch("bash", json!({"command":"   "}));
+    let empty = runtime.dispatch("bash", json!({"command":"   ", "intent":"Run a command"}));
     assert!(!empty.success);
     assert!(empty.content.contains("command must not be empty"));
 
-    let empty_cmd = runtime.dispatch("bash", json!({"cmd":""}));
+    let empty_cmd = runtime.dispatch("bash", json!({"cmd":"", "intent":"Run a command"}));
     assert!(!empty_cmd.success);
     assert!(empty_cmd.content.contains("command must not be empty"));
 
     for timeout in [0, 301] {
         let result = runtime.dispatch(
             "bash",
-            json!({"command":"printf no-run", "timeout": timeout}),
+            json!({"command":"printf no-run", "intent":"Print a message", "timeout": timeout}),
         );
         assert!(!result.success, "accepted timeout {timeout}");
         assert!(result.content.contains("timeout must be between 1 and 300"));
@@ -367,7 +402,7 @@ fn runtime_argument_validation_rejects_unknown_fields() {
 
     let bash = runtime.dispatch(
         "bash",
-        json!({"command":"printf no-run", "unexpected": true}),
+        json!({"command":"printf no-run", "intent":"Print a message", "unexpected": true}),
     );
     assert!(!bash.success);
     assert!(bash.content.contains("unknown field"), "{}", bash.content);

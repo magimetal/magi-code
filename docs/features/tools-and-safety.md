@@ -18,6 +18,12 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 | `web` | Public research and programming documentation. `search` accepts a query; `open` accepts a public URL or cached reference. See below. |
 
+## Shell commands
+
+`bash` requires `command` and a nonblank `intent`: a concise explanation of why the agent is running the command. The transcript card shows the intent above the command, followed by the result summary. `timeout` remains optional (1–300 seconds, default 30). The runtime aliases `shell` and `cmd` also require intent.
+
+Older transcript entries without intent retain their command-only display. Manual `!` commands supply intent automatically; users do not need to enter it.
+
 ## AST search and outlines
 
 `ast_grep` defaults to `operation: "search"`, which requires `pattern` and accepts optional `rewrite` for a read-only diff preview. Use `operation: "outline"` to inspect symbols before reading source:

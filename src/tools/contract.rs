@@ -6,6 +6,7 @@ pub(crate) mod arg_key {
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const LIMIT: &str = "limit";
     pub(crate) const COMMAND: &str = "command";
+    pub(crate) const INTENT: &str = "intent";
     pub(crate) const CMD: &str = "cmd";
     pub(crate) const TIMEOUT: &str = "timeout";
     pub(crate) const CONTENT: &str = "content";

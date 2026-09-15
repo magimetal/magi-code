@@ -143,7 +143,7 @@ fn normal_bash_tool_card_uses_structured_command_and_result_summary() {
         "call_bash",
         "bash",
         ActivityStatus::Success,
-        serde_json::json!({"command":"printf hi"}),
+        serde_json::json!({"command":"printf hi", "intent":"Check greeting output"}),
         serde_json::json!({
             "exit_code":0,
             "timed_out":false,
@@ -156,11 +156,11 @@ fn normal_bash_tool_card_uses_structured_command_and_result_summary() {
     let cards = project_cards(&state);
     assert_eq!(cards[0].role, TranscriptCardRole::Bash);
     assert_eq!(cards[0].title, "Bash • exit 0");
-    assert_eq!(cards[0].body, "printf hi\n5 lines");
+    assert_eq!(cards[0].body, "Check greeting output\nprintf hi\n5 lines");
 
     let visual = state.transcript_visual_text();
     assert!(
-        visual.contains("✓ Bash • exit 0\n  printf hi\n  5 lines"),
+        visual.contains("✓ Bash • exit 0\n  Check greeting output\n  printf hi\n  5 lines"),
         "{visual}"
     );
     assert!(!visual.contains("STATUS:"), "{visual}");
@@ -175,49 +175,55 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
         "bash-running",
         "shell",
         ActivityStatus::Running,
-        serde_json::json!({"cmd":"cargo check"}),
+        serde_json::json!({"cmd":"cargo check", "intent":"Check compilation"}),
         serde_json::json!({}),
         "",
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.title, "Bash");
-    assert_eq!(card.body, "cargo check");
+    assert_eq!(card.body, "Check compilation\ncargo check");
 
     let failed = bash_card_state(
         "bash-failed",
         "bash",
         ActivityStatus::Failed,
-        serde_json::json!({"command":"cargo test"}),
+        serde_json::json!({"command":"cargo test", "intent":"Run the test suite"}),
         serde_json::json!({"exit_code":101,"timed_out":false,"stdout":"","stderr":"test parser failed\nmore"}),
         "stdout:\n\nstderr:\ntest parser failed\nmore",
     );
     let card = &project_cards(&failed)[0];
     assert_eq!(card.title, "Bash • exit 101");
-    assert_eq!(card.body, "cargo test\ntest parser failed");
+    assert_eq!(
+        card.body,
+        "Run the test suite\ncargo test\ntest parser failed"
+    );
 
     let timed_out = bash_card_state(
         "bash-timeout",
         "bash",
         ActivityStatus::Failed,
-        serde_json::json!({"command":"sleep 60","timeout":9}),
+        serde_json::json!({"command":"sleep 60", "intent":"Wait for completion", "timeout":9}),
         serde_json::json!({"exit_code":null,"timed_out":true,"stdout":"","stderr":""}),
         "stdout:\n\nstderr:\n",
     );
     let card = &project_cards(&timed_out)[0];
     assert_eq!(card.title, "Bash • timed out");
-    assert_eq!(card.body, "sleep 60\ntimed out after 9s");
+    assert_eq!(
+        card.body,
+        "Wait for completion\nsleep 60\ntimed out after 9s"
+    );
 
     let canceled = bash_card_state(
         "bash-canceled",
         "bash",
         ActivityStatus::Canceled,
-        serde_json::json!({"command":"sleep 60"}),
+        serde_json::json!({"command":"sleep 60", "intent":"Wait for completion"}),
         serde_json::json!({}),
         "prompt canceled",
     );
     let card = &project_cards(&canceled)[0];
     assert_eq!(card.title, "Bash • canceled");
-    assert_eq!(card.body, "sleep 60\ncanceled");
+    assert_eq!(card.body, "Wait for completion\nsleep 60\ncanceled");
 
     let runtime_canceled = bash_card_state(
         "bash-runtime-canceled",
@@ -306,4 +312,54 @@ fn bash_card_decodes_fallback_commands_at_ingestion_and_prefers_structured_param
         },
     });
     assert_eq!(project_cards(&state)[0].body, "printf structured\n1 line");
+}
+
+#[test]
+fn bash_intent_stays_visible_and_safe_from_start_to_finish_and_when_copied() {
+    let mut state = MissionControlState::default();
+    let call = crate::providers::ToolCall {
+        id: "bash-intent".into(),
+        name: "bash".into(),
+        arguments: serde_json::json!({
+            "command": "printf ok",
+            "intent": "  Check 界 greeting output\nwith api_key=sk-secret123456789\u{001b}[31m  "
+        }),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "bash printf ok".into(),
+    });
+    let intent = "Check 界 greeting output\\nwith api_key=<redacted>";
+    let running = state.transcript_visual_text();
+    assert!(running.contains(intent), "{running}");
+    assert!(running.contains("printf ok"), "{running}");
+
+    let result = crate::tools::ToolResult {
+        tool_name: "bash".into(),
+        success: true,
+        content: "stdout:\nok\nstderr:\n".into(),
+        metadata: serde_json::json!({"exit_code":0,"stdout":"ok","stderr":""}),
+        display: Default::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
+        summary: Box::new(crate::output::tool_display_summary(&call, &result)),
+        call: Box::new(call),
+        result: Box::new(result),
+    });
+    for width in [12, 40, 100] {
+        let copied = visual_text_for_width(&state, width);
+        assert!(copied.contains(intent), "width {width}: {copied}");
+        assert!(copied.contains("printf ok"), "{copied}");
+        assert!(copied.contains("1 line"), "{copied}");
+        assert!(!copied.contains("sk-secret123456789"), "{copied}");
+        assert!(!copied.contains('\u{001b}'), "{copied:?}");
+        let lines = visual_lines(&state, width);
+        for line in lines {
+            let text = line_text(&line.line);
+            assert!(UnicodeWidthStr::width(text.as_str()) <= usize::from(width));
+            assert!(!text.contains("sk-secret123456789"), "{text}");
+            assert!(!text.contains('\u{001b}'), "{text:?}");
+        }
+    }
 }

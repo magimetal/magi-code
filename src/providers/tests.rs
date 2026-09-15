@@ -986,7 +986,10 @@ fn assert_tool_schema_contract(tools: &Value) {
         20 * 1024 * 1024
     );
     assert_eq!(tools[1]["parameters"]["x-outputMaxBytes"], 64 * 1024);
-    assert_eq!(tools[2]["parameters"]["required"], json!(["command"]));
+    assert_eq!(
+        tools[2]["parameters"]["required"],
+        json!(["command", "intent"])
+    );
     assert_eq!(
         tools[2]["parameters"]["properties"]["timeout"]["maximum"],
         300

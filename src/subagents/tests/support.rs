@@ -714,7 +714,7 @@ impl Provider for StallingAfterToolResultProvider {
                     on_event(ProviderEvent::ToolCall(ToolCall {
                         id: "bash_after_cancel".to_string(),
                         name: "bash".to_string(),
-                        arguments: json!({"command":"printf unsafe","timeout":5}),
+                        arguments: json!({"command":"printf unsafe","intent":"Print after cancellation","timeout":5}),
                     }))?;
                     return Ok(());
                 }
@@ -725,7 +725,7 @@ impl Provider for StallingAfterToolResultProvider {
             on_event(ProviderEvent::ToolCall(ToolCall {
                 id: "bash_stall_1".to_string(),
                 name: "bash".to_string(),
-                arguments: json!({"command":"printf 'child bash ok'","timeout":5}),
+                arguments: json!({"command":"printf 'child bash ok'","intent":"Report child progress","timeout":5}),
             }))?;
             on_event(ProviderEvent::Done)?;
         }

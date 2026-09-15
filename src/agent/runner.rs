@@ -247,7 +247,7 @@ fn run_bash_mode_once_inner(
     let call = ToolCall {
         id: "bash_mode_1".to_string(),
         name: crate::tools::contract::tool_name::BASH.to_string(),
-        arguments: json!({"command": bash_prompt.command}),
+        arguments: json!({"command": bash_prompt.command, "intent": "Run the user's shell command"}),
     };
     let activity =
         crate::agent::tool_lifecycle::emit_tool_started(&mut options.output_sink, 0, 0, &call)?;

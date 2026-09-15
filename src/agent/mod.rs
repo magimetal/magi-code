@@ -1733,7 +1733,11 @@ impl AgentSession {
         prompt_injections::expand_user_prompt(prompt, cwd, cancellation, |definition| match tools {
             Some(tools) => tools.dispatch(
                 "bash",
-                json!({"command": definition.command, "timeout": 30}),
+                json!({
+                    "command": definition.command,
+                    "intent": definition.description,
+                    "timeout": 30,
+                }),
             ),
             None => ToolResult {
                 tool_name: "context_injection".to_string(),

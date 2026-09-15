@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Display `/system-prompt` as scrollable source cards with per-section token estimates for system instructions, tools, subagents, skills, injected instruction files, and the selected primary agent. Preserve prompt order and show the full-prompt estimate separately.
+- **Breaking:** Require a nonblank `intent` for `bash` calls and show it above the command on transcript cards. Preserve older transcript entries and automatically supply intent for manual `!` commands and prompt-context commands.
 
 ### Fixed
 

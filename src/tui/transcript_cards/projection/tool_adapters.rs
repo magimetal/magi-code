@@ -792,6 +792,15 @@ fn bash_card(
         .unwrap_or_default();
     let title = bash_title(status, timed_out, exit_code);
     let mut body_lines = Vec::new();
+    if let Some(intent) = detail
+        .and_then(|detail| detail.params.get(crate::tools::contract::arg_key::INTENT))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .map(sanitized_single_line)
+        .filter(|intent| !intent.is_empty())
+    {
+        body_lines.push(intent);
+    }
     if !command.is_empty() {
         body_lines.push(command);
     }
