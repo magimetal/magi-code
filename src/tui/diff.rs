@@ -10,7 +10,7 @@ use super::state::{MissionControlState, RightColumnTab, TuiFocusPane};
 use crate::diff_review::{CommentChange, ReviewAnchor, ReviewComment, ReviewSide};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
-pub(crate) use render::{draw, draw_dialog};
+pub(crate) use render::{dialog_area, draw, draw_dialog};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DiffCommand {

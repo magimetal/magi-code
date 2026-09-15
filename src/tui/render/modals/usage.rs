@@ -15,7 +15,7 @@ use ratatui::{
 };
 use tui_scrollview::ScrollView;
 
-const USAGE_MODAL: ModalSpec = ModalSpec {
+pub(super) const USAGE_MODAL: ModalSpec = ModalSpec {
     min_width: 24,
     min_height: 8,
     width_ratio: (4, 5),

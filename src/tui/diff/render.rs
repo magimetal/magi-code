@@ -422,7 +422,7 @@ fn source_line<'a>(
     }
 }
 
-fn dialog_area(area: Rect) -> Rect {
+pub(crate) fn dialog_area(area: Rect) -> Rect {
     crate::tui::modal_container::compact_modal_area(area, 40, 20)
 }
 

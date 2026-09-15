@@ -51,7 +51,9 @@ fn connect_provider_tabs(
     )
 }
 
-fn connect_provider_hints(stage: ConnectProviderStage) -> (&'static str, Option<&'static str>) {
+pub(super) fn connect_provider_hints(
+    stage: ConnectProviderStage,
+) -> (&'static str, Option<&'static str>) {
     use ConnectProviderStage::*;
     match stage {
         ChooseProvider => ("[↑/↓] move  [Enter] connect", Some("[Esc] close")),

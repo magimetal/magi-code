@@ -28,6 +28,27 @@ pub(crate) fn compact_modal_area(area: Rect, width_percent: u16, height_percent:
     )
 }
 
+fn close_control_label(hint: &str) -> Line<'_> {
+    Line::from(vec![Span::raw(hint), Span::raw(" [X]")]).right_aligned()
+}
+
+/// Matches the visible, right-aligned control inside the top border.
+pub(crate) fn close_control_area(area: Rect, hint: Option<&str>) -> Option<Rect> {
+    let width = close_control_label(hint?)
+        .width()
+        .min(usize::from(area.width.saturating_sub(2))) as u16;
+    (width > 0 && area.height > 1)
+        .then(|| Rect::new(area.right().saturating_sub(width + 1), area.y, width, 1))
+}
+
+pub(crate) fn close_control_clicked(
+    mouse: crossterm::event::MouseEvent,
+    control: Option<Rect>,
+) -> bool {
+    mouse.kind == crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+        && control.is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+}
+
 /// `close_hint` is None when closing is disabled, or a truthful custom hint.
 pub(crate) fn modal_block<'a>(
     title: impl Into<Line<'a>>,
@@ -42,7 +63,7 @@ pub(crate) fn modal_block<'a>(
         .title_top(title.into().left_aligned())
         .title_bottom(hotkeys.into().left_aligned());
     if let Some(hint) = close_hint {
-        block = block.title_top(Line::from(hint).right_aligned());
+        block = block.title_top(close_control_label(hint));
     }
     block
 }
@@ -56,6 +77,7 @@ pub(crate) fn draw_modal_container<'a>(
     theme: MissionControlTheme,
     close_hint: Option<&'a str>,
 ) -> Rect {
+    let close_hint = close_hint.filter(|_| area.height > 1);
     let block = modal_block(title, hotkeys, theme, close_hint);
     let inner = block.inner(area);
     if !area.is_empty() {
@@ -184,7 +206,7 @@ mod tests {
             let buffer = terminal.backend().buffer();
             let row = |y| (0..50).map(|x| buffer[(x, y)].symbol()).collect::<String>();
             assert!(row(0).starts_with("┌Picker"));
-            assert_eq!(row(0).contains("[Esc] close"), close_hint.is_some());
+            assert_eq!(row(0).contains("[Esc] close [X]"), close_hint.is_some());
             assert!(row(11).contains("[Enter] select"));
             assert!(!row(1).contains("select"));
             assert_eq!(buffer[(25, 5)].bg, theme.app().bg.unwrap());

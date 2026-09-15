@@ -190,6 +190,38 @@ pub(crate) fn classify_mouse_input(
     state: &state::MissionControlState,
     scroll_rows: u16,
 ) -> input::InputCommand {
+    let control = if mouse.kind
+        != crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+    {
+        None
+    } else if state.top_modal().is_some() {
+        render::top_modal_close_control_area(area, state)
+    } else if state.diff.dialog.is_some() {
+        crate::tui::modal_container::close_control_area(
+            crate::tui::diff::dialog_area(area),
+            (!state.diff.saving).then_some("[Esc] close"),
+        )
+    } else {
+        render::layout_for(area, state).help.and_then(|area| {
+            crate::tui::modal_container::close_control_area(area, Some("[Esc] close"))
+        })
+    };
+    if crate::tui::modal_container::close_control_clicked(mouse, control) {
+        if state.top_modal().is_none() && state.diff.dialog.is_none() {
+            return input::InputCommand::display(input::DisplayCommand::Focus(
+                input::FocusCommand::ToggleHelp,
+            ));
+        }
+        return input::classify_key_with_all_viewports(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            state,
+            input::KeyViewports::default(),
+            &[],
+        );
+    }
     if state.top_modal() == Some(state::ModalKind::Settings) {
         return input::InputCommand::action(input::InputAction::SettingsEditorMouse(mouse, area));
     }

@@ -971,6 +971,6 @@ fn session_files_live_in_activity_and_details_render_only_in_modal() {
         activity_detail_modal_area(area),
     );
     assert!(text.contains("Selected Activity Detail"));
-    assert!(text.contains("Esc close"));
+    assert!(text.contains("[Esc] close [X]"));
     assert!(text.contains("id: modal-activity"));
 }

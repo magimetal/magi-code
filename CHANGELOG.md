@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add clickable `[Esc] close [X]` controls to modal headers, preserving existing cancellation, unsaved-change confirmation, and save-in-progress protections.
+
 ## [0.83.0] - 2026-09-14
 
 ### Added

@@ -26,7 +26,8 @@ pub(crate) use modals::{
     sessions_modal_preview_area, settings_scope_visible, skills_modal_list_area,
     subagent_viewer_prompt_area, subagent_viewer_tab_at, subagent_viewer_timeline_area,
     subagents_modal_list_area, system_prompt_text_area, theme_picker_list_area,
-    theme_picker_query_visible, tools_modal_list_area, usage_modal_text_area,
+    theme_picker_query_visible, tools_modal_list_area, top_modal_close_control_area,
+    usage_modal_text_area,
 };
 use ratatui::{
     Frame,

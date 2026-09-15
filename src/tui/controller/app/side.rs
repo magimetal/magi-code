@@ -403,9 +403,15 @@ impl MissionControlApp {
         let Some(mut modal) = ui.conversation_modal.take() else {
             return;
         };
+        let close_click = matches!(&event, TerminalInputEvent::Event(Event::Mouse(mouse))
+            if modal.state.top_modal().is_none()
+                && modal.state.diff.dialog.is_none()
+                && !modal.state.show_help
+                && crate::tui::modal_container::close_control_clicked(*mouse, TranscriptModal::close_control_area(area)));
         let area = TranscriptModal::content_area(area);
         use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
-        let close = matches!(&event, TerminalInputEvent::Event(Event::Key(key))
+        let close = close_click
+            || matches!(&event, TerminalInputEvent::Event(Event::Key(key))
             if key.code == KeyCode::Esc && key.kind != KeyEventKind::Release
                 && modal.state.top_modal().is_none()
                 && !modal.state.autocomplete_visible());

@@ -39,6 +39,49 @@ pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionC
     }
 }
 
+pub(crate) fn top_modal_close_control_area(
+    area: Rect,
+    state: &MissionControlState,
+) -> Option<Rect> {
+    let mut hint = Some("[Esc] close");
+    let modal = match state.top_modal()? {
+        ModalKind::Settings => {
+            return crate::tui::settings_editor::close_control_area(
+                area,
+                state.modals.settings_editor.as_ref()?,
+            );
+        }
+        ModalKind::ActivityDetail | ModalKind::SubagentViewer => modal_area(area, 60, 60),
+        ModalKind::SessionPicker => modal_rect(area, SESSIONS_MODAL)?,
+        ModalKind::SystemPrompt | ModalKind::Rewind => modal_rect(area, SYSTEM_PROMPT_MODAL)?,
+        ModalKind::Usage => modal_rect(area, usage::USAGE_MODAL)?,
+        ModalKind::ConnectProvider => {
+            hint = auth::connect_provider_hints(state.modals.connect_provider.as_ref()?.stage).1;
+            modal_rect(area, CONNECT_PROVIDER_MODAL)?
+        }
+        ModalKind::LogoutConfirmation => {
+            hint = Some("[Esc] cancel");
+            modal_rect(area, CONFIRMATION_MODAL)?
+        }
+        ModalKind::ThemePicker => {
+            if matches!(
+                state.modals.theme_picker.as_ref()?.save_state,
+                crate::tui::state::ThemeSaveState::Pending
+            ) {
+                return None;
+            }
+            modal_rect(area, PICKER_MODAL)?
+        }
+        ModalKind::Skills
+        | ModalKind::Mcp
+        | ModalKind::Tools
+        | ModalKind::Subagents
+        | ModalKind::LogoutPicker
+        | ModalKind::ModelPicker => modal_rect(area, PICKER_MODAL)?,
+    };
+    crate::tui::modal_container::close_control_area(modal, hint)
+}
+
 pub(super) mod auth;
 pub(super) mod mcp;
 pub(super) mod model;
