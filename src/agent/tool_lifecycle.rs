@@ -269,7 +269,8 @@ pub(crate) fn execute_tool_call(
     );
     session_persistence.record_required(
         SessionEventKind::ToolResult,
-        json!({"call_id": call.id.clone(), "result": result.clone()}),
+        json!({"call_id": call.id.clone(), "result": result.clone(),
+            "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
     )?;
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
@@ -1206,9 +1207,14 @@ while True:
             .iter()
             .find(|event| event.event_type == "tool_result")
             .unwrap();
+        assert_eq!(recorded_result.payload["call_id"], "call_lsp");
         assert_eq!(
-            recorded_result.payload,
-            json!({"call_id": "call_lsp", "result": tool_result})
+            recorded_result.payload["result"],
+            serde_json::to_value(tool_result).unwrap()
+        );
+        assert_eq!(
+            recorded_result.payload["execution_effects"]["changed_path_count"],
+            1
         );
     }
 

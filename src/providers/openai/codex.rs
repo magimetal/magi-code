@@ -123,15 +123,28 @@ impl<T> OpenAiCodexProvider<T> {
         account_id: &Option<String>,
     ) -> anyhow::Result<HttpRequest> {
         let account_id = Self::codex_account_id_for(access_token, account_id)?;
+        let mut headers = codex_sse_headers_with_routing_hint(
+            access_token,
+            &account_id,
+            &self.model,
+            self.service_tier.as_deref(),
+        );
+        // A child's conversation identity stays distinct even when its persona
+        // shares a prompt_cache_key with other workers.
+        if let Some(id) = request
+            .conversation_id()
+            .or_else(|| request.prompt_cache_key())
+            && !id.is_empty()
+            && id.len() <= 256
+            && reqwest::header::HeaderValue::from_str(id).is_ok()
+        {
+            headers.insert("session-id".to_string(), id.to_string());
+            headers.insert("thread-id".to_string(), id.to_string());
+        }
         Ok(HttpRequest {
             method: "POST".to_string(),
             url: CODEX_RESPONSES_URL.to_string(),
-            headers: codex_sse_headers_with_routing_hint(
-                access_token,
-                &account_id,
-                &self.model,
-                self.service_tier.as_deref(),
-            ),
+            headers,
             body: Arc::new(codex_responses_body_with_service_tier(
                 &self.model,
                 request,
@@ -214,13 +227,28 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let semantic_progress_timeout = request.semantic_progress_timeout_or_default();
+        let mut request = request;
+        request
+            .codex_turn_context
+            .get_or_insert_with(Default::default);
+        let transport = super::super::codex_session::CodexTurnTransport {
+            inner: &self.transport,
+            context: request
+                .codex_turn_context
+                .clone()
+                .expect("turn context initialized"),
+            diagnostic: Default::default(),
+        };
         let http_request = self.build_http_request(&request)?;
         let result = stream_with_transport_attempt_result(
-            &self.transport,
+            &transport,
             http_request,
             cancellation,
             semantic_progress_timeout,
-            on_event,
+            &mut |mut event| {
+                transport.annotate(&mut event);
+                on_event(event)
+            },
         );
         match result {
             Err(attempt_error)
@@ -272,13 +300,18 @@ impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
             &refreshed.access_token,
             &refreshed.account_id,
         )?;
+        let transport = super::super::codex_session::CodexTurnTransport {
+            inner: &self.transport,
+            context: request.codex_turn_context.clone().unwrap_or_default(),
+            diagnostic: Default::default(),
+        };
         stream_with_transport_attempt_result_with_attempt_offset(
-            &self.transport,
+            &transport,
             retry_request,
             cancellation,
             semantic_progress_timeout,
             attempt_offset,
-            on_event,
+            &mut |mut event| { transport.annotate(&mut event); on_event(event) },
         )
         .map_err(|attempt_error| attempt_error.error)
         .map_err(|error| {

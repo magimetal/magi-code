@@ -47,6 +47,7 @@ fn provider_response_identity_warning_is_emitted_once_and_persisted() {
             provider_response_model: reported_model.map(str::to_string),
             request_id: None,
             outcome: outcome.to_string(),
+            cache: None,
         })
     };
     let provider = ScriptedProvider::new(vec![vec![

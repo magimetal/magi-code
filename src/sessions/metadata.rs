@@ -567,7 +567,7 @@ fn latest_valid_compaction_checkpoint_with_policy(
     (None, diagnostics)
 }
 
-fn validate_compaction_checkpoint(
+pub(super) fn validate_compaction_checkpoint(
     session_id: &str,
     event: &SessionEvent,
     event_index: usize,

@@ -6,9 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add local-only Codex request-prefix diagnostics with turn-scoped salted fingerprints, attempt timing, and routing-header presence; never persist raw routing values or fingerprint salts.
+
 ### Changed
 
 - Display `/system-prompt` as scrollable source cards with per-section token estimates for system instructions, tools, subagents, skills, injected instruction files, and the selected primary agent. Preserve prompt order and show the full-prompt estimate separately.
+
+### Fixed
+
+- Send stable Codex conversation-affinity headers and forward server-issued routing state across retries and tool continuations within a turn, isolating new turns, child sessions, and account ownership changes.
+- Preserve structured file-mutation evidence independently of model summaries through restores, compaction, and resume, including partial edits. Count shell calls without claiming their filesystem effects or restoration completeness are verified.
+
 ## [0.82.1] - 2026-09-14
 
 ### Changed

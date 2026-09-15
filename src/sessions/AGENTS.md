@@ -29,4 +29,5 @@ Owns JSONL events, reads, metadata, retention, scope, and export.
 - Title recording belongs here, provider/background work in `../session_titles.rs`. Best-effort title/cache failures cannot replace required append outcomes.
 - Export owns cancellation and destination checks; do not bypass them with direct archive writes.
 - Usage checkpoints cover only removed JSONL prefixes. Retain active-run records so suffix snapshots replace partial usage without double counting. Missing/unfinished request usage stays incomplete.
+- `effects.rs` folds structured mutation evidence only from the removed prefix into `execution_effects` checkpoints. Preserve observations after restores; clean diffs and model summaries cannot erase them. Keep samples bounded and missing legacy evidence explicitly incomplete. Shell calls do not prove their filesystem effects.
 - Rewind forks copy the ordered prefix before a retained prompt, remap top-level session ids and use normal durable batches. Preserve event-count compaction cutoffs; prompt numbering follows compaction aggregate counts. Never truncate source JSONL. Unsent rewind prompts are local diagnostic metadata, not provider replay.

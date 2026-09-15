@@ -520,6 +520,7 @@ struct PrintTurnState<'run> {
     tool_request_configuration: ToolRequestConfiguration,
     prompt_cache_key: Option<String>,
     conversation_id: Option<String>,
+    codex_turn_context: crate::providers::CodexTurnContext,
     session_persistence: SessionPersistence<'run>,
     subdir_instruction_state: SubdirInstructionState,
     assistant_chunk_batch: AssistantChunkBatch<'run>,
@@ -1864,6 +1865,7 @@ impl AgentSession {
             tool_request_configuration: prepared.tool_request_configuration,
             prompt_cache_key: prepared.prompt_cache_key,
             conversation_id: prepared.conversation_id,
+            codex_turn_context: crate::providers::CodexTurnContext::default(),
             session_persistence: prepared.session_persistence,
             subdir_instruction_state: SubdirInstructionState::new(
                 run.initial_instructions,
@@ -1898,6 +1900,9 @@ impl AgentSession {
         );
         if let Some(conversation_id) = state.conversation_id.as_deref() {
             request = request.with_conversation_id(conversation_id);
+        }
+        if self.provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
+            request.codex_turn_context = Some(state.codex_turn_context.clone());
         }
         let projection = if request.has_skill_read_provenance() {
             project_provider_request_input_tokens(&self.provider_id, &request)

@@ -133,6 +133,7 @@ impl SessionUsageLedger {
 
 /// Reconstruct only the removed prefix: suffix records must remain replaceable after rotation.
 pub(super) fn checkpoint_usage(
+    session_id: &str,
     reader: impl std::io::Read,
     prefix_bytes: u64,
 ) -> anyhow::Result<serde_json::Value> {
@@ -143,6 +144,7 @@ pub(super) fn checkpoint_usage(
     );
     let mut reader = std::io::BufReader::new(reader.take(prefix_bytes));
     let mut ledger = SessionUsageLedger::default();
+    let mut effects = super::effects::ExecutionEffects::default();
     let mut primary_usage_since_output = false;
     let mut active_run = None;
     let mut session_active_ms = 0;
@@ -158,11 +160,13 @@ pub(super) fn checkpoint_usage(
         );
         let Ok(event) = serde_json::from_slice::<super::SessionEvent>(&line) else {
             ledger.incomplete = true;
+            effects.mark_incomplete();
             continue;
         };
         if let Some(millis) = super::active_time::active_time_millis(&event) {
             session_active_ms = session_active_ms.max(millis);
         }
+        effects.observe_event(session_id, index, &event);
         match event.kind() {
             Some(super::SessionEventKind::Compaction) => {
                 if let Some(value) = event.payload.get("session_usage") {
@@ -240,7 +244,7 @@ pub(super) fn checkpoint_usage(
         }
     }
     Ok(
-        serde_json::json!({"session_usage": ledger, "primary_usage_since_output": primary_usage_since_output, "session_active_ms": session_active_ms}),
+        serde_json::json!({"session_usage": ledger, "primary_usage_since_output": primary_usage_since_output, "session_active_ms": session_active_ms, "execution_effects": effects}),
     )
 }
 

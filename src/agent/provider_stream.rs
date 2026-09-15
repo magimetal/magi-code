@@ -613,7 +613,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 ProviderEvent::ResponseIdentity(identity) => {
                     collector.session_persistence.try_record(
                         SessionEventKind::ProviderStreamTrace,
-                        json!({"response_identity": identity}),
+                        json!({"response_identity": identity, "request_sequence": collector.request_sequence}),
                         collector.output_sink,
                     )?;
                     response_identities.push(identity);
@@ -772,6 +772,7 @@ mod response_identity_diagnostic_tests {
             provider_response_model: provider_response_model.map(str::to_string),
             request_id: None,
             outcome: outcome.to_string(),
+            cache: None,
         }
     }
 

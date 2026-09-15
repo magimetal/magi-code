@@ -276,7 +276,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         http_request,
         cancellation,
         &semantic_deadline,
-        &mut |id| request_id = id,
+        &mut |metadata| request_id = metadata.request_id,
         &mut |chunk| {
             cancellation.check()?;
             let outcome = parser.push_chunk_outcome(chunk)?;
@@ -471,6 +471,7 @@ fn response_identity(
         request_id: request_id
             .map(|value| crate::providers::error::bounded_response_identity_string(&value)),
         outcome: crate::providers::error::bounded_response_identity_string(outcome),
+        cache: None,
     }
 }
 
