@@ -29,7 +29,7 @@ After deployment, add `magi-code.app` under the project's **Custom domains** and
 
 ## Current scope
 
-- `index.html`: hero, HTML Mission Control replica, four feature chapters, tools/integrations, providers/search, FAQ, and installation. Feature excerpts are labeled static/synthetic; the website Activity disclosure and FAQ use native `<details>`, not simulated TUI interactions.
+- `index.html`: hero, HTML Mission Control replica, four feature chapters, tools/integrations, providers/search, FAQ, and installation. Activity Tree leads Visibility with an always-visible selection/detail walkthrough and a direct hero link. Feature excerpts are labeled static/synthetic; only FAQ uses native `<details>`, not simulated TUI interactions.
 - `styles.css`: neutral dark surfaces and Catppuccin Mocha accents; responsive navigation stays visible without a JavaScript menu. Body copy is 18–20px, navigation is 17px, and supporting labels are 14–15px at the default browser font size. Sizes use `rem` so browser font preferences are respected.
 - `landing.js`: optional Canvas2D orbital field behind the hero, one-shot section entrances, and install-command copying. This canvas is decorative and outside the HTML terminal. No WebGL, Three.js, external scripts, or network API calls are used.
 - `mission-control.css`: the static HTML/CSS welcome-screen replica. The Unicode logo, rabbit, shortcuts, panels, tabs, prompt, and status text are real DOM content, with no image, canvas, SVG, or JavaScript rendering. Body text uses the responsive scale minus 1pt, with a `calc(1rem - 1pt)` floor (about 14.67px by default); only the decorative 96-column logo scales with its container.
@@ -49,12 +49,12 @@ Following readability feedback, the screenshot's fixed aspect ratio is no longer
 
 ## TUI example fidelity
 
-Feature examples use synthetic paths, timestamps, tasks, source code, and summary text. They are hand-authored HTML excerpts checked against the current renderer, not captured runtime sessions or generated Ratatui buffers. Website captions, the Activity disclosure, scroll containers, and contrast checkbox are outside the mock. Conceptual agent topology, command map, and default-directory diagram are explicitly distinguished from TUI screens. Side/context/provider cards are explanatory copy, not UI replicas.
+Feature examples use synthetic paths, timestamps, tasks, source code, and summary text. They are hand-authored HTML excerpts checked against the current renderer, not captured runtime sessions or generated Ratatui buffers. Website captions, Activity walkthrough instructions, scroll containers, and contrast checkbox are outside the mock. Activity selection and detail are sequential states shown together, not simultaneous TUI panes; the shortened detail excerpt shows Metadata / Params expanded, although it starts collapsed in the app. Conceptual agent topology, command map, and default-directory diagram are explicitly distinguished from TUI screens. Side/context/provider cards are explanatory copy, not UI replicas.
 
 | Excerpt | Renderer evidence | Visual contract |
 | --- | --- | --- |
 | Read / Hash Edit | `src/tui/transcript_cards/visual_lines.rs`, `projection/tool_adapters.rs`, `tests/read.rs`, `tests/hash_edit.rs` (last three under `src/tui/transcript_cards/`) | Flat header/body bands, status at left, timestamp at right, blank padded body rows. Read shows target and line count, not source or Params; Hash Edit includes its changed-line preview. |
-| Activity Tree | `src/tui/render/activity.rs`, `src/tui/activity.rs` | Plain pane border, timestamp/disclosure/status/label rows. Enter opens a separate Selected Activity Detail modal; Metadata / Params is not a transcript disclosure. |
+| Activity Tree / Selected Activity Detail | `src/tui/render/activity.rs`, `src/tui/activity.rs`, `src/tui/modal_container.rs` | Plain tree border, timestamp/disclosure/status/label rows, selected row. Click or Enter opens a separate square detail modal with border shortcuts, Status, tool identity, Metadata / Params, and Sanitized Output. Metadata starts collapsed; the synthetic excerpt shows it expanded. |
 | Session files | `src/tui/render/mod.rs::draw_session_files`, `src/tui/state/session_files.rs` | Unicode branches, reason suffixes in R/W/E order, whole-row color with E > W > R precedence, title legend. |
 | Subagents | `src/tui/transcript_cards/visual_lines.rs::append_subagent_card_lines`, `tests/subagent_tail.rs` | Batch settled/RUN header without leading glyph, status chips with reversed selected chip, task intent, rounded inset feed, right-aligned `[View Subagent ↗]`. Completed chips use accent, not the tool-success green. |
 | Summary | `src/tui/render/mod.rs::draw_summary`, `src/tui/state/summary.rs` | Plain pane, `[ Stop ] Waiting · Enter`, numbered/latest entry heading, plain text; no timestamp. |
@@ -66,7 +66,7 @@ The source palette has low-contrast dim timestamps and line numbers. **Higher-co
 
 ## Progressive enhancement and motion
 
-Content is visible before JavaScript runs. Navigation, installation text, FAQ, the Activity excerpt disclosure, and preview contrast control work with scripts disabled or blocked. The copy button appears only when a secure Clipboard API is available, copies only `cargo install magi-code --locked`, and announces success or a manual-selection fallback in a status region.
+Content is visible before JavaScript runs. Navigation, installation text, FAQ, the Activity selection/detail walkthrough, and preview contrast control work with scripts disabled or blocked. The copy button appears only when a secure Clipboard API is available, copies only `cargo install magi-code --locked`, and announces success or a manual-selection fallback in a status region.
 
 The **Pause motion** checkbox below the terminal freezes the canvas, logo shimmer, and decorative CSS orbits, and suppresses section entrances. CSS effects obey it even without JavaScript. Reduced-motion and forced-colors preferences produce a static page and hide the unneeded pause control.
 
@@ -93,7 +93,14 @@ git diff --check
 
 Exercise the homepage at desktop and narrow mobile widths, keyboard-tab through navigation and calls to action, and follow the section anchors. Check that terminal body text never shrinks below `calc(1rem - 1pt)`, all panel text remains visible, and text enlargement reflows the layout. The terminal must contain selectable text, no image/canvas/SVG elements or focusable mock controls, and no reference-PNG network request. The installation code block may scroll independently and must be keyboard-scrollable. Keep the welcome screen faithful without restoring unreadable scaled typography.
 
-Current checks observed in headless Chromium 145:
+Activity walkthrough checks with `dev-browser --headless` against the local preview:
+
+- Tree and detail remain visible at 320, 390, 768, 1024, 1440, and 1920px, at default and 200% root font size, without page-wide horizontal overflow. Desktop, mobile, and forced-colors screenshots reviewed.
+- Hero link works by keyboard; both Activity excerpt containers accept keyboard focus, show focus outlines, and scroll horizontally. Internal mock controls remain noninteractive.
+- Contrast checkbox and `prefers-contrast: more` lift dim text; forced colors preserve the selected row. Reduced-motion rendering and script-disabled mobile content checked. No external resources or reference-PNG requests observed.
+- `node --check site/landing.js` and `git diff --check` pass. No new automated accessibility scan, Pages deployment/header check, cross-browser test, or native browser-zoom test performed for this update.
+
+Previous checks observed in headless Chromium 145 (before the always-visible Activity walkthrough replaced the disclosure):
 
 - No page-wide horizontal overflow at 320, 390, 768, 1024, 1200, 1440, and 1920px, at both default and 200% root font size. Desktop/mobile screenshots reviewed, including enlarged mobile agent cards.
 - Keyboard skip link, chapter anchors, FAQ/Activity disclosure, installation-code scrolling, and pause/resume worked. All six TUI excerpt containers are keyboard-scrollable at 320px; internal mock actions remain noninteractive. Clipboard success and denied-copy fallback worked.

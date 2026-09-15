@@ -118,6 +118,17 @@ h3 { font-size: 1.625rem; font-weight: 500; line-height: 1.3; letter-spacing: -.
 .card-link { margin: 12px 32px 24px; }
 .visibility-grid { display: grid; grid-template-columns: 1.12fr 1fr; gap: 24px; }
 .card-note { margin: 24px 32px 32px; }
+.activity-card { grid-column: 1 / -1; border-color: #635075; scroll-margin-top: 40px; }
+.activity-card > .card-copy { max-width: 820px; }
+.activity-card .card-kicker { color: var(--accent); }
+.activity-walkthrough { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 24px; margin-inline: 24px; }
+.activity-step { min-width: 0; }
+.activity-walkthrough .tui-example { margin: 0; }
+.activity-step-copy { padding: 24px 8px 0; color: var(--muted); }
+.activity-step-copy p + p { margin-top: 16px; }
+.activity-step-copy strong { color: var(--text); font-weight: 500; }
+.activity-step-copy .text-link { margin-top: 24px; }
+.activity-step-copy kbd { padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; font: .875em var(--mono); color: var(--accent-bright); white-space: nowrap; }
 .diff-card { grid-column: 1 / -1; background: linear-gradient(100deg, #181821 30%, #1a232829); }
 .diff-card > .card-copy { max-width: 800px; }
 
@@ -271,6 +282,9 @@ pre code { font: inherit; }
   .chapter-nav a { padding-inline: 12px; }
   .three-grid { gap: 18px; }
 }
+@media (max-width: 70rem) {
+  .activity-walkthrough { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 850px) {
   .container { width: calc(100% - 40px); }
   .nav-layout { min-height: auto; flex-wrap: wrap; gap: 8px 20px; padding-block: 18px 10px; }
@@ -322,6 +336,7 @@ pre code { font: inherit; }
   .terminal-heading { padding-inline: 12px; }
   .chapter-nav a { gap: 8px; font-size: .9375rem; }
   .card-copy { padding: 24px; }
+  .activity-walkthrough { margin-inline: 16px; }
   .card-link { margin-inline: 24px; }
   .card-note { margin-inline: 24px; }
   .continuity-track { gap: 8px; font-size: .75rem; }

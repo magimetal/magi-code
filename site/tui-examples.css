@@ -61,8 +61,12 @@
 .example-scrollbar { position: absolute; top: .7em; bottom: .7em; right: .4ch; width: 1ch; display: flex; flex-direction: column; align-items: center; color: var(--ex-dim); }
 .example-scrollbar i { position: relative; flex: 1; border-left: 1px solid currentColor; }
 .example-scrollbar i::before { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; border-left: 2px solid var(--ex-accent); }
-.example-activity { min-width: 42ch; padding: .7em 1ch; }
-.example-activity .example-pane { min-height: 7em; }
+.example-activity { min-width: 46ch; padding: .7em 1ch; }
+.example-activity .example-pane { min-height: 9.8em; }
+.example-terminal .ex-activity-selected { display: block; color: var(--ex-text); background: var(--ex-header); font-weight: 700; }
+.example-activity-detail { min-width: 56ch; padding: 1.4em 2ch; background: #000; }
+.example-activity-detail > .example-pane { border-color: var(--ex-text); margin-top: 0; }
+.example-activity-detail .example-pane-title { left: 0; padding-inline: .5ch; color: var(--ex-text); font-weight: 400; }
 .example-files { min-width: 51ch; padding: .7em 1ch; }
 .example-files .example-pane { min-height: 14em; padding-top: 2.1em; }
 .example-files .example-pane-title > span { font-weight: 400; }
@@ -70,11 +74,7 @@
 .example-summary .example-pane { min-height: 14em; }
 .example-summary .example-scrollbar { top: 3.5em; }
 
-/* The expandable control belongs to the website, never the transcript. */
-.example-disclosure { margin: 16px 24px 0; font-size: .9375rem; }
-.example-disclosure > summary { min-height: 44px; padding-block: 8px; color: var(--accent); cursor: pointer; }
-.example-disclosure .tui-example { margin: 8px 0 0; }
-.example-disclosure > p, .example-note { margin-top: 14px; color: var(--subtle); font: .875rem/1.65 var(--sans); }
+.example-note { margin-top: 14px; color: var(--subtle); font: .875rem/1.65 var(--sans); }
 
 /* Batch card: roster, selected task, rounded inset feed, text action. */
 .example-crew-figure { margin-top: 24px; }
@@ -110,11 +110,11 @@
 
 @media (max-width: 540px) {
   .tui-example { margin-inline: 16px; }
-  .example-disclosure { margin-inline: 16px; }
 }
 @media (forced-colors: active) {
   .example-pane, .example-feed { border-color: CanvasText; }
-  .example-terminal .ex-selection, .example-terminal .ex-chip-selected { color: HighlightText; background: Highlight; forced-color-adjust: none; }
+  .example-terminal .ex-selection, .example-terminal .ex-chip-selected, .example-terminal .ex-activity-selected { color: HighlightText; background: Highlight; forced-color-adjust: none; }
+  .ex-activity-selected .ex-dim, .ex-activity-selected .ex-success { color: inherit !important; }
   .example-scrollbar { display: none; }
 }
 

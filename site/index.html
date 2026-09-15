@@ -57,7 +57,7 @@
           <p class="hero-description">See what your agents see. Follow every tool call. Shape the way they work.<br class="desktop-break"> magi-code puts the whole coding workflow within reach.</p>
           <div class="hero-actions">
             <a class="button button-primary" href="#install">Enter Mission Control <span aria-hidden="true">→</span></a>
-            <a class="button button-secondary" href="#features">Explore the harness <span aria-hidden="true">↓</span></a>
+            <a class="button button-secondary" href="#activity-tree">Explore Activity Tree <span aria-hidden="true">↓</span></a>
           </div>
           <div class="hero-specs"><span>Written in Rust</span><span>Bring your own model</span><span>Local-first sessions</span></div>
         </div>
@@ -159,8 +159,72 @@
         <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">01 /</span> Visibility</p><h2 id="visibility-title">Less guessing.<br><span class="accent-text">More seeing.</span></h2></div><p>Not just a stream of answers. A clear view of the steps, context, and changes behind them.</p></div>
         <div class="example-controls"><p>HTML excerpts in Catppuccin Mocha. Sample content, real TUI structure.</p><label><input id="example-contrast" type="checkbox"> Higher-contrast examples</label></div>
         <div class="visibility-grid">
-          <article class="showcase-card activity-card" data-reveal>
-            <div class="card-copy"><span class="card-kicker">TRANSCRIPT + ACTIVITY</span><h3>Every tool has a story.</h3><p>Individual tool cards keep the transcript legible. Open the optional Activity panel to inspect turn-by-turn calls, submitted parameters, and captured output.</p></div>
+          <article class="showcase-card activity-card" id="activity-tree" aria-labelledby="activity-title" data-reveal>
+            <div class="card-copy"><span class="card-kicker">ACTIVITY TREE</span><h3 id="activity-title">Follow the work.<br>Open the details.</h3><p>Go from a tool call to what went into it—and what came back. Activity Tree keeps the steps in view; Selected Activity Detail lets you inspect the status, submitted parameters, and captured output.</p></div>
+            <div class="activity-walkthrough">
+              <div class="activity-step">
+                <figure class="tui-example">
+                  <figcaption>1. Select an activity <span>Static · synthetic example</span></figcaption>
+                  <div class="example-scroll" tabindex="0" role="region" aria-label="Activity Tree example with bash npm test selected, scroll horizontally on small screens">
+                    <div class="example-terminal example-activity">
+                      <div class="example-pane example-pane-active">
+                        <div class="example-pane-title">Activity Tree</div>
+                        <pre><span class="ex-dim">12:03:10 •</span> <span class="ex-success">✓</span> read src/session.ts
+<span class="ex-dim">12:03:12 •</span> <span class="ex-success">✓</span> read src/routes.ts
+<span class="ex-dim">12:03:14 •</span> <span class="ex-success">✓</span> hash_edit src/session.ts
+<span class="ex-activity-selected"><span class="ex-dim">12:03:18 •</span> <span class="ex-success">✓</span> bash npm test</span></pre>
+                        <div class="example-scrollbar" aria-hidden="true"><span>↑</span><i></i><span>↓</span></div>
+                      </div>
+                    </div>
+                  </div>
+                </figure>
+                <div class="activity-step-copy">
+                  <p><strong>One row. The call behind it.</strong> In Mission Control, click a row—or select it with <kbd>↑</kbd> / <kbd>↓</kbd> and press <kbd>Enter</kbd>—to open a separate detail modal.</p>
+                  <p>Expand <strong>Metadata / Params</strong> to inspect inputs and result metadata. It starts collapsed; this example shows it expanded.</p>
+                  <p><kbd>Esc</kbd> closes the detail and returns you to the tree.</p>
+                  <a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/mission-control-tui.md#inspect-complete-tool-output">Inside Mission Control <span aria-hidden="true">↗</span></a>
+                </div>
+              </div>
+              <figure class="tui-example">
+                <figcaption>2. Inspect its details <span>Expanded metadata · synthetic excerpt</span></figcaption>
+                <div class="example-scroll" tabindex="0" role="region" aria-label="Selected Activity Detail example for bash npm test, scroll horizontally on small screens">
+                  <div class="example-terminal example-activity-detail">
+                    <div class="example-pane">
+                      <div class="example-pane-title">Selected Activity Detail</div>
+                      <span class="example-modal-close">Esc close</span>
+                      <pre>Status: SUCCESS
+Tool • bash • bash npm test
+─
+<b>▾ Metadata / Params</b>
+{
+  <span class="ex-accent">"metadata"</span>: {
+    <span class="ex-accent">"exit_code"</span>: <span class="ex-warning">0</span>,
+    <span class="ex-accent">"timed_out"</span>: <span class="ex-warning">false</span>
+  },
+  <span class="ex-accent">"params"</span>: {
+    <span class="ex-accent">"command"</span>: <span class="ex-success">"npm test"</span>,
+    <span class="ex-accent">"intent"</span>: <span class="ex-success">"Verify session restore"</span>
+  }
+}
+─
+<b>Sanitized Output:</b>
+stdout:
+✓ restores saved sessions
+✓ rejects expired sessions
+2 tests passed
+
+stderr:</pre>
+                      <div class="example-scrollbar" aria-hidden="true"><span>↑</span><i></i><span>↓</span></div>
+                      <span class="example-modal-footer">Up/Down · PageUp/PageDown scroll</span>
+                    </div>
+                  </div>
+                </div>
+              </figure>
+            </div>
+            <p class="fine-print card-note">Two sequential views, not simultaneous TUI panes. Detail excerpt shortened for space; captured output remains subject to each tool’s limits, with credential redaction and terminal-control sanitization.</p>
+          </article>
+          <article class="showcase-card transcript-card" data-reveal>
+            <div class="card-copy"><span class="card-kicker">TOOL TRANSCRIPT</span><h3>Every tool has a story.</h3><p>Individual tool cards keep the conversation legible. See what was read and what changed, then use Activity Tree when you want to look closer.</p></div>
             <figure class="tui-example">
               <figcaption>Transcript cards <span>Static · synthetic example</span></figcaption>
               <div class="example-scroll" tabindex="0" role="region" aria-label="Tool transcript example, scroll horizontally on small screens">
@@ -179,24 +243,7 @@
                 </div>
               </div>
             </figure>
-            <details class="example-disclosure">
-              <summary>Show an Activity Tree excerpt</summary>
-              <figure class="tui-example">
-                <figcaption>Activity Tree <span>Static · synthetic example</span></figcaption>
-                <div class="example-scroll" tabindex="0" role="region" aria-label="Activity Tree example, scroll horizontally on small screens">
-                  <div class="example-terminal example-activity">
-                    <div class="example-pane">
-                      <div class="example-pane-title">Activity Tree</div>
-                      <pre><span class="ex-dim">12:03:10 •</span> <span class="ex-success">✓</span> read src/session.ts
-<span class="ex-dim">12:03:12 •</span> <span class="ex-success">✓</span> read src/routes.ts</pre>
-                      <div class="example-scrollbar" aria-hidden="true"><span>↑</span><i></i><span>↓</span></div>
-                    </div>
-                  </div>
-                </div>
-              </figure>
-              <p>In the TUI, Enter opens Selected Activity Detail. Parameters live under “Metadata / Params,” separate from the transcript card.</p>
-            </details>
-            <a class="text-link card-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/mission-control-tui.md">Inside Mission Control <span aria-hidden="true">↗</span></a>
+            <p class="fine-print card-note">Compact in the transcript. Inspectable in Activity Tree.</p>
           </article>
           <article class="showcase-card files-card" data-reveal>
             <div class="card-copy"><span class="card-kicker">SESSION FILES</span><h3>What’s entering context?</h3><p>See the files your agent reads, writes, and edits through the dedicated file tools—including subagent activity. You might learn something about how it works.</p></div>
