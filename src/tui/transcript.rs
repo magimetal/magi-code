@@ -50,6 +50,13 @@ pub(crate) struct CachedTranscriptScrollbarRows {
     pub(crate) exact: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TranscriptScrollAnchor {
+    pub(crate) entry_index: usize,
+    pub(crate) row: usize,
+    pub(crate) scrollback_rows: usize,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct CachedTranscriptHistoryIndex {
     pub(crate) generation: u64,
@@ -61,6 +68,7 @@ pub(crate) struct CachedTranscriptHistoryIndex {
     pub(crate) next_entry: usize,
     // Newest first; cumulative heights allow binary searches from the bottom.
     pub(crate) blocks: Vec<Arc<CachedTranscriptVisualBlock>>,
+    pub(crate) entry_indices: Vec<usize>,
     pub(crate) cumulative_rows: Vec<usize>,
 }
 

@@ -72,11 +72,10 @@ pub(in crate::tui) fn visible_transcript_lines(
         selection.pane == TuiPane::Transcript && selection.byte_range().is_some()
     });
 
-    let visible = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+    let visible = crate::tui::transcript_cards::visible_anchored_scrollback_visual_lines(
         state,
         width,
         visible_rows,
-        state.transcript_scroll_offset(),
     );
     let mut line_start_row = -(visible.scroll_offset as isize);
     let mut image_rows = Vec::new();

@@ -312,6 +312,7 @@ pub(crate) struct MissionControlState {
     pub(crate) detail_scroll_offset: Cell<usize>,
     pub(crate) detail_metadata_expanded: bool,
     pub(crate) transcript_tail_distance: Cell<usize>,
+    pub(crate) transcript_scroll_anchor: Cell<Option<transcript::TranscriptScrollAnchor>>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) active_assistant_text: String,
@@ -491,10 +492,13 @@ impl MissionControlState {
             self.detail_scroll_offset.set(offset);
             return;
         }
-        let offset = offset.min(usize::from(u16::MAX));
         if std::ptr::eq(view, &self.scroll_views.transcript) {
             self.transcript_tail_distance.set(offset);
+            if offset == 0 {
+                self.transcript_scroll_anchor.set(None);
+            }
         }
+        let offset = offset.min(usize::from(u16::MAX));
         view.borrow_mut()
             .set_offset(Position::new(0, offset as u16));
     }

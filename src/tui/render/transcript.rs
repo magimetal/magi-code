@@ -334,6 +334,105 @@ mod tests {
     }
 
     #[test]
+    fn transcript_scrollback_stays_put_until_user_returns_to_bottom() {
+        use crate::output::OutputEvent;
+
+        for (streaming, entries) in [(false, 40), (false, 500), (true, 40)] {
+            let mut state = MissionControlState::default();
+            for index in 0..entries {
+                let text = format!("line {index}\n");
+                state.apply_output_event(&if streaming {
+                    OutputEvent::AssistantDelta { text }
+                } else {
+                    OutputEvent::UserPrompt { text }
+                });
+            }
+            let area = Rect::new(0, 0, 60, 12);
+            let text_area =
+                crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+            let width = transcript_scroll_view_content_width(text_area);
+            let mut terminal =
+                ratatui::Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            let mut draw = |state: &MissionControlState| {
+                terminal
+                    .draw(|frame| draw_transcript(frame, area, state))
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                (text_area.y..text_area.bottom())
+                    .map(|y| {
+                        (text_area.x..text_area.x + width)
+                            .map(|x| buffer[(x, y)].symbol())
+                            .collect::<String>()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            draw(&state);
+            assert!(state.scroll_transcript_up_by(8, text_area.height, width));
+            let paused = draw(&state);
+            let append = |state: &mut MissionControlState| {
+                state.apply_output_event(&if streaming {
+                    OutputEvent::AssistantDelta {
+                        text: "new output\n".into(),
+                    }
+                } else {
+                    OutputEvent::UserPrompt {
+                        text: "new output".into(),
+                    }
+                });
+            };
+            for _ in 0..3 {
+                append(&mut state);
+                assert_eq!(draw(&state), paused, "streaming={streaming}");
+            }
+            if !streaming {
+                let text = "completed answer\n".repeat(20);
+                state.apply_output_event(&OutputEvent::AssistantDelta { text: text.clone() });
+                assert_eq!(draw(&state), paused);
+                state.apply_output_event(&OutputEvent::AssistantComplete { text });
+                assert_eq!(draw(&state), paused);
+            }
+            assert!(state.scroll_transcript_down_by(1, text_area.height, width));
+            let partially_scrolled = draw(&state);
+            assert_ne!(partially_scrolled, paused);
+            append(&mut state);
+            assert_eq!(draw(&state), partially_scrolled);
+
+            assert!(state.scroll_transcript_down_by(u16::MAX, text_area.height, width));
+            draw(&state);
+            append(&mut state);
+            let following = draw(&state);
+            assert_eq!(state.transcript_scroll_offset(), 0);
+            assert!(following.iter().any(|line| line.contains("new output")));
+            assert_ne!(following, partially_scrolled);
+        }
+    }
+
+    #[test]
+    fn transcript_resize_does_not_resume_paused_scrolling() {
+        use crate::output::OutputEvent;
+        use crate::tui::transcript_projection::visible_transcript_lines;
+
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: (0..40).map(|index| format!("line {index}\n")).collect(),
+        });
+        visible_transcript_lines(&state, 60, 8);
+        assert!(state.scroll_transcript_up_by(8, 8, 60));
+        visible_transcript_lines(&state, 60, 8);
+
+        // Temporarily fitting all content is not a user scroll to the bottom.
+        visible_transcript_lines(&state, 60, 200);
+        let paused = visible_transcript_lines(&state, 60, 8).lines;
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "more output\n".repeat(20),
+        });
+        assert_eq!(visible_transcript_lines(&state, 60, 8).lines, paused);
+        assert!(state.scroll_transcript_down_by(u16::MAX, 8, 60));
+        visible_transcript_lines(&state, 60, 8);
+        assert_eq!(state.transcript_scroll_offset(), 0);
+    }
+
+    #[test]
     fn transcript_widget_offset_is_projection_origin_not_tail_distance() {
         let mut state = MissionControlState::default();
         for index in 0..20 {

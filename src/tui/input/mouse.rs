@@ -762,11 +762,10 @@ fn subagent_card_target(
     {
         return None;
     }
-    let visible = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+    let visible = crate::tui::transcript_cards::visible_anchored_scrollback_visual_lines(
         state,
         content_width,
         area.height,
-        state.transcript_scroll_offset(),
     );
     let mut visual_row =
         usize::from(mouse.row.saturating_sub(area.y)).saturating_add(visible.scroll_offset);

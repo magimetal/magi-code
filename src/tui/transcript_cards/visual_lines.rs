@@ -383,17 +383,43 @@ pub(crate) fn visible_visual_lines_windowed(
     }
 }
 
+pub(crate) fn visible_anchored_scrollback_visual_lines(
+    state: &MissionControlState,
+    width: u16,
+    visible_rows: u16,
+) -> VisibleTranscriptVisualLines {
+    scrollback_visual_lines(
+        state,
+        width,
+        visible_rows,
+        state.transcript_scroll_offset(),
+        true,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn visible_scrollback_visual_lines(
     state: &MissionControlState,
     width: u16,
     visible_rows: u16,
     scrollback_rows: usize,
 ) -> VisibleTranscriptVisualLines {
+    scrollback_visual_lines(state, width, visible_rows, scrollback_rows, false)
+}
+
+fn scrollback_visual_lines(
+    state: &MissionControlState,
+    width: u16,
+    visible_rows: u16,
+    mut scrollback_rows: usize,
+    anchor_viewport: bool,
+) -> VisibleTranscriptVisualLines {
     let width = width.max(1);
     let visible_rows = usize::from(visible_rows);
-    let target_rows = visible_rows
-        .saturating_add(scrollback_rows)
-        .saturating_add(usize::from(TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS));
+    let anchor = state
+        .transcript_scroll_anchor
+        .get()
+        .filter(|_| anchor_viewport && scrollback_rows > 0);
     if state.transcript.is_empty() {
         return visible_visual_lines_windowed(state, width, 0, visible_rows as u16);
     }
@@ -423,19 +449,41 @@ pub(crate) fn visible_scrollback_visual_lines(
             ..Default::default()
         })
     };
-    let mut collected_rows = index.cumulative_rows.last().copied().unwrap_or(1);
-    if collected_rows < target_rows {
-        for span in project_card_spans_reverse_from(state, index.next_entry) {
-            let block = cached_card_visual_block(state, &span, width);
-            collected_rows = collected_rows.saturating_add(block.rows);
-            index.next_entry = span.first_entry_index;
-            index.blocks.push(block);
-            index.cumulative_rows.push(collected_rows);
-            if collected_rows >= target_rows {
-                break;
-            }
+    if let Some(anchor) = anchor {
+        let local_entry = state.transcript_local_index(anchor.entry_index);
+        let target_entry = local_entry.unwrap_or(0);
+        extend_history_index(state, width, &mut index, 0, target_entry);
+        let block_index = index
+            .entry_indices
+            .partition_point(|&entry| entry > target_entry);
+        if let Some(block) = index.blocks.get(block_index) {
+            let row = if local_entry.is_some() {
+                anchor.row.min(block.rows.saturating_sub(1))
+            } else {
+                0
+            };
+            let anchored_scrollback = index.cumulative_rows[block_index]
+                .saturating_sub(row)
+                .saturating_sub(visible_rows);
+            // Apply user movement relative to the last painted row, not a growing tail.
+            scrollback_rows = if scrollback_rows >= anchor.scrollback_rows {
+                anchored_scrollback.saturating_add(scrollback_rows - anchor.scrollback_rows)
+            } else {
+                anchored_scrollback.saturating_sub(anchor.scrollback_rows - scrollback_rows)
+            };
         }
     }
+    let target_rows = visible_rows
+        .saturating_add(scrollback_rows)
+        .saturating_add(usize::from(TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS));
+    extend_history_index(
+        state,
+        width,
+        &mut index,
+        target_rows,
+        state.transcript.len(),
+    );
+    let collected_rows = index.cumulative_rows.last().copied().unwrap_or(1);
     let reached_start = index.next_entry == 0;
     let consumed_source_rows = state.transcript.len().saturating_sub(index.next_entry);
     let scrollback_rows = scrollback_rows.min(collected_rows.saturating_sub(visible_rows));
@@ -453,6 +501,27 @@ pub(crate) fn visible_scrollback_visual_lines(
         index.cumulative_rows[end - 1]
     };
     let blocks = index.blocks[start..end].to_vec();
+    if anchor_viewport && visible_rows > 0 {
+        // Resizing or shrinking content must not resume following without user input.
+        let stored_scrollback = scrollback_rows.max(usize::from(
+            anchor.is_some_and(|anchor| anchor.scrollback_rows > 0),
+        ));
+        state.transcript_tail_distance.set(stored_scrollback);
+        let top_from_tail = visible_rows.saturating_add(scrollback_rows);
+        let block_index = index
+            .cumulative_rows
+            .partition_point(|&rows| rows < top_from_tail)
+            .min(index.blocks.len().saturating_sub(1));
+        state
+            .transcript_scroll_anchor
+            .set(index.entry_indices.get(block_index).and_then(|&entry| {
+                Some(transcript::TranscriptScrollAnchor {
+                    entry_index: state.transcript_absolute_index(entry)?,
+                    row: index.cumulative_rows[block_index].saturating_sub(top_from_tail),
+                    scrollback_rows: stored_scrollback,
+                })
+            }));
+    }
     state
         .transcript_cache
         .borrow_mut()
@@ -509,6 +578,31 @@ pub(crate) fn visible_scrollback_visual_lines(
     visible.scrollbar = TranscriptScrollbarMetrics::new(total_rows, position, viewport_length);
     visible
 }
+
+fn extend_history_index(
+    state: &MissionControlState,
+    width: u16,
+    index: &mut transcript::CachedTranscriptHistoryIndex,
+    target_rows: usize,
+    target_entry: usize,
+) {
+    let mut collected_rows = index.cumulative_rows.last().copied().unwrap_or(1);
+    if collected_rows >= target_rows && index.next_entry <= target_entry {
+        return;
+    }
+    for span in project_card_spans_reverse_from(state, index.next_entry) {
+        let block = cached_card_visual_block(state, &span, width);
+        collected_rows = collected_rows.saturating_add(block.rows);
+        index.next_entry = span.first_entry_index;
+        index.entry_indices.push(span.first_entry_index);
+        index.blocks.push(block);
+        index.cumulative_rows.push(collected_rows);
+        if collected_rows >= target_rows && index.next_entry <= target_entry {
+            break;
+        }
+    }
+}
+
 fn append_visible_visual_line(
     line: TranscriptVisualLine,
     width: u16,

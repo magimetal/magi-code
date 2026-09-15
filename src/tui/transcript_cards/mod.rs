@@ -17,10 +17,12 @@ pub(crate) use projection::{
 pub(crate) use visual_lines::{
     TranscriptHitTarget, TranscriptVisualLine, VisibleTranscriptLines, activity_card_visual_lines,
     activity_viewer_notice_visual_line, cached_visual_rows, rendered_line_text,
-    visible_scrollback_visual_lines, visual_line_rows,
+    visible_anchored_scrollback_visual_lines, visual_line_rows,
 };
 #[cfg(test)]
-pub(crate) use visual_lines::{cached_visual_lines_ref, visual_lines};
+pub(crate) use visual_lines::{
+    cached_visual_lines_ref, visible_scrollback_visual_lines, visual_lines,
+};
 #[cfg(test)]
 pub(crate) use visual_lines::{
     reset_visual_cache_counters_for_test, visual_block_rebuild_count_for_test,
