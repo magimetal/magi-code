@@ -556,28 +556,29 @@ fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
 }
 
 #[test]
-fn shift_enter_inserts_newline_at_cursor_and_plain_enter_submits_multiline_prompt() {
-    let mut state = MissionControlState {
-        prompt_editor: crate::tui::state::PromptEditor::new("helloworld", "hello".len()),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
+fn newline_shortcuts_insert_at_cursor_and_plain_enter_submits_multiline_prompt() {
+    for newline_key in [
+        modified_key(KeyCode::Enter, KeyModifiers::SHIFT),
+        modified_key(KeyCode::Char('j'), KeyModifiers::CONTROL),
+        modified_key(KeyCode::Enter, KeyModifiers::CONTROL),
+    ] {
+        let mut state = MissionControlState {
+            prompt_editor: crate::tui::state::PromptEditor::new("helloworld", "hello".len()),
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
 
-    assert!(matches!(
-        handle_key_with_viewport(
-            modified_key(KeyCode::Enter, KeyModifiers::SHIFT),
-            &mut state,
-            None,
-            &[]
-        ),
-        InputAction::None
-    ));
-    assert_eq!(state.prompt_plain_text(), "hello\nworld");
-    assert_eq!(state.prompt_cursor(), "hello\n".len());
+        assert!(matches!(
+            handle_key_with_viewport(newline_key, &mut state, None, &[]),
+            InputAction::None
+        ));
+        assert_eq!(state.prompt_plain_text(), "hello\nworld", "{newline_key:?}");
+        assert_eq!(state.prompt_cursor(), "hello\n".len());
 
-    match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
-        InputAction::Submit(prompt) => assert_eq!(prompt, "hello\nworld"),
-        _ => panic!("expected submit"),
+        match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
+            InputAction::Submit(prompt) => assert_eq!(prompt, "hello\nworld"),
+            _ => panic!("expected submit"),
+        }
     }
 }
 

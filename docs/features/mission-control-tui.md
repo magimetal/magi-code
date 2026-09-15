@@ -52,7 +52,9 @@ Only `/reset` is available inside the modal. Reset retains the old history and w
 
 ### Prompt editing and paste
 
-`Enter` submits and `Shift-Enter` inserts a newline. Autocomplete and modals take precedence over editing. The prompt grows from 1 to 5 visual rows. Use cursor keys for longer prompts: mouse-wheel events over Prompt do nothing.
+`Enter` submits; `Shift-Enter`, `Ctrl-J`, and `Ctrl-Enter` insert a newline. **Use `Ctrl-J` as the portable fallback.** Some terminals send `Shift-Enter` and `Ctrl-Enter` as plain `Enter`, which submits instead. This also affects WSL when its host terminal or an intervening multiplexer does not preserve these modifiers.
+
+Autocomplete and modals take precedence over editing. The prompt grows from 1 to 5 visual rows. Use cursor keys for longer prompts: mouse-wheel events over Prompt do nothing.
 
 Paste normalizes CRLF and lone CR to `\n`, keeps tabs/newlines, and strips other C0 controls, `ESC`, and `DEL`. Explicit `Crossterm Event::Paste` and the Windows text-burst fallback use the same policy. At least 3 logical lines or more than 800 UTF-8 bytes collapse to `[Pasted #N · X lines]`. Slash-leading text after optional whitespace and bang-leading text stay ordinary text so commands still work. Thresholds are fixed, not configurable.
 
@@ -110,7 +112,7 @@ Chips prefer configured agent names, falling back to task identity. The selectio
 
 The viewer's bottom prompt uses the primary prompt's styling and keyboard editor, including selection, undo/redo, multiline input, and collapsed paste. Each task keeps a separate draft. Autocomplete offers only `$skill` tags; slash commands are rejected, and a leading `!` is literal steering text, never a shell command. Mouse editing is not supported in this prompt.
 
-- `Enter` queues steering for the selected active child, or accepts visible autocomplete; `Shift-Enter` inserts a newline.
+- `Enter` queues steering for the selected active child, or accepts visible autocomplete; `Shift-Enter`, `Ctrl-J`, and `Ctrl-Enter` insert a newline, with the same terminal compatibility limits as the primary prompt.
 - `Alt-C` recalls that child's pending steering before any existing draft. If none is pending, it requests cancellation of that child, not the primary run or sibling tasks. A busy injection or oversized recall leaves the queue and draft intact.
 - `Esc` closes the viewer. `Tab` / `Shift-Tab` switch sibling tabs.
 - `PgUp` / `PgDn` and the mouse wheel scroll output. While the prompt is editable, arrow keys belong to the editor, not output scrolling or tab switching. Clicking sibling tabs switches tasks.
@@ -165,7 +167,8 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | Key | Action |
 | --- | --- |
 | `Enter` | Submit from Prompt, queue during startup, or accept visible autocomplete. |
-| `Shift-Enter` | Insert a newline. |
+| `Shift-Enter` / `Ctrl-Enter` | Insert a newline when the terminal preserves modifiers; otherwise use `Ctrl-J`. |
+| `Ctrl-J` | Insert a newline (portable fallback). |
 | `Left` / `Right` | Move the prompt cursor by character. |
 | `Up` / `Down` | Move cursor vertically in Prompt; otherwise move selection/scroll by focused pane or modal. |
 | Mouse wheel over Prompt | Ignored; use cursor keys. |
