@@ -37,6 +37,30 @@ fn autocomplete_enter_accepts_when_visible_without_submitting() {
 }
 
 #[test]
+fn newline_shortcuts_insert_without_accepting_visible_autocomplete() {
+    for newline_key in [
+        modified_key(KeyCode::Enter, KeyModifiers::SHIFT),
+        modified_key(KeyCode::Char('j'), KeyModifiers::CONTROL),
+        modified_key(KeyCode::Enter, KeyModifiers::CONTROL),
+    ] {
+        let mut state = MissionControlState {
+            prompt_editor: crate::tui::state::PromptEditor::new("/n", 2),
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&autocomplete_candidates());
+        assert!(state.autocomplete_visible());
+
+        assert!(matches!(
+            handle_key_with_candidates(newline_key, &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.prompt_plain_text(), "/n\n", "{newline_key:?}");
+        assert!(!state.autocomplete_visible());
+    }
+}
+
+#[test]
 fn autocomplete_arrows_navigate_when_visible_and_move_cursor_when_hidden() {
     let mut state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new("/q", 2),
