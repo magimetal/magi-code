@@ -139,6 +139,8 @@ impl RotatingTokenEndpoint {
                     }
                     Err(error) => panic!("accept token request: {error}"),
                 };
+                // Accepted sockets inherit nonblocking mode on macOS.
+                stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(WAIT)).unwrap();
                 stream.set_write_timeout(Some(WAIT)).unwrap();
                 let form = read_refresh_form(&mut stream);

@@ -2795,7 +2795,8 @@ mod tests {
     #[test]
     fn disabled_skill_settings_default_and_preserve_unknown_fields() {
         let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
@@ -2882,7 +2883,8 @@ mod tests {
     #[test]
     fn disabled_skill_settings_empty_list_omitted() {
         let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
         assert!(disabled_skill_names(&paths).unwrap().is_empty());
         set_skill_disabled(&paths, "review", true).unwrap();
         set_skill_disabled(&paths, "review", false).unwrap();

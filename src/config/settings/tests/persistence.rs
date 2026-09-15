@@ -97,7 +97,8 @@ fn settings_updates_report_write_decisions_for_global_and_project_files() {
 #[test]
 fn settings_schema_generation_writes_state_schema_with_core_properties() {
     let temp = tempfile::TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(&paths.state).unwrap();
 
     ensure_settings_schema_files(&paths).unwrap();
@@ -344,7 +345,8 @@ fn settings_schema_setup_preserves_existing_settings_without_adding_metadata() {
 #[test]
 fn startup_schema_maintenance_creates_and_reuses_missing_settings() {
     let temp = tempfile::TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir_all(&paths.state).unwrap();
 
@@ -753,7 +755,8 @@ fn upsert_custom_provider_rejects_invalid_config_without_write() {
 #[test]
 fn settings_read_defaults_only_when_file_is_missing() {
     let temp = tempfile::TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     assert_eq!(read_settings(&paths).unwrap(), Settings::default());
     fs::create_dir_all(&paths.root).unwrap();
     fs::create_dir(&paths.settings_file).unwrap();

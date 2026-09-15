@@ -1360,9 +1360,27 @@ fn diff_gutters_keep_old_and_new_identities_when_scrolled() {
             },
         })
         .collect();
-    state
-        .diff
-        .apply_snapshot(Arc::new(PreparedSnapshot::new(snapshot, None)));
+    let cancellation = crate::cancellation::AgentCancellation::default();
+    let mut cache = projection::ProjectionCache::default();
+    let mut prepared =
+        PreparedSnapshot::prepare(snapshot.clone(), None, None, &cancellation, &mut cache).unwrap();
+    // The worker resumes time-sliced highlighting; gutter colors require its completed result.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while prepared.highlighting_pending {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "highlighting timed out"
+        );
+        prepared = PreparedSnapshot::prepare(
+            snapshot.clone(),
+            Some(&prepared),
+            None,
+            &cancellation,
+            &mut cache,
+        )
+        .unwrap();
+    }
+    state.diff.apply_snapshot(Arc::new(prepared));
     state.diff.focus = 3;
     state.diff.diff_row = 252;
     let area = Rect::new(0, 0, 120, 7);

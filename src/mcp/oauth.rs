@@ -947,6 +947,14 @@ Connection: close
                 while !thread_stop.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            // Accepted sockets inherit nonblocking mode on macOS.
+                            stream.set_nonblocking(false).unwrap();
+                            stream
+                                .set_read_timeout(Some(Duration::from_secs(5)))
+                                .unwrap();
+                            stream
+                                .set_write_timeout(Some(Duration::from_secs(5)))
+                                .unwrap();
                             handle_loopback_request(&mut stream, &thread_base, mode);
                         }
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
