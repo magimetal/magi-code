@@ -1767,6 +1767,69 @@ fn skills_modal_mouse_blocks_fallthrough() {
     assert_eq!(state.transcript_scroll_offset(), 0);
 }
 
+#[test]
+fn skills_modal_mouse_wheel_scrolls_view_without_moving_selection() {
+    let mut state = state::MissionControlState::default();
+    state.open_skills_modal(
+        (0..20)
+            .map(|index| state::SkillToggleRow {
+                name: format!("skill-{index}"),
+                source: "test".to_string(),
+                enabled: true,
+            })
+            .collect(),
+        input::DEFAULT_PICKER_VISIBLE_ROWS as usize,
+    );
+    let terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let list_area = render::skills_modal_list_area(terminal_area).unwrap();
+
+    let result = handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::ScrollDown,
+            list_area.x,
+            list_area.y,
+        ),
+        terminal_area,
+        &mut state,
+    );
+
+    assert!(result.changed);
+    assert_eq!(state.modals.skills_modal.as_ref().unwrap().selected, 0);
+    assert!(state.scroll_offset(&state.scroll_views.skills_modal) > 0);
+}
+
+#[test]
+fn skills_modal_click_toggles_row() {
+    let mut state = state::MissionControlState::default();
+    state.open_skills_modal(
+        vec![state::SkillToggleRow {
+            name: "review".to_string(),
+            source: "test".to_string(),
+            enabled: true,
+        }],
+        input::DEFAULT_PICKER_VISIBLE_ROWS as usize,
+    );
+    let terminal_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let list_area = render::skills_modal_list_area(terminal_area).unwrap();
+
+    assert_eq!(
+        classify_mouse_input(
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left,),
+                list_area.x + 2,
+                list_area.y + 1,
+            ),
+            terminal_area,
+            &state,
+            3,
+        ),
+        input::InputCommand::action(input::InputAction::SetSkillEnabled {
+            name: "review".to_string(),
+            enabled: false,
+        })
+    );
+}
+
 fn append_mouse_subagent_card(state: &mut state::MissionControlState, batch: &str) {
     let batch_id = crate::output::ActivityId::new(batch);
     let index = state.transcript.len();

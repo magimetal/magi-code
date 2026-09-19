@@ -619,6 +619,32 @@ fn apply_scroll_command(
                 )
             }
         }
+        input::ScrollTarget::Skills => {
+            let before = ui_state.scroll_offset(&ui_state.scroll_views.skills_modal);
+            let document_rows = ui_state
+                .modals
+                .skills_modal
+                .as_ref()
+                .map(|modal| {
+                    modal
+                        .rows
+                        .chunk_by(|left, right| left.source == right.source)
+                        .map(|rows| rows.len().saturating_add(3))
+                        .sum::<usize>()
+                        .saturating_sub(1)
+                })
+                .unwrap_or(0);
+            let max_offset = document_rows.saturating_sub(usize::from(command.visible_rows));
+            let next = if command.down {
+                before
+                    .saturating_add(usize::from(command.rows))
+                    .min(max_offset)
+            } else {
+                before.saturating_sub(usize::from(command.rows))
+            };
+            ui_state.set_scroll_offset(&ui_state.scroll_views.skills_modal, next);
+            next != before
+        }
     };
     DisplayApplyResult::changed(changed)
 }

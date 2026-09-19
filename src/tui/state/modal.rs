@@ -42,6 +42,26 @@ fn picker_selection_after_move(
     keep_picker_selection_visible(selected, item_count, visible_rows, &mut offset);
     (selected, offset)
 }
+
+fn skill_row_visual_position(rows: &[SkillToggleRow], selected: usize) -> (usize, usize) {
+    let mut visual_row: usize = 0;
+    let mut previous_source: Option<&str> = None;
+    let mut selected_visual_row: usize = 0;
+    for (index, row) in rows.iter().enumerate() {
+        if previous_source != Some(row.source.as_str()) {
+            if previous_source.is_some() {
+                visual_row = visual_row.saturating_add(2);
+            }
+            visual_row = visual_row.saturating_add(1);
+            previous_source = Some(&row.source);
+        }
+        if index == selected {
+            selected_visual_row = visual_row;
+        }
+        visual_row = visual_row.saturating_add(1);
+    }
+    (selected_visual_row, visual_row.saturating_add(1))
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoginProviderEntry {
     pub(crate) id: String,
@@ -1480,16 +1500,27 @@ impl MissionControlState {
                 return false;
             };
             let before_selected = modal.selected;
-            let (selected, offset) = picker_selection_after_move(
-                modal.selected,
-                modal.rows.len(),
-                1,
-                down,
-                visible_rows,
-                before_offset,
-            );
-            modal.selected = selected;
-            (before_selected, selected, offset)
+            let last = modal.rows.len().saturating_sub(1);
+            modal.selected = if down {
+                modal.selected.saturating_add(1).min(last)
+            } else {
+                modal.selected.saturating_sub(1)
+            };
+            let (selected_visual_row, document_rows) =
+                skill_row_visual_position(&modal.rows, modal.selected);
+            let visible_rows = visible_rows.max(1);
+            let mut offset = before_offset.min(document_rows.saturating_sub(visible_rows));
+            if modal.selected == 0 {
+                offset = 0;
+            }
+            if selected_visual_row < offset {
+                offset = selected_visual_row;
+            } else if selected_visual_row >= offset.saturating_add(visible_rows) {
+                offset = selected_visual_row
+                    .saturating_add(1)
+                    .saturating_sub(visible_rows);
+            }
+            (before_selected, modal.selected, offset)
         };
         self.set_scroll_offset(&self.scroll_views.skills_modal, offset);
         before_selected != selected

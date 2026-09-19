@@ -41,20 +41,35 @@ impl MissionControlApp {
             scope,
             SettingsListKind::Skills,
         )?;
-        Ok(self
+        let mut skill_roots =
+            crate::skills::SkillRoots::from_paths(&self.config.paths.root, &self.state.cwd);
+        skill_roots.additional_paths = self.settings.skills.additional_paths.clone();
+        let source_roots = std::iter::once(skill_roots.repo_skills)
+            .chain(skill_roots.additional_paths)
+            .chain([skill_roots.mc_skills, skill_roots.legacy_agents_skills])
+            .collect::<Vec<_>>();
+        let mut rows = self
             .discovered_skills
             .skills
             .values()
             .map(|skill| state::SkillToggleRow {
                 name: skill.name.clone(),
-                source: skill
-                    .path
-                    .parent()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_default(),
+                source: source_roots
+                    .iter()
+                    .map(std::path::PathBuf::as_path)
+                    .find(|root| skill.path.starts_with(root))
+                    .unwrap_or_else(|| skill.path.parent().unwrap_or(&skill.path))
+                    .display()
+                    .to_string(),
                 enabled: !disabled.contains(&skill.name),
             })
-            .collect())
+            .collect::<Vec<_>>();
+        rows.sort_by(|left, right| {
+            left.source
+                .cmp(&right.source)
+                .then_with(|| left.name.cmp(&right.name))
+        });
+        Ok(rows)
     }
 
     fn tool_rows_for_scope(

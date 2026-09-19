@@ -201,13 +201,13 @@ fn skills_modal_uses_actual_viewport_to_keep_selection_visible_and_clamps() {
     }
     let modal = state.modals.skills_modal.as_ref().unwrap();
     assert_eq!(modal.selected, 3);
-    assert_eq!(state.scroll_offset(&state.scroll_views.skills_modal), 2);
+    assert_eq!(state.scroll_offset(&state.scroll_views.skills_modal), 3);
 
     for _ in 0..10 {
         handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
     }
     assert_eq!(state.modals.skills_modal.as_ref().unwrap().selected, 5);
-    assert_eq!(state.scroll_offset(&state.scroll_views.skills_modal), 4);
+    assert_eq!(state.scroll_offset(&state.scroll_views.skills_modal), 5);
 
     for _ in 0..10 {
         handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]);

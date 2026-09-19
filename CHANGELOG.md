@@ -15,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Normalize OpenAI-compatible Responses history for llama.cpp and gateways: mark assistant messages as `type: message` and keep function calls paired with outputs before interstitial items.
 - Reload saved settings for future actions and refresh current Mission Control skills, autocomplete, image policy, compaction display, and subagent card layout without restarting.
+- Group `/skills` entries into source-directory cards with independent mouse scrolling and clickable enable/disable rows.
 - Show session metadata write failures in a transcript error card with the underlying redacted cause and recovery guidance instead of writing into the active terminal.
 
 ### Changed
