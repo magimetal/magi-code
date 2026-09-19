@@ -271,39 +271,25 @@ fn proposed_change_target_files(call: &ToolCall) -> Vec<String> {
 fn assess_proposed_prose_change(
     tools: Option<&ToolRuntime>,
     call: &ToolCall,
-) -> anyhow::Result<(
-    bool,
-    Option<serde_json::Value>,
-    Option<crate::bash_protection::BashRiskAssessment>,
-)> {
-    if !matches!(
-        call.name.as_str(),
-        tool_name::BASH | tool_name::HASH_EDIT | tool_name::WRITE
-    ) {
-        return Ok((true, None, None));
+) -> anyhow::Result<(bool, Option<serde_json::Value>)> {
+    if !matches!(call.name.as_str(), tool_name::HASH_EDIT | tool_name::WRITE) {
+        return Ok((true, None));
     }
     let Some(tools) = tools else {
-        return Ok((true, None, None));
+        return Ok((true, None));
     };
     let proposed_change = serde_json::to_string(&json!({
         "tool": call.name,
         "target_files": proposed_change_target_files(call),
         "arguments": call.arguments,
     }))?;
-    let assessment = if call.name == tool_name::BASH {
-        tools.assess_bash_prose_and_risk(&proposed_change)
-    } else {
-        tools
-            .assess_proposed_prose(&proposed_change)
-            .map(|assessment| assessment.map(|assessment| (assessment, None)))
-    };
+    let assessment = tools.assess_proposed_prose(&proposed_change);
     match assessment {
-        Ok(Some((assessment, bash_assessment))) => Ok((
+        Ok(Some(assessment)) => Ok((
             assessment.decision != crate::humanize_protection::HumanizeDecision::NeedsHumanizing,
             Some(assessment.metadata()),
-            bash_assessment,
         )),
-        Ok(None) => Ok((true, None, None)),
+        Ok(None) => Ok((true, None)),
         Err(_) => {
             let allowed = tools.humanize_protection_failure_allows_execution();
             Ok((
@@ -317,7 +303,6 @@ fn assess_proposed_prose_change(
                         "denied by API failure policy"
                     },
                 })),
-                None,
             ))
         }
     }
@@ -412,8 +397,7 @@ pub(crate) fn execute_tool_call(
             }
         }
     }
-    let (prose_change_allowed, humanize_protection, combined_bash_assessment) =
-        assess_proposed_prose_change(tools, &call)?;
+    let (prose_change_allowed, humanize_protection) = assess_proposed_prose_change(tools, &call)?;
     if !prose_change_allowed {
         let result = ToolResult {
             tool_name: call.name.clone(),
@@ -457,13 +441,8 @@ pub(crate) fn execute_tool_call(
         });
     }
 
-    let (bash_allowed, bash_protection_display) = request_bash_approval_if_needed(
-        tools,
-        output_sink,
-        &call,
-        &context.cancellation,
-        combined_bash_assessment,
-    )?;
+    let (bash_allowed, bash_protection_display) =
+        request_bash_approval_if_needed(tools, output_sink, &call, &context.cancellation, None)?;
     if !bash_allowed {
         let result = ToolResult {
             tool_name: call.name.clone(),
