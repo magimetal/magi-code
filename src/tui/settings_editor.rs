@@ -761,6 +761,15 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         4,
+        "internal_tooling.jev.agent_tool.enabled",
+        "  Enable agent tool",
+        Boolean,
+        s.jev.agent_tool.enabled,
+        "Allow agents to ask Jev one Choice, Score, or Noul question.",
+        "  Agent tool"
+    );
+    field!(
+        4,
         "internal_tooling.jev.bash_protection.enabled",
         "  Enable Bash protection",
         Boolean,

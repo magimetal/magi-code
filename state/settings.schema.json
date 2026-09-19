@@ -873,6 +873,7 @@
         "jev": {
           "$ref": "#/$defs/JevSettings",
           "default": {
+            "agent_tool": {},
             "bash_protection": {
               "failure_policy": "auto_approve",
               "protection_level": "relaxed"
@@ -886,9 +887,21 @@
         }
       }
     },
+    "JevAgentToolSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "JevSettings": {
       "type": "object",
       "properties": {
+        "agent_tool": {
+          "$ref": "#/$defs/JevAgentToolSettings",
+          "default": {}
+        },
         "bash_protection": {
           "$ref": "#/$defs/BashProtectionSettings",
           "default": {

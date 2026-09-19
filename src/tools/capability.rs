@@ -38,12 +38,13 @@ pub enum ToolCapability {
     Subagents,
     Web,
     AstGrep,
+    Jev,
     MagiControl,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 12] = MVP_TOOL_CAPABILITIES;
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 13] = MVP_TOOL_CAPABILITIES;
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -55,6 +56,7 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
     ToolCapability::Subagents,
     ToolCapability::Web,
     ToolCapability::AstGrep,
+    ToolCapability::Jev,
     ToolCapability::MagiControl,
 ];
 
@@ -72,6 +74,7 @@ impl ToolCapability {
             Self::Subagents => tool_name::SUBAGENTS,
             Self::Web => tool_name::WEB,
             Self::AstGrep => tool_name::AST_GREP,
+            Self::Jev => tool_name::JEV,
             Self::MagiControl => tool_name::MAGI_CONTROL,
         }
     }
@@ -126,6 +129,9 @@ impl ToolCapability {
             }
             Self::AstGrep => {
                 "**Tool Name**: `ast_grep`\nSearch source code by AST structure (operation search, the default), or inspect symbols before reading source (operation outline). Search, read-only rewrite previews, and outline are embedded; no CLI installation is needed. Search requires a nonempty pattern; omit outline-only fields or set them to null. For outline, omit pattern/rewrite or set both to null, never empty strings or placeholder patterns. Unused optional fields may be omitted or null. Outline defaults to items structure and view digest (including internal symbols), and returns bounded complete top-level entries with direct members and 1-based ranges. Narrow outline with name regex, symbol_type, items, view, and pub_members. Check partial/truncated metadata; files over byte/tree budgets are skipped. Deadlines are cooperative between bounded library calls. Project configs and custom extractors are disabled. Use grep for literal text, including comments and string contents."
+            }
+            Self::Jev => {
+                "**Tool Name**: `jev`\nAsk Jev one bounded semantic question. Choice selects one defined option; Score rates ordered descriptive levels; Noul returns probability of yes. Supply all evidence in state. Do not use for generation, factual lookup, deterministic checks, permissions, or irreversible decisions."
             }
             Self::MagiControl => {
                 "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
@@ -339,6 +345,21 @@ impl ToolCapability {
                 "x-defaultLimit": AST_GREP_DEFAULT_LIMIT,
                 "x-timeoutSeconds": AST_GREP_TIMEOUT_SECS,
                 "x-stdoutMaxBytes": AST_GREP_STDOUT_MAX_BYTES
+            }),
+            Self::Jev => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::STATE): {"type": "string", "minLength": 1, "description": "Evidence and context Jev should evaluate."},
+                    (arg_key::QUESTION): {
+                        "oneOf": [
+                            {"type":"object","properties":{"type":{"const":"choice"},"instructions":{"type":"string","minLength":1},"criteria":{"type":"object","minProperties":2,"maxProperties":255,"additionalProperties":{"type":"string"}}},"required":["type","instructions","criteria"],"additionalProperties":false},
+                            {"type":"object","properties":{"type":{"const":"score"},"instructions":{"type":"string","minLength":1},"criteria":{"type":"array","minItems":2,"maxItems":10,"items":{"type":"string"}}},"required":["type","instructions","criteria"],"additionalProperties":false},
+                            {"type":"object","properties":{"type":{"const":"noul"},"instructions":{"type":"string","minLength":1},"criteria":{"type":["object","null"],"properties":{"true":{"type":"string"},"false":{"type":"string"}},"required":["true","false"],"additionalProperties":false}},"required":["type","instructions"],"additionalProperties":false}
+                        ]
+                    }
+                },
+                "required": [arg_key::STATE, arg_key::QUESTION],
+                "additionalProperties": false
             }),
             Self::MagiControl => json!({
                 "type": "object",
