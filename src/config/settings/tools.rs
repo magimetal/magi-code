@@ -17,6 +17,7 @@ pub struct ToolSettings {
     pub ast_grep: AstGrepToolSettings,
     pub bash: BashToolSettings,
     pub subagents: SubagentsToolSettings,
+    pub magi_control: MagiControlToolSettings,
     pub disabled: Vec<String>,
 }
 
@@ -51,6 +52,8 @@ struct ToolSettingsWire {
     bash: BashToolSettings,
     #[serde(default, skip_serializing_if = "SubagentsToolSettings::is_default")]
     subagents: SubagentsToolSettings,
+    #[serde(default, skip_serializing_if = "MagiControlToolSettings::is_default")]
+    magi_control: MagiControlToolSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(!skip_serializing_if)]
     disabled: Vec<String>,
@@ -69,6 +72,7 @@ impl From<ToolSettingsWire> for ToolSettings {
             ast_grep: wire.ast_grep,
             bash: wire.bash,
             subagents: wire.subagents,
+            magi_control: wire.magi_control,
             disabled: wire.disabled,
         }
     }
@@ -87,8 +91,27 @@ impl From<&ToolSettings> for ToolSettingsWire {
             ast_grep: settings.ast_grep.clone(),
             bash: settings.bash.clone(),
             subagents: settings.subagents.clone(),
+            magi_control: settings.magi_control.clone(),
             disabled: settings.disabled.to_vec(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct MagiControlToolSettings {
+    #[serde(default = "default_true")]
+    pub compact: bool,
+}
+
+impl Default for MagiControlToolSettings {
+    fn default() -> Self {
+        Self { compact: true }
+    }
+}
+
+impl MagiControlToolSettings {
+    pub(crate) fn is_default(&self) -> bool {
+        self == &Self::default()
     }
 }
 

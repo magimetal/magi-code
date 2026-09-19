@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add `magi_control` with agent-requested compaction, automatic continuation, singleton-call enforcement, and an Internal Tooling setting that controls action availability.
+
 ### Fixed
 
 - Normalize OpenAI-compatible Responses history for llama.cpp and gateways: mark assistant messages as `type: message` and keep function calls paired with outputs before interstitial items.

@@ -302,6 +302,7 @@ pub(super) fn run(
         let persistence_degraded = output.persistence_degraded;
         let recovered_incomplete_stream = output.recovered_incomplete_stream;
         let auto_compaction_blocked_by_recovery = output.auto_compaction_blocked_by_recovery;
+        let manual_compaction_requested = output.manual_compaction_requested;
         if !combined.text.is_empty() && !output.text.is_empty() {
             combined.text.push('\n');
         }
@@ -319,8 +320,11 @@ pub(super) fn run(
         combined.persistence_degraded |= persistence_degraded;
         combined.recovered_incomplete_stream |= recovered_incomplete_stream;
         combined.auto_compaction_blocked_by_recovery |= auto_compaction_blocked_by_recovery;
+        combined.manual_compaction_requested = false;
 
-        if !auto_eligible || !compaction_limit.allows(auto_compaction_count) {
+        if !manual_compaction_requested
+            && (!auto_eligible || !compaction_limit.allows(auto_compaction_count))
+        {
             return Ok(combined);
         }
         if persistence_degraded || auto_compaction_blocked_by_recovery {
@@ -332,7 +336,7 @@ pub(super) fn run(
         cancellation.check()?;
         let session = options
             .session
-            .expect("auto-compaction eligibility requires session");
+            .ok_or_else(|| anyhow::anyhow!("magi_control compaction requires an active session"))?;
         let observed_steering = steering.as_ref().and_then(AgentSteering::reserve_collapsed);
         let candidate = observed_steering
             .as_ref()
@@ -357,7 +361,8 @@ pub(super) fn run(
             Some(&tools),
         )?;
         let max_tokens = parent_agent_for_provider.context_max_tokens();
-        if continuation_context_overflow.is_none()
+        if !manual_compaction_requested
+            && continuation_context_overflow.is_none()
             && !auto.triggered(current_tokens as u64, max_tokens as u64)
         {
             if let Some(batch) = observed_steering {
@@ -371,16 +376,20 @@ pub(super) fn run(
         }
         // Compaction does not consume this candidate; allow recall while it runs.
         drop(observed_steering);
-        let (trigger_tokens, trigger_threshold) = continuation_context_overflow
-            .as_ref()
-            .map(|(estimated, threshold, _)| (*estimated, threshold.clone()))
-            .unwrap_or_else(|| {
-                (
-                    current_tokens,
-                    auto.threshold_display()
-                        .unwrap_or_else(|| "invalid threshold".to_string()),
-                )
-            });
+        let (trigger_tokens, trigger_threshold) = if manual_compaction_requested {
+            (current_tokens, "agent-requested compaction".to_string())
+        } else {
+            continuation_context_overflow
+                .as_ref()
+                .map(|(estimated, threshold, _)| (*estimated, threshold.clone()))
+                .unwrap_or_else(|| {
+                    (
+                        current_tokens,
+                        auto.threshold_display()
+                            .unwrap_or_else(|| "invalid threshold".to_string()),
+                    )
+                })
+        };
         if let Some(sink) = options.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::CompactionTriggered {
                 current_tokens: trigger_tokens,
@@ -523,7 +532,9 @@ pub(super) fn run(
                 return Err(anyhow::anyhow!(message));
             }
         };
-        if auto.triggered(compacted_tokens as u64, max_tokens as u64) {
+        if !manual_compaction_requested
+            && auto.triggered(compacted_tokens as u64, max_tokens as u64)
+        {
             let message = "automatic compaction completed, but projected context remains at or above threshold; new checkpoint remains authoritative; no continuation was sent";
             if let Some(sink) = options.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::Diagnostic {
