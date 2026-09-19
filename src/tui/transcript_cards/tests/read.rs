@@ -39,6 +39,29 @@ fn read_card_projects_single_running_success_failure_and_selectors() {
 }
 
 #[test]
+fn read_card_shows_prompt_injection_assessment() {
+    let state = read_card_state(
+        "read-injection",
+        ActivityStatus::Success,
+        serde_json::json!({"path":"README.md"}),
+        serde_json::json!({
+            "prompt_injection_protection": {
+                "action": "annotate",
+                "source_class": "untrusted_tool_output",
+                "enforced": true,
+                "cached": true
+            }
+        }),
+        "content",
+    );
+
+    assert_eq!(
+        project_cards(&state)[0].metadata,
+        ["Jev: prompt injection: annotate · untrusted_tool_output · enforced · cached"]
+    );
+}
+
+#[test]
 fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
     let all = read_card_state(
         "read-all",
