@@ -79,9 +79,9 @@ fn model_picker_uses_draft_exclusions_and_displays_missing_selection() {
     ]));
     editor.tab = MODELS_TAB;
     editor.selected = editor
-        .models
+        .model_controls()
         .iter()
-        .position(|row| row.0 == "anthropic/disabled")
+        .position(|control| matches!(control, ModelControl::Model(index) if editor.models[*index].0 == "anthropic/disabled"))
         .unwrap()
         + 1;
     editor.key(key(KeyCode::Enter));

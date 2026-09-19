@@ -21,17 +21,36 @@ pub(crate) const TABS: &[&str] = &[
 ];
 pub(crate) const MODELS_TAB: usize = 2;
 
-pub(super) fn models_scroll_offset(selected: usize, height: u16) -> usize {
-    selected.saturating_sub(usize::from(height.max(1)))
+pub(super) fn models_scroll_offset(selected_row: usize, height: u16) -> usize {
+    selected_row
+        .saturating_add(1)
+        .saturating_sub(usize::from(height.max(1)))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ModelControl {
+    Provider { start: usize, end: usize },
+    Model(usize),
+}
+
+const REASONING_CHOICES: &[&str] = &["default", "low", "medium", "high", "x_high", "max"];
+const PROTECTION_LEVEL_CHOICES: &[&str] =
+    &["permissive", "relaxed", "balanced", "cautious", "strict"];
+const FAILURE_POLICY_CHOICES: &[&str] = &["auto_approve", "auto_deny"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChoicePicker {
+    field_index: usize,
+    selected: usize,
+    choices: &'static [&'static str],
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldType {
     Boolean,
     Number,
-    Text,
     Paths,
     Model,
+    Choice(&'static [&'static str]),
     Hidden,
 }
 
@@ -55,6 +74,7 @@ pub(crate) struct SettingsEditor {
     pub fields: Vec<SettingsField>,
     pub editing: Option<SingleLineField>,
     model_picker: Option<ModelPicker>,
+    choice_picker: Option<ChoicePicker>,
     model_choices: Vec<ModelChoice>,
     pub notice: String,
     pub busy: bool,
@@ -82,6 +102,7 @@ impl SettingsEditor {
             fields: Vec::new(),
             editing: None,
             model_picker: None,
+            choice_picker: None,
             model_choices: Vec::new(),
             notice: "Loading settings…".into(),
             busy: true,
@@ -186,8 +207,12 @@ impl SettingsEditor {
     pub fn set_catalog(&mut self, catalog: &crate::model_catalog::CatalogForUi) {
         self.model_choices = catalog.entries.iter().map(ModelChoice::from).collect();
         let selected_id = (self.tab == MODELS_TAB && self.selected > 0)
-            .then(|| self.models.get(self.selected - 1).map(|row| row.0.clone()))
-            .flatten();
+            .then(|| self.model_controls().get(self.selected - 1).copied())
+            .flatten()
+            .and_then(|control| match control {
+                ModelControl::Model(index) => self.models.get(index).map(|row| row.0.clone()),
+                ModelControl::Provider { .. } => None,
+            });
         self.models = catalog
             .entries
             .iter()
@@ -207,12 +232,15 @@ impl SettingsEditor {
         if self.tab == MODELS_TAB {
             self.selected = selected_id
                 .and_then(|id| {
-                    self.models
+                    self.model_controls()
                         .iter()
-                        .position(|row| row.0 == id)
+                        .position(|control| match control {
+                            ModelControl::Model(index) => self.models[*index].0 == id,
+                            ModelControl::Provider { .. } => false,
+                        })
                         .map(|index| index + 1)
                 })
-                .unwrap_or_else(|| self.selected.min(self.models.len()));
+                .unwrap_or_else(|| self.selected.min(self.model_controls().len()));
         }
         self.catalog_notice = catalog.notice.clone().unwrap_or_else(|| {
             if catalog.stale {
@@ -233,28 +261,88 @@ impl SettingsEditor {
             .is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(id)))
     }
 
-    fn toggle_model(&mut self) {
-        let Some((id, _)) = self.models.get(self.selected.saturating_sub(1)) else {
-            return;
-        };
-        let Some(ids) = self
-            .fields
-            .iter_mut()
-            .find(|f| f.path == "providers.catalog.disabled")
-            .and_then(|f| f.value.as_array_mut())
+    pub(super) fn model_controls(&self) -> Vec<ModelControl> {
+        let mut controls = Vec::new();
+        let mut start = 0;
+        while start < self.models.len() {
+            let provider = model_provider(&self.models[start].0);
+            let mut end = start + 1;
+            while end < self.models.len() && model_provider(&self.models[end].0) == provider {
+                end += 1;
+            }
+            controls.push(ModelControl::Provider { start, end });
+            controls.extend((start..end).map(ModelControl::Model));
+            start = end;
+        }
+        controls
+    }
+
+    pub(super) fn model_control_document_row(&self, control_index: usize) -> usize {
+        let controls = self.model_controls();
+        let providers_before = controls[..control_index.min(controls.len())]
+            .iter()
+            .filter(|control| matches!(control, ModelControl::Provider { .. }))
+            .count();
+        control_index.saturating_add(providers_before)
+    }
+
+    pub(super) fn model_control_at_document_row(&self, row: usize) -> Option<usize> {
+        (0..self.model_controls().len())
+            .find(|index| self.model_control_document_row(*index) == row)
+    }
+
+    fn toggle_selected_model_control(&mut self) {
+        let Some(control) = self
+            .model_controls()
+            .get(self.selected.saturating_sub(1))
+            .copied()
         else {
             return;
         };
-        if ids.iter().any(|v| v.as_str() == Some(id)) {
-            ids.retain(|v| v.as_str() != Some(id));
-        } else {
+        match control {
+            ModelControl::Model(index) => self.toggle_model_at(index),
+            ModelControl::Provider { start, end } => {
+                let enable = (start..end).any(|index| !self.model_enabled(&self.models[index].0));
+                for index in start..end {
+                    self.set_model_enabled_at(index, enable);
+                }
+            }
+        }
+    }
+
+    fn set_model_enabled_at(&mut self, index: usize, enabled: bool) {
+        let Some((id, _)) = self.models.get(index) else {
+            return;
+        };
+        let id = id.clone();
+        let Some(ids) = self
+            .fields
+            .iter_mut()
+            .find(|field| field.path == "providers.catalog.disabled")
+            .and_then(|field| field.value.as_array_mut())
+        else {
+            return;
+        };
+        ids.retain(|value| value.as_str() != Some(&id));
+        if !enabled {
             ids.push(json!(id));
         }
-        ids.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        ids.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    }
+    fn toggle_model_at(&mut self, index: usize) {
+        let enabled = self
+            .models
+            .get(index)
+            .is_some_and(|(id, _)| self.model_enabled(id));
+        self.set_model_enabled_at(index, !enabled);
     }
 
     pub fn key(&mut self, key: KeyEvent) -> EditorRequest {
         if self.busy {
+            return EditorRequest::None;
+        }
+        if self.choice_picker.is_some() {
+            self.choice_picker_key(key);
             return EditorRequest::None;
         }
         if self.model_picker.is_some() && self.model_picker_key(key) {
@@ -306,7 +394,7 @@ impl SettingsEditor {
             (KeyCode::Up, _) => self.selected = self.selected.saturating_sub(1),
             (KeyCode::Down, _) => {
                 let last = if self.tab == MODELS_TAB {
-                    self.models.len()
+                    self.model_controls().len()
                 } else {
                     self.visible_fields().len().saturating_sub(1)
                 };
@@ -319,7 +407,7 @@ impl SettingsEditor {
                             return EditorRequest::RefreshCatalog;
                         }
                     } else {
-                        self.toggle_model();
+                        self.toggle_selected_model_control();
                     }
                 } else {
                     self.begin_edit();
@@ -334,16 +422,57 @@ impl SettingsEditor {
         let Some(index) = self.current_index() else {
             return;
         };
-        let field = &mut self.fields[index];
-        match field.kind {
-            FieldType::Boolean => field.value = json!(!field.value.as_bool().unwrap_or(false)),
+        let kind = self.fields[index].kind;
+        match kind {
+            FieldType::Boolean => {
+                let field = &mut self.fields[index];
+                field.value = json!(!field.value.as_bool().unwrap_or(false));
+            }
             FieldType::Model => self.open_model_picker(index),
+            FieldType::Choice(choices) => self.open_choice_picker(index, choices),
             FieldType::Hidden => {}
             _ => {
                 let mut editor = SingleLineField::plain();
-                editor.set_value(value_text(&field.value));
+                editor.set_value(value_text(&self.fields[index].value));
                 self.editing = Some(editor);
             }
+        }
+    }
+
+    fn open_choice_picker(&mut self, field_index: usize, choices: &'static [&'static str]) {
+        let current = self.fields[field_index].value.as_str().unwrap_or("default");
+        let selected = choices
+            .iter()
+            .position(|choice| *choice == current)
+            .unwrap_or(0);
+        self.choice_picker = Some(ChoicePicker {
+            field_index,
+            selected,
+            choices,
+        });
+    }
+
+    fn choice_picker_key(&mut self, key: KeyEvent) {
+        let Some(picker) = self.choice_picker.as_mut() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => self.choice_picker = None,
+            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.choices.len() - 1),
+            KeyCode::Home => picker.selected = 0,
+            KeyCode::End => picker.selected = picker.choices.len() - 1,
+            KeyCode::Enter => {
+                let value = picker.choices[picker.selected];
+                self.fields[picker.field_index].value = if value == "default" {
+                    Value::Null
+                } else {
+                    json!(value)
+                };
+                self.choice_picker = None;
+                self.notice = "Draft updated. Ctrl-S saves all changed fields.".into();
+            }
+            _ => {}
         }
     }
 
@@ -426,7 +555,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     let image = &s.tools.view_image;
     let mut fields = Vec::new();
     macro_rules! field {
-        ($tab:expr, $path:literal, $label:literal, $kind:ident, $value:expr, $help:literal $(, $heading:literal)?) => {{
+        ($tab:expr, $path:literal, $label:literal, $kind:expr, $value:expr, $help:literal $(, $heading:literal)?) => {{
             let value = json!($value);
             fields.push(SettingsField {
                 path: $path,
@@ -585,7 +714,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         1,
         "agent.summarizer.reasoning",
         "Summary reasoning",
-        Text,
+        Choice(REASONING_CHOICES),
         s.summarizer.reasoning,
         "default, low, medium, high, x_high, max; blank uses default."
     );
@@ -636,7 +765,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         4,
         "internal_tooling.jev.bash_protection.protection_level",
         "  Protection level",
-        Text,
+        Choice(PROTECTION_LEVEL_CHOICES),
         s.jev.bash_protection.protection_level,
         "Used only when Jev tooling is enabled. permissive, relaxed, balanced, cautious, or strict."
     );
@@ -644,7 +773,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         4,
         "internal_tooling.jev.bash_protection.failure_policy",
         "  API failure policy",
-        Text,
+        Choice(FAILURE_POLICY_CHOICES),
         s.jev.bash_protection.failure_policy,
         "Used only when Jev tooling is enabled. auto_approve or auto_deny; defaults to auto_approve."
     );
@@ -677,7 +806,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         4,
         "internal_tooling.jev.humanize_protection.failure_policy",
         "  API failure policy",
-        Text,
+        Choice(FAILURE_POLICY_CHOICES),
         s.jev.humanize_protection.failure_policy,
         "Used only when Jev tooling is enabled. auto_approve or auto_deny; defaults to auto_deny."
     );
@@ -787,6 +916,10 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     fields
 }
 
+fn model_provider(id: &str) -> &str {
+    id.split_once('/').map_or(id, |(provider, _)| provider)
+}
+
 impl SettingsEditor {
     pub fn mouse(
         &mut self,
@@ -810,17 +943,20 @@ impl SettingsEditor {
             ..list
         };
         if list.contains(point) {
+            let controls = self.model_controls();
             match mouse.kind {
                 MouseEventKind::ScrollDown => {
-                    self.selected = (self.selected + 1).min(self.models.len())
+                    self.selected = (self.selected + 1).min(controls.len())
                 }
                 MouseEventKind::ScrollUp => self.selected = self.selected.saturating_sub(1),
                 MouseEventKind::Down(MouseButton::Left) => {
-                    let row = models_scroll_offset(self.selected, list.height)
+                    let selected_row =
+                        self.model_control_document_row(self.selected.saturating_sub(1));
+                    let document_row = models_scroll_offset(selected_row, list.height)
                         + usize::from(mouse.row - list.y);
-                    if row < self.models.len() {
-                        self.selected = row + 1;
-                        self.toggle_model();
+                    if let Some(control_index) = self.model_control_at_document_row(document_row) {
+                        self.selected = control_index + 1;
+                        self.toggle_selected_model_control();
                     }
                 }
                 _ => {}
