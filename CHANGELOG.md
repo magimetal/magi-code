@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add a standalone Bash session-audit script, reusable JSON report, and interactive HTML viewer for finding repeated shell workflows and script candidates.
+
 ## [0.84.0] - 2026-09-16
 
 ### Added
