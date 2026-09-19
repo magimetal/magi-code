@@ -75,6 +75,23 @@ fn humanize_protection_defaults_and_round_trips() {
 }
 
 #[test]
+fn completion_verification_defaults_to_disabled_observe_only() {
+    let settings: Settings = serde_json::from_value(json!({
+        "internal_tooling": {"jev": {"completion_verification": {"enabled": true}}}
+    }))
+    .unwrap();
+    let verification = settings.jev.completion_verification;
+    assert!(verification.enabled);
+    assert!(!verification.enforcement_enabled);
+    assert_eq!(verification.threshold, 0.7);
+    assert_eq!(verification.max_continuations, 1);
+    assert_eq!(
+        verification.failure_policy,
+        CompletionVerificationFailurePolicy::AcceptWithWarning
+    );
+}
+
+#[test]
 fn prompt_injection_protection_defaults_to_disabled_observe_only() {
     let settings: Settings = serde_json::from_value(json!({
         "internal_tooling": {"jev": {"prompt_injection_protection": {"enabled": true}}}

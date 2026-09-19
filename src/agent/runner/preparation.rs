@@ -263,7 +263,8 @@ fn prepare_with_codex_auth<'config>(
         skills,
         None,
     )?
-    .with_config(agent_config.clone());
+    .with_config(agent_config.clone())
+    .with_completion_verification(settings.jev.completion_verification.clone());
     let parent_agent_for_provider = AgentSession::new_with_prompt_dir_and_subagents(
         model.clone(),
         Some(&config.paths.prompts),
@@ -272,6 +273,7 @@ fn prepare_with_codex_auth<'config>(
         subagent_profiles_prompt.as_deref(),
     )?
     .with_config(agent_config)
+    .with_completion_verification(settings.jev.completion_verification.clone())
     .with_reasoning_updates(reasoning_updates_enabled(
         &selection,
         selected_custom_provider,
