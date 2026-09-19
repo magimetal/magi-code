@@ -1,7 +1,11 @@
 use crate::{config::HumanizeProtectionSettings, typesafe::TypeSafeClient};
 
-const CONTENT_INSTRUCTIONS: &str = "Does this proposed write or edit add or change code comments or documentation? Treat doc comments, README text, guides, reference prose, and user-facing explanatory documentation as documentation. Ignore code, configuration values, and string literals that are application data or interface copy.";
-const HUMANIZED_INSTRUCTIONS: &str = "Do the proposed comments or documentation follow clear, natural human writing? Answer no when they contain AI slop, inflated claims, needless jargon, vague filler, repetitive structure, stock chatbot language, or awkwardly formal phrasing. Judge only comments and documentation, not code.";
+const CONTENT_INSTRUCTIONS: &str = "Does the proposed change add, remove, or rewrite code comments or documentation prose? Evaluate the named target files and proposed content together. Patch markers and JSON wrapping describe the edit; they do not make prose into code.";
+const CONTENT_YES_CRITERIA: &str = "The change touches prose in documentation files or sections, including Markdown, README, CHANGELOG, guides, reference material, doc comments, or ordinary code comments. Replacing existing prose counts even when both removed and added lines are shown.";
+const CONTENT_NO_CRITERIA: &str = "The change contains only executable code, data, configuration, generated content, or user-interface strings, with no documentation prose or code comments added, removed, or rewritten.";
+const HUMANIZED_INSTRUCTIONS: &str = "Do the comments or documentation changed by this proposed edit follow clear, natural human writing? Judge only the changed prose, using both removed and added lines to understand the rewrite.";
+const HUMANIZED_YES_CRITERIA: &str = "The changed prose is direct, specific, natural, and free of needless jargon, vague filler, inflated claims, repetitive structure, stock chatbot language, and awkwardly formal phrasing.";
+const HUMANIZED_NO_CRITERIA: &str = "The changed prose contains AI slop, needless jargon, vague filler, inflated claims, repetitive structure, stock chatbot language, or awkwardly formal phrasing.";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct HumanizeAssessment {
@@ -51,7 +55,12 @@ impl HumanizeProtection {
     }
 
     pub(crate) fn assess(&self, proposed_change: &str) -> anyhow::Result<HumanizeAssessment> {
-        let content_probability = self.client.noul(proposed_change, CONTENT_INSTRUCTIONS)?;
+        let content_probability = self.client.noul(
+            proposed_change,
+            CONTENT_INSTRUCTIONS,
+            CONTENT_YES_CRITERIA,
+            CONTENT_NO_CRITERIA,
+        )?;
         if content_probability < self.settings.content_threshold {
             return Ok(HumanizeAssessment {
                 content_probability,
@@ -59,7 +68,12 @@ impl HumanizeProtection {
                 decision: HumanizeDecision::NoProse,
             });
         }
-        let humanized_probability = self.client.noul(proposed_change, HUMANIZED_INSTRUCTIONS)?;
+        let humanized_probability = self.client.noul(
+            proposed_change,
+            HUMANIZED_INSTRUCTIONS,
+            HUMANIZED_YES_CRITERIA,
+            HUMANIZED_NO_CRITERIA,
+        )?;
         Ok(HumanizeAssessment {
             content_probability,
             humanized_probability: Some(humanized_probability),

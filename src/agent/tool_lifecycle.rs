@@ -237,6 +237,31 @@ fn request_bash_approval_if_needed(
     Ok((allowed, Some(display)))
 }
 
+fn proposed_change_target_files(call: &ToolCall) -> Vec<String> {
+    match call.name.as_str() {
+        tool_name::WRITE => call
+            .arguments
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(|path| vec![path.to_string()])
+            .unwrap_or_default(),
+        tool_name::HASH_EDIT => call
+            .arguments
+            .get("input")
+            .and_then(serde_json::Value::as_str)
+            .map(crate::tools::hash_edit_operation_summaries)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|operation| match operation {
+                crate::tools::HashEditOperationSummary::Update { path }
+                | crate::tools::HashEditOperationSummary::Delete { path } => path,
+                crate::tools::HashEditOperationSummary::Move { path, .. } => path,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn assess_proposed_prose_change(
     tools: Option<&ToolRuntime>,
     call: &ToolCall,
@@ -247,7 +272,11 @@ fn assess_proposed_prose_change(
     let Some(tools) = tools else {
         return Ok((true, None));
     };
-    let proposed_change = serde_json::to_string(&call.arguments)?;
+    let proposed_change = serde_json::to_string(&json!({
+        "tool": call.name,
+        "target_files": proposed_change_target_files(call),
+        "arguments": call.arguments,
+    }))?;
     match tools.assess_proposed_prose(&proposed_change) {
         Ok(Some(assessment)) => Ok((
             assessment.decision != crate::humanize_protection::HumanizeDecision::NeedsHumanizing,

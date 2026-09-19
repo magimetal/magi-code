@@ -40,10 +40,19 @@ struct ScoreQuestion<'a> {
 }
 
 #[derive(Serialize)]
+struct NoulCriteria<'a> {
+    #[serde(rename = "true")]
+    yes: &'a str,
+    #[serde(rename = "false")]
+    no: &'a str,
+}
+
+#[derive(Serialize)]
 struct NoulQuestion<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
     instructions: &'a str,
+    criteria: NoulCriteria<'a>,
 }
 
 #[derive(Deserialize)]
@@ -79,7 +88,13 @@ impl TypeSafeClient {
         }
     }
 
-    pub(crate) fn noul(&self, state: &str, instructions: &str) -> anyhow::Result<f64> {
+    pub(crate) fn noul(
+        &self,
+        state: &str,
+        instructions: &str,
+        yes_criteria: &str,
+        no_criteria: &str,
+    ) -> anyhow::Result<f64> {
         let request = SystemOneRequest {
             state,
             model: "jev-latest",
@@ -88,6 +103,10 @@ impl TypeSafeClient {
                 NoulQuestion {
                     kind: "noul",
                     instructions,
+                    criteria: NoulCriteria {
+                        yes: yes_criteria,
+                        no: no_criteria,
+                    },
                 },
             )]),
         };
