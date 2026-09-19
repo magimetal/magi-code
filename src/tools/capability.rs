@@ -38,11 +38,12 @@ pub enum ToolCapability {
     Subagents,
     Web,
     AstGrep,
+    MagiControl,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 11] = MVP_TOOL_CAPABILITIES;
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 12] = MVP_TOOL_CAPABILITIES;
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 11] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -54,6 +55,7 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 11] = [
     ToolCapability::Subagents,
     ToolCapability::Web,
     ToolCapability::AstGrep,
+    ToolCapability::MagiControl,
 ];
 
 impl ToolCapability {
@@ -70,6 +72,7 @@ impl ToolCapability {
             Self::Subagents => tool_name::SUBAGENTS,
             Self::Web => tool_name::WEB,
             Self::AstGrep => tool_name::AST_GREP,
+            Self::MagiControl => tool_name::MAGI_CONTROL,
         }
     }
 
@@ -123,6 +126,9 @@ impl ToolCapability {
             }
             Self::AstGrep => {
                 "**Tool Name**: `ast_grep`\nSearch source code by AST structure (operation search, the default), or inspect symbols before reading source (operation outline). Search, read-only rewrite previews, and outline are embedded; no CLI installation is needed. Search requires a nonempty pattern; omit outline-only fields or set them to null. For outline, omit pattern/rewrite or set both to null, never empty strings or placeholder patterns. Unused optional fields may be omitted or null. Outline defaults to items structure and view digest (including internal symbols), and returns bounded complete top-level entries with direct members and 1-based ranges. Narrow outline with name regex, symbol_type, items, view, and pub_members. Check partial/truncated metadata; files over byte/tree budgets are skipped. Deadlines are cooperative between bounded library calls. Project configs and custom extractors are disabled. Use grep for literal text, including comments and string contents."
+            }
+            Self::MagiControl => {
+                "**Tool Name**: `magi_control`\nTrigger enabled internal magi-code actions. Must be the only tool call in its provider response. Use `compact` when the current operation has reached a good stopping point, a clear path remains, and a summary preserves enough context to continue. After compaction, execution automatically continues."
             }
         }
     }
@@ -333,6 +339,14 @@ impl ToolCapability {
                 "x-defaultLimit": AST_GREP_DEFAULT_LIMIT,
                 "x-timeoutSeconds": AST_GREP_TIMEOUT_SECS,
                 "x-stdoutMaxBytes": AST_GREP_STDOUT_MAX_BYTES
+            }),
+            Self::MagiControl => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::ACTION): {"type": "string", "enum": ["compact"], "description": "Internal action to run immediately."}
+                },
+                "required": [arg_key::ACTION],
+                "additionalProperties": false
             }),
         }
     }

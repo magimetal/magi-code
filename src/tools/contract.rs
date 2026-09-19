@@ -23,6 +23,7 @@ pub(crate) mod arg_key {
     pub(crate) const QUERY: &str = "query";
     pub(crate) const MODE: &str = "mode";
     pub(crate) const OPERATION: &str = "operation";
+    pub(crate) const ACTION: &str = "action";
 }
 
 pub(crate) mod display_label {
@@ -139,6 +140,7 @@ pub(crate) mod tool_name {
     pub(crate) const SUBAGENTS: &str = "subagents";
     pub(crate) const WEB: &str = "web";
     pub(crate) const AST_GREP: &str = "ast_grep";
+    pub(crate) const MAGI_CONTROL: &str = "magi_control";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];

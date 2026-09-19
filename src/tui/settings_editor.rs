@@ -11,7 +11,14 @@ pub(crate) use render::{close_control_area, draw};
 #[cfg(test)]
 mod tests;
 
-pub(crate) const TABS: &[&str] = &["Context", "Agent settings", "Models", "Tools", "Other"];
+pub(crate) const TABS: &[&str] = &[
+    "Context",
+    "Agent settings",
+    "Models",
+    "Tools",
+    "Internal Tooling",
+    "Other",
+];
 pub(crate) const MODELS_TAB: usize = 2;
 
 pub(super) fn models_scroll_offset(selected: usize, height: u16) -> usize {
@@ -608,7 +615,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         ""
     );
     field!(
-        4,
+        5,
         "automation.integrations.herdr.enabled",
         "Herdr integration",
         Boolean,
@@ -650,7 +657,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         "Choose an enabled model, or clear the image model override."
     );
     field!(
-        4,
+        5,
         "interface.tui.show_panel_on_startup",
         "Show panel on startup",
         Boolean,
@@ -659,7 +666,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         "Appearance"
     );
     field!(
-        4,
+        5,
         "interface.tui.subagent_card_rows",
         "Subagent card rows",
         Number,
@@ -667,7 +674,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         "1–50 rows; blank uses default."
     );
     field!(
-        4,
+        5,
         "interface.tui.autocomplete.respects_gitignore",
         "Autocomplete respects gitignore",
         Boolean,
@@ -699,6 +706,15 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         Number,
         s.provider_stream.subagent_semantic_progress_timeout_seconds,
         "Seconds without semantic progress; blank uses default."
+    );
+    field!(
+        4,
+        "capabilities.tools.magi_control.compact",
+        "Allow agent-requested compaction",
+        Boolean,
+        s.tools.magi_control.compact,
+        "Expose compact through magi_control. Disable to hide the action and tool from the agent.",
+        "Magi control actions"
     );
     fields
 }

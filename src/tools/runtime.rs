@@ -36,6 +36,7 @@ pub struct ToolRuntime {
     pub(super) bash_shell_expansion: bool,
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
+    pub(super) magi_control_compact: bool,
     pub(super) subdir_discovery: bool,
     pub(super) subagent_depth: usize,
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
@@ -177,6 +178,7 @@ impl ToolRuntime {
             subagents_max_depth: crate::config::clamp_subagent_max_depth(
                 settings.subagents.max_depth,
             ),
+            magi_control_compact: settings.magi_control.compact,
             subdir_discovery: false,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -331,11 +333,17 @@ impl ToolRuntime {
                     .map(|tool| tool.canonical_name().to_string()),
             );
         }
+        if !self.magi_control_compact {
+            disabled.insert(super::contract::tool_name::MAGI_CONTROL.to_string());
+        }
         Ok(disabled)
     }
 
     pub(crate) fn is_tool_disabled(&self, name: &str) -> bool {
         if self.inspection && !super::ceiling::inspection_allows(name) {
+            return true;
+        }
+        if name == super::contract::tool_name::MAGI_CONTROL && !self.magi_control_compact {
             return true;
         }
         let Ok(key) = Self::canonical_disabled_key(name) else {
@@ -394,6 +402,7 @@ impl ToolRuntime {
             bash_shell_expansion: self.bash_shell_expansion,
             subagents_absolute_paths: self.subagents_absolute_paths,
             subagents_max_depth: self.subagents_max_depth,
+            magi_control_compact: self.magi_control_compact,
             subdir_discovery: self.subdir_discovery,
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),

@@ -877,6 +877,11 @@ fn herdr_tool_name(provider_name: &str) -> &'static str {
 }
 
 pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyhow::Result<()> {
+    let reject_control_batch = run.tool_calls.len() > 1
+        && run
+            .tool_calls
+            .iter()
+            .any(|call| call.name == tool_name::MAGI_CONTROL);
     for (tool_index, call) in run.tool_calls.into_iter().enumerate() {
         run.cancellation.check()?;
         run.turn_state.register_tool_call(&call)?;
@@ -904,15 +909,51 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
             run.hook_context.for_tool_call(turn_id, message_id),
             run.cancellation.clone(),
         );
-        let outcome = execute_tool_call(
-            run.tools,
-            run.hooks,
-            run.session_persistence,
-            run.output_sink,
-            run.subdir_instruction_state.as_deref_mut(),
-            call.clone(),
-            dispatch_context,
-        )?;
+        let outcome = if reject_control_batch {
+            let result = ToolResult {
+                tool_name: call.name.clone(),
+                success: false,
+                content: "magi_control must be called alone; no tools in this batch were executed"
+                    .to_string(),
+                metadata: json!({"call_id": call.id.clone(), "batch_rejected": true}),
+                display: ToolResultDisplay::default(),
+            };
+            run.session_persistence.record_required(
+                SessionEventKind::ToolResult,
+                json!({"call_id": call.id.clone(), "result": result.clone()}),
+            )?;
+            if let Some(sink) = run.output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::ToolResult {
+                    summary: Box::new(tool_display_summary(&call, &result)),
+                    call: Box::new(display_tool_result_call(&call, &dispatch_context)),
+                    result: Box::new(result.clone()),
+                    changed_paths: Vec::new(),
+                })?;
+            }
+            ToolExecutionOutcome::Dispatched {
+                provider_result: ProviderToolResult {
+                    call_id: call.id.clone(),
+                    tool_name: call.name.clone(),
+                    success: false,
+                    output: result.content.clone(),
+                    skill_reads: Vec::new(),
+                },
+                tool_result: Box::new(result),
+                after_hook_failure: None,
+                subdir_context_items: Vec::new(),
+                after_hook_context_items: Vec::new(),
+            }
+        } else {
+            execute_tool_call(
+                run.tools,
+                run.hooks,
+                run.session_persistence,
+                run.output_sink,
+                run.subdir_instruction_state.as_deref_mut(),
+                call.clone(),
+                dispatch_context,
+            )?
+        };
         match outcome {
             ToolExecutionOutcome::Dispatched {
                 provider_result,

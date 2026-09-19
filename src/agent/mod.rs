@@ -332,6 +332,7 @@ pub struct AgentRunOutput {
     pub(crate) persistence_degraded: bool,
     pub(crate) recovered_incomplete_stream: bool,
     pub(crate) auto_compaction_blocked_by_recovery: bool,
+    pub(crate) manual_compaction_requested: bool,
 }
 
 pub(crate) fn filtered_herdr_reporter(
@@ -1556,6 +1557,9 @@ impl AgentSession {
                 &mut run,
                 &cancellation,
             ));
+            if state.output.manual_compaction_requested {
+                break;
+            }
             if let Err(error) = cancellation.check() {
                 let _ = self.record_cancelled_terminal_status(&mut state, &mut run);
                 return Err(error);
@@ -2365,6 +2369,13 @@ impl AgentSession {
         run: &mut AgentRunRequest<'run, 'sink>,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<()> {
+        let manual_compaction_requested = tool_calls.len() == 1
+            && tool_calls[0].name == crate::tools::contract::tool_name::MAGI_CONTROL
+            && tool_calls[0]
+                .arguments
+                .get("action")
+                .and_then(serde_json::Value::as_str)
+                == Some("compact");
         let tool_turn_assistant_complete = self.prepare_tool_turn_assistant_complete(state);
         let assistant_complete_error = if let Some(text) = tool_turn_assistant_complete
             && let Some(sink) = run.output_sink.as_deref_mut()
@@ -2399,6 +2410,15 @@ impl AgentSession {
             subdir_instruction_state: Some(&mut state.subdir_instruction_state),
             hook_context: state.hook_context.clone(),
         })?;
+        if manual_compaction_requested
+            && state
+                .output
+                .tool_results
+                .last()
+                .is_some_and(|result| result.success)
+        {
+            state.output.manual_compaction_requested = true;
+        }
         state.turn_state.finish_tool_iteration();
         Ok(())
     }

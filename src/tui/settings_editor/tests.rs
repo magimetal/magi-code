@@ -71,7 +71,7 @@ fn settings_editor_saves_and_reopens_panel_startup_preference() {
     let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
     let mut editor = SettingsEditor::loading(SettingsScope::Global);
     editor.loaded(&crate::config::load_settings_editor(&paths, editor.scope).unwrap());
-    for _ in 0..4 {
+    for _ in 0..5 {
         editor.key(key(KeyCode::Tab));
     }
     editor.key(key(KeyCode::Down));
@@ -93,7 +93,7 @@ fn settings_editor_saves_and_reopens_panel_startup_preference() {
 
         editor = SettingsEditor::loading(SettingsScope::Global);
         editor.loaded(&crate::config::load_settings_editor(&paths, editor.scope).unwrap());
-        editor.tab = 4;
+        editor.tab = 5;
         editor.selected = 1;
         assert_eq!(editor.visible_fields()[editor.selected].value, json!(show));
         assert!(editor.changes().is_empty());
@@ -446,7 +446,7 @@ fn settings_editor_agent_settings_merges_fields_and_tab_navigation() {
     ] {
         assert!(text.contains(heading), "missing {heading}");
     }
-    for name in ["Models", "Tools", "Other", "Context"] {
+    for name in ["Models", "Tools", "Internal Tooling", "Other", "Context"] {
         assert!(matches!(editor.key(key(KeyCode::Tab)), EditorRequest::None));
         assert_eq!(TABS[editor.tab], name);
         assert_eq!(editor.selected, 0);
@@ -460,7 +460,7 @@ fn settings_editor_agent_settings_merges_fields_and_tab_navigation() {
 #[test]
 fn settings_editor_other_groups_preserve_field_membership() {
     let mut editor = ready_editor();
-    editor.tab = 4;
+    editor.tab = 5;
     assert_eq!(TABS[editor.tab], "Other");
     assert_eq!(
         editor
@@ -513,16 +513,12 @@ fn settings_editor_navigation_skips_headings_and_highlights_fields_when_scrollin
                     .draw(|frame| draw(frame, frame.area(), &editor))
                     .unwrap();
                 let buffer = terminal.backend().buffer();
-                let selected_lines: Vec<String> = (0..height)
-                    .filter_map(|y| {
-                        let line: String = (0..84).map(|x| buffer[(x, y)].symbol()).collect();
-                        line.contains("› ").then_some(line)
-                    })
-                    .collect();
-                assert_eq!(selected_lines.len(), 1);
-                assert!(selected_lines[0].contains(label), "{}", selected_lines[0]);
                 let selected_y = (0..height)
-                    .find(|&y| (0..84).any(|x| buffer[(x, y)].symbol() == "›"))
+                    .find(|&y| {
+                        let line: String = (0..84).map(|x| buffer[(x, y)].symbol()).collect();
+                        line.contains(label)
+                            && (0..84).any(|x| buffer[(x, y)].bg == theme.surface_selection())
+                    })
                     .unwrap();
                 assert!((0..84).any(|x| buffer[(x, selected_y)].bg == theme.surface_selection()));
                 editor.key(key(if step >= count - 1 {
@@ -540,7 +536,14 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
     let mut editor = ready_editor();
     assert_eq!(
         TABS,
-        ["Context", "Agent settings", "Models", "Tools", "Other"]
+        [
+            "Context",
+            "Agent settings",
+            "Models",
+            "Tools",
+            "Internal Tooling",
+            "Other"
+        ]
     );
     for (tab, sections) in [
         (

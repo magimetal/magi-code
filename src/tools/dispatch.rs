@@ -176,6 +176,21 @@ impl ToolRuntime {
                 serde_json::from_value::<AstGrepArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
+            ToolCapability::MagiControl => {
+                let action = arguments.get("action").and_then(Value::as_str);
+                if action != Some("compact")
+                    || arguments.as_object().is_none_or(|value| value.len() != 1)
+                {
+                    anyhow::bail!("magi_control requires exactly {{\"action\":\"compact\"}}");
+                }
+                Ok(ToolResult {
+                    tool_name: crate::tools::contract::tool_name::MAGI_CONTROL.to_string(),
+                    success: true,
+                    content: "compaction requested; execution will continue automatically after compaction".to_string(),
+                    metadata: json!({"action": "compact"}),
+                    display: ToolResultDisplay::default(),
+                })
+            }
         }?;
         let touched_paths =
             self.touched_paths_for_dispatch(name, explicit_path.as_deref(), &result);
