@@ -121,6 +121,7 @@ fn close_hint(editor: &SettingsEditor) -> Option<&'static str> {
     } else if editor.editing.is_some()
         || editor.model_picker.is_some()
         || editor.choice_picker.is_some()
+        || editor.multi_choice_picker.is_some()
     {
         Some("[Esc] cancel")
     } else if editor.discard_armed {
@@ -171,6 +172,7 @@ pub(crate) fn draw(
     } else if editor.editing.is_some()
         || editor.model_picker.is_some()
         || editor.choice_picker.is_some()
+        || editor.multi_choice_picker.is_some()
     {
         EDIT_SHORTCUTS
     } else if area.width < 56 {
@@ -195,7 +197,35 @@ pub(crate) fn draw(
         Paragraph::new(tab_line(editor.tab, inner.width, theme)),
         rows[0],
     );
-    if let Some(picker) = &editor.choice_picker {
+    if let Some(picker) = &editor.multi_choice_picker {
+        let list = Rect::new(
+            rows[2].x,
+            rows[2].y,
+            rows[2].width,
+            rows[5].bottom().saturating_sub(rows[2].y),
+        );
+        let selected_values = editor.fields[picker.field_index].value.as_array();
+        let items = picker
+            .choices
+            .iter()
+            .map(|choice| {
+                let checked = selected_values.is_some_and(|values| {
+                    values.iter().any(|value| value.as_str() == Some(choice))
+                });
+                ListItem::new(format!("[{}] {choice}", if checked { "x" } else { " " }))
+            })
+            .collect::<Vec<_>>();
+        let mut state = ListState::default().with_selected(Some(picker.selected));
+        frame.render_stateful_widget(
+            List::new(items).highlight_symbol("› ").highlight_style(
+                Style::default()
+                    .fg(theme.text_accent())
+                    .bg(theme.surface_selection()),
+            ),
+            list,
+            &mut state,
+        );
+    } else if let Some(picker) = &editor.choice_picker {
         let list = Rect::new(
             rows[2].x,
             rows[2].y,

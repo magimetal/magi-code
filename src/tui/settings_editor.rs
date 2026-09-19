@@ -38,11 +38,33 @@ const PROTECTION_LEVEL_CHOICES: &[&str] =
     &["permissive", "relaxed", "balanced", "cautious", "strict"];
 const FAILURE_POLICY_CHOICES: &[&str] = &["auto_approve", "auto_deny"];
 const PROMPT_INJECTION_FAILURE_POLICY_CHOICES: &[&str] = &["annotate", "quarantine"];
+const PROMPT_INJECTION_TOOL_CHOICES: &[&str] = &[
+    "read",
+    "view_image",
+    "bash",
+    "hash_edit",
+    "write",
+    "grep",
+    "find",
+    "list_files",
+    "subagents",
+    "web",
+    "ast_grep",
+    "jev",
+    "magi_control",
+];
 const COMPLETION_VERIFICATION_FAILURE_POLICY_CHOICES: &[&str] =
     &["accept_with_warning", "reject_with_warning"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChoicePicker {
+    field_index: usize,
+    selected: usize,
+    choices: &'static [&'static str],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MultiChoicePicker {
     field_index: usize,
     selected: usize,
     choices: &'static [&'static str],
@@ -54,6 +76,7 @@ enum FieldType {
     Paths,
     Model,
     Choice(&'static [&'static str]),
+    MultiChoice(&'static [&'static str]),
     Action,
     Hidden,
 }
@@ -79,6 +102,7 @@ pub(crate) struct SettingsEditor {
     pub editing: Option<SingleLineField>,
     model_picker: Option<ModelPicker>,
     choice_picker: Option<ChoicePicker>,
+    multi_choice_picker: Option<MultiChoicePicker>,
     model_choices: Vec<ModelChoice>,
     pub notice: String,
     pub busy: bool,
@@ -108,6 +132,7 @@ impl SettingsEditor {
             editing: None,
             model_picker: None,
             choice_picker: None,
+            multi_choice_picker: None,
             model_choices: Vec::new(),
             notice: "Loading settings…".into(),
             busy: true,
@@ -346,6 +371,10 @@ impl SettingsEditor {
         if self.busy {
             return EditorRequest::None;
         }
+        if self.multi_choice_picker.is_some() {
+            self.multi_choice_picker_key(key);
+            return EditorRequest::None;
+        }
         if self.choice_picker.is_some() {
             self.choice_picker_key(key);
             return EditorRequest::None;
@@ -440,6 +469,7 @@ impl SettingsEditor {
             }
             FieldType::Model => self.open_model_picker(index),
             FieldType::Choice(choices) => self.open_choice_picker(index, choices),
+            FieldType::MultiChoice(choices) => self.open_multi_choice_picker(index, choices),
             FieldType::Hidden | FieldType::Action => {}
             _ => {
                 let mut editor = SingleLineField::plain();
@@ -481,6 +511,42 @@ impl SettingsEditor {
                 };
                 self.choice_picker = None;
                 self.notice = "Draft updated. Ctrl-S saves all changed fields.".into();
+            }
+            _ => {}
+        }
+    }
+
+    fn open_multi_choice_picker(&mut self, field_index: usize, choices: &'static [&'static str]) {
+        self.multi_choice_picker = Some(MultiChoicePicker {
+            field_index,
+            selected: 0,
+            choices,
+        });
+    }
+
+    fn multi_choice_picker_key(&mut self, key: KeyEvent) {
+        let Some(picker) = self.multi_choice_picker.as_mut() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => self.multi_choice_picker = None,
+            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.choices.len() - 1),
+            KeyCode::Home => picker.selected = 0,
+            KeyCode::End => picker.selected = picker.choices.len() - 1,
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                let choice = picker.choices[picker.selected];
+                let values = self.fields[picker.field_index]
+                    .value
+                    .as_array_mut()
+                    .expect("multi-choice setting must be an array");
+                if values.iter().any(|value| value.as_str() == Some(choice)) {
+                    values.retain(|value| value.as_str() != Some(choice));
+                } else {
+                    values.push(json!(choice));
+                    values.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+                }
+                self.notice = "Draft updated. Esc returns; Ctrl-S saves all changed fields.".into();
             }
             _ => {}
         }
@@ -869,6 +935,14 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         Choice(PROMPT_INJECTION_FAILURE_POLICY_CHOICES),
         s.jev.prompt_injection_protection.failure_policy,
         "annotate or quarantine; defaults to quarantine."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.tools",
+        "  Protected tools",
+        MultiChoice(PROMPT_INJECTION_TOOL_CHOICES),
+        s.jev.prompt_injection_protection.tools,
+        "Select tool outputs assessed for prompt injection. Defaults to web."
     );
 
     field!(

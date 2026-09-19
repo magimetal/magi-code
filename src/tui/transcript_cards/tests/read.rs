@@ -47,9 +47,12 @@ fn read_card_shows_prompt_injection_assessment() {
         serde_json::json!({
             "prompt_injection_protection": {
                 "action": "annotate",
-                "source_class": "untrusted_tool_output",
                 "enforced": true,
-                "cached": true
+                "cached": true,
+                "instruction_probability": 0.87,
+                "injection_probability": 0.91,
+                "impact_score": 1.92,
+                "impact_confidence": 0.94
             }
         }),
         "content",
@@ -57,7 +60,9 @@ fn read_card_shows_prompt_injection_assessment() {
 
     assert_eq!(
         project_cards(&state)[0].metadata,
-        ["Jev: prompt injection: annotate · untrusted_tool_output · enforced · cached"]
+        [
+            "Jev: instructions 87% · injection 91% · impact 1.92/2 · confidence 94% · annotate · enforced · cached"
+        ]
     );
 }
 

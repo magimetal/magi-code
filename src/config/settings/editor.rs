@@ -66,6 +66,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "internal_tooling.jev.prompt_injection_protection.protection_level",
     "internal_tooling.jev.prompt_injection_protection.max_assessed_bytes",
     "internal_tooling.jev.prompt_injection_protection.failure_policy",
+    "internal_tooling.jev.prompt_injection_protection.tools",
     "interface.tui.show_panel_on_startup",
     "interface.tui.subagent_card_rows",
     "interface.tui.autocomplete.respects_gitignore",

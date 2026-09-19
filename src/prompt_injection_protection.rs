@@ -128,6 +128,10 @@ impl PromptInjectionProtection {
         self.settings.enforcement_enabled
     }
 
+    pub(crate) fn applies_to(&self, tool_name: &str) -> bool {
+        self.settings.tools.iter().any(|name| name == tool_name)
+    }
+
     pub(crate) fn assess(&self, tool_name: &str, content: &str) -> PromptInjectionAssessment {
         let source_class = classify_tool_result_source(tool_name);
         let original_bytes = content.len();

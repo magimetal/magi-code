@@ -893,7 +893,10 @@
             "prompt_injection_protection": {
               "failure_policy": "quarantine",
               "max_assessed_bytes": 32768,
-              "protection_level": "balanced"
+              "protection_level": "balanced",
+              "tools": [
+                "web"
+              ]
             }
           }
         }
@@ -946,7 +949,10 @@
           "default": {
             "failure_policy": "quarantine",
             "max_assessed_bytes": 32768,
-            "protection_level": "balanced"
+            "protection_level": "balanced",
+            "tools": [
+              "web"
+            ]
           }
         }
       },
@@ -1207,6 +1213,57 @@
         }
       },
       "type": "object"
+    },
+    "PromptInjectionFailurePolicy": {
+      "type": "string",
+      "enum": [
+        "annotate",
+        "quarantine"
+      ]
+    },
+    "PromptInjectionProtectionLevel": {
+      "type": "string",
+      "enum": [
+        "permissive",
+        "relaxed",
+        "balanced",
+        "cautious",
+        "strict"
+      ]
+    },
+    "PromptInjectionProtectionSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "enforcement_enabled": {
+          "type": "boolean"
+        },
+        "failure_policy": {
+          "$ref": "#/$defs/PromptInjectionFailurePolicy",
+          "default": "quarantine"
+        },
+        "max_assessed_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 32768,
+          "minimum": 0
+        },
+        "protection_level": {
+          "$ref": "#/$defs/PromptInjectionProtectionLevel",
+          "default": "balanced"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "web"
+          ]
+        }
+      }
     },
     "SessionTitleSettings": {
       "properties": {
