@@ -380,6 +380,12 @@ impl ToolRuntime {
             .map(crate::bash_protection::BashProtection::failure_policy)
     }
 
+    pub(crate) fn bash_protection_level(&self) -> Option<crate::config::BashProtectionLevel> {
+        self.bash_protection
+            .as_ref()
+            .map(crate::bash_protection::BashProtection::protection_level)
+    }
+
     #[cfg(test)]
     pub(crate) fn with_bash_protection(
         mut self,

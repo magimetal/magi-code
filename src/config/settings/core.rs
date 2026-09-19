@@ -172,6 +172,13 @@ impl BashProtectionFailurePolicy {
     pub(crate) fn allows_execution(self) -> bool {
         matches!(self, Self::AutoApprove)
     }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::AutoApprove => "auto_approve",
+            Self::AutoDeny => "auto_deny",
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -192,6 +199,16 @@ impl BashProtectionLevel {
             Self::Balanced => (1.5, 0.35),
             Self::Cautious => (1.0, 0.5),
             Self::Strict => (0.5, 0.7),
+        }
+    }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Permissive => "permissive",
+            Self::Relaxed => "relaxed",
+            Self::Balanced => "balanced",
+            Self::Cautious => "cautious",
+            Self::Strict => "strict",
         }
     }
 }

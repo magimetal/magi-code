@@ -155,6 +155,7 @@ pub(super) fn transcript_tool_metadata_part(key: &str, value: &str) -> Option<St
         "identities" => Some(format!("identities {value}")),
         "reference" => Some(format!("reference {value}")),
         "timed_out" if value == "true" => Some("timed out".to_string()),
+        "jev" => Some(format!("Jev: {value}")),
         _ => None,
     }
 }
