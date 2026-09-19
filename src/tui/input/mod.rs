@@ -229,6 +229,7 @@ pub(crate) enum InputAction {
     RetryConnectProvider,
     BackConnectProvider,
     CloseConnectProvider,
+    ResolveBashApproval(bool),
     ConfirmLogout(String),
     CancelLogout,
     ConfirmConnectProviderReplacement,

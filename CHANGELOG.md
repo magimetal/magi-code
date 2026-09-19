@@ -9,12 +9,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Add `magi_control` with agent-requested compaction, automatic continuation, singleton-call enforcement, and an Internal Tooling setting that controls action availability.
+- Add optional TypeSafe Jev bash protection with risk presets, interactive allow/deny confirmation, configurable API-failure policy, and `relaxed` defaults.
 
 ### Fixed
 
 - Normalize OpenAI-compatible Responses history for llama.cpp and gateways: mark assistant messages as `type: message` and keep function calls paired with outputs before interstitial items.
 - Reload saved settings for future actions and refresh current Mission Control skills, autocomplete, image policy, compaction display, and subagent card layout without restarting.
 - Group `/skills` entries into source-directory cards with independent mouse scrolling and clickable enable/disable rows.
+- Show session metadata write failures in a transcript error card with the underlying redacted cause and recovery guidance instead of writing into the active terminal.
+
 ### Changed
 
 - Show web operation, target, result count, truncation state, and bounded output previews in transcript cards and activity tree entries.

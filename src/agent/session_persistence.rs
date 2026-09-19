@@ -2,8 +2,8 @@ use super::{AgentOutputSink, util::safe_error_message};
 use crate::{
     output::OutputEvent,
     sessions::{
-        Session, SessionEventKind, SessionReadDiagnostic, TurnStatus, TurnStatusPayload,
-        record_session_event,
+        Session, SessionAppendOutcome, SessionEventKind, SessionReadDiagnostic, TurnStatus,
+        TurnStatusPayload, record_session_event,
     },
 };
 use serde_json::Value;
@@ -13,6 +13,7 @@ pub(super) struct SessionPersistence<'a> {
     session: Option<&'a Session>,
     cwd: &'a Path,
     warning_emitted: bool,
+    metadata_warning_emitted: bool,
     incomplete_marker_attempted: bool,
     terminal_status_recorded: bool,
     task_scope: Option<std::sync::Arc<std::sync::Mutex<crate::sessions::task_scope::TaskScope>>>,
@@ -24,6 +25,7 @@ impl<'a> SessionPersistence<'a> {
             session,
             cwd,
             warning_emitted: false,
+            metadata_warning_emitted: false,
             incomplete_marker_attempted: false,
             terminal_status_recorded: false,
             task_scope: None,
@@ -75,8 +77,22 @@ impl<'a> SessionPersistence<'a> {
         payload: Value,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
-        if let Err(error) = record_session_event(self.session, self.cwd, kind, payload) {
-            self.warn_once(output_sink, &error)?;
+        match record_session_event(self.session, self.cwd, kind, payload) {
+            Ok(SessionAppendOutcome::Durable) => {}
+            Ok(SessionAppendOutcome::DurableJsonlMetadataUpdateFailed(error)) => {
+                if !self.metadata_warning_emitted {
+                    self.metadata_warning_emitted = true;
+                    if let Some(sink) = output_sink.as_deref_mut() {
+                        sink.output_event(OutputEvent::Diagnostic {
+                            level: "error".to_string(),
+                            message: format!(
+                                "Session metadata update failed: {error}. Session events remain saved. Start a new session; if this repeats, check session-directory permissions and free disk space."
+                            ),
+                        })?;
+                    }
+                }
+            }
+            Err(error) => self.warn_once(output_sink, &error)?,
         }
         Ok(())
     }

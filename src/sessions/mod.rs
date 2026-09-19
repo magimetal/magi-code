@@ -24,10 +24,10 @@ pub use metadata::latest_session_title;
 pub(crate) use metadata::session_user_input_count;
 pub use read::validate_session_id;
 pub(crate) use read::{BoundedReadError, SessionReadDiagnostic};
-pub(crate) use write::try_record_session_event_batch;
 pub(crate) use write::{
     SESSION_TITLE_MAX_CHARS, record_session_event, record_session_title, sanitize_session_title,
 };
+pub(crate) use write::{SessionAppendOutcome, try_record_session_event_batch};
 
 pub(crate) use event::{SessionEventKind, TurnStatus, TurnStatusPayload};
 pub(crate) use export::{

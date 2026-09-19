@@ -83,6 +83,31 @@ pub(crate) struct LogoutConfirmationState {
     pub(crate) label: String,
 }
 
+#[derive(Clone)]
+pub(crate) struct BashApprovalState {
+    pub(crate) request: crate::bash_protection::BashApprovalRequest,
+    pub(crate) response: crossbeam_channel::Sender<bool>,
+}
+
+impl std::fmt::Debug for BashApprovalState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BashApprovalState")
+            .field("request", &"<redacted>")
+            .finish()
+    }
+}
+
+impl PartialEq for BashApprovalState {
+    fn eq(&self, other: &Self) -> bool {
+        self.request.command == other.request.command
+            && self.request.score == other.request.score
+            && self.request.confidence == other.request.confidence
+    }
+}
+
+impl Eq for BashApprovalState {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConnectProviderStage {
     ChooseProvider,
@@ -785,6 +810,7 @@ pub(crate) enum ModalKind {
     SystemPrompt,
     Rewind,
     ConnectProvider,
+    BashApproval,
     LogoutConfirmation,
     LogoutPicker,
     ModelPicker,
@@ -812,6 +838,7 @@ pub(crate) struct ModalState {
     pub(crate) connect_provider: Option<ConnectProviderState>,
     pub(crate) logout_picker: Option<LogoutPickerState>,
     pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
+    pub(crate) bash_approval: Option<BashApprovalState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
     pub(crate) usage_modal: Option<UsageModalState>,
     pub(crate) rewind_modal: Option<RewindModalState>,
@@ -901,6 +928,8 @@ impl MissionControlState {
             Some(ModalKind::SystemPrompt)
         } else if self.modals.rewind_modal.is_some() {
             Some(ModalKind::Rewind)
+        } else if self.modals.bash_approval.is_some() {
+            Some(ModalKind::BashApproval)
         } else if self.modals.connect_provider.is_some() {
             Some(ModalKind::ConnectProvider)
         } else if self.modals.logout_confirmation.is_some() {
@@ -2283,6 +2312,23 @@ impl MissionControlState {
         } else {
             false
         }
+    }
+
+    pub(crate) fn open_bash_approval(
+        &mut self,
+        request: crate::bash_protection::BashApprovalRequest,
+        response: crossbeam_channel::Sender<bool>,
+    ) {
+        self.modals.bash_approval = Some(BashApprovalState { request, response });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn resolve_bash_approval(&mut self, allowed: bool) -> bool {
+        let Some(approval) = self.modals.bash_approval.take() else {
+            return false;
+        };
+        let _ = approval.response.send(allowed);
+        true
     }
 
     pub(crate) fn open_logout_confirmation(&mut self, provider_id: String, label: String) {

@@ -59,9 +59,10 @@ pub(crate) use settings::load_config_with_settings;
 pub(crate) use settings::selected_primary_agent;
 pub(crate) use settings::set_selected_model;
 pub use settings::{
-    AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashToolSettings,
-    CompactionSettings, FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings,
-    HerdrSettings, InstructionsSettings, IntegrationsSettings, ListFilesToolSettings,
+    AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashProtectionFailurePolicy,
+    BashProtectionLevel, BashProtectionSettings, BashToolSettings, CompactionSettings,
+    FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
+    InstructionsSettings, IntegrationsSettings, JevSettings, ListFilesToolSettings,
     LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,
     McpServerConfig, McpServersSettings, McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings,
     OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, SelectedModelSettings,

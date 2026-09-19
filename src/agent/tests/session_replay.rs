@@ -149,6 +149,39 @@ fn session_persistence_warning_is_emitted_once_per_run() {
 }
 
 #[test]
+fn session_metadata_failure_is_emitted_as_error_card_content() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    std::fs::create_dir_all(session.path().with_extension("metadata.json")).unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
+    let provider = ScriptedProvider::new(vec![text_done("still runs")]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "prompt",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "still runs");
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::Diagnostic { level, message }
+            if level == "error"
+                && message.contains("Session metadata update failed")
+                && message.contains("Session events remain saved")
+                && message.contains("Start a new session")
+    )));
+}
+
+#[test]
 fn session_replay_read_diagnostics_emit_local_warning_without_provider_leak() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

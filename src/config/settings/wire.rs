@@ -13,7 +13,7 @@ use super::{
         SessionTitleSettings, SkillsSettings,
     },
     core::{
-        AnthropicCacheTtl, AppearanceSettings, FastSettings, OpenAiCodexSettings,
+        AnthropicCacheTtl, AppearanceSettings, FastSettings, JevSettings, OpenAiCodexSettings,
         OpenAiResponsesSettings, SessionSettings, Settings,
     },
     helpers::default_file_autocomplete_respects_gitignore,
@@ -50,6 +50,9 @@ struct SettingsSchema {
     #[serde(default)]
     #[schemars(skip_serializing_if = "omit_schema_default")]
     pub automation: AutomationSettingsSchema,
+    #[serde(default)]
+    #[schemars(skip_serializing_if = "omit_schema_default")]
+    pub internal_tooling: InternalToolingSettingsSchema,
     #[serde(default)]
     pub sessions: SessionsSettingsSchema,
     #[serde(default)]
@@ -148,6 +151,13 @@ impl AnthropicProviderSettingsSchema {
     fn is_default(&self) -> bool {
         self.cache_ttl.is_none()
     }
+}
+
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+struct InternalToolingSettingsSchema {
+    #[serde(default, skip_serializing_if = "JevSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    jev: JevSettings,
 }
 
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
@@ -312,7 +322,7 @@ impl Serialize for Settings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SettingsDocument {
     pub(crate) settings: Settings,
     pub(crate) appearance: AppearanceSettings,
@@ -394,6 +404,14 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
             tools,
             mcp_approvals: settings.mcp_approvals.clone(),
             lsp: settings.lsp.clone(),
+        },
+    )?;
+
+    insert_wire_group(
+        &mut root,
+        "internal_tooling",
+        &InternalToolingSettingsSchema {
+            jev: settings.jev.clone(),
         },
     )?;
 
@@ -506,6 +524,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
     let interface_group = group_object(root, "interface", "interface")?;
     let tui_group = group_object(interface_group, "tui", "interface.tui")?;
     group_object(tui_group, "autocomplete", "interface.tui.autocomplete")?;
+    group_object(root, "internal_tooling", "internal_tooling")?;
     let agent: AgentSettingsSchema = parse_group(root, "agent")?;
     let providers: ProvidersSettingsSchema = parse_group(root, "providers")?;
     let capabilities: CapabilitiesSettingsSchema = parse_group(root, "capabilities")?;
@@ -514,6 +533,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
     let sessions: SessionTitlesWire = parse_group(root, "sessions")?;
     let interface: InterfaceSettingsSchema = parse_group(root, "interface")?;
 
+    let internal_tooling: InternalToolingSettingsSchema = parse_group(root, "internal_tooling")?;
     let mut tools = capabilities.tools;
     tools.subagents = agent.subagents.execution;
 
@@ -545,6 +565,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
         provider_stream: providers.streaming,
         ttsr: agent.reminders,
         selected_primary_agent: agent.primary_agent,
+        jev: internal_tooling.jev,
     };
     Ok(settings)
 }

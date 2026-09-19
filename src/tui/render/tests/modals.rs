@@ -544,6 +544,36 @@ fn render_logout_confirmation_shows_provider_and_keyboard_controls() {
 }
 
 #[test]
+fn render_bash_approval_shows_risk_command_and_controls() {
+    let mut state = MissionControlState::default();
+    let (sender, _receiver) = crossbeam_channel::bounded(1);
+    state.open_bash_approval(
+        crate::bash_protection::BashApprovalRequest {
+            command: "rm -rf .".into(),
+            score: 1.9,
+            confidence: 0.95,
+            probabilities: std::collections::BTreeMap::from([
+                ("0".into(), 0.0),
+                ("1".into(), 0.1),
+                ("2".into(), 0.9),
+            ]),
+        },
+        sender,
+    );
+    let backend = TestBackend::new(100, 24);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), Rect::new(0, 0, 100, 24));
+    assert!(rendered.contains("Bash Protection"));
+    assert!(rendered.contains("Risk: 1.90"));
+    assert!(rendered.contains("rm -rf ."));
+    assert!(rendered.contains("[Enter/a] allow"));
+    assert!(rendered.contains("[Esc/d] deny"));
+}
+
+#[test]
 fn render_logout_confirmation_requires_complete_target_before_action_row() {
     let mut state = MissionControlState::default();
     let label = "OpenAI Codex";
