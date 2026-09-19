@@ -36,6 +36,8 @@ pub struct ToolRuntime {
     pub(super) bash_shell_expansion: bool,
     pub(super) bash_protection: Option<crate::bash_protection::BashProtection>,
     pub(super) humanize_protection: Option<crate::humanize_protection::HumanizeProtection>,
+    pub(super) prompt_injection_protection:
+        Option<crate::prompt_injection_protection::PromptInjectionProtection>,
     pub(super) jev: Option<crate::typesafe::TypeSafeClient>,
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
@@ -179,6 +181,7 @@ impl ToolRuntime {
             bash_shell_expansion: settings.bash.shell_expansion,
             bash_protection: None,
             humanize_protection: None,
+            prompt_injection_protection: None,
             jev: None,
             subagents_absolute_paths: settings.subagents.absolute_paths,
             subagents_max_depth: crate::config::clamp_subagent_max_depth(
@@ -252,6 +255,13 @@ impl ToolRuntime {
             runtime.humanize_protection = Some(
                 crate::humanize_protection::HumanizeProtection::from_settings(
                     settings.jev.humanize_protection.clone(),
+                )?,
+            );
+        }
+        if settings.jev.enabled && settings.jev.prompt_injection_protection.enabled {
+            runtime.prompt_injection_protection = Some(
+                crate::prompt_injection_protection::PromptInjectionProtection::from_settings(
+                    settings.jev.prompt_injection_protection.clone(),
                 )?,
             );
         }
@@ -448,6 +458,22 @@ impl ToolRuntime {
             .is_none_or(|protection| protection.failure_policy().allows_execution())
     }
 
+    pub(crate) fn assess_tool_result_for_prompt_injection(
+        &self,
+        tool_name: &str,
+        content: &str,
+    ) -> Option<(
+        crate::prompt_injection_protection::PromptInjectionAssessment,
+        bool,
+    )> {
+        self.prompt_injection_protection.as_ref().map(|protection| {
+            (
+                protection.assess(tool_name, content),
+                protection.enforcement_enabled(),
+            )
+        })
+    }
+
     pub(crate) fn restrict_to_inspection(&mut self, inspect: bool) {
         self.inspection |= inspect;
     }
@@ -495,6 +521,7 @@ impl ToolRuntime {
             bash_shell_expansion: self.bash_shell_expansion,
             bash_protection: self.bash_protection.clone(),
             humanize_protection: self.humanize_protection.clone(),
+            prompt_injection_protection: self.prompt_injection_protection.clone(),
             jev: self.jev.clone(),
             subagents_absolute_paths: self.subagents_absolute_paths,
             subagents_max_depth: self.subagents_max_depth,

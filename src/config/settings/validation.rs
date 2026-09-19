@@ -46,6 +46,11 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
         );
     }
     anyhow::ensure!(
+        settings.jev.prompt_injection_protection.max_assessed_bytes > 0,
+        "internal_tooling.jev.prompt_injection_protection.max_assessed_bytes must be positive"
+    );
+
+    anyhow::ensure!(
         settings.jev.enabled || !settings.jev.agent_tool.enabled,
         "internal_tooling.jev.agent_tool.enabled requires internal_tooling.jev.enabled"
     );

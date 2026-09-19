@@ -536,6 +536,19 @@ pub(crate) fn execute_tool_call(
         json!({"call_id": call.id.clone(), "result": result.clone(),
             "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
     )?;
+    let mut provider_output = tools
+        .and_then(|_| failed_search_diagnostic_output(&call, &result))
+        .unwrap_or_else(|| result.content.clone());
+    if let Some((assessment, enforcement_enabled)) = tools.and_then(|tools| {
+        tools.assess_tool_result_for_prompt_injection(&result.tool_name, &provider_output)
+    }) {
+        context.cancellation.check()?;
+        provider_output = assessment.provider_projection(&provider_output, enforcement_enabled);
+        if !result.metadata.is_object() {
+            result.metadata = json!({});
+        }
+        result.metadata["prompt_injection_protection"] = assessment.metadata(enforcement_enabled);
+    }
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
             summary: Box::new(tool_display_summary(&call, &result)),
@@ -544,9 +557,6 @@ pub(crate) fn execute_tool_call(
             changed_paths: dispatch_outcome.changed_paths,
         })?;
     }
-    let provider_output = tools
-        .and_then(|_| failed_search_diagnostic_output(&call, &result))
-        .unwrap_or_else(|| result.content.clone());
     let skill_reads = validated_skill_reads(
         &result.tool_name,
         result.success,

@@ -1070,6 +1070,25 @@ pub(crate) fn bash_protection_summary(metadata: &Value) -> Option<String> {
     }
 }
 
+pub(crate) fn prompt_injection_protection_summary(metadata: &Value) -> Option<String> {
+    let protection = metadata.get("prompt_injection_protection")?;
+    let action = protection.get("action")?.as_str()?;
+    let source = protection.get("source_class")?.as_str()?;
+    Some(format!(
+        "prompt injection: {action} · {source}{}{}",
+        if protection.get("enforced").and_then(Value::as_bool) == Some(true) {
+            " · enforced"
+        } else {
+            " · observe-only"
+        },
+        if protection.get("cached").and_then(Value::as_bool) == Some(true) {
+            " · cached"
+        } else {
+            ""
+        },
+    ))
+}
+
 pub(crate) fn humanize_protection_summary(metadata: &Value) -> Option<String> {
     let protection = metadata.get("humanize_protection")?;
     let decision = protection.get("decision")?.as_str()?;
@@ -1373,6 +1392,9 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
         Some(ToolCapability::Jev) => {}
         Some(ToolCapability::MagiControl) => {}
         None => {}
+    }
+    if let Some(summary) = prompt_injection_protection_summary(&result.metadata) {
+        metadata.push(("jev injection".to_string(), summary));
     }
     metadata
 }

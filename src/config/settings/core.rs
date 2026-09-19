@@ -268,6 +268,66 @@ impl Default for HumanizeProtectionSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptInjectionFailurePolicy {
+    Annotate,
+    #[default]
+    Quarantine,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptInjectionProtectionLevel {
+    Permissive,
+    Relaxed,
+    #[default]
+    Balanced,
+    Cautious,
+    Strict,
+}
+
+impl PromptInjectionProtectionLevel {
+    pub(crate) fn thresholds(self) -> (f64, f64, f64, f64) {
+        match self {
+            Self::Permissive => (0.60, 0.90, 1.80, 0.30),
+            Self::Relaxed => (0.50, 0.80, 1.70, 0.40),
+            Self::Balanced => (0.35, 0.70, 1.50, 0.55),
+            Self::Cautious => (0.25, 0.60, 1.20, 0.65),
+            Self::Strict => (0.15, 0.50, 0.80, 0.75),
+        }
+    }
+}
+fn default_prompt_injection_max_assessed_bytes() -> usize {
+    32 * 1024
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct PromptInjectionProtectionSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enforcement_enabled: bool,
+    #[serde(default)]
+    pub protection_level: PromptInjectionProtectionLevel,
+    #[serde(default = "default_prompt_injection_max_assessed_bytes")]
+    pub max_assessed_bytes: usize,
+    #[serde(default)]
+    pub failure_policy: PromptInjectionFailurePolicy,
+}
+
+impl Default for PromptInjectionProtectionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            enforcement_enabled: false,
+            protection_level: PromptInjectionProtectionLevel::default(),
+            max_assessed_bytes: default_prompt_injection_max_assessed_bytes(),
+            failure_policy: PromptInjectionFailurePolicy::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct JevAgentToolSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -284,6 +344,8 @@ pub struct JevSettings {
     pub bash_protection: BashProtectionSettings,
     #[serde(default)]
     pub humanize_protection: HumanizeProtectionSettings,
+    #[serde(default)]
+    pub prompt_injection_protection: PromptInjectionProtectionSettings,
 }
 
 impl JevSettings {

@@ -28,6 +28,7 @@ mod persistence;
 mod primary_agents;
 mod process_environment;
 mod prompt_file;
+mod prompt_injection_protection;
 mod providers;
 mod rendering;
 mod security;

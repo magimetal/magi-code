@@ -8,6 +8,15 @@ fn humanize_protection_metadata(detail: Option<&crate::output::ToolActivityDetai
         .map(|summary| vec![format!("Jev: {summary}")])
         .unwrap_or_default()
 }
+fn prompt_injection_protection_metadata(
+    detail: Option<&crate::output::ToolActivityDetail>,
+) -> Option<String> {
+    detail
+        .and_then(|detail| {
+            crate::tool_display::prompt_injection_protection_summary(&detail.metadata)
+        })
+        .map(|summary| format!("Jev: {summary}"))
+}
 
 fn bash_jev_metadata(detail: Option<&crate::output::ToolActivityDetail>) -> Vec<String> {
     let Some(detail) = detail else {
@@ -1771,26 +1780,34 @@ pub(super) fn project_tool_card(
     let tool_capability = link
         .as_ref()
         .and_then(|link| ToolCapability::from_dispatch_name(&link.tool_name));
-    match tool_capability {
-        Some(ToolCapability::ViewImage) => view_image_card(state, id, link, body),
-        Some(ToolCapability::Write) => write_card(state, id, link, body),
-        Some(ToolCapability::HashEdit) => hash_edit_card(state, id, link),
-        Some(ToolCapability::Read) => read_card(state, id, link),
+    let mut card = match tool_capability {
+        Some(ToolCapability::ViewImage) => view_image_card(state, id, link.clone(), body),
+        Some(ToolCapability::Write) => write_card(state, id, link.clone(), body),
+        Some(ToolCapability::HashEdit) => hash_edit_card(state, id, link.clone()),
+        Some(ToolCapability::Read) => read_card(state, id, link.clone()),
         Some(ToolCapability::Bash) => {
             if is_bash_mode_response_card(state, id.entry_index, tool_capability) {
-                generic_tool_card(state, id, link, body)
+                generic_tool_card(state, id, link.clone(), body)
             } else {
-                bash_card(state, id, link)
+                bash_card(state, id, link.clone())
             }
         }
-        Some(ToolCapability::AstGrep) => ast_grep_card(state, id, link, body),
-        Some(ToolCapability::Grep) => grep_card(state, id, link),
-        Some(ToolCapability::ListFiles) => list_files_card(state, id, link, body),
-        Some(ToolCapability::Find) => find_card(state, id, link),
-        Some(ToolCapability::Web) => web_card(state, id, link),
+        Some(ToolCapability::AstGrep) => ast_grep_card(state, id, link.clone(), body),
+        Some(ToolCapability::Grep) => grep_card(state, id, link.clone()),
+        Some(ToolCapability::ListFiles) => list_files_card(state, id, link.clone(), body),
+        Some(ToolCapability::Find) => find_card(state, id, link.clone()),
+        Some(ToolCapability::Web) => web_card(state, id, link.clone()),
         Some(ToolCapability::Subagents | ToolCapability::Jev | ToolCapability::MagiControl)
-        | None => generic_tool_card(state, id, link, body),
+        | None => generic_tool_card(state, id, link.clone(), body),
+    };
+    let detail = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id))
+        .and_then(|node| node.tool_detail.as_ref());
+    if let Some(metadata) = prompt_injection_protection_metadata(detail) {
+        card.metadata.push(metadata);
     }
+    card
 }
 
 fn generic_tool_card(
