@@ -61,10 +61,14 @@ impl SessionDiagnosticOperation {
 pub(crate) fn report_session_diagnostic(
     operation: SessionDiagnosticOperation,
     _path: &Path,
-    _error: impl std::fmt::Display,
+    error: impl std::fmt::Display,
 ) {
+    let error = redact_sensitive_text(&error.to_string())
+        .chars()
+        .take(500)
+        .collect::<String>();
     eprintln!(
-        "warning: session operation={} category=session_jsonl failed",
+        "warning: session operation={} category=session_jsonl failed: {error}",
         operation.as_str()
     );
 }
