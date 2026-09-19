@@ -1,6 +1,7 @@
 mod agent;
 mod appearance;
 mod bash_mode;
+mod bash_protection;
 mod cancellation;
 mod checkpoints;
 mod cli;
@@ -42,6 +43,7 @@ mod tool_display;
 mod tool_output_measurement;
 mod tools;
 mod tui;
+mod typesafe;
 mod updates;
 
 // Intentional public API surface for the CLI crate. Keep additions and removals explicit:

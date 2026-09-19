@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Add `magi_control` with agent-requested compaction, automatic continuation, singleton-call enforcement, and an Internal Tooling setting that controls action availability.
+- Add optional TypeSafe Jev bash protection with risk presets, interactive allow/deny confirmation, configurable API-failure policy, and `relaxed` defaults.
 
 ### Fixed
 

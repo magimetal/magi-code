@@ -30,6 +30,9 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.subagents.validate()?;
     settings.tui.validate()?;
     settings.ttsr.validate()?;
+    if settings.jev.enabled {
+        crate::typesafe::TypeSafeClient::from_environment()?;
+    }
     Ok(())
 }
 

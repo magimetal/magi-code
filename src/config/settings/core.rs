@@ -160,7 +160,77 @@ fn is_default_appearance_theme(theme: &String) -> bool {
     theme == crate::appearance::DEFAULT_THEME_ID
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BashProtectionFailurePolicy {
+    #[default]
+    AutoApprove,
+    AutoDeny,
+}
+
+impl BashProtectionFailurePolicy {
+    pub(crate) fn allows_execution(self) -> bool {
+        matches!(self, Self::AutoApprove)
+    }
+}
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BashProtectionLevel {
+    Permissive,
+    #[default]
+    Relaxed,
+    Balanced,
+    Cautious,
+    Strict,
+}
+
+impl BashProtectionLevel {
+    pub(crate) fn thresholds(self) -> (f64, f64) {
+        match self {
+            Self::Permissive => (2.0, 0.0),
+            Self::Relaxed => (1.8, 0.2),
+            Self::Balanced => (1.5, 0.35),
+            Self::Cautious => (1.0, 0.5),
+            Self::Strict => (0.5, 0.7),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct BashProtectionSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub protection_level: BashProtectionLevel,
+    #[serde(default)]
+    pub failure_policy: BashProtectionFailurePolicy,
+}
+
+impl Default for BashProtectionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            protection_level: BashProtectionLevel::default(),
+            failure_policy: BashProtectionFailurePolicy::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct JevSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub bash_protection: BashProtectionSettings,
+}
+
+impl JevSettings {
+    pub(crate) fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub selected_model: SelectedModelSettings,
     pub fast: FastSettings,
@@ -190,6 +260,7 @@ pub struct Settings {
     pub provider_stream: ProviderStreamSettings,
     pub ttsr: TtsrSettings,
     pub selected_primary_agent: Option<String>,
+    pub jev: JevSettings,
 }
 
 impl Default for Settings {
@@ -223,6 +294,7 @@ impl Default for Settings {
             provider_stream: ProviderStreamSettings::default(),
             ttsr: TtsrSettings::default(),
             selected_primary_agent: None,
+            jev: JevSettings::default(),
         }
     }
 }

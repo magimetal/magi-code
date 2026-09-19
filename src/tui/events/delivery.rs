@@ -62,6 +62,7 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         TuiEvent::WorkerOutcomeReady => EventDelivery::BestEffort,
         TuiEvent::Output(event) => output_event_delivery(event),
         TuiEvent::Activity(event) => activity_event_delivery(event),
+        TuiEvent::BashApprovalRequested { .. } => EventDelivery::Critical,
         TuiEvent::Error(_)
         | TuiEvent::PromptHistoryLoaded(_)
         | TuiEvent::WorkerCompletionDeliveryFailed { .. }

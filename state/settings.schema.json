@@ -15,6 +15,9 @@
     "interface": {
       "$ref": "#/$defs/InterfaceSettingsSchema"
     },
+    "internal_tooling": {
+      "$ref": "#/$defs/InternalToolingSettingsSchema"
+    },
     "knowledge": {
       "$ref": "#/$defs/KnowledgeSettingsSchema"
     },
@@ -234,6 +237,39 @@
         "integrations": {
           "$ref": "#/$defs/IntegrationsSettings",
           "default": {}
+        }
+      }
+    },
+    "BashProtectionFailurePolicy": {
+      "type": "string",
+      "enum": [
+        "auto_approve",
+        "auto_deny"
+      ]
+    },
+    "BashProtectionLevel": {
+      "type": "string",
+      "enum": [
+        "permissive",
+        "relaxed",
+        "balanced",
+        "cautious",
+        "strict"
+      ]
+    },
+    "BashProtectionSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "failure_policy": {
+          "$ref": "#/$defs/BashProtectionFailurePolicy",
+          "default": "auto_approve"
+        },
+        "protection_level": {
+          "$ref": "#/$defs/BashProtectionLevel",
+          "default": "relaxed"
         }
       }
     },
@@ -802,6 +838,35 @@
         }
       }
     },
+    "InternalToolingSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "jev": {
+          "$ref": "#/$defs/JevSettings",
+          "default": {
+            "bash_protection": {
+              "failure_policy": "auto_approve",
+              "protection_level": "relaxed"
+            }
+          }
+        }
+      }
+    },
+    "JevSettings": {
+      "type": "object",
+      "properties": {
+        "bash_protection": {
+          "$ref": "#/$defs/BashProtectionSettings",
+          "default": {
+            "failure_policy": "auto_approve",
+            "protection_level": "relaxed"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "KnowledgeSettingsSchema": {
       "type": "object",
       "properties": {
@@ -873,6 +938,15 @@
           "additionalProperties": {
             "$ref": "#/$defs/LspServerConfig"
           }
+        }
+      }
+    },
+    "MagiControlToolSettings": {
+      "type": "object",
+      "properties": {
+        "compact": {
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -1200,6 +1274,9 @@
           "default": {
             "absolute_paths": true
           }
+        },
+        "magi_control": {
+          "$ref": "#/$defs/MagiControlToolSettings"
         },
         "read": {
           "$ref": "#/$defs/ReadToolSettings",
