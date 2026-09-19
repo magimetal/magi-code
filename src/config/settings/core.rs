@@ -335,6 +335,53 @@ impl Default for PromptInjectionProtectionSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionVerificationFailurePolicy {
+    #[default]
+    AcceptWithWarning,
+    RejectWithWarning,
+}
+
+fn default_completion_verification_threshold() -> f64 {
+    0.7
+}
+fn default_completion_verification_max_state_bytes() -> usize {
+    32 * 1024
+}
+fn default_completion_verification_max_continuations() -> u8 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct CompletionVerificationSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enforcement_enabled: bool,
+    #[serde(default = "default_completion_verification_threshold")]
+    pub threshold: f64,
+    #[serde(default = "default_completion_verification_max_state_bytes")]
+    pub max_state_bytes: usize,
+    #[serde(default = "default_completion_verification_max_continuations")]
+    pub max_continuations: u8,
+    #[serde(default)]
+    pub failure_policy: CompletionVerificationFailurePolicy,
+}
+
+impl Default for CompletionVerificationSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            enforcement_enabled: false,
+            threshold: default_completion_verification_threshold(),
+            max_state_bytes: default_completion_verification_max_state_bytes(),
+            max_continuations: default_completion_verification_max_continuations(),
+            failure_policy: CompletionVerificationFailurePolicy::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct JevAgentToolSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -353,6 +400,8 @@ pub struct JevSettings {
     pub humanize_protection: HumanizeProtectionSettings,
     #[serde(default)]
     pub prompt_injection_protection: PromptInjectionProtectionSettings,
+    #[serde(default)]
+    pub completion_verification: CompletionVerificationSettings,
 }
 
 impl JevSettings {

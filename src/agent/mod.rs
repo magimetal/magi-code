@@ -1,3 +1,4 @@
+mod completion_verification;
 mod prompt;
 pub(crate) mod prompt_injections;
 pub(crate) mod provider_stream;
@@ -15,6 +16,7 @@ pub(crate) mod ttsr;
 mod turn_state;
 mod util;
 
+use self::completion_verification::{CompletionVerificationDecision, verify_completion};
 #[cfg(test)]
 use self::util::AssistantOnlySink;
 use self::{
@@ -40,7 +42,7 @@ use self::{
 use crate::context::{build_conversation_replay, conversation_cache_material};
 use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
-    config::TextVerbosity,
+    config::{CompletionVerificationSettings, TextVerbosity},
     context::{
         ContextBudget, ContextTokenCount, ConversationReplayCache,
         project_provider_conversation_items_tokens, project_provider_request_input_tokens,
@@ -230,6 +232,7 @@ pub struct AgentSession {
     send_default_reasoning_summary: bool,
     reasoning_updates_enabled: bool,
     replay_cache: Arc<Mutex<ConversationReplayCache>>,
+    completion_verification: CompletionVerificationSettings,
 }
 
 impl Clone for AgentSession {
@@ -247,6 +250,7 @@ impl Clone for AgentSession {
             // Cloned agents can run concurrently for unrelated child sessions. Keep each cache
             // bounded and independent rather than serializing or thrashing across children.
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
+            completion_verification: self.completion_verification.clone(),
         }
     }
 }
@@ -262,6 +266,7 @@ impl PartialEq for AgentSession {
             && self.thinking_levels == other.thinking_levels
             && self.send_default_reasoning_summary == other.send_default_reasoning_summary
             && self.reasoning_updates_enabled == other.reasoning_updates_enabled
+            && self.completion_verification == other.completion_verification
     }
 }
 
@@ -935,11 +940,20 @@ impl AgentSession {
             send_default_reasoning_summary: config.send_default_reasoning_summary,
             reasoning_updates_enabled: false,
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
+            completion_verification: CompletionVerificationSettings::default(),
         }
     }
 
     pub(crate) fn with_reasoning_updates(mut self, enabled: bool) -> Self {
         self.reasoning_updates_enabled = enabled;
+        self
+    }
+
+    pub(crate) fn with_completion_verification(
+        mut self,
+        settings: CompletionVerificationSettings,
+    ) -> Self {
+        self.completion_verification = settings;
         self
     }
 
@@ -1528,6 +1542,13 @@ impl AgentSession {
                     continue;
                 }
 
+                if terminal_try!(self.verify_or_continue_terminal_completion(
+                    &mut state,
+                    &mut run,
+                    &cancellation,
+                )) {
+                    continue;
+                }
                 terminal_try!(self.complete_assistant_turn_without_tools(
                     &mut state,
                     &mut run,
@@ -2284,6 +2305,73 @@ impl AgentSession {
             cancellation.check()?;
         }
         Ok(())
+    }
+
+    fn verify_or_continue_terminal_completion(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<bool> {
+        if !self.completion_verification.enabled {
+            return Ok(false);
+        }
+        cancellation.check()?;
+        let proposed_response = state.turn_state.assistant_segment().to_string();
+        let attempt = state.turn_state.completion_verification_attempts();
+        let decision = verify_completion(
+            &self.completion_verification,
+            run.prompt,
+            &proposed_response,
+            state.turn_state.request_items_slice(),
+            attempt,
+        );
+        if let Err(error) = cancellation.check() {
+            self.record_cancelled_terminal_status(state, run)?;
+            return Err(error);
+        }
+        let (action, detail) = match &decision {
+            CompletionVerificationDecision::Accept => ("accept", None),
+            CompletionVerificationDecision::Continue { prompt } => {
+                ("continue", Some(prompt.as_str()))
+            }
+            CompletionVerificationDecision::FinishWithLimitation { message } => {
+                ("finish_with_limitation", Some(message.as_str()))
+            }
+        };
+        state.session_persistence.try_record(
+            SessionEventKind::Diagnostic,
+            json!({"kind": "completion_verification", "attempt": attempt, "action": action, "detail": detail}),
+            &mut run.output_sink,
+        )?;
+        if let Some(sink) = run.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::Diagnostic {
+                level: if action == "accept" {
+                    "info"
+                } else {
+                    "warning"
+                }
+                .into(),
+                message: format!("Completion verifier: {action}"),
+            })?;
+        }
+        match decision {
+            CompletionVerificationDecision::Accept => Ok(false),
+            CompletionVerificationDecision::Continue { prompt } => {
+                state.turn_state.finish_text_action_for_continuation();
+                state.turn_state.append_auto_continue(&prompt);
+                state
+                    .turn_state
+                    .increment_completion_verification_attempts();
+                Ok(true)
+            }
+            CompletionVerificationDecision::FinishWithLimitation { message } => {
+                let suffix = format!("\n\n{message}");
+                state.turn_state.push_assistant_delta(&suffix);
+                state.output.text.push_str(&suffix);
+                Ok(false)
+            }
+        }
     }
 
     fn complete_assistant_turn_without_tools(

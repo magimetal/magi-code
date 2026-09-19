@@ -53,6 +53,8 @@ const PROMPT_INJECTION_TOOL_CHOICES: &[&str] = &[
     "jev",
     "magi_control",
 ];
+const COMPLETION_VERIFICATION_FAILURE_POLICY_CHOICES: &[&str] =
+    &["accept_with_warning", "reject_with_warning"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChoicePicker {
@@ -941,6 +943,56 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         MultiChoice(PROMPT_INJECTION_TOOL_CHOICES),
         s.jev.prompt_injection_protection.tools,
         "Select tool outputs assessed for prompt injection. Defaults to web."
+    );
+
+    field!(
+        4,
+        "internal_tooling.jev.completion_verification.enabled",
+        "  Verify completions",
+        Boolean,
+        s.jev.completion_verification.enabled,
+        "Assess terminal assistant responses with bounded Jev judgments. Defaults to observe-only.",
+        "  Completion verification"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.completion_verification.enforcement_enabled",
+        "  Enforce completion decisions",
+        Boolean,
+        s.jev.completion_verification.enforcement_enabled,
+        "Allow one bounded corrective continuation or disclose limitations."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.completion_verification.threshold",
+        "  Completion threshold",
+        Number,
+        s.jev.completion_verification.threshold,
+        "Probability threshold from 0 to 1 for completion dimensions."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.completion_verification.max_state_bytes",
+        "  Maximum evidence bytes",
+        Number,
+        s.jev.completion_verification.max_state_bytes,
+        "Maximum bounded evidence sent to Jev."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.completion_verification.max_continuations",
+        "  Maximum continuations",
+        Number,
+        s.jev.completion_verification.max_continuations,
+        "Maximum verifier-triggered continuations per user turn."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.completion_verification.failure_policy",
+        "  Verifier failure policy",
+        Choice(COMPLETION_VERIFICATION_FAILURE_POLICY_CHOICES),
+        s.jev.completion_verification.failure_policy,
+        "accept_with_warning or reject_with_warning."
     );
 
     field!(
