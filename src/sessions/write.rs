@@ -12,10 +12,10 @@ use crate::{
 
 pub(crate) const SESSION_TITLE_MAX_CHARS: usize = 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SessionAppendOutcome {
     Durable,
-    DurableJsonlMetadataUpdateFailed,
+    DurableJsonlMetadataUpdateFailed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -862,14 +862,15 @@ impl Session {
                 .map_err(|error| SessionAppendError::Uncertain(error.to_string()))?;
         }
         if let Some(error) = metadata_rebuild_error {
-            report_session_diagnostic(
-                super::metadata::SessionDiagnosticOperation::Metadata,
-                &metadata_path_for_session(self),
-                &error,
-            );
-            // ponytail: JSONL is durable even when bounded metadata rebuild fails; next append or
-            // reader retries from source of truth instead of risking an incomplete sidecar.
-            return Ok(SessionAppendOutcome::DurableJsonlMetadataUpdateFailed);
+            let error = redact_sensitive_text(&error.to_string())
+                .chars()
+                .take(500)
+                .collect();
+            // JSONL is durable even when bounded metadata rebuild fails; next append or reader
+            // retries from source of truth instead of risking an incomplete sidecar.
+            return Ok(SessionAppendOutcome::DurableJsonlMetadataUpdateFailed(
+                error,
+            ));
         }
         let sidecar_exists = fs::symlink_metadata(metadata_path_for_session(self)).is_ok();
         if let Err(error) = update_session_metadata_after_append_batch(
@@ -878,12 +879,13 @@ impl Session {
             &events,
             sidecar_exists,
         ) {
-            report_session_diagnostic(
-                super::metadata::SessionDiagnosticOperation::Metadata,
-                &metadata_path_for_session(self),
-                &error,
-            );
-            return Ok(SessionAppendOutcome::DurableJsonlMetadataUpdateFailed);
+            let error = redact_sensitive_text(&error.to_string())
+                .chars()
+                .take(500)
+                .collect();
+            return Ok(SessionAppendOutcome::DurableJsonlMetadataUpdateFailed(
+                error,
+            ));
         }
         Ok(SessionAppendOutcome::Durable)
     }
@@ -1376,10 +1378,10 @@ mod tests {
                 json!({"text":"durable"}),
             ))
             .unwrap();
-        assert_eq!(
+        assert!(matches!(
             outcome,
-            SessionAppendOutcome::DurableJsonlMetadataUpdateFailed
-        );
+            SessionAppendOutcome::DurableJsonlMetadataUpdateFailed(_)
+        ));
 
         let events = session.read_events().unwrap();
         assert_eq!(events.len(), 1);
