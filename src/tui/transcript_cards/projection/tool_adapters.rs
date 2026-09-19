@@ -9,6 +9,20 @@ fn humanize_protection_metadata(detail: Option<&crate::output::ToolActivityDetai
         .unwrap_or_default()
 }
 
+fn bash_jev_metadata(detail: Option<&crate::output::ToolActivityDetail>) -> Vec<String> {
+    let Some(detail) = detail else {
+        return Vec::new();
+    };
+    [
+        crate::tool_display::humanize_protection_summary(&detail.metadata),
+        crate::tool_display::bash_protection_summary(&detail.metadata),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|summary| format!("Jev: {summary}"))
+    .collect()
+}
+
 fn attempted_change_preview(value: Option<&serde_json::Value>) -> Vec<String> {
     let Some(text) = value.and_then(serde_json::Value::as_str) else {
         return Vec::new();
@@ -880,10 +894,7 @@ fn bash_card(
         role: TranscriptCardRole::Bash,
         status,
         title,
-        metadata: detail
-            .and_then(|detail| crate::tool_display::bash_protection_summary(&detail.metadata))
-            .map(|summary| vec![format!("Jev: {summary}")])
-            .unwrap_or_default(),
+        metadata: bash_jev_metadata(detail),
         body: body_lines.join("\n"),
         body_lines: Vec::new(),
         children: Vec::new(),
