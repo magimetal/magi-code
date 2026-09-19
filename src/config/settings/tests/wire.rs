@@ -75,6 +75,23 @@ fn humanize_protection_defaults_and_round_trips() {
 }
 
 #[test]
+fn prompt_injection_protection_defaults_to_disabled_observe_only() {
+    let settings: Settings = serde_json::from_value(json!({
+        "internal_tooling": {"jev": {"prompt_injection_protection": {"enabled": true}}}
+    }))
+    .unwrap();
+    let protection = settings.jev.prompt_injection_protection;
+    assert!(protection.enabled);
+    assert!(!protection.enforcement_enabled);
+    assert_eq!(protection.review_threshold, 0.35);
+    assert_eq!(protection.quarantine_threshold, 0.7);
+    assert_eq!(
+        protection.failure_policy,
+        PromptInjectionFailurePolicy::Quarantine
+    );
+}
+
+#[test]
 fn hook_settings_preserve_unknown_fields_on_settings_update() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));

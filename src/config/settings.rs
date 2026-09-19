@@ -31,7 +31,8 @@ pub(crate) use core::SessionSettings;
 pub use core::{
     AnthropicCacheTtl, BashProtectionFailurePolicy, BashProtectionLevel, BashProtectionSettings,
     FastSettings, HumanizeProtectionFailurePolicy, HumanizeProtectionSettings, JevSettings,
-    OpenAiCodexSettings, OpenAiResponsesSettings, Settings, TextVerbosity,
+    OpenAiCodexSettings, OpenAiResponsesSettings, PromptInjectionFailurePolicy,
+    PromptInjectionProtectionSettings, Settings, TextVerbosity,
 };
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
 #[allow(unused_imports)]

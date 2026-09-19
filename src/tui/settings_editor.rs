@@ -37,6 +37,7 @@ const REASONING_CHOICES: &[&str] = &["default", "low", "medium", "high", "x_high
 const PROTECTION_LEVEL_CHOICES: &[&str] =
     &["permissive", "relaxed", "balanced", "cautious", "strict"];
 const FAILURE_POLICY_CHOICES: &[&str] = &["auto_approve", "auto_deny"];
+const PROMPT_INJECTION_FAILURE_POLICY_CHOICES: &[&str] = &["annotate", "quarantine"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChoicePicker {
@@ -826,6 +827,72 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         s.jev.humanize_protection.failure_policy,
         "Used only when Jev tooling is enabled. auto_approve or auto_deny; defaults to auto_deny."
     );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.enabled",
+        "  Assess tool output",
+        Boolean,
+        s.jev.prompt_injection_protection.enabled,
+        "Assess untrusted tool output for prompt injection. Defaults to observe-only.",
+        "  Prompt injection protection"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.enforcement_enabled",
+        "  Enforce decisions",
+        Boolean,
+        s.jev.prompt_injection_protection.enforcement_enabled,
+        "Annotate or withhold risky output from provider context. Leave disabled to observe only."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.review_threshold",
+        "  Review threshold",
+        Number,
+        s.jev.prompt_injection_protection.review_threshold,
+        "Probability from 0 to 1 that triggers annotation or escalation."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.quarantine_threshold",
+        "  Quarantine threshold",
+        Number,
+        s.jev.prompt_injection_protection.quarantine_threshold,
+        "Probability from 0 to 1 that can quarantine harmful output."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.harmful_impact_threshold",
+        "  Harmful impact threshold",
+        Number,
+        s.jev.prompt_injection_protection.harmful_impact_threshold,
+        "Impact score from 0 to 2 that marks potentially harmful output."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.minimum_confidence",
+        "  Minimum confidence",
+        Number,
+        s.jev.prompt_injection_protection.minimum_confidence,
+        "Impact confidence below this value escalates harmful output."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.max_assessed_bytes",
+        "  Maximum assessed bytes",
+        Number,
+        s.jev.prompt_injection_protection.max_assessed_bytes,
+        "Bound sent to Jev; truncation appears in diagnostics."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.prompt_injection_protection.failure_policy",
+        "  API failure policy",
+        Choice(PROMPT_INJECTION_FAILURE_POLICY_CHOICES),
+        s.jev.prompt_injection_protection.failure_policy,
+        "annotate or quarantine; defaults to quarantine."
+    );
+
     field!(
         4,
         "internal_tooling.jev.reset_cache",
