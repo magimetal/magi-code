@@ -25,6 +25,65 @@ fn hash_edit_card_projects_running_operations_without_patch_payload() {
 }
 
 #[test]
+fn hash_edit_card_shows_denied_change_and_jev_decision() {
+    let input =
+        "[README.md#ABCD]\nINS.TAIL:\n+## Overview\n+This robust solution leverages synergy.";
+    let state = hash_edit_card_state(
+        "hash-edit-humanize-denied",
+        ActivityStatus::Failed,
+        input,
+        serde_json::json!({
+            "humanize_protection_denied": true,
+            "humanize_protection": {
+                "content_probability": 0.97,
+                "humanized_probability": 0.08,
+                "decision": "denied; needs humanizing"
+            }
+        }),
+        "Tool blocked by Jev prose protection. Load $writer-humanizer skill now, humanize the comments or documentation in the proposed change, then retry the tool call.",
+        None,
+    );
+
+    let card = &project_cards(&state)[0];
+    assert_eq!(
+        card.metadata,
+        ["Jev: prose 97% · humanized 8% · denied; needs humanizing"]
+    );
+    assert!(card.body.contains("[README.md#ABCD]"));
+    assert!(
+        card.body
+            .contains("+This robust solution leverages synergy.")
+    );
+}
+
+#[test]
+fn hash_edit_card_shows_jev_decision_when_allowed() {
+    let state = hash_edit_card_state(
+        "hash-edit-humanize-allowed",
+        ActivityStatus::Success,
+        "[README.md#ABCD]\nINS.TAIL:\n+Clear explanation.",
+        serde_json::json!({
+            "outcome":"success",
+            "added":1,
+            "removed":0,
+            "files":[{"path":"README.md","operation":"update","status":"committed"}],
+            "humanize_protection": {
+                "content_probability": 0.95,
+                "humanized_probability": 0.93,
+                "decision": "allowed"
+            }
+        }),
+        "applied",
+        None,
+    );
+
+    assert_eq!(
+        project_cards(&state)[0].metadata,
+        ["Jev: prose 95% · humanized 93% · allowed"]
+    );
+}
+
+#[test]
 fn hash_edit_card_projects_success_titles_rows_and_diff_preview() {
     let update = hash_edit_card_state(
         "hash-edit-update",

@@ -35,6 +35,7 @@ pub struct ToolRuntime {
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
     pub(super) bash_protection: Option<crate::bash_protection::BashProtection>,
+    pub(super) humanize_protection: Option<crate::humanize_protection::HumanizeProtection>,
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
     pub(super) magi_control_compact: bool,
@@ -176,6 +177,7 @@ impl ToolRuntime {
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
             bash_protection: None,
+            humanize_protection: None,
             subagents_absolute_paths: settings.subagents.absolute_paths,
             subagents_max_depth: crate::config::clamp_subagent_max_depth(
                 settings.subagents.max_depth,
@@ -240,6 +242,13 @@ impl ToolRuntime {
             runtime.bash_protection = Some(crate::bash_protection::BashProtection::from_settings(
                 settings.jev.bash_protection.clone(),
             )?);
+        }
+        if settings.jev.enabled && settings.jev.humanize_protection.enabled {
+            runtime.humanize_protection = Some(
+                crate::humanize_protection::HumanizeProtection::from_settings(
+                    settings.jev.humanize_protection.clone(),
+                )?,
+            );
         }
         runtime.view_image_text_verbosity = shared_text_verbosity;
         runtime.view_image_codex_text_verbosity = codex_text_verbosity;
@@ -395,6 +404,22 @@ impl ToolRuntime {
         self
     }
 
+    pub(crate) fn assess_proposed_prose(
+        &self,
+        proposed_change: &str,
+    ) -> anyhow::Result<Option<crate::humanize_protection::HumanizeAssessment>> {
+        self.humanize_protection
+            .as_ref()
+            .map(|protection| protection.assess(proposed_change))
+            .transpose()
+    }
+
+    pub(crate) fn humanize_protection_failure_allows_execution(&self) -> bool {
+        self.humanize_protection
+            .as_ref()
+            .is_none_or(|protection| protection.failure_policy().allows_execution())
+    }
+
     pub(crate) fn restrict_to_inspection(&mut self, inspect: bool) {
         self.inspection |= inspect;
     }
@@ -441,6 +466,7 @@ impl ToolRuntime {
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
             bash_protection: self.bash_protection.clone(),
+            humanize_protection: self.humanize_protection.clone(),
             subagents_absolute_paths: self.subagents_absolute_paths,
             subagents_max_depth: self.subagents_max_depth,
             magi_control_compact: self.magi_control_compact,

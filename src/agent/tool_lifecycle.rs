@@ -237,6 +237,70 @@ fn request_bash_approval_if_needed(
     Ok((allowed, Some(display)))
 }
 
+fn proposed_change_target_files(call: &ToolCall) -> Vec<String> {
+    match call.name.as_str() {
+        tool_name::WRITE => call
+            .arguments
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(|path| vec![path.to_string()])
+            .unwrap_or_default(),
+        tool_name::HASH_EDIT => call
+            .arguments
+            .get("input")
+            .and_then(serde_json::Value::as_str)
+            .map(crate::tools::hash_edit_operation_summaries)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|operation| match operation {
+                crate::tools::HashEditOperationSummary::Update { path }
+                | crate::tools::HashEditOperationSummary::Delete { path } => path,
+                crate::tools::HashEditOperationSummary::Move { path, .. } => path,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn assess_proposed_prose_change(
+    tools: Option<&ToolRuntime>,
+    call: &ToolCall,
+) -> anyhow::Result<(bool, Option<serde_json::Value>)> {
+    if !matches!(call.name.as_str(), tool_name::HASH_EDIT | tool_name::WRITE) {
+        return Ok((true, None));
+    }
+    let Some(tools) = tools else {
+        return Ok((true, None));
+    };
+    let proposed_change = serde_json::to_string(&json!({
+        "tool": call.name,
+        "target_files": proposed_change_target_files(call),
+        "arguments": call.arguments,
+    }))?;
+    match tools.assess_proposed_prose(&proposed_change) {
+        Ok(Some(assessment)) => Ok((
+            assessment.decision != crate::humanize_protection::HumanizeDecision::NeedsHumanizing,
+            Some(assessment.metadata()),
+        )),
+        Ok(None) => Ok((true, None)),
+        Err(_) => {
+            let allowed = tools.humanize_protection_failure_allows_execution();
+            Ok((
+                allowed,
+                Some(json!({
+                    "content_probability": null,
+                    "humanized_probability": null,
+                    "decision": if allowed {
+                        "allowed by API failure policy"
+                    } else {
+                        "denied by API failure policy"
+                    },
+                })),
+            ))
+        }
+    }
+}
+
 pub(crate) fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     hooks: Option<&HookRuntime>,
@@ -326,6 +390,50 @@ pub(crate) fn execute_tool_call(
             }
         }
     }
+    let (prose_change_allowed, humanize_protection) = assess_proposed_prose_change(tools, &call)?;
+    if !prose_change_allowed {
+        let result = ToolResult {
+            tool_name: call.name.clone(),
+            success: false,
+            content: "Tool blocked by Jev prose protection. Load $writer-humanizer skill now, humanize the comments or documentation in the proposed change, then retry the tool call.".to_string(),
+            metadata: json!({
+                "call_id": call.id.clone(),
+                "humanize_protection_denied": true,
+                "humanize_protection": humanize_protection,
+            }),
+            display: ToolResultDisplay::default(),
+        };
+        session_persistence.record_required(
+            SessionEventKind::ToolResult,
+            json!({"call_id": call.id.clone(), "result": result.clone()}),
+        )?;
+        if let Some(sink) = output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::ToolResult {
+                summary: Box::new(tool_display_summary(&call, &result)),
+                call: Box::new(display_tool_result_call(&call, &context)),
+                result: Box::new(result.clone()),
+                changed_paths: Vec::new(),
+            })?;
+        }
+        if let Some(activity_id) = context.parent_activity_id.clone() {
+            emit_tool_finished(output_sink, activity_id, &call, &result)?;
+        }
+        let provider_result = ProviderToolResult {
+            call_id: call.id,
+            tool_name: result.tool_name.clone(),
+            success: false,
+            output: result.content.clone(),
+            skill_reads: Vec::new(),
+        };
+        return Ok(ToolExecutionOutcome::Dispatched {
+            provider_result,
+            tool_result: Box::new(result),
+            after_hook_failure: None,
+            subdir_context_items: Vec::new(),
+            after_hook_context_items: Vec::new(),
+        });
+    }
+
     let (bash_allowed, bash_protection_display) =
         request_bash_approval_if_needed(tools, output_sink, &call, &context.cancellation)?;
     if !bash_allowed {
@@ -380,6 +488,12 @@ pub(crate) fn execute_tool_call(
             result.metadata = json!({});
         }
         result.metadata["bash_protection"] = display.metadata();
+    }
+    if let Some(humanize_protection) = humanize_protection {
+        if !result.metadata.is_object() {
+            result.metadata = json!({});
+        }
+        result.metadata["humanize_protection"] = humanize_protection;
     }
     let touched_paths = dispatch_outcome.touched_paths;
     maybe_append_lsp_diagnostics(

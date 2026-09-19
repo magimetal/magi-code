@@ -322,13 +322,31 @@ fn draw_fields(
     let value_width = usize::from(area.width).saturating_sub(label_width + 6);
     let mut items = Vec::new();
     let mut selected_row = None;
+    let jev_enabled = editor
+        .fields
+        .iter()
+        .find(|field| field.path == "internal_tooling.jev.enabled")
+        .and_then(|field| field.value.as_bool())
+        .unwrap_or(false);
     for (index, field) in fields.iter().enumerate() {
+        let inactive_jev_feature = field.path.starts_with("internal_tooling.jev.")
+            && field.path != "internal_tooling.jev.enabled"
+            && !jev_enabled;
         if let Some(heading) = field.section_heading {
+            let heading = if inactive_jev_feature {
+                format!("{heading} (inactive — Jev is off)")
+            } else {
+                heading.to_string()
+            };
             items.push(ListItem::new(Line::styled(
                 heading,
-                Style::default()
-                    .fg(theme.text_title())
-                    .add_modifier(Modifier::BOLD),
+                if inactive_jev_feature {
+                    theme.muted(false)
+                } else {
+                    Style::default()
+                        .fg(theme.text_title())
+                        .add_modifier(Modifier::BOLD)
+                },
             )));
         }
         if index == editor.selected {
@@ -355,10 +373,21 @@ fn draw_fields(
                 },
                 Style::default().fg(theme.text_accent()),
             ),
-            Span::raw(format!("{label:label_width$}  ")),
+            Span::styled(
+                format!("{label:label_width$}  "),
+                if inactive_jev_feature {
+                    theme.muted(false)
+                } else {
+                    Style::default()
+                },
+            ),
             Span::styled(
                 truncate_display_width(&crate::output::sanitize_display_text(&value), value_width),
-                Style::default().fg(theme.text_accent()),
+                if inactive_jev_feature {
+                    theme.muted(false)
+                } else {
+                    Style::default().fg(theme.text_accent())
+                },
             ),
         ])));
     }

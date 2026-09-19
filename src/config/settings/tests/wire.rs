@@ -60,6 +60,21 @@ fn bash_protection_failure_policy_defaults_to_auto_approve_and_round_trips() {
 }
 
 #[test]
+fn humanize_protection_defaults_and_round_trips() {
+    let settings: Settings = serde_json::from_value(json!({
+        "internal_tooling": {"jev": {"humanize_protection": {"enabled": true}}}
+    }))
+    .unwrap();
+    assert!(settings.jev.humanize_protection.enabled);
+    assert_eq!(settings.jev.humanize_protection.content_threshold, 0.7);
+    assert_eq!(settings.jev.humanize_protection.humanized_threshold, 0.65);
+    assert_eq!(
+        settings.jev.humanize_protection.failure_policy,
+        HumanizeProtectionFailurePolicy::AutoDeny
+    );
+}
+
+#[test]
 fn hook_settings_preserve_unknown_fields_on_settings_update() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));

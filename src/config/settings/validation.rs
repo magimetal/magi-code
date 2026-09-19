@@ -30,6 +30,21 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.subagents.validate()?;
     settings.tui.validate()?;
     settings.ttsr.validate()?;
+    for (name, threshold) in [
+        (
+            "internal_tooling.jev.humanize_protection.content_threshold",
+            settings.jev.humanize_protection.content_threshold,
+        ),
+        (
+            "internal_tooling.jev.humanize_protection.humanized_threshold",
+            settings.jev.humanize_protection.humanized_threshold,
+        ),
+    ] {
+        anyhow::ensure!(
+            (0.0..=1.0).contains(&threshold),
+            "{name} must be between 0 and 1"
+        );
+    }
     if settings.jev.enabled {
         crate::typesafe::TypeSafeClient::from_environment()?;
     }

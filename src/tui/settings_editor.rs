@@ -626,27 +626,60 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     field!(
         4,
         "internal_tooling.jev.bash_protection.enabled",
-        "Bash protection",
+        "  Enable Bash protection",
         Boolean,
         s.jev.bash_protection.enabled,
-        "Score bash commands before execution and request approval for risky commands.",
-        "Bash protection"
+        "Used only when Jev tooling is enabled. Score bash commands before execution and request approval for risky commands.",
+        "  Bash protection"
     );
     field!(
         4,
         "internal_tooling.jev.bash_protection.protection_level",
-        "Protection level",
+        "  Protection level",
         Text,
         s.jev.bash_protection.protection_level,
-        "permissive, relaxed, balanced, cautious, or strict."
+        "Used only when Jev tooling is enabled. permissive, relaxed, balanced, cautious, or strict."
     );
     field!(
         4,
         "internal_tooling.jev.bash_protection.failure_policy",
-        "API failure policy",
+        "  API failure policy",
         Text,
         s.jev.bash_protection.failure_policy,
-        "auto_approve or auto_deny; defaults to auto_approve."
+        "Used only when Jev tooling is enabled. auto_approve or auto_deny; defaults to auto_approve."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.humanize_protection.enabled",
+        "  Enable prose protection",
+        Boolean,
+        s.jev.humanize_protection.enabled,
+        "Used only when Jev tooling is enabled. Check comments and documentation before write and hash_edit calls.",
+        "  Prose protection"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.humanize_protection.content_threshold",
+        "  Prose detection threshold",
+        Number,
+        s.jev.humanize_protection.content_threshold,
+        "Used only when Jev tooling is enabled. Probability from 0 to 1 required to treat a change as comments or documentation."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.humanize_protection.humanized_threshold",
+        "  Humanized threshold",
+        Number,
+        s.jev.humanize_protection.humanized_threshold,
+        "Used only when Jev tooling is enabled. Probability from 0 to 1 required to allow comments or documentation."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.humanize_protection.failure_policy",
+        "  API failure policy",
+        Text,
+        s.jev.humanize_protection.failure_policy,
+        "Used only when Jev tooling is enabled. auto_approve or auto_deny; defaults to auto_deny."
     );
 
     field!(
