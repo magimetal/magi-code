@@ -466,12 +466,15 @@ impl ToolRuntime {
         crate::prompt_injection_protection::PromptInjectionAssessment,
         bool,
     )> {
-        self.prompt_injection_protection.as_ref().map(|protection| {
-            (
-                protection.assess(tool_name, content),
-                protection.enforcement_enabled(),
-            )
-        })
+        self.prompt_injection_protection
+            .as_ref()
+            .filter(|protection| protection.applies_to(tool_name))
+            .map(|protection| {
+                (
+                    protection.assess(tool_name, content),
+                    protection.enforcement_enabled(),
+                )
+            })
     }
 
     pub(crate) fn restrict_to_inspection(&mut self, inspect: bool) {

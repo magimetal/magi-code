@@ -138,6 +138,38 @@ fn settings_editor_rejects_invalid_numbers_without_losing_text() {
 }
 
 #[test]
+fn protected_tools_uses_multi_select_picker() {
+    let mut editor = ready_editor();
+    editor.tab = 4;
+    editor.selected = editor
+        .visible_fields()
+        .iter()
+        .position(|field| field.path == "internal_tooling.jev.prompt_injection_protection.tools")
+        .unwrap();
+
+    editor.key(key(KeyCode::Enter));
+    assert!(editor.multi_choice_picker.is_some());
+    for _ in 0..9 {
+        editor.key(key(KeyCode::Down));
+    }
+    editor.key(key(KeyCode::Enter));
+    assert_eq!(
+        editor
+            .visible_fields()
+            .iter()
+            .find(|field| {
+                field.path == "internal_tooling.jev.prompt_injection_protection.tools"
+            })
+            .unwrap()
+            .value,
+        json!([])
+    );
+    assert!(editor.multi_choice_picker.is_some());
+    editor.key(key(KeyCode::Esc));
+    assert!(editor.multi_choice_picker.is_none());
+}
+
+#[test]
 fn settings_editor_edits_paths_as_text_and_clears_image_selection_atomically() {
     let mut editor = ready_editor();
     editor.selected = editor.visible_fields().len() - 1;

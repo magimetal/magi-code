@@ -95,6 +95,7 @@ fn prompt_injection_protection_defaults_to_disabled_observe_only() {
         protection.failure_policy,
         PromptInjectionFailurePolicy::Quarantine
     );
+    assert_eq!(protection.tools, ["web"]);
 }
 
 #[test]

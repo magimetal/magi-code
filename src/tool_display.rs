@@ -1073,20 +1073,34 @@ pub(crate) fn bash_protection_summary(metadata: &Value) -> Option<String> {
 pub(crate) fn prompt_injection_protection_summary(metadata: &Value) -> Option<String> {
     let protection = metadata.get("prompt_injection_protection")?;
     let action = protection.get("action")?.as_str()?;
-    let source = protection.get("source_class")?.as_str()?;
-    Some(format!(
-        "prompt injection: {action} · {source}{}{}",
-        if protection.get("enforced").and_then(Value::as_bool) == Some(true) {
-            " · enforced"
-        } else {
-            " · observe-only"
-        },
-        if protection.get("cached").and_then(Value::as_bool) == Some(true) {
-            " · cached"
-        } else {
-            ""
-        },
-    ))
+    let mode = if protection.get("enforced").and_then(Value::as_bool) == Some(true) {
+        "enforced"
+    } else {
+        "observe-only"
+    };
+    let cached = if protection.get("cached").and_then(Value::as_bool) == Some(true) {
+        " · cached"
+    } else {
+        ""
+    };
+    match (
+        protection
+            .get("instruction_probability")
+            .and_then(Value::as_f64),
+        protection
+            .get("injection_probability")
+            .and_then(Value::as_f64),
+        protection.get("impact_score").and_then(Value::as_f64),
+        protection.get("impact_confidence").and_then(Value::as_f64),
+    ) {
+        (Some(instruction), Some(injection), Some(impact), Some(confidence)) => Some(format!(
+            "instructions {:.0}% · injection {:.0}% · impact {impact:.2}/2 · confidence {:.0}% · {action} · {mode}{cached}",
+            instruction * 100.0,
+            injection * 100.0,
+            confidence * 100.0,
+        )),
+        _ => Some(format!("prompt injection: {action} · {mode}{cached}")),
+    }
 }
 
 pub(crate) fn humanize_protection_summary(metadata: &Value) -> Option<String> {

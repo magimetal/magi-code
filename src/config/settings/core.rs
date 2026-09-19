@@ -302,6 +302,10 @@ fn default_prompt_injection_max_assessed_bytes() -> usize {
     32 * 1024
 }
 
+fn default_prompt_injection_tools() -> Vec<String> {
+    vec!["web".to_string()]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct PromptInjectionProtectionSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -314,6 +318,8 @@ pub struct PromptInjectionProtectionSettings {
     pub max_assessed_bytes: usize,
     #[serde(default)]
     pub failure_policy: PromptInjectionFailurePolicy,
+    #[serde(default = "default_prompt_injection_tools")]
+    pub tools: Vec<String>,
 }
 
 impl Default for PromptInjectionProtectionSettings {
@@ -324,6 +330,7 @@ impl Default for PromptInjectionProtectionSettings {
             protection_level: PromptInjectionProtectionLevel::default(),
             max_assessed_bytes: default_prompt_injection_max_assessed_bytes(),
             failure_policy: PromptInjectionFailurePolicy::default(),
+            tools: default_prompt_injection_tools(),
         }
     }
 }
