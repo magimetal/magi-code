@@ -57,6 +57,33 @@ fn hash_edit_card_shows_denied_change_and_jev_decision() {
 }
 
 #[test]
+fn hash_edit_card_shows_jev_decision_when_allowed() {
+    let state = hash_edit_card_state(
+        "hash-edit-humanize-allowed",
+        ActivityStatus::Success,
+        "[README.md#ABCD]\nINS.TAIL:\n+Clear explanation.",
+        serde_json::json!({
+            "outcome":"success",
+            "added":1,
+            "removed":0,
+            "files":[{"path":"README.md","operation":"update","status":"committed"}],
+            "humanize_protection": {
+                "content_probability": 0.95,
+                "humanized_probability": 0.93,
+                "decision": "allowed"
+            }
+        }),
+        "applied",
+        None,
+    );
+
+    assert_eq!(
+        project_cards(&state)[0].metadata,
+        ["Jev: prose 95% · humanized 93% · allowed"]
+    );
+}
+
+#[test]
 fn hash_edit_card_projects_success_titles_rows_and_diff_preview() {
     let update = hash_edit_card_state(
         "hash-edit-update",

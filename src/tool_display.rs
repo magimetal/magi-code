@@ -1077,6 +1077,7 @@ pub(crate) fn humanize_protection_summary(metadata: &Value) -> Option<String> {
             content * 100.0,
             humanized * 100.0
         )),
+        (Some(content), None) => Some(format!("prose {:.0}% · {decision}", content * 100.0)),
         _ => Some(decision.to_string()),
     }
 }

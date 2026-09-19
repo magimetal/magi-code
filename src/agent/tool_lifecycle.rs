@@ -460,6 +460,12 @@ pub(crate) fn execute_tool_call(
         }
         result.metadata["bash_protection"] = display.metadata();
     }
+    if let Some(humanize_protection) = humanize_protection {
+        if !result.metadata.is_object() {
+            result.metadata = json!({});
+        }
+        result.metadata["humanize_protection"] = humanize_protection;
+    }
     let touched_paths = dispatch_outcome.touched_paths;
     maybe_append_lsp_diagnostics(
         tools,

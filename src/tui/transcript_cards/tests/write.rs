@@ -19,7 +19,15 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
         "write-success",
         ActivityStatus::Success,
         serde_json::json!({"path":"relative.txt", "content":"secret content"}),
-        serde_json::json!({"path":"/tmp/resolved.txt", "bytes":42}),
+        serde_json::json!({
+            "path":"/tmp/resolved.txt",
+            "bytes":42,
+            "humanize_protection": {
+                "content_probability": 0.91,
+                "humanized_probability": 0.96,
+                "decision": "allowed"
+            }
+        }),
         "secret content",
     );
     let card = &project_cards(&success)[0];
@@ -27,6 +35,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     assert_eq!(card.body, "/tmp/resolved.txt");
     assert!(!card.body.contains("42 bytes"));
     assert!(!success.transcript_visual_text().contains("secret content"));
+    assert_eq!(card.metadata, ["Jev: prose 91% · humanized 96% · allowed"]);
 
     let failed = write_card_state(
         "write-failed",
