@@ -177,9 +177,9 @@ impl BashProtectionFailurePolicy {
 #[serde(rename_all = "snake_case")]
 pub enum BashProtectionLevel {
     Permissive,
+    #[default]
     Relaxed,
     Balanced,
-    #[default]
     Cautious,
     Strict,
 }
