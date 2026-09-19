@@ -425,6 +425,7 @@ pub(crate) enum ScrollTarget {
     Usage,
     SessionPreview,
     SubagentViewer,
+    Skills,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
