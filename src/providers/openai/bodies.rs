@@ -121,6 +121,7 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
     for item in request.conversation_items_iter() {
         state.append_custom_conversation_item(item);
     }
+    state.finish();
     let mut body = json!({
         "model": model,
         "store": false,
@@ -405,6 +406,7 @@ pub(crate) fn codex_responses_body_with_service_tier(
     for item in request.conversation_items_iter() {
         state.append_codex_conversation_item(item);
     }
+    state.finish();
     let mut body = json!({
         "model": model,
         "store": false,
@@ -450,6 +452,8 @@ pub(crate) fn response_instructions(request: &ProviderRequest) -> String {
 struct ResponseInputBuildState {
     input: Vec<Value>,
     seen_tool_results: HashSet<String>,
+    pending_tool_call_ids: HashSet<String>,
+    deferred_items: Vec<Value>,
 }
 
 impl ResponseInputBuildState {
@@ -477,35 +481,77 @@ impl ResponseInputBuildState {
         match item {
             ProviderConversationItem::ReasoningSelection { .. } => {}
             ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
-                self.input.push(message_json(message));
+                self.append_deferred_or_input(message_json(message));
             }
             ProviderConversationItem::Message(_) => {}
             ProviderConversationItem::ResponseItem(item) => {
-                if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
-                    let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
-                        return;
-                    };
-                    if !self.seen_tool_results.insert(call_id.to_string()) {
-                        return;
+                match item.get("type").and_then(Value::as_str) {
+                    Some("function_call") => {
+                        let item = sanitize(item);
+                        let call_id = item
+                            .get("call_id")
+                            .and_then(Value::as_str)
+                            .map(ToString::to_string);
+                        self.input.push(item);
+                        if let Some(call_id) = call_id {
+                            self.pending_tool_call_ids.insert(call_id);
+                        }
                     }
+                    Some("function_call_output") => {
+                        let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                            return;
+                        };
+                        if self.seen_tool_results.insert(call_id.to_string()) {
+                            self.append_tool_output(call_id, sanitize(item));
+                        }
+                    }
+                    _ => self.append_deferred_or_input(sanitize(item)),
                 }
-                self.input.push(sanitize(item));
             }
             ProviderConversationItem::ToolResult(result) => {
                 if self.seen_tool_results.insert(result.call_id.clone()) {
-                    self.input.push(provider_tool_result_item(result));
+                    self.append_tool_output(&result.call_id, provider_tool_result_item(result));
                 }
             }
             ProviderConversationItem::LegacyReplayNote {
                 event_type,
                 content,
             } => {
-                self.input.push(json!({
+                self.append_deferred_or_input(json!({
                     "role": "user",
                     "content": ProviderConversationItem::legacy_note_text(event_type, content),
                 }));
             }
         }
+    }
+
+    fn append_deferred_or_input(&mut self, item: Value) {
+        if self.pending_tool_call_ids.is_empty() {
+            self.input.push(item);
+        } else {
+            self.deferred_items.push(item);
+        }
+    }
+
+    fn append_tool_output(&mut self, call_id: &str, item: Value) {
+        self.input.push(item);
+        self.pending_tool_call_ids.remove(call_id);
+        if self.pending_tool_call_ids.is_empty() {
+            self.input.append(&mut self.deferred_items);
+        }
+    }
+
+    fn finish(&mut self) {
+        self.input.append(&mut self.deferred_items);
+    }
+}
+
+fn mark_assistant_response_message(item: &mut Value) {
+    if item.get("role").and_then(Value::as_str) == Some("assistant")
+        && let Value::Object(fields) = item
+        && !fields.contains_key("type")
+    {
+        fields.insert("type".to_string(), json!("message"));
     }
 }
 
@@ -528,6 +574,7 @@ fn sanitize_codex_replayed_response_item(item: &Value) -> Value {
         fields.remove("id");
         fields.remove("status");
     }
+    mark_assistant_response_message(&mut item);
     item
 }
 
@@ -541,14 +588,19 @@ fn sanitize_custom_stateless_response_item(item: &Value) -> Value {
         fields.remove("id");
         fields.remove("status");
     }
+    mark_assistant_response_message(&mut item);
     item
 }
 
 fn message_json(message: &ChatMessage) -> Value {
-    json!({
+    let mut item = json!({
         "role": message.role.as_api_str(),
         "content": message.content,
-    })
+    });
+    if message.role.as_api_str() == "assistant" {
+        item["type"] = json!("message");
+    }
+    item
 }
 
 fn provider_tool_result_item(result: &ProviderToolResult) -> Value {

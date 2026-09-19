@@ -639,6 +639,103 @@ fn custom_responses_body_scrubs_unstored_response_item_ids() {
 }
 
 #[test]
+fn custom_responses_body_serializes_llama_compatible_reasoning_and_assistant_items() {
+    let request = ProviderRequest::from_conversation(
+        "model-a",
+        vec![
+            ProviderConversationItem::Message(ChatMessage::user("prompt")),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "reasoning",
+                "summary": [],
+                "content": [{"type":"reasoning_text", "text":"private thought"}],
+                "encrypted_content": "opaque"
+            })),
+            ProviderConversationItem::Message(ChatMessage::assistant("planning")),
+        ],
+    );
+
+    let input = openai_compatible_responses_body("model-a", &request)["input"]
+        .as_array()
+        .unwrap()
+        .clone();
+
+    assert_eq!(input[1]["type"], "reasoning");
+    assert_eq!(input[1]["content"][0]["text"], "private thought");
+    assert_eq!(input[1]["encrypted_content"], "opaque");
+    assert_eq!(
+        input[2],
+        json!({"type":"message", "role":"assistant", "content":"planning"})
+    );
+}
+
+#[test]
+fn responses_body_moves_interstitial_items_after_tool_outputs() {
+    let request = ProviderRequest::from_conversation(
+        "model-a",
+        vec![
+            ProviderConversationItem::Message(ChatMessage::user("prompt")),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "read",
+                "arguments": "{}"
+            })),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": "call_2",
+                "name": "read",
+                "arguments": "{}"
+            })),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "reasoning",
+                "summary": [],
+                "content": [{"type":"reasoning_text", "text":"duplicate"}]
+            })),
+            ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: "call_1".to_string(),
+                tool_name: "read".to_string(),
+                success: true,
+                output: "first".to_string(),
+                skill_reads: Vec::new(),
+            }),
+            ProviderConversationItem::Message(ChatMessage::user("hook context")),
+            ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: "call_2".to_string(),
+                tool_name: "read".to_string(),
+                success: true,
+                output: "second".to_string(),
+                skill_reads: Vec::new(),
+            }),
+            ProviderConversationItem::Message(ChatMessage::user("after")),
+        ],
+    );
+
+    let body = openai_compatible_responses_body("model-a", &request);
+    let input = body["input"].as_array().unwrap();
+    let types = input
+        .iter()
+        .map(|item| item.get("type").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        types,
+        vec![
+            None,
+            Some("function_call"),
+            Some("function_call"),
+            Some("function_call_output"),
+            Some("function_call_output"),
+            Some("reasoning"),
+            None,
+            None,
+        ]
+    );
+    assert_eq!(input[3]["call_id"], "call_1");
+    assert_eq!(input[4]["call_id"], "call_2");
+    assert_eq!(input[6]["content"], "hook context");
+}
+
+#[test]
 fn custom_responses_body_preserves_tool_continuation_and_reasoning_shape() {
     let request = ProviderRequest::from_conversation(
         "model-a",
@@ -761,6 +858,7 @@ fn codex_responses_body_strips_chat_tool_calls_from_replayed_response_items() {
     let input = body["input"].as_array().unwrap();
 
     assert_eq!(input[1]["role"], "assistant");
+    assert_eq!(input[1]["type"], "message");
     assert_eq!(input[1]["content"], " ");
     assert!(input[1].get("tool_calls").is_none());
     assert_eq!(input[2]["type"], "function_call");
