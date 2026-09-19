@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.84.0] - 2026-09-16
+
 ### Added
 
 - Add `magi_control` with agent-requested compaction, automatic continuation, singleton-call enforcement, and an Internal Tooling setting that controls action availability.

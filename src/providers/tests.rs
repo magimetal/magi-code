@@ -936,7 +936,7 @@ fn request_construction_targets_custom_chat_completions_streaming() {
 
 fn assert_tool_schema_contract(tools: &Value) {
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 12);
     assert_eq!(
         tools
             .iter()
@@ -953,7 +953,8 @@ fn assert_tool_schema_contract(tools: &Value) {
             "list_files",
             "subagents",
             "web",
-            "ast_grep"
+            "ast_grep",
+            "magi_control"
         ]
     );
     for tool in tools {

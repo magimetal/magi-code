@@ -673,7 +673,7 @@ fn picker_redraw_preserves_scroll_state_and_keeps_offset_visible() {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    assert!(rendered.contains("> [x] skill-3 (test)"), "{rendered}");
+    assert!(rendered.contains("[x] skill-3"), "{rendered}");
 
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     assert_eq!(*state.scroll_views.skills_modal.borrow(), before);

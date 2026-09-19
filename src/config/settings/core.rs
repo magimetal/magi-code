@@ -213,7 +213,7 @@ impl BashProtectionLevel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct BashProtectionSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
@@ -221,16 +221,6 @@ pub struct BashProtectionSettings {
     pub protection_level: BashProtectionLevel,
     #[serde(default)]
     pub failure_policy: BashProtectionFailurePolicy,
-}
-
-impl Default for BashProtectionSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            protection_level: BashProtectionLevel::default(),
-            failure_policy: BashProtectionFailurePolicy::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]

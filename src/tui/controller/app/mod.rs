@@ -5177,7 +5177,7 @@ pub(super) mod tests {
                 .disabled,
             vec!["openai-codex/model"]
         );
-        assert!(app.settings.models.disabled.is_empty());
+        assert_eq!(app.settings.models.disabled, vec!["openai-codex/model"]);
         assert_eq!(std::fs::read(&app.config.paths.settings_file).ok(), global);
         assert!(
             ui.modals
