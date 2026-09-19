@@ -22,17 +22,6 @@ impl ToolRuntime {
             .effective_command()
             .expect("validated command")
             .to_string();
-        if let Some(protection) = &self.bash_protection {
-            let assessment = protection.assess(&command)?;
-            if assessment.requires_approval {
-                anyhow::bail!(
-                    "bash command requires user approval (Jev risk {:.2}, confidence {:.2}, probabilities {:?})",
-                    assessment.answer.score,
-                    assessment.answer.confidence,
-                    assessment.answer.probabilities
-                );
-            }
-        }
         runtime::preflight_bash_cwd_scope(
             &command,
             self.bash_absolute_paths,

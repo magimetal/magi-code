@@ -152,6 +152,61 @@ pub(crate) fn before_hook_failure_activity_result(
     }
 }
 
+fn request_bash_approval_if_needed(
+    tools: Option<&ToolRuntime>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    call: &ToolCall,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<bool> {
+    if call.name != tool_name::BASH {
+        return Ok(true);
+    }
+    let Some(command) = call
+        .arguments
+        .get("command")
+        .or_else(|| call.arguments.get("cmd"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(true);
+    };
+    let Some(tools) = tools else {
+        return Ok(true);
+    };
+    let assessment = match tools.assess_bash_command(command) {
+        Ok(assessment) => assessment,
+        Err(error) => {
+            if let Some(sink) = output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message: format!(
+                        "bash protection check failed; applying configured failure policy: {}",
+                        crate::output::redact_sensitive_text(&error.to_string())
+                    ),
+                })?;
+            }
+            return Ok(tools
+                .bash_protection_failure_policy()
+                .is_none_or(crate::config::BashProtectionFailurePolicy::allows_execution));
+        }
+    };
+    let Some(assessment) = assessment else {
+        return Ok(true);
+    };
+    if !assessment.requires_approval {
+        return Ok(true);
+    }
+    let Some(sink) = output_sink.as_deref_mut() else {
+        return Ok(false);
+    };
+    sink.request_bash_approval(
+        crate::bash_protection::BashApprovalRequest::from_assessment(
+            command.to_string(),
+            assessment,
+        ),
+        cancellation,
+    )
+}
+
 pub(crate) fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     hooks: Option<&HookRuntime>,
@@ -240,6 +295,31 @@ pub(crate) fn execute_tool_call(
                 });
             }
         }
+    }
+    if !request_bash_approval_if_needed(tools, output_sink, &call, &context.cancellation)? {
+        let result = ToolResult {
+            tool_name: call.name.clone(),
+            success: false,
+            content: "bash command denied by bash protection".to_string(),
+            metadata: json!({"call_id": call.id.clone(), "bash_protection_denied": true}),
+            display: ToolResultDisplay::default(),
+        };
+        session_persistence.record_required(
+            SessionEventKind::ToolResult,
+            json!({"call_id": call.id.clone(), "result": result.clone()}),
+        )?;
+        if let Some(sink) = output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::ToolResult {
+                summary: Box::new(tool_display_summary(&call, &result)),
+                call: Box::new(display_tool_result_call(&call, &context)),
+                result: Box::new(result.clone()),
+                changed_paths: Vec::new(),
+            })?;
+        }
+        if let Some(activity_id) = context.parent_activity_id.clone() {
+            emit_tool_finished(output_sink, activity_id, &call, &result)?;
+        }
+        return Err(crate::bash_protection::BashProtectionDenied.into());
     }
 
     let dispatch_outcome = tools.map_or_else(
@@ -2343,5 +2423,115 @@ while True:
                 "tool_call_id",
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod bash_approval_workflow_tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+        thread,
+    };
+
+    struct ApprovalSink {
+        allowed: bool,
+        requested: Arc<Mutex<bool>>,
+    }
+
+    impl AgentOutputSink for ApprovalSink {
+        fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn request_bash_approval(
+            &mut self,
+            _request: crate::bash_protection::BashApprovalRequest,
+            _cancellation: &AgentCancellation,
+        ) -> anyhow::Result<bool> {
+            *self.requested.lock().unwrap() = true;
+            Ok(self.allowed)
+        }
+        fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn score_server() -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 8192];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"model":"jev-latest","answers":{"score":{"type":"score","score":1.9,"confidence":0.95,"legend":{"0":"low","1":"medium","2":"high"},"probabilities":{"0":0.0,"1":0.1,"2":0.9}}},"usage":{"input_tokens":1,"output_tokens":1}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(), body
+            )
+            .unwrap();
+        });
+        (format!("http://{address}"), handle)
+    }
+
+    fn run_protected_bash(allowed: bool) -> (anyhow::Result<ToolExecutionOutcome>, bool, bool) {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("marker");
+        let (endpoint, server) = score_server();
+        let settings = crate::config::BashProtectionSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        let protection = crate::bash_protection::BashProtection::for_test(
+            settings,
+            crate::typesafe::TypeSafeClient::for_test(endpoint),
+        );
+        let tools = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_bash_protection(protection);
+        let requested = Arc::new(Mutex::new(false));
+        let mut sink = ApprovalSink {
+            allowed,
+            requested: Arc::clone(&requested),
+        };
+        let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut sink);
+        let mut persistence = SessionPersistence::new(None, temp.path());
+        let call = ToolCall {
+            id: "bash-approval".into(),
+            name: tool_name::BASH.into(),
+            arguments: json!({"command": format!("printf ok > '{}'", marker.display()), "intent": "test approval"}),
+        };
+        let result = execute_tool_call(
+            Some(&tools),
+            None,
+            &mut persistence,
+            &mut output_sink,
+            None,
+            call,
+            ToolDispatchContext::new(None, None),
+        );
+        server.join().unwrap();
+        (result, *requested.lock().unwrap(), marker.exists())
+    }
+
+    #[test]
+    fn risky_bash_executes_only_after_approval() {
+        let (allowed, requested, marker_exists) = run_protected_bash(true);
+        assert!(allowed.is_ok());
+        assert!(requested);
+        assert!(marker_exists);
+
+        let (denied, requested, marker_exists) = run_protected_bash(false);
+        assert!(matches!(
+            denied,
+            Err(error)
+                if error
+                    .downcast_ref::<crate::bash_protection::BashProtectionDenied>()
+                    .is_some()
+        ));
+        assert!(requested);
+        assert!(!marker_exists);
     }
 }

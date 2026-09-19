@@ -232,6 +232,16 @@ impl MissionControlApp {
                     return AppControlFlow::Exit;
                 }
             }
+            input::InputAction::ResolveBashApproval(allowed) => {
+                if ui_state.resolve_bash_approval(allowed) {
+                    ui_state.status = if allowed {
+                        "bash command approved"
+                    } else {
+                        "bash command denied"
+                    }
+                    .to_string();
+                }
+            }
             input::InputAction::PreviewTheme(id) => self.preview_theme(&id, ui_state),
             input::InputAction::ConfirmTheme => self.save_theme(ui_state),
             input::InputAction::CancelTheme => self.cancel_theme(ui_state),

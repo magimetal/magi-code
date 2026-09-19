@@ -648,6 +648,14 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         s.jev.bash_protection.confidence_threshold,
         "0–1; risk decisions below this confidence require approval."
     );
+    field!(
+        4,
+        "internal_tooling.jev.bash_protection.failure_policy",
+        "API failure policy",
+        Text,
+        s.jev.bash_protection.failure_policy,
+        "auto_approve or auto_deny; defaults to auto_approve."
+    );
 
     field!(
         5,

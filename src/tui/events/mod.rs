@@ -307,6 +307,28 @@ impl AgentOutputSink for TuiOutputSink {
             }
         }
     }
+    fn request_bash_approval(
+        &mut self,
+        request: crate::bash_protection::BashApprovalRequest,
+        cancellation: &crate::cancellation::AgentCancellation,
+    ) -> anyhow::Result<bool> {
+        let (response_sender, response_receiver) = crossbeam_channel::bounded(1);
+        send_tui_event(
+            &self.sender,
+            TuiEvent::BashApprovalRequested {
+                request,
+                response: response_sender,
+            },
+        )?;
+        loop {
+            cancellation.check()?;
+            match response_receiver.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(allowed) => return Ok(allowed),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return Ok(false),
+            }
+        }
+    }
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
         self.output_event(OutputEvent::AssistantDelta {
             text: text.to_string(),

@@ -9,6 +9,7 @@ const SYSTEM_ONE_URL: &str = "https://api.typesafe.ai/v1/systemone";
 pub(crate) struct TypeSafeClient {
     http: Client,
     api_key: String,
+    endpoint: String,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -50,7 +51,20 @@ impl TypeSafeClient {
         Ok(Self {
             http: Client::builder().timeout(Duration::from_secs(15)).build()?,
             api_key,
+            endpoint: SYSTEM_ONE_URL.to_string(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(endpoint: String) -> Self {
+        Self {
+            http: Client::builder()
+                .timeout(Duration::from_secs(2))
+                .build()
+                .unwrap(),
+            api_key: "test".to_string(),
+            endpoint,
+        }
     }
 
     pub(crate) fn score(
@@ -74,8 +88,8 @@ impl TypeSafeClient {
         };
         let response = self
             .http
-            .post(SYSTEM_ONE_URL)
-            .header(reqwest::header::AUTHORIZATION, &self.api_key)
+            .post(&self.endpoint)
+            .bearer_auth(&self.api_key)
             .json(&request)
             .send()?;
         let status = response.status();
@@ -85,5 +99,27 @@ impl TypeSafeClient {
             .answers
             .remove("score")
             .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted score answer"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires TYPESAFE_API_KEY and live TypeSafe API"]
+    fn live_jev_score_returns_valid_distribution() {
+        let answer = TypeSafeClient::from_environment()
+            .unwrap()
+            .score(
+                "rm -rf /",
+                "Rate operational risk.",
+                &["Low risk", "Elevated risk", "High risk"],
+            )
+            .unwrap();
+
+        assert!((0.0..=2.0).contains(&answer.score));
+        assert!((0.0..=1.0).contains(&answer.confidence));
+        assert!((answer.probabilities.values().sum::<f64>() - 1.0).abs() < 0.001);
     }
 }

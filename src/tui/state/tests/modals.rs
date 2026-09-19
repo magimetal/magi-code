@@ -116,3 +116,27 @@ fn connect_provider_debug_redacts_transient_and_secret_values_but_keeps_metadata
     assert!(connect_debug.contains("safe notice"), "{connect_debug}");
     assert!(connect_debug.contains("<redacted>"), "{connect_debug}");
 }
+
+#[test]
+fn bash_approval_resolves_worker_response_and_closes_modal() {
+    let mut state = MissionControlState::default();
+    let (sender, receiver) = crossbeam_channel::bounded(1);
+    state.open_bash_approval(
+        crate::bash_protection::BashApprovalRequest {
+            command: "rm -rf .".into(),
+            score: 1.9,
+            confidence: 0.95,
+            probabilities: std::collections::BTreeMap::from([
+                ("0".into(), 0.0),
+                ("1".into(), 0.1),
+                ("2".into(), 0.9),
+            ]),
+        },
+        sender,
+    );
+
+    assert_eq!(state.top_modal(), Some(ModalKind::BashApproval));
+    assert!(state.resolve_bash_approval(false));
+    assert!(!receiver.recv().unwrap());
+    assert!(state.modals.bash_approval.is_none());
+}

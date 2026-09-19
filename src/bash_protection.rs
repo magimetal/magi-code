@@ -18,6 +18,36 @@ pub(crate) struct BashRiskAssessment {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct BashApprovalRequest {
+    pub(crate) command: String,
+    pub(crate) score: f64,
+    pub(crate) confidence: f64,
+    pub(crate) probabilities: std::collections::BTreeMap<String, f64>,
+}
+
+impl BashApprovalRequest {
+    pub(crate) fn from_assessment(command: String, assessment: BashRiskAssessment) -> Self {
+        Self {
+            command,
+            score: assessment.answer.score,
+            confidence: assessment.answer.confidence,
+            probabilities: assessment.answer.probabilities,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct BashProtectionDenied;
+
+impl std::fmt::Display for BashProtectionDenied {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("bash command denied by bash protection")
+    }
+}
+
+impl std::error::Error for BashProtectionDenied {}
+
+#[derive(Debug, Clone)]
 pub(crate) struct BashProtection {
     client: TypeSafeClient,
     settings: BashProtectionSettings,
@@ -29,6 +59,15 @@ impl BashProtection {
             client: TypeSafeClient::from_environment()?,
             settings,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(settings: BashProtectionSettings, client: TypeSafeClient) -> Self {
+        Self { client, settings }
+    }
+
+    pub(crate) fn failure_policy(&self) -> crate::config::BashProtectionFailurePolicy {
+        self.settings.failure_policy
     }
 
     pub(crate) fn assess(&self, command: &str) -> anyhow::Result<BashRiskAssessment> {

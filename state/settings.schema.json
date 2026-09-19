@@ -240,6 +240,13 @@
         }
       }
     },
+    "BashProtectionFailurePolicy": {
+      "type": "string",
+      "enum": [
+        "auto_approve",
+        "auto_deny"
+      ]
+    },
     "BashProtectionSettings": {
       "type": "object",
       "properties": {
@@ -250,6 +257,10 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "failure_policy": {
+          "$ref": "#/$defs/BashProtectionFailurePolicy",
+          "default": "auto_approve"
         },
         "risk_threshold": {
           "type": "number",
@@ -831,6 +842,7 @@
           "default": {
             "bash_protection": {
               "confidence_threshold": 0.5,
+              "failure_policy": "auto_approve",
               "risk_threshold": 1.0
             }
           }
@@ -844,6 +856,7 @@
           "$ref": "#/$defs/BashProtectionSettings",
           "default": {
             "confidence_threshold": 0.5,
+            "failure_policy": "auto_approve",
             "risk_threshold": 1.0
           }
         },

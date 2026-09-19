@@ -362,6 +362,33 @@ impl ToolRuntime {
             .unwrap_or(true)
     }
 
+    pub(crate) fn assess_bash_command(
+        &self,
+        command: &str,
+    ) -> anyhow::Result<Option<crate::bash_protection::BashRiskAssessment>> {
+        self.bash_protection
+            .as_ref()
+            .map(|protection| protection.assess(command))
+            .transpose()
+    }
+
+    pub(crate) fn bash_protection_failure_policy(
+        &self,
+    ) -> Option<crate::config::BashProtectionFailurePolicy> {
+        self.bash_protection
+            .as_ref()
+            .map(crate::bash_protection::BashProtection::failure_policy)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_bash_protection(
+        mut self,
+        protection: crate::bash_protection::BashProtection,
+    ) -> Self {
+        self.bash_protection = Some(protection);
+        self
+    }
+
     pub(crate) fn restrict_to_inspection(&mut self, inspect: bool) {
         self.inspection |= inspect;
     }

@@ -685,6 +685,13 @@ impl MissionControlApp {
                         }),
                     );
                 }
+                Err(error)
+                    if error
+                        .downcast_ref::<crate::bash_protection::BashProtectionDenied>()
+                        .is_some() =>
+                {
+                    send_completion(&sender, &worker_outcome, Some(WorkerFinalEvent::Done));
+                }
                 Err(error) => {
                     if !is_bash_mode {
                         let _ = record_session_event(

@@ -50,6 +50,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "internal_tooling.jev.bash_protection.enabled",
     "internal_tooling.jev.bash_protection.risk_threshold",
     "internal_tooling.jev.bash_protection.confidence_threshold",
+    "internal_tooling.jev.bash_protection.failure_policy",
     "interface.tui.show_panel_on_startup",
     "interface.tui.subagent_card_rows",
     "interface.tui.autocomplete.respects_gitignore",

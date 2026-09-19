@@ -31,6 +31,7 @@ pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionC
         Some(ModalKind::SystemPrompt) => draw_system_prompt_modal(frame, area, state),
         Some(ModalKind::Rewind) => draw_rewind_modal(frame, area, state),
         Some(ModalKind::ConnectProvider) => draw_connect_provider(frame, area, state),
+        Some(ModalKind::BashApproval) => bash_approval::draw_bash_approval(frame, area, state),
         Some(ModalKind::LogoutConfirmation) => draw_logout_confirmation(frame, area, state),
         Some(ModalKind::LogoutPicker) => draw_logout_picker(frame, area, state),
         Some(ModalKind::ModelPicker) => draw_model_picker(frame, area, state),
@@ -59,6 +60,10 @@ pub(crate) fn top_modal_close_control_area(
             hint = auth::connect_provider_hints(state.modals.connect_provider.as_ref()?.stage).1;
             modal_rect(area, CONNECT_PROVIDER_MODAL)?
         }
+        ModalKind::BashApproval => {
+            hint = Some("[Esc/d] deny");
+            modal_rect(area, PICKER_MODAL)?
+        }
         ModalKind::LogoutConfirmation => {
             hint = Some("[Esc] cancel");
             modal_rect(area, CONFIRMATION_MODAL)?
@@ -83,6 +88,7 @@ pub(crate) fn top_modal_close_control_area(
 }
 
 pub(super) mod auth;
+pub(super) mod bash_approval;
 pub(super) mod mcp;
 pub(super) mod model;
 pub(super) mod rewind;

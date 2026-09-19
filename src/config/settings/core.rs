@@ -160,6 +160,19 @@ fn is_default_appearance_theme(theme: &String) -> bool {
     theme == crate::appearance::DEFAULT_THEME_ID
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BashProtectionFailurePolicy {
+    #[default]
+    AutoApprove,
+    AutoDeny,
+}
+
+impl BashProtectionFailurePolicy {
+    pub(crate) fn allows_execution(self) -> bool {
+        matches!(self, Self::AutoApprove)
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct BashProtectionSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -168,6 +181,8 @@ pub struct BashProtectionSettings {
     pub risk_threshold: f64,
     #[serde(default = "default_bash_confidence_threshold")]
     pub confidence_threshold: f64,
+    #[serde(default)]
+    pub failure_policy: BashProtectionFailurePolicy,
 }
 
 fn default_bash_risk_threshold() -> f64 {
@@ -183,6 +198,7 @@ impl Default for BashProtectionSettings {
             enabled: false,
             risk_threshold: default_bash_risk_threshold(),
             confidence_threshold: default_bash_confidence_threshold(),
+            failure_policy: BashProtectionFailurePolicy::default(),
         }
     }
 }
