@@ -106,6 +106,7 @@ pub(super) struct SettingsPersistenceRuntime {
     worker: Option<SettingsWorker>,
     retained_failure: Option<String>,
     catalog: Option<super::completion_worker::CompletionWorker<crate::model_catalog::CatalogForUi>>,
+    runtime_refresh_requested: bool,
 }
 
 impl SettingsPersistenceRuntime {
@@ -114,6 +115,10 @@ impl SettingsPersistenceRuntime {
     }
     pub(super) fn catalog_pending(&self) -> bool {
         self.catalog.is_some()
+    }
+
+    pub(super) fn take_runtime_refresh_requested(&mut self) -> bool {
+        std::mem::take(&mut self.runtime_refresh_requested)
     }
 
     // The bounded mailbox retains the outcome independently of wake delivery.
@@ -391,6 +396,52 @@ impl MissionControlApp {
         }
     }
 
+    fn apply_editor_settings(
+        &mut self,
+        settings: Settings,
+        ui: &mut state::MissionControlState,
+    ) -> anyhow::Result<()> {
+        let mut skill_roots =
+            crate::skills::SkillRoots::from_paths(&self.config.paths.root, &self.state.cwd);
+        skill_roots.additional_paths = settings.skills.additional_paths.clone();
+        let discovered_skills = crate::skills::discover_skills(&skill_roots);
+        let skills = filter_enabled_skills(
+            &discovered_skills,
+            &crate::config::disabled_skill_names_from_settings(&settings),
+        );
+        let disabled_tools = crate::config::disabled_tool_names_from_settings(&settings)
+            .into_iter()
+            .collect();
+        let disabled_subagents =
+            crate::config::disabled_subagent_profile_names_from_settings(&settings)
+                .into_iter()
+                .collect();
+        {
+            let mut tools = self
+                .disabled_tools
+                .lock()
+                .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+            let mut subagents = self
+                .disabled_subagent_profiles
+                .lock()
+                .map_err(|_| anyhow::anyhow!("disabled subagent profiles lock poisoned"))?;
+            *tools = disabled_tools;
+            *subagents = disabled_subagents;
+        }
+
+        self.config.file_autocomplete_respects_gitignore =
+            settings.file_autocomplete_respects_gitignore;
+        self.discovered_skills = discovered_skills;
+        self.skills = skills;
+        self.settings = settings;
+        self.summarizer.refresh_config(&self.config, &self.settings);
+        ui.auto_compaction = self.settings.compaction.auto.clone();
+        ui.subagent_card_rows = self.settings.tui.subagent_card_rows();
+        ui.invalidate_transcript_cache();
+        self.settings_persistence.runtime_refresh_requested = true;
+        Ok(())
+    }
+
     pub(in crate::tui) fn reap_settings_persistence_worker(
         &mut self,
         ui: &mut state::MissionControlState,
@@ -419,19 +470,38 @@ impl MissionControlApp {
             change,
             SettingsChange::EditorLoad(_) | SettingsChange::EditorSave { .. }
         ) {
-            if let Some(editor) = &mut ui.modals.settings_editor {
-                match result {
-                    Ok(settings) => {
-                        if matches!(change, SettingsChange::EditorLoad(_)) {
-                            editor.loaded(&settings);
-                        } else {
-                            editor.mark_saved();
+            match result {
+                Ok(settings) if matches!(change, SettingsChange::EditorLoad(_)) => {
+                    if let Some(editor) = &mut ui.modals.settings_editor {
+                        editor.loaded(&settings);
+                        editor.busy = self.settings_persistence.is_pending();
+                        ui.status = editor.notice.clone();
+                    }
+                }
+                Ok(settings) => {
+                    if let Some(editor) = &mut ui.modals.settings_editor {
+                        editor.mark_saved();
+                    }
+                    match self.apply_editor_settings(settings, ui) {
+                        Ok(()) => ui.status = "Settings saved and reloaded".into(),
+                        Err(error) => {
+                            ui.status = format!(
+                                "Settings saved, but reload failed: {error}; restart Mission Control"
+                            );
                         }
                     }
-                    Err(error) => editor.notice = format!("Settings operation failed: {error}"),
+                    if let Some(editor) = &mut ui.modals.settings_editor {
+                        editor.busy = self.settings_persistence.is_pending();
+                        editor.notice = ui.status.clone();
+                    }
                 }
-                editor.busy = self.settings_persistence.is_pending();
-                ui.status = editor.notice.clone();
+                Err(error) => {
+                    if let Some(editor) = &mut ui.modals.settings_editor {
+                        editor.notice = format!("Settings operation failed: {error}");
+                        editor.busy = self.settings_persistence.is_pending();
+                        ui.status = editor.notice.clone();
+                    }
+                }
             }
             return true;
         }

@@ -433,6 +433,14 @@ impl MissionControlApp {
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
         if self.reap_settings_persistence_worker(ui_state) {
             refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);
+            if self.settings_persistence.take_runtime_refresh_requested() {
+                refresh_file_autocomplete_candidates(
+                    autocomplete_candidates,
+                    &self.state.cwd,
+                    self.config.file_autocomplete_respects_gitignore,
+                );
+                ui_state.recompute_autocomplete(autocomplete_candidates);
+            }
             redraw_requested = true;
         }
         if self.reap_rewind_workers(ui_state) {
@@ -4100,12 +4108,11 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn settings_editor_worker_saves_only_draft_changes_without_hot_reload() {
+    fn settings_editor_worker_hot_reloads_saved_settings() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(1);
         let mut app = test_app(&temp, sender);
         drop(receiver);
-        let opening = app.settings.clone();
         let mut ui = state::MissionControlState::default();
         app.load_settings_editor(crate::config::SettingsScope::Global, &mut ui);
         finish_settings_save(&mut app, &mut ui);
@@ -4145,7 +4152,7 @@ pub(super) mod tests {
                 .enabled,
             enabled
         );
-        assert_eq!(app.settings, opening);
+        assert_eq!(app.settings.session_titles.enabled, enabled);
         assert!(
             ui.modals
                 .settings_editor
@@ -4154,7 +4161,7 @@ pub(super) mod tests {
                 .changes()
                 .is_empty()
         );
-        assert!(ui.status.contains("Restart"));
+        assert_eq!(ui.status, "Settings saved and reloaded");
     }
 
     #[test]
