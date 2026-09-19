@@ -12,6 +12,7 @@ pub(crate) struct HumanizeAssessment {
     pub(crate) content_probability: f64,
     pub(crate) humanized_probability: Option<f64>,
     pub(crate) decision: HumanizeDecision,
+    pub(crate) cached: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +33,7 @@ impl HumanizeAssessment {
             "content_probability": self.content_probability,
             "humanized_probability": self.humanized_probability,
             "decision": decision,
+            "cached": self.cached,
         })
     }
 }
@@ -55,25 +57,28 @@ impl HumanizeProtection {
     }
 
     pub(crate) fn assess(&self, proposed_change: &str) -> anyhow::Result<HumanizeAssessment> {
-        let content_probability = self.client.noul(
+        let content_result = self.client.noul(
             proposed_change,
             CONTENT_INSTRUCTIONS,
             CONTENT_YES_CRITERIA,
             CONTENT_NO_CRITERIA,
         )?;
+        let content_probability = content_result.value;
         if content_probability < self.settings.content_threshold {
             return Ok(HumanizeAssessment {
                 content_probability,
                 humanized_probability: None,
                 decision: HumanizeDecision::NoProse,
+                cached: content_result.cached,
             });
         }
-        let humanized_probability = self.client.noul(
+        let humanized_result = self.client.noul(
             proposed_change,
             HUMANIZED_INSTRUCTIONS,
             HUMANIZED_YES_CRITERIA,
             HUMANIZED_NO_CRITERIA,
         )?;
+        let humanized_probability = humanized_result.value;
         Ok(HumanizeAssessment {
             content_probability,
             humanized_probability: Some(humanized_probability),
@@ -82,6 +87,7 @@ impl HumanizeProtection {
             } else {
                 HumanizeDecision::NeedsHumanizing
             },
+            cached: content_result.cached && humanized_result.cached,
         })
     }
 }

@@ -359,6 +359,7 @@ fn draw_fields(
     for (index, field) in fields.iter().enumerate() {
         let inactive_jev_feature = field.path.starts_with("internal_tooling.jev.")
             && field.path != "internal_tooling.jev.enabled"
+            && field.path != "internal_tooling.jev.reset_cache"
             && !jev_enabled;
         if let Some(heading) = field.section_heading {
             let heading = if inactive_jev_feature {

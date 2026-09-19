@@ -1054,8 +1054,13 @@ pub(crate) fn bash_protection_summary(metadata: &Value) -> Option<String> {
         protection.get("confidence").and_then(Value::as_f64),
     ) {
         (Some(score), Some(confidence)) => Some(format!(
-            "risk {score:.2}/2 · confidence {:.0}% · {decision}",
-            confidence * 100.0
+            "risk {score:.2}/2 · confidence {:.0}% · {decision}{}",
+            confidence * 100.0,
+            if protection.get("cached").and_then(Value::as_bool) == Some(true) {
+                " (cached)"
+            } else {
+                ""
+            }
         )),
         _ => Some(decision.to_string()),
     }
@@ -1073,11 +1078,24 @@ pub(crate) fn humanize_protection_summary(metadata: &Value) -> Option<String> {
             .and_then(Value::as_f64),
     ) {
         (Some(content), Some(humanized)) => Some(format!(
-            "prose {:.0}% · humanized {:.0}% · {decision}",
+            "prose {:.0}% · humanized {:.0}% · {decision}{}",
             content * 100.0,
-            humanized * 100.0
+            humanized * 100.0,
+            if protection.get("cached").and_then(Value::as_bool) == Some(true) {
+                " (cached)"
+            } else {
+                ""
+            }
         )),
-        (Some(content), None) => Some(format!("prose {:.0}% · {decision}", content * 100.0)),
+        (Some(content), None) => Some(format!(
+            "prose {:.0}% · {decision}{}",
+            content * 100.0,
+            if protection.get("cached").and_then(Value::as_bool) == Some(true) {
+                " (cached)"
+            } else {
+                ""
+            }
+        )),
         _ => Some(decision.to_string()),
     }
 }

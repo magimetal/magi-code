@@ -23,14 +23,19 @@ fn key(code: KeyCode) -> KeyEvent {
 #[test]
 fn settings_editor_exposes_all_backend_fields_and_command_is_idle_only() {
     let editor = ready_editor();
-    let actual: std::collections::BTreeSet<_> = editor.fields.iter().map(|f| f.path).collect();
+    let actual: std::collections::BTreeSet<_> = editor
+        .fields
+        .iter()
+        .filter(|field| field.kind != FieldType::Action)
+        .map(|field| field.path)
+        .collect();
     let expected: std::collections::BTreeSet<_> = crate::config::EDITABLE_SETTINGS_PATHS
         .iter()
         .copied()
         .filter(|path| *path != "capabilities.tools.view_image.vision_model")
         .collect();
     assert_eq!(actual, expected);
-    assert_eq!(actual.len(), editor.fields.len());
+    assert_eq!(actual.len() + 1, editor.fields.len());
     let command = crate::tui::input::submit_command::tui_submit_command(
         "/settings",
         &crate::commands::CommandRegistry::mvp(),
