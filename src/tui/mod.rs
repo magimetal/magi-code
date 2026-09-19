@@ -33,8 +33,9 @@ use self::{
     events::delivery::send_tui_event,
     input::{
         autocomplete_sources::{
-            refresh_skill_autocomplete_candidates, tui_autocomplete_candidates,
-            tui_file_autocomplete_candidates, tui_skill_autocomplete_candidates,
+            refresh_file_autocomplete_candidates, refresh_skill_autocomplete_candidates,
+            tui_autocomplete_candidates, tui_file_autocomplete_candidates,
+            tui_skill_autocomplete_candidates,
         },
         mouse::mouse_scroll_batch,
         submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},

@@ -50,6 +50,15 @@ pub(crate) fn refresh_skill_autocomplete_candidates(
     candidates.extend(tui_skill_autocomplete_candidates(skills));
 }
 
+pub(crate) fn refresh_file_autocomplete_candidates(
+    candidates: &mut Vec<state::AutocompleteCandidate>,
+    cwd: &Path,
+    respect_gitignore: bool,
+) {
+    candidates.retain(|candidate| candidate.kind != state::AutocompleteKind::FileTag);
+    candidates.extend(tui_file_autocomplete_candidates(cwd, respect_gitignore));
+}
+
 const MAX_FILE_AUTOCOMPLETE_CANDIDATES: usize = 2000;
 const MAX_FILE_AUTOCOMPLETE_VISITED_ENTRIES: usize = 10_000;
 
