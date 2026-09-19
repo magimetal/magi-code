@@ -882,7 +882,13 @@ fn models_settings_scroll_and_mouse_share_rendered_rows_without_growing_modal() 
     assert!(text.contains("Model 99"));
     assert!(!text.contains("[x] Model 0 "));
     let list = geometry.1;
-    let first = models_scroll_offset(editor.selected, list.height.saturating_sub(2));
+    let selected_row = editor.model_control_document_row(editor.selected - 1);
+    let first = models_scroll_offset(selected_row, list.height.saturating_sub(2));
+    let clicked = editor.model_control_at_document_row(first).unwrap();
+    let ModelControl::Model(clicked_model) = editor.model_controls()[clicked] else {
+        panic!("first visible control should be a model");
+    };
+    let clicked_id = editor.models[clicked_model].0.clone();
     editor.mouse(
         MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -892,7 +898,7 @@ fn models_settings_scroll_and_mouse_share_rendered_rows_without_growing_modal() 
         },
         area,
     );
-    assert!(!editor.model_enabled(&format!("provider/model-{first}")));
+    assert!(!editor.model_enabled(&clicked_id));
 }
 
 #[test]

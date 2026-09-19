@@ -118,7 +118,10 @@ pub(super) fn models_geometry(area: Rect, editor: &SettingsEditor) -> (Rect, Rec
 fn close_hint(editor: &SettingsEditor) -> Option<&'static str> {
     if editor.busy {
         None
-    } else if editor.editing.is_some() || editor.model_picker.is_some() {
+    } else if editor.editing.is_some()
+        || editor.model_picker.is_some()
+        || editor.choice_picker.is_some()
+    {
         Some("[Esc] cancel")
     } else if editor.discard_armed {
         Some("[Esc] discard")
@@ -165,7 +168,10 @@ pub(crate) fn draw(
     let close_hint = close_hint(editor);
     let shortcuts = if editor.busy {
         ""
-    } else if editor.editing.is_some() || editor.model_picker.is_some() {
+    } else if editor.editing.is_some()
+        || editor.model_picker.is_some()
+        || editor.choice_picker.is_some()
+    {
         EDIT_SHORTCUTS
     } else if area.width < 56 {
         "[Ctrl-S] Save [Enter] [Tab] [Ctrl-G]"
@@ -189,7 +195,29 @@ pub(crate) fn draw(
         Paragraph::new(tab_line(editor.tab, inner.width, theme)),
         rows[0],
     );
-    if editor.model_picker.is_some() {
+    if let Some(picker) = &editor.choice_picker {
+        let list = Rect::new(
+            rows[2].x,
+            rows[2].y,
+            rows[2].width,
+            rows[5].bottom().saturating_sub(rows[2].y),
+        );
+        let items = picker
+            .choices
+            .iter()
+            .map(|choice| ListItem::new(*choice))
+            .collect::<Vec<_>>();
+        let mut state = ListState::default().with_selected(Some(picker.selected));
+        frame.render_stateful_widget(
+            List::new(items).highlight_symbol("› ").highlight_style(
+                Style::default()
+                    .fg(theme.text_accent())
+                    .bg(theme.surface_selection()),
+            ),
+            list,
+            &mut state,
+        );
+    } else if editor.model_picker.is_some() {
         let list = Rect::new(
             rows[2].x,
             rows[2].y,
@@ -437,26 +465,65 @@ fn draw_models(
             rows[0],
         );
     } else {
-        let offset = super::models_scroll_offset(editor.selected, rows[0].height);
-        let items = editor
-            .models
-            .iter()
-            .enumerate()
-            .skip(offset)
-            .take(usize::from(rows[0].height))
-            .map(|(i, (id, label))| {
-                let label = crate::output::sanitize_display_text(label);
-                ListItem::new(format!(
-                    "[{}] {label}",
-                    if editor.model_enabled(id) { "x" } else { " " }
-                ))
-                .style(if editor.selected == i + 1 {
-                    selected_style
-                } else {
-                    Style::default().fg(theme.text_primary())
-                })
-            });
-        frame.render_widget(List::new(items.collect::<Vec<_>>()), rows[0]);
+        let controls = editor.model_controls();
+        let selected_control = editor.selected.saturating_sub(1);
+        let selected_row = editor.model_control_document_row(selected_control);
+        let offset = super::models_scroll_offset(selected_row, rows[0].height);
+        let mut items = Vec::new();
+        for (control_index, control) in controls.iter().enumerate() {
+            match *control {
+                super::ModelControl::Provider { start, end } => {
+                    let provider = editor.models[start]
+                        .0
+                        .split_once('/')
+                        .map_or(editor.models[start].0.as_str(), |(provider, _)| provider);
+                    let enabled =
+                        (start..end).all(|index| editor.model_enabled(&editor.models[index].0));
+                    let text = format!("┌─ [{}] {provider} ", if enabled { "x" } else { " " });
+                    items.push(ListItem::new(text).style(
+                        if editor.selected == control_index + 1 {
+                            selected_style
+                        } else {
+                            theme.accent(true)
+                        },
+                    ));
+                }
+                super::ModelControl::Model(index) => {
+                    let (id, label) = &editor.models[index];
+                    let label = crate::output::sanitize_display_text(label);
+                    let text = format!(
+                        "│  [{}] {label}",
+                        if editor.model_enabled(id) { "x" } else { " " }
+                    );
+                    items.push(ListItem::new(text).style(
+                        if editor.selected == control_index + 1 {
+                            selected_style
+                        } else {
+                            Style::default().fg(theme.text_primary())
+                        },
+                    ));
+                    if index + 1 == editor.models.len()
+                        || editor.models[index + 1]
+                            .0
+                            .split_once('/')
+                            .map(|pair| pair.0)
+                            != id.split_once('/').map(|pair| pair.0)
+                    {
+                        items.push(ListItem::new("└─".to_string()).style(theme.border(false)));
+                    }
+                }
+            }
+        }
+        frame.render_widget(
+            List::new(
+                items
+                    .into_iter()
+                    .skip(offset)
+                    .take(usize::from(rows[0].height))
+                    .collect::<Vec<_>>(),
+            ),
+            rows[0],
+        );
     }
     frame.render_widget(
         Paragraph::new(crate::output::sanitize_display_text(&editor.catalog_notice))
