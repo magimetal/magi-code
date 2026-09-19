@@ -223,12 +223,55 @@ pub struct BashProtectionSettings {
     pub failure_policy: BashProtectionFailurePolicy,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanizeProtectionFailurePolicy {
+    AutoApprove,
+    #[default]
+    AutoDeny,
+}
+
+impl HumanizeProtectionFailurePolicy {
+    pub(crate) fn allows_execution(self) -> bool {
+        matches!(self, Self::AutoApprove)
+    }
+}
+
+fn default_humanize_threshold() -> f64 {
+    0.7
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct HumanizeProtectionSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default = "default_humanize_threshold")]
+    pub content_threshold: f64,
+    #[serde(default = "default_humanize_threshold")]
+    pub humanized_threshold: f64,
+    #[serde(default)]
+    pub failure_policy: HumanizeProtectionFailurePolicy,
+}
+
+impl Default for HumanizeProtectionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            content_threshold: default_humanize_threshold(),
+            humanized_threshold: default_humanize_threshold(),
+            failure_policy: HumanizeProtectionFailurePolicy::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct JevSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
     #[serde(default)]
     pub bash_protection: BashProtectionSettings,
+    #[serde(default)]
+    pub humanize_protection: HumanizeProtectionSettings,
 }
 
 impl JevSettings {

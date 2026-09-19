@@ -648,6 +648,39 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         s.jev.bash_protection.failure_policy,
         "Used only when Jev tooling is enabled. auto_approve or auto_deny; defaults to auto_approve."
     );
+    field!(
+        4,
+        "internal_tooling.jev.humanize_protection.enabled",
+        "  Enable prose protection",
+        Boolean,
+        s.jev.humanize_protection.enabled,
+        "Used only when Jev tooling is enabled. Check comments and documentation before write and hash_edit calls.",
+        "  Prose protection"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.humanize_protection.content_threshold",
+        "  Prose detection threshold",
+        Number,
+        s.jev.humanize_protection.content_threshold,
+        "Used only when Jev tooling is enabled. Probability from 0 to 1 required to treat a change as comments or documentation."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.humanize_protection.humanized_threshold",
+        "  Humanized threshold",
+        Number,
+        s.jev.humanize_protection.humanized_threshold,
+        "Used only when Jev tooling is enabled. Probability from 0 to 1 required to allow comments or documentation."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.humanize_protection.failure_policy",
+        "  API failure policy",
+        Text,
+        s.jev.humanize_protection.failure_policy,
+        "Used only when Jev tooling is enabled. auto_approve or auto_deny; defaults to auto_deny."
+    );
 
     field!(
         5,

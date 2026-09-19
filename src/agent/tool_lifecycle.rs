@@ -237,6 +237,24 @@ fn request_bash_approval_if_needed(
     Ok((allowed, Some(display)))
 }
 
+fn proposed_prose_change_allowed(
+    tools: Option<&ToolRuntime>,
+    call: &ToolCall,
+) -> anyhow::Result<bool> {
+    if !matches!(call.name.as_str(), tool_name::HASH_EDIT | tool_name::WRITE) {
+        return Ok(true);
+    }
+    let Some(tools) = tools else {
+        return Ok(true);
+    };
+    let proposed_change = serde_json::to_string(&call.arguments)?;
+    match tools.assess_proposed_prose(&proposed_change) {
+        Ok(Some(crate::humanize_protection::HumanizeAssessment::NeedsHumanizing)) => Ok(false),
+        Ok(_) => Ok(true),
+        Err(_) => Ok(tools.humanize_protection_failure_allows_execution()),
+    }
+}
+
 pub(crate) fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     hooks: Option<&HookRuntime>,
@@ -326,6 +344,48 @@ pub(crate) fn execute_tool_call(
             }
         }
     }
+    if !proposed_prose_change_allowed(tools, &call)? {
+        let result = ToolResult {
+            tool_name: call.name.clone(),
+            success: false,
+            content: "Comments or documentation in this change need to be humanized using the $writer-humanizer skill before retrying.".to_string(),
+            metadata: json!({
+                "call_id": call.id.clone(),
+                "humanize_protection_denied": true,
+            }),
+            display: ToolResultDisplay::default(),
+        };
+        session_persistence.record_required(
+            SessionEventKind::ToolResult,
+            json!({"call_id": call.id.clone(), "result": result.clone()}),
+        )?;
+        if let Some(sink) = output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::ToolResult {
+                summary: Box::new(tool_display_summary(&call, &result)),
+                call: Box::new(display_tool_result_call(&call, &context)),
+                result: Box::new(result.clone()),
+                changed_paths: Vec::new(),
+            })?;
+        }
+        if let Some(activity_id) = context.parent_activity_id.clone() {
+            emit_tool_finished(output_sink, activity_id, &call, &result)?;
+        }
+        let provider_result = ProviderToolResult {
+            call_id: call.id,
+            tool_name: result.tool_name.clone(),
+            success: false,
+            output: result.content.clone(),
+            skill_reads: Vec::new(),
+        };
+        return Ok(ToolExecutionOutcome::Dispatched {
+            provider_result,
+            tool_result: Box::new(result),
+            after_hook_failure: None,
+            subdir_context_items: Vec::new(),
+            after_hook_context_items: Vec::new(),
+        });
+    }
+
     let (bash_allowed, bash_protection_display) =
         request_bash_approval_if_needed(tools, output_sink, &call, &context.cancellation)?;
     if !bash_allowed {

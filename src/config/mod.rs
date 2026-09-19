@@ -62,14 +62,14 @@ pub use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashProtectionFailurePolicy,
     BashProtectionLevel, BashProtectionSettings, BashToolSettings, CompactionSettings,
     FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
-    InstructionsSettings, IntegrationsSettings, JevSettings, ListFilesToolSettings,
-    LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,
-    McpServerConfig, McpServersSettings, McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings,
-    OpenAiResponsesSettings, ProviderStreamSettings, ReadToolSettings, SelectedModelSettings,
-    SessionTitleSettings, Settings, SideAgentSettings, SkillsSettings, SubagentsSettings,
-    SubagentsToolSettings, SummarizerSettings, TextVerbosity, ToolSettings, TtsrRuleSetting,
-    TtsrSettings, TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings,
-    WriteToolSettings,
+    HumanizeProtectionFailurePolicy, HumanizeProtectionSettings, InstructionsSettings,
+    IntegrationsSettings, JevSettings, ListFilesToolSettings, LspServerConfig, LspServersSettings,
+    LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
+    McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings, OpenAiResponsesSettings,
+    ProviderStreamSettings, ReadToolSettings, SelectedModelSettings, SessionTitleSettings,
+    Settings, SideAgentSettings, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
+    SummarizerSettings, TextVerbosity, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
+    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{

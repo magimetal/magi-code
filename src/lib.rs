@@ -16,6 +16,7 @@ mod herdr;
 mod hex;
 mod hooks;
 mod http_body;
+mod humanize_protection;
 mod instructions;
 mod login;
 mod lsp;

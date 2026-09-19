@@ -329,9 +329,8 @@ fn draw_fields(
         .and_then(|field| field.value.as_bool())
         .unwrap_or(false);
     for (index, field) in fields.iter().enumerate() {
-        let inactive_jev_feature = field
-            .path
-            .starts_with("internal_tooling.jev.bash_protection.")
+        let inactive_jev_feature = field.path.starts_with("internal_tooling.jev.")
+            && field.path != "internal_tooling.jev.enabled"
             && !jev_enabled;
         if let Some(heading) = field.section_heading {
             let heading = if inactive_jev_feature {

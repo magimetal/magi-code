@@ -19,11 +19,16 @@ pub(crate) struct ScoreAnswer {
     pub(crate) probabilities: BTreeMap<String, f64>,
 }
 
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub(crate) struct NoulAnswer {
+    pub(crate) noul: f64,
+}
+
 #[derive(Serialize)]
-struct SystemOneRequest<'a> {
+struct SystemOneRequest<'a, Q> {
     state: &'a str,
     model: &'static str,
-    questions: BTreeMap<&'static str, ScoreQuestion<'a>>,
+    questions: BTreeMap<&'static str, Q>,
 }
 
 #[derive(Serialize)]
@@ -34,9 +39,16 @@ struct ScoreQuestion<'a> {
     criteria: &'a [&'a str],
 }
 
+#[derive(Serialize)]
+struct NoulQuestion<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    instructions: &'a str,
+}
+
 #[derive(Deserialize)]
-struct SystemOneResponse {
-    answers: BTreeMap<String, ScoreAnswer>,
+struct SystemOneResponse<A> {
+    answers: BTreeMap<String, A>,
 }
 
 impl TypeSafeClient {
@@ -67,6 +79,38 @@ impl TypeSafeClient {
         }
     }
 
+    pub(crate) fn noul(&self, state: &str, instructions: &str) -> anyhow::Result<f64> {
+        let request = SystemOneRequest {
+            state,
+            model: "jev-latest",
+            questions: BTreeMap::from([(
+                "noul",
+                NoulQuestion {
+                    kind: "noul",
+                    instructions,
+                },
+            )]),
+        };
+        let response = self
+            .http
+            .post(&self.endpoint)
+            .bearer_auth(&self.api_key)
+            .json(&request)
+            .send()?;
+        let status = response.status();
+        anyhow::ensure!(status.is_success(), "TypeSafe API returned HTTP {status}");
+        let answer = response
+            .json::<SystemOneResponse<NoulAnswer>>()?
+            .answers
+            .remove("noul")
+            .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted noul answer"))?;
+        anyhow::ensure!(
+            (0.0..=1.0).contains(&answer.noul),
+            "invalid noul probability"
+        );
+        Ok(answer.noul)
+    }
+
     pub(crate) fn score(
         &self,
         state: &str,
@@ -95,7 +139,7 @@ impl TypeSafeClient {
         let status = response.status();
         anyhow::ensure!(status.is_success(), "TypeSafe API returned HTTP {status}");
         response
-            .json::<SystemOneResponse>()?
+            .json::<SystemOneResponse<ScoreAnswer>>()?
             .answers
             .remove("score")
             .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted score answer"))
