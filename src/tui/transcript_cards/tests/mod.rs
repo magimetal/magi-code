@@ -32,5 +32,6 @@ mod timestamps;
 mod tool_coloring;
 mod transcript;
 mod view_image;
+mod web;
 mod wrapping_copy;
 mod write;

@@ -28,7 +28,7 @@ fn expected_card_role(capability: ToolCapability) -> TranscriptCardRole {
         ToolCapability::Find => TranscriptCardRole::Find,
         ToolCapability::ListFiles => TranscriptCardRole::ListFiles,
         ToolCapability::Subagents => TranscriptCardRole::SubagentBatch,
-        ToolCapability::Web => TranscriptCardRole::Tool,
+        ToolCapability::Web => TranscriptCardRole::Web,
         ToolCapability::AstGrep => TranscriptCardRole::AstGrep,
     }
 }

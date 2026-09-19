@@ -513,6 +513,7 @@ pub(crate) fn compact_activity_tree_metadata(node: &ActivityNode) -> String {
     {
         let summary = match detail.tool_name.as_ref() {
             "read" => compact_read_activity_detail(detail),
+            "web" => compact_web_activity_detail(detail),
             _ => None,
         };
         if let Some(summary) = summary {
@@ -520,6 +521,28 @@ pub(crate) fn compact_activity_tree_metadata(node: &ActivityNode) -> String {
         }
     }
     compact_activity_metadata(&node.metadata.fields, 2)
+}
+
+fn compact_web_activity_detail(detail: &crate::output::ToolActivityDetail) -> Option<String> {
+    let operation = detail
+        .params
+        .get("operation")
+        .and_then(Value::as_str)
+        .unwrap_or("web");
+    let target = ["query", "url", "reference"]
+        .iter()
+        .find_map(|key| detail.params.get(key).and_then(Value::as_str))
+        .map(redact_sensitive_text)
+        .map(|value| normalize_inline_separators(&value));
+    let results = detail
+        .metadata
+        .get("results")
+        .and_then(Value::as_u64)
+        .map(|count| format!("{count} results"));
+    [Some(operation.to_string()), target, results]
+        .into_iter()
+        .flatten()
+        .reduce(|left, right| format!("{left}{PADDED_INLINE_SEPARATOR}{right}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
