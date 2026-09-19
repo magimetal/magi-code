@@ -749,6 +749,35 @@
         }
       }
     },
+    "HumanizeProtectionFailurePolicy": {
+      "type": "string",
+      "enum": [
+        "auto_approve",
+        "auto_deny"
+      ]
+    },
+    "HumanizeProtectionSettings": {
+      "type": "object",
+      "properties": {
+        "content_threshold": {
+          "type": "number",
+          "format": "double",
+          "default": 0.7
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "failure_policy": {
+          "$ref": "#/$defs/HumanizeProtectionFailurePolicy",
+          "default": "auto_deny"
+        },
+        "humanized_threshold": {
+          "type": "number",
+          "format": "double",
+          "default": 0.65
+        }
+      }
+    },
     "InjectedContentSettings": {
       "type": "object",
       "properties": {
@@ -847,6 +876,11 @@
             "bash_protection": {
               "failure_policy": "auto_approve",
               "protection_level": "relaxed"
+            },
+            "humanize_protection": {
+              "content_threshold": 0.7,
+              "failure_policy": "auto_deny",
+              "humanized_threshold": 0.65
             }
           }
         }
@@ -864,6 +898,14 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "humanize_protection": {
+          "$ref": "#/$defs/HumanizeProtectionSettings",
+          "default": {
+            "content_threshold": 0.7,
+            "failure_policy": "auto_deny",
+            "humanized_threshold": 0.65
+          }
         }
       }
     },
