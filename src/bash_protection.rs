@@ -72,8 +72,9 @@ impl BashProtection {
 
     pub(crate) fn assess(&self, command: &str) -> anyhow::Result<BashRiskAssessment> {
         let answer = self.client.score(command, RISK_INSTRUCTIONS, RISK_LEVELS)?;
-        let requires_approval = answer.score >= self.settings.risk_threshold
-            || answer.confidence < self.settings.confidence_threshold;
+        let (risk_threshold, confidence_threshold) = self.settings.protection_level.thresholds();
+        let requires_approval =
+            answer.score >= risk_threshold || answer.confidence < confidence_threshold;
         Ok(BashRiskAssessment {
             answer,
             requires_approval,

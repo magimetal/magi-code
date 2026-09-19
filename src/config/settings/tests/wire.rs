@@ -30,13 +30,28 @@ fn bash_protection_failure_policy_defaults_to_auto_approve_and_round_trips() {
         BashProtectionFailurePolicy::AutoApprove
     );
 
+    assert_eq!(
+        defaults.jev.bash_protection.protection_level,
+        BashProtectionLevel::Cautious
+    );
+    assert_eq!(BashProtectionLevel::Permissive.thresholds(), (2.0, 0.0));
+    assert_eq!(BashProtectionLevel::Relaxed.thresholds(), (1.8, 0.2));
+    assert_eq!(BashProtectionLevel::Balanced.thresholds(), (1.5, 0.35));
+    assert_eq!(BashProtectionLevel::Cautious.thresholds(), (1.0, 0.5));
+    assert_eq!(BashProtectionLevel::Strict.thresholds(), (0.5, 0.7));
+
     let denied: Settings = serde_json::from_value(json!({
         "internal_tooling": {"jev": {"bash_protection": {
             "enabled": true,
+            "protection_level": "relaxed",
             "failure_policy": "auto_deny"
         }}}
     }))
     .unwrap();
+    assert_eq!(
+        denied.jev.bash_protection.protection_level,
+        BashProtectionLevel::Relaxed
+    );
     assert_eq!(
         denied.jev.bash_protection.failure_policy,
         BashProtectionFailurePolicy::AutoDeny

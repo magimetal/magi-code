@@ -173,31 +173,44 @@ impl BashProtectionFailurePolicy {
         matches!(self, Self::AutoApprove)
     }
 }
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BashProtectionLevel {
+    Permissive,
+    Relaxed,
+    Balanced,
+    #[default]
+    Cautious,
+    Strict,
+}
+
+impl BashProtectionLevel {
+    pub(crate) fn thresholds(self) -> (f64, f64) {
+        match self {
+            Self::Permissive => (2.0, 0.0),
+            Self::Relaxed => (1.8, 0.2),
+            Self::Balanced => (1.5, 0.35),
+            Self::Cautious => (1.0, 0.5),
+            Self::Strict => (0.5, 0.7),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct BashProtectionSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
-    #[serde(default = "default_bash_risk_threshold")]
-    pub risk_threshold: f64,
-    #[serde(default = "default_bash_confidence_threshold")]
-    pub confidence_threshold: f64,
+    #[serde(default)]
+    pub protection_level: BashProtectionLevel,
     #[serde(default)]
     pub failure_policy: BashProtectionFailurePolicy,
-}
-
-fn default_bash_risk_threshold() -> f64 {
-    1.0
-}
-fn default_bash_confidence_threshold() -> f64 {
-    0.5
 }
 
 impl Default for BashProtectionSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            risk_threshold: default_bash_risk_threshold(),
-            confidence_threshold: default_bash_confidence_threshold(),
+            protection_level: BashProtectionLevel::default(),
             failure_policy: BashProtectionFailurePolicy::default(),
         }
     }

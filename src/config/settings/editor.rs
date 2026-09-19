@@ -48,8 +48,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "capabilities.tools.magi_control.compact",
     "internal_tooling.jev.enabled",
     "internal_tooling.jev.bash_protection.enabled",
-    "internal_tooling.jev.bash_protection.risk_threshold",
-    "internal_tooling.jev.bash_protection.confidence_threshold",
+    "internal_tooling.jev.bash_protection.protection_level",
     "internal_tooling.jev.bash_protection.failure_policy",
     "interface.tui.show_panel_on_startup",
     "interface.tui.subagent_card_rows",
@@ -178,13 +177,5 @@ fn validate_editor_settings(settings: &Settings) -> anyhow::Result<()> {
             validate_model_identifier(field, value)?;
         }
     }
-    anyhow::ensure!(
-        (0.0..=2.0).contains(&settings.jev.bash_protection.risk_threshold),
-        "internal_tooling.jev.bash_protection.risk_threshold must be between 0 and 2"
-    );
-    anyhow::ensure!(
-        (0.0..=1.0).contains(&settings.jev.bash_protection.confidence_threshold),
-        "internal_tooling.jev.bash_protection.confidence_threshold must be between 0 and 1"
-    );
     Ok(())
 }

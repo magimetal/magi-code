@@ -247,14 +247,19 @@
         "auto_deny"
       ]
     },
+    "BashProtectionLevel": {
+      "type": "string",
+      "enum": [
+        "permissive",
+        "relaxed",
+        "balanced",
+        "cautious",
+        "strict"
+      ]
+    },
     "BashProtectionSettings": {
       "type": "object",
       "properties": {
-        "confidence_threshold": {
-          "type": "number",
-          "format": "double",
-          "default": 0.5
-        },
         "enabled": {
           "type": "boolean"
         },
@@ -262,10 +267,9 @@
           "$ref": "#/$defs/BashProtectionFailurePolicy",
           "default": "auto_approve"
         },
-        "risk_threshold": {
-          "type": "number",
-          "format": "double",
-          "default": 1.0
+        "protection_level": {
+          "$ref": "#/$defs/BashProtectionLevel",
+          "default": "cautious"
         }
       }
     },
@@ -841,9 +845,8 @@
           "$ref": "#/$defs/JevSettings",
           "default": {
             "bash_protection": {
-              "confidence_threshold": 0.5,
               "failure_policy": "auto_approve",
-              "risk_threshold": 1.0
+              "protection_level": "cautious"
             }
           }
         }
@@ -855,9 +858,8 @@
         "bash_protection": {
           "$ref": "#/$defs/BashProtectionSettings",
           "default": {
-            "confidence_threshold": 0.5,
             "failure_policy": "auto_approve",
-            "risk_threshold": 1.0
+            "protection_level": "cautious"
           }
         },
         "enabled": {

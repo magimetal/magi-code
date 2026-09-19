@@ -29,8 +29,9 @@ pub use agent::{SideAgentSettings, SummarizerSettings};
 #[cfg(test)]
 pub(crate) use core::SessionSettings;
 pub use core::{
-    AnthropicCacheTtl, BashProtectionFailurePolicy, BashProtectionSettings, FastSettings,
-    JevSettings, OpenAiCodexSettings, OpenAiResponsesSettings, Settings, TextVerbosity,
+    AnthropicCacheTtl, BashProtectionFailurePolicy, BashProtectionLevel, BashProtectionSettings,
+    FastSettings, JevSettings, OpenAiCodexSettings, OpenAiResponsesSettings, Settings,
+    TextVerbosity,
 };
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
 #[allow(unused_imports)]

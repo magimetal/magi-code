@@ -634,19 +634,11 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         4,
-        "internal_tooling.jev.bash_protection.risk_threshold",
-        "Risk threshold",
-        Number,
-        s.jev.bash_protection.risk_threshold,
-        "0–2; scores at or above this value require approval."
-    );
-    field!(
-        4,
-        "internal_tooling.jev.bash_protection.confidence_threshold",
-        "Confidence threshold",
-        Number,
-        s.jev.bash_protection.confidence_threshold,
-        "0–1; risk decisions below this confidence require approval."
+        "internal_tooling.jev.bash_protection.protection_level",
+        "Protection level",
+        Text,
+        s.jev.bash_protection.protection_level,
+        "permissive, relaxed, balanced, cautious, or strict."
     );
     field!(
         4,
