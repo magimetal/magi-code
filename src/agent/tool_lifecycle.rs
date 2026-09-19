@@ -157,6 +157,7 @@ fn request_bash_approval_if_needed(
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
     call: &ToolCall,
     cancellation: &AgentCancellation,
+    combined_assessment: Option<crate::bash_protection::BashRiskAssessment>,
 ) -> anyhow::Result<(bool, Option<crate::bash_protection::BashProtectionDisplay>)> {
     if call.name != tool_name::BASH {
         return Ok((true, None));
@@ -175,7 +176,10 @@ fn request_bash_approval_if_needed(
     let Some(protection_level) = tools.bash_protection_level() else {
         return Ok((true, None));
     };
-    let assessment = match tools.assess_bash_command(command) {
+    let assessment = match combined_assessment.map_or_else(
+        || tools.assess_bash_command(command),
+        |assessment| Ok(Some(assessment)),
+    ) {
         Ok(Some(assessment)) => assessment,
         Ok(None) => return Ok((true, None)),
         Err(error) => {
@@ -267,24 +271,39 @@ fn proposed_change_target_files(call: &ToolCall) -> Vec<String> {
 fn assess_proposed_prose_change(
     tools: Option<&ToolRuntime>,
     call: &ToolCall,
-) -> anyhow::Result<(bool, Option<serde_json::Value>)> {
-    if !matches!(call.name.as_str(), tool_name::HASH_EDIT | tool_name::WRITE) {
-        return Ok((true, None));
+) -> anyhow::Result<(
+    bool,
+    Option<serde_json::Value>,
+    Option<crate::bash_protection::BashRiskAssessment>,
+)> {
+    if !matches!(
+        call.name.as_str(),
+        tool_name::BASH | tool_name::HASH_EDIT | tool_name::WRITE
+    ) {
+        return Ok((true, None, None));
     }
     let Some(tools) = tools else {
-        return Ok((true, None));
+        return Ok((true, None, None));
     };
     let proposed_change = serde_json::to_string(&json!({
         "tool": call.name,
         "target_files": proposed_change_target_files(call),
         "arguments": call.arguments,
     }))?;
-    match tools.assess_proposed_prose(&proposed_change) {
-        Ok(Some(assessment)) => Ok((
+    let assessment = if call.name == tool_name::BASH {
+        tools.assess_bash_prose_and_risk(&proposed_change)
+    } else {
+        tools
+            .assess_proposed_prose(&proposed_change)
+            .map(|assessment| assessment.map(|assessment| (assessment, None)))
+    };
+    match assessment {
+        Ok(Some((assessment, bash_assessment))) => Ok((
             assessment.decision != crate::humanize_protection::HumanizeDecision::NeedsHumanizing,
             Some(assessment.metadata()),
+            bash_assessment,
         )),
-        Ok(None) => Ok((true, None)),
+        Ok(None) => Ok((true, None, None)),
         Err(_) => {
             let allowed = tools.humanize_protection_failure_allows_execution();
             Ok((
@@ -298,6 +317,7 @@ fn assess_proposed_prose_change(
                         "denied by API failure policy"
                     },
                 })),
+                None,
             ))
         }
     }
@@ -392,7 +412,8 @@ pub(crate) fn execute_tool_call(
             }
         }
     }
-    let (prose_change_allowed, humanize_protection) = assess_proposed_prose_change(tools, &call)?;
+    let (prose_change_allowed, humanize_protection, combined_bash_assessment) =
+        assess_proposed_prose_change(tools, &call)?;
     if !prose_change_allowed {
         let result = ToolResult {
             tool_name: call.name.clone(),
@@ -436,8 +457,13 @@ pub(crate) fn execute_tool_call(
         });
     }
 
-    let (bash_allowed, bash_protection_display) =
-        request_bash_approval_if_needed(tools, output_sink, &call, &context.cancellation)?;
+    let (bash_allowed, bash_protection_display) = request_bash_approval_if_needed(
+        tools,
+        output_sink,
+        &call,
+        &context.cancellation,
+        combined_bash_assessment,
+    )?;
     if !bash_allowed {
         let result = ToolResult {
             tool_name: call.name.clone(),

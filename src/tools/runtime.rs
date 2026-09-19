@@ -425,6 +425,23 @@ impl ToolRuntime {
             .transpose()
     }
 
+    pub(crate) fn assess_bash_prose_and_risk(
+        &self,
+        command: &str,
+    ) -> anyhow::Result<
+        Option<(
+            crate::humanize_protection::HumanizeAssessment,
+            Option<crate::bash_protection::BashRiskAssessment>,
+        )>,
+    > {
+        self.humanize_protection
+            .as_ref()
+            .map(|protection| {
+                protection.assess_with_bash_risk(command, self.bash_protection.as_ref())
+            })
+            .transpose()
+    }
+
     pub(crate) fn humanize_protection_failure_allows_execution(&self) -> bool {
         self.humanize_protection
             .as_ref()
