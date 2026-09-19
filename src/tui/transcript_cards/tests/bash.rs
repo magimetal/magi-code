@@ -279,6 +279,30 @@ fn bash_card_handles_metadata_free_failure_truncation_and_cleanup_warning() {
 }
 
 #[test]
+fn bash_card_shows_compact_jev_decision() {
+    let state = bash_card_state(
+        "bash-jev",
+        "bash",
+        ActivityStatus::Success,
+        serde_json::json!({"command":"rm -rf target"}),
+        serde_json::json!({
+            "exit_code": 0,
+            "bash_protection": {
+                "score": 1.92,
+                "confidence": 0.94,
+                "decision": "allowed by user"
+            }
+        }),
+        "",
+    );
+
+    assert_eq!(
+        project_cards(&state)[0].metadata,
+        ["Jev: risk 1.92/2 · confidence 94% · allowed by user"]
+    );
+}
+
+#[test]
 fn bash_card_decodes_fallback_commands_at_ingestion_and_prefers_structured_params() {
     let id = ActivityId::new("typed-bash");
     let mut state = linked_tool_state(

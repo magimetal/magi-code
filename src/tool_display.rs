@@ -615,6 +615,7 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             );
             push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
             push_meta_value(lines, label::TIMED_OUT, &result.metadata, meta::TIMED_OUT);
+            append_bash_protection_detail(lines, &result.metadata);
             push_meta_value(
                 lines,
                 label::CLEANUP_WARNING,
@@ -1045,6 +1046,49 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
     metadata
 }
 
+pub(crate) fn bash_protection_summary(metadata: &Value) -> Option<String> {
+    let protection = metadata.get("bash_protection")?;
+    let decision = protection.get("decision")?.as_str()?;
+    match (
+        protection.get("score").and_then(Value::as_f64),
+        protection.get("confidence").and_then(Value::as_f64),
+    ) {
+        (Some(score), Some(confidence)) => Some(format!(
+            "risk {score:.2}/2 · confidence {:.0}% · {decision}",
+            confidence * 100.0
+        )),
+        _ => Some(decision.to_string()),
+    }
+}
+
+fn append_bash_protection_detail(lines: &mut Vec<String>, metadata: &Value) {
+    let Some(protection) = metadata.get("bash_protection") else {
+        return;
+    };
+    if let Some(level) = protection.get("protection_level").and_then(Value::as_str) {
+        lines.push(format!("JEV PROTECTION LEVEL: {level}"));
+    }
+    if let Some(summary) = bash_protection_summary(metadata) {
+        lines.push(format!("JEV: {summary}"));
+    }
+    if let Some(probabilities) = protection.get("probabilities").and_then(Value::as_object) {
+        let values = probabilities
+            .iter()
+            .filter_map(|(level, value)| {
+                value
+                    .as_f64()
+                    .map(|probability| format!("{level}={:.0}%", probability * 100.0))
+            })
+            .collect::<Vec<_>>();
+        if !values.is_empty() {
+            lines.push(format!("JEV PROBABILITIES: {}", values.join(", ")));
+        }
+    }
+    if let Some(policy) = protection.get("failure_policy").and_then(Value::as_str) {
+        lines.push(format!("JEV FAILURE POLICY: {policy}"));
+    }
+}
+
 pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> {
     let mut metadata = Vec::new();
     match ToolCapability::from_dispatch_name(&call.name) {
@@ -1072,6 +1116,9 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 summary_label::OUTPUT_LINES.to_string(),
                 line_count(&result.content).to_string(),
             ));
+            if let Some(summary) = bash_protection_summary(&result.metadata) {
+                metadata.push(("jev".to_string(), summary));
+            }
         }
         Some(ToolCapability::HashEdit) => {
             push_summary_meta(
@@ -1379,6 +1426,39 @@ mod tests {
                 edit_diff: Some(diff.to_string()),
             },
         }
+    }
+
+    #[test]
+    fn bash_summary_and_details_show_jev_assessment() {
+        let call = call("bash", json!({"command":"rm -rf target"}));
+        let result = result(
+            "bash",
+            true,
+            "",
+            json!({
+                "exit_code": 0,
+                "bash_protection": {
+                    "consulted": true,
+                    "protection_level": "relaxed",
+                    "score": 1.92,
+                    "confidence": 0.94,
+                    "probabilities": {"0": 0.01, "1": 0.06, "2": 0.93},
+                    "decision": "allowed by user",
+                    "failure_policy": null
+                }
+            }),
+        );
+
+        assert!(tool_summary_metadata(&call, &result).contains(&(
+            "jev".to_string(),
+            "risk 1.92/2 · confidence 94% · allowed by user".to_string()
+        )));
+        let block = format_tool_block(&call, &result);
+        assert!(block.contains("JEV PROTECTION LEVEL: relaxed"), "{block}");
+        assert!(
+            block.contains("JEV PROBABILITIES: 0=1%, 1=6%, 2=93%"),
+            "{block}"
+        );
     }
 
     #[test]

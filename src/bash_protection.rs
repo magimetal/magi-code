@@ -18,6 +18,30 @@ pub(crate) struct BashRiskAssessment {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct BashProtectionDisplay {
+    pub(crate) protection_level: crate::config::BashProtectionLevel,
+    pub(crate) score: Option<f64>,
+    pub(crate) confidence: Option<f64>,
+    pub(crate) probabilities: std::collections::BTreeMap<String, f64>,
+    pub(crate) decision: &'static str,
+    pub(crate) failure_policy: Option<crate::config::BashProtectionFailurePolicy>,
+}
+
+impl BashProtectionDisplay {
+    pub(crate) fn metadata(&self) -> serde_json::Value {
+        serde_json::json!({
+            "consulted": true,
+            "protection_level": self.protection_level.as_str(),
+            "score": self.score,
+            "confidence": self.confidence,
+            "probabilities": self.probabilities,
+            "decision": self.decision,
+            "failure_policy": self.failure_policy.map(crate::config::BashProtectionFailurePolicy::as_str),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct BashApprovalRequest {
     pub(crate) command: String,
     pub(crate) score: f64,
@@ -68,6 +92,10 @@ impl BashProtection {
 
     pub(crate) fn failure_policy(&self) -> crate::config::BashProtectionFailurePolicy {
         self.settings.failure_policy
+    }
+
+    pub(crate) fn protection_level(&self) -> crate::config::BashProtectionLevel {
+        self.settings.protection_level
     }
 
     pub(crate) fn assess(&self, command: &str) -> anyhow::Result<BashRiskAssessment> {

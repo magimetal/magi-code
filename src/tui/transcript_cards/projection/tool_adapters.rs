@@ -833,7 +833,10 @@ fn bash_card(
         role: TranscriptCardRole::Bash,
         status,
         title,
-        metadata: Vec::new(),
+        metadata: detail
+            .and_then(|detail| crate::tool_display::bash_protection_summary(&detail.metadata))
+            .map(|summary| vec![format!("Jev: {summary}")])
+            .unwrap_or_default(),
         body: body_lines.join("\n"),
         body_lines: Vec::new(),
         children: Vec::new(),

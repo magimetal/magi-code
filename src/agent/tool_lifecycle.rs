@@ -157,9 +157,9 @@ fn request_bash_approval_if_needed(
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
     call: &ToolCall,
     cancellation: &AgentCancellation,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<(bool, Option<crate::bash_protection::BashProtectionDisplay>)> {
     if call.name != tool_name::BASH {
-        return Ok(true);
+        return Ok((true, None));
     }
     let Some(command) = call
         .arguments
@@ -167,13 +167,17 @@ fn request_bash_approval_if_needed(
         .or_else(|| call.arguments.get("cmd"))
         .and_then(serde_json::Value::as_str)
     else {
-        return Ok(true);
+        return Ok((true, None));
     };
     let Some(tools) = tools else {
-        return Ok(true);
+        return Ok((true, None));
+    };
+    let Some(protection_level) = tools.bash_protection_level() else {
+        return Ok((true, None));
     };
     let assessment = match tools.assess_bash_command(command) {
-        Ok(assessment) => assessment,
+        Ok(Some(assessment)) => assessment,
+        Ok(None) => return Ok((true, None)),
         Err(error) => {
             if let Some(sink) = output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::Diagnostic {
@@ -184,27 +188,53 @@ fn request_bash_approval_if_needed(
                     ),
                 })?;
             }
-            return Ok(tools
-                .bash_protection_failure_policy()
-                .is_none_or(crate::config::BashProtectionFailurePolicy::allows_execution));
+            let failure_policy = tools.bash_protection_failure_policy().unwrap_or_default();
+            let allowed = failure_policy.allows_execution();
+            return Ok((
+                allowed,
+                Some(crate::bash_protection::BashProtectionDisplay {
+                    protection_level,
+                    score: None,
+                    confidence: None,
+                    probabilities: Default::default(),
+                    decision: if allowed {
+                        "allowed by API failure policy"
+                    } else {
+                        "denied by API failure policy"
+                    },
+                    failure_policy: Some(failure_policy),
+                }),
+            ));
         }
     };
-    let Some(assessment) = assessment else {
-        return Ok(true);
+    let mut display = crate::bash_protection::BashProtectionDisplay {
+        protection_level,
+        score: Some(assessment.answer.score),
+        confidence: Some(assessment.answer.confidence),
+        probabilities: assessment.answer.probabilities.clone(),
+        decision: "allowed automatically",
+        failure_policy: None,
     };
     if !assessment.requires_approval {
-        return Ok(true);
+        return Ok((true, Some(display)));
     }
     let Some(sink) = output_sink.as_deref_mut() else {
-        return Ok(false);
+        display.decision = "denied; approval unavailable";
+        return Ok((false, Some(display)));
     };
-    sink.request_bash_approval(
+    let allowed = sink.request_bash_approval(
         crate::bash_protection::BashApprovalRequest::from_assessment(
             command.to_string(),
             assessment,
         ),
         cancellation,
-    )
+    )?;
+    display.decision = if allowed {
+        "allowed by user"
+    } else {
+        "denied by user"
+    };
+    Ok((allowed, Some(display)))
 }
 
 pub(crate) fn execute_tool_call(
@@ -296,12 +326,18 @@ pub(crate) fn execute_tool_call(
             }
         }
     }
-    if !request_bash_approval_if_needed(tools, output_sink, &call, &context.cancellation)? {
+    let (bash_allowed, bash_protection_display) =
+        request_bash_approval_if_needed(tools, output_sink, &call, &context.cancellation)?;
+    if !bash_allowed {
         let result = ToolResult {
             tool_name: call.name.clone(),
             success: false,
             content: "bash command denied by bash protection".to_string(),
-            metadata: json!({"call_id": call.id.clone(), "bash_protection_denied": true}),
+            metadata: json!({
+                "call_id": call.id.clone(),
+                "bash_protection_denied": true,
+                "bash_protection": bash_protection_display.map(|display| display.metadata()),
+            }),
             display: ToolResultDisplay::default(),
         };
         session_persistence.record_required(
@@ -339,6 +375,12 @@ pub(crate) fn execute_tool_call(
         },
     );
     let mut result = dispatch_outcome.result;
+    if let Some(display) = bash_protection_display {
+        if !result.metadata.is_object() {
+            result.metadata = json!({});
+        }
+        result.metadata["bash_protection"] = display.metadata();
+    }
     let touched_paths = dispatch_outcome.touched_paths;
     maybe_append_lsp_diagnostics(
         tools,
@@ -2476,7 +2518,14 @@ mod bash_approval_workflow_tests {
         (format!("http://{address}"), handle)
     }
 
-    fn run_protected_bash(allowed: bool) -> (anyhow::Result<ToolExecutionOutcome>, bool, bool) {
+    fn run_protected_bash(
+        allowed: bool,
+    ) -> (
+        anyhow::Result<ToolExecutionOutcome>,
+        bool,
+        bool,
+        Option<serde_json::Value>,
+    ) {
         let temp = tempfile::tempdir().unwrap();
         let marker = temp.path().join("marker");
         let (endpoint, server) = score_server();
@@ -2513,17 +2562,34 @@ mod bash_approval_workflow_tests {
             ToolDispatchContext::new(None, None),
         );
         server.join().unwrap();
-        (result, *requested.lock().unwrap(), marker.exists())
+        let protection_metadata = result.as_ref().ok().and_then(|outcome| match outcome {
+            ToolExecutionOutcome::Dispatched { tool_result, .. } => {
+                tool_result.metadata.get("bash_protection").cloned()
+            }
+            ToolExecutionOutcome::BeforeHookFailed { .. } => None,
+        });
+        (
+            result,
+            *requested.lock().unwrap(),
+            marker.exists(),
+            protection_metadata,
+        )
     }
 
     #[test]
     fn risky_bash_executes_only_after_approval() {
-        let (allowed, requested, marker_exists) = run_protected_bash(true);
+        let (allowed, requested, marker_exists, metadata) = run_protected_bash(true);
         assert!(allowed.is_ok());
         assert!(requested);
         assert!(marker_exists);
+        assert_eq!(
+            metadata
+                .as_ref()
+                .and_then(|value| value["decision"].as_str()),
+            Some("allowed by user")
+        );
 
-        let (denied, requested, marker_exists) = run_protected_bash(false);
+        let (denied, requested, marker_exists, _) = run_protected_bash(false);
         assert!(matches!(
             denied,
             Err(error)
