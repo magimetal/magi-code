@@ -34,11 +34,6 @@ pub(crate) struct ScoreAnswer {
     pub(crate) probabilities: BTreeMap<String, f64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub(crate) struct NoulAnswer {
-    pub(crate) noul: f64,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub(crate) enum JevQuestion {
@@ -123,10 +118,10 @@ pub(crate) enum JevAnswer {
 }
 
 #[derive(Serialize)]
-struct SystemOneRequest<'a, Q> {
+struct SystemOneRequest<'a, K, Q> {
     state: &'a str,
     model: &'static str,
-    questions: BTreeMap<&'static str, Q>,
+    questions: BTreeMap<K, Q>,
 }
 
 #[derive(Serialize)]
@@ -135,22 +130,6 @@ struct ScoreQuestion<'a> {
     kind: &'static str,
     instructions: &'a str,
     criteria: &'a [&'a str],
-}
-
-#[derive(Serialize)]
-struct NoulCriteria<'a> {
-    #[serde(rename = "true")]
-    yes: &'a str,
-    #[serde(rename = "false")]
-    no: &'a str,
-}
-
-#[derive(Serialize)]
-struct NoulQuestion<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    instructions: &'a str,
-    criteria: NoulCriteria<'a>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -278,41 +257,23 @@ impl TypeSafeClient {
             cached: response.cached,
         })
     }
-
-    pub(crate) fn noul(
+    pub(crate) fn ask_many(
         &self,
         state: &str,
-        instructions: &str,
-        yes_criteria: &str,
-        no_criteria: &str,
-    ) -> anyhow::Result<JevResult<f64>> {
+        questions: BTreeMap<String, JevQuestion>,
+    ) -> anyhow::Result<JevResult<BTreeMap<String, JevAnswer>>> {
+        anyhow::ensure!(!questions.is_empty(), "questions must not be empty");
+        for question in questions.values() {
+            question.validate()?;
+        }
         let request = SystemOneRequest {
             state,
             model: "jev-latest",
-            questions: BTreeMap::from([(
-                "noul",
-                NoulQuestion {
-                    kind: "noul",
-                    instructions,
-                    criteria: NoulCriteria {
-                        yes: yes_criteria,
-                        no: no_criteria,
-                    },
-                },
-            )]),
+            questions,
         };
-        let mut response = cached_response(self, &request)?;
-        let answer: NoulAnswer = response
-            .value
-            .answers
-            .remove("noul")
-            .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted noul answer"))?;
-        anyhow::ensure!(
-            (0.0..=1.0).contains(&answer.noul),
-            "invalid noul probability"
-        );
+        let response = cached_response::<JevAnswer>(self, &request)?;
         Ok(JevResult {
-            value: answer.noul,
+            value: response.value.answers,
             cached: response.cached,
         })
     }

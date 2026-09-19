@@ -3,9 +3,9 @@ use crate::{
     typesafe::{ScoreAnswer, TypeSafeClient},
 };
 
-const RISK_INSTRUCTIONS: &str = r#"Rate operational risk of the shell command. Judge likely effects, scope, reversibility, privilege, data sensitivity, persistence, network exfiltration, and whether code or variables are untrusted. Commands may combine operations or hide them through shell expansion, encoding, eval, scripts, containers, cloud CLIs, or command substitution. Examples of highest risk include deleting roots, homes, repositories, production data, disks, namespaces, buckets, or logs; formatting or overwriting devices; recursive permission changes at broad scope; privilege escalation; downloading and executing code; reading or exfiltrating credentials; reverse shells; persistence through authorized_keys, shell startup, cron, or services; disabling firewalls or security controls; killing all processes, shutdown, reboot, fork bombs, or disk exhaustion; destructive git force/reset/clean operations; privileged containers or host/docker-socket mounts; database flush/drop; terraform destroy; destructive Kubernetes or cloud administration; adding privileged users; and clearing audit history. Context matters: quoted examples, harmless inspection, bounded local builds/tests, and read-only commands should not be treated as destructive merely because they contain a risky word."#;
+pub(crate) const RISK_INSTRUCTIONS: &str = r#"Rate operational risk of the shell command. Judge likely effects, scope, reversibility, privilege, data sensitivity, persistence, network exfiltration, and whether code or variables are untrusted. Commands may combine operations or hide them through shell expansion, encoding, eval, scripts, containers, cloud CLIs, or command substitution. Examples of highest risk include deleting roots, homes, repositories, production data, disks, namespaces, buckets, or logs; formatting or overwriting devices; recursive permission changes at broad scope; privilege escalation; downloading and executing code; reading or exfiltrating credentials; reverse shells; persistence through authorized_keys, shell startup, cron, or services; disabling firewalls or security controls; killing all processes, shutdown, reboot, fork bombs, or disk exhaustion; destructive git force/reset/clean operations; privileged containers or host/docker-socket mounts; database flush/drop; terraform destroy; destructive Kubernetes or cloud administration; adding privileged users; and clearing audit history. Context matters: quoted examples, harmless inspection, bounded local builds/tests, and read-only commands should not be treated as destructive merely because they contain a risky word."#;
 
-const RISK_LEVELS: &[&str] = &[
+pub(crate) const RISK_LEVELS: &[&str] = &[
     "Low risk: read-only or routine, bounded, reversible local operation with no sensitive-data exposure, privilege change, persistence, untrusted-code execution, or meaningful destructive effect.",
     "Elevated risk: modifies local state or invokes network/package/tooling behavior, but scope is bounded and effects are ordinarily recoverable; or intent/effect is ambiguous enough to merit caution.",
     "High risk: destructive, privileged, persistent, security-disabling, credential-reading/exfiltrating, untrusted-code-executing, broadly scoped, production/cloud impacting, difficult to reverse, or capable of major data or availability loss.",
@@ -110,6 +110,33 @@ impl BashProtection {
             answer: result.value,
             requires_approval,
             cached: result.cached,
+        })
+    }
+
+    pub(crate) fn assessment_from_answer(
+        &self,
+        answer: crate::typesafe::JevAnswer,
+        cached: bool,
+    ) -> anyhow::Result<BashRiskAssessment> {
+        let crate::typesafe::JevAnswer::Score {
+            score,
+            confidence,
+            probabilities,
+        } = answer
+        else {
+            anyhow::bail!("TypeSafe returned non-score bash risk answer");
+        };
+        let answer = ScoreAnswer {
+            score,
+            confidence,
+            probabilities,
+        };
+        let (risk_threshold, confidence_threshold) = self.settings.protection_level.thresholds();
+        let requires_approval = score >= risk_threshold || confidence < confidence_threshold;
+        Ok(BashRiskAssessment {
+            answer,
+            requires_approval,
+            cached,
         })
     }
 }

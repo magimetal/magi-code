@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Add an opt-in `jev` agent tool for typed Choice, Score, and Noul judgments when Jev tooling is enabled.
 - Cache identical Jev requests under `$MC_HOME/cache/jev`, show cache hits on Bash, write, and hash-edit cards, and add an Internal Tooling action to reset cached responses.
+- Apply Jev prose protection to Bash calls and batch prose and risk judgments into one TypeSafe request when both checks run.
 
 ## [0.85.0] - 2026-09-19
 
