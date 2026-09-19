@@ -30,6 +30,17 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.subagents.validate()?;
     settings.tui.validate()?;
     settings.ttsr.validate()?;
+    anyhow::ensure!(
+        (0.0..=2.0).contains(&settings.jev.bash_protection.risk_threshold),
+        "internal_tooling.jev.bash_protection.risk_threshold must be between 0 and 2"
+    );
+    anyhow::ensure!(
+        (0.0..=1.0).contains(&settings.jev.bash_protection.confidence_threshold),
+        "internal_tooling.jev.bash_protection.confidence_threshold must be between 0 and 1"
+    );
+    if settings.jev.enabled {
+        crate::typesafe::TypeSafeClient::from_environment()?;
+    }
     Ok(())
 }
 

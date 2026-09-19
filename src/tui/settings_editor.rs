@@ -615,6 +615,41 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         ""
     );
     field!(
+        4,
+        "internal_tooling.jev.enabled",
+        "Enable Jev tooling",
+        Boolean,
+        s.jev.enabled,
+        "Enable TypeSafe Jev features. Requires TYPESAFE_API_KEY after restart.",
+        "Jev"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.bash_protection.enabled",
+        "Bash protection",
+        Boolean,
+        s.jev.bash_protection.enabled,
+        "Score bash commands before execution and request approval for risky commands.",
+        "Bash protection"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.bash_protection.risk_threshold",
+        "Risk threshold",
+        Number,
+        s.jev.bash_protection.risk_threshold,
+        "0–2; scores at or above this value require approval."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.bash_protection.confidence_threshold",
+        "Confidence threshold",
+        Number,
+        s.jev.bash_protection.confidence_threshold,
+        "0–1; risk decisions below this confidence require approval."
+    );
+
+    field!(
         5,
         "automation.integrations.herdr.enabled",
         "Herdr integration",

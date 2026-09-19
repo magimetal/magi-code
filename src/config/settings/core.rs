@@ -160,7 +160,48 @@ fn is_default_appearance_theme(theme: &String) -> bool {
     theme == crate::appearance::DEFAULT_THEME_ID
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct BashProtectionSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default = "default_bash_risk_threshold")]
+    pub risk_threshold: f64,
+    #[serde(default = "default_bash_confidence_threshold")]
+    pub confidence_threshold: f64,
+}
+
+fn default_bash_risk_threshold() -> f64 {
+    1.0
+}
+fn default_bash_confidence_threshold() -> f64 {
+    0.5
+}
+
+impl Default for BashProtectionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            risk_threshold: default_bash_risk_threshold(),
+            confidence_threshold: default_bash_confidence_threshold(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct JevSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub bash_protection: BashProtectionSettings,
+}
+
+impl JevSettings {
+    pub(crate) fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub selected_model: SelectedModelSettings,
     pub fast: FastSettings,
@@ -190,6 +231,7 @@ pub struct Settings {
     pub provider_stream: ProviderStreamSettings,
     pub ttsr: TtsrSettings,
     pub selected_primary_agent: Option<String>,
+    pub jev: JevSettings,
 }
 
 impl Default for Settings {
@@ -223,6 +265,7 @@ impl Default for Settings {
             provider_stream: ProviderStreamSettings::default(),
             ttsr: TtsrSettings::default(),
             selected_primary_agent: None,
+            jev: JevSettings::default(),
         }
     }
 }

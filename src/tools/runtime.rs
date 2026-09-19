@@ -34,6 +34,7 @@ pub struct ToolRuntime {
     pub(super) ast_grep_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
+    pub(super) bash_protection: Option<crate::bash_protection::BashProtection>,
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
     pub(super) magi_control_compact: bool,
@@ -174,6 +175,7 @@ impl ToolRuntime {
             ast_grep_absolute_paths: settings.ast_grep.absolute_paths,
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
+            bash_protection: None,
             subagents_absolute_paths: settings.subagents.absolute_paths,
             subagents_max_depth: crate::config::clamp_subagent_max_depth(
                 settings.subagents.max_depth,
@@ -234,6 +236,11 @@ impl ToolRuntime {
             .expect("Codex text verbosity always resolves");
         let mut runtime =
             Self::new_with_settings_and_disabled_tools(cwd, settings.tools, disabled_tools)?;
+        if settings.jev.enabled && settings.jev.bash_protection.enabled {
+            runtime.bash_protection = Some(crate::bash_protection::BashProtection::from_settings(
+                settings.jev.bash_protection.clone(),
+            )?);
+        }
         runtime.view_image_text_verbosity = shared_text_verbosity;
         runtime.view_image_codex_text_verbosity = codex_text_verbosity;
         if lsp_settings.enabled {
@@ -400,6 +407,7 @@ impl ToolRuntime {
             ast_grep_absolute_paths: self.ast_grep_absolute_paths,
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
+            bash_protection: self.bash_protection.clone(),
             subagents_absolute_paths: self.subagents_absolute_paths,
             subagents_max_depth: self.subagents_max_depth,
             magi_control_compact: self.magi_control_compact,

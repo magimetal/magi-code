@@ -15,6 +15,9 @@
     "interface": {
       "$ref": "#/$defs/InterfaceSettingsSchema"
     },
+    "internal_tooling": {
+      "$ref": "#/$defs/InternalToolingSettingsSchema"
+    },
     "knowledge": {
       "$ref": "#/$defs/KnowledgeSettingsSchema"
     },
@@ -234,6 +237,24 @@
         "integrations": {
           "$ref": "#/$defs/IntegrationsSettings",
           "default": {}
+        }
+      }
+    },
+    "BashProtectionSettings": {
+      "type": "object",
+      "properties": {
+        "confidence_threshold": {
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "risk_threshold": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
         }
       }
     },
@@ -802,6 +823,35 @@
         }
       }
     },
+    "InternalToolingSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "jev": {
+          "$ref": "#/$defs/JevSettings",
+          "default": {
+            "bash_protection": {
+              "confidence_threshold": 0.5,
+              "risk_threshold": 1.0
+            }
+          }
+        }
+      }
+    },
+    "JevSettings": {
+      "type": "object",
+      "properties": {
+        "bash_protection": {
+          "$ref": "#/$defs/BashProtectionSettings",
+          "default": {
+            "confidence_threshold": 0.5,
+            "risk_threshold": 1.0
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "KnowledgeSettingsSchema": {
       "type": "object",
       "properties": {
@@ -873,6 +923,15 @@
           "additionalProperties": {
             "$ref": "#/$defs/LspServerConfig"
           }
+        }
+      }
+    },
+    "MagiControlToolSettings": {
+      "type": "object",
+      "properties": {
+        "compact": {
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -1200,6 +1259,9 @@
           "default": {
             "absolute_paths": true
           }
+        },
+        "magi_control": {
+          "$ref": "#/$defs/MagiControlToolSettings"
         },
         "read": {
           "$ref": "#/$defs/ReadToolSettings",
