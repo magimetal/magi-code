@@ -395,7 +395,7 @@ pub(crate) fn execute_tool_call(
         let result = ToolResult {
             tool_name: call.name.clone(),
             success: false,
-            content: "Comments or documentation in this change need to be humanized using the $writer-humanizer skill before retrying.".to_string(),
+            content: "Tool blocked by Jev prose protection. Load $writer-humanizer skill now, humanize the comments or documentation in the proposed change, then retry the tool call.".to_string(),
             metadata: json!({
                 "call_id": call.id.clone(),
                 "humanize_protection_denied": true,

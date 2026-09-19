@@ -62,14 +62,18 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
                 "decision": "denied; needs humanizing"
             }
         }),
-        "Comments or documentation in this change need to be humanized using the $writer-humanizer skill before retrying.",
+        "Tool blocked by Jev prose protection. Load $writer-humanizer skill now, humanize the comments or documentation in the proposed change, then retry the tool call.",
     );
     let card = &project_cards(&denied)[0];
     assert_eq!(
         card.metadata,
         ["Jev: prose 98% · humanized 12% · denied; needs humanizing"]
     );
-    assert!(card.body.contains("README.md\nComments or documentation"));
+    assert!(
+        card.body
+            .contains("README.md\nTool blocked by Jev prose protection")
+    );
+    assert!(card.body.contains("Load $writer-humanizer skill now"));
     assert!(card.body.contains("## Overview"));
     assert!(
         card.body

@@ -67,7 +67,7 @@ fn humanize_protection_defaults_and_round_trips() {
     .unwrap();
     assert!(settings.jev.humanize_protection.enabled);
     assert_eq!(settings.jev.humanize_protection.content_threshold, 0.7);
-    assert_eq!(settings.jev.humanize_protection.humanized_threshold, 0.7);
+    assert_eq!(settings.jev.humanize_protection.humanized_threshold, 0.65);
     assert_eq!(
         settings.jev.humanize_protection.failure_policy,
         HumanizeProtectionFailurePolicy::AutoDeny

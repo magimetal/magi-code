@@ -8,8 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Let Jev review comments and documentation before `write` and `hash_edit` run. Users can set review thresholds and choose what happens if Jev is unavailable. Transcript cards always show Jev results for assessed changes; rejected text also shows a bounded change preview and tells the agent to use `$writer-humanizer`.
-- Jev receives target filenames when it checks prose.
+- Jev checks comments and documentation before `write` and `hash_edit` run. Checks include target filenames and allow concise technical prose when its terms add useful precision. Users can set thresholds and API failure behavior; the default humanized threshold is 0.65. Cards show every Jev result. Rejected changes show a short preview and tell the agent to load `$writer-humanizer`, revise the prose, and retry.
 
 ## [0.84.0] - 2026-09-16
 

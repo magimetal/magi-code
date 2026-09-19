@@ -40,7 +40,7 @@ fn hash_edit_card_shows_denied_change_and_jev_decision() {
                 "decision": "denied; needs humanizing"
             }
         }),
-        "Comments or documentation in this change need to be humanized using the $writer-humanizer skill before retrying.",
+        "Tool blocked by Jev prose protection. Load $writer-humanizer skill now, humanize the comments or documentation in the proposed change, then retry the tool call.",
         None,
     );
 
