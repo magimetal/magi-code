@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Normalize OpenAI-compatible Responses history for llama.cpp and gateways: mark assistant messages as `type: message` and keep function calls paired with outputs before interstitial items.
+
 ## [0.83.2] - 2026-09-15
 
 ### Fixed
