@@ -15,6 +15,7 @@ pub(super) struct AgentTurnState {
     saw_function_call_response_item: bool,
     pending_segment_separator: bool,
     iteration: usize,
+    completion_verification_attempts: u8,
 }
 
 impl AgentTurnState {
@@ -28,6 +29,15 @@ impl AgentTurnState {
 
     pub(super) fn iteration(&self) -> usize {
         self.iteration
+    }
+
+    pub(super) fn completion_verification_attempts(&self) -> u8 {
+        self.completion_verification_attempts
+    }
+
+    pub(super) fn increment_completion_verification_attempts(&mut self) {
+        self.completion_verification_attempts =
+            self.completion_verification_attempts.saturating_add(1);
     }
 
     pub(super) fn has_pending_segment_separator(&self) -> bool {

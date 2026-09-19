@@ -30,9 +30,10 @@ pub use agent::{SideAgentSettings, SummarizerSettings};
 pub(crate) use core::SessionSettings;
 pub use core::{
     AnthropicCacheTtl, BashProtectionFailurePolicy, BashProtectionLevel, BashProtectionSettings,
-    FastSettings, HumanizeProtectionFailurePolicy, HumanizeProtectionSettings, JevSettings,
-    OpenAiCodexSettings, OpenAiResponsesSettings, PromptInjectionFailurePolicy,
-    PromptInjectionProtectionLevel, PromptInjectionProtectionSettings, Settings, TextVerbosity,
+    CompletionVerificationFailurePolicy, CompletionVerificationSettings, FastSettings,
+    HumanizeProtectionFailurePolicy, HumanizeProtectionSettings, JevSettings, OpenAiCodexSettings,
+    OpenAiResponsesSettings, PromptInjectionFailurePolicy, PromptInjectionProtectionLevel,
+    PromptInjectionProtectionSettings, Settings, TextVerbosity,
 };
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
 #[allow(unused_imports)]

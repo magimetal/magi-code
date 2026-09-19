@@ -45,6 +45,20 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
             "{name} must be between 0 and 1"
         );
     }
+    let completion = &settings.jev.completion_verification;
+    anyhow::ensure!(
+        (0.0..=1.0).contains(&completion.threshold),
+        "internal_tooling.jev.completion_verification.threshold must be between 0 and 1"
+    );
+    anyhow::ensure!(
+        completion.max_state_bytes > 0,
+        "internal_tooling.jev.completion_verification.max_state_bytes must be positive"
+    );
+    anyhow::ensure!(
+        settings.jev.enabled || !completion.enabled,
+        "internal_tooling.jev.completion_verification.enabled requires internal_tooling.jev.enabled"
+    );
+
     anyhow::ensure!(
         settings.jev.prompt_injection_protection.max_assessed_bytes > 0,
         "internal_tooling.jev.prompt_injection_protection.max_assessed_bytes must be positive"
