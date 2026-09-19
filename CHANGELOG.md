@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Group Models settings into provider cards with provider-wide enable/disable controls, and replace enum-backed text inputs with selectable options.
 
+- Clarify `magi_control` guidance around session management, finite context capacity, and proactive compaction at reliable stopping points.
+
 ## [0.84.0] - 2026-09-16
 
 ### Added
