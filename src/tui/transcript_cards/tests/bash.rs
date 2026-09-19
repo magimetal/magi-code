@@ -279,7 +279,7 @@ fn bash_card_handles_metadata_free_failure_truncation_and_cleanup_warning() {
 }
 
 #[test]
-fn bash_card_shows_compact_jev_decision() {
+fn bash_card_shows_compact_jev_decisions() {
     let state = bash_card_state(
         "bash-jev",
         "bash",
@@ -287,6 +287,11 @@ fn bash_card_shows_compact_jev_decision() {
         serde_json::json!({"command":"rm -rf target"}),
         serde_json::json!({
             "exit_code": 0,
+            "humanize_protection": {
+                "content_probability": 0.87,
+                "humanized_probability": 0.91,
+                "decision": "allowed"
+            },
             "bash_protection": {
                 "score": 1.92,
                 "confidence": 0.94,
@@ -298,7 +303,10 @@ fn bash_card_shows_compact_jev_decision() {
 
     assert_eq!(
         project_cards(&state)[0].metadata,
-        ["Jev: risk 1.92/2 · confidence 94% · allowed by user"]
+        [
+            "Jev: prose 87% · humanized 91% · allowed",
+            "Jev: risk 1.92/2 · confidence 94% · allowed by user",
+        ]
     );
 }
 
