@@ -237,21 +237,38 @@ fn request_bash_approval_if_needed(
     Ok((allowed, Some(display)))
 }
 
-fn proposed_prose_change_allowed(
+fn assess_proposed_prose_change(
     tools: Option<&ToolRuntime>,
     call: &ToolCall,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<(bool, Option<serde_json::Value>)> {
     if !matches!(call.name.as_str(), tool_name::HASH_EDIT | tool_name::WRITE) {
-        return Ok(true);
+        return Ok((true, None));
     }
     let Some(tools) = tools else {
-        return Ok(true);
+        return Ok((true, None));
     };
     let proposed_change = serde_json::to_string(&call.arguments)?;
     match tools.assess_proposed_prose(&proposed_change) {
-        Ok(Some(crate::humanize_protection::HumanizeAssessment::NeedsHumanizing)) => Ok(false),
-        Ok(_) => Ok(true),
-        Err(_) => Ok(tools.humanize_protection_failure_allows_execution()),
+        Ok(Some(assessment)) => Ok((
+            assessment.decision != crate::humanize_protection::HumanizeDecision::NeedsHumanizing,
+            Some(assessment.metadata()),
+        )),
+        Ok(None) => Ok((true, None)),
+        Err(_) => {
+            let allowed = tools.humanize_protection_failure_allows_execution();
+            Ok((
+                allowed,
+                Some(json!({
+                    "content_probability": null,
+                    "humanized_probability": null,
+                    "decision": if allowed {
+                        "allowed by API failure policy"
+                    } else {
+                        "denied by API failure policy"
+                    },
+                })),
+            ))
+        }
     }
 }
 
@@ -344,7 +361,8 @@ pub(crate) fn execute_tool_call(
             }
         }
     }
-    if !proposed_prose_change_allowed(tools, &call)? {
+    let (prose_change_allowed, humanize_protection) = assess_proposed_prose_change(tools, &call)?;
+    if !prose_change_allowed {
         let result = ToolResult {
             tool_name: call.name.clone(),
             success: false,
@@ -352,6 +370,7 @@ pub(crate) fn execute_tool_call(
             metadata: json!({
                 "call_id": call.id.clone(),
                 "humanize_protection_denied": true,
+                "humanize_protection": humanize_protection,
             }),
             display: ToolResultDisplay::default(),
         };

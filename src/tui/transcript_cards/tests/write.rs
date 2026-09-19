@@ -41,6 +41,33 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     assert!(!card.body.contains("should-not-win"));
     assert!(!card.body.contains("trace must not render"));
 
+    let denied = write_card_state(
+        "write-humanize-denied",
+        ActivityStatus::Failed,
+        serde_json::json!({"path":"README.md", "content":"## Overview\nThis robust solution leverages synergy.\nMore text.\nThird line.\nFourth line."}),
+        serde_json::json!({
+            "humanize_protection_denied": true,
+            "humanize_protection": {
+                "content_probability": 0.98,
+                "humanized_probability": 0.12,
+                "decision": "denied; needs humanizing"
+            }
+        }),
+        "Comments or documentation in this change need to be humanized using the $writer-humanizer skill before retrying.",
+    );
+    let card = &project_cards(&denied)[0];
+    assert_eq!(
+        card.metadata,
+        ["Jev: prose 98% · humanized 12% · denied; needs humanizing"]
+    );
+    assert!(card.body.contains("README.md\nComments or documentation"));
+    assert!(card.body.contains("## Overview"));
+    assert!(
+        card.body
+            .contains("This robust solution leverages synergy.")
+    );
+    assert!(card.body.contains("… change preview limited to 4 lines"));
+
     let canceled = write_card_state(
         "write-canceled",
         ActivityStatus::Canceled,

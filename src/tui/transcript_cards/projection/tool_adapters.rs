@@ -2,6 +2,35 @@ use super::subagent_aggregation;
 use super::*;
 use crate::rendering::{DisplayRole, DisplaySpan};
 
+fn humanize_protection_metadata(detail: Option<&crate::output::ToolActivityDetail>) -> Vec<String> {
+    detail
+        .and_then(|detail| crate::tool_display::humanize_protection_summary(&detail.metadata))
+        .map(|summary| vec![format!("Jev: {summary}")])
+        .unwrap_or_default()
+}
+
+fn attempted_change_preview(value: Option<&serde_json::Value>) -> Vec<String> {
+    let Some(text) = value.and_then(serde_json::Value::as_str) else {
+        return Vec::new();
+    };
+    let mut lines = text
+        .lines()
+        .take(TOOL_PREVIEW_LINES)
+        .map(|line| {
+            truncate_preview_line(
+                &transcript::sanitize_preview(line),
+                PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+            )
+        })
+        .collect::<Vec<_>>();
+    if text.lines().count() > TOOL_PREVIEW_LINES {
+        lines.push(format!(
+            "… change preview limited to {TOOL_PREVIEW_LINES} lines"
+        ));
+    }
+    lines
+}
+
 fn write_card(
     state: &MissionControlState,
     id: TranscriptCardId,
@@ -63,8 +92,17 @@ fn write_card(
             .join("\n"),
         TranscriptCardStatus::Failed => {
             let error = bounded_error_line(detail.map_or(body, |detail| detail.output.as_ref()));
-            [path, error]
-                .into_iter()
+            let mut rows = vec![path, error];
+            if metadata
+                .and_then(|value| value.get("humanize_protection_denied"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            {
+                rows.extend(attempted_change_preview(
+                    params.and_then(|value| value.get(arg_key::CONTENT)),
+                ));
+            }
+            rows.into_iter()
                 .filter(|row| !row.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n")
@@ -90,7 +128,7 @@ fn write_card(
         role: TranscriptCardRole::Write,
         status,
         title,
-        metadata: Vec::new(),
+        metadata: humanize_protection_metadata(detail),
         body,
         body_lines,
         children: Vec::new(),
@@ -329,6 +367,15 @@ fn hash_edit_card(
                 .and_then(|detail| first_non_empty_line(detail.output.as_ref()))
                 .unwrap_or_else(|| "hash_edit failed".to_string()),
         );
+        if metadata
+            .and_then(|value| value.get("humanize_protection_denied"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            rows.extend(attempted_change_preview(
+                detail.and_then(|detail| detail.params.get("input")),
+            ));
+        }
         ("Hash Edit".to_string(), rows)
     } else {
         let total = files.map_or(0, Vec::len);
@@ -384,7 +431,7 @@ fn hash_edit_card(
         role: TranscriptCardRole::HashEdit,
         status,
         title,
-        metadata: Vec::new(),
+        metadata: humanize_protection_metadata(detail),
         body: lines.join("\n"),
         body_lines,
         children: Vec::new(),

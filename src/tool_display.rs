@@ -1061,6 +1061,26 @@ pub(crate) fn bash_protection_summary(metadata: &Value) -> Option<String> {
     }
 }
 
+pub(crate) fn humanize_protection_summary(metadata: &Value) -> Option<String> {
+    let protection = metadata.get("humanize_protection")?;
+    let decision = protection.get("decision")?.as_str()?;
+    match (
+        protection
+            .get("content_probability")
+            .and_then(Value::as_f64),
+        protection
+            .get("humanized_probability")
+            .and_then(Value::as_f64),
+    ) {
+        (Some(content), Some(humanized)) => Some(format!(
+            "prose {:.0}% · humanized {:.0}% · {decision}",
+            content * 100.0,
+            humanized * 100.0
+        )),
+        _ => Some(decision.to_string()),
+    }
+}
+
 fn append_bash_protection_detail(lines: &mut Vec<String>, metadata: &Value) {
     let Some(protection) = metadata.get("bash_protection") else {
         return;
@@ -1127,8 +1147,14 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 &result.metadata,
                 "input_bytes",
             );
+            if let Some(summary) = humanize_protection_summary(&result.metadata) {
+                metadata.push(("jev".to_string(), summary));
+            }
         }
         Some(ToolCapability::Write) => {
+            if let Some(summary) = humanize_protection_summary(&result.metadata) {
+                metadata.push(("jev".to_string(), summary));
+            }
             push_summary_meta(
                 &mut metadata,
                 summary_label::BYTES,
