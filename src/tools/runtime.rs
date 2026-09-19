@@ -36,6 +36,7 @@ pub struct ToolRuntime {
     pub(super) bash_shell_expansion: bool,
     pub(super) bash_protection: Option<crate::bash_protection::BashProtection>,
     pub(super) humanize_protection: Option<crate::humanize_protection::HumanizeProtection>,
+    pub(super) jev: Option<crate::typesafe::TypeSafeClient>,
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
     pub(super) magi_control_compact: bool,
@@ -178,6 +179,7 @@ impl ToolRuntime {
             bash_shell_expansion: settings.bash.shell_expansion,
             bash_protection: None,
             humanize_protection: None,
+            jev: None,
             subagents_absolute_paths: settings.subagents.absolute_paths,
             subagents_max_depth: crate::config::clamp_subagent_max_depth(
                 settings.subagents.max_depth,
@@ -238,6 +240,9 @@ impl ToolRuntime {
             .expect("Codex text verbosity always resolves");
         let mut runtime =
             Self::new_with_settings_and_disabled_tools(cwd, settings.tools, disabled_tools)?;
+        if settings.jev.enabled && settings.jev.agent_tool.enabled {
+            runtime.jev = Some(crate::typesafe::TypeSafeClient::from_environment()?);
+        }
         if settings.jev.enabled && settings.jev.bash_protection.enabled {
             runtime.bash_protection = Some(crate::bash_protection::BashProtection::from_settings(
                 settings.jev.bash_protection.clone(),
@@ -349,6 +354,9 @@ impl ToolRuntime {
                     .map(|tool| tool.canonical_name().to_string()),
             );
         }
+        if self.jev.is_none() {
+            disabled.insert(super::contract::tool_name::JEV.to_string());
+        }
         if !self.magi_control_compact {
             disabled.insert(super::contract::tool_name::MAGI_CONTROL.to_string());
         }
@@ -357,6 +365,9 @@ impl ToolRuntime {
 
     pub(crate) fn is_tool_disabled(&self, name: &str) -> bool {
         if self.inspection && !super::ceiling::inspection_allows(name) {
+            return true;
+        }
+        if name == super::contract::tool_name::JEV && self.jev.is_none() {
             return true;
         }
         if name == super::contract::tool_name::MAGI_CONTROL && !self.magi_control_compact {
@@ -467,6 +478,7 @@ impl ToolRuntime {
             bash_shell_expansion: self.bash_shell_expansion,
             bash_protection: self.bash_protection.clone(),
             humanize_protection: self.humanize_protection.clone(),
+            jev: self.jev.clone(),
             subagents_absolute_paths: self.subagents_absolute_paths,
             subagents_max_depth: self.subagents_max_depth,
             magi_control_compact: self.magi_control_compact,

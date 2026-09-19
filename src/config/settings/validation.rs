@@ -45,6 +45,10 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
             "{name} must be between 0 and 1"
         );
     }
+    anyhow::ensure!(
+        settings.jev.enabled || !settings.jev.agent_tool.enabled,
+        "internal_tooling.jev.agent_tool.enabled requires internal_tooling.jev.enabled"
+    );
     if settings.jev.enabled {
         crate::typesafe::TypeSafeClient::from_environment()?;
     }

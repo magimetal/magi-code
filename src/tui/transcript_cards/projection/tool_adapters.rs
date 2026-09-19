@@ -1777,9 +1777,8 @@ pub(super) fn project_tool_card(
         Some(ToolCapability::ListFiles) => list_files_card(state, id, link, body),
         Some(ToolCapability::Find) => find_card(state, id, link),
         Some(ToolCapability::Web) => web_card(state, id, link),
-        Some(ToolCapability::Subagents | ToolCapability::MagiControl) | None => {
-            generic_tool_card(state, id, link, body)
-        }
+        Some(ToolCapability::Subagents | ToolCapability::Jev | ToolCapability::MagiControl)
+        | None => generic_tool_card(state, id, link, body),
     }
 }
 

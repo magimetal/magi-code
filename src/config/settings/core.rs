@@ -268,10 +268,18 @@ impl Default for HumanizeProtectionSettings {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct JevAgentToolSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct JevSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
+    #[serde(default)]
+    pub agent_tool: JevAgentToolSettings,
     #[serde(default)]
     pub bash_protection: BashProtectionSettings,
     #[serde(default)]

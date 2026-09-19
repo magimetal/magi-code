@@ -39,6 +39,89 @@ pub(crate) struct NoulAnswer {
     pub(crate) noul: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub(crate) enum JevQuestion {
+    Choice {
+        instructions: String,
+        criteria: BTreeMap<String, String>,
+    },
+    Score {
+        instructions: String,
+        criteria: Vec<String>,
+    },
+    Noul {
+        instructions: String,
+        criteria: Option<NoulCriteriaOwned>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct NoulCriteriaOwned {
+    #[serde(rename = "true")]
+    pub(crate) yes: String,
+    #[serde(rename = "false")]
+    pub(crate) no: String,
+}
+
+impl JevQuestion {
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Choice { .. } => "choice",
+            Self::Score { .. } => "score",
+            Self::Noul { .. } => "noul",
+        }
+    }
+
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        let (instructions, count) = match self {
+            Self::Choice {
+                instructions,
+                criteria,
+            } => (instructions, criteria.len()),
+            Self::Score {
+                instructions,
+                criteria,
+            } => (instructions, criteria.len()),
+            Self::Noul { instructions, .. } => (instructions, 2),
+        };
+        anyhow::ensure!(
+            !instructions.trim().is_empty(),
+            "instructions must not be empty"
+        );
+        anyhow::ensure!(
+            instructions.len() <= crate::tools::jev::MAX_INSTRUCTIONS_BYTES,
+            "instructions too large"
+        );
+        anyhow::ensure!(
+            (2..=255).contains(&count),
+            "criteria must contain between 2 and 255 entries"
+        );
+        if matches!(self, Self::Score { .. }) {
+            anyhow::ensure!(count <= 10, "score supports at most 10 criteria");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub(crate) enum JevAnswer {
+    Choice {
+        choice: String,
+        confidence: f64,
+        probabilities: BTreeMap<String, f64>,
+    },
+    Score {
+        score: f64,
+        confidence: f64,
+        probabilities: BTreeMap<String, f64>,
+    },
+    Noul {
+        noul: f64,
+    },
+}
+
 #[derive(Serialize)]
 struct SystemOneRequest<'a, Q> {
     state: &'a str,
@@ -171,6 +254,29 @@ impl TypeSafeClient {
             endpoint,
             cache_dir: None,
         }
+    }
+
+    pub(crate) fn ask(
+        &self,
+        state: &str,
+        question: &JevQuestion,
+    ) -> anyhow::Result<JevResult<JevAnswer>> {
+        question.validate()?;
+        let request = SystemOneRequest {
+            state,
+            model: "jev-latest",
+            questions: BTreeMap::from([("answer", question)]),
+        };
+        let mut response = cached_response::<JevAnswer>(self, &request)?;
+        let answer = response
+            .value
+            .answers
+            .remove("answer")
+            .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted answer"))?;
+        Ok(JevResult {
+            value: answer,
+            cached: response.cached,
+        })
     }
 
     pub(crate) fn noul(

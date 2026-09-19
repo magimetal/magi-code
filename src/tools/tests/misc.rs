@@ -19,6 +19,7 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
             contract::tool_name::SUBAGENTS,
             contract::tool_name::WEB,
             contract::tool_name::AST_GREP,
+            contract::tool_name::JEV,
             contract::tool_name::MAGI_CONTROL,
         ]
     );

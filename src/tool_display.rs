@@ -761,6 +761,9 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, label::RESULTS, &result.metadata, meta::RESULTS);
             push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
         }
+        Some(ToolCapability::Jev) => {
+            push_arg_string(lines, "STATE", &call.arguments, arg_key::STATE);
+        }
         Some(ToolCapability::MagiControl) => {
             push_arg_string(lines, "ACTION", &call.arguments, arg_key::ACTION);
         }
@@ -988,6 +991,7 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::Web) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
             .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::Jev) => call.name.clone(),
         Some(ToolCapability::MagiControl) => string_arg(&call.arguments, arg_key::ACTION)
             .map(|action| format!("{} {action}", call.name))
             .unwrap_or_else(|| call.name.clone()),
@@ -1366,6 +1370,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 meta::TIMEOUT,
             );
         }
+        Some(ToolCapability::Jev) => {}
         Some(ToolCapability::MagiControl) => {}
         None => {}
     }
