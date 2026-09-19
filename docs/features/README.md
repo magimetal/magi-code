@@ -31,6 +31,7 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [MCP stdio and HTTP tools](mcp-stdio-tools.md): connect external tool servers.
 - [LSP diagnostics](lsp-diagnostics.md): get language-server feedback after edits.
 - [Tool-call hooks](tool-call-hooks.md): run local scripts around tool calls and messages.
+- [Jev and internal tooling](jev-and-internal-tooling.md): configure semantic agent judgments, command and prose checks, prompt injection protection, completion verification, and cache handling.
 - [Offline tool-output measurement](tool-output-measurement.md): estimate potential token savings from stored sessions without changing live requests.
 
 ## Internals and maintainer references

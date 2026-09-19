@@ -23,7 +23,7 @@ Run `/settings` to open the editor. It starts in **Global** scope; **Project** s
 | Context | **Compaction:** automatic compaction, auto-compact thresholds, subagent auto compact limit, and compaction provider/model overrides. **Fallback context:** fallback context budgets. **Skill directories:** additional skill directories. |
 | Agent settings | **Subagents:** outside-project access and nesting depth. **Side agent:** separate conversation provider/model. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
 | Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
-| Tools | **View image:** image access/size limits and image provider/model. |
+| Tools | **View image:** image access/size limits and image provider/model. **Internal Tooling:** optional [Jev features](jev-and-internal-tooling.md), including agent judgments and protection settings. |
 | Other | **Integrations:** Herdr. **Appearance:** show panel on startup, subagent card rows, and whether file autocomplete respects gitignore. |
 
 Category headings are not selectable. The modal keeps the same height across tabs and value edits, sized for the longest tab including heading rows and limited by terminal height. Short terminals scroll the field list to keep the selection visible.

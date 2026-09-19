@@ -12,6 +12,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Cache identical Jev requests under `$MC_HOME/cache/jev`, show cache hits on Bash, write, and hash-edit cards, and add an Internal Tooling action to reset cached responses.
 - Add optional Jev checks for prompt injection in selected tool results, defaulting to web output. Users can choose protected tools with a multi-select setting; cards show raw probabilities, impact, confidence, and resulting action. Raw results stay in session history; provider output can remain unchanged, carry a warning, or be withheld for quarantine or user review.
 
+### Documentation
+
+- Document Jev-native agent judgments, Bash and prose checks, prompt injection protection, completion verification, cache behavior, and setup; link the guide from the README and feature index.
+
 ### Changed
 
 - Limit Jev prose protection to write and hash-edit calls; Bash retains its command-risk check.
