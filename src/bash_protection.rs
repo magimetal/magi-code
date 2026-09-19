@@ -15,6 +15,7 @@ const RISK_LEVELS: &[&str] = &[
 pub(crate) struct BashRiskAssessment {
     pub(crate) answer: ScoreAnswer,
     pub(crate) requires_approval: bool,
+    pub(crate) cached: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -25,6 +26,7 @@ pub(crate) struct BashProtectionDisplay {
     pub(crate) probabilities: std::collections::BTreeMap<String, f64>,
     pub(crate) decision: &'static str,
     pub(crate) failure_policy: Option<crate::config::BashProtectionFailurePolicy>,
+    pub(crate) cached: bool,
 }
 
 impl BashProtectionDisplay {
@@ -37,6 +39,7 @@ impl BashProtectionDisplay {
             "probabilities": self.probabilities,
             "decision": self.decision,
             "failure_policy": self.failure_policy.map(crate::config::BashProtectionFailurePolicy::as_str),
+            "cached": self.cached,
         })
     }
 }
@@ -99,13 +102,14 @@ impl BashProtection {
     }
 
     pub(crate) fn assess(&self, command: &str) -> anyhow::Result<BashRiskAssessment> {
-        let answer = self.client.score(command, RISK_INSTRUCTIONS, RISK_LEVELS)?;
+        let result = self.client.score(command, RISK_INSTRUCTIONS, RISK_LEVELS)?;
         let (risk_threshold, confidence_threshold) = self.settings.protection_level.thresholds();
         let requires_approval =
-            answer.score >= risk_threshold || answer.confidence < confidence_threshold;
+            result.value.score >= risk_threshold || result.value.confidence < confidence_threshold;
         Ok(BashRiskAssessment {
-            answer,
+            answer: result.value,
             requires_approval,
+            cached: result.cached,
         })
     }
 }

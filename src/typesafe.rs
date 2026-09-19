@@ -1,25 +1,40 @@
 use reqwest::blocking::Client;
-use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, time::Duration};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 
 pub(crate) const TYPESAFE_API_KEY_ENV: &str = "TYPESAFE_API_KEY";
 const SYSTEM_ONE_URL: &str = "https://api.typesafe.ai/v1/systemone";
+const CACHE_DIRECTORY: &str = "jev";
+static CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub(crate) struct TypeSafeClient {
     http: Client,
     api_key: String,
     endpoint: String,
+    cache_dir: Option<PathBuf>,
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct JevResult<T> {
+    pub(crate) value: T,
+    pub(crate) cached: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct ScoreAnswer {
     pub(crate) score: f64,
     pub(crate) confidence: f64,
     pub(crate) probabilities: BTreeMap<String, f64>,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct NoulAnswer {
     pub(crate) noul: f64,
 }
@@ -55,9 +70,77 @@ struct NoulQuestion<'a> {
     criteria: NoulCriteria<'a>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct SystemOneResponse<A> {
     answers: BTreeMap<String, A>,
+}
+
+fn cache_directory() -> anyhow::Result<PathBuf> {
+    Ok(crate::config::McPaths::resolve()?
+        .cache
+        .join(CACHE_DIRECTORY))
+}
+
+pub(crate) fn reset_cache(paths: &crate::config::McPaths) -> anyhow::Result<()> {
+    let _guard = CACHE_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Jev cache lock poisoned"))?;
+    match fs::remove_dir_all(paths.cache.join(CACHE_DIRECTORY)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn cached_response<A>(
+    client: &TypeSafeClient,
+    request: &impl Serialize,
+) -> anyhow::Result<JevResult<SystemOneResponse<A>>>
+where
+    A: Serialize + DeserializeOwned,
+{
+    let request_bytes = serde_json::to_vec(request)?;
+    let cache_path = client.cache_dir.as_ref().map(|directory| {
+        directory.join(format!(
+            "{}.json",
+            crate::hex::lower_hex(Sha256::digest(&request_bytes))
+        ))
+    });
+    let _guard = CACHE_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Jev cache lock poisoned"))?;
+    if let Some(path) = &cache_path
+        && let Ok(bytes) = fs::read(path)
+        && let Ok(response) = serde_json::from_slice(&bytes)
+    {
+        return Ok(JevResult {
+            value: response,
+            cached: true,
+        });
+    }
+    let response = client
+        .http
+        .post(&client.endpoint)
+        .bearer_auth(&client.api_key)
+        .body(request_bytes)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .send()?;
+    let status = response.status();
+    anyhow::ensure!(status.is_success(), "TypeSafe API returned HTTP {status}");
+    let response = response.json::<SystemOneResponse<A>>()?;
+    if let Some(path) = cache_path {
+        crate::persistence::atomic_write_with_permissions(
+            &path,
+            &serde_json::to_vec(&response)?,
+            Some(0o600),
+        )?;
+    }
+    Ok(JevResult {
+        value: response,
+        cached: false,
+    })
 }
 
 impl TypeSafeClient {
@@ -73,6 +156,7 @@ impl TypeSafeClient {
             http: Client::builder().timeout(Duration::from_secs(15)).build()?,
             api_key,
             endpoint: SYSTEM_ONE_URL.to_string(),
+            cache_dir: Some(cache_directory()?),
         })
     }
 
@@ -85,6 +169,7 @@ impl TypeSafeClient {
                 .unwrap(),
             api_key: "test".to_string(),
             endpoint,
+            cache_dir: None,
         }
     }
 
@@ -94,7 +179,7 @@ impl TypeSafeClient {
         instructions: &str,
         yes_criteria: &str,
         no_criteria: &str,
-    ) -> anyhow::Result<f64> {
+    ) -> anyhow::Result<JevResult<f64>> {
         let request = SystemOneRequest {
             state,
             model: "jev-latest",
@@ -110,16 +195,9 @@ impl TypeSafeClient {
                 },
             )]),
         };
-        let response = self
-            .http
-            .post(&self.endpoint)
-            .bearer_auth(&self.api_key)
-            .json(&request)
-            .send()?;
-        let status = response.status();
-        anyhow::ensure!(status.is_success(), "TypeSafe API returned HTTP {status}");
-        let answer = response
-            .json::<SystemOneResponse<NoulAnswer>>()?
+        let mut response = cached_response(self, &request)?;
+        let answer: NoulAnswer = response
+            .value
             .answers
             .remove("noul")
             .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted noul answer"))?;
@@ -127,7 +205,10 @@ impl TypeSafeClient {
             (0.0..=1.0).contains(&answer.noul),
             "invalid noul probability"
         );
-        Ok(answer.noul)
+        Ok(JevResult {
+            value: answer.noul,
+            cached: response.cached,
+        })
     }
 
     pub(crate) fn score(
@@ -135,7 +216,7 @@ impl TypeSafeClient {
         state: &str,
         instructions: &str,
         criteria: &[&str],
-    ) -> anyhow::Result<ScoreAnswer> {
+    ) -> anyhow::Result<JevResult<ScoreAnswer>> {
         anyhow::ensure!(criteria.len() >= 2, "score requires at least two criteria");
         let request = SystemOneRequest {
             state,
@@ -149,19 +230,16 @@ impl TypeSafeClient {
                 },
             )]),
         };
-        let response = self
-            .http
-            .post(&self.endpoint)
-            .bearer_auth(&self.api_key)
-            .json(&request)
-            .send()?;
-        let status = response.status();
-        anyhow::ensure!(status.is_success(), "TypeSafe API returned HTTP {status}");
-        response
-            .json::<SystemOneResponse<ScoreAnswer>>()?
+        let mut response = cached_response::<ScoreAnswer>(self, &request)?;
+        let answer = response
+            .value
             .answers
             .remove("score")
-            .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted score answer"))
+            .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted score answer"))?;
+        Ok(JevResult {
+            value: answer,
+            cached: response.cached,
+        })
     }
 }
 
@@ -181,8 +259,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!((0.0..=2.0).contains(&answer.score));
-        assert!((0.0..=1.0).contains(&answer.confidence));
-        assert!((answer.probabilities.values().sum::<f64>() - 1.0).abs() < 0.001);
+        assert!((0.0..=2.0).contains(&answer.value.score));
+        assert!((0.0..=1.0).contains(&answer.value.confidence));
+        assert!((answer.value.probabilities.values().sum::<f64>() - 1.0).abs() < 0.001);
     }
 }

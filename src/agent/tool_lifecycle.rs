@@ -203,6 +203,7 @@ fn request_bash_approval_if_needed(
                         "denied by API failure policy"
                     },
                     failure_policy: Some(failure_policy),
+                    cached: false,
                 }),
             ));
         }
@@ -214,6 +215,7 @@ fn request_bash_approval_if_needed(
         probabilities: assessment.answer.probabilities.clone(),
         decision: "allowed automatically",
         failure_policy: None,
+        cached: assessment.cached,
     };
     if !assessment.requires_approval {
         return Ok((true, Some(display)));

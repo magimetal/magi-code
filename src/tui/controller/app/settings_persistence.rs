@@ -21,6 +21,7 @@ pub(super) enum SettingsChange {
     },
     Thinking(crate::thinking::ThinkingLevel),
     PrimaryAgent(Option<String>),
+    ResetJevCache,
 }
 
 impl SettingsChange {
@@ -60,6 +61,7 @@ impl SettingsChange {
             Self::PrimaryAgent(id) => {
                 crate::config::set_selected_primary_agent(paths, id.as_deref())?;
             }
+            Self::ResetJevCache => crate::typesafe::reset_cache(paths)?,
         }
         crate::config::read_settings(paths)
     }
@@ -218,6 +220,10 @@ impl MissionControlApp {
             EditorRequest::Close => ui.modals.settings_editor = None,
             EditorRequest::Load(scope) => self.load_settings_editor(scope, ui),
             EditorRequest::RefreshCatalog => self.refresh_settings_catalog(ui),
+            EditorRequest::ResetJevCache => {
+                self.start_settings_persistence(SettingsChange::ResetJevCache, ui);
+                self.update_settings_editor_pending(ui);
+            }
             EditorRequest::Save => {
                 let change = SettingsChange::EditorSave {
                     scope: editor.scope,
@@ -538,6 +544,7 @@ impl MissionControlApp {
                     SettingsChange::EditorLoad(_) | SettingsChange::EditorSave { .. } => {
                         unreachable!("editor outcomes handled above")
                     }
+                    SettingsChange::ResetJevCache => "Jev cache reset".into(),
                     SettingsChange::Mcp { .. } => {
                         "MCP server setting saved; takes effect next magi-code launch".into()
                     }

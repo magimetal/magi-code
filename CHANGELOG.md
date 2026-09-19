@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+
+- Cache identical Jev requests under `$MC_HOME/cache/jev`, show cache hits on Bash, write, and hash-edit cards, and add an Internal Tooling action to reset cached responses.
 
 ## [0.85.0] - 2026-09-19
 

@@ -51,6 +51,7 @@ enum FieldType {
     Paths,
     Model,
     Choice(&'static [&'static str]),
+    Action,
     Hidden,
 }
 
@@ -91,6 +92,7 @@ pub(crate) enum EditorRequest {
     Load(SettingsScope),
     Save,
     RefreshCatalog,
+    ResetJevCache,
 }
 
 impl SettingsEditor {
@@ -409,6 +411,11 @@ impl SettingsEditor {
                     } else {
                         self.toggle_selected_model_control();
                     }
+                } else if self
+                    .current_index()
+                    .is_some_and(|index| self.fields[index].kind == FieldType::Action)
+                {
+                    return EditorRequest::ResetJevCache;
                 } else {
                     self.begin_edit();
                 }
@@ -430,7 +437,7 @@ impl SettingsEditor {
             }
             FieldType::Model => self.open_model_picker(index),
             FieldType::Choice(choices) => self.open_choice_picker(index, choices),
-            FieldType::Hidden => {}
+            FieldType::Hidden | FieldType::Action => {}
             _ => {
                 let mut editor = SingleLineField::plain();
                 editor.set_value(value_text(&self.fields[index].value));
@@ -809,6 +816,14 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         Choice(FAILURE_POLICY_CHOICES),
         s.jev.humanize_protection.failure_policy,
         "Used only when Jev tooling is enabled. auto_approve or auto_deny; defaults to auto_deny."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.reset_cache",
+        "Reset Jev cache",
+        Action,
+        "Reset",
+        "Delete all cached Jev responses. New requests will call TypeSafe again."
     );
 
     field!(
