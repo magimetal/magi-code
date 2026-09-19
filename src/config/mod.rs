@@ -66,10 +66,11 @@ pub use settings::{
     IntegrationsSettings, JevSettings, ListFilesToolSettings, LspServerConfig, LspServersSettings,
     LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
     McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings, OpenAiResponsesSettings,
-    PromptInjectionFailurePolicy, PromptInjectionProtectionSettings, ProviderStreamSettings,
-    ReadToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SideAgentSettings,
-    SkillsSettings, SubagentsSettings, SubagentsToolSettings, SummarizerSettings, TextVerbosity,
-    ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
+    PromptInjectionFailurePolicy, PromptInjectionProtectionLevel,
+    PromptInjectionProtectionSettings, ProviderStreamSettings, ReadToolSettings,
+    SelectedModelSettings, SessionTitleSettings, Settings, SideAgentSettings, SkillsSettings,
+    SubagentsSettings, SubagentsToolSettings, SummarizerSettings, TextVerbosity, ToolSettings,
+    TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
     ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};

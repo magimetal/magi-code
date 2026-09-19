@@ -846,35 +846,11 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         4,
-        "internal_tooling.jev.prompt_injection_protection.review_threshold",
-        "  Review threshold",
-        Number,
-        s.jev.prompt_injection_protection.review_threshold,
-        "Probability from 0 to 1 that triggers annotation or escalation."
-    );
-    field!(
-        4,
-        "internal_tooling.jev.prompt_injection_protection.quarantine_threshold",
-        "  Quarantine threshold",
-        Number,
-        s.jev.prompt_injection_protection.quarantine_threshold,
-        "Probability from 0 to 1 that can quarantine harmful output."
-    );
-    field!(
-        4,
-        "internal_tooling.jev.prompt_injection_protection.harmful_impact_threshold",
-        "  Harmful impact threshold",
-        Number,
-        s.jev.prompt_injection_protection.harmful_impact_threshold,
-        "Impact score from 0 to 2 that marks potentially harmful output."
-    );
-    field!(
-        4,
-        "internal_tooling.jev.prompt_injection_protection.minimum_confidence",
-        "  Minimum confidence",
-        Number,
-        s.jev.prompt_injection_protection.minimum_confidence,
-        "Impact confidence below this value escalates harmful output."
+        "internal_tooling.jev.prompt_injection_protection.protection_level",
+        "  Protection level",
+        Choice(PROTECTION_LEVEL_CHOICES),
+        s.jev.prompt_injection_protection.protection_level,
+        "Choose permissive, relaxed, balanced, cautious, or strict. Balanced is the default."
     );
     field!(
         4,

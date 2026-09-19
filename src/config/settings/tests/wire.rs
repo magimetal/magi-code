@@ -83,8 +83,14 @@ fn prompt_injection_protection_defaults_to_disabled_observe_only() {
     let protection = settings.jev.prompt_injection_protection;
     assert!(protection.enabled);
     assert!(!protection.enforcement_enabled);
-    assert_eq!(protection.review_threshold, 0.35);
-    assert_eq!(protection.quarantine_threshold, 0.7);
+    assert_eq!(
+        protection.protection_level,
+        PromptInjectionProtectionLevel::Balanced
+    );
+    assert_eq!(
+        protection.protection_level.thresholds(),
+        (0.35, 0.7, 1.5, 0.55)
+    );
     assert_eq!(
         protection.failure_policy,
         PromptInjectionFailurePolicy::Quarantine

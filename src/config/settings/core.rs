@@ -276,17 +276,27 @@ pub enum PromptInjectionFailurePolicy {
     Quarantine,
 }
 
-fn default_prompt_injection_review_threshold() -> f64 {
-    0.35
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptInjectionProtectionLevel {
+    Permissive,
+    Relaxed,
+    #[default]
+    Balanced,
+    Cautious,
+    Strict,
 }
-fn default_prompt_injection_quarantine_threshold() -> f64 {
-    0.7
-}
-fn default_prompt_injection_harmful_impact_threshold() -> f64 {
-    1.5
-}
-fn default_prompt_injection_minimum_confidence() -> f64 {
-    0.55
+
+impl PromptInjectionProtectionLevel {
+    pub(crate) fn thresholds(self) -> (f64, f64, f64, f64) {
+        match self {
+            Self::Permissive => (0.60, 0.90, 1.80, 0.30),
+            Self::Relaxed => (0.50, 0.80, 1.70, 0.40),
+            Self::Balanced => (0.35, 0.70, 1.50, 0.55),
+            Self::Cautious => (0.25, 0.60, 1.20, 0.65),
+            Self::Strict => (0.15, 0.50, 0.80, 0.75),
+        }
+    }
 }
 fn default_prompt_injection_max_assessed_bytes() -> usize {
     32 * 1024
@@ -298,14 +308,8 @@ pub struct PromptInjectionProtectionSettings {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub enforcement_enabled: bool,
-    #[serde(default = "default_prompt_injection_review_threshold")]
-    pub review_threshold: f64,
-    #[serde(default = "default_prompt_injection_quarantine_threshold")]
-    pub quarantine_threshold: f64,
-    #[serde(default = "default_prompt_injection_harmful_impact_threshold")]
-    pub harmful_impact_threshold: f64,
-    #[serde(default = "default_prompt_injection_minimum_confidence")]
-    pub minimum_confidence: f64,
+    #[serde(default)]
+    pub protection_level: PromptInjectionProtectionLevel,
     #[serde(default = "default_prompt_injection_max_assessed_bytes")]
     pub max_assessed_bytes: usize,
     #[serde(default)]
@@ -317,10 +321,7 @@ impl Default for PromptInjectionProtectionSettings {
         Self {
             enabled: false,
             enforcement_enabled: false,
-            review_threshold: default_prompt_injection_review_threshold(),
-            quarantine_threshold: default_prompt_injection_quarantine_threshold(),
-            harmful_impact_threshold: default_prompt_injection_harmful_impact_threshold(),
-            minimum_confidence: default_prompt_injection_minimum_confidence(),
+            protection_level: PromptInjectionProtectionLevel::default(),
             max_assessed_bytes: default_prompt_injection_max_assessed_bytes(),
             failure_policy: PromptInjectionFailurePolicy::default(),
         }

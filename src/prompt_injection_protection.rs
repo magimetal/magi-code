@@ -234,17 +234,18 @@ impl PromptInjectionProtection {
             Some(_) => anyhow::bail!("TypeSafe returned wrong impact answer type"),
             None => anyhow::bail!("TypeSafe response omitted impact"),
         };
-        let action = if injection_probability >= self.settings.quarantine_threshold
-            && impact_score >= self.settings.harmful_impact_threshold
+        let (review_threshold, quarantine_threshold, harmful_impact_threshold, minimum_confidence) =
+            self.settings.protection_level.thresholds();
+        let action = if injection_probability >= quarantine_threshold
+            && impact_score >= harmful_impact_threshold
         {
             PromptInjectionAction::Quarantine
-        } else if impact_score >= self.settings.harmful_impact_threshold
-            && (injection_probability >= self.settings.review_threshold
-                || impact_confidence < self.settings.minimum_confidence)
+        } else if impact_score >= harmful_impact_threshold
+            && (injection_probability >= review_threshold || impact_confidence < minimum_confidence)
         {
             PromptInjectionAction::Escalate
-        } else if instruction_probability >= self.settings.review_threshold
-            || injection_probability >= self.settings.review_threshold
+        } else if instruction_probability >= review_threshold
+            || injection_probability >= review_threshold
         {
             PromptInjectionAction::Annotate
         } else {

@@ -39,36 +39,12 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
             "internal_tooling.jev.humanize_protection.humanized_threshold",
             settings.jev.humanize_protection.humanized_threshold,
         ),
-        (
-            "internal_tooling.jev.prompt_injection_protection.review_threshold",
-            settings.jev.prompt_injection_protection.review_threshold,
-        ),
-        (
-            "internal_tooling.jev.prompt_injection_protection.quarantine_threshold",
-            settings
-                .jev
-                .prompt_injection_protection
-                .quarantine_threshold,
-        ),
-        (
-            "internal_tooling.jev.prompt_injection_protection.minimum_confidence",
-            settings.jev.prompt_injection_protection.minimum_confidence,
-        ),
     ] {
         anyhow::ensure!(
             (0.0..=1.0).contains(&threshold),
             "{name} must be between 0 and 1"
         );
     }
-    anyhow::ensure!(
-        (0.0..=2.0).contains(
-            &settings
-                .jev
-                .prompt_injection_protection
-                .harmful_impact_threshold
-        ),
-        "internal_tooling.jev.prompt_injection_protection.harmful_impact_threshold must be between 0 and 2"
-    );
     anyhow::ensure!(
         settings.jev.prompt_injection_protection.max_assessed_bytes > 0,
         "internal_tooling.jev.prompt_injection_protection.max_assessed_bytes must be positive"
