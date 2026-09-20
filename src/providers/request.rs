@@ -218,6 +218,13 @@ pub struct ProviderRequest {
 }
 
 impl ProviderRequest {
+    pub(crate) fn push_conversation_item(&mut self, item: ProviderConversationItem) {
+        match &mut self.conversation_items {
+            ProviderConversation::Owned(items) => items.push(item),
+            ProviderConversation::Shared { turn, .. } => turn.push(item),
+        }
+    }
+
     // Retained for provider construction characterization tests; runtime request assembly
     // uses `from_conversation` or `new_without_tools`.
     #[cfg(test)]

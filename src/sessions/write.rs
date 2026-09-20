@@ -247,6 +247,7 @@ pub(crate) fn record_session_compaction(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot(
     session: &Session,
     cwd: &Path,
@@ -276,9 +277,39 @@ pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot(
         model,
         cutoff_byte_offset,
         snapshot,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot_and_gate(
+    session: &Session,
+    cwd: &Path,
+    summary: &str,
+    provider: &str,
+    model: &str,
+    cutoff_byte_offset: u64,
+    snapshot: Option<SessionSnapshot>,
+    gate_result: serde_json::Value,
+) -> Result<(), CompactionRotationError> {
+    let Some(summary) = sanitize_compaction_summary(summary) else {
+        return Err(CompactionRotationError::pre_commit(
+            "compaction summary is empty after sanitization",
+        ));
+    };
+    rotate_session_history(
+        session,
+        cwd,
+        &summary,
+        provider.trim(),
+        model.trim(),
+        cutoff_byte_offset,
+        snapshot,
+        Some(gate_result),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn rotate_session_history(
     session: &Session,
     cwd: &Path,
@@ -287,6 +318,7 @@ fn rotate_session_history(
     model: &str,
     cutoff_byte_offset: u64,
     snapshot: Option<SessionSnapshot>,
+    gate_result: Option<serde_json::Value>,
 ) -> Result<(), CompactionRotationError> {
     rotate_session_history_with_injected_failure(
         session,
@@ -296,6 +328,7 @@ fn rotate_session_history(
         model,
         cutoff_byte_offset,
         snapshot,
+        gate_result,
         None,
     )
 }
@@ -309,6 +342,7 @@ fn rotate_session_history_with_injected_failure(
     model: &str,
     cutoff_byte_offset: u64,
     snapshot: Option<SessionSnapshot>,
+    gate_result: Option<serde_json::Value>,
     injected_failure: Option<CompactionRotationStage>,
 ) -> Result<(), CompactionRotationError> {
     // Snapshot captured before provider work; validation under both locks rejects rotation/prune replacement.
@@ -355,6 +389,9 @@ fn rotate_session_history_with_injected_failure(
         cwd.to_path_buf(),
         serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({})), "session_usage": usage_checkpoint["session_usage"], "primary_usage_since_output": usage_checkpoint["primary_usage_since_output"], "session_active_ms": usage_checkpoint["session_active_ms"], "execution_effects": usage_checkpoint["execution_effects"]}),
     );
+    if let Some(gate_result) = gate_result {
+        checkpoint.payload["jev_quality_gate"] = gate_result;
+    }
     if !usage_checkpoint["task_scope"].is_null() {
         checkpoint.payload["task_scope_version"] = 1.into();
         checkpoint.payload["task_scope"] = usage_checkpoint["task_scope"].clone();
@@ -1072,6 +1109,7 @@ mod tests {
                 "model",
                 original.len() as u64,
                 snapshot,
+                None,
                 Some(stage),
             )
             .unwrap_err();

@@ -353,6 +353,47 @@ fn default_completion_verification_max_continuations() -> u8 {
     1
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionVerificationFailurePolicy {
+    #[default]
+    AcceptWithWarning,
+    RejectWithWarning,
+}
+
+fn default_compaction_verification_threshold() -> f64 {
+    0.7
+}
+fn default_compaction_verification_max_state_bytes() -> usize {
+    64 * 1024
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct CompactionVerificationSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enforcement_enabled: bool,
+    #[serde(default = "default_compaction_verification_threshold")]
+    pub threshold: f64,
+    #[serde(default = "default_compaction_verification_max_state_bytes")]
+    pub max_state_bytes: usize,
+    #[serde(default)]
+    pub failure_policy: CompactionVerificationFailurePolicy,
+}
+
+impl Default for CompactionVerificationSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            enforcement_enabled: false,
+            threshold: default_compaction_verification_threshold(),
+            max_state_bytes: default_compaction_verification_max_state_bytes(),
+            failure_policy: CompactionVerificationFailurePolicy::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct CompletionVerificationSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -402,6 +443,8 @@ pub struct JevSettings {
     pub prompt_injection_protection: PromptInjectionProtectionSettings,
     #[serde(default)]
     pub completion_verification: CompletionVerificationSettings,
+    #[serde(default)]
+    pub compaction_verification: CompactionVerificationSettings,
 }
 
 impl JevSettings {
