@@ -61,8 +61,8 @@ pub(crate) use settings::set_selected_model;
 pub use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashProtectionFailurePolicy,
     BashProtectionLevel, BashProtectionSettings, BashToolSettings, CompactionSettings,
-    CompletionVerificationFailurePolicy, CompletionVerificationSettings, FastSettings,
-    FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
+    CompletionVerificationFailurePolicy, CompletionVerificationSettings, ContextRankingSettings,
+    FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
     HumanizeProtectionFailurePolicy, HumanizeProtectionSettings, InstructionsSettings,
     IntegrationsSettings, JevSettings, ListFilesToolSettings, LspServerConfig, LspServersSettings,
     LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,

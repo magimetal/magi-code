@@ -397,6 +397,40 @@
       },
       "type": "object"
     },
+    "ContextRankingSettings": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_candidate_bytes": {
+          "default": 8192,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_candidates": {
+          "default": 24,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min_confidence": {
+          "default": 0.5,
+          "format": "double",
+          "type": "number"
+        },
+        "min_score": {
+          "default": 1.0,
+          "format": "double",
+          "type": "number"
+        },
+        "observe_only": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "CustomProviderConfig": {
       "properties": {
         "api_key_env_var": {
@@ -885,6 +919,13 @@
               "max_state_bytes": 32768,
               "threshold": 0.7
             },
+            "context_ranking": {
+              "max_candidate_bytes": 8192,
+              "max_candidates": 24,
+              "min_confidence": 0.5,
+              "min_score": 1.0,
+              "observe_only": true
+            },
             "humanize_protection": {
               "content_threshold": 0.7,
               "failure_policy": "auto_deny",
@@ -931,6 +972,16 @@
             "max_continuations": 1,
             "max_state_bytes": 32768,
             "threshold": 0.7
+          }
+        },
+        "context_ranking": {
+          "$ref": "#/$defs/ContextRankingSettings",
+          "default": {
+            "max_candidate_bytes": 8192,
+            "max_candidates": 24,
+            "min_confidence": 0.5,
+            "min_score": 1.0,
+            "observe_only": true
           }
         },
         "enabled": {
@@ -1119,6 +1170,15 @@
         "protection_level": {
           "$ref": "#/$defs/PromptInjectionProtectionLevel",
           "default": "balanced"
+        },
+        "tools": {
+          "default": [
+            "web"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -1213,57 +1273,6 @@
         }
       },
       "type": "object"
-    },
-    "PromptInjectionFailurePolicy": {
-      "type": "string",
-      "enum": [
-        "annotate",
-        "quarantine"
-      ]
-    },
-    "PromptInjectionProtectionLevel": {
-      "type": "string",
-      "enum": [
-        "permissive",
-        "relaxed",
-        "balanced",
-        "cautious",
-        "strict"
-      ]
-    },
-    "PromptInjectionProtectionSettings": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "enforcement_enabled": {
-          "type": "boolean"
-        },
-        "failure_policy": {
-          "$ref": "#/$defs/PromptInjectionFailurePolicy",
-          "default": "quarantine"
-        },
-        "max_assessed_bytes": {
-          "type": "integer",
-          "format": "uint",
-          "default": 32768,
-          "minimum": 0
-        },
-        "protection_level": {
-          "$ref": "#/$defs/PromptInjectionProtectionLevel",
-          "default": "balanced"
-        },
-        "tools": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [
-            "web"
-          ]
-        }
-      }
     },
     "SessionTitleSettings": {
       "properties": {

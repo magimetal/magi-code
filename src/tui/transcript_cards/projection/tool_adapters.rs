@@ -32,6 +32,14 @@ fn bash_jev_metadata(detail: Option<&crate::output::ToolActivityDetail>) -> Vec<
     .collect()
 }
 
+fn context_ranking_metadata(node: Option<&crate::tui::activity::ActivityNode>) -> Vec<String> {
+    node.into_iter()
+        .flat_map(|node| node.metadata.fields.iter())
+        .filter(|(key, _)| key == "jev")
+        .map(|(_, value)| format!("Jev: {value}"))
+        .collect()
+}
+
 fn attempted_change_preview(value: Option<&serde_json::Value>) -> Vec<String> {
     let Some(text) = value.and_then(serde_json::Value::as_str) else {
         return Vec::new();
@@ -220,6 +228,10 @@ fn view_image_card(
     {
         card_metadata.push("response truncated".to_string());
     }
+    card_metadata.extend(context_ranking_metadata(
+        link.as_ref()
+            .and_then(|link| state.nodes.get(&link.activity_id)),
+    ));
     let response = if status == TranscriptCardStatus::Success {
         let source = detail
             .map(|detail| detail.output.as_ref())
@@ -702,7 +714,7 @@ fn read_card(
         role: TranscriptCardRole::Read,
         status,
         title,
-        metadata: Vec::new(),
+        metadata: context_ranking_metadata(node),
         body: card_body,
         body_lines,
         children: Vec::new(),
@@ -1079,7 +1091,7 @@ fn grep_card(
         role: TranscriptCardRole::Grep,
         status,
         title,
-        metadata: Vec::new(),
+        metadata: context_ranking_metadata(node),
         body: lines.join("\n"),
         body_lines,
         children: Vec::new(),
@@ -1375,7 +1387,7 @@ fn ast_grep_card(
         role: TranscriptCardRole::AstGrep,
         status,
         title,
-        metadata: Vec::new(),
+        metadata: context_ranking_metadata(node),
         body: lines.join("\n"),
         body_lines: Vec::new(),
         children: Vec::new(),
@@ -1615,7 +1627,7 @@ fn find_card(
         role: TranscriptCardRole::Find,
         status,
         title,
-        metadata: Vec::new(),
+        metadata: context_ranking_metadata(node),
         body: lines.join("\n"),
         body_lines: Vec::new(),
         children: Vec::new(),
@@ -1732,6 +1744,7 @@ fn web_card(
     {
         metadata.push("output truncated".to_string());
     }
+    metadata.extend(context_ranking_metadata(node));
     let mut lines = target
         .map(sanitized_single_line)
         .into_iter()

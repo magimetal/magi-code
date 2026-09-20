@@ -67,7 +67,8 @@ fn request_with_raw_skill_outputs(
             result.skill_reads.clear();
         }
     }
-    let rebuilt = ProviderRequest::from_conversation("model", items);
+    let rebuilt = ProviderRequest::from_conversation("model", items)
+        .with_disabled_tool_names(vec!["jev".to_string()]);
     match codex_responses_body("model", request)["prompt_cache_key"].as_str() {
         Some(key) => rebuilt.with_prompt_cache_key(key),
         None => rebuilt,

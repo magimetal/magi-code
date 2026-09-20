@@ -42,7 +42,7 @@ use self::{
 use crate::context::{build_conversation_replay, conversation_cache_material};
 use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
-    config::{CompletionVerificationSettings, TextVerbosity},
+    config::{CompletionVerificationSettings, ContextRankingSettings, TextVerbosity},
     context::{
         ContextBudget, ContextTokenCount, ConversationReplayCache,
         project_provider_conversation_items_tokens, project_provider_request_input_tokens,
@@ -52,8 +52,8 @@ use crate::{
     hooks::{HookPhase, HookPolicyError, HookRuntime},
     instructions::InstructionFile,
     output::{
-        ActivityEvent, ActivityId, ActivitySender, ContextUsageSource, HookContextMetadata,
-        InvocationMode, OutputEvent,
+        ActivityEvent, ActivityId, ActivityMetadata, ActivitySender, ActivityStatus,
+        ContextUsageSource, HookContextMetadata, InvocationMode, OutputEvent,
     },
     providers::{
         ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
@@ -233,6 +233,7 @@ pub struct AgentSession {
     reasoning_updates_enabled: bool,
     replay_cache: Arc<Mutex<ConversationReplayCache>>,
     completion_verification: CompletionVerificationSettings,
+    context_ranking: ContextRankingSettings,
 }
 
 impl Clone for AgentSession {
@@ -251,6 +252,7 @@ impl Clone for AgentSession {
             // bounded and independent rather than serializing or thrashing across children.
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
             completion_verification: self.completion_verification.clone(),
+            context_ranking: self.context_ranking.clone(),
         }
     }
 }
@@ -267,6 +269,7 @@ impl PartialEq for AgentSession {
             && self.send_default_reasoning_summary == other.send_default_reasoning_summary
             && self.reasoning_updates_enabled == other.reasoning_updates_enabled
             && self.completion_verification == other.completion_verification
+            && self.context_ranking == other.context_ranking
     }
 }
 
@@ -941,6 +944,7 @@ impl AgentSession {
             reasoning_updates_enabled: false,
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
             completion_verification: CompletionVerificationSettings::default(),
+            context_ranking: ContextRankingSettings::default(),
         }
     }
 
@@ -954,6 +958,11 @@ impl AgentSession {
         settings: CompletionVerificationSettings,
     ) -> Self {
         self.completion_verification = settings;
+        self
+    }
+
+    pub(crate) fn with_context_ranking(mut self, settings: ContextRankingSettings) -> Self {
+        self.context_ranking = settings;
         self
     }
 
@@ -1942,13 +1951,60 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<(ProviderRequest, u64, usize, usize)> {
         let request_turn_item_count = state.turn_state.request_items_slice().len();
-        let mut request = self.request_from_shared_conversation(
-            Arc::clone(&state.base_conversation),
-            state.turn_state.request_items_slice(),
-            run.semantic_progress_timeout,
-            state.prompt_cache_key.as_deref(),
-            &state.tool_request_configuration,
-        );
+        let mut request = if self.context_ranking.enabled {
+            let ranked = crate::context_ranking::rank_historical_context(
+                &self.context_ranking,
+                &state.base_conversation,
+                state.turn_state.request_items_slice(),
+            );
+            if let Some(sink) = run.output_sink.as_deref_mut() {
+                for assessment in &ranked.assessments {
+                    let disposition = if self.context_ranking.observe_only {
+                        if assessment.selected {
+                            "would retain"
+                        } else {
+                            "would omit"
+                        }
+                    } else if assessment.selected {
+                        "retained"
+                    } else {
+                        "omitted"
+                    };
+                    let mut metadata = ActivityMetadata::new(format!(
+                        "{} context relevance",
+                        assessment.tool_name
+                    ));
+                    metadata.fields.push((
+                        "jev".to_string(),
+                        format!(
+                            "relevance {:.2}/2 · confidence {:.0}% · {disposition}{}",
+                            assessment.score,
+                            assessment.confidence * 100.0,
+                            if assessment.cached { " · cached" } else { "" }
+                        ),
+                    ));
+                    sink.activity_event(ActivityEvent::Finished {
+                        id: ActivityId::new(assessment.call_id.clone()),
+                        status: ActivityStatus::Success,
+                        metadata: Some(metadata),
+                    })?;
+                }
+            }
+            self.configure_request(
+                ProviderRequest::from_conversation(self.model.clone(), ranked.items),
+                run.semantic_progress_timeout,
+                state.prompt_cache_key.as_deref(),
+                &state.tool_request_configuration,
+            )
+        } else {
+            self.request_from_shared_conversation(
+                Arc::clone(&state.base_conversation),
+                state.turn_state.request_items_slice(),
+                run.semantic_progress_timeout,
+                state.prompt_cache_key.as_deref(),
+                &state.tool_request_configuration,
+            )
+        };
         if let Some(conversation_id) = state.conversation_id.as_deref() {
             request = request.with_conversation_id(conversation_id);
         }
@@ -2744,8 +2800,13 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tool_configuration: &ToolRequestConfiguration,
     ) -> ProviderRequest {
+        let ranked = crate::context_ranking::rank_historical_context(
+            &self.context_ranking,
+            &conversation,
+            &[],
+        );
         self.configure_request(
-            ProviderRequest::from_conversation(self.model.clone(), conversation),
+            ProviderRequest::from_conversation(self.model.clone(), ranked.items),
             semantic_progress_timeout,
             prompt_cache_key,
             tool_configuration,
@@ -2760,12 +2821,25 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tool_configuration: &ToolRequestConfiguration,
     ) -> ProviderRequest {
+        if !self.context_ranking.enabled {
+            return self.configure_request(
+                ProviderRequest::from_shared_conversation(
+                    self.model.clone(),
+                    base_conversation,
+                    turn_items,
+                ),
+                semantic_progress_timeout,
+                prompt_cache_key,
+                tool_configuration,
+            );
+        }
+        let ranked = crate::context_ranking::rank_historical_context(
+            &self.context_ranking,
+            &base_conversation,
+            turn_items,
+        );
         self.configure_request(
-            ProviderRequest::from_shared_conversation(
-                self.model.clone(),
-                base_conversation,
-                turn_items,
-            ),
+            ProviderRequest::from_conversation(self.model.clone(), ranked.items),
             semantic_progress_timeout,
             prompt_cache_key,
             tool_configuration,

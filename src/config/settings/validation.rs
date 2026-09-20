@@ -59,6 +59,20 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
         "internal_tooling.jev.completion_verification.enabled requires internal_tooling.jev.enabled"
     );
 
+    let ranking = &settings.jev.context_ranking;
+    anyhow::ensure!(
+        ranking.max_candidates > 0 && ranking.max_candidate_bytes > 0,
+        "internal_tooling.jev.context_ranking candidate limits must be positive"
+    );
+    anyhow::ensure!(
+        (0.0..=2.0).contains(&ranking.min_score) && (0.0..=1.0).contains(&ranking.min_confidence),
+        "internal_tooling.jev.context_ranking thresholds are out of range"
+    );
+    anyhow::ensure!(
+        settings.jev.enabled || !ranking.enabled,
+        "internal_tooling.jev.context_ranking.enabled requires internal_tooling.jev.enabled"
+    );
+
     anyhow::ensure!(
         settings.jev.prompt_injection_protection.max_assessed_bytes > 0,
         "internal_tooling.jev.prompt_injection_protection.max_assessed_bytes must be positive"

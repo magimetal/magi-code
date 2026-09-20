@@ -9,6 +9,7 @@ mod commands;
 mod compaction;
 pub mod config;
 pub mod context;
+mod context_ranking;
 mod diff_review;
 mod fast;
 mod hash;

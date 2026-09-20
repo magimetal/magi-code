@@ -382,6 +382,52 @@ impl Default for CompletionVerificationSettings {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_context_ranking_max_candidates() -> usize {
+    24
+}
+fn default_context_ranking_max_candidate_bytes() -> usize {
+    8 * 1024
+}
+fn default_context_ranking_min_score() -> f64 {
+    1.0
+}
+fn default_context_ranking_min_confidence() -> f64 {
+    0.5
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct ContextRankingSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub observe_only: bool,
+    #[serde(default = "default_context_ranking_max_candidates")]
+    pub max_candidates: usize,
+    #[serde(default = "default_context_ranking_max_candidate_bytes")]
+    pub max_candidate_bytes: usize,
+    #[serde(default = "default_context_ranking_min_score")]
+    pub min_score: f64,
+    #[serde(default = "default_context_ranking_min_confidence")]
+    pub min_confidence: f64,
+}
+
+impl Default for ContextRankingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            observe_only: true,
+            max_candidates: default_context_ranking_max_candidates(),
+            max_candidate_bytes: default_context_ranking_max_candidate_bytes(),
+            min_score: default_context_ranking_min_score(),
+            min_confidence: default_context_ranking_min_confidence(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct JevAgentToolSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -402,6 +448,8 @@ pub struct JevSettings {
     pub prompt_injection_protection: PromptInjectionProtectionSettings,
     #[serde(default)]
     pub completion_verification: CompletionVerificationSettings,
+    #[serde(default)]
+    pub context_ranking: ContextRankingSettings,
 }
 
 impl JevSettings {

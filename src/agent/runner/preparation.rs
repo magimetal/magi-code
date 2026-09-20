@@ -264,7 +264,8 @@ fn prepare_with_codex_auth<'config>(
         None,
     )?
     .with_config(agent_config.clone())
-    .with_completion_verification(settings.jev.completion_verification.clone());
+    .with_completion_verification(settings.jev.completion_verification.clone())
+    .with_context_ranking(settings.jev.context_ranking.clone());
     let parent_agent_for_provider = AgentSession::new_with_prompt_dir_and_subagents(
         model.clone(),
         Some(&config.paths.prompts),
@@ -274,6 +275,7 @@ fn prepare_with_codex_auth<'config>(
     )?
     .with_config(agent_config)
     .with_completion_verification(settings.jev.completion_verification.clone())
+    .with_context_ranking(settings.jev.context_ranking.clone())
     .with_reasoning_updates(reasoning_updates_enabled(
         &selection,
         selected_custom_provider,
