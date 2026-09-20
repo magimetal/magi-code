@@ -48,6 +48,7 @@ Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned v
 - Saves sessions so you can resume work and manage conversation context.
 - Supports skills, custom agent profiles, and parallel subagents.
 - Connects to MCP tools and optional language-server diagnostics.
+- Adds optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md): typed agent judgments, Bash and prose checks, prompt injection protection, and completion verification.
 - Runs in Mission Control in your terminal.
 
 ## Guides
@@ -60,6 +61,7 @@ Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned v
 | Resume, compact, or export a session | [Sessions and context](docs/features/sessions-context-cache.md) |
 | Add instructions or skills | [Instructions, skills, and agents](docs/features/instructions-prompts-skills-and-agents.md) |
 | Connect external tools | [MCP setup](docs/features/mcp-stdio-tools.md) |
+| Enable Jev-native tools and protections | [Jev and internal tooling](docs/features/jev-and-internal-tooling.md) |
 | Fix a problem | [Troubleshooting](docs/features/troubleshooting.md) |
 
 See [all feature guides and maintainer references](docs/features/README.md) for tools, hooks, themes, subagents, and development workflows.
