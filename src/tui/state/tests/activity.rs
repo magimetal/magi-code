@@ -39,6 +39,39 @@ fn repeated_started_reparents_existing_root_without_stale_topology() {
 }
 
 #[test]
+fn ranking_metadata_reconciles_to_historical_tool_namespace() {
+    let mut state = MissionControlState::default();
+    let historical = ActivityId::new("run-1/call-read");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: historical.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("read"),
+    });
+    let mut metadata = ActivityMetadata::new("read context relevance");
+    metadata
+        .fields
+        .push(("jev".to_string(), "relevance 2/2".to_string()));
+
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: ActivityId::new("run-2/call-read"),
+        status: ActivityStatus::Success,
+        metadata: Some(metadata),
+    });
+
+    assert_eq!(
+        state.nodes[&historical].metadata.fields,
+        vec![("jev".to_string(), "relevance 2/2".to_string())]
+    );
+    assert!(
+        !state
+            .nodes
+            .contains_key(&ActivityId::new("run-2/call-read"))
+    );
+}
+
+#[test]
 fn late_parent_attachment_preserves_selected_child_identity_and_detail() {
     let mut state = MissionControlState::default();
     let parent = ActivityId::new("late-parent");

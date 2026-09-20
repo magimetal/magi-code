@@ -308,9 +308,34 @@ impl MissionControlState {
 
     fn apply_activity_event_with_live_time(
         &mut self,
-        event: ActivityEvent,
+        mut event: ActivityEvent,
         live_time: Option<std::time::Instant>,
     ) {
+        // Ranking happens in a later run namespace than the historical tool card.
+        // Reconcile its globally unique provider call ID back to the existing node.
+        if let ActivityEvent::Finished {
+            id,
+            metadata: Some(metadata),
+            ..
+        } = &mut event
+            && metadata.fields.iter().any(|(key, _)| key == "jev")
+            && !self.nodes.contains_key(id)
+        {
+            let call_id = id.as_str().rsplit('/').next().unwrap_or(id.as_str());
+            let mut matches = self.nodes.keys().filter(|candidate| {
+                candidate.as_str() == call_id
+                    || candidate
+                        .as_str()
+                        .strip_suffix(call_id)
+                        .is_some_and(|prefix| prefix.ends_with('/'))
+            });
+            if let Some(existing) = matches.next().cloned()
+                && matches.next().is_none()
+            {
+                *id = existing;
+            }
+        }
+
         if let ActivityEvent::FastObservation {
             provider_id,
             model,
