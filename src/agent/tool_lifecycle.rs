@@ -510,11 +510,6 @@ pub(crate) fn execute_tool_call(
         &touched_paths,
         &context.cancellation,
     );
-    session_persistence.record_required(
-        SessionEventKind::ToolResult,
-        json!({"call_id": call.id.clone(), "result": result.clone(),
-            "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
-    )?;
     let mut provider_output = tools
         .and_then(|_| failed_search_diagnostic_output(&call, &result))
         .unwrap_or_else(|| result.content.clone());
@@ -528,6 +523,11 @@ pub(crate) fn execute_tool_call(
         }
         result.metadata["prompt_injection_protection"] = assessment.metadata(enforcement_enabled);
     }
+    session_persistence.record_required(
+        SessionEventKind::ToolResult,
+        json!({"call_id": call.id.clone(), "result": result.clone(),
+            "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
+    )?;
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
             summary: Box::new(tool_display_summary(&call, &result)),

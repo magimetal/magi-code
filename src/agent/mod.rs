@@ -1957,6 +1957,45 @@ impl AgentSession {
                 &state.base_conversation,
                 state.turn_state.request_items_slice(),
             );
+            let ranking_mode = if self.context_ranking.is_observe_only() {
+                "observe"
+            } else {
+                "enforce"
+            };
+            for assessment in &ranked.assessments {
+                state.session_persistence.try_record(
+                    SessionEventKind::Diagnostic,
+                    json!({
+                        "category": "jev_context_ranking",
+                        "call_id": assessment.call_id,
+                        "tool_name": assessment.tool_name,
+                        "score": assessment.score,
+                        "confidence": assessment.confidence,
+                        "cached": assessment.cached,
+                        "selected": assessment.selected,
+                        "mode": ranking_mode,
+                    }),
+                    &mut run.output_sink,
+                )?;
+            }
+            if let Some(reason) = ranked.fallback_reason.as_deref() {
+                state.session_persistence.try_record(
+                    SessionEventKind::Diagnostic,
+                    json!({
+                        "category": "jev_context_ranking",
+                        "fallback_reason": reason,
+                        "eligible_candidates": ranked.assessments.len(),
+                        "mode": ranking_mode,
+                    }),
+                    &mut run.output_sink,
+                )?;
+                if let Some(sink) = run.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "warning".to_string(),
+                        message: format!("Jev context ranking retained all context: {reason}"),
+                    })?;
+                }
+            }
             if let Some(sink) = run.output_sink.as_deref_mut() {
                 for assessment in &ranked.assessments {
                     let disposition = if self.context_ranking.is_observe_only() {
