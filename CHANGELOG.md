@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
+## [0.86.0] - 2026-09-19
+
 ### Added
 
 - Add an opt-in `jev` agent tool for typed Choice, Score, and Noul judgments when Jev tooling is enabled.

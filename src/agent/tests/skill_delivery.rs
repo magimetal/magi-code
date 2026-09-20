@@ -67,11 +67,7 @@ fn request_with_raw_skill_outputs(
             result.skill_reads.clear();
         }
     }
-    let rebuilt = ProviderRequest::from_conversation("model", items);
-    match codex_responses_body("model", request)["prompt_cache_key"].as_str() {
-        Some(key) => rebuilt.with_prompt_cache_key(key),
-        None => rebuilt,
-    }
+    request.to_owned_request().with_conversation_items(items)
 }
 
 fn assert_same_codex_request_configuration(left: &ProviderRequest, right: &ProviderRequest) {

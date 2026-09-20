@@ -414,6 +414,16 @@ impl ProviderRequest {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_conversation_items(
+        mut self,
+        conversation_items: Vec<ProviderConversationItem>,
+    ) -> Self {
+        self.conversation_items = ProviderConversation::Owned(conversation_items);
+        self.refresh_skill_projection();
+        self
+    }
+
     pub fn with_thinking_level(mut self, thinking_level: ThinkingLevel) -> Self {
         self.thinking_level = thinking_level;
         self

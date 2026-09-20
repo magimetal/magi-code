@@ -504,7 +504,10 @@ mod tests {
             },
         );
 
-        assert_eq!(state.transcript, vec!["compact: complete • worker summary"]);
+        assert_eq!(
+            state.transcript,
+            vec!["compact: complete • Jev observed • accept • worker summary"]
+        );
         assert!(
             state
                 .status
@@ -609,7 +612,7 @@ mod tests {
         assert_eq!(state.nodes[&id].preview, "authoritative summary");
         assert_eq!(
             state.transcript,
-            vec!["compact: complete • authoritative summary"]
+            vec!["compact: complete • Jev enforced • accept • authoritative summary"]
         );
     }
 
