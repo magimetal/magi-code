@@ -73,6 +73,7 @@ struct MultiChoicePicker {
 enum FieldType {
     Boolean,
     Number,
+    Decimal,
     Paths,
     Model,
     Choice(&'static [&'static str]),
@@ -608,6 +609,11 @@ fn parse_value(kind: FieldType, text: &str) -> Result<Value, &'static str> {
             .parse::<u64>()
             .map(|n| json!(n))
             .map_err(|_| "Enter a non-negative whole number, or leave blank for default."),
+        FieldType::Decimal => text
+            .trim()
+            .parse::<f64>()
+            .map(|n| json!(n))
+            .map_err(|_| "Enter a number, or leave blank for default."),
         _ => Ok(json!(text.trim())),
     }
 }
@@ -993,6 +999,56 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         Choice(COMPLETION_VERIFICATION_FAILURE_POLICY_CHOICES),
         s.jev.completion_verification.failure_policy,
         "accept_with_warning or reject_with_warning."
+    );
+
+    field!(
+        4,
+        "internal_tooling.jev.context_ranking.enabled",
+        "  Rank provider context",
+        Boolean,
+        s.jev.context_ranking.enabled,
+        "Rank bounded historical read-only evidence before provider requests. Defaults to off.",
+        "  Context relevance ranking"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.context_ranking.observe_only",
+        "  Observe only",
+        Boolean,
+        s.jev.context_ranking.observe_only,
+        "Report ranking choices without removing context. Enabled by default."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.context_ranking.max_candidates",
+        "  Maximum candidates",
+        Number,
+        s.jev.context_ranking.max_candidates,
+        "Maximum historical results assessed in one batched request."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.context_ranking.max_candidate_bytes",
+        "  Maximum candidate bytes",
+        Number,
+        s.jev.context_ranking.max_candidate_bytes,
+        "Maximum bytes sent to Jev for each candidate."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.context_ranking.min_score",
+        "  Minimum relevance score",
+        Decimal,
+        s.jev.context_ranking.min_score,
+        "Score from 0 to 2 required to retain evidence when enforcement is active."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.context_ranking.min_confidence",
+        "  Minimum confidence",
+        Decimal,
+        s.jev.context_ranking.min_confidence,
+        "Confidence from 0 to 1 required to apply ranking; lower confidence keeps all context."
     );
 
     field!(

@@ -138,6 +138,26 @@ fn settings_editor_rejects_invalid_numbers_without_losing_text() {
 }
 
 #[test]
+fn context_ranking_decimal_threshold_is_editable() {
+    let mut editor = ready_editor();
+    editor.tab = 4;
+    editor.selected = editor
+        .visible_fields()
+        .iter()
+        .position(|field| field.path == "internal_tooling.jev.context_ranking.min_confidence")
+        .unwrap();
+
+    editor.key(key(KeyCode::Enter));
+    editor.editing.as_mut().unwrap().set_value("0.75");
+    editor.key(key(KeyCode::Enter));
+
+    assert!(editor.changes().contains(&(
+        "internal_tooling.jev.context_ranking.min_confidence",
+        json!(0.75)
+    )));
+}
+
+#[test]
 fn protected_tools_uses_multi_select_picker() {
     let mut editor = ready_editor();
     editor.tab = 4;
