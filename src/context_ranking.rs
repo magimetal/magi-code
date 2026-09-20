@@ -13,6 +13,9 @@ const RELEVANCE_LEVELS: [&str; 3] = [
     "Directly necessary to decide or act correctly on the current user goal",
 ];
 const ELIGIBLE_TOOLS: [&str; 6] = ["read", "grep", "find", "ast_grep", "web", "view_image"];
+// Keeps state plus longest question comfortably below Jev's 32k-token limit.
+const MAX_RANKING_GOAL_BYTES: usize = 16 * 1024;
+const MAX_RANKING_CANDIDATE_BYTES: usize = 48 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ContextRankingAssessment {
@@ -29,6 +32,8 @@ pub(crate) struct ContextRankingOutcome {
     pub(crate) items: Vec<ProviderConversationItem>,
     pub(crate) assessments: Vec<ContextRankingAssessment>,
     pub(crate) fallback_reason: Option<String>,
+    pub(crate) eligible_candidates: usize,
+    pub(crate) assessed_candidates: usize,
     pub(crate) omitted: usize,
 }
 
@@ -85,40 +90,52 @@ pub(crate) fn rank_historical_context(
         .rev()
         .find_map(|item| match item {
             ProviderConversationItem::Message(message) if message.role == MessageRole::User => {
-                Some(message.content.as_str())
+                Some(bounded_excerpt(&message.content, MAX_RANKING_GOAL_BYTES))
             }
             _ => None,
         });
     let Some(goal) = goal else {
-        return fallback(original, "no current user goal");
+        return fallback(original, 0, 0, "no current user goal");
     };
+    let eligible_candidates = base_items
+        .iter()
+        .filter(|item| eligible_historical_candidate(item))
+        .count();
+    let mut remaining_candidate_bytes = MAX_RANKING_CANDIDATE_BYTES;
     let candidates = base_items
         .iter()
         .enumerate()
         .filter(|(_, item)| eligible_historical_candidate(item))
         .rev()
         .take(settings.max_candidates)
-        .map(|(item_index, item)| {
+        .filter_map(|(item_index, item)| {
             let ProviderConversationItem::ToolResult(result) = item else {
                 unreachable!()
             };
-            Candidate {
+            if remaining_candidate_bytes == 0 {
+                return None;
+            }
+            let excerpt_bytes = settings.max_candidate_bytes.min(remaining_candidate_bytes);
+            let excerpt = bounded_excerpt(&result.output, excerpt_bytes);
+            remaining_candidate_bytes = remaining_candidate_bytes.saturating_sub(excerpt.len());
+            Some(Candidate {
                 item_index,
                 call_id: result.call_id.clone(),
                 tool_name: result.tool_name.clone(),
-                excerpt: bounded_excerpt(&result.output, settings.max_candidate_bytes),
-            }
+                excerpt,
+            })
         })
         .collect::<Vec<_>>();
     if candidates.is_empty() {
         return ContextRankingOutcome {
             items: original,
+            eligible_candidates,
             ..Default::default()
         };
     }
     let state = RankingState {
         question_version: QUESTION_VERSION,
-        current_goal: goal,
+        current_goal: &goal,
         candidates: candidates
             .iter()
             .map(|candidate| RankingCandidate {
@@ -130,7 +147,14 @@ pub(crate) fn rank_historical_context(
     };
     let state = match serde_json::to_string(&state) {
         Ok(state) => state,
-        Err(error) => return fallback(original, format!("state serialization failed: {error}")),
+        Err(error) => {
+            return fallback(
+                original,
+                eligible_candidates,
+                candidates.len(),
+                format!("state serialization failed: {error}"),
+            );
+        }
     };
     // Every independent candidate question for this projection is sent in one request.
     let questions = candidates
@@ -171,7 +195,14 @@ pub(crate) fn rank_historical_context(
         .and_then(|client| client.ask_many(&state, questions))
     {
         Ok(result) => result,
-        Err(error) => return fallback(original, format!("Jev unavailable: {error}")),
+        Err(error) => {
+            return fallback(
+                original,
+                eligible_candidates,
+                candidates.len(),
+                format!("Jev unavailable: {error}"),
+            );
+        }
     };
     let (min_score, min_confidence) = settings.thresholds();
     let mut assessments = Vec::with_capacity(candidates.len());
@@ -180,23 +211,40 @@ pub(crate) fn rank_historical_context(
             score, confidence, ..
         }) = result.value.get(&format!("candidate_{index}_relevance"))
         else {
-            return fallback(original, "Jev omitted a relevance answer");
+            return fallback(
+                original,
+                eligible_candidates,
+                candidates.len(),
+                "Jev omitted a relevance answer",
+            );
         };
         let Some(JevAnswer::Noul { noul: must_keep }) =
             result.value.get(&format!("candidate_{index}_must_keep"))
         else {
-            return fallback(original, "Jev omitted a must-keep answer");
+            return fallback(
+                original,
+                eligible_candidates,
+                candidates.len(),
+                "Jev omitted a must-keep answer",
+            );
         };
         if !(0.0..=2.0).contains(score)
             || !(0.0..=1.0).contains(confidence)
             || !(0.0..=1.0).contains(must_keep)
         {
-            return fallback(original, "Jev returned an invalid context-ranking answer");
+            return fallback(
+                original,
+                eligible_candidates,
+                candidates.len(),
+                "Jev returned an invalid context-ranking answer",
+            );
         }
         if *confidence < min_confidence || (0.4..=0.6).contains(must_keep) {
             return ContextRankingOutcome {
                 items: original,
                 assessments,
+                eligible_candidates,
+                assessed_candidates: candidates.len(),
                 fallback_reason: Some("uncertain Jev context-ranking answer".to_string()),
                 omitted: 0,
             };
@@ -214,6 +262,8 @@ pub(crate) fn rank_historical_context(
         return ContextRankingOutcome {
             items: original,
             assessments,
+            eligible_candidates,
+            assessed_candidates: candidates.len(),
             ..Default::default()
         };
     }
@@ -249,6 +299,8 @@ pub(crate) fn rank_historical_context(
         .collect();
     ContextRankingOutcome {
         items,
+        eligible_candidates,
+        assessed_candidates: candidates.len(),
         omitted: omitted_call_ids.len(),
         assessments,
         fallback_reason: None,
@@ -271,19 +323,27 @@ fn bounded_excerpt(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_string();
     }
-    let mut end = max_bytes.min(text.len());
+    const MARKER: &str = "\n[truncated before relevance assessment]";
+    let mut end = max_bytes.saturating_sub(MARKER.len()).min(text.len());
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}\n[truncated before relevance assessment]", &text[..end])
+    if max_bytes < MARKER.len() {
+        return text[..end].to_string();
+    }
+    format!("{}{MARKER}", &text[..end])
 }
 
 fn fallback(
     items: Vec<ProviderConversationItem>,
+    eligible_candidates: usize,
+    assessed_candidates: usize,
     reason: impl Into<String>,
 ) -> ContextRankingOutcome {
     ContextRankingOutcome {
         items,
+        eligible_candidates,
+        assessed_candidates,
         fallback_reason: Some(reason.into()),
         ..Default::default()
     }
@@ -334,9 +394,16 @@ mod tests {
     }
 
     #[test]
-    fn candidate_excerpt_is_utf8_safe() {
+    fn candidate_excerpt_is_utf8_safe_and_bounded() {
         let excerpt = bounded_excerpt("ééé", 3);
-        assert!(excerpt.starts_with('é'));
+        assert!(excerpt.is_char_boundary(excerpt.len()));
+        assert!(excerpt.len() <= 3);
+    }
+
+    #[test]
+    fn candidate_excerpt_includes_marker_within_limit() {
+        let excerpt = bounded_excerpt(&"x".repeat(100), 64);
         assert!(excerpt.ends_with("[truncated before relevance assessment]"));
+        assert!(excerpt.len() <= 64);
     }
 }

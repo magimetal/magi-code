@@ -1984,7 +1984,8 @@ impl AgentSession {
                     json!({
                         "category": "jev_context_ranking",
                         "fallback_reason": reason,
-                        "eligible_candidates": ranked.assessments.len(),
+                        "eligible_candidates": ranked.eligible_candidates,
+                        "assessed_candidates": ranked.assessed_candidates,
                         "mode": ranking_mode,
                     }),
                     &mut run.output_sink,
