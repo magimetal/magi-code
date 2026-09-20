@@ -73,7 +73,7 @@ pub(crate) fn rank_historical_context(
         .chain(turn_items)
         .cloned()
         .collect::<Vec<_>>();
-    if !settings.enabled {
+    if !settings.is_enabled() {
         return ContextRankingOutcome {
             items: original,
             ..Default::default()
@@ -173,6 +173,7 @@ pub(crate) fn rank_historical_context(
         Ok(result) => result,
         Err(error) => return fallback(original, format!("Jev unavailable: {error}")),
     };
+    let (min_score, min_confidence) = settings.thresholds();
     let mut assessments = Vec::with_capacity(candidates.len());
     for (index, candidate) in candidates.iter().enumerate() {
         let Some(JevAnswer::Score {
@@ -192,7 +193,7 @@ pub(crate) fn rank_historical_context(
         {
             return fallback(original, "Jev returned an invalid context-ranking answer");
         }
-        if *confidence < settings.min_confidence || (0.4..=0.6).contains(must_keep) {
+        if *confidence < min_confidence || (0.4..=0.6).contains(must_keep) {
             return ContextRankingOutcome {
                 items: original,
                 assessments,
@@ -206,10 +207,10 @@ pub(crate) fn rank_historical_context(
             score: *score,
             confidence: *confidence,
             cached: result.cached,
-            selected: *score >= settings.min_score || *must_keep > 0.6,
+            selected: *score >= min_score || *must_keep > 0.6,
         });
     }
-    if settings.observe_only {
+    if settings.is_observe_only() {
         return ContextRankingOutcome {
             items: original,
             assessments,

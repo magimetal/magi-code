@@ -399,8 +399,21 @@ fn default_context_ranking_min_confidence() -> f64 {
     0.5
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextRankingPreset {
+    #[default]
+    Off,
+    Observe,
+    Balanced,
+    Cautious,
+    Strict,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ContextRankingSettings {
+    #[serde(default)]
+    pub preset: ContextRankingPreset,
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
     #[serde(default = "default_true")]
@@ -415,9 +428,37 @@ pub struct ContextRankingSettings {
     pub min_confidence: f64,
 }
 
+impl ContextRankingSettings {
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled || self.preset != ContextRankingPreset::Off
+    }
+
+    pub(crate) fn is_observe_only(&self) -> bool {
+        match self.preset {
+            ContextRankingPreset::Observe => true,
+            ContextRankingPreset::Balanced
+            | ContextRankingPreset::Cautious
+            | ContextRankingPreset::Strict => false,
+            ContextRankingPreset::Off => self.observe_only,
+        }
+    }
+
+    pub(crate) fn thresholds(&self) -> (f64, f64) {
+        match self.preset {
+            ContextRankingPreset::Off | ContextRankingPreset::Observe => {
+                (self.min_score, self.min_confidence)
+            }
+            ContextRankingPreset::Balanced => (1.0, 0.5),
+            ContextRankingPreset::Cautious => (0.5, 0.7),
+            ContextRankingPreset::Strict => (1.5, 0.7),
+        }
+    }
+}
+
 impl Default for ContextRankingSettings {
     fn default() -> Self {
         Self {
+            preset: ContextRankingPreset::Off,
             enabled: false,
             observe_only: true,
             max_candidates: default_context_ranking_max_candidates(),

@@ -397,6 +397,16 @@
       },
       "type": "object"
     },
+    "ContextRankingPreset": {
+      "enum": [
+        "off",
+        "observe",
+        "balanced",
+        "cautious",
+        "strict"
+      ],
+      "type": "string"
+    },
     "ContextRankingSettings": {
       "properties": {
         "enabled": {
@@ -427,6 +437,10 @@
         "observe_only": {
           "default": true,
           "type": "boolean"
+        },
+        "preset": {
+          "$ref": "#/$defs/ContextRankingPreset",
+          "default": "off"
         }
       },
       "type": "object"
@@ -924,7 +938,8 @@
               "max_candidates": 24,
               "min_confidence": 0.5,
               "min_score": 1.0,
-              "observe_only": true
+              "observe_only": true,
+              "preset": "off"
             },
             "humanize_protection": {
               "content_threshold": 0.7,
@@ -981,7 +996,8 @@
             "max_candidates": 24,
             "min_confidence": 0.5,
             "min_score": 1.0,
-            "observe_only": true
+            "observe_only": true,
+            "preset": "off"
           }
         },
         "enabled": {

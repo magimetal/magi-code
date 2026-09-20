@@ -69,8 +69,8 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
         "internal_tooling.jev.context_ranking thresholds are out of range"
     );
     anyhow::ensure!(
-        settings.jev.enabled || !ranking.enabled,
-        "internal_tooling.jev.context_ranking.enabled requires internal_tooling.jev.enabled"
+        settings.jev.enabled || !ranking.is_enabled(),
+        "internal_tooling.jev.context_ranking requires internal_tooling.jev.enabled"
     );
 
     anyhow::ensure!(

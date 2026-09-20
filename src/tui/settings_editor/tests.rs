@@ -138,22 +138,23 @@ fn settings_editor_rejects_invalid_numbers_without_losing_text() {
 }
 
 #[test]
-fn context_ranking_decimal_threshold_is_editable() {
+fn context_ranking_uses_named_preset_picker() {
     let mut editor = ready_editor();
     editor.tab = 4;
     editor.selected = editor
         .visible_fields()
         .iter()
-        .position(|field| field.path == "internal_tooling.jev.context_ranking.min_confidence")
+        .position(|field| field.path == "internal_tooling.jev.context_ranking.preset")
         .unwrap();
 
     editor.key(key(KeyCode::Enter));
-    editor.editing.as_mut().unwrap().set_value("0.75");
+    assert!(editor.choice_picker.is_some());
+    editor.key(key(KeyCode::End));
     editor.key(key(KeyCode::Enter));
 
     assert!(editor.changes().contains(&(
-        "internal_tooling.jev.context_ranking.min_confidence",
-        json!(0.75)
+        "internal_tooling.jev.context_ranking.preset",
+        json!("strict")
     )));
 }
 

@@ -1951,7 +1951,7 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<(ProviderRequest, u64, usize, usize)> {
         let request_turn_item_count = state.turn_state.request_items_slice().len();
-        let mut request = if self.context_ranking.enabled {
+        let mut request = if self.context_ranking.is_enabled() {
             let ranked = crate::context_ranking::rank_historical_context(
                 &self.context_ranking,
                 &state.base_conversation,
@@ -1959,7 +1959,7 @@ impl AgentSession {
             );
             if let Some(sink) = run.output_sink.as_deref_mut() {
                 for assessment in &ranked.assessments {
-                    let disposition = if self.context_ranking.observe_only {
+                    let disposition = if self.context_ranking.is_observe_only() {
                         if assessment.selected {
                             "would retain"
                         } else {
@@ -2821,7 +2821,7 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tool_configuration: &ToolRequestConfiguration,
     ) -> ProviderRequest {
-        if !self.context_ranking.enabled {
+        if !self.context_ranking.is_enabled() {
             return self.configure_request(
                 ProviderRequest::from_shared_conversation(
                     self.model.clone(),
