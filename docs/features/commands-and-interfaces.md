@@ -2,13 +2,9 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
+Use Mission Control for terminal conversations. The only shipped binary is `magi-code`; define `alias mc='magi-code'` if you prefer a shorter command.
 
-Use Mission Control for terminal conversations. The only shipped binary is `magi-code`; for a shorter command, define `alias mc='magi-code'`.
-
-## Details
-
-### Choose an interface
+## Launch options
 
 ```sh
 magi-code                         # open Mission Control
@@ -17,14 +13,13 @@ magi-code --continue              # continue the most recent session, or create 
 magi-code --resume <SESSION_ID>   # resume a specific session
 magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
-magi-code --api-key <KEY>         # process-local API-key override where supported; ignored for openai-codex and anthropic
 magi-code --version               # print the installed magi-code version and exit
 magi-code --update                # update this Cargo installation without starting a session
 magi-code --theme <THEME>         # appearance theme for this run
 magi-code --prompt "Prompt"       # Mission Control with an initial prompt
 ```
 
-Mission Control requires TTY stdin/stdout. `--prompt` supplies its initial prompt and rejects whitespace-only text. Non-interactive conversations, `daemon`, `--app`, `--tui`, `--print`, positional prompts, and `--color` are not supported.
+Mission Control requires TTY stdin/stdout. `--prompt` supplies its initial prompt and rejects whitespace-only text. Magi-code has no non-interactive conversation mode or positional prompt.
 
 `--resume` rejects invalid IDs as usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1), without exposing paths or persisted content. `--continue` resumes the latest eligible session or creates one if none exists. Neither attachment flag can be combined with `--no-session`.
 
@@ -80,7 +75,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
 | `/model <provider>/<model-name>` | Validate against the cached catalog, switch provider/model, and persist settings. |
 | `/model` | Open cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with missing cache. Use `/settings` → Models → **Refresh catalog** to fetch models. |
-| `/settings` | Edit grouped Global/Project settings; explicit save, restart required. |
+| `/settings` | Edit grouped Global/Project settings and apply saved changes to future actions. |
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
 | `/sessions` | Open the Mission Control session list and preview. |
 | `/skills`, `/tools`, `/subagents` | Enable/disable discovered items in Mission Control. |
@@ -119,13 +114,13 @@ Restore verifies hashes to avoid overwriting later user edits. Secret/denied pat
 
 For retention, export contents, compaction, and permission repair, see [Sessions, context, and cache](sessions-context-cache.md). Deleted sessions cannot be resumed; pruning continues after individual failures and reports deleted, skipped, and failed counts with bounded error categories.
 
-### Use Mission Control settings modals
+### Use Mission Control settings
 
-`/settings` opens five tabs (Context, Agent settings, Models, Tools, Other) with local drafts. `Tab` changes tabs, `Ctrl-G` switches Global/Project, and `Ctrl-S` saves after accepting any value edit with `Enter`. Restart to apply changes. See [Edit settings](configuration.md#edit-settings-in-mission-control) for fields, keys, and discard behavior.
+`/settings` opens six tabs (Context, Agent settings, Models, Tools, Internal Tooling, Other) with local drafts. `Tab` changes tabs, `Ctrl-G` switches Global/Project, and `Ctrl-S` saves after accepting any value edit with `Enter`. Successful saves reload settings for future actions. See [Edit settings](configuration.md#edit-settings-in-mission-control) for fields, keys, and discard behavior.
 
 `/skills`, `/tools`, and `/subagents` use keyboard-only checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope; `Esc` closes. Project disabled lists replace global lists, so an empty project list can re-enable globally disabled items.
 
-Model availability is now in `/settings` → Models; `/models` is retired. The scrollable list includes enabled and disabled catalog models. Use Up/Down and Enter or click a row to toggle its draft checkbox. Above the list, **Refresh catalog** accepts a click or Enter when selected; it is unavailable while refreshing. Refresh keeps drafts intact. Ctrl-S stores canonical `provider/model` IDs in `providers.catalog.disabled`; restart to apply exclusions to `/model`. Disabling the active model does not switch it. CLI `--model` is an explicit override.
+Model availability lives in `/settings` → Models. The scrollable list includes enabled and disabled catalog models. Use Up/Down and Enter or click a row to toggle its draft checkbox. Above the list, **Refresh catalog** accepts a click or Enter when selected; it is unavailable while refreshing. Refresh keeps drafts intact. Ctrl-S stores canonical `provider/model` IDs in `providers.catalog.disabled` and updates `/model`. Disabling the active model does not switch it. CLI `--model` remains an explicit override.
 
 Opening Models uses cached rows and never requests a catalog refresh; an empty cache shows a manual-refresh hint.
 
@@ -137,6 +132,6 @@ Disabled definitions still undergo structural parsing, but missing environment v
 
 ### Available tools
 
-Built-ins include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `bash`/`shell`, `view_image`, `subagents`, `web`, and `ast_grep`. `web` provides search/open for public research. `ffgrep` and `fffind` are dispatch aliases; `parallel_subagents` is only a legacy settings-key alias, not a callable tool.
+Built-ins include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `bash`, `view_image`, `subagents`, `web`, and `ast_grep`. `web` provides search/open for public research.
 
 Optional LSP diagnostics accompany successful edits. See [Tools and safety](tools-and-safety.md) and [LSP diagnostics](lsp-diagnostics.md).

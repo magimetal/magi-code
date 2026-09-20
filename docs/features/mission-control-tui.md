@@ -1,6 +1,6 @@
 # Mission Control TUI
 
-[Feature docs index](README.md) · [Repository README](../../README.md)
+[Mission Control user guide](../user/mission-control.md) · [Technical reference index](README.md) · [Repository README](../../README.md)
 
 ## Purpose
 
@@ -40,7 +40,7 @@ After readiness, an input fence checks for later queue decisions before running 
 
 ### Edit settings
 
-`/settings` opens five tabs (Context, Agent settings, Models, Tools, Other) for Global or Project settings. Changes stay in a draft until `Ctrl-S`; restart magi-code after saving. `Tab` switches tabs, not scope; use `Ctrl-G` for scope. Models shows cached rows without refreshing on entry. Its **Refresh catalog** button above the scrollable checkbox list refreshes only when clicked or selected with Up/Down and activated with Enter. See [Configuration](configuration.md#edit-settings-in-mission-control) for all controls and editable groups.
+`/settings` opens six tabs (Context, Agent settings, Models, Tools, Internal Tooling, Other) for Global or Project settings. Changes stay in a draft until `Ctrl-S`. Saving reloads settings for future actions and refreshes affected Mission Control state. `Tab` switches tabs, not scope; use `Ctrl-G` for scope. Models shows cached rows without refreshing on entry. Its **Refresh catalog** button above the scrollable checkbox list refreshes only when clicked or selected with Up/Down and activated with Enter. See [Configuration](configuration.md#edit-settings-in-mission-control) for all controls and editable groups.
 
 Compaction, Side agent, Summary, Session titles, and View image each use one model picker backed by paired provider/model settings. It offers enabled cached models, including unsaved availability changes. Enter accepts into the draft; Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. No catalog refresh occurs on entry.
 

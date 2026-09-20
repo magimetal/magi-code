@@ -22,13 +22,12 @@ Choose a tool below, then check its path, output, and credential limits before u
 
 `bash` requires `command` and a nonblank `intent`: a concise explanation of why the agent is running the command. The transcript card shows the intent above the command, followed by the result summary. `timeout` remains optional (1–300 seconds, default 30). The runtime aliases `shell` and `cmd` also require intent.
 
-Older transcript entries without intent retain their command-only display. Manual `!` commands supply intent automatically; users do not need to enter it.
 
 ## AST search and outlines
 
 `ast_grep` defaults to `operation: "search"`, which requires `pattern` and accepts optional `rewrite` for a read-only diff preview. Use `operation: "outline"` to inspect symbols before reading source:
 
-Search and outline need no installed CLI. They use pinned `ast-grep-core`, `ast-grep-language`, and `ast-grep-outline` 0.44.0 (declared Rust 1.85 minimum, tree-sitter 0.26). Language is inferred from the extension unless supplied explicitly; project configs and custom grammars are not loaded.
+Search and outline need no installed CLI. They use embedded AST libraries and infer language from the file extension unless supplied explicitly. Project configs and custom grammars are not loaded.
 
 - Search returns `path:line:text` with 1-based lines. Rewrite previews identify each match's path, line, and exact end-exclusive byte range, followed by removed `-` lines and replacement `+` lines; surrounding text stays unchanged and files are never written. Overlapping matches are independent previews, not a combined patch.
 - `limit` bounds returned lines (default 100, maximum 500); output is capped at 64 KiB. A boundary can cut a preview short, so check `truncated` before using it.
@@ -81,7 +80,6 @@ Use one operation per call; omit unused fields or set them to null:
 - Exa search shows source URLs, stable references, and bounded excerpts. Cached open returns the stored text.
 - The runtime stores at most 64 immutable page snapshots, evicting the oldest. Runtime clones share this cache. It is not persisted or restored from sessions; an expired or unknown reference fails explicitly without network work. Reopen the public URL to obtain a new reference.
 - URL open makes a direct GET and returns readable text, not necessarily the complete page. Cached open returns the same stored snapshot without refreshing it. Output does not provide publication, crawl, or fetch timestamps; do not infer them from a reference.
-- Built-in `browser`, `web_extract`, `web_search`, and `code_search` were removed. No ax/dev-browser setup is needed. Browser automation can be supplied separately through skills; skills are unchanged.
 
 ## Visible tool output
 
@@ -89,7 +87,7 @@ Mission Control shows pending and completed tool activity with safe status, meta
 
 When opt-in LSP edit injection has fresh diagnostics, they are appended to the successful `write`/`hash_edit` tool result. Mission Control may show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff. Both are display-only, not provider tool results or JSONL session data.
 
-`subagents` displays only a bounded aggregate summary, never raw child output. `ffgrep` and `fffind` are dispatch aliases for `grep` and `find`; `parallel_subagents` is not callable.
+`subagents` displays a bounded aggregate summary rather than raw child output.
 
 ## Reading files
 
@@ -100,14 +98,13 @@ Use `paths` for known local files or skills:
 ```
 
 
-- Provider-facing schema requires `paths`, accepting 1 to 8 entries; runtime validation rejects missing, empty, blank, unknown-file, or both `paths` and legacy `path` inputs.
-- Legacy single-file `path` remains accepted only by runtime/session replay; new tool calls should use `paths`.
+- Provider-facing schema requires `paths`, accepting 1 to 8 entries. Runtime validation rejects missing, empty, blank, or unknown-file inputs.
 - Recognized read targets: local files, `skill://<name>` skill definitions, and `skill://<name>/<relative-reference>` skill reference files. Other resource schemes are unsupported. HTTP(S) targets fail with guidance to use `web` open.
-- String selector suffixes: `:N`, `:-M`, `:N-M`, `:N+`, `:N+K`, `:raw`, and compounds such as `:raw:50-100`. Selectors apply independently to the target string they suffix. The legacy `offset` and `limit` parameters are rejected; use selectors instead.
+- String selector suffixes: `:N`, `:-M`, `:N-M`, `:N+`, `:N+K`, `:raw`, and compounds such as `:raw:50-100`. Selectors apply independently to each target.
 - Each local file remains limited to 1 MiB and UTF-8 text. Local files without a selector return up to 400 lines; use line selectors to choose another range.
 - Multi-file output uses `--- FILE: <requested path> ---` sections. File-specific errors appear as `ERROR:` sections, and successful file sections remain visible when another requested file fails.
 - Complete multi-file `ToolResult.content` is capped at 1 MiB measured as UTF-8 bytes, including file headers, separators, file content, and `ERROR:` text.
-- `read` does not search, expand globs, or discover files. Use `find` for fuzzy path discovery or `grep` for content search, then `read` known paths/resources. Legacy `fffind` and `ffgrep` aliases remain accepted.
+- `read` does not search, expand globs, or discover files. Use `find` for fuzzy path discovery or `grep` for content search, then `read` known paths/resources.
 - Local file reads default to hashline output: `[path#TAG]` header plus 1-indexed `LINE:TEXT` rows.
 - `:raw` bypasses hashline formatting for plain text (`path:raw`, `path:raw:20-40`); it does not bypass byte caps or path/skill protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
@@ -142,7 +139,7 @@ Rules:
 ```
 
 - `grep` is fully in-process Rust search; it does not spawn `rg` or require search credentials.
-- `patterns` is required in the provider schema, accepts 1 to 8 exact strings, and uses OR semantics. Runtime/session replay may still use the legacy `pattern` string, but `patterns` and `pattern` cannot be supplied together.
+- `patterns` is required, accepts 1 to 8 exact strings, and uses OR semantics.
 - Each pattern is matched as a case-sensitive regex after common brace/parenthesis repairs; failed compilation falls back to literal matching. The original pattern bytes are preserved for matching diagnostics and display.
 - Ranked mode is the default: it emits `grouped_v1` path headers, `[def-like]`, `[match]`, and `[import]` primary labels, and deduplicated context rows. Raw mode emits flat deterministic `path:line:content` rows and uses one extra match as a pagination lookahead.
 - `limit` and `offset` apply to primary matching lines; `context` adds at most 20 lines on either side and does not consume the primary limit. Ranked mode keeps at most five primary hits per file and reports omitted hits with `truncated` and `per_file` metadata.

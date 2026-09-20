@@ -18,7 +18,7 @@ All Jev features are optional and disabled by default.
 
 3. Open `/settings` and select **Internal Tooling**.
 4. Enable **Jev tooling**, then enable only the features you need.
-5. Save settings and restart magi-code.
+5. Save settings. Jev becomes available for future actions.
 
 Do not put the API key in `settings.json`. Enabling Jev without a non-empty `TYPESAFE_API_KEY` causes settings validation to fail.
 

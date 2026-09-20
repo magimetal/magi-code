@@ -37,7 +37,7 @@ Each conversation owns its session writer, worker, event queue, steering, and ca
 
 By default, `agent.side.provider` and `agent.side.model` are both unset. A new side session inherits the primary provider/model at creation. Later primary model changes do not switch an existing side conversation; `/reset` creates a new one using the then-current primary selection when no override is configured.
 
-To choose a separate model, open `/settings` → **Agent settings** → **Side agent** and use its model picker. **Use primary provider/model** clears both overrides. Save with `Ctrl-S` and restart magi-code to apply changed settings; `/reset` does not reload saved settings.
+To choose a separate model, open `/settings` → **Agent settings** → **Side agent** and use its model picker. **Use primary provider/model** clears both overrides. Save with `Ctrl-S`; new side conversations use the saved choice. An existing side conversation keeps the provider and model selected when it was created. `/reset` creates a new side conversation.
 
 The corresponding global or project settings are:
 

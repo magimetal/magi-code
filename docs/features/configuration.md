@@ -16,14 +16,15 @@ Keep API keys, OAuth/refresh tokens, account ids, bearer headers, auth metadata,
 
 ## Edit settings in Mission Control
 
-Run `/settings` to open the editor. It starts in **Global** scope; **Project** shows project overrides together with inherited global values. The paths above apply. Only changed fields are written, and only after an explicit save. Restart magi-code to apply saved changes; they do not refresh the running session.
+Run `/settings` to open the editor. It starts in **Global** scope; **Project** shows project overrides alongside inherited global values. Changes stay in a draft until you save. A successful save reloads settings for future actions and refreshes affected Mission Control views.
 
 | Tab | Settings |
 | --- | --- |
 | Context | **Compaction:** automatic compaction, auto-compact thresholds, subagent auto compact limit, and compaction provider/model overrides. **Fallback context:** fallback context budgets. **Skill directories:** additional skill directories. |
 | Agent settings | **Subagents:** outside-project access and nesting depth. **Side agent:** separate conversation provider/model. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
 | Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
-| Tools | **View image:** image access/size limits and image provider/model. **Internal Tooling:** optional [Jev features](jev-and-internal-tooling.md), including agent judgments and protection settings. |
+| Tools | **View image:** image access/size limits and image provider/model. |
+| Internal Tooling | Optional [Jev features](jev-and-internal-tooling.md), including agent judgments and protection settings. |
 | Other | **Integrations:** Herdr. **Appearance:** show panel on startup, subagent card rows, and whether file autocomplete respects gitignore. |
 
 Category headings are not selectable. The modal keeps the same height across tabs and value edits, sized for the longest tab including heading rows and limited by terminal height. Short terminals scroll the field list to keep the selection visible.
@@ -49,7 +50,7 @@ Compaction, Side agent, Summary, Session titles, and View image each have one mo
 
 Compaction and Summary offer **Use active conversation model**; Side agent offers **Use primary provider/model**; View image offers **No image model override**. Title selection can be cleared only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** is the automatic compaction count cap per run, including main-agent runs; blank uses 4 and 0 removes the cap.
 
-The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Both default unset, inheriting the primary provider/model when a side session is created, not on every turn. Saved changes require restart, including before a later `/reset` uses them.
+The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Both default unset, so a new side session inherits the primary provider/model at creation. Later primary model changes do not alter that side session; `/reset` creates one with the current saved configuration.
 
 ## Settings file example
 
@@ -125,11 +126,10 @@ Startup does not create project settings. In Mission Control, `/skills`, `/tools
 | --- | --- |
 | `agent.model.thinking_level` | JSON values: `default`, `low`, `medium`, `high`, `x_high`, `max`; available levels depend on the model. Unsupported selections clamp to `default`, which sends no explicit reasoning-effort parameter. |
 | `agent.fast.enabled` | Boolean, default `false`, global-only. `/fast` saves it while preserving unrelated/unknown fields. Applies to eligible primary turns, subagents, and blocking manual/automatic compaction; excludes session titles. |
-| `providers.openai_codex.text_verbosity` | `low` (default), `medium`, `high`; Codex-only legacy `text.verbosity` hint. |
 | `providers.openai_codex.experimental_reasoning_updates` | Boolean, default `false`. Opts primary `gpt-6-astra` conversations into experimental in-history reasoning updates. Codex support is unverified; disable if rejected. |
-| `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`; overrides the legacy Codex value. Custom Responses providers require this value and both Responses/verbosity capabilities or omit the field. |
+| `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`. Custom Responses providers require this value plus Responses mode and explicit verbosity support; otherwise they omit the field. |
 | `providers.anthropic.cache_ttl` | Optional `"5m"` or `"1h"`; omission sends no cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
-| `providers.catalog.disabled` | Canonical `provider/model` ids, saved by `/settings` → Models. After restart, `/model` filters and blocks these models without switching the active one; CLI `--model` bypasses the list. |
+| `providers.catalog.disabled` | Canonical `provider/model` ids, saved by `/settings` → Models. `/model` filters and blocks these models without switching the active one; CLI `--model` bypasses the list. |
 | `agent.primary_agent` | Profile id selected in Mission Control, or `null` for `None`; never the prompt body. |
 
 Thinking controls effort, not access to hidden reasoning, encrypted reasoning, chain-of-thought, or raw provider payloads. Known model profiles protect supported levels from generic catalog booleans:
@@ -137,7 +137,7 @@ Thinking controls effort, not access to hidden reasoning, encrypted reasoning, c
 - `openai-codex/gpt-5.5`: `default|low|medium|high|xhigh`.
 - Other Codex `gpt-5*` and `o*` models: `default|low|medium|high`.
 - `zai/glm-5.2`: `default|high|max`.
-- Exact catalog `reasoning.efforts` metadata can provide custom-provider levels; legacy boolean reasoning metadata gives generic `default|low|medium|high` only for otherwise unknown models. Anthropic `high`/`max` maps to Messages API thinking budgets; `default` omits thinking.
+- Exact catalog `reasoning.efforts` metadata can provide custom-provider levels; boolean reasoning metadata gives generic `default|low|medium|high` only for otherwise unknown models. Anthropic `high`/`max` maps to Messages API thinking budgets; `default` omits thinking.
 
 Verbosity affects visible detail, output size, latency, and cost, not reasoning effort, tool calls, hard output-token limits, or exact length. It does not reveal hidden/encrypted reasoning. See [Provider authentication](provider-authentication.md#fast-mode) for Fast tier selection and entitlement limits.
 
@@ -147,7 +147,7 @@ For primary `gpt-6-astra` conversations, changing an explicit effort keeps the o
 
 Automatic support requires a custom provider with `base_url: "https://api.openai.com/v1"`, `use_responses_endpoint: true` (the default), and the default `gpt-like` reasoning protocol. Other models, proxies, Chat Completions, subagents, and auxiliary requests keep ordinary request-level effort behavior. Codex requires the separate experimental opt-in above, also limited to `gpt-6-astra`.
 
-Selections are saved with user messages in session JSONL. Resume reconstructs each provider/model baseline and ordered changes; unchanged effort and tool continuations add no update. Local compaction starts a new baseline at the retained prefix while keeping the selected effort for the next request. Returning to `default` also resets the baseline and removes earlier updates from the outgoing history, sacrificing that cache continuity rather than guessing a provider default. Older sessions establish their first baseline on the next recorded selection.
+Selections are saved with user messages in session JSONL. Resume reconstructs each provider/model baseline and ordered changes; unchanged effort and tool continuations add no update. Local compaction starts a new baseline at the retained prefix while keeping the selected effort for the next request. Returning to `default` resets the baseline and removes earlier updates from outgoing history rather than guessing a provider default.
 
 The [OpenAI reasoning guide](https://developers.openai.com/api/docs/guides/reasoning.md#change-reasoning-mid-conversation) documents this input format and disallows adjacent updates, automatic API compaction/truncation, and standalone `/responses/compact`. This implementation uses local compaction, not those API features. Codex support has not been established by that documentation or live testing.
 
@@ -256,7 +256,7 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 }
 ```
 
-Context overrides may set `max_tokens`, `reserve_tokens`, and `keep_recent_tokens`. Keys must match `provider/model` exactly: no trimming, normalization, inference, or model-existence validation. Overrides apply after global budgets and cached catalog context-window metadata. Oversizing a local budget does not raise the provider's limit. `keep_recent_tokens` is legacy configuration; active requests replay ordered structured history and fail over budget rather than slicing recent history. Replay shortens historical tool outputs over 24,000 characters to their first and last 6,000 characters plus omission markers; failed-turn recovery may use bounded summaries. These replay limits do not rewrite raw durable history. See [Sessions, context, and cache](sessions-context-cache.md).
+Context overrides may set `max_tokens` and `reserve_tokens`. Keys must match `provider/model` exactly: no trimming, normalization, inference, or model-existence validation. Overrides apply after global budgets and cached catalog context-window metadata. Oversizing a local budget does not raise the provider's limit. Replay shortens historical tool outputs over 24,000 characters to their first and last 6,000 characters plus omission markers; failed-turn recovery may use bounded summaries. These limits do not rewrite raw durable history. See [Sessions, context, and cache](sessions-context-cache.md).
 
 Automatic compaction requires persisted primary/child sessions and enabled context budgeting. It runs at clean completed-turn or settled tool-continuation boundaries before another provider request, reusing `/compact` history rotation and summary boundaries. Child rotation affects only its JSONL under `sessions/subagents/`. Checkpoint storage remains authoritative by commit stage; Mission Control shows one bounded, sanitized compaction card/activity item.
 
@@ -276,7 +276,7 @@ Enabled title generation starts best-effort in the background after the first du
 | `agent.subagents.execution.absolute_paths` | Controls absolute child cwd paths. |
 | `agent.subagents.schema_validation_max_retries` | Default `2`, range `0..=5`; failed child `output_schema` validation returns details for repair; valid output returns structured data to the parent. |
 
-Configured skill roots load after `~/.agents/skills` and `~/.magi-code/skills`, before active-repository `.agents/skills`. Later configured roots override earlier ones for the same name; grouping does not change skill names.
+Skill roots load in this order: `~/.magi-code/skills`, configured `knowledge.skills.additional_paths`, then active-repository `.agents/skills`. Later configured roots override earlier ones for the same name; grouping does not change skill names.
 
 Subdirectory discovery supports `read`, `view_image`, `hash_edit`, `write`, `list_files`, and explicit-path `grep`, `find`, `ast_grep`. It walks upward nearest-first inside the active project root, stopping before root `AGENTS.md`; it is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Startup instruction paths and replayed `SubdirInstructionLoad` audit events seed deduplication. It excludes Bash, browser, web/code search, MCP, skills, and subagents.
 
@@ -288,7 +288,7 @@ See [Instructions, prompts, skills, and primary agents](instructions-prompts-ski
 
 `capabilities.tools.<tool>.absolute_paths` defaults true for `read`, `view_image`, `hash_edit`, `write`, `grep`, `find`, `list_files`, `ast_grep`, `bash`, and `subagents`. Relative paths resolve from runtime cwd and cannot escape it; absolute paths can target outside cwd. Set a tool to false to keep absolute paths cwd-bounded. Scheme-based reads, browser-generated files, skills, and MCP arguments have separate guards.
 
-`ffgrep`/`fffind` remain dispatch aliases for `grep`/`find`. Legacy `tools.subagents` and `tools.parallel_subagents` settings alias `agent.subagents.execution`.
+Use `grep`, `find`, and `agent.subagents.execution` for current search and delegation settings.
 
 `capabilities.tools.bash.shell_expansion` defaults true, allowing `$VAR`, `~`, command substitution, and brace expansion. False rejects `$`, `~`, backticks, `{`, and `}` during preflight. Bash still runs through the host shell: neither this setting nor `absolute_paths` provides an OS sandbox.
 
@@ -333,11 +333,10 @@ Define servers under `mcpServers` in `CONFIG_DIR/.mcp.json` (resolved `MC_HOME`,
 }
 ```
 
-- `type` defaults to `stdio`; `http` means Streamable HTTP. Legacy `sse` is explicitly rejected.
+- `type` accepts `stdio` (the default) or `http` for Streamable HTTP.
 - Discovery parses structural fields for all definitions. Only enabled entries expand `${VAR}` / `${VAR:-default}` in command, args, env values, URL, and headers, then validate runtime fields. Missing variables without defaults fail loading only for enabled entries. Structural errors can still block loading for disabled entries. Keep secrets in environment variables, not files.
 - All servers default disabled. `/mcp` saves global `capabilities.mcp_approvals[canonical_source_path][name]` booleans; project settings and definition `enabled` fields cannot approve servers. Enabling expands and validates the definition before saving approval. Toggles apply next launch, not after `/new`.
 - Approval is path/name-based, not fingerprint-bound: definition edits at the same canonical path and name retain approval. Review edits before the next launch.
-- Old settings definitions (`capabilities.mcp` and legacy `mcp_servers`) are ignored, with no automatic migration. Move definitions to `.mcp.json` and approve them explicitly.
 - Remote HTTP/OAuth endpoints require HTTPS; loopback HTTP is allowed. URL credentials and redirects are rejected. All header values are redacted; OAuth excludes static `Authorization`/`Proxy-Authorization` headers. OAuth tokens remain in `$MC_HOME/mcp-tokens/<server>.json`.
 
 Diagnose with `magi-code mcp list` and `magi-code mcp test <server>`. See [MCP stdio and HTTP tools](mcp-stdio-tools.md) for fields, approval examples, and limits.
@@ -390,9 +389,8 @@ After a generated primary-session title is saved, the title worker also renames 
 - `interface.tui.show_panel_on_startup` defaults `true`. Set it to `false` to launch with the Panel hidden, or change **Show panel on startup** under **Other → Appearance** in `/settings`. Global and project scopes are supported. This only sets initial visibility on the next launch; `Alt-A` still shows/hides the Panel without changing the saved default.
 - `interface.tui.subagent_card_rows` defaults `16`, range `1..=50`, for the fixed activity area in live child cards.
 - `interface.appearance` is global-only.
-- TachyonFX effects and `tui.effects` were removed by issue #128 / ADR-0040. Leftover nested values have no active user-facing behavior; there is no supported effects setting.
 
-## Files, validation, and migration
+## Files and validation
 
 All global paths below use `$MC_HOME` when set. Config/auth diagnostics name the resolved file.
 
@@ -415,13 +413,10 @@ Each global/project settings file, generated schema, and `auth.json` has a 1,048
 
 Startup creates missing global settings with `$schema: "./state/settings.schema.json"` and generates the editor schema. Existing settings files are validated but not rewritten. Settings updates preserve custom `$schema`, unknown top-level fields, and unchanged unknown fields in supported nested objects. `$schema` is editor metadata ignored by the parser: it does not validate auth, replace runtime validation, or permit credentials in settings.
 
-On runtime launch, an ordinary `primary-agents` directory under the resolved config root is renamed to `agents` only when `agents` does not exist. If both exist, both are preserved and only `agents` is used; manually merge any profiles you want to keep from `primary-agents`. Migration does not follow legacy directory symlinks. This temporary migration remains available for the next few releases; no removal version is set.
 
 ### Settings schema
 
-Current schema is `2`. Settings are read using the current grouped keys; legacy flat keys are no longer converted. Explicit unsupported versions fail locally without rewriting. Startup and settings updates do not create migration `.bak` files. Existing backups are left untouched.
-
-Existing `~/.mc` migrates on first launch only if `MC_HOME` is unset and `~/.magi-code` does not exist. When both exist, no migration occurs and `~/.magi-code` wins.
+Current schema is `2`. Explicit unsupported versions fail locally without rewriting files. Startup and settings updates do not create `.bak` files.
 
 ## Environment and credential reference
 

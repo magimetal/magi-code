@@ -92,7 +92,7 @@ Per-hook fields apply to all four phase arrays:
 | `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical names such as `read`, `bash`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
-Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap are moved to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded legacy summaries.
+Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap move to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded summaries.
 
 Hooks that exit or stop reading stdin early can cause a `BrokenPipe` while the payload writer cleans up. This is normal hook behavior and is ignored for classification; hook exit status, timeout, cleanup warnings, and output limits still determine the result. Only non-`BrokenPipe` stdin write or envelope failures are `stdin` failures.
 
@@ -136,7 +136,7 @@ All display settings default off and do not enable hook execution or context inj
 
 ### Payloads
 
-Every hook receives one JSON object on stdin using schema `magi-code.tool_hook` with `schema_version: 1`. Top-level legacy fields remain: `phase`, `hook`, `tool`, `cwd`, `payload_mode`, `request`, and after hooks also `result`.
+Every hook receives one JSON object on stdin using schema `magi-code.tool_hook` with `schema_version: 1`. Top-level fields include `phase`, `hook`, `tool`, `cwd`, `payload_mode`, `request`, and, for after hooks, `result`.
 
 Before payload shape:
 
@@ -186,7 +186,7 @@ Before payload shape:
 }
 ```
 
-After-tool payloads use the same envelope with `phase: "after_tool"` and a `result` in both `payload.data` and the legacy top level. Results contain `tool_name`, `success`, `content`, and `metadata`; redacted content is `"<redacted:tool-output>"`. A write target can appear as `{ "path": "notes.txt", "kind": "write_target", "source": "request.path" }` in `affected_paths`.
+After-tool payloads use the same envelope with `phase: "after_tool"` and a `result` in both `payload.data` and the top level. Results contain `tool_name`, `success`, `content`, and `metadata`; redacted content is `"<redacted:tool-output>"`. A write target can appear as `{ "path": "notes.txt", "kind": "write_target", "source": "request.path" }` in `affected_paths`.
 
 Context metadata availability:
 
@@ -219,7 +219,7 @@ Large full payload behavior:
 - If full request/result bodies make the envelope too large, magi-code writes those bodies to a runtime-owned local `payload_ref.path` and sends only context plus bounded summaries on stdin.
 - `payload_ref` includes `path`, `bytes`, `payload_mode`, `media_type: "application/json"`, and `digest_sha256`.
 - Payload-ref files are private local artifacts (`0700` directories and `0600` files on Unix where supported) and are deleted after the hook process exits by default.
-- If spill capture cannot be created or a hard cap is exceeded, hooks receive `payload.status: "omitted_too_large"`; legacy top-level `request`/`result` contain bounded summaries with `original_bytes`, `omitted_fields`, and `reason` rather than truncated JSON or raw large bytes.
+- If spill capture cannot be created or a hard cap is exceeded, hooks receive `payload.status: "omitted_too_large"`; top-level `request`/`result` contain bounded summaries with `original_bytes`, `omitted_fields`, and `reason` rather than truncated JSON or raw large bytes.
 - `payload_ref` paths, spill bytes, hook stdin, stdout/stderr, and hook diagnostics are local-only. They are excluded from provider requests, provider continuations, context-cache material, and parent subagent summaries.
 
 

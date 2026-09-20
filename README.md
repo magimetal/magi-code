@@ -10,7 +10,6 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version pre-1.0" src="https://img.shields.io/badge/version-pre--1.0-blue">
   <img alt="License: Apache 2.0 plus Commons Clause" src="https://img.shields.io/badge/license-Apache%202.0%20%2B%20Commons%20Clause-lightgrey">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
 </p>
@@ -20,7 +19,7 @@
 You need [Rust 1.88.0+ and Cargo](https://rustup.rs/), network access, and a supported provider account or API key.
 
 ```sh
-cargo install magi-code --version 0.86.0 --locked
+cargo install magi-code --locked
 cd /path/to/your/repository
 magi-code
 ```
@@ -39,7 +38,7 @@ Ask a question or describe a change. Mission Control starts by default; optional
 magi-code --prompt "Summarize this repository."
 ```
 
-Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned versions, source installs, and updates, see [Installation and updates](docs/features/installation-and-updates.md).
+Use `magi-code --help` for commands, or `/help` in Mission Control. For source installs and updates, see [Installation and updates](docs/features/installation-and-updates.md).
 
 ## What it does
 
@@ -51,20 +50,21 @@ Use `magi-code --help` for commands, or `/help` in Mission Control. For pinned v
 - Adds optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md): typed agent judgments, Bash and prose checks, prompt injection protection, and completion verification.
 - Runs in Mission Control in your terminal.
 
-## Guides
+## Documentation
 
-| I want to… | Read |
+Start with the [user guide](docs/user/README.md).
+
+| I want to... | Read |
 | --- | --- |
-| Choose a provider or model | [Provider authentication](docs/features/provider-authentication.md) |
-| Change settings | [Configuration](docs/features/configuration.md) |
-| Learn commands and shortcuts | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control](docs/features/mission-control-tui.md) |
-| Resume, compact, or export a session | [Sessions and context](docs/features/sessions-context-cache.md) |
-| Add instructions or skills | [Instructions, skills, and agents](docs/features/instructions-prompts-skills-and-agents.md) |
-| Connect external tools | [MCP setup](docs/features/mcp-stdio-tools.md) |
-| Enable Jev-native tools and protections | [Jev and internal tooling](docs/features/jev-and-internal-tooling.md) |
-| Fix a problem | [Troubleshooting](docs/features/troubleshooting.md) |
+| Install and run a first prompt | [Getting started](docs/user/getting-started.md) |
+| Learn the terminal interface | [Mission Control](docs/user/mission-control.md) |
+| Configure providers, models, or settings | [Providers and models](docs/user/providers-and-models.md), [Configuration](docs/user/configuration.md) |
+| Continue, compact, summarize, or export work | [Sessions and context](docs/user/sessions.md) |
+| Review changes and comments | [Review and history](docs/user/review-and-history.md) |
+| Customize agents or delegate work | [Customization](docs/user/customization.md), [Side agents and parallel work](docs/user/agents-and-delegation.md) |
+| Fix a problem | [Troubleshooting](docs/user/troubleshooting.md) |
 
-See [all feature guides and maintainer references](docs/features/README.md) for tools, hooks, themes, subagents, and development workflows.
+Need settings keys, limits, storage behavior, or implementation details? Use the [technical feature reference](docs/features/README.md).
 
 ## Safety
 

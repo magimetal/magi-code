@@ -1,6 +1,6 @@
 # Repeated setup benchmark
 
-Credential-free benchmark for issue #379. It compares startup settings work, repeated classic-prompt setup, ten identical provider overrides, and provider tool-body construction. Disk conversation snapshots and their hit benchmark have been removed; the context-cache numbers below are historical only.
+Credential-free benchmark for startup settings work, repeated classic-prompt setup, ten identical provider overrides, and provider tool-body construction.
 
 ## Run
 

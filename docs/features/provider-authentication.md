@@ -65,9 +65,6 @@ To save the model selection without storing a key:
 
 Use `/settings` → Models → **Refresh catalog**, then `/model anthropic/<model-name>` to select a cached model. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
 
-#### Migrating retired `claude-code` selections
-
-Claude Code subscription/OAuth support is retired. A stale `claude-code/<model>` selection fails rather than being remapped. Select `anthropic/<model>` and supply an Anthropic API key. Models and credentials are not migrated automatically; Claude Code OAuth/subscription credentials are not reused.
 
 ### Custom OpenAI-compatible providers
 
@@ -128,7 +125,7 @@ Cancelling before Saving preserves existing credentials and settings. Once durab
 
 Use `/fast on` or set global `agent.fast.enabled: true`. It defaults off, ignores project overrides, and applies to eligible primary turns, subagents, and manual or automatic blocking compaction, not session titles.
 
-Codex selects the exact catalog-advertised Fast tier id. Discovery reads `service_tiers` and legacy `additional_speed_tiers`, matching Fast display/name case-insensitively. Explicit tier metadata without Fast keeps the request Standard. Only missing tier metadata or a missing catalog entry permits the fallback: strictly normalized Codex GPT versions `>=5.4` use `fast`. Unsupported models/providers request no Fast tier.
+Codex selects the exact catalog-advertised Fast tier id, matching Fast display/name case-insensitively. Explicit tier metadata without Fast keeps the request Standard. When tier metadata or the catalog entry is missing, strictly normalized Codex GPT versions `>=5.4` use the `fast` fallback. Unsupported models/providers request no Fast tier.
 
 Codex OAuth Responses requests include a Codex-only `x-codex-routing-hint: model=<normalized-model>`, even with Fast off, unless it is invalid as an HTTP header value. With a selected Fast tier, it adds `;tier=<service-tier-id>` and the body includes the exact `service_tier`. The hint is not sent to catalogs or custom providers.
 
@@ -138,7 +135,7 @@ Fast is not an entitlement check or speed guarantee. The provider controls acces
 
 ## Response detail
 
-`providers.openai_responses.text_verbosity` accepts `low`, `medium`, or `high`. Codex uses it first, then legacy `providers.openai_codex.text_verbosity` (default `low`). Custom Responses providers never inherit the legacy value: they require the shared value plus both `use_responses_endpoint` and `supports_text_verbosity`. Otherwise they omit the field.
+`providers.openai_responses.text_verbosity` accepts `low`, `medium`, or `high`. Codex uses it directly. Custom Responses providers require this value plus `use_responses_endpoint: true` and `supports_text_verbosity: true`; otherwise they omit the field.
 
 Verbosity affects visible detail, output size, latency, and cost. It does not control reasoning effort, expose hidden/encrypted reasoning, control tool calls, or impose a hard output-token limit or exact answer length.
 

@@ -2,13 +2,9 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
-
 Use `AGENTS.md` for shared rules, prompt fragments for assistant guidance, primary-agent profiles for a persona, and skills for instructions loaded on demand. Paths below use the default `~/.magi-code`; setting `MC_HOME` relocates that user directory.
 
-## Details
-
-### Add project instructions
+## Add project instructions
 
 Startup reads, in order:
 
@@ -70,7 +66,6 @@ description: Deadpan tactical engineering assistant.
 You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.
 ```
 
-Runtime launch migrates the old `primary-agents` directory to `agents` only if `agents` does not exist. If both exist, both are preserved, but only `agents` is used; merge old profiles manually. Legacy directory symlinks are not followed. This migration is available for the next few releases, with no removal version set. See [configuration migration](configuration.md#files-validation-and-migration).
 
 Mission Control restores a valid `agent.primary_agent` from settings. Otherwise it starts with `Agent: None` and records a sanitized diagnostic for an invalid or unavailable saved ID. `Shift-Tab` cycles through None and valid profiles, immediately persisting only the ID or `null`.
 
@@ -92,7 +87,6 @@ Roots, from highest to lowest priority for duplicate names:
 1. Active cwd `.agents/skills`.
 2. Absolute `knowledge.skills.additional_paths` entries in settings; later entries win. Relative entries are skipped with diagnostics.
 3. `~/.magi-code/skills`.
-4. Legacy `~/.agents/skills`.
 
 The directory containing `SKILL.md` defines the skill name and `$skill-name` tag; frontmatter `name` cannot override it. Frontmatter `description` supplies provider-list metadata, not autocomplete insertion.
 

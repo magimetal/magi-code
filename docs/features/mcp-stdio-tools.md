@@ -2,9 +2,7 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
-
-Configure Model Context Protocol (MCP) tool servers so their tools appear beside built-in magi-code tools, then diagnose setup without provider credentials.
+Configure Model Context Protocol (MCP) servers so their tools appear beside magi-code's built-ins. You can diagnose setup without provider credentials.
 
 Supported transports:
 
@@ -65,11 +63,10 @@ Only global settings can approve servers. Project settings cannot approve themse
 
 Approval is tied only to the canonical source path and server name, not a definition fingerprint. Editing a definition at the same path and name retains approval; review those edits before the next launch.
 
-Old MCP definitions in `settings.json` (`capabilities.mcp` or legacy `mcp_servers`) are ignored. There is no automatic migration: move definitions into `.mcp.json` under `mcpServers`, then approve them with `/mcp`.
 
 | Field | Behavior |
 | --- | --- |
-| `type` | `stdio` (also the default when omitted) or `http`. Legacy `sse` is explicitly rejected. |
+| `type` | `stdio` (also the default when omitted) or `http`. |
 | `command` / `args` / `env` | Stdio only. Command is spawned directly. The child starts with `PATH` plus the Windows startup baseline, then receives the explicit `env` overlay. |
 | `url` | HTTP only. HTTPS required except explicit loopback HTTP (`localhost`, `127.0.0.0/8`, or `[::1]`). URL credentials and redirects are rejected. |
 | `headers` | HTTP only. Values support environment expansion. Static `Authorization` / `Proxy-Authorization` are mutually exclusive with `oauth`. |
@@ -80,7 +77,7 @@ Old MCP definitions in `settings.json` (`capabilities.mcp` or legacy `mcp_server
 
 Discovery parses every definition's structural fields, including server names, transport types, required fields, and JSON value types. Structural errors can block loading even for disabled servers. Only enabled entries expand environment references and validate runtime fields such as commands, URLs, headers, and timeouts. Missing environment variables in disabled entries do not block loading. Enabling through `/mcp` expands and validates the selected definition before saving approval; failure leaves the saved approval unchanged.
 
-For enabled entries, `${VAR}` and `${VAR:-default}` expand once while loading `command`, each argument, environment values, URL, and header values. A missing variable without a default fails configuration loading. Defaults apply to unset variables; an empty variable stays empty. Expansion is not recursive or shell evaluation. Use environment references rather than storing secrets in `.mcp.json`; the old `{env:VAR}` header syntax is not used.
+For enabled entries, `${VAR}` and `${VAR:-default}` expand once while loading `command`, each argument, environment values, URL, and header values. A missing variable without a default fails configuration loading. Defaults apply to unset variables; an empty variable stays empty. Expansion is not recursive or shell evaluation. Use environment references rather than storing secrets in `.mcp.json`.
 
 HTTP `timeout` bounds each request. Cancellation is checked before and around an HTTP request, but an in-flight blocking POST/body cannot be interrupted; `notifications/initialized` uses the same path. Stdio and pending-response waits remain cancellation-responsive.
 
@@ -179,7 +176,7 @@ Not supported yet:
 
 - Client Credentials OAuth grant.
 - Device Code OAuth grant.
-- Legacy pre-2025-03-26 SSE transport.
+- SSE transport other than Streamable HTTP response parsing.
 - WebSocket transport.
 - MCP resources, prompts, sampling, elicitation.
 - Live `tools/list_changed` route refresh.

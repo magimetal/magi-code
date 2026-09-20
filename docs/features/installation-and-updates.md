@@ -1,6 +1,6 @@
 # Installation and updates
 
-[Feature docs index](README.md) · [Repository README](../../README.md)
+[Getting started](../user/getting-started.md) · [Technical reference index](README.md) · [Repository README](../../README.md)
 
 ## Install and start
 
@@ -12,11 +12,7 @@ cargo --version
 cargo install magi-code --locked
 ```
 
-This installs the latest published version. To select the README's release explicitly:
-
-```sh
-cargo install magi-code --version 0.77.1 --locked
-```
+This installs the latest published release.
 
 Make sure Cargo's bin directory is on `PATH`, then launch from the repository you want to work in:
 

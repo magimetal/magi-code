@@ -13,6 +13,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Add a landing-page section for current Jev-native judgments, protections, and verification features.
+- Add task-oriented user guides, separate current technical contracts from historical records, and correct settings, provider, session, tool, and integration guidance.
+- Package the documentation landing page and user guides with the crate.
 
 ## [0.86.0] - 2026-09-19
 

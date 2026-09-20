@@ -1,8 +1,21 @@
-# Feature documentation
+# Technical feature reference
 
-[Repository README](../../README.md)
+[User guide](../user/README.md) · [Documentation home](../README.md) · [Repository README](../../README.md)
 
-Start with setup and everyday use. The reference guides cover exact settings, limits, and integration details.
+This reference defines exact settings, limits, storage behavior, integration contracts, and implementation details. For task-oriented setup and everyday use, start with the [user guide](../user/README.md).
+
+## User feature guides
+
+- [Providers and models](../user/providers-and-models.md)
+- [Configuration](../user/configuration.md)
+- [Sessions and context](../user/sessions.md)
+- [Review and history](../user/review-and-history.md)
+- [Customization](../user/customization.md)
+- [Side agents and parallel work](../user/agents-and-delegation.md)
+- [Tools and safety](../user/tools-and-safety.md)
+- [Integrations and automation](../user/integrations.md)
+- [Appearance and terminal features](../user/appearance.md)
+- [Troubleshooting](../user/troubleshooting.md)
 
 ## Getting started
 
@@ -44,12 +57,10 @@ Start with setup and everyday use. The reference guides cover exact settings, li
 - [CPU hotspot profiling](cpu-hotspot-profiling.md): collect and compare CPU measurements.
 - [Memory usage profiling](memory-usage-profiling.md): collect and compare memory measurements.
 - [Repeated setup benchmarks](repeated-setup-benchmarks.md): measure startup and repeated setup work.
-- [Application performance baseline (6 September 2026)](performance-baseline-2026-09-06.md): measured CPU, memory, and terminal-output latency, with website-ready data and limits.
-- [Mixed-card and massive-session measurements](performance-mixed-sessions-2026-09-06.md): real-session replay, mixed tools, 30,000-node stress tests, and loading limits.
-- [Historical records](../archive/index.md): past benchmarks and release acceptance evidence.
+- [Historical records](../archive/index.md): dated performance measurements, past benchmarks, and release acceptance evidence.
 
 ## Editing these docs
 
-Keep the README focused on first use. Put detailed behavior in the relevant guide, explain common tasks before reference details, and link instead of repeating instructions. Update the README only when the overview or getting-started steps change.
+Keep technical contracts here: exact behavior, settings, precedence, limits, storage, failure semantics, and source maps. Put task-oriented instructions under `docs/user/`, then link here for advanced detail instead of duplicating contracts.
 
-Keep examples free of real credentials, account ids, auth output, and private session data. Product scope and design decisions belong in [PRDs](../prd/) and [ADRs](../adr/).
+Keep examples free of real credentials, account ids, auth output, and private session data. Product scope and design decisions belong in [PRDs](../prd/) and [ADRs](../adr/). See the [documentation guide](../documentation-audit.md) for scope and review rules.

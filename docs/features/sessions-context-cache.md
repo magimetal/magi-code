@@ -2,13 +2,9 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
-
 Resume work, shorten provider context without losing local history, export a session, or remove old sessions. Paths use `~/.magi-code` by default; `MC_HOME` relocates that directory.
 
-## Details
-
-### Resume or start fresh
+## Resume or start fresh
 
 Use `magi-code --continue` for the latest eligible session, `--resume <SESSION_ID>` for a specific one, or `/new` for a fresh session. `--no-session` disables persistence and cannot be combined with attachment flags.
 
@@ -22,7 +18,7 @@ Local-only events (`hook_diagnostic`, `hook_lifecycle`, `context_cache`, `sessio
 
 Codex requests send a stable `session-id` and `thread-id` for the conversation. Child sessions use their own identities. The runtime retains a bounded server-issued `x-codex-turn-state` value only within one execution turn, including tool continuations and retries; new turns and account ownership changes do not inherit it. This improves routing consistency but cannot guarantee cache hits.
 
-New Codex `provider_stream_trace` records include `request_sequence` and `response_identity.cache`: attempt timing, a turn identifier, salted fingerprints of instructions/tools/input/configuration, routing-header presence, and whether the preceding attempt's complete input prefix and configuration were preserved. Fingerprints are comparable only within that turn; salts and raw routing values are never saved. These diagnostics remain local-only. Join the sequence to finalized usage in the same execution run to distinguish prefix changes from unexplained cache losses. A retry is an attempt, not an additional successful request. Old logs cannot supply these fields retroactively.
+Codex `provider_stream_trace` records include `request_sequence` and `response_identity.cache`: attempt timing, a turn identifier, salted fingerprints of instructions/tools/input/configuration, routing-header presence, and whether the preceding attempt's complete input prefix and configuration were preserved. Fingerprints are comparable only within that turn; salts and raw routing values are never saved. These diagnostics remain local-only. Join the sequence to finalized usage in the same execution run to distinguish prefix changes from unexplained cache losses. A retry is an attempt, not an additional successful request.
 
 ### Compact a long session
 
@@ -32,7 +28,7 @@ Summary instructions come from bundled `prompts/compact.md` or its user override
 
 On success, compaction copies the current JSONL byte-for-byte into an immutable `.history/<session-id>/` generation, then atomically replaces the active file with a checkpoint plus events appended after the bounded snapshot. Future requests use only the latest valid summary and later provider-visible events. Archives retain raw audit history but never supply normal replay, listing, or title reads. Repeated compaction rotates each active generation; `/new` instead starts a separate session.
 
-Compaction also checkpoints structured `execution_effects` independently of the generated summary. Dispatched tool results record bounded mutation-path evidence, including partial edits; counters and call/path samples survive subsequent restores and repeated compaction. Summarizers and resumed agents receive a separate recorded-evidence note: a clean working tree does not mean no edits occurred. This is an audit record, not permission enforcement or a filesystem sandbox. Shell calls are counted, but their side effects and whether a restore fully reverted them are not independently verified. Legacy or malformed evidence is marked incomplete, never treated as proof of no mutations. Full tool-call/result records remain in `.history`.
+Compaction also checkpoints structured `execution_effects` independently of the generated summary. Dispatched tool results record bounded mutation-path evidence, including partial edits; counters and call/path samples survive subsequent restores and repeated compaction. Summarizers and resumed agents receive a separate recorded-evidence note: a clean working tree does not mean no edits occurred. This is an audit record, not permission enforcement or a filesystem sandbox. Shell calls are counted, but their side effects and whether a restore fully reverted them are not independently verified. Invalid evidence is marked incomplete, never treated as proof of no mutations. Full tool-call/result records remain in `.history`.
 
 ### Configure automatic compaction
 
@@ -98,7 +94,7 @@ Recovery adds available partial assistant text plus `Continue` only to in-memory
 
 ### Export a session
 
-`/export` creates `$MC_HOME/exports/<session-id>-<UTC>[-N].zip` for the active persisted session. It is Unix-only in v1, accepts no arguments or custom destination, never overwrites, and has no import command. It neither changes the active session nor calls a provider.
+`/export` creates `$MC_HOME/exports/<session-id>-<UTC>[-N].zip` for the active persisted session on Unix. It accepts no arguments or custom destination, never overwrites, and has no import command. It neither changes the active session nor calls a provider.
 
 The ZIP contains byte-for-byte session JSONL, optional primary metadata, immutable compaction generations, referenced child JSONL/metadata/history, and `manifest.json` with sizes, SHA-256 digests, child relationships, and completeness warnings. Missing/unsafe optional descendants are omitted with bounded warnings; missing/unsafe primary data aborts. Session locks remain held through publication.
 
@@ -108,26 +104,26 @@ The archive is unencrypted and contains raw, potentially sensitive session, proj
 
 `/prune-sessions` uses 30 days; `/prune-sessions 7` uses seven. The argument must be a positive integer. Deletion is permanent for resume purposes. Mission Control rejects pruning during an active prompt/tool run.
 
-Manual pruning considers only regular top-level `*.jsonl` files with valid IDs. Age comes from the latest valid event timestamp, or mtime for empty/malformed legacy files. Files at or newer than the cutoff and live writer leases stay. It ignores directories, nested files, symlinks, other extensions, caches, auth/settings, and non-session data.
+Manual pruning considers only regular top-level `*.jsonl` files with valid IDs. Age comes from the latest valid event timestamp, or mtime when valid timestamps are unavailable. Files at or newer than the cutoff and live writer leases stay. It ignores directories, nested files, symlinks, other extensions, caches, auth/settings, and non-session data.
 
 After deleting primary data, pruning attempts its metadata sidecar, validated `.history` archive, checkpoint ledger, and unreferenced checkpoint blobs. Other ledgers' blobs stay. It continues after individual failures, reporting deleted/skipped-active/failed counts with bounded categories such as `permission_denied` or `not_found`, never raw paths, content, or OS error chains.
 
-Background cleanup uses `sessions.retention_days`; see [Configuration](configuration.md) to set or disable it. It is scheduled before TUI entry on an unjoined thread, may overlap startup, and never blocks readiness or fails startup. It reuses manual primary pruning, then removes old subagent JSONL by mtime and associated artifacts. It also retries old orphan sidecars/history/ledgers and unreferenced blobs. Fresh sessions, the active primary, and live writers stay; filesystem cleanup is best effort.
+Background cleanup uses `sessions.retention_days`; see [Configuration](configuration.md) to set or disable it. It runs before TUI entry on an unjoined thread, may overlap startup, and never blocks readiness or fails startup. It reuses manual primary pruning, then removes expired subagent JSONL and associated artifacts. Fresh sessions, the active primary, and live writers stay; filesystem cleanup is best effort.
 
-### Repair legacy permissions
+### Repair permissions
 
 ```sh
 magi-code sessions repair-permissions --dry-run
 magi-code sessions repair-permissions
 ```
 
-The command resolves `MC_HOME` first. Default mode prompts on a TTY; `--yes` applies non-interactively and conflicts with `--dry-run`. It repairs only recognized legacy objects, never recurses or follows links, and fails closed on unknown/unsafe entries. Inspect unsafe layouts manually. Windows permission repair is unsupported.
+The command resolves `MC_HOME` first. Default mode prompts on a TTY; `--yes` applies non-interactively and conflicts with `--dry-run`. It repairs only recognized session objects, never recurses or follows links, and fails closed on unknown or unsafe entries. Inspect those manually. Windows permission repair is unsupported.
 
 On Unix, session roots must be non-symlink, owner-private directories (`0700` or stricter). Primary JSONL and metadata must be owner-private regular files (`0600` or stricter) named from validated IDs. Opens use no-follow protection and bind objects to expected paths; unsafe owners, permissions, links, directories, or replacements are rejected rather than followed.
 
 ### File checkpoints
 
-`/changes` reads per-session ledgers under `~/.magi-code/checkpoints`. File rewind records sanitized target turns, relative paths, statuses, and counts, without file bytes, diffs, blob hashes, secret-looking paths, or denied paths. Older sessions without checkpoints still offer conversation rewind. See [restore controls and limits](commands-and-interfaces.md#maintain-sessions-and-restore-files).
+`/changes` reads per-session ledgers under `~/.magi-code/checkpoints`. File rewind records sanitized target turns, relative paths, statuses, and counts, without file bytes, diffs, blob hashes, secret-looking paths, or denied paths. See [restore controls and limits](commands-and-interfaces.md#maintain-sessions-and-restore-files).
 
 Conversation rewind writes a new JSONL session containing the prefix before the selected prompt; it never truncates the source. A local diagnostic records the source session and selected prompt for restoring the unsent draft on load. These fields are excluded from provider replay. Earlier checkpoint references are copied to the fork, sharing existing blobs. Session history and its usage records before the target are inherited; no provider request is made. If checkpoint copying or result recording fails, the error identifies the preserved fork; do not assume files were restored. Ordinary retention rules apply to both sessions.
 
@@ -137,6 +133,6 @@ Each ledger is ordered JSONL with serialized durable appends. Blobs synchronize 
 
 OpenAI Responses keeps bounded local metadata per HTTP attempt: requested model, optional reported `response.model` and `x-request-id`, attempt sequence, and outcome. It is excluded from replay, recent-context text, and cache keys. A normal first-attempt success is silent. Successful retry recovery emits one informational diagnostic, or one warning if any attempt reported a model mismatch; it is also persisted. Failed requests display only the terminal provider error. Reported models may be absent or differ across attempts and are not proof of routing correctness.
 
-Normal runs do not read or write diagnostic conversation snapshots under `~/.magi-code/cache`. Token counting and replay reuse stay in memory; old snapshot files are left untouched. This is separate from provider-side prompt caching, whose hits remain opportunistic.
+Normal runs keep token counting and replay reuse in memory rather than writing diagnostic conversation snapshots under `~/.magi-code/cache`. This is separate from provider-side prompt caching, whose hits remain opportunistic.
 
 Codex and custom-provider catalogs live at `cache/model-catalog/<provider>.json`. They contain sanitized model IDs/display metadata, never API keys, OAuth tokens, bearer headers, account IDs, or raw provider responses.

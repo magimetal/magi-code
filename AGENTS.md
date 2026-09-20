@@ -54,8 +54,8 @@ CI additionally checks the release profile, partitions tests, audits dependencie
 
 ## Documentation
 
-- `README.md` is an overview; detailed shipped behavior belongs in `docs/features/`. Source and tests resolve disagreements with historical plans, RFCs, and archived evidence.
-- For PRD/ADR names, templates, lifecycle, and synchronized indexes, follow `docs/prd/README.md` and `docs/adr/README.md`. Preserve superseded records and cross-link replacements; do not rewrite old decisions as current policy.
-- Use sanitized examples. Follow release and supply-chain procedures in their source documents rather than copying commands into more guides.
+- `README.md` is an overview. User workflows and practical configuration belong in `docs/user/`; exact contracts and limits belong in `docs/features/`. Source and tests resolve disagreements with historical plans, RFCs, and archived evidence.
+- For PRD/ADR names, templates, lifecycle, and synchronized indexes, follow `docs/prd/README.md` and `docs/adr/README.md`. Preserve superseded records and cross-link replacements; do not rewrite historical decisions as current policy.
+- Use sanitized examples. Keep current guidance free of upgrade history and compatibility notes; preserve that evidence in release notes, ADRs, and `docs/archive/`. Follow release and supply-chain procedures in their source documents rather than copying commands into more guides.
 
 Regenerate with `$generate-agent-docs --mode=update --filename=AGENTS.md --create-symlink=false`.

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Estimate potential tool-result token savings from stored sessions without changing live provider requests. This exploratory prototype still ships; production curated output compression and its setting have been removed.
+Estimate potential tool-result token savings from stored sessions without changing live provider requests.
 
 ## Run
 

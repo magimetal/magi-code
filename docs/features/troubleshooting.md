@@ -9,7 +9,7 @@ Paths below use `~/.magi-code` unless `MC_HOME` is set. Errors report the resolv
 - `cargo: command not found`: install Rust from <https://rustup.rs/> and restart your shell.
 - `magi-code: command not found`: run through Cargo, install with `cargo install --path . --locked`, or add `~/.cargo/bin` to `PATH`.
 - Alias runs in the wrong project: use `--manifest-path /absolute/path/to/magi-code/Cargo.toml` in the alias and keep the trailing `--` before CLI flags.
-- `rg: command not found`: no external search binary is required; `grep` and `ffgrep` use the native bounded engine.
+- `rg: command not found`: no external search binary is required; `grep` uses the native bounded engine.
 
 ## Auth and provider problems
 
@@ -19,12 +19,11 @@ Paths below use `~/.magi-code` unless `MC_HOME` is set. Errors report the resolv
 - `missing auth for provider 'openai'`: configure `openai` as a custom provider first, or select `openai-codex` after `/login openai-codex`.
 - `401`/`403` from Codex backend: token may be expired, scoped incorrectly, or from a mismatched account. Re-run `/login openai-codex`; do not paste tokens into logs.
 - Wrong provider selected: check CLI flags, environment variables, cwd `.magi-code/settings.json`, then global settings. See [Configuration](configuration.md).
-- Retired `claude-code` selection: stale selections fail; use `anthropic/<model>` and an Anthropic API key from `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth. No model/auth migration occurs, and Claude Code OAuth/subscription credentials are not reused.
 
 ## Session, context, and skill problems
 
 - Resume fails: verify the session id exists under `~/.magi-code/sessions`.
-- Broad session permissions on Unix: run `magi-code sessions repair-permissions --dry-run` to inspect eligibility, then run the command interactively or with `--yes`. It resolves `MC_HOME`, repairs only the validated existing legacy layout, never recurses or follows links, and fails closed on unsafe layouts; inspect those manually. Default confirmation requires TTYs.
+- Broad session permissions on Unix: run `magi-code sessions repair-permissions --dry-run` to inspect eligible repairs, then run the command interactively or with `--yes`. It resolves `MC_HOME`, never recurses or follows links, and fails closed on unsafe layouts. Default confirmation requires TTYs.
 - Broken skills: check that each `SKILL.md` is readable and located under a supported skill root.
 - Unexpected instructions: check both `~/.magi-code/AGENTS.md` and `AGENTS.md` in the directory where you launched `magi-code`.
 

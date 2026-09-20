@@ -125,10 +125,9 @@ Full skill content enters context only when the model calls `read` on `skill://<
 
 Skill root priority, highest last-write wins:
 
-1. legacy `~/.agents/skills`
-2. `$MC_HOME/skills`
-3. absolute configured `knowledge.skills.additional_paths` in listed order
-4. repo `.agents/skills`
+1. `$MC_HOME/skills`
+2. absolute configured `knowledge.skills.additional_paths` in listed order
+3. repo `.agents/skills`
 
 Discovery accepts direct `<skill>/SKILL.md` and one-level grouped `<group>/<skill>/SKILL.md` layouts.
 

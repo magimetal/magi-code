@@ -11,7 +11,7 @@
 - Prefer environment variables for short-lived tests and private `auth.json` for longer-lived use. On Unix, it must be owner-only (`0600` or stricter); CLI writes use `0600` and reject symlinked auth files before parsing.
 - Provider credentials authenticate assistant transport only, never Cargo, Git, or GitHub. The magi-code updater invokes `cargo install`; Cargo uses its own authentication.
 - `web` reads `EXA_API_KEY` only from the process environment for Exa search. URL open fetches directly without credentials. Active Codex search uses existing provider-keyed OAuth only at the Codex responses endpoint; credentials never cross backends and failures never fall back.
-- Set `MC_HOME` to isolate test config/state; otherwise files live under `~/.magi-code`. To inspect broad legacy session permissions, run `magi-code sessions repair-permissions --dry-run`. The repair never follows links or recurses and fails closed on unsafe layouts. See [Troubleshooting](troubleshooting.md#session-context-and-skill-problems).
+- Set `MC_HOME` to isolate test config/state; otherwise files live under `~/.magi-code`. To inspect broad session permissions, run `magi-code sessions repair-permissions --dry-run`. The repair never follows links or recurses and fails closed on unsafe layouts. See [Troubleshooting](troubleshooting.md#session-context-and-skill-problems).
 
 Codex refreshes OAuth before applicable use, performs network exchange outside auth locks, and rejects stale/competing refresh writes. Provider generations survive logout. See [Provider authentication](provider-authentication.md).
 
@@ -23,7 +23,7 @@ MCP names must be `mcp__<server>__<tool>`, at most 64 UTF-8 bytes total. Both co
 
 `web` URL open accepts only public HTTP(S): no auth, custom headers, cookies, bodies, redirects, JavaScript, or local/private destinations. Downloads are capped at 512 KiB, cached text at 40,000 bytes, and redacted output at 48 KiB. Resolved private, loopback, link-local, unspecified, and multicast IPs are rejected before network access; validated DNS addresses are pinned. URL open needs no Exa key. `read` rejects HTTP(S) targets.
 
-Non-Codex `web` search sends research queries to Exa and validates returned source URLs. Exa controls retrieval of search extracts; its DNS and redirects are not locally pinned. Direct URL open uses the protected local transport instead. Cached open makes no network requests. The removed browser/ax bridges no longer run subprocesses.
+Non-Codex `web` search sends research queries to Exa and validates returned source URLs. Exa controls retrieval of search extracts; its DNS and redirects are not locally pinned. Direct URL open uses the protected local transport instead. Cached open makes no network requests.
 
 `ast_grep` uses embedded native parsing, not a subprocess or external CLI, so it has no child-process environment profile.
 
