@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Add a landing-page section for current Jev-native judgments, protections, and verification features.
+
 ## [0.86.0] - 2026-09-19
 
 ### Added
