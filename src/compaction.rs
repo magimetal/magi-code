@@ -39,6 +39,7 @@ pub(crate) struct CompactionResult {
     pub(crate) requested_service_tier: Option<String>,
     pub(crate) fast_outcome: crate::fast::FastOutcome,
     pub(crate) rotation_warning: Option<String>,
+    pub(crate) verification_outcome: Option<String>,
 }
 
 pub(crate) fn compaction_success_message(result: &CompactionResult) -> String {
@@ -294,6 +295,7 @@ fn compact_session_with_provider_and_timeout_inner(
             }
         }
     };
+    let verification_outcome = crate::compaction_verification::display_outcome(&gate_result);
     let rotation_warning =
         match crate::sessions::record_session_compaction_at_byte_offset_with_snapshot_and_gate(
             run.session,
@@ -325,6 +327,7 @@ fn compact_session_with_provider_and_timeout_inner(
         requested_service_tier,
         fast_outcome,
         rotation_warning,
+        verification_outcome,
     }))
 }
 

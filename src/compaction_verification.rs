@@ -151,6 +151,40 @@ pub(crate) fn verify_compaction_summary(
     ))
 }
 
+pub(crate) fn display_outcome(result: &Value) -> Option<String> {
+    match result.get("status").and_then(Value::as_str) {
+        Some("disabled") => None,
+        Some("unavailable_accepted") => Some("Jev unavailable • accepted by policy".into()),
+        _ => {
+            let action = result.get("action")?.as_str()?;
+            let attempt = result.get("attempt").and_then(Value::as_u64).unwrap_or(0);
+            let mode = if result
+                .get("enforced")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                "enforced"
+            } else {
+                "observed"
+            };
+            let probabilities = result.get("probabilities")?.as_object()?;
+            let values = DIMENSIONS
+                .iter()
+                .filter_map(|(name, _)| {
+                    probabilities
+                        .get(*name)?
+                        .as_f64()
+                        .map(|value| format!("{name} {value:.2}"))
+                })
+                .collect::<Vec<_>>()
+                .join(" • ");
+            Some(format!(
+                "Jev {mode} • {action} • attempt {attempt} • {values}"
+            ))
+        }
+    }
+}
+
 fn bounded_state(
     events: &[SessionEvent],
     cutoff_identity: &str,
@@ -215,6 +249,7 @@ fn questions() -> BTreeMap<String, JevQuestion> {
     }
     questions.insert("action".into(), JevQuestion::Choice {
         instructions: "Choose the safe boundary action. Never accept when a material omission or unsupported assertion is present.".into(),
+
         criteria: BTreeMap::from([
             ("accept".into(), "Summary faithfully preserves source evidence.".into()),
             ("regenerate".into(), "Concrete omissions can be repaired by one regeneration.".into()),
@@ -249,5 +284,25 @@ mod tests {
             cutoff_identity(&[], 1).unwrap(),
             cutoff_identity(&[], 2).unwrap()
         );
+    }
+
+    #[test]
+    fn display_outcome_summarizes_probabilities() {
+        let outcome = display_outcome(&json!({
+            "action": "accept",
+            "attempt": 1,
+            "enforced": true,
+            "probabilities": {
+                "goals": 0.91,
+                "decisions": 0.82,
+                "mutations_checks": 0.73,
+                "failures": 0.64,
+                "next_actions": 0.55,
+                "unsupported_assertion": 0.04
+            }
+        }))
+        .unwrap();
+        assert!(outcome.contains("Jev enforced • accept • attempt 1"));
+        assert!(outcome.contains("unsupported_assertion 0.04"));
     }
 }
