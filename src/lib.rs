@@ -7,6 +7,7 @@ mod checkpoints;
 mod cli;
 mod commands;
 mod compaction;
+mod compaction_verification;
 pub mod config;
 pub mod context;
 mod diff_review;

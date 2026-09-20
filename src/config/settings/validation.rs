@@ -58,6 +58,19 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
         settings.jev.enabled || !completion.enabled,
         "internal_tooling.jev.completion_verification.enabled requires internal_tooling.jev.enabled"
     );
+    let compaction = &settings.jev.compaction_verification;
+    anyhow::ensure!(
+        (0.0..=1.0).contains(&compaction.threshold),
+        "internal_tooling.jev.compaction_verification.threshold must be between 0 and 1"
+    );
+    anyhow::ensure!(
+        compaction.max_state_bytes > 0,
+        "internal_tooling.jev.compaction_verification.max_state_bytes must be positive"
+    );
+    anyhow::ensure!(
+        settings.jev.enabled || !compaction.enabled,
+        "internal_tooling.jev.compaction_verification.enabled requires internal_tooling.jev.enabled"
+    );
 
     anyhow::ensure!(
         settings.jev.prompt_injection_protection.max_assessed_bytes > 0,

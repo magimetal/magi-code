@@ -1,6 +1,45 @@
 {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Settings",
+  "type": "object",
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/AgentSettingsSchema"
+    },
+    "automation": {
+      "$ref": "#/$defs/AutomationSettingsSchema"
+    },
+    "capabilities": {
+      "$ref": "#/$defs/CapabilitiesSettingsSchema"
+    },
+    "interface": {
+      "$ref": "#/$defs/InterfaceSettingsSchema"
+    },
+    "internal_tooling": {
+      "$ref": "#/$defs/InternalToolingSettingsSchema"
+    },
+    "knowledge": {
+      "$ref": "#/$defs/KnowledgeSettingsSchema"
+    },
+    "providers": {
+      "$ref": "#/$defs/ProvidersSettingsSchema"
+    },
+    "schema_version": {
+      "type": "integer",
+      "format": "uint64",
+      "maximum": 2,
+      "minimum": 2
+    },
+    "sessions": {
+      "$ref": "#/$defs/SessionsSettingsSchema"
+    }
+  },
+  "required": [
+    "schema_version"
+  ],
   "$defs": {
     "AgentSettingsSchema": {
+      "type": "object",
       "properties": {
         "compaction": {
           "$ref": "#/$defs/CompactionSettings",
@@ -26,11 +65,11 @@
           "default": {}
         },
         "primary_agent": {
-          "default": null,
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         },
         "reminders": {
           "$ref": "#/$defs/TtsrSettings",
@@ -49,17 +88,17 @@
             "auto_start": false
           }
         }
-      },
-      "type": "object"
+      }
     },
     "AgentSubagentsSettingsSchema": {
+      "type": "object",
       "properties": {
         "disabled": {
+          "type": "array",
           "default": [],
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         },
         "execution": {
           "$ref": "#/$defs/SubagentsToolSettings",
@@ -69,25 +108,25 @@
           }
         },
         "schema_validation_max_retries": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
         }
-      },
-      "type": "object"
+      }
     },
     "AnthropicCacheTtl": {
+      "type": "string",
       "enum": [
         "5m",
         "1h"
-      ],
-      "type": "string"
+      ]
     },
     "AnthropicProviderSettingsSchema": {
+      "type": "object",
       "properties": {
         "cache_ttl": {
           "anyOf": [
@@ -100,10 +139,10 @@
           ],
           "default": null
         }
-      },
-      "type": "object"
+      }
     },
     "AppearanceSettings": {
+      "type": "object",
       "properties": {
         "reduced_motion": {
           "type": "boolean"
@@ -111,66 +150,66 @@
         "theme": {
           "type": "string"
         }
-      },
-      "type": "object"
+      }
     },
     "AstGrepToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     },
     "AutoCompactionSettings": {
+      "type": "object",
       "properties": {
         "enabled": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "max_compactions_per_run": {
-          "default": 4,
           "description": "Maximum automatic compactions per run. When omitted, the effective runtime default is 4. Set to 0 to remove only this per-run compaction-count cap.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint8",
+          "default": 4,
+          "maximum": 255,
+          "minimum": 0
         },
         "threshold_percent": {
-          "default": 80,
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint8",
+          "default": 80,
+          "maximum": 255,
+          "minimum": 0
         },
         "threshold_tokens": {
-          "format": "uint64",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
-      },
-      "type": "object"
+      }
     },
     "AutocompleteSettingsSchema": {
+      "type": "object",
       "properties": {
         "respects_gitignore": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     },
     "AutomationSettingsSchema": {
+      "type": "object",
       "properties": {
         "hooks": {
           "$ref": "#/$defs/HookSettings",
@@ -199,27 +238,27 @@
           "$ref": "#/$defs/IntegrationsSettings",
           "default": {}
         }
-      },
-      "type": "object"
+      }
     },
     "BashProtectionFailurePolicy": {
+      "type": "string",
       "enum": [
         "auto_approve",
         "auto_deny"
-      ],
-      "type": "string"
+      ]
     },
     "BashProtectionLevel": {
+      "type": "string",
       "enum": [
         "permissive",
         "relaxed",
         "balanced",
         "cautious",
         "strict"
-      ],
-      "type": "string"
+      ]
     },
     "BashProtectionSettings": {
+      "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -232,23 +271,23 @@
           "$ref": "#/$defs/BashProtectionLevel",
           "default": "relaxed"
         }
-      },
-      "type": "object"
+      }
     },
     "BashToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "shell_expansion": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     },
     "CapabilitiesSettingsSchema": {
+      "type": "object",
       "properties": {
         "lsp": {
           "$ref": "#/$defs/LspSettings",
@@ -260,22 +299,22 @@
           }
         },
         "mcp_approvals": {
+          "type": "object",
           "additionalProperties": {
+            "type": "object",
             "additionalProperties": {
               "type": "boolean"
-            },
-            "type": "object"
+            }
           },
-          "default": {},
-          "type": "object"
+          "default": {}
         },
         "tools": {
           "$ref": "#/$defs/ToolCapabilitiesSettingsSchema"
         }
-      },
-      "type": "object"
+      }
     },
     "CompactionSettings": {
+      "type": "object",
       "properties": {
         "auto": {
           "$ref": "#/$defs/AutoCompactionSettings"
@@ -292,17 +331,50 @@
             "null"
           ]
         }
-      },
-      "type": "object"
+      }
     },
-    "CompletionVerificationFailurePolicy": {
+    "CompactionVerificationFailurePolicy": {
+      "type": "string",
       "enum": [
         "accept_with_warning",
         "reject_with_warning"
-      ],
-      "type": "string"
+      ]
+    },
+    "CompactionVerificationSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "enforcement_enabled": {
+          "type": "boolean"
+        },
+        "failure_policy": {
+          "$ref": "#/$defs/CompactionVerificationFailurePolicy",
+          "default": "accept_with_warning"
+        },
+        "max_state_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 65536,
+          "minimum": 0
+        },
+        "threshold": {
+          "type": "number",
+          "format": "double",
+          "default": 0.7
+        }
+      }
+    },
+    "CompletionVerificationFailurePolicy": {
+      "type": "string",
+      "enum": [
+        "accept_with_warning",
+        "reject_with_warning"
+      ]
     },
     "CompletionVerificationSettings": {
+      "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -315,89 +387,89 @@
           "default": "accept_with_warning"
         },
         "max_continuations": {
-          "default": 1,
+          "type": "integer",
           "format": "uint8",
+          "default": 1,
           "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+          "minimum": 0
         },
         "max_state_bytes": {
-          "default": 32768,
+          "type": "integer",
           "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "default": 32768,
+          "minimum": 0
         },
         "threshold": {
-          "default": 0.7,
+          "type": "number",
           "format": "double",
-          "type": "number"
+          "default": 0.7
         }
-      },
-      "type": "object"
+      }
     },
     "ContextBudget": {
+      "type": "object",
       "properties": {
         "enabled": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "keep_recent_tokens": {
-          "default": 20000,
+          "type": "integer",
           "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "default": 20000,
+          "minimum": 0
         },
         "max_tokens": {
-          "default": 128000,
+          "type": "integer",
           "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "default": 128000,
+          "minimum": 0
         },
         "model_overrides": {
+          "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/ContextBudgetOverride"
-          },
-          "type": "object"
+          }
         },
         "reserve_tokens": {
-          "default": 16384,
+          "type": "integer",
           "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "default": 16384,
+          "minimum": 0
         }
-      },
-      "type": "object"
+      }
     },
     "ContextBudgetOverride": {
+      "type": "object",
       "properties": {
         "keep_recent_tokens": {
-          "format": "uint",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint",
+          "minimum": 0
         },
         "max_tokens": {
-          "format": "uint",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint",
+          "minimum": 0
         },
         "reserve_tokens": {
-          "format": "uint",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint",
+          "minimum": 0
         }
-      },
-      "type": "object"
+      }
     },
     "CustomProviderConfig": {
+      "type": "object",
       "properties": {
         "api_key_env_var": {
           "type": [
@@ -409,10 +481,10 @@
           "type": "string"
         },
         "extra_models": {
+          "type": "array",
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         },
         "fast_mode": {
           "anyOf": [
@@ -437,31 +509,32 @@
           "$ref": "#/$defs/CustomReasoningProtocol"
         },
         "request_headers": {
+          "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/CustomProviderHeaderValue"
-          },
-          "type": "object"
+          }
         },
         "supports_text_verbosity": {
           "type": "boolean"
         },
         "use_responses_endpoint": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
       },
       "required": [
         "label",
         "base_url"
-      ],
-      "type": "object"
+      ]
     },
     "CustomProviderFastMode": {
+      "type": "object",
       "properties": {
         "models": {
+          "type": "array",
           "items": {
-            "pattern": "^\\S{1,200}$",
-            "type": "string"
+            "type": "string",
+            "pattern": "^\\S{1,200}$"
           },
           "maxItems": 64,
           "minItems": 1,
@@ -480,99 +553,98 @@
               }
             }
           ],
-          "type": "array",
           "uniqueItems": true
         },
         "service_tier": {
-          "pattern": "^\\s*[A-Za-z0-9_.-]{1,64}\\s*$",
-          "type": "string"
+          "type": "string",
+          "pattern": "^\\s*[A-Za-z0-9_.-]{1,64}\\s*$"
         }
       },
       "required": [
         "service_tier",
         "models"
-      ],
-      "type": "object"
+      ]
     },
     "CustomProviderHeaderValue": {
       "oneOf": [
         {
+          "type": "object",
           "properties": {
             "source": {
-              "const": "conversation_id",
-              "type": "string"
+              "type": "string",
+              "const": "conversation_id"
             }
           },
           "required": [
             "source"
-          ],
-          "type": "object"
+          ]
         }
       ]
     },
     "CustomReasoningProtocol": {
+      "type": "string",
       "enum": [
         "gpt-like",
         "anthropic-like"
-      ],
-      "type": "string"
+      ]
     },
     "FastSettings": {
+      "type": "object",
       "properties": {
         "enabled": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         }
-      },
-      "type": "object"
+      }
     },
     "FindToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     },
     "GrepToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     },
     "HashEditToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     },
     "HerdrSettings": {
-      "additionalProperties": true,
+      "type": "object",
       "properties": {
         "enabled": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         }
       },
-      "type": "object"
+      "additionalProperties": true
     },
     "HookDefinition": {
+      "type": "object",
       "properties": {
         "command": {
           "type": "string"
         },
         "exclude_tools": {
+          "type": "array",
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         },
         "failure_policy": {
           "anyOf": [
@@ -585,10 +657,10 @@
           ]
         },
         "include_tools": {
+          "type": "array",
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         },
         "label": {
           "type": [
@@ -613,92 +685,92 @@
           ]
         },
         "provider_context_max_bytes": {
-          "format": "uint",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint",
+          "minimum": 0
         },
         "stderr_max_bytes": {
-          "format": "uint",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint",
+          "minimum": 0
         },
         "stdout_max_bytes": {
-          "format": "uint",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint",
+          "minimum": 0
         },
         "timeout_seconds": {
-          "format": "uint64",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
         "command"
-      ],
-      "type": "object"
+      ]
     },
     "HookFailurePolicy": {
+      "type": "string",
       "enum": [
         "ignore",
         "warn",
         "block",
         "fail"
-      ],
-      "type": "string"
+      ]
     },
     "HookPayloadMode": {
+      "type": "string",
       "enum": [
         "redacted",
         "full"
-      ],
-      "type": "string"
+      ]
     },
     "HookSettings": {
+      "type": "object",
       "properties": {
         "after_assistant": {
+          "type": "array",
           "default": [],
           "items": {
             "$ref": "#/$defs/HookDefinition"
-          },
-          "type": "array"
+          }
         },
         "after_reasoning": {
+          "type": "array",
           "default": [],
           "items": {
             "$ref": "#/$defs/HookDefinition"
-          },
-          "type": "array"
+          }
         },
         "after_tool": {
+          "type": "array",
           "default": [],
           "items": {
             "$ref": "#/$defs/HookDefinition"
-          },
-          "type": "array"
+          }
         },
         "before_tool": {
+          "type": "array",
           "default": [],
           "items": {
             "$ref": "#/$defs/HookDefinition"
-          },
-          "type": "array"
+          }
         },
         "enabled": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "failure_policy": {
           "$ref": "#/$defs/HookFailurePolicy",
@@ -717,53 +789,53 @@
           "default": "redacted"
         },
         "provider_context_injection": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "provider_context_max_bytes": {
-          "default": 4096,
+          "type": "integer",
           "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "default": 4096,
+          "minimum": 0
         },
         "show_in_tui": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "stderr_max_bytes": {
-          "default": 8192,
+          "type": "integer",
           "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "default": 8192,
+          "minimum": 0
         },
         "stdout_max_bytes": {
-          "default": 8192,
+          "type": "integer",
           "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "default": 8192,
+          "minimum": 0
         },
         "timeout_seconds": {
-          "default": 5,
+          "type": "integer",
           "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+          "default": 5,
+          "minimum": 0
         }
-      },
-      "type": "object"
+      }
     },
     "HumanizeProtectionFailurePolicy": {
+      "type": "string",
       "enum": [
         "auto_approve",
         "auto_deny"
-      ],
-      "type": "string"
+      ]
     },
     "HumanizeProtectionSettings": {
+      "type": "object",
       "properties": {
         "content_threshold": {
-          "default": 0.7,
+          "type": "number",
           "format": "double",
-          "type": "number"
+          "default": 0.7
         },
         "enabled": {
           "type": "boolean"
@@ -773,103 +845,103 @@
           "default": "auto_deny"
         },
         "humanized_threshold": {
-          "default": 0.65,
+          "type": "number",
           "format": "double",
-          "type": "number"
+          "default": 0.65
         }
-      },
-      "type": "object"
+      }
     },
     "InjectedContentSettings": {
+      "type": "object",
       "properties": {
         "show_in_activity_tree": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "show_in_transcript": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "style": {
           "$ref": "#/$defs/InjectedContentStyle",
           "default": "content"
         }
-      },
-      "type": "object"
+      }
     },
     "InjectedContentStyle": {
+      "type": "string",
       "enum": [
         "content",
         "metadata"
-      ],
-      "type": "string"
+      ]
     },
     "InstructionsSettings": {
-      "additionalProperties": true,
+      "type": "object",
       "properties": {
         "additional_markdown_paths": {
+          "type": "array",
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         },
         "subdir_discovery": {
           "type": "boolean"
         }
       },
-      "type": "object"
+      "additionalProperties": true
     },
     "IntegrationsSettings": {
-      "additionalProperties": true,
+      "type": "object",
       "properties": {
         "herdr": {
           "$ref": "#/$defs/HerdrSettings"
         }
       },
-      "type": "object"
+      "additionalProperties": true
     },
     "InterfaceSettingsSchema": {
+      "type": "object",
       "properties": {
         "appearance": {
           "$ref": "#/$defs/AppearanceSettings",
           "default": {}
         },
         "no_color": {
-          "default": null,
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "default": null
         },
         "tui": {
           "$ref": "#/$defs/InterfaceTuiSettingsSchema"
         }
-      },
-      "type": "object"
+      }
     },
     "InterfaceTuiSettingsSchema": {
+      "type": "object",
       "properties": {
         "autocomplete": {
           "$ref": "#/$defs/AutocompleteSettingsSchema"
         },
         "show_panel_on_startup": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "subagent_card_rows": {
-          "default": null,
-          "format": "uint",
-          "maximum": 50,
-          "minimum": 1,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint",
+          "default": null,
+          "maximum": 50,
+          "minimum": 1
         }
-      },
-      "type": "object"
+      }
     },
     "InternalToolingSettingsSchema": {
+      "type": "object",
       "properties": {
         "jev": {
           "$ref": "#/$defs/JevSettings",
@@ -878,6 +950,11 @@
             "bash_protection": {
               "failure_policy": "auto_approve",
               "protection_level": "relaxed"
+            },
+            "compaction_verification": {
+              "failure_policy": "accept_with_warning",
+              "max_state_bytes": 65536,
+              "threshold": 0.7
             },
             "completion_verification": {
               "failure_policy": "accept_with_warning",
@@ -900,18 +977,18 @@
             }
           }
         }
-      },
-      "type": "object"
+      }
     },
     "JevAgentToolSettings": {
+      "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean"
         }
-      },
-      "type": "object"
+      }
     },
     "JevSettings": {
+      "type": "object",
       "properties": {
         "agent_tool": {
           "$ref": "#/$defs/JevAgentToolSettings",
@@ -922,6 +999,14 @@
           "default": {
             "failure_policy": "auto_approve",
             "protection_level": "relaxed"
+          }
+        },
+        "compaction_verification": {
+          "$ref": "#/$defs/CompactionVerificationSettings",
+          "default": {
+            "failure_policy": "accept_with_warning",
+            "max_state_bytes": 65536,
+            "threshold": 0.7
           }
         },
         "completion_verification": {
@@ -955,10 +1040,10 @@
             ]
           }
         }
-      },
-      "type": "object"
+      }
     },
     "KnowledgeSettingsSchema": {
+      "type": "object",
       "properties": {
         "instructions": {
           "$ref": "#/$defs/InstructionsSettings",
@@ -968,92 +1053,92 @@
           "$ref": "#/$defs/SkillsSettings",
           "default": {}
         }
-      },
-      "type": "object"
+      }
     },
     "ListFilesToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     },
     "LspServerConfig": {
+      "type": "object",
       "properties": {
         "args": {
+          "type": "array",
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         },
         "command": {
           "type": "string"
         },
         "enabled": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
       },
       "required": [
         "command"
-      ],
-      "type": "object"
+      ]
     },
     "LspSettings": {
+      "type": "object",
       "properties": {
         "diagnostics_wait_ms": {
-          "default": 2000,
+          "type": "integer",
           "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+          "default": 2000,
+          "minimum": 0
         },
         "enabled": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "idle_shutdown_minutes": {
-          "default": 10,
+          "type": "integer",
           "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+          "default": 10,
+          "minimum": 0
         },
         "inject_diagnostics_on_edit": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "servers": {
+          "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/LspServerConfig"
-          },
-          "type": "object"
+          }
         }
-      },
-      "type": "object"
+      }
     },
     "MagiControlToolSettings": {
+      "type": "object",
       "properties": {
         "compact": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     },
     "ModelsSettings": {
-      "additionalProperties": true,
+      "type": "object",
       "properties": {
         "disabled": {
+          "type": "array",
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         }
       },
-      "type": "object"
+      "additionalProperties": true
     },
     "OpenAiCodexSettings": {
+      "type": "object",
       "properties": {
         "experimental_reasoning_updates": {
           "description": "Unverified Codex support; disabled unless explicitly requested.",
@@ -1063,10 +1148,10 @@
           "$ref": "#/$defs/TextVerbosity",
           "default": "low"
         }
-      },
-      "type": "object"
+      }
     },
     "OpenAiResponsesSettings": {
+      "type": "object",
       "properties": {
         "text_verbosity": {
           "anyOf": [
@@ -1078,141 +1163,7 @@
             }
           ]
         }
-      },
-      "type": "object"
-    },
-    "PromptInjectionFailurePolicy": {
-      "enum": [
-        "annotate",
-        "quarantine"
-      ],
-      "type": "string"
-    },
-    "PromptInjectionProtectionLevel": {
-      "enum": [
-        "permissive",
-        "relaxed",
-        "balanced",
-        "cautious",
-        "strict"
-      ],
-      "type": "string"
-    },
-    "PromptInjectionProtectionSettings": {
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "enforcement_enabled": {
-          "type": "boolean"
-        },
-        "failure_policy": {
-          "$ref": "#/$defs/PromptInjectionFailurePolicy",
-          "default": "quarantine"
-        },
-        "max_assessed_bytes": {
-          "default": 32768,
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "protection_level": {
-          "$ref": "#/$defs/PromptInjectionProtectionLevel",
-          "default": "balanced"
-        }
-      },
-      "type": "object"
-    },
-    "ProviderStreamSettings": {
-      "properties": {
-        "semantic_progress_timeout_seconds": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "subagent_semantic_progress_timeout_seconds": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "ProvidersSettingsSchema": {
-      "properties": {
-        "anthropic": {
-          "$ref": "#/$defs/AnthropicProviderSettingsSchema"
-        },
-        "catalog": {
-          "$ref": "#/$defs/ModelsSettings",
-          "default": {}
-        },
-        "custom": {
-          "additionalProperties": {
-            "$ref": "#/$defs/CustomProviderConfig"
-          },
-          "default": {},
-          "type": "object"
-        },
-        "openai_codex": {
-          "$ref": "#/$defs/OpenAiCodexSettings",
-          "default": {
-            "text_verbosity": "low"
-          }
-        },
-        "openai_responses": {
-          "$ref": "#/$defs/OpenAiResponsesSettings",
-          "default": {}
-        },
-        "streaming": {
-          "$ref": "#/$defs/ProviderStreamSettings",
-          "default": {}
-        }
-      },
-      "type": "object"
-    },
-    "ReadToolSettings": {
-      "properties": {
-        "absolute_paths": {
-          "default": true,
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    "SelectedModelSettings": {
-      "additionalProperties": true,
-      "properties": {
-        "model": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "provider": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "thinking_level": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ThinkingLevel"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "type": "object"
+      }
     },
     "PromptInjectionFailurePolicy": {
       "type": "string",
@@ -1256,20 +1207,112 @@
         },
         "tools": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
           "default": [
             "web"
-          ]
+          ],
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
+    "ProviderStreamSettings": {
+      "type": "object",
+      "properties": {
+        "semantic_progress_timeout_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "subagent_semantic_progress_timeout_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
+    },
+    "ProvidersSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "anthropic": {
+          "$ref": "#/$defs/AnthropicProviderSettingsSchema"
+        },
+        "catalog": {
+          "$ref": "#/$defs/ModelsSettings",
+          "default": {}
+        },
+        "custom": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CustomProviderConfig"
+          },
+          "default": {}
+        },
+        "openai_codex": {
+          "$ref": "#/$defs/OpenAiCodexSettings",
+          "default": {
+            "text_verbosity": "low"
+          }
+        },
+        "openai_responses": {
+          "$ref": "#/$defs/OpenAiResponsesSettings",
+          "default": {}
+        },
+        "streaming": {
+          "$ref": "#/$defs/ProviderStreamSettings",
+          "default": {}
+        }
+      }
+    },
+    "ReadToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "SelectedModelSettings": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thinking_level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThinkingLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
     "SessionTitleSettings": {
+      "type": "object",
       "properties": {
         "enabled": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "model": {
           "type": [
@@ -1283,16 +1326,16 @@
             "null"
           ]
         }
-      },
-      "type": "object"
+      }
     },
     "SessionsSettingsSchema": {
+      "type": "object",
       "properties": {
         "retention_days": {
-          "default": 30,
+          "type": "integer",
           "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+          "default": 30,
+          "minimum": 0
         },
         "titles": {
           "$ref": "#/$defs/SessionTitleSettings",
@@ -1300,10 +1343,10 @@
             "enabled": false
           }
         }
-      },
-      "type": "object"
+      }
     },
     "SideAgentSettings": {
+      "type": "object",
       "properties": {
         "model": {
           "type": [
@@ -1317,49 +1360,49 @@
             "null"
           ]
         }
-      },
-      "type": "object"
+      }
     },
     "SkillsSettings": {
-      "additionalProperties": true,
+      "type": "object",
       "properties": {
         "additional_paths": {
+          "type": "array",
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         },
         "disabled": {
+          "type": "array",
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         }
       },
-      "type": "object"
+      "additionalProperties": true
     },
     "SubagentsToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "max_depth": {
-          "default": 2,
+          "type": "integer",
           "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+          "default": 2,
+          "minimum": 0
         }
-      },
-      "type": "object"
+      }
     },
     "SummarizerSettings": {
       "description": "Independent session summarizer options; omitted selection fields inherit at runtime.",
+      "type": "object",
       "properties": {
         "auto_start": {
-          "default": false,
           "description": "Enable the summarizer automatically for each session.",
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "model": {
           "type": [
@@ -1390,18 +1433,18 @@
             }
           ]
         }
-      },
-      "type": "object"
+      }
     },
     "TextVerbosity": {
+      "type": "string",
       "enum": [
         "low",
         "medium",
         "high"
-      ],
-      "type": "string"
+      ]
     },
     "ThinkingLevel": {
+      "type": "string",
       "enum": [
         "default",
         "low",
@@ -1409,10 +1452,10 @@
         "high",
         "x_high",
         "max"
-      ],
-      "type": "string"
+      ]
     },
     "ToolCapabilitiesSettingsSchema": {
+      "type": "object",
       "properties": {
         "ast_grep": {
           "$ref": "#/$defs/AstGrepToolSettings",
@@ -1428,11 +1471,11 @@
           }
         },
         "disabled": {
+          "type": "array",
           "default": [],
           "items": {
             "type": "string"
-          },
-          "type": "array"
+          }
         },
         "find": {
           "$ref": "#/$defs/FindToolSettings",
@@ -1480,10 +1523,10 @@
             "absolute_paths": true
           }
         }
-      },
-      "type": "object"
+      }
     },
     "TtsrRuleSetting": {
+      "type": "object",
       "properties": {
         "pattern": {
           "type": "string"
@@ -1495,34 +1538,34 @@
       "required": [
         "pattern",
         "reminder"
-      ],
-      "type": "object"
+      ]
     },
     "TtsrSettings": {
+      "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean"
         },
         "rules": {
+          "type": "array",
           "items": {
             "$ref": "#/$defs/TtsrRuleSetting"
-          },
-          "type": "array"
+          }
         }
-      },
-      "type": "object"
+      }
     },
     "ViewImageToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "max_image_bytes": {
-          "default": 5242880,
+          "type": "integer",
           "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+          "default": 5242880,
+          "minimum": 0
         },
         "vision_model": {
           "anyOf": [
@@ -1534,10 +1577,10 @@
             }
           ]
         }
-      },
-      "type": "object"
+      }
     },
     "ViewImageVisionModelSettings": {
+      "type": "object",
       "properties": {
         "model": {
           "type": "string"
@@ -1549,55 +1592,16 @@
       "required": [
         "provider",
         "model"
-      ],
-      "type": "object"
+      ]
     },
     "WriteToolSettings": {
+      "type": "object",
       "properties": {
         "absolute_paths": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
-      },
-      "type": "object"
+      }
     }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "properties": {
-    "agent": {
-      "$ref": "#/$defs/AgentSettingsSchema"
-    },
-    "automation": {
-      "$ref": "#/$defs/AutomationSettingsSchema"
-    },
-    "capabilities": {
-      "$ref": "#/$defs/CapabilitiesSettingsSchema"
-    },
-    "interface": {
-      "$ref": "#/$defs/InterfaceSettingsSchema"
-    },
-    "internal_tooling": {
-      "$ref": "#/$defs/InternalToolingSettingsSchema"
-    },
-    "knowledge": {
-      "$ref": "#/$defs/KnowledgeSettingsSchema"
-    },
-    "providers": {
-      "$ref": "#/$defs/ProvidersSettingsSchema"
-    },
-    "schema_version": {
-      "format": "uint64",
-      "maximum": 2,
-      "minimum": 2,
-      "type": "integer"
-    },
-    "sessions": {
-      "$ref": "#/$defs/SessionsSettingsSchema"
-    }
-  },
-  "required": [
-    "schema_version"
-  ],
-  "title": "Settings",
-  "type": "object"
+  }
 }

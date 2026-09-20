@@ -91,7 +91,7 @@ impl MissionControlState {
                     source: ContextUsageSource::FallbackEstimate,
                     request_sequence: 0,
                 });
-                self.record_compaction_complete_transcript(Some(summary));
+                self.record_compaction_complete_transcript(Some(summary), None);
             }
             OutputEvent::CompactionFailed { message, canceled } => {
                 self.finish_compaction_failure_transcript(message, *canceled);
@@ -247,12 +247,13 @@ impl MissionControlState {
     pub(crate) fn apply_compaction_history_summary_at(
         &mut self,
         summary: &str,
+        verification_outcome: Option<&str>,
         timestamp: Option<chrono::DateTime<chrono::Utc>>,
     ) {
         let previous_timestamp = self.transcript_timestamp_context;
         self.transcript_timestamp_context =
             timestamp.map(|timestamp| timestamp.with_timezone(&chrono::Local));
-        self.record_compaction_complete_transcript(Some(summary));
+        self.record_compaction_complete_transcript(Some(summary), verification_outcome);
         self.transcript_timestamp_context = previous_timestamp;
     }
 
@@ -333,16 +334,31 @@ impl MissionControlState {
         self.pending_compaction_transcript_index = self.transcript_absolute_index(local_index);
     }
 
-    pub(crate) fn record_compaction_complete_transcript(&mut self, summary: Option<&str>) {
+    pub(crate) fn record_compaction_complete_transcript(
+        &mut self,
+        summary: Option<&str>,
+        verification_outcome: Option<&str>,
+    ) {
         self.finish_hard_stream_boundary();
-        let body = summary
+        let summary = summary
             .map(crate::output::redact_sensitive_text)
             .map(|summary| {
                 Self::bounded_compaction_summary(&transcript::sanitize_preview(&summary))
             })
-            .filter(|summary| !summary.trim().is_empty())
-            .map(|summary| format!("complete{PADDED_INLINE_SEPARATOR}{summary}"))
-            .unwrap_or_else(|| "complete".to_string());
+            .filter(|summary| !summary.trim().is_empty());
+        let details = [
+            verification_outcome.map(transcript::sanitize_preview),
+            summary,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(PADDED_INLINE_SEPARATOR);
+        let body = if details.is_empty() {
+            "complete".to_string()
+        } else {
+            format!("complete{PADDED_INLINE_SEPARATOR}{details}")
+        };
         let entry = transcript::TranscriptEntry::compaction(body);
         if let Some(absolute_index) = self.pending_compaction_transcript_index.take()
             && let Some(index) = self.transcript_local_index(absolute_index)
