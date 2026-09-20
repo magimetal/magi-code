@@ -8,7 +8,7 @@
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="magi-code">
     <meta property="og:title" content="magi-code: A coding harness you can inspect.">
-    <meta property="og:description" content="Choose your models, configure your agents, and inspect their context. Follow and direct their work from your terminal.">
+    <meta property="og:description" content="Choose your models, configure your agents, and inspect their instructions and tool activity. Follow and direct their work from your terminal.">
     <meta property="og:url" content="https://magi-code.app/">
     <meta property="og:image" content="https://magi-code.app/assets/mission-control-mocha.png">
     <meta property="og:image:alt" content="The magi-code Mission Control welcome screen in Catppuccin Mocha.">
@@ -34,7 +34,7 @@
         <nav class="primary-nav" aria-label="Main navigation">
           <a href="/" aria-current="page">Home</a>
           <a href="#features">Features</a>
-          <a href="https://github.com/magimetal/magi-code/blob/main/docs/features/README.md">Documentation <span class="external-arrow" aria-hidden="true">↗</span></a>
+          <a href="https://github.com/magimetal/magi-code/blob/main/docs/README.md">Documentation <span class="external-arrow" aria-hidden="true">↗</span></a>
         </nav>
         <a class="source-link" href="https://github.com/magimetal/magi-code">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
@@ -54,7 +54,7 @@
         <div class="hero-intro">
           <p class="hero-kicker"><span class="status-dot" aria-hidden="true"></span> CODING AGENTS IN YOUR TERMINAL</p>
           <h1 id="hero-title">A coding harness<br><span>you can inspect.</span></h1>
-          <p class="hero-description">Follow every tool call, inspect the context your agents use, and review their changes. Configure how they work, all from your terminal.</p>
+          <p class="hero-description">Follow tool activity, inspect agent instructions, and review current worktree changes. Configure how agents work, all from your terminal.</p>
           <div class="hero-actions">
             <a class="button button-primary" href="#install">Enter Mission Control <span aria-hidden="true">→</span></a>
             <a class="button button-secondary" href="#activity-tree">Explore Activity Tree <span aria-hidden="true">↓</span></a>
@@ -64,7 +64,7 @@
 
         <figure class="terminal-figure">
           <div class="terminal-heading">
-            <span class="terminal-label"><span class="status-dot" aria-hidden="true"></span> Mission Control</span>
+            <span class="terminal-label"><span class="status-dot" aria-hidden="true"></span> Mission Control · illustrative</span>
             <span class="theme-label"><span class="theme-dot" aria-hidden="true"></span> catppuccin-mocha</span>
           </div>
           <div class="tui-viewport">
@@ -269,7 +269,7 @@ stderr:</pre>
             <p class="fine-print card-note">A view of captured file-tool activity, not a full filesystem audit. Shell activity and capture limits can leave gaps.</p>
           </article>
           <article class="showcase-card diff-card" data-reveal>
-            <div class="card-copy"><span class="card-kicker">DIFF REVIEW</span><h3>Review the code an agent changes.</h3><p>Inspect side-by-side diffs with synchronized scrolling. Leave comments on the code, then send unresolved feedback to the agent with <code>#diff-changes</code>.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/diff-review.md">Read the diff review guide <span aria-hidden="true">↗</span></a></div>
+            <div class="card-copy"><span class="card-kicker">DIFF REVIEW</span><h3>Review current worktree changes.</h3><p>Inspect side-by-side diffs with synchronized scrolling. Leave comments on the code, then send unresolved feedback to the agent with <code>#diff-changes</code>.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/diff-review.md">Read the diff review guide <span aria-hidden="true">↗</span></a></div>
             <figure class="tui-example example-diff-figure">
               <figcaption>Diff body + open comment editor <span>Static · synthetic example</span></figcaption>
               <div class="example-scroll" tabindex="0" role="region" aria-label="Three-pane diff and comment editor example, scroll horizontally to see all panes">
@@ -392,7 +392,7 @@ and verify the recovery path.</pre>
         <div class="section-heading" data-reveal><div><p class="eyebrow">Built-in tools</p><h2 id="toolkit-title">Keep context focused on the task.</h2></div><p>The compact core and coding tools help agents find and understand code, make changes, and check their work. Useful defaults let you start without a stack of required integrations.</p></div>
         <div class="toolkit-grid">
           <article class="prompt-card showcase-card" data-reveal><div class="card-copy"><span class="card-kicker">COMPACT BY DESIGN</span><div class="prompt-glyph" aria-hidden="true">{ <span>…</span> }</div><h3>Leave room for your code.</h3><p>The core prompt avoids duplicating provider-native tool schemas. Focused reads, structural search, and bounded output help agents inspect the relevant parts of a repository.</p><p>Inspect the assembled prompt and its local token estimate with <code>/system-prompt</code>.</p><p class="fine-print">Prompt size grows with your instructions, skills, and profiles. Provider tool schemas are sent separately.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/prompt-construction.md">See how prompts are built <span aria-hidden="true">↗</span></a></div></article>
-          <div class="tool-list" data-reveal><article><span class="tool-list-icon" aria-hidden="true">⌕</span><div><h3>Find the relevant code</h3><p>Use file discovery, bounded text search, and AST-aware code search to find and read relevant lines instead of the whole repository.</p></div></article><article><span class="tool-list-icon" aria-hidden="true">±</span><div><h3>Make targeted changes</h3><p>Anchored edits and file writes return explicit results. Run shell commands to build, check, and investigate.</p></div></article><article><span class="tool-list-icon" aria-hidden="true">↗</span><div><h3>Research beyond the repository</h3><p>Search the web, open public pages, and inspect images. Add tools and other capabilities through skills and MCP when you need them.</p></div></article><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/tools-and-safety.md">Browse the built-in tools <span aria-hidden="true">↗</span></a></div>
+          <div class="tool-list" data-reveal><article><span class="tool-list-icon" aria-hidden="true">⌕</span><div><h3>Find the relevant code</h3><p>Use file discovery, bounded text search, and AST-aware code search to find and read relevant lines instead of the whole repository.</p></div></article><article><span class="tool-list-icon" aria-hidden="true">±</span><div><h3>Make targeted changes</h3><p>Anchored edits and file writes return explicit results. Run shell commands to build, check, and investigate.</p></div></article><article><span class="tool-list-icon" aria-hidden="true">↗</span><div><h3>Research beyond the repository</h3><p>Search the web, open public pages, and inspect images. Add reusable guidance through skills and external tools through MCP when you need them.</p></div></article><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/tools-and-safety.md">Browse the built-in tools <span aria-hidden="true">↗</span></a></div>
         </div>
         <div class="integration-strip" data-reveal><div><span class="card-kicker">INTEGRATIONS</span><h3>Connect the tools you use.</h3></div><a href="https://github.com/magimetal/magi-code/blob/main/docs/features/mcp-stdio-tools.md"><b>MCP</b><span>External tool servers ↗</span></a><a href="https://github.com/magimetal/magi-code/blob/main/docs/features/lsp-diagnostics.md"><b>LSP</b><span>Language diagnostics ↗</span></a><a href="https://github.com/magimetal/magi-code/blob/main/docs/features/tool-call-hooks.md"><b>Hooks</b><span>Scripts around tool calls ↗</span></a><a href="https://github.com/magimetal/magi-code/blob/main/docs/features/configuration.md#herdr-reporting"><b>Herdr</b><span>Opt-in pane state reporting ↗</span></a></div>
       </section>
@@ -437,17 +437,17 @@ and verify the recovery path.</pre>
 
       <section class="section container faq-section" aria-labelledby="faq-title" data-reveal>
         <div><p class="eyebrow">Before your first prompt</p><h2 id="faq-title">Common questions.</h2></div>
-        <div class="faq-list"><details><summary>What do I need to get started?</summary><p>You need Rust 1.88 or newer, Cargo, a terminal, and a supported provider account or API key. Install magi-code, launch it in a repository, and connect your provider. Built-in file, search, edit, and shell tools are ready without MCP setup.</p></details><details><summary>Is my code kept entirely on my machine?</summary><p>Your session history and configuration are stored locally. Inference still sends prompts, selected repository context, and tool results to the provider you configure. Optional summaries and compaction also make provider calls.</p></details><details><summary>Can I undo everything an agent does?</summary><p>Rewind can fork the conversation and restore captured file-tool changes. It is not a complete worktree backup: shell commands, external edits, unsupported paths, and conflicts limit what it can restore. Keep using version control and backups.</p></details><details><summary>Do I have to use subagents or the extra panels?</summary><p>No. Work with a primary agent and a clean transcript, or enable the panels and specialists you need. The Summary observer and Herdr reporting are opt-in.</p></details><details><summary>Where are the detailed guides?</summary><p>The <a href="https://github.com/magimetal/magi-code/blob/main/docs/features/README.md">feature documentation on GitHub</a> covers setup, everyday workflows, exact settings, integrations, and limits. Dedicated pages on this site are planned for later.</p></details></div>
+        <div class="faq-list"><details><summary>What do I need to get started?</summary><p>You need Rust 1.88 or newer, Cargo, a terminal, and a supported provider account or API key. Install magi-code, launch it in a repository, and connect your provider. Built-in file, search, edit, and shell tools are ready without MCP setup.</p></details><details><summary>Is my code kept entirely on my machine?</summary><p>Your session history and configuration are stored locally. Inference still sends prompts, selected repository context, and tool results to the provider you configure. Optional summaries and compaction also make provider calls.</p></details><details><summary>Can I undo everything an agent does?</summary><p>Rewind can fork the conversation and restore captured file-tool changes. It is not a complete worktree backup: shell commands, external edits, unsupported paths, and conflicts limit what it can restore. Keep using version control and backups.</p></details><details><summary>Do I have to use subagents or the extra panels?</summary><p>No. Work with a primary agent and a clean transcript, or enable the panels and specialists you need. The Summary observer and Herdr reporting are opt-in.</p></details><details><summary>Where are the detailed guides?</summary><p>Start with the <a href="https://github.com/magimetal/magi-code/blob/main/docs/user/README.md">user guide on GitHub</a> for setup and everyday workflows. The technical reference covers exact settings, integrations, and limits.</p></details></div>
       </section>
 
       <section class="install-section container" id="install" aria-labelledby="install-title" data-reveal>
-        <div class="install-copy"><p class="eyebrow"><span class="prompt-symbol" aria-hidden="true">›</span> Start a session</p><h2 id="install-title">Follow the<br><span class="accent-text">white rabbit.</span></h2><p>Open your repository and connect your model. Tell magi-code what you're working on.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/features/installation-and-updates.md">Read the installation guide <span aria-hidden="true">↗</span></a></div>
+        <div class="install-copy"><p class="eyebrow"><span class="prompt-symbol" aria-hidden="true">›</span> Start a session</p><h2 id="install-title">Follow the<br><span class="accent-text">white rabbit.</span></h2><p>Open your repository and connect your model. Tell magi-code what you're working on.</p><a class="text-link" href="https://github.com/magimetal/magi-code/blob/main/docs/user/getting-started.md">Read the getting-started guide <span aria-hidden="true">↗</span></a></div>
         <div class="install-steps"><div class="code-panel"><div class="code-heading"><span>Terminal · Rust 1.88+ &amp; Cargo</span><button class="copy-button" type="button" data-copy-install hidden>Copy install <span aria-hidden="true">⧉</span></button></div><pre tabindex="0" role="region" aria-label="Installation commands"><span class="code-comment"># Install the latest release</span>
 <code id="install-command">cargo install magi-code --locked</code>
 
 <span class="code-comment"># Open a repository and start</span>
 <code>cd /path/to/your/repository
-magi-code</code></pre></div><p id="copy-status" class="copy-status" role="status"></p><p class="setup-note">Connect your provider with <code>/login</code> in Mission Control. <a href="https://github.com/magimetal/magi-code/blob/main/docs/features/provider-authentication.md">Setup guide <span aria-hidden="true">↗</span></a></p><p class="safety-note">magi-code can edit files and run commands. Shell guardrails are not an OS-level sandbox.</p></div>
+magi-code</code></pre></div><p id="copy-status" class="copy-status" role="status"></p><p class="setup-note">Connect your provider with <code>/login</code> in Mission Control. <a href="https://github.com/magimetal/magi-code/blob/main/docs/user/providers-and-models.md">Setup guide <span aria-hidden="true">↗</span></a></p><p class="safety-note">magi-code can edit files and run commands. Shell guardrails are not an OS-level sandbox.</p></div>
       </section>
     </main>
 
@@ -456,7 +456,7 @@ magi-code</code></pre></div><p id="copy-status" class="copy-status" role="status
         <a class="wordmark footer-wordmark" href="/">magi-code<span class="wordmark-cursor" aria-hidden="true">_</span></a>
         <p>A little closer to the code.</p>
         <nav aria-label="Footer navigation">
-          <a href="https://github.com/magimetal/magi-code/blob/main/docs/features/README.md">Documentation</a>
+          <a href="https://github.com/magimetal/magi-code/blob/main/docs/README.md">Documentation</a>
           <a href="https://github.com/magimetal/magi-code">GitHub <span aria-hidden="true">↗</span></a>
           <a href="https://github.com/magimetal/magi-code/blob/main/LICENSE">License</a>
         </nav>
