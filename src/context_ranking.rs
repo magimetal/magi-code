@@ -25,6 +25,7 @@ pub(crate) struct ContextRankingAssessment {
     pub(crate) confidence: f64,
     pub(crate) cached: bool,
     pub(crate) selected: bool,
+    pub(crate) uncertain: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -239,7 +240,17 @@ pub(crate) fn rank_historical_context(
                 "Jev returned an invalid context-ranking answer",
             );
         }
-        if *confidence < min_confidence || (0.4..=0.6).contains(must_keep) {
+        let uncertain = *confidence < min_confidence || (0.4..=0.6).contains(must_keep);
+        assessments.push(ContextRankingAssessment {
+            call_id: candidate.call_id.clone(),
+            tool_name: candidate.tool_name.clone(),
+            score: *score,
+            confidence: *confidence,
+            cached: result.cached,
+            selected: !uncertain && (*score >= min_score || *must_keep > 0.6),
+            uncertain,
+        });
+        if uncertain {
             return ContextRankingOutcome {
                 items: original,
                 assessments,
@@ -249,14 +260,6 @@ pub(crate) fn rank_historical_context(
                 omitted: 0,
             };
         }
-        assessments.push(ContextRankingAssessment {
-            call_id: candidate.call_id.clone(),
-            tool_name: candidate.tool_name.clone(),
-            score: *score,
-            confidence: *confidence,
-            cached: result.cached,
-            selected: *score >= min_score || *must_keep > 0.6,
-        });
     }
     if settings.is_observe_only() {
         return ContextRankingOutcome {

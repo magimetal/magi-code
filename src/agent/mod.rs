@@ -1973,16 +1973,26 @@ impl AgentSession {
                         "confidence": assessment.confidence,
                         "cached": assessment.cached,
                         "selected": assessment.selected,
+                        "uncertain": assessment.uncertain,
                         "mode": ranking_mode,
                     }),
                     &mut run.output_sink,
                 )?;
             }
             if let Some(reason) = ranked.fallback_reason.as_deref() {
+                let uncertainty = reason == "uncertain Jev context-ranking answer";
+                let level = if self.context_ranking.is_observe_only() && uncertainty {
+                    "info"
+                } else {
+                    "warning"
+                };
+                let message = format!("Retained all context: {reason}");
                 state.session_persistence.try_record(
                     SessionEventKind::Diagnostic,
                     json!({
                         "category": "jev_context_ranking",
+                        "level": level,
+                        "message": message,
                         "fallback_reason": reason,
                         "eligible_candidates": ranked.eligible_candidates,
                         "assessed_candidates": ranked.assessed_candidates,
@@ -1990,16 +2000,22 @@ impl AgentSession {
                     }),
                     &mut run.output_sink,
                 )?;
-                if let Some(sink) = run.output_sink.as_deref_mut() {
+                if !(self.context_ranking.is_observe_only() && uncertainty)
+                    && let Some(sink) = run.output_sink.as_deref_mut()
+                {
                     sink.output_event(OutputEvent::Diagnostic {
-                        level: "warning".to_string(),
-                        message: format!("Jev context ranking retained all context: {reason}"),
+                        level: "Context Ranking".to_string(),
+                        message,
                     })?;
                 }
             }
             if let Some(sink) = run.output_sink.as_deref_mut() {
                 for assessment in &ranked.assessments {
-                    let disposition = if self.context_ranking.is_observe_only() {
+                    let disposition = if assessment.uncertain {
+                        "uncertain · retained"
+                    } else if ranked.fallback_reason.is_some() {
+                        "retained by fallback"
+                    } else if self.context_ranking.is_observe_only() {
                         if assessment.selected {
                             "would retain"
                         } else {
