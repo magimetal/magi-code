@@ -1,5 +1,5 @@
 use super::super::cache::{
-    CATALOG_TTL_HOURS, CatalogCacheFingerprint, ENRICHMENT_VERSION, read_catalog_cache,
+    CatalogCacheFingerprint, ENRICHMENT_VERSION, read_catalog_cache,
     read_custom_provider_catalog_cache, write_catalog_cache_with_fingerprint,
     write_custom_provider_catalog_cache,
 };
@@ -15,7 +15,7 @@ use crate::{
     providers,
     thinking::{self, ThinkingCapabilityScope, ThinkingLevel},
 };
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use std::fs;
 use tempfile::TempDir;
 
@@ -43,6 +43,7 @@ fn model_catalog_cache_round_trips_under_mc_cache_without_secrets() {
     let path = super::super::catalog_cache_path(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
     assert!(path.starts_with(paths.cache.join("model-catalog")));
     let text = fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("expires_at"));
     for secret_word in [
         "authorization",
         "access",
@@ -166,7 +167,7 @@ fn custom_provider_cache_invalidates_when_models_dev_provider_added() {
         "local-ai",
         &mapped,
         Some(&crate::config::ProviderCredential::NoAuth),
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
     );
 
     assert!(
@@ -276,7 +277,7 @@ fn custom_provider_cache_invalidates_when_models_dev_provider_removed_or_changed
             "local-ai",
             &custom,
             Some(&crate::config::ProviderCredential::NoAuth),
-            CachePreference::AllowStale,
+            CachePreference::RefreshAllowStale,
         );
         assert!(
             result.is_err(),
@@ -308,7 +309,7 @@ fn custom_provider_cache_invalidates_when_extra_models_change() {
         "local-ai",
         &with_extra,
         Some(&crate::config::ProviderCredential::NoAuth),
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
     );
     assert!(
         result.is_err(),
@@ -327,7 +328,7 @@ fn custom_provider_cache_invalidates_when_extra_models_change() {
         "local-ai",
         &without_extra,
         Some(&crate::config::ProviderCredential::NoAuth),
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
     );
     assert!(
         result.is_err(),
@@ -349,7 +350,7 @@ fn custom_provider_invalid_extra_models_do_not_reach_catalog_cache() {
         "local-ai",
         &invalid,
         Some(&crate::config::ProviderCredential::NoAuth),
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
     )
     .unwrap_err();
 
@@ -450,42 +451,6 @@ fn codex_catalog_reasoning_metadata_reaches_thinking_choices() {
         ),
         ThinkingLevel::ALL.to_vec()
     );
-}
-
-#[test]
-fn expired_codex_catalog_preserves_assigned_reasoning_levels() {
-    let temp = TempDir::new().unwrap();
-    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
-    let model = "gpt-6-astra";
-    let mut entry = ModelCatalogEntry::new_codex(model);
-    entry.reasoning_efforts = Some(ThinkingLevel::ALL.to_vec());
-    entry.supports_reasoning = Some(true);
-    write_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER, &[entry]).unwrap();
-
-    let cache_path =
-        super::super::catalog_cache_path(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
-    let mut cache: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&cache_path).unwrap()).unwrap();
-    cache["expires_at"] = serde_json::json!(Utc::now() - Duration::hours(1));
-    std::fs::write(&cache_path, serde_json::to_vec(&cache).unwrap()).unwrap();
-
-    let metadata = cached_model_thinking_metadata(&paths, providers::OPENAI_CODEX_PROVIDER, model);
-    let levels = thinking::available_thinking_levels(
-        providers::OPENAI_CODEX_PROVIDER,
-        model,
-        metadata.as_ref(),
-        ThinkingCapabilityScope::BuiltIn,
-    );
-    for assigned in [
-        ThinkingLevel::Low,
-        ThinkingLevel::Medium,
-        ThinkingLevel::High,
-    ] {
-        assert_eq!(
-            thinking::resolve_thinking_level(&levels, assigned),
-            assigned
-        );
-    }
 }
 
 #[test]
@@ -646,7 +611,6 @@ fn model_catalog_cache_rejects_bad_provider_path_corrupt_json_and_old_schema() {
             "schema_version": 1,
             "provider": providers::OPENAI_CODEX_PROVIDER,
             "fetched_at": now,
-            "expires_at": now + Duration::hours(CATALOG_TTL_HOURS),
             "entries": [ModelCatalogEntry::new_codex("gpt-5.2")]
         })
         .to_string(),

@@ -592,8 +592,8 @@ mod tests {
     use crate::tui::settings_editor::SettingsEditor;
 
     #[test]
-    fn settings_editor_loads_disk_catalog_without_network_even_when_stale_or_missing() {
-        for cache_age in [None, Some(0), Some(48)] {
+    fn settings_editor_loads_disk_catalog_without_network_when_cached_or_missing() {
+        for cache_present in [false, true] {
             let temp = tempfile::tempdir().unwrap();
             let (sender, receiver) = bounded::<TuiEvent>(1);
             drop(receiver);
@@ -620,7 +620,7 @@ mod tests {
                 },
             )
             .unwrap();
-            if let Some(hours) = cache_age {
+            if cache_present {
                 for provider in ["local", "openai-codex", "anthropic"] {
                     crate::model_catalog::write_catalog_cache_for_configured_provider(
                         &app.config.paths,
@@ -631,16 +631,6 @@ mod tests {
                         )],
                     )
                     .unwrap();
-                    if hours > 0 {
-                        let path =
-                            crate::model_catalog::catalog_cache_path(&app.config.paths, provider)
-                                .unwrap();
-                        let mut cache: serde_json::Value =
-                            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-                        cache["expires_at"] =
-                            serde_json::json!(chrono::Utc::now() - chrono::Duration::hours(hours));
-                        std::fs::write(path, serde_json::to_vec(&cache).unwrap()).unwrap();
-                    }
                 }
             }
             assert!(app.model_catalog_cache.is_none());
@@ -659,7 +649,7 @@ mod tests {
             }
             let editor = ui.modals.settings_editor.as_ref().unwrap();
             assert!(!editor.catalog_loading);
-            if cache_age.is_some() {
+            if cache_present {
                 for provider in ["local", "openai-codex", "anthropic"] {
                     assert!(
                         editor
@@ -668,14 +658,8 @@ mod tests {
                             .any(|(id, _)| id == &format!("{provider}/disk-model"))
                     );
                 }
-                assert_eq!(
-                    app.model_catalog_cache.as_ref().unwrap().stale,
-                    cache_age == Some(48)
-                );
-                if cache_age == Some(48) {
-                    assert!(editor.catalog_notice.contains("stale"));
-                    assert!(!editor.catalog_notice.contains("failed"));
-                }
+                assert!(!app.model_catalog_cache.as_ref().unwrap().stale);
+                assert!(!editor.catalog_notice.contains("stale"));
             } else {
                 assert!(editor.models.is_empty());
             }

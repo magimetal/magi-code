@@ -109,6 +109,5 @@ pub(super) fn custom_provider_config_with_models_dev_provider(
 mod cache;
 mod catalog;
 mod models_dev;
-mod refresh;
 mod switching;
 mod types;

@@ -81,7 +81,7 @@ fn aggregated_catalog_reports_settings_and_auth_read_failures() {
         fs::set_permissions(&paths.auth_file, permissions).unwrap();
     }
 
-    let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
+    let catalog = load_aggregated_catalog(&paths, CachePreference::RefreshAllowStale);
 
     assert!(
         catalog
@@ -155,7 +155,7 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
 
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
         &mut models_dev,
     );
     provider_a_handle.join().unwrap();
@@ -257,7 +257,7 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
 
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
         &mut models_dev,
     );
     provider_a_handle.join().unwrap();
@@ -321,7 +321,7 @@ fn aggregated_catalog_bounds_custom_provider_worker_concurrency() {
 
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
         &mut models_dev,
     );
     for handle in handles {
@@ -401,7 +401,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
 
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
         &mut models_dev,
     );
     provider_a_handle.join().unwrap();

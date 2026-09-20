@@ -150,58 +150,11 @@ fn prepare_with_codex_auth<'config>(
     let herdr_reporter = options.herdr_reporter.clone();
     let context_budget = super::context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();
-    let mut cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
+    let cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
         &config.paths,
         &selection.provider,
         &selection.model,
     );
-    if selected_custom_provider.is_some_and(|_| {
-        cached_thinking_metadata.as_ref().is_none_or(|metadata| {
-            metadata.supports_reasoning.is_none() && metadata.reasoning_efforts.is_none()
-        })
-    }) {
-        let refresh_result = if crate::model_catalog::automatic_refresh_allowed(&selection.provider)
-        {
-            crate::model_catalog::refresh_catalog_for_provider(
-                &config.paths,
-                &selection.provider,
-                &selection.model,
-            )
-        } else {
-            Ok(crate::model_catalog::CatalogRefreshOutcome::Updated)
-        };
-        if matches!(
-            &refresh_result,
-            Ok(crate::model_catalog::CatalogRefreshOutcome::NoMatch)
-        ) {
-            crate::model_catalog::automatic_refresh_suppressed(&selection.provider);
-        }
-        if let Err(error) = refresh_result {
-            crate::model_catalog::automatic_refresh_failed(&selection.provider);
-            let message = format!(
-                "metadata refresh failed for provider '{}' (category: {}); automatic retry temporarily suppressed",
-                selection.provider,
-                error.category().as_str()
-            );
-            let _ = crate::sessions::record_session_event(
-                options.session,
-                options.cwd,
-                crate::sessions::SessionEventKind::Diagnostic,
-                serde_json::json!({"level":"warning", "message": message.clone()}),
-            );
-            if let Some(sink) = options.output_sink.as_deref_mut() {
-                sink.output_event(OutputEvent::Diagnostic {
-                    level: "warning".to_string(),
-                    message,
-                })?;
-            }
-        }
-        cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
-            &config.paths,
-            &selection.provider,
-            &selection.model,
-        );
-    }
     let capability_scope = match selected_custom_provider {
         Some(custom) => crate::thinking::ThinkingCapabilityScope::Custom(custom.reasoning_protocol),
         None => crate::thinking::ThinkingCapabilityScope::BuiltIn,

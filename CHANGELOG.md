@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Keep model catalogs cached until an explicit refresh instead of expiring or refreshing them automatically.
+
 ### Documentation
 
 - Add a landing-page section for current Jev-native judgments, protections, and verification features.

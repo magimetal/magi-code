@@ -5,8 +5,7 @@ use super::super::models_dev::{
     supports_reasoning,
 };
 use super::super::{
-    CachePreference, CatalogRefreshFailureCategory, CatalogSource, ModelCatalogEntry,
-    load_custom_provider_catalog_with_models_dev,
+    CachePreference, CatalogSource, ModelCatalogEntry, load_custom_provider_catalog_with_models_dev,
 };
 use crate::{config::CustomProviderConfig, thinking::ThinkingLevel};
 use std::time::Duration;
@@ -204,31 +203,6 @@ fn models_dev_fetch_rejects_http_error_before_decoding_json() {
     handle.join().unwrap();
 
     assert_eq!(error, ModelsDevFetchError::HttpStatus(503));
-}
-
-#[test]
-fn models_dev_failure_categories_are_granular_and_sanitized() {
-    assert_eq!(
-        ModelsDevFetchError::Transport.category(),
-        CatalogRefreshFailureCategory::ModelsDevTransport
-    );
-    assert_eq!(
-        ModelsDevFetchError::Timeout.category(),
-        CatalogRefreshFailureCategory::ModelsDevTimeout
-    );
-    assert_eq!(
-        ModelsDevFetchError::HttpStatus(503).category(),
-        CatalogRefreshFailureCategory::ModelsDevHttpStatus
-    );
-    assert_eq!(
-        ModelsDevFetchError::BodyLimit.category(),
-        CatalogRefreshFailureCategory::ModelsDevBodyLimit
-    );
-    assert_eq!(
-        ModelsDevFetchError::JsonDecode.category(),
-        CatalogRefreshFailureCategory::ModelsDevJsonDecode
-    );
-    assert!(!ModelsDevFetchError::Transport.to_string().contains("http"));
 }
 
 #[test]
@@ -679,7 +653,7 @@ fn custom_provider_catalog_includes_extra_models_and_dedupes_live_models() {
         "zai",
         &custom,
         Some(&crate::config::ProviderCredential::NoAuth),
-        CachePreference::AllowStale,
+        CachePreference::RefreshAllowStale,
         Some(&models_dev),
     )
     .unwrap();

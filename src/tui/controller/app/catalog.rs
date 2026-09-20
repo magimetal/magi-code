@@ -384,7 +384,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_picker_and_selection_never_request_provider_with_missing_empty_or_stale_cache() {
+    fn model_picker_and_selection_never_request_provider_with_missing_or_cached_catalog() {
         for cached_model in [None, Some(""), Some("cached-model")] {
             let temp = tempfile::TempDir::new().unwrap();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -414,11 +414,6 @@ mod tests {
                     &paths, "local", &entries,
                 )
                 .unwrap();
-                let cache_path = crate::model_catalog::catalog_cache_path(&paths, "local").unwrap();
-                let mut cache: serde_json::Value =
-                    serde_json::from_slice(&std::fs::read(&cache_path).unwrap()).unwrap();
-                cache["expires_at"] = serde_json::json!("2000-01-01T00:00:00Z");
-                std::fs::write(cache_path, serde_json::to_vec(&cache).unwrap()).unwrap();
             }
             let mut ui = state::MissionControlState::default();
             app.open_model_picker(&mut ui, test_area());

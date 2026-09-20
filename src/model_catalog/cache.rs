@@ -6,15 +6,13 @@ use crate::{
     config::{CustomProviderConfig, McPaths, read_settings},
     http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_file_to_string},
 };
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 // Cache schema 8 invalidates catalogs built before Codex service-tier metadata. Enrichment version 3 invalidates catalogs built before provider reasoning metadata parsing.
 pub(super) const CACHE_SCHEMA_VERSION: u32 = 8;
 pub(super) const ENRICHMENT_VERSION: u32 = 3;
-
-pub(super) const CATALOG_TTL_HOURS: i64 = 24;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub(super) struct CatalogCacheFingerprint {
@@ -35,7 +33,6 @@ pub(super) struct CachedCatalog {
     #[serde(default)]
     pub(super) cache_fingerprint: CatalogCacheFingerprint,
     pub(super) fetched_at: DateTime<Utc>,
-    pub(super) expires_at: DateTime<Utc>,
     pub(super) entries: Vec<ModelCatalogEntry>,
 }
 
@@ -189,13 +186,11 @@ pub(super) fn write_catalog_cache_with_fingerprint(
 ) -> anyhow::Result<()> {
     let path = catalog_cache_path(paths, provider)
         .ok_or_else(|| anyhow::anyhow!("invalid model catalog provider cache name"))?;
-    let now = Utc::now();
     let cache = CachedCatalog {
         schema_version: CACHE_SCHEMA_VERSION,
         provider: provider.to_string(),
         cache_fingerprint: cache_fingerprint.clone(),
-        fetched_at: now,
-        expires_at: now + Duration::hours(CATALOG_TTL_HOURS),
+        fetched_at: Utc::now(),
         entries: entries.to_vec(),
     };
     crate::persistence::atomic_write(&path, serde_json::to_string_pretty(&cache)?.as_bytes())

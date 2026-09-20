@@ -514,7 +514,7 @@ fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
     )
     .unwrap();
 
-    let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
+    let catalog = load_aggregated_catalog(&paths, CachePreference::RefreshAllowStale);
     assert!(
         catalog
             .entries

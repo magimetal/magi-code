@@ -79,7 +79,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/export` | Write an unencrypted, private local session ZIP. It may contain sensitive data; do not assume it is safe to share. |
 | `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
 | `/model <provider>/<model-name>` | Validate against the cached catalog, switch provider/model, and persist settings. |
-| `/model` | Open the cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with stale/missing cache. Use `/settings` → Models → **Refresh catalog** to fetch models. |
+| `/model` | Open cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with missing cache. Use `/settings` → Models → **Refresh catalog** to fetch models. |
 | `/settings` | Edit grouped Global/Project settings; explicit save, restart required. |
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
 | `/sessions` | Open the Mission Control session list and preview. |

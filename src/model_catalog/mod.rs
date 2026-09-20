@@ -1,6 +1,5 @@
 mod cache;
 mod models_dev;
-mod refresh;
 pub(crate) mod types;
 
 use crate::{
@@ -10,7 +9,6 @@ use crate::{
     },
     providers::{self, AnthropicProvider, OpenAiCodexProvider, ReqwestHttpTransport},
 };
-use chrono::Utc;
 use std::{sync::Arc, thread};
 
 #[cfg(test)]
@@ -25,12 +23,6 @@ use models_dev::{
     enrich_custom_provider_catalog, enrich_custom_provider_catalog_with_models_dev_value,
     enrich_with_models_dev, enrich_with_models_dev_namespace, merge_custom_provider_extra_models,
     models_dev_source,
-};
-#[cfg(test)]
-pub(crate) use refresh::CatalogRefreshFailureCategory;
-pub(crate) use refresh::{
-    CatalogRefreshOutcome, automatic_refresh_allowed, automatic_refresh_failed,
-    automatic_refresh_suppressed, refresh_catalog_for_provider,
 };
 #[cfg_attr(
     not(test),
@@ -235,24 +227,10 @@ fn load_aggregated_catalog_with_models_dev(
     }
 }
 
-fn load_cached_catalog(cached: Option<cache::CachedCatalog>, provider: &str) -> CatalogLoadResult {
-    let Some(cached) = cached else {
-        return CatalogLoadResult {
-            entries: Vec::new(),
-            source: CatalogSource::FreshCache,
-        };
-    };
+fn load_cached_catalog(cached: Option<cache::CachedCatalog>) -> CatalogLoadResult {
     CatalogLoadResult {
-        entries: cached.entries,
-        source: if cached.expires_at <= Utc::now() {
-            CatalogSource::StaleCache {
-                diagnostic: format!(
-                    "Using stale {provider} model catalog; refresh catalog to update."
-                ),
-            }
-        } else {
-            CatalogSource::FreshCache
-        },
+        entries: cached.map_or_else(Vec::new, |cached| cached.entries),
+        source: CatalogSource::FreshCache,
     }
 }
 
@@ -300,19 +278,9 @@ fn load_custom_provider_catalog_with_models_dev(
         })?;
     let api_key = custom_provider_catalog_api_key(provider, credential)?;
     if preference == CachePreference::CacheOnly {
-        return Ok(load_cached_catalog(
-            read_custom_provider_catalog_cache(paths, provider, custom),
-            provider,
-        ));
-    }
-    if preference != CachePreference::RefreshAllowStale
-        && let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom)
-        && cached.expires_at > Utc::now()
-    {
-        return Ok(CatalogLoadResult {
-            entries: cached.entries,
-            source: CatalogSource::FreshCache,
-        });
+        return Ok(load_cached_catalog(read_custom_provider_catalog_cache(
+            paths, provider, custom,
+        )));
     }
     let live = crate::providers::OpenAiCompatibleProvider::custom(
         provider.to_string(),
@@ -381,19 +349,10 @@ fn load_openai_codex_catalog_with_models_dev(
 ) -> Result<CatalogLoadResult, String> {
     validate_openai_codex_active(auth_state)?;
     if preference == CachePreference::CacheOnly {
-        return Ok(load_cached_catalog(
-            read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER),
+        return Ok(load_cached_catalog(read_catalog_cache(
+            paths,
             providers::OPENAI_CODEX_PROVIDER,
-        ));
-    }
-    if preference != CachePreference::RefreshAllowStale
-        && let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
-        && cached.expires_at > Utc::now()
-    {
-        return Ok(CatalogLoadResult {
-            entries: cached.entries,
-            source: CatalogSource::FreshCache,
-        });
+        )));
     }
 
     let live_result = crate::config::refreshed_codex_auth_state(paths, auth_state)
@@ -506,19 +465,10 @@ pub fn load_anthropic_catalog(
     preference: CachePreference,
 ) -> Result<CatalogLoadResult, String> {
     if preference == CachePreference::CacheOnly {
-        return Ok(load_cached_catalog(
-            read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER),
+        return Ok(load_cached_catalog(read_catalog_cache(
+            paths,
             providers::ANTHROPIC_PROVIDER,
-        ));
-    }
-    if preference != CachePreference::RefreshAllowStale
-        && let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
-        && cached.expires_at > Utc::now()
-    {
-        return Ok(CatalogLoadResult {
-            entries: cached.entries,
-            source: CatalogSource::FreshCache,
-        });
+        )));
     }
     let live_result = fetch_live_anthropic_catalog(auth_state).and_then(|entries| {
         write_catalog_cache(paths, providers::ANTHROPIC_PROVIDER, &entries)
@@ -556,11 +506,6 @@ pub(crate) fn cached_model_thinking_metadata(
     model: &str,
 ) -> Option<crate::thinking::CatalogThinkingMetadata> {
     let cache = read_catalog_cache_for_configured_provider(paths, provider)?;
-    // Codex capability metadata remains useful after discovery expires: dropping it
-    // silently resets assigned subagent reasoning until the shared catalog refreshes.
-    if provider != providers::OPENAI_CODEX_PROVIDER && cache.expires_at <= Utc::now() {
-        return None;
-    }
     cache
         .entries
         .iter()
