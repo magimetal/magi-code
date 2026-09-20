@@ -190,7 +190,10 @@ where
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .send()?;
     let status = response.status();
-    anyhow::ensure!(status.is_success(), "TypeSafe API returned HTTP {status}");
+    if !status.is_success() {
+        let body = crate::providers::read_bounded_redacted_response_body(response);
+        anyhow::bail!("TypeSafe API returned HTTP {status}: {body}");
+    }
     let response = response.json::<SystemOneResponse<A>>()?;
     if let Some(path) = cache_path {
         crate::persistence::atomic_write_with_permissions(
