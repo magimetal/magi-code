@@ -20,37 +20,37 @@ Choose a tool below, then check its path, output, and credential limits before u
 
 ## Shell commands
 
-`bash` requires `command` and a nonblank `intent`: a concise explanation of why the agent is running the command. The transcript card shows the intent above the command, followed by the result summary. `timeout` remains optional (1–300 seconds, default 30). The runtime aliases `shell` and `cmd` also require intent.
+`bash` requires `command` and a nonblank `intent` that briefly explains why the command is needed. The transcript card shows intent above command, then result summary. `timeout` is optional (1–300 seconds, default 30). Runtime aliases `shell` and `cmd` also require intent.
 
 
 ## AST search and outlines
 
-`ast_grep` defaults to `operation: "search"`, which requires `pattern` and accepts optional `rewrite` for a read-only diff preview. Use `operation: "outline"` to inspect symbols before reading source:
+`ast_grep` defaults to `operation: "search"`. Search requires `pattern` and accepts optional `rewrite` for a read-only diff preview. Use `operation: "outline"` to inspect symbols before reading source.
 
-Search and outline need no installed CLI. They use embedded AST libraries and infer language from the file extension unless supplied explicitly. Project configs and custom grammars are not loaded.
+Neither operation needs an installed CLI. Embedded AST libraries infer language from file extension unless you supply one. Project configs and custom grammars are not loaded.
 
-- Search returns `path:line:text` with 1-based lines. Rewrite previews identify each match's path, line, and exact end-exclusive byte range, followed by removed `-` lines and replacement `+` lines; surrounding text stays unchanged and files are never written. Overlapping matches are independent previews, not a combined patch.
+- Search returns `path:line:text` with 1-based lines. Rewrite previews identify each match by path, line, and exact end-exclusive byte range, then show removed `-` lines and replacement `+` lines. Surrounding text remains unchanged, and files are never written. Overlapping matches produce independent previews, not one combined patch.
 - `limit` bounds returned lines (default 100, maximum 500); output is capped at 64 KiB. A boundary can cut a preview short, so check `truncated` before using it.
-- Search accepts up to 4 KiB each for pattern and rewrite, 256 KiB per complete UTF-8 file, 10,000 visited files, and 128 MiB of input per call. Syntax trees are limited to 16,384 nodes and depth 64; patterns to 256 nodes. Replacement allocation estimates are capped at 1 MiB before expansion. Oversized, unreadable, non-UTF-8, or overly complex files are skipped and reported through `files_skipped`, `partial`, and `truncated`.
-- Parsing (including pattern parsing) checks cancellation and a shared 30-second deadline. Traversal checks each AST node before matching. A single bounded library match/replacement and regular filesystem I/O cannot be interrupted mid-call; no detached workers are created. Unknown file types are skipped. In mixed-language searches, patterns that cannot compile for a file's language make results partial; use an explicit language for strict pattern validation.
-- Outline shares search's complete-file, file-count, scan-byte, and syntax-tree limits. Its bundled rules cover Rust, TypeScript/TSX, JavaScript, Python, Go, Kotlin, Java, and Swift. Languages without bundled outline rules are ignored.
+- Pattern and rewrite each accept up to 4 KiB. Search accepts complete UTF-8 files up to 256 KiB, visits at most 10,000 files, and reads at most 128 MiB per call. Syntax trees are limited to 16,384 nodes and depth 64; patterns to 256 nodes. Replacement allocation estimates are capped at 1 MiB before expansion. `files_skipped`, `partial`, and `truncated` report oversized, unreadable, non-UTF-8, or overly complex files.
+- Parsing, including pattern parsing, checks cancellation and a shared 30-second deadline. Traversal checks each AST node before matching. A single bounded library match/replacement or filesystem operation cannot be interrupted mid-call. No detached workers are created. Unknown file types are skipped. In mixed-language searches, a pattern that cannot compile for one language makes results partial. Supply a language for strict pattern validation.
+- Outline shares search's complete-file, file-count, scan-byte, and syntax-tree limits. Bundled rules cover Rust, TypeScript/TSX, JavaScript, Python, Go, Kotlin, Java, and Swift. Other languages are ignored.
 
 ```json
 {"operation":"outline","path":"src","language":"rust","limit":30}
 ```
 
-- For outline, omit `pattern` and `rewrite` or set them to JSON `null`; non-null values, including empty strings and placeholder patterns, are rejected. Its outline-only fields are `items` (`structure` by default, or `exports`, `imports`, `all`), `view` (`digest` by default, or `names`, `signatures`, `expanded`), `name` (Rust regex over top-level name/signature/first source line), `symbol_type` (comma-separated lower camel case types), and `pub_members` (default false). For search, omit these outline-only fields or set them to `null` (`pub_members: false` is not equivalent to absence). Filters do not select members directly. Name/type filters are capped at 512 bytes.
-- All fields other than `operation` accept `null` as equivalent to omission. Search still requires a nonempty `pattern`; `operation` must be `search` or `outline` when supplied. Providers that require every key can use `"pattern":null,"rewrite":null` for outline and null outline-only fields for search. Invalid mode-specific arguments return the offending field names and an omit-or-null correction example.
-- Explicit `structure`/`digest` defaults retain internal symbols for both directory and file requests. `names` omits members and computes names only (signatures are still computed for name filtering); `signatures` includes top-level signatures; `digest` adds member names; `expanded` adds member signatures.
-- Each output line is a complete JSON object with `path`, `language`, and `item`. Items contain names, types, signatures, export/import flags, ranges, and any direct members selected by the view. Line and column positions are 1-based; range ends remain exclusive. Byte offsets are omitted.
-- `limit` counts top-level entries, not member or source lines (default 100, maximum 500). A parent and its selected members are kept together or omitted together. Returned entry text is capped at 64 KiB.
-- Outline checks cancellation and the shared 30-second deadline before and after each extraction iterator step and before accepting output. A step may traverse the entire remaining bounded file tree and collect direct members. Individual library calls (including compilation of fixed bundled rules) and regular filesystem I/O cannot stop mid-call: this is a cooperative deadline, not a strict killable timeout. No child processes or detached workers are created.
-- Check `symbols_returned`, `files_skipped`, `partial`, and `truncated` metadata. Byte/entry limits keep only complete earlier entries; deadlines return partial failure. Empty outlines succeed. Project/ancestor `sgconfig.yml`, custom language libraries, and custom outline rules are never loaded. Only approved regular files are read, using the same path and read checks as search.
+- For outline, omit `pattern` and `rewrite` or set them to JSON `null`. Other values, including empty strings and placeholders, are rejected. Outline-only fields are `items` (`structure` by default, or `exports`, `imports`, `all`), `view` (`digest` by default, or `names`, `signatures`, `expanded`), `name` (Rust regex over top-level name/signature/first source line), `symbol_type` (comma-separated lower camel case types), and `pub_members` (default false). For search, omit these fields or set them to `null`; `pub_members: false` does not count as absent. Filters do not select members directly. Name/type filters are capped at 512 bytes.
+- All fields except `operation` treat `null` as omission. Search still requires a nonempty `pattern`. If supplied, `operation` must be `search` or `outline`. Providers that require every key can use `"pattern":null,"rewrite":null` for outline and null outline-only fields for search. Invalid mode-specific arguments report offending fields with an omit-or-null example.
+- Explicit `structure`/`digest` defaults retain internal symbols for directory and file requests. `names` omits members and computes only names, though name filtering still computes signatures. `signatures` includes top-level signatures; `digest` adds member names; `expanded` adds member signatures.
+- Each output line is a complete JSON object with `path`, `language`, and `item`. Items contain names, types, signatures, export/import flags, ranges, and direct members selected by the view. Lines and columns are 1-based; range ends are exclusive. Byte offsets are omitted.
+- `limit` counts top-level entries, not members or source lines (default 100, maximum 500). A parent and its selected members are kept or omitted together. Returned entry text is capped at 64 KiB.
+- Outline checks cancellation and the shared 30-second deadline before and after each extraction iterator step and before accepting output. One step may traverse the remaining bounded file tree and collect direct members. Individual library calls, including compilation of fixed bundled rules, and filesystem operations cannot stop mid-call. The deadline is cooperative, not a strict timeout. No child processes or detached workers are created.
+- Check `symbols_returned`, `files_skipped`, `partial`, and `truncated`. Byte and entry limits retain only complete earlier entries; deadlines return partial failure. Empty outlines succeed. Project or ancestor `sgconfig.yml`, custom language libraries, and custom outline rules are never loaded. Only approved regular files are read under the same path and read checks as search.
 
 
 ## URL routing
 
-Choose the narrowest URL-capable tool:
+Use the narrowest tool that meets the request:
 
 | Need | Tool | Use |
 | --- | --- | --- |
@@ -58,11 +58,11 @@ Choose the narrowest URL-capable tool:
 | Public research and page text | `web` | Search and open; no browser interaction or CSS extraction. |
 | Custom or non-public HTTP work | `bash` | Custom methods, headers, bodies, redirect control, binary downloads, private/local services, or an explicit request. |
 
-URL open reuses bounded readability extraction for substantial HTML and converts short HTML to Markdown. Never block or rewrite `curl`.
+URL open applies bounded readability extraction to substantial HTML and converts short HTML to Markdown. Never block or rewrite `curl`.
 
 ## `web` contract
 
-Use one operation per call; omit unused fields or set them to null:
+Use one operation per call. Omit unused fields or set them to null:
 
 ```json
 {"operation":"search","query":"Rust official release notes","limit":5,"domainFilter":["rust-lang.org","-old.rust-lang.org"],"recencyFilter":"month"}
@@ -70,16 +70,16 @@ Use one operation per call; omit unused fields or set them to null:
 {"operation":"open","reference":"web:<reference from a result>"}
 ```
 
-- With active `openai-codex`, search uses the active model and existing Codex OAuth/refresh at `https://chatgpt.com/backend-api/codex/responses`, with native `web_search`. Other providers use Exa `/search`, requiring environment-only `EXA_API_KEY`. URL open fetches directly without credentials or an Exa key. No error fallback between search backends or to MCP.
-- Codex returns a labeled model-generated synthesis and URL citations, not source-page extracts. It creates no cached references; open citation URLs separately to get page text. `limit` is a requested source-count target, not an enforced count. Codex rejects `domainFilter` and `recencyFilter`; omit both (the filtered example above is Exa-only).
-- Codex search requires `response.completed`, rejects failed/incomplete streams, and caps the stream at 2 MiB. It reuses the provider's blocking transport, cancellation, byte-idle and semantic-progress watchdogs, and session-expiry refresh. Tool output remains capped at 48 KiB.
+- With active `openai-codex`, search uses the active model and existing Codex OAuth/refresh at `https://chatgpt.com/backend-api/codex/responses` with native `web_search`. Other providers use Exa `/search` and require environment-only `EXA_API_KEY`. URL open fetches directly without credentials or an Exa key. Search backends do not fall back to each other or MCP.
+- Codex returns a labeled model-generated synthesis with URL citations, not page extracts. It creates no cached references; open cited URLs separately for page text. `limit` requests a source count but does not enforce it. Codex rejects `domainFilter` and `recencyFilter`; omit both. The filtered example above applies only to Exa.
+- Codex search requires `response.completed`, rejects failed or incomplete streams, and caps streams at 2 MiB. It reuses the provider's blocking transport, cancellation, byte-idle and semantic-progress watchdogs, and session-expiry refresh. Tool output remains capped at 48 KiB.
 - Query: 1 to 512 characters after trimming. URL: at most 2,048 UTF-8 bytes. Search results: 1 to 10, default 5.
-- Search-only filters: `domainFilter` accepts at most 20 bare ASCII domains (253 characters per domain, 63 per label); prefix `-` to exclude. No schemes, ports, paths, whitespace, empty labels, or leading/trailing label hyphens. Entries are trimmed. Includes/excludes map to Exa `includeDomains`/`excludeDomains`. `recencyFilter` accepts only `day`, `week`, `month`, or `year`, mapping to `startPublishedDate` at the current UTC date minus 1, 7, 30, or 365 days. It filters publication dates, not crawl freshness. Filters must be omitted or null for open; no aliases or query batches.
-- Only public HTTP(S) URLs are accepted. Credentials and sensitive URL parameters are rejected. URL open reuses the DNS-pinned transport in `url_fetch.rs`, rejecting private/local destinations and redirects. Exa search result URLs are validated too; Exa controls retrieval of search extracts.
-- Exa search text requests are capped at 10,000 characters per page and responses at 2 MiB, with 5s/20s connect/request timeouts. Direct URL open downloads at most 512 KiB, uses 5s/15s connect/request timeouts and a 5,000-token text budget. Both paths check cancellation, cache at most 40,000 bytes per page, and cap output at 48 KiB with truncation metadata.
-- Exa search shows source URLs, stable references, and bounded excerpts. Cached open returns the stored text.
-- The runtime stores at most 64 immutable page snapshots, evicting the oldest. Runtime clones share this cache. It is not persisted or restored from sessions; an expired or unknown reference fails explicitly without network work. Reopen the public URL to obtain a new reference.
-- URL open makes a direct GET and returns readable text, not necessarily the complete page. Cached open returns the same stored snapshot without refreshing it. Output does not provide publication, crawl, or fetch timestamps; do not infer them from a reference.
+- Search-only `domainFilter` accepts at most 20 bare ASCII domains (253 characters per domain, 63 per label). Prefix `-` to exclude. Schemes, ports, paths, whitespace, empty labels, and leading/trailing label hyphens are rejected. Entries are trimmed. Includes/excludes map to Exa `includeDomains`/`excludeDomains`. `recencyFilter` accepts `day`, `week`, `month`, or `year`, mapped to `startPublishedDate` at the current UTC date minus 1, 7, 30, or 365 days. It filters publication date, not crawl freshness. For open, omit filters or set them to null. Aliases and query batches are unsupported.
+- Only public HTTP(S) URLs are accepted. Credentials and sensitive URL parameters are rejected. URL open uses the DNS-pinned transport in `url_fetch.rs`, which rejects private/local destinations and redirects. Exa result URLs are also validated; Exa controls retrieval of search extracts.
+- Exa search text requests are capped at 10,000 characters per page and responses at 2 MiB, with 5s/20s connect/request timeouts. Direct URL open downloads at most 512 KiB with 5s/15s connect/request timeouts and a 5,000-token text budget. Both check cancellation, cache at most 40,000 bytes per page, and cap output at 48 KiB with truncation metadata.
+- Exa search shows source URLs, stable references, and bounded excerpts. Cached open returns stored text.
+- Runtime stores up to 64 immutable page snapshots and evicts the oldest. Runtime clones share this cache. Sessions do not persist or restore it. An expired or unknown reference fails without network work; reopen the public URL for a new reference.
+- URL open makes a direct GET and returns readable text, which may omit page content. Cached open returns the same snapshot without refreshing. Output gives no publication, crawl, or fetch timestamps; do not infer them from a reference.
 
 ## Visible tool output
 

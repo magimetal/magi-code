@@ -19,19 +19,19 @@ magi-code --theme <THEME>         # appearance theme for this run
 magi-code --prompt "Prompt"       # Mission Control with an initial prompt
 ```
 
-Mission Control requires TTY stdin/stdout. `--prompt` supplies its initial prompt and rejects whitespace-only text. Magi-code has no non-interactive conversation mode or positional prompt.
+Mission Control requires TTY stdin/stdout. `--prompt` supplies an initial prompt and rejects whitespace-only text. magi-code has no non-interactive conversation mode or positional prompt.
 
-`--resume` rejects invalid IDs as usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1), without exposing paths or persisted content. `--continue` resumes the latest eligible session or creates one if none exists. Neither attachment flag can be combined with `--no-session`.
+Invalid `--resume` IDs are usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1) without exposing paths or saved content. `--continue` resumes the latest eligible session or creates one. Neither attachment flag works with `--no-session`.
 
 ### Mission Control startup queue
 
-During startup, you can edit immediately and queue one prompt. The editor clears for a separate draft; a second submission is rejected. `Alt-C` cancels the queue without losing the draft. `/help` and `/quit` work immediately; other slash commands are blocked until readiness. An untouched `--prompt` uses the same queue and runs once after readiness and the input fence.
+During startup, you can edit immediately and queue one prompt. The editor clears for a separate draft; a second submission is rejected. `Alt-C` cancels the queue but preserves the draft. `/help` and `/quit` work immediately; other slash commands wait for readiness. An untouched `--prompt` follows the same queue and runs once after readiness and the input fence.
 
-Execution waits for settings/policy, the selected primary agent, enabled subagent profiles, and every enabled MCP server. Display metadata does not block it. Critical startup failure restores the terminal, exits nonzero, and never runs the queue. See [startup and readiness](mission-control-tui.md#startup-and-readiness) and [cleanup limits](mission-control-tui.md#exit-and-cleanup-limits) for timing, strict MCP startup, and worker bounds.
+Execution waits for settings/policy, selected primary agent, enabled subagent profiles, and all enabled MCP servers. Display metadata does not block it. Critical startup failure restores the terminal, exits nonzero, and does not run the queue. See [startup and readiness](mission-control-tui.md#startup-and-readiness) and [cleanup limits](mission-control-tui.md#exit-and-cleanup-limits) for timing, strict MCP startup, and worker bounds.
 
 ### Run a shell command directly
 
-Submit `!command` (for example, `!git status`) with `!` as the very first character to execute immediately through guarded bash in the active cwd, without a provider request or provider authentication. Normal tool restrictions, hooks, and cancellation still apply. The command and output appear locally in Mission Control but are not added to durable session history.
+Submit `!command` (for example, `!git status`) with `!` as the first character to run guarded bash in the active cwd without a provider request or authentication. Tool restrictions, hooks, and cancellation still apply. Command and output appear locally in Mission Control but not in durable session history.
 
 ### Add prompt context
 
@@ -41,9 +41,9 @@ Map repository layout first. #tree
 Address the review notes. #diff-changes
 ```
 
-Exact standalone `#tree` and `#git-status` expand after submission in Mission Control, before request construction and context-budget checks. They run bounded `tree` and `git status` commands in the active cwd through guarded bash. Missing commands and other failures become bounded context blocks rather than aborting the prompt. Unknown tags, `#40`, Markdown headings, and embedded forms such as `abc#tree` stay ordinary text.
+Exact standalone `#tree` and `#git-status` expand after Mission Control submission but before request construction and context-budget checks. They run bounded `tree` and `git status` commands through guarded bash in the active cwd. Missing commands and other failures become bounded context blocks instead of aborting the prompt. Unknown tags, `#40`, Markdown headings, and embedded forms such as `abc#tree` remain ordinary text.
 
-Standalone `#diff-changes` adds only unresolved line comments through the [Diff review backend](diff-review.md), without bash or a changed-file scan. Each includes its ID, path, side, line, original anchor, stale status, and text; changed code and file lists are excluded. An empty result says `No unresolved Diff comments.` Root user prompts and consumed steering include comments only with this tag. Failures report an error. Subagent and internal prompts do not expand it. Expanded content enters session history; resolving or deleting a comment does not erase earlier messages.
+Standalone `#diff-changes` adds only unresolved line comments through the [Diff review backend](diff-review.md), without bash or a changed-file scan. Each comment includes ID, path, side, line, original anchor, stale status, and text. Changed code and file lists are excluded. An empty result says `No unresolved Diff comments.` Only root user prompts and consumed steering expand this tag. Failures report an error; subagent and internal prompts do not expand it. Expanded content enters session history, where later resolution or deletion does not erase it.
 
 ### Color and exit codes
 
@@ -84,9 +84,9 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/theme` | Change appearance; see [Runtime theming](runtime-theming.md). |
 | `/quit` | Exit. |
 
-Slash commands belong to Mission Control. Unknown slash commands report an error and record a diagnostic when a session is active.
+Slash commands work only in Mission Control. Unknown commands report an error and record a diagnostic when a session is active.
 
-The system-prompt modal keeps prompt order and shows separate cards for system instructions, tools, subagents, skills, each injected instruction file, and the selected primary persona. Counts use the active model's local estimator, include prompt wrappers, and are not provider billing. Sections are estimated separately, so their counts may not sum exactly to the full-prompt total. Use arrows, Page Up/Down, or Home/End to scroll; `Esc` or `q` closes the modal.
+The system-prompt modal preserves prompt order and uses separate cards for system instructions, tools, subagents, skills, injected instruction files, and selected primary persona. Counts use the active model's local estimator and include prompt wrappers; they are not provider billing. Since sections are estimated separately, their counts may not equal the full-prompt total. Scroll with arrows, Page Up/Down, or Home/End. `Esc` or `q` closes.
 
 ### Mission Control provider connection
 
@@ -94,23 +94,23 @@ The system-prompt modal keeps prompt order and shows separate cards for system i
 
 ### Fast mode behavior
 
-`/fast` writes the non-secret global `agent.fast.enabled` setting; invalid arguments print `usage: /fast [on|off|status]`. A run keeps its starting settings snapshot. In Mission Control, writes run only while idle and outside the UI loop; memory changes only after a successful disk write. While a write is pending, another mutation, prompt, or compaction is blocked and its input is restored. Status, invalid usage, help, and quit remain available during active work.
+`/fast` writes the non-secret global `agent.fast.enabled` setting. Invalid arguments print `usage: /fast [on|off|status]`. Each run keeps its starting settings snapshot. Mission Control writes only while idle and off the UI loop; memory changes only after disk success. A pending write blocks another mutation, prompt, or compaction and restores its input. Status, invalid usage, help, and quit remain available during active work.
 
-Accepted writes settle during cleanup, with no fixed total wait if filesystem work stalls after lock acquisition. Later work uses the updated snapshot after a successful write. See [Configuration](configuration.md) for eligibility and [Fast mode](mission-control-tui.md#fast-mode) for display states and failure handling.
+Accepted writes settle during cleanup, with no fixed total wait if filesystem work stalls after lock acquisition. Successful writes update the snapshot for later work. See [Configuration](configuration.md) for eligibility and [Fast mode](mission-control-tui.md#fast-mode) for display and failure handling.
 
 ### Maintain sessions and restore files
 
 `/compact`, `/export`, `/changes`, `/rewind`, and `/prune-sessions` are local maintenance commands, not chat prompts. Only compaction calls a provider; changes and rewind need no provider auth. Mission Control rejects compaction, export, rewind execution, and pruning during active work.
 
-`/rewind` opens a prompt picker, including prompts with no file changes. `Up`/`Down` selects a prompt; `Tab` cycles **conversation only**, **files only**, and **both**. `Enter` confirms; `Esc` cancels. The picker shows the latest 100 retained prompts; `/rewind --to <turn>` can select an earlier retained prompt. Use `--mode conversation|files|both` to preselect a mode. `--dry-run` never mutates.
+`/rewind` opens a prompt picker, including prompts without file changes. `Up`/`Down` selects; `Tab` cycles **conversation only**, **files only**, and **both**. `Enter` confirms; `Esc` cancels. The picker shows the latest 100 retained prompts. `/rewind --to <turn>` can select an earlier retained prompt. `--mode conversation|files|both` preselects a mode. `--dry-run` never mutates.
 
-- **Conversation only** (default): creates and switches to a new session containing history strictly before the selected prompt. That prompt returns to the editor, unsent. The next provider request uses the new history; files stay unchanged.
-- **Files only**: restores captured changes from the selected prompt onward; the current conversation and session remain active.
-- **Both**: creates the conversation fork first, then restores files. File conflicts can make restoration partial; the result appears in the new transcript.
+- **Conversation only** (default): creates and switches to a new session containing history before the selected prompt. That prompt returns to the editor unsent. The next provider request uses new history; files remain unchanged.
+- **Files only**: restores captured changes from the selected prompt onward. Current conversation and session remain active.
+- **Both**: creates the conversation fork, then restores files. Conflicts can make restoration partial; results appear in the new transcript.
 
-The original conversation remains available in the session picker until pruned. Selecting it restores its conversation, not its files. Rewind is not a whole-worktree backup: file restoration covers captured `write`/`hash_edit` changes, not bash or external edits. Prompts removed from active JSONL by compaction are not selectable; retained prompts keep their turn numbers and earlier compaction summaries.
+The original conversation remains in the session picker until pruned. Selecting it restores conversation, not files. Rewind is not a whole-worktree backup: restoration covers captured `write`/`hash_edit` changes, not bash or external edits. Prompts removed from active JSONL by compaction cannot be selected. Retained prompts keep turn numbers and earlier compaction summaries.
 
-Restore verifies hashes to avoid overwriting later user edits. Secret/denied paths, files over the 1 MiB snapshot limit, missing blobs, and hash conflicts are skipped and reported. Created files are removed directly using containment-safe filesystem operations, not OS trash. Their post-images remain recovery evidence while checkpoint references exist; pruning or storage failure can make snapshots unavailable. A final directory-sync failure after mutation reports a committed-but-undurable warning. Output never includes file bytes, diffs, blob hashes, denied paths, or secret-looking paths.
+Restore verifies hashes before overwriting later user edits. Secret or denied paths, files over the 1 MiB snapshot limit, missing blobs, and hash conflicts are skipped and reported. Created files are removed with containment-safe filesystem operations, not OS trash. Their post-images remain recovery evidence while checkpoint references exist; pruning or storage failure can remove snapshots. A final directory-sync failure after mutation reports a committed-but-undurable warning. Output excludes file bytes, diffs, blob hashes, denied paths, and secret-looking paths.
 
 For retention, export contents, compaction, and permission repair, see [Sessions, context, and cache](sessions-context-cache.md). Deleted sessions cannot be resumed; pruning continues after individual failures and reports deleted, skipped, and failed counts with bounded error categories.
 

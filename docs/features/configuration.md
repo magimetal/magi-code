@@ -10,13 +10,13 @@ Runtime state defaults to `~/.magi-code`. Set an absolute `MC_HOME` for a separa
 MC_HOME=/tmp/mc-local cargo run --bin magi-code -- --no-session
 ```
 
-Use `$MC_HOME/settings.json` (otherwise `~/.magi-code/settings.json`) for global non-secret settings. Use `<cwd>/.magi-code/settings.json` for project overrides. Only the current directory is checked; magi-code does not search parents.
+Global non-secret settings live in `$MC_HOME/settings.json` (or `~/.magi-code/settings.json`). Project overrides live in `<cwd>/.magi-code/settings.json`. magi-code checks only the current directory, not its parents.
 
-Keep API keys, OAuth/refresh tokens, account ids, bearer headers, auth metadata, and primary-agent prompt bodies out of settings. See [Provider authentication](provider-authentication.md) for login and credential storage.
+Do not put API keys, OAuth/refresh tokens, account ids, bearer headers, auth metadata, or primary-agent prompt bodies in settings. See [Provider authentication](provider-authentication.md) for login and credential storage.
 
 ## Edit settings in Mission Control
 
-Run `/settings` to open the editor. It starts in **Global** scope; **Project** shows project overrides alongside inherited global values. Changes stay in a draft until you save. A successful save reloads settings for future actions and refreshes affected Mission Control views.
+Run `/settings` to open the editor. It starts in **Global** scope. **Project** shows project overrides with inherited global values. Edits remain drafts until saved. A successful save reloads settings for future actions and refreshes affected Mission Control views.
 
 | Tab | Settings |
 | --- | --- |
@@ -27,11 +27,11 @@ Run `/settings` to open the editor. It starts in **Global** scope; **Project** s
 | Internal Tooling | Optional [Jev features](jev-and-internal-tooling.md), including agent judgments and protection settings. |
 | Other | **Integrations:** Herdr. **Appearance:** show panel on startup, subagent card rows, and whether file autocomplete respects gitignore. |
 
-Category headings are not selectable. The modal keeps the same height across tabs and value edits, sized for the longest tab including heading rows and limited by terminal height. Short terminals scroll the field list to keep the selection visible.
+Category headings are not selectable. The modal's height stays fixed across tabs and value edits. Its size fits the longest tab, including heading rows, but cannot exceed terminal height. On short terminals, the field list scrolls to keep the selection visible.
 
-Opening Models shows the existing cached catalog without requesting a refresh. If no models are cached, the empty list prompts you to use **Refresh catalog**. Only Enter on that button or a click requests a refresh from this tab. The application's separate startup catalog loading is unchanged.
+Models initially shows the cached catalog and does not request a refresh. If the cache is empty, the list prompts you to use **Refresh catalog**. Only clicking that button, or selecting it and pressing Enter, requests a refresh from this tab. Separate startup catalog loading remains unchanged.
 
-In Models, Up/Down selects the refresh button or a model; Enter activates it. Clicking the button refreshes through the existing catalog path without discarding drafts. Click a model to toggle its draft checkbox, or use the mouse wheel to scroll. Refresh is disabled while its worker runs; failures and stale-cache notices appear below the list. Model counts never enlarge the modal.
+In Models, Up/Down selects the refresh button or a model. Enter activates the selection. A refresh uses the existing catalog path without discarding drafts. Click a model to toggle its draft checkbox; use the mouse wheel to scroll. The button is disabled while its worker runs. Failures and stale-cache notices appear below the list. Model counts never enlarge the modal.
 
 | Key | Action |
 | --- | --- |
@@ -44,11 +44,11 @@ In Models, Up/Down selects the refresh button or a model; Enter activates it. Cl
 | `Ctrl-G` outside a value edit | Switch Global / Project; blocked while changes are unsaved. |
 | `Esc` outside a value edit | Close; with unsaved changes, press again to discard. Any other key cancels discard confirmation. |
 
-Field help gives valid values and blank-value behavior. Separate skill directories with semicolons; blank clears the list. Invalid settings are not saved. Credentials and arbitrary JSON are not editable here; use `/login` for authentication, `/theme` for colors, and the settings file for fields not listed.
+Field help lists valid values and blank-value behavior. Separate skill directories with semicolons; blank clears the list. Invalid settings are not saved. Credentials and arbitrary JSON are not editable here. Use `/login` for authentication, `/theme` for colors, and the settings file for unlisted fields.
 
-Compaction, Side agent, Summary, Session titles, and View image each have one model picker. Up/Down selects one enabled cached model; Home/End jumps to the first/last choice. Enter accepts into the draft, then Ctrl-S saves both provider and model together. Esc cancels; Tab or Ctrl-G cancels the unaccepted choice before navigating. Choices respect the current scope's unsaved Models-tab toggles, without refreshing on entry. Existing disabled or missing selections still display their stored values but are not selectable options.
+Compaction, Side agent, Summary, Session titles, and View image each have one model picker. Up/Down selects an enabled cached model; Home/End jumps to the first/last choice. Enter accepts it into the draft. Ctrl-S then saves provider and model together. Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. Choices include unsaved Models-tab toggles in the current scope without refreshing on entry. Stored selections still display when disabled or missing, but cannot be selected.
 
-Compaction and Summary offer **Use active conversation model**; Side agent offers **Use primary provider/model**; View image offers **No image model override**. Title selection can be cleared only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** is the automatic compaction count cap per run, including main-agent runs; blank uses 4 and 0 removes the cap.
+Compaction and Summary offer **Use active conversation model**. Side agent offers **Use primary provider/model**. View image offers **No image model override**. You can clear the title selection only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** caps automatic compactions per run, including main-agent runs. Blank uses 4; 0 removes the cap.
 
 The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Both default unset, so a new side session inherits the primary provider/model at creation. Later primary model changes do not alter that side session; `/reset` creates one with the current saved configuration.
 
@@ -69,7 +69,7 @@ A small global settings file:
 }
 ```
 
-Startup generates the schema for editor help. The sections are `agent`, `providers`, `capabilities`, `knowledge`, `automation`, `sessions`, and `interface`. Examples on this page show choices, not a complete list of defaults.
+Startup generates the schema used for editor help. Its sections are `agent`, `providers`, `capabilities`, `knowledge`, `automation`, `sessions`, and `interface`. These examples show selected settings, not every default.
 
 ## Settings precedence
 
@@ -88,7 +88,7 @@ Exceptions:
 - Color follows `interface.no_color` > `NO_COLOR` > terminal detection. Unicode and animation settings are separate from color.
 - Codex requires its OAuth record and ignores API keys. Anthropic checks `ANTHROPIC_API_KEY`, then its saved API-key record; it ignores `--api-key`, `MC_API_KEY`, and OpenAI keys. A custom provider with `api_key_env_var` reads only that named variable.
 
-Objects merge recursively; arrays and scalars replace existing values. `providers.custom` combines keys with project values taking precedence. MCP definitions follow a separate whole-server replacement rule below. For example:
+Objects merge recursively. Arrays and scalars replace existing values. Project keys take precedence when combining `providers.custom`. MCP definitions use the separate whole-server replacement rule below. For example:
 
 Global settings:
 
@@ -116,9 +116,9 @@ Project settings:
 }
 ```
 
-The result uses `openai-codex/repo-model`, keeps global Fast on and Bash absolute paths enabled, disables shell expansion, and clears the disabled-subagent list for this cwd.
+The result uses `openai-codex/repo-model`, keeps global Fast and Bash absolute paths enabled, disables shell expansion, and clears the disabled-subagent list for this cwd.
 
-Startup does not create project settings. In Mission Control, `/skills`, `/tools`, and `/subagents` use `Tab` to select Global or Project scope; `/settings` uses `Ctrl-G`. The project file is created on its first saved change. Most other settings/CLI writes remain global. Invalid project JSON fails startup with the local file path.
+Startup does not create project settings. In Mission Control, `/skills`, `/tools`, and `/subagents` use `Tab` to select Global or Project scope; `/settings` uses `Ctrl-G`. The first saved project change creates the project file. Most other settings and CLI writes remain global. Invalid project JSON stops startup and reports the local file path.
 
 ## Model and provider options
 
@@ -132,22 +132,22 @@ Startup does not create project settings. In Mission Control, `/skills`, `/tools
 | `providers.catalog.disabled` | Canonical `provider/model` ids, saved by `/settings` → Models. `/model` filters and blocks these models without switching the active one; CLI `--model` bypasses the list. |
 | `agent.primary_agent` | Profile id selected in Mission Control, or `null` for `None`; never the prompt body. |
 
-Thinking controls effort, not access to hidden reasoning, encrypted reasoning, chain-of-thought, or raw provider payloads. Known model profiles protect supported levels from generic catalog booleans:
+Thinking controls effort. It does not expose hidden reasoning, encrypted reasoning, chain-of-thought, or raw provider payloads. Known model profiles prevent generic catalog booleans from changing supported levels:
 
 - `openai-codex/gpt-5.5`: `default|low|medium|high|xhigh`.
 - Other Codex `gpt-5*` and `o*` models: `default|low|medium|high`.
 - `zai/glm-5.2`: `default|high|max`.
 - Exact catalog `reasoning.efforts` metadata can provide custom-provider levels; boolean reasoning metadata gives generic `default|low|medium|high` only for otherwise unknown models. Anthropic `high`/`max` maps to Messages API thinking budgets; `default` omits thinking.
 
-Verbosity affects visible detail, output size, latency, and cost, not reasoning effort, tool calls, hard output-token limits, or exact length. It does not reveal hidden/encrypted reasoning. See [Provider authentication](provider-authentication.md#fast-mode) for Fast tier selection and entitlement limits.
+Verbosity changes visible detail, output size, latency, and cost. It does not change reasoning effort, tool calls, hard output-token limits, or exact length, and does not expose hidden or encrypted reasoning. See [Provider authentication](provider-authentication.md#fast-mode) for Fast tier selection and entitlement limits.
 
 ### Reasoning changes during a conversation
 
-For primary `gpt-6-astra` conversations, changing an explicit effort keeps the original request-level effort and inserts a `configuration_update` before the next user message. This avoids changing the earlier reasoning configuration in the cached prefix; cache hits are not guaranteed.
+In primary `gpt-6-astra` conversations, changing an explicit effort keeps the original request-level effort and inserts a `configuration_update` before the next user message. This preserves the earlier reasoning configuration in the cached prefix, but does not guarantee cache hits.
 
-Automatic support requires a custom provider with `base_url: "https://api.openai.com/v1"`, `use_responses_endpoint: true` (the default), and the default `gpt-like` reasoning protocol. Other models, proxies, Chat Completions, subagents, and auxiliary requests keep ordinary request-level effort behavior. Codex requires the separate experimental opt-in above, also limited to `gpt-6-astra`.
+Automatic support requires a custom provider with `base_url: "https://api.openai.com/v1"`, `use_responses_endpoint: true` (the default), and the default `gpt-like` reasoning protocol. Other models, proxies, Chat Completions, subagents, and auxiliary requests keep standard request-level effort behavior. Codex requires the separate experimental opt-in above, also limited to `gpt-6-astra`.
 
-Selections are saved with user messages in session JSONL. Resume reconstructs each provider/model baseline and ordered changes; unchanged effort and tool continuations add no update. Local compaction starts a new baseline at the retained prefix while keeping the selected effort for the next request. Returning to `default` resets the baseline and removes earlier updates from outgoing history rather than guessing a provider default.
+Session JSONL stores selections with user messages. Resume reconstructs each provider/model baseline and its ordered changes. Unchanged effort and tool continuations add no update. Local compaction starts a new baseline at the retained prefix and keeps the selected effort for the next request. Returning to `default` resets the baseline and removes earlier updates from outgoing history instead of guessing a provider default.
 
 The [OpenAI reasoning guide](https://developers.openai.com/api/docs/guides/reasoning.md#change-reasoning-mid-conversation) documents this input format and disallows adjacent updates, automatic API compaction/truncation, and standalone `/responses/compact`. This implementation uses local compaction, not those API features. Codex support has not been established by that documentation or live testing.
 

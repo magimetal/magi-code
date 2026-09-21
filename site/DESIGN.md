@@ -181,11 +181,12 @@ Respect browser font preferences. Do not shrink terminal content to recover a sc
 
 ## Layout
 
-The page is a single scrolling showcase: visible navigation, centered hero and welcome screen, four chapter anchors, feature sections, tools/integrations, providers, FAQ, installation, and footer. Keep real product evidence close to its explanatory copy.
+The homepage is a scrolling showcase with a centered hero, welcome screen, chapter anchors, feature examples, tools and integrations, providers, FAQ, installation, and footer. `/features/` is a practical guide with a feature directory and stable section anchors. `/docs/` is a generated technical reference with categorized index, article sidebar, local table of contents, and adjacent-page navigation. Keep real product evidence close to its explanatory copy.
 
 The main container is `min(1320px, calc(100% - 96px))`. Side gutters step from 48px to 32px at 1100px, 20px at 850px, and 16px at 380px. These are viewport breakpoints, not device categories.
 
-Desktop feature sections use two-column compositions, occasional three-column groups, and a full-width diff example. Typical card gaps are 24px; card copy starts at 32px padding and reduces through 26px, 24px, and 20px. Spacing follows recurring 8px-based values with deliberate optical exceptions, not a strict mathematical scale. Standard sections have 104px top/bottom padding, reduced to 64px at 850px.
+Homepage feature sections use two-column compositions, occasional three-column groups, and a full-width diff example. The feature guide uses a three-column directory and content cards, then stacks at narrower widths. Typical card gaps are 24px; card copy starts at 32px padding and reduces through 26px, 24px, and 20px. Spacing follows recurring 8px-based values with deliberate optical exceptions, not a strict mathematical scale.
+Documentation uses a three-column desktop reading layout: categorized navigation, article, and on-page contents. It drops on-page contents below 1180px and replaces the sidebar with a native `<details>` navigation below 850px. Wide tables and code blocks scroll independently instead of widening the page.
 
 Section introductions use a 1.4:1 heading/description grid, with description widths capped at 26rem. At 850px they stack, with descriptions capped at 38rem.
 

@@ -30,6 +30,8 @@ After deployment, add `magi-code.app` under the project's **Custom domains** and
 ## Current scope
 
 - `index.html`: hero, HTML Mission Control replica, five feature chapters, a Jev-native functionality section, tools/integrations, providers/search, FAQ, and installation. Activity Tree leads Visibility with an always-visible selection/detail walkthrough and a direct hero link. Feature excerpts are labeled static/synthetic; only FAQ uses native `<details>`, not simulated TUI interactions.
+- `features/index.html`: a dedicated, self-contained practical guide for Mission Control, providers, tools, sessions, review, customization, delegation, integrations, appearance, configuration, and troubleshooting. Each section covers use, configuration, examples, important boundaries, and a path to exact technical contracts.
+- `docs/`: generated, committed technical documentation pages sourced from `docs/features/**/*.md`. `scripts/build_site_docs.py` owns rendering, navigation, metadata, cross-links, and sitemap entries. `docs.css` owns documentation layout; `docs.js` progressively enhances index filtering.
 - `styles.css`: neutral dark surfaces and Catppuccin Mocha accents; responsive navigation stays visible without a JavaScript menu. Body copy is 18–20px, navigation is 17px, and supporting labels are 14–15px at the default browser font size. Sizes use `rem` so browser font preferences are respected.
 - `landing.js`: optional Canvas2D orbital field behind the hero, one-shot section entrances, and install-command copying. This canvas is decorative and outside the HTML terminal. No WebGL, Three.js, external scripts, or network API calls are used.
 - `mission-control.css`: the static HTML/CSS welcome-screen replica. The Unicode logo, rabbit, shortcuts, panels, tabs, prompt, and status text are real DOM content, with no image, canvas, SVG, or JavaScript rendering. Body text uses the responsive scale minus 1pt, with a `calc(1rem - 1pt)` floor (about 14.67px by default); only the decorative 96-column logo scales with its container.
@@ -39,7 +41,7 @@ After deployment, add `magi-code.app` under the project's **Custom domains** and
 - `assets/favicon.svg`: a compact M mark.
 - `robots.txt`, `sitemap.xml`: production-domain discovery metadata.
 
-**Features** currently links to the homepage overview. **Documentation** and feature guide links open the existing GitHub docs. Dedicated `/features/`, individual feature pages, and `/docs/` are future work; don't link to those routes until they exist.
+**Features** links to `/features/`, a practical guide with section deep links. **Documentation** links to `/docs/`, a searchable static rendering of every published technical reference and release note. Run `python3 scripts/build_site_docs.py` after changing `docs/features/`; generated pages stay committed because Pages serves `site/` without a build step.
 
 The replica retains the reference's historical version/provider text; it is not a statement about the latest release or model availability. Product behavior and installation requirements come from the repository README and feature docs. The install command uses Cargo's latest published release rather than pinning the website to the repository's development version.
 
@@ -88,7 +90,10 @@ Use `docs/features/` as the claim source, not illustrative screenshots:
 ## Verification
 
 ```sh
+python3 scripts/build_site_docs.py
+python3 -m py_compile scripts/build_site_docs.py
 node --check site/landing.js
+node --check site/docs.js
 git diff --check
 ```
 
@@ -110,4 +115,4 @@ Previous checks observed in headless Chromium 145 (before the always-visible Act
 - Axe reports source-palette contrast findings on dim timestamps and diff line numbers. With **Higher-contrast examples** enabled, no automatic violations were reported at 320/1440px with details expanded. The 404 document also had no automatic violations. Gradients, pseudo-elements, and decorative glyphs still require manual contrast review; this is not an accessibility certification.
 - The 404 document reflowed and its return-home link worked. Actual Pages header/routing behavior, deployment/DNS, Safari/Firefox, physical-terminal font matching, screen-reader announcements, and native browser zoom remain unverified. Root-font enlargement is not a browser-zoom test.
 
-There are no committed site test dependencies or build commands. Rust checks do not exercise this website.
+There are no committed site test dependencies or package build. The standard-library documentation generator produces committed static output. Rust checks do not exercise this website.

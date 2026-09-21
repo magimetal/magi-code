@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#11111b">
+    <meta name="description" content="Learn how to use and configure magi-code features, including Mission Control, models, tools, sessions, review, agents, integrations, and themes.">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="magi-code">
+    <meta property="og:title" content="Features | magi-code">
+    <meta property="og:description" content="Practical guides to the features available in magi-code.">
+    <meta property="og:url" content="https://magi-code.app/features/">
+    <meta property="og:image" content="https://magi-code.app/assets/mission-control-mocha.png">
+    <meta property="og:image:alt" content="The magi-code Mission Control welcome screen in Catppuccin Mocha.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="canonical" href="https://magi-code.app/features/">
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <link rel="stylesheet" href="/styles.css">
+    <title>Features | magi-code</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="container nav-layout">
+        <a class="wordmark" href="/" aria-label="magi-code home">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" width="30" height="30">
+            <path d="M4 27V5h5l7 11L23 5h5v22h-5V14l-7 10-7-10v13Z" fill="currentColor"/>
+          </svg>
+          magi-code<span class="wordmark-cursor" aria-hidden="true">_</span>
+        </a>
+        <nav class="primary-nav" aria-label="Main navigation">
+          <a href="/">Home</a>
+          <a href="/features/" aria-current="page">Features</a>
+          <a href="/docs/">Documentation</a>
+        </nav>
+        <a class="source-link" href="https://github.com/magimetal/magi-code">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <path d="M12 .75a11.25 11.25 0 0 0-3.558 21.923c.563.104.769-.244.769-.542 0-.267-.01-.974-.015-1.912-3.13.68-3.791-1.508-3.791-1.508-.512-1.3-1.25-1.646-1.25-1.646-1.023-.7.077-.686.077-.686 1.131.08 1.726 1.161 1.726 1.161 1.005 1.724 2.637 1.226 3.279.937.103-.729.393-1.226.714-1.508-2.499-.284-5.126-1.25-5.126-5.565 0-1.23.44-2.234 1.16-3.022-.116-.285-.502-1.43.111-2.979 0 0 .945-.303 3.094 1.154a10.79 10.79 0 0 1 2.813-.378c.956.005 1.918.13 2.817.378 2.147-1.457 3.09-1.154 3.09-1.154.615 1.549.229 2.694.113 2.979.722.788 1.158 1.792 1.158 3.022 0 4.326-2.632 5.278-5.14 5.557.404.35.764 1.043.764 2.1 0 1.515-.014 2.738-.014 3.11 0 .3.203.651.774.54A11.252 11.252 0 0 0 12 .75Z"/>
+          </svg>
+          GitHub <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="features-hero">
+        <div class="container">
+          <p class="eyebrow">Features / practical guide</p>
+          <h1>Build with agents.<br><span>Stay in control.</span></h1>
+          <p class="hero-description">See what magi-code can do, how to use each part, and where to configure it. Start with Mission Control or jump to the feature you need.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="#mission-control">Start with Mission Control <span aria-hidden="true">↓</span></a>
+            <a class="button button-secondary" href="/docs/">Browse technical reference <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </section>
+
+      <nav class="feature-directory container" aria-label="Feature guides">
+        <a href="#mission-control"><span>01</span><b>Mission Control</b><small>Prompt, inspect, direct</small></a>
+        <a href="#providers"><span>02</span><b>Providers and models</b><small>Connect and choose</small></a>
+        <a href="#tools"><span>03</span><b>Tools and safety</b><small>Read, edit, run, research</small></a>
+        <a href="#sessions"><span>04</span><b>Sessions and context</b><small>Resume, compact, rewind</small></a>
+        <a href="#review"><span>05</span><b>Review and history</b><small>Diffs, comments, prompts</small></a>
+        <a href="#customize"><span>06</span><b>Agent customization</b><small>Instructions, skills, profiles</small></a>
+        <a href="#delegation"><span>07</span><b>Parallel work</b><small>Side agents and subagents</small></a>
+        <a href="#integrations"><span>08</span><b>Integrations</b><small>MCP, LSP, hooks, Jev</small></a>
+        <a href="#appearance"><span>09</span><b>Appearance</b><small>Themes, motion, images</small></a>
+        <a href="#configuration"><span>10</span><b>Configuration</b><small>Global, project, temporary</small></a>
+        <a href="#troubleshooting"><span>11</span><b>Troubleshooting</b><small>Common fixes</small></a>
+      </nav>
+
+      <section class="feature-guide container" id="mission-control" aria-labelledby="mission-control-title">
+        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">01 /</span> Terminal workspace</p><h2 id="mission-control-title">Mission Control</h2><p>Talk with the primary agent, inspect active work, and review changes without leaving your terminal.</p></div>
+        <div class="feature-guide-body">
+          <div><h3>Use it</h3><p>Type a prompt and press <kbd>Enter</kbd>. Activity shows tool and subagent work, Summary shows optional progress notes, and Diff shows current worktree changes. Use <kbd>Alt-1</kbd>, <kbd>Alt-2</kbd>, and <kbd>Alt-3</kbd> to switch views.</p></div>
+          <div><h3>Guide active work</h3><p>Submit another message while work runs to queue guidance. <kbd>Alt-C</kbd> recalls queued text or requests cancellation when the queue is empty. Cancellation occurs at safe boundaries.</p></div>
+          <div><h3>Add context</h3><p>Type <code>@</code> to insert a repository path or <code>$</code> to select a skill. Prompt tags such as <code>#tree</code>, <code>#git-status</code>, and <code>#diff-changes</code> add common context.</p></div>
+        </div>
+        <div class="feature-playbook">
+          <div><h3>Useful prompt controls</h3><ul><li><code>@</code> inserts a repository path.</li><li><code>$</code> selects an enabled skill.</li><li><code>!</code> at the start runs a guarded shell command directly.</li><li><kbd>Ctrl-J</kbd> inserts a newline; <kbd>Esc</kbd> closes the current modal.</li></ul></div>
+          <div><h3>Commands you will use often</h3><dl><div><dt><code>/help</code></dt><dd>All commands and keys</dd></div><div><dt><code>/settings</code></dt><dd>Global and project settings</dd></div><div><dt><code>/new</code></dt><dd>Start another session</dd></div><div><dt><code>/compact</code></dt><dd>Shorten active provider context</dd></div><div><dt><code>/quit</code></dt><dd>Exit Mission Control</dd></div></dl></div>
+        </div>
+        <a class="text-link feature-reference" href="/docs/mission-control-tui/">Complete command and shortcut reference <span aria-hidden="true">→</span></a>
+      </section>
+
+      <section class="feature-guide feature-guide-tinted" id="providers" aria-labelledby="providers-feature-title">
+        <div class="container feature-guide-inner">
+          <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">02 /</span> Bring your model</p><h2 id="providers-feature-title">Providers and models</h2><p>Connect Codex, OpenAI, Anthropic, or an OpenAI-compatible provider. Choose models and reasoning settings per session.</p></div>
+          <div class="feature-guide-body">
+            <div><h3>Connect</h3><p>Run <code>/login</code>. Codex uses browser sign-in. OpenAI and Anthropic read API keys from environment variables. Custom providers use a base URL and an optional key environment-variable name.</p></div>
+            <div><h3>Choose</h3><p>Run <code>/model</code> or press <kbd>Alt-M</kbd> while idle. If a model is missing, refresh and enable its catalog entry under <code>/settings</code> → Models.</p></div>
+            <div><h3>Configure</h3><p>Adjust available reasoning and response-detail controls near the prompt. Use <code>/fast on</code> to request an eligible provider tier. Access, billing, and speed depend on provider and model.</p></div>
+          </div>
+          <div class="feature-playbook">
+            <div><h3>API-key providers</h3><pre tabindex="0"><code>export OPENAI_API_KEY="your-key"
+# or
+export ANTHROPIC_API_KEY="your-key"
+magi-code</code></pre><p>Set keys in the environment before launch. Never put them in settings, prompts, or repository files.</p></div>
+            <div><h3>When a model is missing</h3><ol><li>Open <code>/settings</code> and select Models.</li><li>Refresh the catalog.</li><li>Enable the model and save with <kbd>Ctrl-S</kbd>.</li><li>Open <code>/model</code> and select it.</li></ol><p>Temporary override: <code>magi-code --provider &lt;id&gt; --model &lt;id&gt;</code>.</p></div>
+          </div>
+          <a class="text-link feature-reference" href="/docs/provider-authentication/">Exact authentication, storage, and custom-provider reference <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      <section class="feature-guide container" id="tools" aria-labelledby="tools-title">
+        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">03 /</span> Repository work</p><h2 id="tools-title">Tools and safety</h2><p>Agents can search code, read and edit files, run non-interactive commands, research public pages, inspect images, and delegate work.</p></div>
+        <div class="feature-guide-body">
+          <div><h3>Control tools</h3><p>Use <code>/tools</code> to enable or disable tools at Global or Project scope. Path settings can permit or deny absolute paths for individual tools.</p></div>
+          <div><h3>Inspect activity</h3><p>Tool cards appear in the transcript. Activity Detail shows status, submitted parameters, and bounded captured output. Start a prompt with <code>!</code> to run a shell command directly.</p></div>
+          <div><h3>Set a safety boundary</h3><p>Shell guardrails are not an operating-system sandbox. Commands run with your account permissions. Use a container or virtual machine for repositories you do not trust.</p></div>
+        </div>
+        <div class="feature-playbook">
+          <div><h3>Web and images</h3><p>Public URL opening needs no search key. Search uses Codex OAuth when Codex is active; other providers require <code>EXA_API_KEY</code>. <code>view_image</code> sends an image to your configured vision model. Local terminal previews do not.</p></div>
+          <div><h3>Data boundaries</h3><ul><li>Tool results can enter provider context and saved sessions.</li><li>Absolute-path access stays controlled per tool.</li><li>Output is bounded, but commands can still change files and processes.</li><li>Inspect exports and review-comment expansions before sharing.</li></ul></div>
+        </div>
+        <a class="text-link feature-reference" href="/docs/tools-and-safety/">Exact tool policies and limits <span aria-hidden="true">→</span></a>
+      </section>
+
+      <section class="feature-guide feature-guide-tinted" id="sessions" aria-labelledby="sessions-title">
+        <div class="container feature-guide-inner">
+          <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">04 /</span> Keep the thread</p><h2 id="sessions-title">Sessions and context</h2><p>Leave and return to saved conversations, manage long context, and branch from earlier work.</p></div>
+          <div class="feature-guide-body">
+            <div><h3>Resume</h3><p>Use <code>magi-code --continue</code> for the latest session, <code>--resume &lt;SESSION_ID&gt;</code> for a specific one, or <code>/sessions</code> inside Mission Control.</p></div>
+            <div><h3>Compact and summarize</h3><p><code>/compact</code> summarizes earlier work for future provider requests while local history remains. Summary view can make separate provider calls for short progress entries.</p></div>
+            <div><h3>Rewind and export</h3><p><code>/rewind</code> branches from an earlier prompt and may restore captured file-tool changes. It cannot undo every shell or external side effect. <code>/export</code> creates an unencrypted session ZIP.</p></div>
+          </div>
+          <div class="feature-playbook">
+            <div><h3>Launch choices</h3><dl><div><dt><code>--continue</code></dt><dd>Most recent session</dd></div><div><dt><code>--resume ID</code></dt><dd>Named saved session</dd></div><div><dt><code>--no-session</code></dt><dd>No resumable history</dd></div><div><dt><code>/prune-sessions 7</code></dt><dd>Delete sessions older than seven days</dd></div></dl></div>
+            <div><h3>Know what persists</h3><p>Session history is local durable data. Compaction changes future provider context, not saved history. Rewind forks instead of truncating the original. Exports may include prompts, responses, tool data, paths, and source content.</p></div>
+          </div>
+          <a class="text-link feature-reference" href="/docs/sessions-context-cache/">Retention, checkpoint, and storage details <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      <section class="feature-guide container" id="review" aria-labelledby="review-title">
+        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">05 /</span> Inspect changes</p><h2 id="review-title">Review and history</h2><p>Read current worktree diffs, attach local comments to lines, and send unresolved feedback back to the agent.</p></div>
+        <div class="feature-guide-body">
+          <div><h3>Review a diff</h3><p>Open Diff or press <kbd>Alt-3</kbd>. Choose a file, move through original and changed lines, then press <kbd>Enter</kbd> to add a comment. Press <kbd>F5</kbd> after files change.</p></div>
+          <div><h3>Send feedback</h3><p>Saved comments remain local until your prompt includes <code>#diff-changes</code>. Only unresolved comments and their line context are added, not the complete diff.</p></div>
+          <div><h3>Reuse prompts</h3><p>Mission Control suggests previous single-line prompts from the same repository. Press Right Arrow to accept. Launch with <code>MC_PROMPT_HISTORY=0</code> to disable suggestions.</p></div>
+        </div>
+        <div class="feature-playbook">
+          <div><h3>Comment controls</h3><dl><div><dt><kbd>Alt-S</kbd></dt><dd>Save</dd></div><div><dt><kbd>Alt-R</kbd></dt><dd>Resolve or reopen</dd></div><div><dt><kbd>Alt-D</kbd></dt><dd>Delete</dd></div><div><dt><kbd>Esc</kbd></dt><dd>Cancel before save starts</dd></div></dl></div>
+          <div><h3>Comment lifecycle</h3><p>Comments belong to the worktree, not one session. A comment becomes stale when its original line is missing or ambiguous. Delete and recreate it to establish a new anchor. Sending a comment copies it into session and provider history.</p></div>
+        </div>
+        <a class="text-link feature-reference" href="/docs/diff-review/">Comment storage, reanchoring, and limits <span aria-hidden="true">→</span></a>
+      </section>
+
+      <section class="feature-guide feature-guide-tinted" id="customize" aria-labelledby="customize-feature-title">
+        <div class="container feature-guide-inner">
+          <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">06 /</span> Shape behavior</p><h2 id="customize-feature-title">Agent customization</h2><p>Give agents standing repository rules, reusable specialist guidance, and selectable profiles.</p></div>
+          <div class="feature-guide-body">
+            <div><h3>Instructions</h3><p>Place <code>AGENTS.md</code> at your launch directory for repository rules. User-level rules live at <code>~/.magi-code/AGENTS.md</code>. Instructions are sent to providers, so keep secrets out.</p></div>
+            <div><h3>Skills</h3><p>Put project skills under <code>.agents/skills/&lt;name&gt;/SKILL.md</code> or user skills under <code>~/.magi-code/skills/</code>. Use <code>/skills</code> to manage them and <code>$</code> to select one in a prompt.</p></div>
+            <div><h3>Profiles</h3><p>Primary-agent profiles under <code>~/.magi-code/agents/</code> can select a model, reasoning level, disabled tools, and output rules. Profiles shape behavior but cannot grant extra permissions.</p></div>
+          </div>
+          <div class="feature-playbook">
+            <div><h3>Repository instruction example</h3><pre tabindex="0"><code># Repository instructions
+
+- Run cargo fmt --check after Rust edits.
+- Preserve public behavior.
+- Do not edit generated files.</code></pre><p>Optional subdirectory discovery can load more specific <code>AGENTS.md</code> files when tools enter those paths.</p></div>
+            <div><h3>Choose the right layer</h3><ul><li><strong>Instructions:</strong> standing repository rules.</li><li><strong>Skills:</strong> reusable guidance loaded when relevant.</li><li><strong>Profiles:</strong> selectable persona, model, reasoning, and restrictions.</li><li><strong>Prompt overrides:</strong> advanced replacement of product defaults.</li></ul></div>
+          </div>
+          <a class="text-link feature-reference" href="/docs/instructions-prompts-skills-and-agents/">Discovery, precedence, and profile fields <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      <section class="feature-guide container" id="delegation" aria-labelledby="delegation-title">
+        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">07 /</span> More than one thread</p><h2 id="delegation-title">Side agents and parallel work</h2><p>Open a separate conversation or ask the primary agent to delegate independent tasks.</p></div>
+        <div class="feature-guide-body">
+          <div><h3>Side conversation</h3><p>Run <code>/side</code> in a saved session. It has separate context, usage, cancellation, and transcript. Configure its provider and model under Agent settings.</p></div>
+          <div><h3>Parallel subagents</h3><p>Ask the agent to investigate independent tasks in parallel. A batch supports up to ten tasks with up to four running at once. Use inspect mode when tool-level read-only work matters.</p></div>
+          <div><h3>Avoid collisions</h3><p>Primary, side, and delegated agents share the same repository by default. They are not isolated worktrees. Avoid assigning overlapping edits.</p></div>
+        </div>
+        <div class="feature-playbook">
+          <div><h3>Delegation prompt</h3><pre tabindex="0"><code>Investigate these independently with subagents:
+authentication flow, session storage, and updates.
+Combine findings without editing files.</code></pre><p>Say to use subagent <code>inspect</code> mode when read-only enforcement matters.</p></div>
+          <div><h3>Profiles and cost</h3><p>Subagent profiles live under <code>~/.magi-code/subagents/</code> and are managed with <code>/subagents</code>. They can narrow tools, select models, and require structured output. Every child request uses provider quota.</p></div>
+        </div>
+        <a class="text-link feature-reference" href="/docs/parallel-subagents/">Subagent lifecycle, profiles, retries, and limits <span aria-hidden="true">→</span></a>
+      </section>
+
+      <section class="feature-guide feature-guide-tinted" id="integrations" aria-labelledby="integrations-title">
+        <div class="container feature-guide-inner">
+          <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">08 /</span> Extend the harness</p><h2 id="integrations-title">Integrations and automation</h2><p>Add external tools, post-edit diagnostics, trusted local automation, and optional semantic checks.</p></div>
+          <div class="feature-guide-body feature-guide-body-four">
+            <div><h3>MCP</h3><p>Define stdio or Streamable HTTP servers in <code>.mcp.json</code>, approve them with <code>/mcp</code>, then restart. Definitions never approve themselves.</p></div>
+            <div><h3>LSP</h3><p>Enable LSP diagnostics in settings to append fresh errors and warnings after edits to supported Rust, TypeScript, JavaScript, Python, or Go files.</p></div>
+            <div><h3>Hooks</h3><p>Run trusted local scripts before or after tools and messages. Hooks use your local permissions and may receive sensitive tool data.</p></div>
+            <div><h3>Jev</h3><p>Set <code>TYPESAFE_API_KEY</code>, then enable Jev and selected checks under Internal Tooling. Enabled checks send bounded assessment state to TypeSafe.</p></div>
+          </div>
+          <div class="feature-playbook">
+            <div><h3>MCP setup</h3><pre tabindex="0"><code>{
+  "mcpServers": {
+    "example": {
+      "command": "example-mcp-server",
+      "args": ["--stdio"]
+    }
+  }
+}</code></pre><p>Save globally at <code>~/.magi-code/.mcp.json</code> or locally at <code>.mcp.json</code>. Test with <code>magi-code mcp test example</code>.</p></div>
+            <div><h3>LSP setup</h3><pre tabindex="0"><code>{
+  "capabilities": { "lsp": {
+    "enabled": true,
+    "inject_diagnostics_on_edit": true
+  }}
+}</code></pre><p>Install the language server separately. Diagnostics supplement tests and builds; they do not replace them.</p></div>
+          </div>
+          <a class="text-link feature-reference" href="/docs/mcp-stdio-tools/">MCP server configuration and contracts <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      <section class="feature-guide container" id="appearance" aria-labelledby="appearance-title">
+        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">09 /</span> Make it yours</p><h2 id="appearance-title">Appearance and terminal features</h2><p>Choose a theme, reduce motion, set panel defaults, and preview local images in supported terminals.</p></div>
+        <div class="feature-guide-body">
+          <div><h3>Themes</h3><p>Run <code>/theme</code> to preview and save a theme, or launch with <code>--theme</code> for a temporary choice. Custom themes live under <code>$MC_HOME/themes/</code>.</p></div>
+          <div><h3>Motion and layout</h3><p>Set <code>interface.appearance.reduced_motion</code> in Global or Project settings. Set Show panel on startup for future launches; <kbd>Alt-A</kbd> toggles it during a run.</p></div>
+          <div><h3>Local images</h3><p>Kitty and Ghostty can show local image previews in the transcript without calling a provider. Agent image inspection is separate and uses the configured vision model.</p></div>
+        </div>
+        <div class="feature-playbook">
+          <div><h3>Appearance settings</h3><pre tabindex="0"><code>{
+  "interface": {
+    "appearance": {
+      "theme": "matrix-green",
+      "reduced_motion": true
+    },
+    "no_color": false
+  }
+}</code></pre></div>
+          <div><h3>Terminal behavior</h3><p><code>NO_COLOR</code> disables color regardless of saved settings. Image previews accept local PNG, JPEG, GIF, and WebP files, stay in the main transcript, and fall back to text in unsupported terminals.</p></div>
+        </div>
+        <a class="text-link feature-reference" href="/docs/runtime-theming/">Custom theme tokens and complete example <span aria-hidden="true">→</span></a>
+      </section>
+
+      <section class="feature-guide feature-guide-tinted" id="configuration" aria-labelledby="configuration-title">
+        <div class="container feature-guide-inner">
+          <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">10 /</span> Set your defaults</p><h2 id="configuration-title">Configuration</h2><p>Use the interface for common options, JSON for advanced settings, and launch flags for one-off overrides.</p></div>
+          <div class="feature-guide-body">
+            <div><h3>Global</h3><p>Applies everywhere. Stored at <code>~/.magi-code/settings.json</code>, or <code>$MC_HOME/settings.json</code> when <code>MC_HOME</code> is set.</p></div>
+            <div><h3>Project</h3><p>Applies only to the exact launch directory. Stored at <code>.magi-code/settings.json</code>. Project values override matching global values; parent directories are not searched.</p></div>
+            <div><h3>Temporary</h3><p>Flags such as <code>--provider</code>, <code>--model</code>, and <code>--theme</code> override saved choices for the current process.</p></div>
+          </div>
+          <div class="feature-playbook">
+            <div><h3>Edit settings in Mission Control</h3><ol><li>Run <code>/settings</code>.</li><li>Use <kbd>Tab</kbd> between categories.</li><li>Use <kbd>Ctrl-G</kbd> to change Global or Project scope.</li><li>Edit with <kbd>Enter</kbd>.</li><li>Save and reload with <kbd>Ctrl-S</kbd>.</li></ol></div>
+            <div><h3>Minimal settings file</h3><pre tabindex="0"><code>{
+  "$schema": "./state/settings.schema.json",
+  "schema_version": 2,
+  "agent": { "fast": { "enabled": false } }
+}</code></pre><p>Never store API keys, OAuth tokens, bearer headers, or account IDs here.</p></div>
+          </div>
+          <a class="text-link feature-reference" href="/docs/configuration/">Every setting, merge rule, and environment override <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      <section class="feature-guide container" id="troubleshooting" aria-labelledby="troubleshooting-title">
+        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">11 /</span> Common fixes</p><h2 id="troubleshooting-title">Troubleshooting</h2><p>Resolve common install, authentication, session, skill, diagnostic, and integration problems.</p></div>
+        <div class="troubleshooting-list">
+          <details><summary><code>magi-code: command not found</code></summary><p>Add Cargo's binary directory to <code>PATH</code>: <code>export PATH="$HOME/.cargo/bin:$PATH"</code>. Install Rust from rustup if <code>cargo</code> is also missing.</p></details>
+          <details><summary>Provider login or model selection fails</summary><p>For Codex, rerun <code>/login openai-codex</code>. For OpenAI or Anthropic, set the required API-key environment variable before launch. Then refresh Models in <code>/settings</code>. Launch flags override project settings, which override global settings.</p></details>
+          <details><summary>A session does not resume</summary><p>Use <code>/sessions</code> to confirm it exists and copy its exact ID. On Unix, inspect permission repairs with <code>magi-code sessions repair-permissions --dry-run</code> before applying them.</p></details>
+          <details><summary>Instructions or skills are missing</summary><p>Launch from the directory containing <code>AGENTS.md</code>. Confirm skills use <code>&lt;skill-name&gt;/SKILL.md</code> under a supported root, check <code>/skills</code>, and save settings with <kbd>Ctrl-S</kbd>.</p></details>
+          <details><summary>LSP diagnostics do not appear</summary><p>Enable LSP, install the language server on <code>PATH</code>, and remember that only supported files changed through editing tools trigger injected diagnostics. Run normal project checks when diagnostics are absent.</p></details>
+          <details><summary>An MCP server is unavailable</summary><p>Run <code>magi-code mcp list</code> and <code>magi-code mcp test &lt;server&gt;</code>. Confirm its file is global or in the exact launch directory, approve with <code>/mcp</code>, then restart.</p></details>
+        </div>
+        <a class="text-link feature-reference" href="/docs/troubleshooting/">Exact errors and recovery behavior <span aria-hidden="true">→</span></a>
+      </section>
+
+      <section class="features-next container" aria-labelledby="next-title">
+        <div><p class="eyebrow">Ready to work</p><h2 id="next-title">Open a repository.<br><span class="accent-text">Start a session.</span></h2></div>
+        <div><pre tabindex="0" role="region" aria-label="Install and start commands"><code>cargo install magi-code --locked
+cd /path/to/your/repository
+magi-code</code></pre><p>Then run <code>/login</code> in Mission Control.</p></div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-layout">
+        <a class="wordmark footer-wordmark" href="/">magi-code<span class="wordmark-cursor" aria-hidden="true">_</span></a>
+        <p>A little closer to the code.</p>
+        <nav aria-label="Footer navigation">
+          <a href="/features/">Features</a>
+          <a href="/docs/">Documentation</a>
+          <a href="https://github.com/magimetal/magi-code">GitHub <span aria-hidden="true">↗</span></a>
+          <a href="https://github.com/magimetal/magi-code/blob/main/LICENSE">License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

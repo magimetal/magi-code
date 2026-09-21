@@ -2,11 +2,11 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-Use trusted local hooks for auditing, policy checks, notifications, or context injection. Hooks are disabled by default and run in the active agent cwd, including the child cwd for inherited subagent hooks.
+Trusted local hooks can audit, enforce policy, send notifications, or inject context. They are disabled by default and run in the active agent cwd, including child cwd for inherited subagent hooks.
 
-Hooks wrap built-in tools, including `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, and `web`. Message hooks also run after complete assistant messages or reasoning summaries. They run separately from the `bash` tool and do not recurse.
+Hooks wrap built-in tools such as `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, and `web`. Message hooks can also run after complete assistant messages or reasoning summaries. Hooks are separate from the `bash` tool and do not recurse.
 
-Each hook receives JSON on stdin. Its stdout/stderr stays local and cannot rewrite tool arguments or results. Only successful, explicitly enabled after hooks can inject provider context. Hook processes are bounded and cleaned up even after success; do not launch background jobs that must survive them.
+Each hook receives JSON on stdin. Stdout and stderr remain local and cannot rewrite tool arguments or results. Provider context injection requires a successful after hook with explicit enablement. Hook processes are bounded and cleaned up after success; do not start background jobs that must outlive them.
 
 ## Quick start
 
@@ -41,7 +41,7 @@ Add this to `~/.magi-code/settings.json` under `automation.hooks`:
   }}
 ```
 
-Create the configured scripts in the launch repository. Both audit scripts can use this body:
+Create the configured scripts in the launch repository. Both can use this body:
 
 ```sh
 #!/usr/bin/env bash
@@ -51,7 +51,7 @@ cat >> .magi-hooks/tool-hooks.jsonl
 printf '\n' >> .magi-hooks/tool-hooks.jsonl
 ```
 
-Mark them executable. Prefer reviewed script paths over inline shell; configured commands must pass the preflight below. Audit files can contain sensitive local data, especially with full payloads.
+Make them executable. Prefer reviewed script paths to inline shell; configured commands must pass the preflight below. Audit files may contain sensitive local data, especially with full payloads.
 
 ### Configuration schema
 
@@ -92,11 +92,11 @@ Per-hook fields apply to all four phase arrays:
 | `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical names such as `read`, `bash`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
-Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap move to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded summaries.
+Hook stdin JSON has a hard 1 MiB cap. Redacted payloads are summarized before spawn. When possible, trusted `payload: "full"` bodies above this cap move to an ephemeral local `payload_ref` file. Otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded summaries.
 
-Hooks that exit or stop reading stdin early can cause a `BrokenPipe` while the payload writer cleans up. This is normal hook behavior and is ignored for classification; hook exit status, timeout, cleanup warnings, and output limits still determine the result. Only non-`BrokenPipe` stdin write or envelope failures are `stdin` failures.
+A hook that exits or stops reading stdin early may cause `BrokenPipe` during payload-writer cleanup. This is normal and does not affect classification. Exit status, timeout, cleanup warnings, and output limits still determine the result. Only other stdin write errors or envelope failures count as `stdin` failures.
 
-Use `include_tools: ["bash", "write", "hash_edit"]` to select tools, or `exclude_tools: ["read", "grep"]` to skip them. Matching is exact; exclusions win. For a before-only policy gate, set `failure_policy: "block"` on that hook rather than globally.
+Use `include_tools: ["bash", "write", "hash_edit"]` to select tools or `exclude_tools: ["read", "grep"]` to skip them. Matching is exact, and exclusions win. For a before-only policy gate, set `failure_policy: "block"` on that hook instead of globally.
 
 ### Lifecycle
 
@@ -110,7 +110,7 @@ For each provider-requested built-in tool call:
 6. Hook warnings are displayed locally and recorded as local-only `hook_diagnostic` session events.
 7. Provider continuation receives the normal tool result, or a sanitized blocked-tool result if a before hook blocked the tool.
 
-Session JSONL success order is `tool_call` → before-hook `hook_lifecycle` started/terminal → `tool_result` → after-hook `hook_lifecycle` started/terminal → optional local-only `hook_context_injection` audit → optional provider-visible `provider_context_item`. Lifecycle and audit persistence are best-effort local telemetry and never become provider-visible output. Inherited subagent hook records are written to the child session JSONL, not the parent session JSONL.
+Successful session JSONL order is `tool_call` → before-hook `hook_lifecycle` started/terminal → `tool_result` → after-hook `hook_lifecycle` started/terminal → optional local-only `hook_context_injection` audit → optional provider-visible `provider_context_item`. Lifecycle and audit persistence are best-effort local telemetry, never provider-visible output. Inherited subagent records go to child session JSONL, not parent JSONL.
 
 For message-phase hooks:
 
@@ -118,9 +118,9 @@ For message-phase hooks:
 - `after_reasoning` hooks fire after `SessionEventKind::ReasoningSummary` is recorded. Payload `tool.name` is `"reasoning"` and `request.text` holds the full reasoning summary text.
 - Both phases record `hook_lifecycle` and `hook_context_injection` audit events the same way as `after_tool`.
 
-`hook_lifecycle` payloads use an allowlist: `phase`, `label`, `target_tool`, `status`, `policy`, `category`, `target_ran`, `tool_call_id`, `activity_id`, `hook_index`, `elapsed_ms`, and `message`. They never store hook command text, hook stdin JSON, stdout, stderr, tool arguments, tool results, environment values, credentials, auth codes, bearer headers, or account ids.
+`hook_lifecycle` uses an allowlist: `phase`, `label`, `target_tool`, `status`, `policy`, `category`, `target_ran`, `tool_call_id`, `activity_id`, `hook_index`, `elapsed_ms`, and `message`. It never stores hook command text, stdin JSON, stdout, stderr, tool arguments/results, environment values, credentials, auth codes, bearer headers, or account ids.
 
-`hook_context_injection` audit payloads are also local-only and allowlisted: `schema_version`, `phase`, `label`, `target_tool`, `status`, `item_count`, `byte_count`, `max_bytes`, and `hook_index`. They never store raw stdout/stderr, hook stdin, tool args/results, or injected content text.
+The local-only `hook_context_injection` audit also uses an allowlist: `schema_version`, `phase`, `label`, `target_tool`, `status`, `item_count`, `byte_count`, `max_bytes`, and `hook_index`. It never stores raw stdout/stderr, hook stdin, tool arguments/results, or injected content.
 
 Hook failure categories are `exit`, `timeout`, `runner`, `stdin`, and `output-limit`.
 

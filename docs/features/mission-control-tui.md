@@ -17,50 +17,50 @@ Mission Control is the conversation interface. Both stdin and stdout must be TTY
 
 ### Startup and readiness
 
-You can edit the focused prompt as soon as Mission Control draws its first frame, before execution readiness completes. CLI setup happens earlier: settings/config, instructions, skill discovery, and session setup/discovery. Background session pruning is scheduled before TUI entry on an unjoined thread; it may overlap startup and does not block readiness.
+You can edit the prompt as soon as Mission Control draws its first frame, before execution is ready. Settings/config, instructions, skill discovery, and session setup/discovery happen earlier. Background session pruning starts on an unjoined thread before TUI entry. It may overlap startup but does not block readiness.
 
-Execution waits for the current settings/policy snapshot, selected primary agent (or explicit None), enabled subagent profiles, and every enabled MCP server's connection, initialization, and `tools/list`. Selected-profile, enabled-subagent, or strict MCP startup failures block execution. Non-selected/disabled profile diagnostics only warn. Autocomplete, titles, Git/branch data, and other decoration are best effort and do not block. This MCP gate is stricter than `magi-code mcp list`; see [MCP tools](mcp-stdio-tools.md).
+Execution waits for the current settings/policy snapshot, selected primary agent (or explicit None), enabled subagent profiles, and all enabled MCP servers to connect, initialize, and complete `tools/list`. Failures in the selected profile, an enabled subagent, or strict MCP startup block execution. Diagnostics from unselected or disabled profiles only warn. Autocomplete, titles, Git/branch data, and other decoration are best effort and do not block. This MCP gate is stricter than `magi-code mcp list`; see [MCP tools](mcp-stdio-tools.md).
 
-The controlled `TestBackend` responsiveness gate is strictly `<50 ms>` from process-side edit receipt through bounded event draining/state projection to completed Ratatui draw. It does not measure whole-process startup or physical terminal write/flush. The `<16 ms>` physical-terminal target remains non-gating and unverified; no physical TTY test has been performed.
+The controlled `TestBackend` responsiveness gate requires `<50 ms>` from receipt of a process-side edit through bounded event draining and state projection to a completed Ratatui draw. It excludes whole-process startup and physical terminal write/flush. The `<16 ms>` physical-terminal target is non-gating and unverified; no physical TTY test has run.
 
 ### Startup prompt queue
 
-During readiness, one normal prompt can be queued. It becomes immutable and the editor clears for a separate draft. A second submission is rejected without replacing either. `Alt-C` cancels the queue and preserves the draft. `/help` and `/quit` work immediately; other slash commands are blocked until ready.
+During readiness, you can queue one normal prompt. The queued prompt becomes immutable, and the editor clears for a separate draft. A second submission is rejected without replacing either. `Alt-C` cancels the queue and preserves the draft. `/help` and `/quit` work immediately; other slash commands remain blocked until ready.
 
-After readiness, an input fence checks for later queue decisions before running the prompt exactly once. An untouched `--prompt` uses this same path. Critical startup failure restores the terminal, exits nonzero, and never runs the queue. Startup queuing is separate from active-run steering.
+After readiness, an input fence checks for later queue decisions, then runs the prompt once. An untouched `--prompt` follows the same path. A critical startup failure restores the terminal, exits nonzero, and does not run the queue. Startup queuing is separate from active-run steering.
 
 ### Provider connection
 
-`/login` opens Connect Provider at 60% terminal width and 40% height, listing Codex, Anthropic, and Custom Provider with their current status. Select with `Up`/`Down`, then `Enter`. Enlarge compact terminals when prompted to show editable controls.
+`/login` opens Connect Provider at 60% terminal width and 40% height. It lists Codex, Anthropic, and Custom Provider with current status. Select with `Up`/`Down`, then `Enter`. Enlarge compact terminals when prompted to reveal editable controls.
 
 - Codex OAuth stays in the modal. Click **Open Browser** (`Alt-O`) or **Copy URL** (`Ctrl-Y`) below the URL. `Tab`/`Shift-Tab` moves between these buttons and the redacted redirect field; `Enter` activates the focused control. Copy the final browser redirect URL, paste it into the field, and press `Enter`. `Esc` cancels OAuth.
-- Anthropic shows environment/API-key setup guidance; it does not request or store a key.
-- Custom Provider accepts a label, base URL, optional API-key environment-variable name (never the key value), and optional `models.dev` provider override. The override selects an exact catalog namespace; blank uses the provider ID and clears an existing override on replacement. `Tab`/`Shift-Tab` moves fields; compact layouts show the focused field. Reusing an ID requires explicit confirmation: `Enter` replaces it, `Esc` returns to the form.
-- On success, `Enter`/`Esc` closes. On error, `Enter` retries, `Backspace`/`Left` goes back, and `Esc` closes. Cancellation before Saving preserves settings and credentials. Saving is non-cancellable once durable custom-provider persistence starts; the modal stays open until completion is reconciled.
+- Anthropic shows environment/API-key setup guidance. It does not request or store a key.
+- Custom Provider accepts a label, base URL, optional API-key environment-variable name (never the key), and optional `models.dev` provider override. The override selects an exact catalog namespace. Blank uses the provider ID and clears an existing override on replacement. `Tab`/`Shift-Tab` moves between fields; compact layouts show the focused field. Reusing an ID requires confirmation: `Enter` replaces it, while `Esc` returns to the form.
+- After success, `Enter`/`Esc` closes. After an error, `Enter` retries, `Backspace`/`Left` goes back, and `Esc` closes. Cancellation before Saving preserves settings and credentials. Saving cannot be cancelled after durable custom-provider persistence starts; the modal stays open until completion is reconciled.
 
 ### Edit settings
 
-`/settings` opens six tabs (Context, Agent settings, Models, Tools, Internal Tooling, Other) for Global or Project settings. Changes stay in a draft until `Ctrl-S`. Saving reloads settings for future actions and refreshes affected Mission Control state. `Tab` switches tabs, not scope; use `Ctrl-G` for scope. Models shows cached rows without refreshing on entry. Its **Refresh catalog** button above the scrollable checkbox list refreshes only when clicked or selected with Up/Down and activated with Enter. See [Configuration](configuration.md#edit-settings-in-mission-control) for all controls and editable groups.
+`/settings` opens six tabs (Context, Agent settings, Models, Tools, Internal Tooling, Other) for Global or Project settings. Edits remain drafts until `Ctrl-S`. Saving reloads settings for future actions and refreshes affected Mission Control state. `Tab` switches tabs; `Ctrl-G` switches scope. Models shows cached rows without refreshing. Its **Refresh catalog** button refreshes only when clicked or selected with Up/Down and activated with Enter. See [Configuration](configuration.md#edit-settings-in-mission-control) for all controls and editable groups.
 
-Compaction, Side agent, Summary, Session titles, and View image each use one model picker backed by paired provider/model settings. It offers enabled cached models, including unsaved availability changes. Enter accepts into the draft; Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. No catalog refresh occurs on entry.
+Compaction, Side agent, Summary, Session titles, and View image each use one model picker for paired provider/model settings. It lists enabled cached models, including unsaved availability changes. Enter accepts into the draft; Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. Opening the picker does not refresh the catalog.
 
 ### Side conversation
 
-`/side` opens an independent conversation, even during primary work. It uses the same transcript cards, prompt editor, and activity inspection, with separate history and display state. `Esc` hides it without stopping work; `/side` reopens it. `Alt-C` cancels only side work. Hidden work shows running/unread status at the top right.
+`/side` opens an independent conversation, including during primary work. It has separate history and display state but uses the same transcript cards, prompt editor, and activity inspection. `Esc` hides it without stopping work; `/side` reopens it. `Alt-C` cancels only side work. Hidden work shows running/unread status at top right.
 
-Only `/reset` is available inside the modal. Reset retains the old history and waits for worker/MCP cleanup before creating a new UUID session. The live conversation lasts only for this process; its files live under `sessions/side/`, outside primary session selection. It is disabled with `--no-session`. See [Side agent](side-agent.md) for tools, shared-file risks, settings, and lifetime details.
+Inside the modal, only `/reset` is available. Reset preserves old history and waits for worker/MCP cleanup before creating a new UUID session. The live conversation lasts only for this process. Its files live under `sessions/side/`, outside primary session selection. `--no-session` disables it. See [Side agent](side-agent.md) for tools, shared-file risks, settings, and lifetime details.
 
 ### Prompt editing and paste
 
-`Enter` submits; `Shift-Enter`, `Ctrl-J`, and `Ctrl-Enter` insert a newline. **Use `Ctrl-J` as the portable fallback.** Some terminals send `Shift-Enter` and `Ctrl-Enter` as plain `Enter`, which submits instead. This also affects WSL when its host terminal or an intervening multiplexer does not preserve these modifiers.
+`Enter` submits. `Shift-Enter`, `Ctrl-J`, and `Ctrl-Enter` insert a newline. **Use `Ctrl-J` as the portable fallback.** Some terminals send `Shift-Enter` and `Ctrl-Enter` as plain `Enter`, causing submission. This includes WSL when its host terminal or an intervening multiplexer drops these modifiers.
 
-Autocomplete and modals take precedence over editing. The prompt grows from 1 to 5 visual rows. Use cursor keys for longer prompts: mouse-wheel events over Prompt do nothing.
+Autocomplete and modals take precedence over editing. The prompt grows from 1 to 5 visual rows. Use cursor keys for longer prompts; mouse-wheel events over Prompt do nothing.
 
-Paste normalizes CRLF and lone CR to `\n`, keeps tabs/newlines, and strips other C0 controls, `ESC`, and `DEL`. Explicit `Crossterm Event::Paste` and the Windows text-burst fallback use the same policy. At least 3 logical lines or more than 800 UTF-8 bytes collapse to `[Pasted #N · X lines]`. Slash-leading text after optional whitespace and bang-leading text stay ordinary text so commands still work. Thresholds are fixed, not configurable.
+Paste normalizes CRLF and lone CR to `\n`, keeps tabs/newlines, and strips other C0 controls, `ESC`, and `DEL`. Explicit `Crossterm Event::Paste` and the Windows text-burst fallback share this policy. At least 3 logical lines or more than 800 UTF-8 bytes collapse to `[Pasted #N · X lines]`. Text starting with `/` after optional whitespace or with `!` remains ordinary text so commands still work. Thresholds are fixed.
 
-The expanded normalized prompt, including hidden paste payloads, is capped at 1 MiB. An oversized edit is rejected whole, not truncated, with `Prompt is limited to 1 MiB; edit rejected`.
+The expanded normalized prompt, including hidden paste payloads, is capped at 1 MiB. An oversized edit is rejected in full with `Prompt is limited to 1 MiB; edit rejected`; it is not truncated.
 
-Collapsed pastes are indivisible for cursor movement, deletion, selection, mouse hit-testing, and undo/redo. Submit, selected copy, restored history, and provider input use the full normalized payload. Rejected submissions restore label and payload together. Autocomplete sees only visible text/offsets, never hidden payloads. Labels contain only local IDs and line counts, and debug output excludes payloads. Typed text resembling a paste label remains ordinary text.
+Collapsed pastes act as one unit during cursor movement, deletion, selection, mouse hit-testing, and undo/redo. Submission, selected copy, restored history, and provider input use the full normalized payload. Rejected submissions restore label and payload together. Autocomplete sees only visible text and offsets. Labels contain only local IDs and line counts, while debug output excludes payloads. Typed text resembling a paste label remains ordinary text.
 
 #### Editor implementation limits
 
