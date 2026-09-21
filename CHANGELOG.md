@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-09-20
+
 ### Changed
 
 - Keep model catalogs cached until an explicit refresh instead of expiring or refreshing them automatically.

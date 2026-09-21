@@ -12,6 +12,7 @@
 credentials.json
 secrets.json
 
+/.mcp.json
 # Logs and crash dumps
 *.log
 *.pid
