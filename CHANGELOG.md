@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Package the documentation landing page and user guides with the crate.
 - Correct landing-page claims about tool visibility, worktree diffs, skills, and documentation paths; label the Mission Control preview as illustrative.
 - Publish generated technical documentation and a practical feature guide on the project website, with responsive navigation, local search, syntax highlighting, copy controls, and current-section indicators.
+- Document the live Cloudflare Pages deployment at `https://magi-code.app`, custom-domain DNS, and automatic deployment of website changes from `main`.
 
 ## [0.86.0] - 2026-09-19
 

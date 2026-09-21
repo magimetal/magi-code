@@ -14,16 +14,20 @@ Open <http://localhost:4173>. Serve `site/` as the web root; root-relative asset
 
 ## Cloudflare Pages
 
-Connect this repository to a Pages project with:
+Live at <https://magi-code.app>, hosted by the `magi-code-app` Pages project. Git integration uses these settings:
 
 | Setting | Value |
 | --- | --- |
+| Repository | `magimetal/magi-code` |
+| Production branch | `main` |
 | Framework preset | None |
 | Root directory | Leave empty (repository root) |
 | Build command | `exit 0` |
 | Build output directory | `site` |
+| Build watch paths | `site/*` |
+| Preview deployments | Disabled |
 
-After deployment, add `magi-code.app` under the project's **Custom domains** and follow Cloudflare's DNS instructions. Deployment, DNS, and account changes are not performed by this repository.
+Push changes under `site/` to `main` to deploy automatically. Generate and commit documentation output before pushing changes to `docs/features/`. Pages serves <https://magi-code-app.pages.dev>; the custom domain uses a proxied CNAME from `magi-code.app` to `magi-code-app.pages.dev`, with HTTPS active. Manage project settings and DNS in Cloudflare.
 
 `_headers` supplies the Content Security Policy, security headers, and image caching. The policy permits same-origin scripts, styles, fonts, and images; it does not allow inline scripts or remote services. `404.html` supplies a real not-found page instead of Pages' implicit SPA fallback. Python's preview server does not apply Pages headers or its custom 404 handling; verify those on the Pages preview deployment.
 
