@@ -17,8 +17,7 @@ Use the [technical feature reference](features/README.md) for exhaustive setting
 ## Develop magi-code
 
 - [Contributing](../CONTRIBUTING.md)
-- [Architecture decisions](adr/README.md)
-- [Product requirements](prd/README.md)
+- [Documentation archive](archive/)
 - [Release process](release.md)
 
 ## Writing documentation

@@ -184,12 +184,12 @@ Not supported yet:
 
 ## Related docs
 
-- [PRD-0077: Mission Control Interactive Startup and Queued Prompts](../prd/0077-mission-control-interactive-startup-and-queued-prompts.md)
-- [PRD-0066: MCP Stdio Tools Client Support](../prd/0066-mcp-stdio-tools-client-support.md)
-- [PRD-0067: MCP Streamable HTTP Client Support](../prd/0067-mcp-streamable-http-client-support.md)
-- [ADR-0045: MCP Stdio Client Tools](../adr/0045-mcp-stdio-client-tools.md)
-- [PRD-0068: MCP OAuth HTTP Client Support](../prd/0068-mcp-oauth-http-client-support.md)
-- [ADR-0046: MCP OAuth Token Authentication](../adr/0046-mcp-oauth-token-authentication.md)
+- [Archived PRD-0077: Mission Control Interactive Startup and Queued Prompts](../archive/prd/0077-mission-control-interactive-startup-and-queued-prompts.md)
+- [Archived PRD-0066: MCP Stdio Tools Client Support](../archive/prd/0066-mcp-stdio-tools-client-support.md)
+- [Archived PRD-0067: MCP Streamable HTTP Client Support](../archive/prd/0067-mcp-streamable-http-client-support.md)
+- [Archived ADR-0045: MCP Stdio Client Tools](../archive/adr/0045-mcp-stdio-client-tools.md)
+- [Archived PRD-0068: MCP OAuth HTTP Client Support](../archive/prd/0068-mcp-oauth-http-client-support.md)
+- [Archived ADR-0046: MCP OAuth Token Authentication](../archive/adr/0046-mcp-oauth-token-authentication.md)
 - [Configuration](configuration.md)
 - [Tools and safety model](tools-and-safety.md)
 

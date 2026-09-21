@@ -192,4 +192,4 @@ Enter starts saving the selected ID. Esc restores the exact opening appearance s
 
 Mission Control applies semantic roles to headers, assistant and thinking bodies, tool bodies, metadata, diagnostic levels, Markdown, syntax, and diffs. Colors are lowered to truecolor, 256-color, or 16-color according to the detected depth. Theme data is display-only and never enters sessions, provider requests, tool arguments/results, or protocol output.
 
-The PRD remains Active and pending final acceptance verification; implementation behavior is documented here: `docs/prd/0079-full-runtime-theming-custom-themes-and-reduced-motion.md`.
+Historical planning material for this feature lives in the [documentation archive](../archive/prd/0079-full-runtime-theming-custom-themes-and-reduced-motion.md); implementation behavior is documented here.

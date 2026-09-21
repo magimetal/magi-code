@@ -120,10 +120,10 @@ Stale diagnostics:
 
 ## Related docs
 
-- [PRD-0076: Post-Edit LSP Diagnostic Injection](../prd/0076-post-edit-lsp-diagnostic-injection.md)
-- [ADR-0056: Narrow Embedded LSP to Post-Edit Diagnostic Injection](../adr/0056-narrow-embedded-lsp-to-post-edit-diagnostic-injection.md)
-- [PRD-0071: LSP-Backed Live Diagnostics](../prd/0071-lsp-backed-live-diagnostics.md) (superseded history)
-- [ADR-0047: Embedded Blocking LSP Client Runtime](../adr/0047-embedded-blocking-lsp-client-runtime.md) (superseded history)
+- [Archived PRD-0076: Post-Edit LSP Diagnostic Injection](../archive/prd/0076-post-edit-lsp-diagnostic-injection.md)
+- [Archived ADR-0056: Narrow Embedded LSP to Post-Edit Diagnostic Injection](../archive/adr/0056-narrow-embedded-lsp-to-post-edit-diagnostic-injection.md)
+- [Archived PRD-0071: LSP-Backed Live Diagnostics](../archive/prd/0071-lsp-backed-live-diagnostics.md) (superseded history)
+- [Archived ADR-0047: Embedded Blocking LSP Client Runtime](../archive/adr/0047-embedded-blocking-lsp-client-runtime.md) (superseded history)
 - [Tools and safety model](tools-and-safety.md)
 - [Configuration](configuration.md)
 

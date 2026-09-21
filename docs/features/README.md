@@ -63,4 +63,4 @@ This reference defines exact settings, limits, storage behavior, integration con
 
 Keep technical contracts here: exact behavior, settings, precedence, limits, storage, failure semantics, and source maps. Put task-oriented instructions under `docs/user/`, then link here for advanced detail instead of duplicating contracts.
 
-Keep examples free of real credentials, account ids, auth output, and private session data. Product scope and design decisions belong in [PRDs](../prd/) and [ADRs](../adr/). See the [documentation guide](../documentation-audit.md) for scope and review rules.
+Keep examples free of real credentials, account ids, auth output, and private session data. Current product behavior and design contracts belong in `docs/user/` and `docs/features/`; historical ADRs, PRDs, and plans live in the [documentation archive](../archive/). See the [documentation guide](../documentation-audit.md) for scope and review rules.

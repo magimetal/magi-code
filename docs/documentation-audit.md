@@ -25,9 +25,9 @@ Technical pages should link to a matching user guide when one exists. Avoid repe
 
 ## Historical records
 
-Release notes, ADRs, PRDs, plans, RFCs, and `docs/archive/` preserve dated decisions and measurements. They may mention removed behavior or old releases. Do not use them as current instructions.
+Release notes and `docs/archive/` preserve dated decisions, requirements, plans, measurements, and retired processes. RFCs also record historical designs. Do not use them as current instructions.
 
-Keep upgrade history and compatibility notes out of current user and feature documentation. If historical context still matters, preserve it in release notes, an ADR, or the archive.
+Keep upgrade history and compatibility notes out of current user and feature documentation. If historical context still matters, preserve it in release notes or the archive.
 
 ## Accuracy rules
 

@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Documentation
+
+- Archive legacy ADRs, PRDs, and implementation plans; refresh documentation links and rewrite the README around inspectable agent work, quick setup, and the project website.
 
 ## [0.87.0] - 2026-09-20
 
@@ -499,7 +502,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Removed
 
-- Removed the standalone eval subsystem and dedicated root `--dump-prompt` CLI mode ([ADR-0063](docs/adr/0063-remove-prompt-guidance-eval-harness.md)).
+- Removed the standalone eval subsystem and dedicated root `--dump-prompt` CLI mode ([ADR-0063](docs/archive/adr/0063-remove-prompt-guidance-eval-harness.md)).
 
 ### Fixed
 
@@ -515,7 +518,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Centralized typed runtime, session, transcript, activity, MCP, settings, path, and subprocess boundaries; consolidated Mission Control picker, input, and render ownership.
 - Removed tautological and circular test assertions, replacing them with independent behavioral checks; no production behavior changed.
 - Moved the Mission Control reasoning-level shortcut beside the displayed reasoning value in the prompt border.
-- Added native bounded grep with ranked and raw modes, OR/regex patterns, deterministic pagination, and safety-budget partial-result metadata. See [ADR-0062](docs/adr/0062-native-bounded-ranked-grep.md).
+- Added native bounded grep with ranked and raw modes, OR/regex patterns, deterministic pagination, and safety-budget partial-result metadata. See [ADR-0062](docs/archive/adr/0062-native-bounded-ranked-grep.md).
 - Narrowed the supported Rust library facade with an intentional breaking public API-surface change.
 - Moved cancellation and path utilities to neutral owners and separated session-title and provider-factory ownership into focused modules.
 - Split transcript projection, MCP OAuth, and tool-output measurement into focused modules, including scanner and codec components, while preserving behavior and security.
@@ -538,7 +541,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
-- Unified Fast mode under global `fast.enabled` settings and added validated explicit custom-provider Fast capability metadata. See [ADR-0061](docs/adr/0061-unified-fast-preference-and-custom-provider-capability.md).
+- Unified Fast mode under global `fast.enabled` settings and added validated explicit custom-provider Fast capability metadata. See [ADR-0061](docs/archive/adr/0061-unified-fast-preference-and-custom-provider-capability.md).
 - Moved blocking Mission Control rewind, model-selection, and compaction preparation off the UI thread, with reliable completion reconciliation.
 - Improved grep, find, read, and MCP SSE scaling and allocation behavior while preserving deterministic output.
 - Refactored internals by splitting agent-runner preparation and auto-compaction, moving settings into focused modules behind the unchanged config façade/schema, moving TUI selection/autocomplete/transcript projection to neutral owners, encapsulating fast-mode persistence, and splitting broad test suites; behavior, public APIs, CLI, and settings schema remain unchanged.
@@ -667,12 +670,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Removed
 
-- Removed the `claude-code` provider and subscription OAuth support, including its eval, `view_image`, model-catalog, and login paths ([ADR-0058](docs/adr/0058-remove-claude-code-subscription-provider.md)). Migrate by selecting `anthropic/<model>` and configuring an Anthropic API key through `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth; no model/auth migration occurs and Claude OAuth is not reused.
+- Removed the `claude-code` provider and subscription OAuth support, including its eval, `view_image`, model-catalog, and login paths ([ADR-0058](docs/archive/adr/0058-remove-claude-code-subscription-provider.md)). Migrate by selecting `anthropic/<model>` and configuring an Anthropic API key through `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth; no model/auth migration occurs and Claude OAuth is not reused.
 
 ### Added
 
 - Added global OpenAI Codex Fast mode via `/fast`, with catalog-advertised service tiers, a strict GPT-5.4+ fallback only when service-tier metadata or the catalog model entry is missing, snapshot propagation across eligible requests, and Mission Control async persistence with right-to-left rainbow feedback.
-- Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; [ADR-0057](docs/adr/0057-first-hit-dual-threshold-auto-compaction.md)); either condition can trigger first, and diagnostics retain both configured values.
+- Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; [ADR-0057](docs/archive/adr/0057-first-hit-dual-threshold-auto-compaction.md)); either condition can trigger first, and diagnostics retain both configured values.
 - Added an `Alt-A` toggle to hide or show the entire Mission Control Activity column; hidden mode expands Transcript to full width, while contextual title and help hints keep restoration discoverable.
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
 - Added `interface.tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
@@ -2465,7 +2468,7 @@ Version `0.66.1` was requested as a patch release; it ships the merged user-visi
 ### Changed
 
 - Moved prompt cancellation into a crate-private helper shared by agent and provider-runner code, deduplicated provider support validation, and reused cached context-window lookup without changing provider behavior.
-- Completed the initial maintainability cleanup slices from `docs/plans/src-maintainability-cleanup-initial-slices.md`, adding characterization coverage for TUI picker clamping, TUI submit decisions, and output redaction while deduplicating picker clamp logic without runtime behavior changes.
+- Completed the initial maintainability cleanup slices from `docs/archive/plans/src-maintainability-cleanup-initial-slices.md`, adding characterization coverage for TUI picker clamping, TUI submit decisions, and output redaction while deduplicating picker clamp logic without runtime behavior changes.
 - Extracted Mission Control slash-command submit routing into a private command classifier, preserving existing command behavior while reducing repeated busy-state checks.
 
 ### Documentation

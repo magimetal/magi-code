@@ -1,7 +1,10 @@
 # Documentation archive
 
-These records preserve past measurements, acceptance results and release procedures. They are not current instructions or proof of readiness or publication.
+These records preserve old ADRs, PRDs, plans, measurements, acceptance results, and release procedures. They are not current instructions, requirements, or proof of readiness, implementation, or publication.
 
+- [Architecture decision records](adr/README.md)
+- [Product requirement documents](prd/README.md)
+- [Implementation plans](plans/)
 - [Historical version records and prior guide](releases.md)
 - [First crates.io publication runbook](first-publication.md)
 - [CPU benchmark history](cpu-benchmark-history.md)

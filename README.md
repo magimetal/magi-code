@@ -5,7 +5,13 @@
 <h1 align="center">magi-code</h1>
 
 <p align="center">
-  A terminal coding agent that works in your repository. Read and edit files, run commands, and keep working across saved sessions.
+  A coding harness you can inspect. Follow tool activity, direct agents, and review code changes from your terminal.
+</p>
+
+<p align="center">
+  <a href="https://magi-code.app">Website</a> ·
+  <a href="https://magi-code.app/features/">Feature guide</a> ·
+  <a href="https://magi-code.app/docs/">Documentation</a>
 </p>
 
 <p align="center">
@@ -16,7 +22,7 @@
 
 ## Quick start
 
-You need [Rust 1.88.0+ and Cargo](https://rustup.rs/), network access, and a supported provider account or API key.
+Requires [Rust 1.88.0+ and Cargo](https://rustup.rs/), network access, and a supported provider account or API key.
 
 ```sh
 cargo install magi-code --locked
@@ -24,59 +30,59 @@ cd /path/to/your/repository
 magi-code
 ```
 
-For Codex, connect your account in Mission Control:
+Connect a provider from Mission Control:
 
 ```text
-/login openai-codex
+/login
 ```
 
-Magi-code also supports Anthropic API keys and configured OpenAI-compatible providers. See [provider setup](docs/features/provider-authentication.md) for those options. Bare `/login` opens Connect Provider.
-
-Ask a question or describe a change. Mission Control starts by default; optionally supply its first prompt:
+Choose Codex browser login, an Anthropic API key, or a configured OpenAI-compatible provider. Then ask a question or describe a change. To queue the first prompt at launch:
 
 ```sh
 magi-code --prompt "Summarize this repository."
 ```
 
-Use `magi-code --help` for commands, or `/help` in Mission Control. For source installs and updates, see [Installation and updates](docs/features/installation-and-updates.md).
+Use `magi-code --help` for CLI options or `/help` in Mission Control. See [Getting started](docs/user/getting-started.md) for provider setup and source installs.
 
-## What it does
+## A coding harness you can inspect
 
-- Reads repository instructions and uses file, search, editing, and shell tools.
-- Researches public pages with `web` search/open; Codex search uses Codex OAuth, other search uses `EXA_API_KEY`, and URL open fetches directly without a key.
-- Saves sessions so you can resume work and manage conversation context.
-- Supports skills, custom agent profiles, and parallel subagents.
-- Connects to MCP tools and optional language-server diagnostics.
-- Adds optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md): typed agent judgments, Bash and prose checks, prompt injection protection, and completion verification.
-- Runs in Mission Control in your terminal.
+magi-code keeps conversations, tool activity, and code changes together in one terminal workspace. Its compact core prompt, coding tools, and configurable agents let you shape the workflow without hiding how work gets done.
+
+- **Inspect:** Follow tool calls in the transcript and Activity Tree, including submitted parameters, status, and captured output.
+- **Direct:** Choose models and agent profiles, add repository instructions and skills, or delegate independent work to parallel subagents.
+- **Review:** Inspect current worktree diffs, leave line comments, and send unresolved feedback back to the agent.
+- **Own:** Sessions, settings, checkpoints, and agent profiles live on your machine by default.
+
+## Built for ongoing work
+
+- Resume saved conversations, compact long sessions, or rewind conversation history and captured file-tool changes.
+- Search and edit code with focused file, text, and AST-aware tools; run builds and checks through the shell.
+- Connect MCP tools, optional language-server diagnostics, public web research, and image inspection.
+- Use Codex, Anthropic, or custom OpenAI-compatible providers, with separate model choices for primary agents and specialists.
+- Enable optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md) for typed judgments, command and prose checks, prompt-injection protection, and completion verification.
 
 ## Documentation
 
-Start with the [user guide](docs/user/README.md).
+Start with the [website](https://magi-code.app) for an overview and the [user guide](docs/user/README.md) for everyday workflows.
 
 | I want to... | Read |
 | --- | --- |
-| Install and run a first prompt | [Getting started](docs/user/getting-started.md) |
-| Learn the terminal interface | [Mission Control](docs/user/mission-control.md) |
-| Configure providers, models, or settings | [Providers and models](docs/user/providers-and-models.md), [Configuration](docs/user/configuration.md) |
-| Continue, compact, summarize, or export work | [Sessions and context](docs/user/sessions.md) |
-| Review changes and comments | [Review and history](docs/user/review-and-history.md) |
-| Customize agents or delegate work | [Customization](docs/user/customization.md), [Side agents and parallel work](docs/user/agents-and-delegation.md) |
-| Fix a problem | [Troubleshooting](docs/user/troubleshooting.md) |
-
-Need settings keys, limits, storage behavior, or implementation details? Use the [technical feature reference](docs/features/README.md).
+| Get running | [Getting started](docs/user/getting-started.md) |
+| Learn Mission Control | [Mission Control](docs/user/mission-control.md) |
+| Configure providers or settings | [Providers and models](docs/user/providers-and-models.md), [Configuration](docs/user/configuration.md) |
+| Manage sessions and context | [Sessions and context](docs/user/sessions.md) |
+| Customize or delegate agents | [Customization](docs/user/customization.md), [Agents and delegation](docs/user/agents-and-delegation.md) |
+| Look up exact behavior and limits | [Technical reference](docs/features/README.md) |
 
 ## Safety
 
-Magi-code can edit files and run commands. Shell guardrails are **not an OS-level sandbox**; isolate untrusted repositories separately.
+magi-code can edit files and run commands. Shell guardrails are **not an OS-level sandbox**; isolate untrusted repositories separately.
 
-Settings and saved state default to `~/.magi-code`; set `MC_HOME` to use another location. Keep credentials out of `settings.json` and never commit auth files or secrets. See [Security notes](docs/features/security.md) for credential handling and tool limits.
+Runtime data defaults to `~/.magi-code`; set `MC_HOME` to use another location. Inference sends prompts, selected repository context, and tool results to your configured provider. Keep credentials out of `settings.json` and never commit auth files or secrets. See [Security notes](docs/features/security.md).
 
 ## Development
 
-Start with [Contributing](CONTRIBUTING.md) for source setup, the folder map, and contributor guidance.
-
-See the [testing guide](docs/features/risk-based-testing.md), [release checklist](docs/release.md), and [architecture decisions](docs/adr/).
+See [Contributing](CONTRIBUTING.md), the [testing guide](docs/features/risk-based-testing.md), and the [release checklist](docs/release.md). Historical ADRs, PRDs, and plans live in the [documentation archive](docs/archive/).
 
 ## License
 

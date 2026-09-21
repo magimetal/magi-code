@@ -20,6 +20,6 @@ For a detailed folder map, see the [project guide](AGENTS.md#where-to-look).
 
 ## Keep docs current
 
-[User guides](docs/user/README.md) cover workflows and practical configuration. [Technical references](docs/features/README.md) define shipped contracts. [Architecture decisions](docs/adr/) explain design choices; plans and RFCs record intent, not proof that a feature shipped. Resolve disagreements with current source and tests.
+[User guides](docs/user/README.md) cover workflows and practical configuration. [Technical references](docs/features/README.md) define shipped contracts. Archived ADRs, PRDs, plans, and RFCs record historical intent, not current requirements or proof that a feature shipped. Resolve disagreements with current source and tests.
 
 Link to existing instructions rather than copying them. Release work follows the canonical [release checklist](docs/release.md).
