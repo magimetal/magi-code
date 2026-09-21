@@ -15,6 +15,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <link rel="canonical" href="https://magi-code.app/">
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/mission-control.css">
     <link rel="stylesheet" href="/tui-examples.css">
@@ -65,7 +66,7 @@
         <figure class="terminal-figure">
           <div class="terminal-heading">
             <span class="terminal-label"><span class="status-dot" aria-hidden="true"></span> Mission Control · illustrative</span>
-            <span class="theme-label"><span class="theme-dot" aria-hidden="true"></span> catppuccin-mocha</span>
+            <label class="theme-label" for="site-theme"><span class="theme-dot" aria-hidden="true"></span><span class="visually-hidden">Website theme</span><select id="site-theme"><option value="catppuccin-mocha">Catppuccin Mocha</option></select></label>
           </div>
           <div class="tui-viewport">
             <div class="tui-screen" role="group" aria-label="Mission Control welcome screen, static HTML preview">
@@ -158,7 +159,7 @@
 
       <section class="section container" id="visibility" aria-labelledby="visibility-title">
         <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">01 /</span> Visibility</p><h2 id="visibility-title">See how <span class="accent-text">the work gets done.</span></h2></div><p>Follow the steps, context, and code changes behind an agent's answers.</p></div>
-        <div class="example-controls"><p>These HTML excerpts use sample content and the TUI's structure in Catppuccin Mocha.</p><label><input id="example-contrast" type="checkbox"> Higher-contrast examples</label></div>
+        <div class="example-controls"><p>These HTML excerpts use sample content and the selected magi-code theme.</p><label><input id="example-contrast" type="checkbox"> Higher-contrast examples</label></div>
         <div class="visibility-grid">
           <article class="showcase-card activity-card" id="activity-tree" aria-labelledby="activity-title" data-reveal>
             <div class="card-copy"><span class="card-kicker">ACTIVITY TREE</span><h3 id="activity-title">Inspect each tool call.</h3><p>Activity Tree shows the steps as they happen. Open Selected Activity Detail to inspect a call's status, submitted parameters, and captured output.</p></div>

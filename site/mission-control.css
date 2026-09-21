@@ -24,11 +24,15 @@
 }
 
 .tui-screen {
-  --tui-bg: #11111b;
-  --tui-text: #a6adc8;
-  --tui-accent: #cba6f7;
-  --tui-cyan: #74c7ec;
-  --tui-border: #585b70;
+  --tui-bg: var(--background);
+  --tui-text: var(--text);
+  --tui-muted: var(--subtle);
+  --tui-dim: var(--theme-dim);
+  --tui-accent: var(--accent);
+  --tui-command: var(--theme-accent-secondary);
+  --tui-status: var(--muted);
+  --tui-selection: var(--theme-selection);
+  --tui-border: var(--border);
   --tui-column: .6em;
   --tui-row: 1.4em;
   --tui-stroke: 1px;
@@ -51,10 +55,10 @@
 }
 .tui-screen b { font-weight: 700; }
 .tui-accent { color: var(--tui-accent); }
-.tui-cyan { color: var(--tui-cyan); }
-.tui-green { color: #a6e3a1; }
-.tui-yellow { color: #f9e2af; }
-.tui-dim { color: #7f849c; }
+.tui-cyan { color: var(--tui-command); }
+.tui-green { color: var(--green); }
+.tui-yellow { color: var(--theme-warning); }
+.tui-dim { color: var(--tui-dim); }
 
 .tui-workspace {
   display: grid;
@@ -67,6 +71,7 @@
   flex-wrap: wrap;
   gap: .5em 1em;
   padding: var(--tui-row) 1.5ch 0;
+  color: var(--tui-status);
 }
 .tui-welcome {
   container-type: inline-size;
@@ -85,13 +90,13 @@
   transform-origin: top left;
   color: var(--tui-accent);
   background: repeating-linear-gradient(90deg,
-    #cdd6f4 0 1ch,
-    #cba6f7 1ch 2ch,
-    #cbaef7 2ch 3ch,
-    #ccb6f6 3ch 4ch,
-    #ccbef6 4ch 5ch,
-    #ccc6f5 5ch 6ch,
-    #cdcef5 6ch 7ch);
+    var(--tui-fast-0) 0 1ch,
+    var(--tui-fast-1) 1ch 2ch,
+    var(--tui-fast-2) 2ch 3ch,
+    var(--tui-fast-3) 3ch 4ch,
+    var(--tui-fast-4) 4ch 5ch,
+    var(--tui-fast-5) 5ch 6ch,
+    var(--tui-fast-6) 6ch 7ch);
   background-size: 7ch 100%;
   background-repeat: repeat-x;
   background-clip: text;
@@ -119,12 +124,12 @@
   color: var(--tui-accent);
   text-align: center;
 }
-.tui-screen .tui-rabbit { width: 6ch; margin: var(--tui-row) auto 0; }
-.tui-shortcuts { margin-top: var(--tui-row); }
+.tui-screen .tui-rabbit { width: 6ch; margin: var(--tui-row) auto 0; color: var(--tui-muted); }
+.tui-shortcuts { margin-top: var(--tui-row); color: var(--tui-muted); }
 .tui-shortcuts p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tui-help-title { color: var(--tui-accent); font-weight: 700; }
 .tui-screen .tui-commands-title { margin-top: var(--tui-row); }
-.tui-command { color: var(--tui-cyan); font-weight: 700; }
+.tui-command { color: var(--tui-command); font-weight: 700; }
 .tui-screen .tui-invitation { margin-top: var(--tui-row); text-align: center; }
 
 .tui-sidebar {
@@ -147,7 +152,7 @@
   margin: -.7em 0 0;
   padding-right: .5ch;
   background: var(--tui-bg);
-  color: #7f849c;
+  color: var(--tui-muted);
   font: inherit;
   font-weight: 700;
   letter-spacing: 0;
@@ -164,10 +169,10 @@
   flex-direction: column;
   align-items: center;
   width: 1ch;
-  color: #7f849c;
+  color: var(--tui-dim);
 }
 .tui-scrollbar i { width: var(--tui-stroke); flex: 1; background: var(--tui-accent); }
-.tui-tabs { color: #7f849c; }
+.tui-tabs { color: var(--tui-dim); }
 .tui-tab {
   position: relative;
   display: flex;
@@ -183,15 +188,15 @@
   position: absolute;
   inset: auto 0 calc(-1 * var(--tui-row) / 2);
   height: var(--tui-stroke);
-  background: #313244;
+  background: var(--theme-highlight);
 }
 .tui-tab:last-child { height: calc(6 * var(--tui-row)); padding: 0; }
 .tui-tab:last-child::after { display: none; }
 .tui-tab-active {
   padding: 0;
-  border-left: .3em solid var(--tui-cyan);
-  background: #313244;
-  color: var(--tui-cyan);
+  border-left: .3em solid var(--tui-accent);
+  background: var(--tui-selection);
+  color: var(--tui-accent);
   font-weight: 700;
 }
 
@@ -216,6 +221,7 @@
   gap: .35em 1ch;
   padding-inline: 1.25ch;
   overflow-wrap: anywhere;
+  color: var(--tui-status);
 }
 .tui-prompt-top > :not(.tui-rule), .tui-prompt-bottom > :not(.tui-rule) {
   min-width: 0;
@@ -229,7 +235,7 @@
   margin: .25em 1.25ch;
   width: 2px;
   height: var(--tui-row);
-  background: #94e2d5;
+  background: var(--tui-command);
 }
 
 /* Keep all panels and copy, but reflow before larger text becomes cramped. */

@@ -45,6 +45,7 @@
     const pause = document.querySelector("input#pause-motion");
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     const forced = window.matchMedia("(forced-colors: active)");
+    let themeColors = getComputedStyle(document.documentElement);
     let width = 0;
     let height = 0;
     let visible = true;
@@ -126,7 +127,7 @@
               const distance = Math.hypot(dx, dy);
               if (distance >= reach) continue;
               context.globalAlpha = (1 - distance / reach) * 0.16;
-              context.strokeStyle = point.z + other.z > 0 ? "#67e8f9" : "#a78bfa";
+              context.strokeStyle = point.z + other.z > 0 ? themeColors.getPropertyValue("--theme-accent-secondary") : themeColors.getPropertyValue("--accent");
               context.beginPath();
               context.moveTo(point.x, point.y);
               context.lineTo(other.x, other.y);
@@ -141,7 +142,7 @@
 
       for (const point of points) {
         context.globalAlpha = 0.16 + (point.z + 1) * 0.1;
-        context.fillStyle = point.z > 0 ? "#67e8f9" : "#c4b5fd";
+        context.fillStyle = point.z > 0 ? themeColors.getPropertyValue("--theme-accent-secondary") : themeColors.getPropertyValue("--accent-bright");
         context.beginPath();
         context.arc(point.x, point.y, point.size, 0, Math.PI * 2);
         context.fill();
@@ -177,6 +178,10 @@
 
     resize();
     pause?.addEventListener("change", reconcile);
+    window.addEventListener("magi-theme-change", () => {
+      themeColors = getComputedStyle(document.documentElement);
+      if (!enabled()) draw(animationTime);
+    });
     document.addEventListener("visibilitychange", reconcile);
     for (const query of [reduced, forced]) {
       if (query.addEventListener) query.addEventListener("change", reconcile);

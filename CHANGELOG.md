@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+
+- Add a persistent website theme selector with every built-in magi-code theme, recoloring the site and Mission Control examples from the same semantic palette.
+
 ### Documentation
 
 - Archive legacy ADRs, PRDs, and implementation plans; refresh documentation links and rewrite the README around inspectable agent work, quick setup, and the project website.

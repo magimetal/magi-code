@@ -7,21 +7,21 @@
 .tui-example { min-width: 0; margin: 0 24px; }
 .tui-example > figcaption { padding: 0 0 12px; gap: 4px 16px; font: .875rem/1.6 var(--sans); color: var(--muted); }
 .tui-example > figcaption > span { color: var(--subtle); font-size: .8125rem; }
-.example-scroll { max-width: 100%; overflow-x: auto; padding: 2px; background: #11111b; scrollbar-color: #585b70 #11111b; }
+.example-scroll { max-width: 100%; overflow-x: auto; padding: 2px; background: var(--background); scrollbar-color: var(--border) var(--background); }
 .example-scroll:focus-visible { outline-offset: 3px; }
 .example-terminal {
-  --ex-bg: #11111b;
-  --ex-panel: #1e1e2e;
-  --ex-header: #313244;
-  --ex-text: #cdd6f4;
-  --ex-muted: #a6adc8;
-  --ex-dim: #7f849c;
-  --ex-border: #585b70;
-  --ex-accent: #cba6f7;
-  --ex-tool: #74c7ec;
-  --ex-green: #a6e3a1;
-  --ex-red: #f38ba8;
-  --ex-yellow: #f9e2af;
+  --ex-bg: var(--background);
+  --ex-panel: var(--surface);
+  --ex-header: var(--theme-highlight);
+  --ex-text: var(--text);
+  --ex-muted: var(--muted);
+  --ex-dim: var(--theme-dim);
+  --ex-border: var(--border);
+  --ex-accent: var(--accent);
+  --ex-tool: var(--theme-accent-secondary);
+  --ex-green: var(--green);
+  --ex-red: var(--theme-error);
+  --ex-yellow: var(--theme-warning);
   color: var(--ex-text);
   background: var(--ex-bg);
   font: .9375rem/1.4 "Magi Terminal", Menlo, Consolas, monospace;
@@ -38,9 +38,9 @@
 .example-terminal .ex-dim { color: var(--ex-dim); font-weight: 400; }
 .example-terminal .ex-user { color: var(--ex-tool); }
 .example-terminal .ex-link { color: var(--ex-accent); text-decoration: underline; }
-.example-terminal .ex-line-number { color: #6c7086; }
+.example-terminal .ex-line-number { color: var(--theme-line-number); }
 .example-terminal .ex-keyword { color: var(--ex-accent); font-weight: 700; }
-.example-terminal .ex-function { color: #89b4fa; }
+.example-terminal .ex-function { color: var(--theme-function); }
 .example-terminal .ex-added { color: var(--ex-green); background: var(--ex-header); }
 .example-terminal .ex-removed { color: var(--ex-red); background: var(--ex-header); }
 .example-terminal .ex-selection { color: var(--ex-tool); background: var(--ex-header); font-weight: 700; }
@@ -120,7 +120,7 @@
 
 /* Opt-in readability overrides, outside the source-palette default. */
 body:has(#example-contrast:checked) .example-terminal .ex-dim,
-body:has(#example-contrast:checked) .example-terminal .ex-line-number { color: #a6adc8; }
+body:has(#example-contrast:checked) .example-terminal .ex-line-number { color: var(--muted); }
 @media (prefers-contrast: more) {
-  .example-terminal .ex-dim, .example-terminal .ex-line-number { color: #a6adc8; }
+  .example-terminal .ex-dim, .example-terminal .ex-line-number { color: var(--muted); }
 }
