@@ -16,7 +16,7 @@ const NEXT_ACTION: &str = "next_action";
 pub(super) enum CompletionVerificationDecision {
     Accept,
     Continue { prompt: String },
-    FinishWithLimitation { message: String },
+    FinishWithLimitation { message: String, diagnostic: String },
 }
 
 #[derive(Serialize)]
@@ -83,6 +83,15 @@ pub(super) fn verify_completion(
             );
         }
     };
+    completion_decision(settings, dimensions, action, attempt)
+}
+
+fn completion_decision(
+    settings: &CompletionVerificationSettings,
+    dimensions: [f64; 4],
+    action: &str,
+    attempt: u8,
+) -> CompletionVerificationDecision {
     let failed = failed_dimensions(dimensions, settings.threshold);
     if failed.is_empty() && action == "accept" {
         return CompletionVerificationDecision::Accept;
@@ -92,7 +101,8 @@ pub(super) fn verify_completion(
     }
     if action == "request_user_input" {
         return CompletionVerificationDecision::FinishWithLimitation {
-            message: format!(
+            message: "I couldn’t confirm this task is complete. The completion check requested your input but didn’t identify what it needs.".into(),
+            diagnostic: format!(
                 "Completion verifier requires user input; failed dimensions: {}.",
                 failed.join(", ")
             ),
@@ -101,13 +111,14 @@ pub(super) fn verify_completion(
     if attempt < settings.max_continuations && action == "continue" {
         return CompletionVerificationDecision::Continue {
             prompt: format!(
-                "Completion verification found unresolved work. Address only these failed dimensions, using recorded evidence; do not repeat unsupported claims: {}.",
+                "Completion verification found unresolved work. Address only these failed dimensions, using recorded evidence; do not repeat unsupported claims: {}. If you need user input, explain the specific blocker and ask a clear question. Do not invent missing prerequisites or show internal check names to the user.",
                 failed.join(", ")
             ),
         };
     }
     CompletionVerificationDecision::FinishWithLimitation {
-        message: format!(
+        message: "I couldn’t confirm this task is complete. Some work may still be unfinished or unverified.".into(),
+        diagnostic: format!(
             "Completion could not be verified after {attempt} continuation(s); failed dimensions: {}.",
             failed.join(", ")
         ),
@@ -163,13 +174,16 @@ fn failure_decision(
     settings: &CompletionVerificationSettings,
     error: anyhow::Error,
 ) -> CompletionVerificationDecision {
-    let message = format!("Completion verifier unavailable: {error:#}");
+    let diagnostic = format!("Completion verifier unavailable: {error:#}");
     match settings.failure_policy {
         CompletionVerificationFailurePolicy::AcceptWithWarning => {
             CompletionVerificationDecision::Accept
         }
         CompletionVerificationFailurePolicy::RejectWithWarning => {
-            CompletionVerificationDecision::FinishWithLimitation { message }
+            CompletionVerificationDecision::FinishWithLimitation {
+                message: "I couldn’t check whether this task is complete because the completion check is unavailable.".into(),
+                diagnostic,
+            }
         }
     }
 }
@@ -204,11 +218,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dimensions_remain_independent() {
-        assert_eq!(
-            failed_dimensions([0.9, 0.8, 0.2, 0.9], 0.7),
-            vec![UNRESOLVED_BLOCKER, CLAIMS_SUPPORTED]
+    fn requests_input_without_exposing_internal_checks_or_inventing_a_blocker() {
+        let settings = CompletionVerificationSettings {
+            enforcement_enabled: true,
+            ..Default::default()
+        };
+        let decision =
+            completion_decision(&settings, [0.0, 1.0, 0.0, 0.0], "request_user_input", 0);
+        let CompletionVerificationDecision::FinishWithLimitation {
+            message,
+            diagnostic,
+        } = decision
+        else {
+            panic!("Expected a request for user input");
+        };
+        assert!(message.contains("didn’t identify what it needs"));
+        for name in [
+            REQUEST_SATISFIED,
+            UNRESOLVED_BLOCKER,
+            CLAIMS_SUPPORTED,
+            SCOPE_RESPECTED,
+        ] {
+            assert!(!message.contains(name));
+            assert!(diagnostic.contains(name));
+        }
+    }
+
+    #[test]
+    fn exhausted_verification_keeps_attempt_details_in_diagnostics() {
+        let settings = CompletionVerificationSettings {
+            enforcement_enabled: true,
+            ..Default::default()
+        };
+        let decision = completion_decision(
+            &settings,
+            [0.0, 0.0, 1.0, 1.0],
+            "continue",
+            settings.max_continuations,
         );
+        let CompletionVerificationDecision::FinishWithLimitation {
+            message,
+            diagnostic,
+        } = decision
+        else {
+            panic!("Expected an unverified completion notice");
+        };
+        assert!(message.contains("unfinished or unverified"));
+        assert!(!message.contains(REQUEST_SATISFIED));
+        assert!(diagnostic.contains(REQUEST_SATISFIED));
+        assert!(diagnostic.contains(&format!("{} continuation(s)", settings.max_continuations)));
+    }
+
+    #[test]
+    fn unavailable_verifier_keeps_technical_error_in_diagnostics() {
+        let settings = CompletionVerificationSettings {
+            failure_policy: CompletionVerificationFailurePolicy::RejectWithWarning,
+            ..Default::default()
+        };
+        let decision = failure_decision(&settings, anyhow::anyhow!("connection timed out"));
+        let CompletionVerificationDecision::FinishWithLimitation {
+            message,
+            diagnostic,
+        } = decision
+        else {
+            panic!("Expected an unavailable completion check notice");
+        };
+        assert!(message.contains("completion check is unavailable"));
+        assert!(!message.contains("connection timed out"));
+        assert!(diagnostic.contains("connection timed out"));
     }
 
     #[test]

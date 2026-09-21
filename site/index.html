@@ -414,11 +414,6 @@ and verify the recovery path.</pre>
             <article class="jev-card" data-reveal><span class="jev-card-number">03</span><div><span class="card-kicker">PROSE PROTECTION</span><h3>Check comments and documentation.</h3><p>Before file changes run, Jev can identify prose and reject writing that needs a clearer, more natural revision.</p></div></article>
             <article class="jev-card" data-reveal><span class="jev-card-number">04</span><div><span class="card-kicker">PROMPT INJECTION PROTECTION</span><h3>Inspect untrusted tool output.</h3><p>Selected tool results can be checked for agent-directed instructions, injection likelihood, and impact before they enter model context.</p></div></article>
             <article class="jev-card" data-reveal><span class="jev-card-number">05</span><div><span class="card-kicker">COMPLETION VERIFICATION</span><h3>Check the answer before it ships.</h3><p>Jev compares a proposed response with current-turn evidence. It can flag incomplete work, unsupported claims, unresolved blockers, or scope drift.</p></div></article>
-            <article class="jev-card jev-card-wide jev-quality-card" data-reveal>
-              <span class="jev-card-number">06</span>
-              <div><span class="card-kicker">COMPACTION VERIFICATION</span><h3>Keep important context through compaction.</h3><p>Before a compacted summary becomes active, Jev can check that it preserves goals, decisions, changes, failures, and next actions without adding unsupported claims.</p></div>
-              <div class="jev-checks" aria-label="Compaction checks"><span><i aria-hidden="true">✓</i> Goals</span><span><i aria-hidden="true">✓</i> Decisions</span><span><i aria-hidden="true">✓</i> Changes</span><span><i aria-hidden="true">✓</i> Next actions</span></div>
-            </article>
           </div>
           <div class="jev-footer" data-reveal><p><strong>Opt in feature by feature.</strong> Jev functionality is disabled by default and requires a TypeSafe API key. Enabled assessments send their bounded state to TypeSafe; identical requests may use the local Jev response cache.</p><a class="button button-secondary" href="/docs/jev-and-internal-tooling/">Set up Jev <span aria-hidden="true">→</span></a></div>
         </div>

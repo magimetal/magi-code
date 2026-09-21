@@ -9,6 +9,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Add a persistent website theme selector with every built-in magi-code theme, recoloring the site and Mission Control examples from the same semantic palette.
 
+### Changed
+
+- Replace technical completion-verification notices with plain-language messages; keep internal check names and error details in session diagnostics.
+- Remove Jev compaction verification, its settings, status indicators, and website claims. Normal compaction and other Jev features remain available.
+
 ### Documentation
 
 - Archive legacy ADRs, PRDs, and implementation plans; refresh documentation links and rewrite the README around inspectable agent work, quick setup, and the project website.

@@ -24,7 +24,7 @@ pub use metadata::latest_session_title;
 pub(crate) use metadata::session_user_input_count;
 pub use read::validate_session_id;
 pub(crate) use read::{BoundedReadError, SessionReadDiagnostic};
-pub(crate) use write::record_session_compaction_at_byte_offset_with_snapshot_and_gate;
+pub(crate) use write::record_session_compaction_at_byte_offset_with_snapshot;
 pub(crate) use write::{
     SESSION_TITLE_MAX_CHARS, record_session_event, record_session_title, sanitize_session_title,
 };

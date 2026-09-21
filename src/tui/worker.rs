@@ -347,10 +347,7 @@ pub(super) fn apply_worker_final_event(
                             run_order: Some(super::NEXT_TUI_RUN_ID.fetch_add(1, Ordering::Relaxed)),
                         });
                     }
-                    state.record_compaction_complete_transcript(
-                        Some(&result.summary),
-                        result.verification_outcome.as_deref(),
-                    );
+                    state.record_compaction_complete_transcript(Some(&result.summary));
                     state.status = result
                         .rotation_warning
                         .clone()
@@ -492,7 +489,6 @@ mod tests {
                     requested_service_tier: None,
                     fast_outcome: crate::fast::FastOutcome::NotRequested,
                     rotation_warning: None,
-                    verification_outcome: Some("Jev observed • accept".to_string()),
                 })),
                 activity: CompactionActivityFinal {
                     id: crate::output::ActivityId::new("compaction:test"),
@@ -504,10 +500,7 @@ mod tests {
             },
         );
 
-        assert_eq!(
-            state.transcript,
-            vec!["compact: complete • Jev observed • accept • worker summary"]
-        );
+        assert_eq!(state.transcript, vec!["compact: complete • worker summary"]);
         assert!(
             state
                 .status
@@ -568,7 +561,6 @@ mod tests {
                     requested_service_tier: None,
                     fast_outcome: crate::fast::FastOutcome::NotRequested,
                     rotation_warning: None,
-                    verification_outcome: Some("Jev enforced • accept".to_string()),
                 })),
                 activity: CompactionActivityFinal {
                     id: crate::output::ActivityId::new("compaction:success"),
@@ -612,7 +604,7 @@ mod tests {
         assert_eq!(state.nodes[&id].preview, "authoritative summary");
         assert_eq!(
             state.transcript,
-            vec!["compact: complete • Jev enforced • accept • authoritative summary"]
+            vec!["compact: complete • authoritative summary"]
         );
     }
 

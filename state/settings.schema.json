@@ -333,39 +333,6 @@
         }
       }
     },
-    "CompactionVerificationFailurePolicy": {
-      "type": "string",
-      "enum": [
-        "accept_with_warning",
-        "reject_with_warning"
-      ]
-    },
-    "CompactionVerificationSettings": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "enforcement_enabled": {
-          "type": "boolean"
-        },
-        "failure_policy": {
-          "$ref": "#/$defs/CompactionVerificationFailurePolicy",
-          "default": "accept_with_warning"
-        },
-        "max_state_bytes": {
-          "type": "integer",
-          "format": "uint",
-          "default": 65536,
-          "minimum": 0
-        },
-        "threshold": {
-          "type": "number",
-          "format": "double",
-          "default": 0.7
-        }
-      }
-    },
     "CompletionVerificationFailurePolicy": {
       "type": "string",
       "enum": [
@@ -951,11 +918,6 @@
               "failure_policy": "auto_approve",
               "protection_level": "relaxed"
             },
-            "compaction_verification": {
-              "failure_policy": "accept_with_warning",
-              "max_state_bytes": 65536,
-              "threshold": 0.7
-            },
             "completion_verification": {
               "failure_policy": "accept_with_warning",
               "max_continuations": 1,
@@ -999,14 +961,6 @@
           "default": {
             "failure_policy": "auto_approve",
             "protection_level": "relaxed"
-          }
-        },
-        "compaction_verification": {
-          "$ref": "#/$defs/CompactionVerificationSettings",
-          "default": {
-            "failure_policy": "accept_with_warning",
-            "max_state_bytes": 65536,
-            "threshold": 0.7
           }
         },
         "completion_verification": {

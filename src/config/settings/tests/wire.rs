@@ -14,6 +14,25 @@ fn settings_deserialize_ignores_schema_metadata() {
 }
 
 #[test]
+fn settings_with_removed_compaction_verification_still_load() {
+    let settings: Settings = serde_json::from_value(json!({
+        "internal_tooling": {"jev": {
+            "enabled": true,
+            "compaction_verification": {"enabled": true, "enforcement_enabled": true},
+            "completion_verification": {"enabled": true}
+        }}
+    }))
+    .unwrap();
+    assert!(settings.jev.completion_verification.enabled);
+    let serialized = serde_json::to_value(settings).unwrap();
+    assert!(
+        serialized["internal_tooling"]["jev"]
+            .get("compaction_verification")
+            .is_none()
+    );
+}
+
+#[test]
 fn settings_default_serialization_omits_empty_groups() {
     let value = serde_json::to_value(Settings::default()).unwrap();
     assert_eq!(value, json!({"schema_version": 2}));

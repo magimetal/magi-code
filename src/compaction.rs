@@ -2,8 +2,8 @@ use crate::{
     agent::load_compact_prompt,
     cancellation::AgentCancellation,
     config::{
-        AuthState, CompactionVerificationSettings, EffectiveConfig, McPaths, Settings,
-        TextVerbosity, load_effective_provider_selection,
+        AuthState, EffectiveConfig, McPaths, Settings, TextVerbosity,
+        load_effective_provider_selection,
     },
     context::{
         ContextBudget, ConversationReplayLimits, build_conversation_replay_from_events,
@@ -39,7 +39,6 @@ pub(crate) struct CompactionResult {
     pub(crate) requested_service_tier: Option<String>,
     pub(crate) fast_outcome: crate::fast::FastOutcome,
     pub(crate) rotation_warning: Option<String>,
-    pub(crate) verification_outcome: Option<String>,
 }
 
 pub(crate) fn compaction_success_message(result: &CompactionResult) -> String {
@@ -83,7 +82,7 @@ pub(crate) fn compact_session_observed(
         &selection.provider,
         &selection.model,
     );
-    compact_session_with_provider_and_timeout_and_verification(
+    compact_session_with_provider_and_timeout(
         CompactionProviderRun {
             paths: &provider_config.paths,
             session: &job.session,
@@ -99,7 +98,6 @@ pub(crate) fn compact_session_observed(
         },
         Some(job.settings.provider_stream.semantic_progress_timeout()),
         observe,
-        &job.settings.jev.compaction_verification,
     )
 }
 
@@ -179,47 +177,13 @@ pub(crate) struct CompactionProviderRun<'a> {
 pub(crate) fn compact_session_with_provider(
     run: CompactionProviderRun<'_>,
 ) -> anyhow::Result<Option<CompactionResult>> {
-    compact_session_with_provider_and_timeout_inner(
-        run,
-        None,
-        &mut |_, _| Ok(()),
-        &CompactionVerificationSettings::default(),
-    )
+    compact_session_with_provider_and_timeout(run, None, &mut |_, _| Ok(()))
 }
 
-#[cfg(test)]
 fn compact_session_with_provider_and_timeout(
     run: CompactionProviderRun<'_>,
     semantic_progress_timeout: Option<std::time::Duration>,
     observe: &mut dyn FnMut(&str, CompactionObservation<'_>) -> anyhow::Result<()>,
-) -> anyhow::Result<Option<CompactionResult>> {
-    compact_session_with_provider_and_timeout_inner(
-        run,
-        semantic_progress_timeout,
-        observe,
-        &CompactionVerificationSettings::default(),
-    )
-}
-
-fn compact_session_with_provider_and_timeout_and_verification(
-    run: CompactionProviderRun<'_>,
-    semantic_progress_timeout: Option<std::time::Duration>,
-    observe: &mut dyn FnMut(&str, CompactionObservation<'_>) -> anyhow::Result<()>,
-    verification: &CompactionVerificationSettings,
-) -> anyhow::Result<Option<CompactionResult>> {
-    compact_session_with_provider_and_timeout_inner(
-        run,
-        semantic_progress_timeout,
-        observe,
-        verification,
-    )
-}
-
-fn compact_session_with_provider_and_timeout_inner(
-    run: CompactionProviderRun<'_>,
-    semantic_progress_timeout: Option<std::time::Duration>,
-    observe: &mut dyn FnMut(&str, CompactionObservation<'_>) -> anyhow::Result<()>,
-    verification: &CompactionVerificationSettings,
 ) -> anyhow::Result<Option<CompactionResult>> {
     let session_snapshot = run.session.prepare_compaction_snapshot()?;
     let snapshot = run.session.read_events_tolerant_bounded(
@@ -244,60 +208,29 @@ fn compact_session_with_provider_and_timeout_inner(
     run.cancellation.check()?;
     let requested_service_tier = run.provider.requested_service_tier().map(str::to_string);
     let mut returned_service_tier = None;
-    let cutoff_identity =
-        crate::compaction_verification::cutoff_identity(&snapshot_events, cutoff_byte_offset)?;
-    let mut attempt = 0_u8;
-    let (summary, gate_result) = loop {
-        run.cancellation.check()?;
-        let mut raw_summary = String::new();
-        observe(run.provider_id, CompactionObservation::RequestStarted)?;
-        run.provider
-            .stream_cancellable(request.clone(), run.cancellation, &mut |event| {
-                run.cancellation.check()?;
-                observe(
-                    run.provider_id,
-                    CompactionObservation::ProviderEvent(&event),
-                )?;
-                match event {
-                    ProviderEvent::TextDelta(delta) => raw_summary.push_str(&delta),
-                    ProviderEvent::ServiceTier(tier) => returned_service_tier = Some(tier.clone()),
-                    _ => {}
-                }
-                run.cancellation.check()?;
-                Ok(())
-            })?;
-        run.cancellation.check()?;
-        let Some(summary) = sanitize_compaction_summary(&raw_summary) else {
-            return Ok(None);
-        };
-        match crate::compaction_verification::verify_compaction_summary(
-            verification,
-            &snapshot_events,
-            &cutoff_identity,
-            &summary,
-            attempt,
-        ) {
-            crate::compaction_verification::CompactionVerificationDecision::Accept(result) => {
-                break (summary, result);
+    let mut raw_summary = String::new();
+    observe(run.provider_id, CompactionObservation::RequestStarted)?;
+    run.provider
+        .stream_cancellable(request, run.cancellation, &mut |event| {
+            run.cancellation.check()?;
+            observe(
+                run.provider_id,
+                CompactionObservation::ProviderEvent(&event),
+            )?;
+            match event {
+                ProviderEvent::TextDelta(delta) => raw_summary.push_str(&delta),
+                ProviderEvent::ServiceTier(tier) => returned_service_tier = Some(tier.clone()),
+                _ => {}
             }
-            crate::compaction_verification::CompactionVerificationDecision::Regenerate {
-                omissions,
-                result,
-            } => {
-                attempt = 1;
-                request.push_conversation_item(ProviderConversationItem::Message(ChatMessage::user(format!(
-                    "Regenerate the summary once. Preserve these omitted categories using only recorded evidence: {}. Cutoff identity remains {cutoff_identity}. Prior gate result: {result}",
-                    omissions.join(", ")
-                ))));
-            }
-            crate::compaction_verification::CompactionVerificationDecision::Reject(message) => {
-                anyhow::bail!(message);
-            }
-        }
+            run.cancellation.check()?;
+            Ok(())
+        })?;
+    run.cancellation.check()?;
+    let Some(summary) = sanitize_compaction_summary(&raw_summary) else {
+        return Ok(None);
     };
-    let verification_outcome = crate::compaction_verification::display_outcome(&gate_result);
     let rotation_warning =
-        match crate::sessions::record_session_compaction_at_byte_offset_with_snapshot_and_gate(
+        match crate::sessions::record_session_compaction_at_byte_offset_with_snapshot(
             run.session,
             run.cwd,
             &summary,
@@ -305,7 +238,6 @@ fn compact_session_with_provider_and_timeout_inner(
             run.model,
             cutoff_byte_offset,
             session_snapshot,
-            gate_result,
         ) {
             Ok(()) => None,
             Err(error) if error.committed_summary() == Some(summary.as_str()) => {
@@ -327,7 +259,6 @@ fn compact_session_with_provider_and_timeout_inner(
         requested_service_tier,
         fast_outcome,
         rotation_warning,
-        verification_outcome,
     }))
 }
 

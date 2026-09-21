@@ -113,15 +113,7 @@ pub(crate) fn hydrate_session_history(
                     .get("summary")
                     .and_then(serde_json::Value::as_str)
                 {
-                    let outcome = event
-                        .payload
-                        .get("jev_quality_gate")
-                        .and_then(crate::compaction_verification::display_outcome);
-                    ui_state.apply_compaction_history_summary_at(
-                        summary,
-                        outcome.as_deref(),
-                        Some(event.timestamp),
-                    );
+                    ui_state.apply_compaction_history_summary_at(summary, Some(event.timestamp));
                 }
             }
             Some(SessionEventKind::UserInput) => {
@@ -1408,7 +1400,7 @@ mod tests {
         assert_eq!(checkpoint.summary, summary);
 
         let mut ui_state = state::MissionControlState::default();
-        ui_state.apply_compaction_history_summary_at(&checkpoint.summary, None, None);
+        ui_state.apply_compaction_history_summary_at(&checkpoint.summary, None);
         let cards = crate::tui::transcript_cards::project_cards(&ui_state);
         assert_eq!(cards.len(), 1);
         assert_eq!(
@@ -1422,7 +1414,7 @@ mod tests {
     #[test]
     fn completion_only_compaction_event_creates_one_card() {
         let mut ui_state = state::MissionControlState::default();
-        ui_state.apply_compaction_history_summary_at("summary", None, None);
+        ui_state.apply_compaction_history_summary_at("summary", None);
         let cards = crate::tui::transcript_cards::project_cards(&ui_state);
         assert_eq!(cards.len(), 1);
         assert_eq!(

@@ -2335,8 +2335,8 @@ impl AgentSession {
             CompletionVerificationDecision::Continue { prompt } => {
                 ("continue", Some(prompt.as_str()))
             }
-            CompletionVerificationDecision::FinishWithLimitation { message } => {
-                ("finish_with_limitation", Some(message.as_str()))
+            CompletionVerificationDecision::FinishWithLimitation { diagnostic, .. } => {
+                ("finish_with_limitation", Some(diagnostic.as_str()))
             }
         };
         state.session_persistence.try_record(
@@ -2352,7 +2352,17 @@ impl AgentSession {
                     "warning"
                 }
                 .into(),
-                message: format!("Completion verifier: {action}"),
+                message: match &decision {
+                    CompletionVerificationDecision::Accept => {
+                        "Proceeding with the response.".into()
+                    }
+                    CompletionVerificationDecision::Continue { .. } => {
+                        "Some work still needs attention. Continuing…".into()
+                    }
+                    CompletionVerificationDecision::FinishWithLimitation { message, .. } => {
+                        message.clone()
+                    }
+                },
             })?;
         }
         match decision {
@@ -2365,7 +2375,7 @@ impl AgentSession {
                     .increment_completion_verification_attempts();
                 Ok(true)
             }
-            CompletionVerificationDecision::FinishWithLimitation { message } => {
+            CompletionVerificationDecision::FinishWithLimitation { message, .. } => {
                 let suffix = format!("\n\n{message}");
                 state.turn_state.push_assistant_delta(&suffix);
                 state.output.text.push_str(&suffix);

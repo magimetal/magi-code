@@ -55,8 +55,6 @@ const PROMPT_INJECTION_TOOL_CHOICES: &[&str] = &[
 ];
 const COMPLETION_VERIFICATION_FAILURE_POLICY_CHOICES: &[&str] =
     &["accept_with_warning", "reject_with_warning"];
-const COMPACTION_VERIFICATION_FAILURE_POLICY_CHOICES: &[&str] =
-    &["accept_with_warning", "reject_with_warning"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChoicePicker {
@@ -994,48 +992,6 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         "  Verifier failure policy",
         Choice(COMPLETION_VERIFICATION_FAILURE_POLICY_CHOICES),
         s.jev.completion_verification.failure_policy,
-        "accept_with_warning or reject_with_warning."
-    );
-
-    field!(
-        4,
-        "internal_tooling.jev.compaction_verification.enabled",
-        "  Verify compactions",
-        Boolean,
-        s.jev.compaction_verification.enabled,
-        "Assess proposed compaction summaries with bounded Jev judgments. Defaults to off.",
-        "  Compaction verification"
-    );
-    field!(
-        4,
-        "internal_tooling.jev.compaction_verification.enforcement_enabled",
-        "  Enforce compaction decisions",
-        Boolean,
-        s.jev.compaction_verification.enforcement_enabled,
-        "Reject failed summaries or allow one bounded regeneration. Leave disabled to observe only."
-    );
-    field!(
-        4,
-        "internal_tooling.jev.compaction_verification.threshold",
-        "  Compaction threshold",
-        Number,
-        s.jev.compaction_verification.threshold,
-        "Probability threshold from 0 to 1."
-    );
-    field!(
-        4,
-        "internal_tooling.jev.compaction_verification.max_state_bytes",
-        "  Maximum compaction evidence bytes",
-        Number,
-        s.jev.compaction_verification.max_state_bytes,
-        "Maximum bounded compaction evidence sent to Jev."
-    );
-    field!(
-        4,
-        "internal_tooling.jev.compaction_verification.failure_policy",
-        "  Compaction verifier failure policy",
-        Choice(COMPACTION_VERIFICATION_FAILURE_POLICY_CHOICES),
-        s.jev.compaction_verification.failure_policy,
         "accept_with_warning or reject_with_warning."
     );
 
