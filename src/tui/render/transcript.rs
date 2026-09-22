@@ -26,10 +26,11 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     let title_area = super::transcript_title_area_for_pane(area);
     let text_area = super::transcript_text_area_for_pane(area);
     if title_area.width > 0 && title_area.height > 0 {
+        let panel_toggle_label = panel_toggle_label(state);
         let toggle_width = if state.transcript_only_layout {
             0
         } else {
-            u16::try_from(PANEL_TOGGLE_LABEL.len())
+            u16::try_from(panel_toggle_label.len())
                 .unwrap_or(u16::MAX)
                 .min(title_area.width)
         };
@@ -56,16 +57,42 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             );
         }
     }
-    let branch_y = title_area.y.saturating_add(1);
-    if branch_y < area.bottom() {
+    let secondary_title_y = title_area.y.saturating_add(1);
+    if secondary_title_y < area.bottom() {
+        let cycle_tabs_width = if state.transcript_only_layout {
+            0
+        } else {
+            u16::try_from(CYCLE_TABS_LABEL.len())
+                .unwrap_or(u16::MAX)
+                .min(title_area.width)
+        };
+        let branch_area = Rect::new(
+            title_area.x,
+            secondary_title_y,
+            title_area.width.saturating_sub(cycle_tabs_width),
+            1,
+        );
         frame.render_widget(
             Paragraph::new(Line::styled(
                 format!(" {}", super::header::branch_text(state)),
                 theme.muted(false),
             ))
             .style(theme.pane()),
-            Rect::new(title_area.x, branch_y, title_area.width, 1),
+            branch_area,
         );
+        if cycle_tabs_width > 0 {
+            let cycle_tabs_area =
+                Rect::new(branch_area.right(), secondary_title_y, cycle_tabs_width, 1);
+            frame.render_widget(
+                Paragraph::new(hotkey_line_with_theme(
+                    state.theme,
+                    CYCLE_TABS_LABEL,
+                    state.theme.title(state.is_transcript_focused()),
+                ))
+                .style(theme.pane()),
+                cycle_tabs_area,
+            );
+        }
     }
     if state.transcript.is_empty() || crate::tui::release_notes::shows_restart_welcome(state) {
         welcome::draw_welcome(frame, text_area, state);
@@ -123,7 +150,9 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         theme,
     );
 }
-const PANEL_TOGGLE_LABEL: &str = "[Alt-A] Show/Hide Panel";
+const SHOW_PANEL_LABEL: &str = "[Alt-A] Show Panel";
+const HIDE_PANEL_LABEL: &str = "[Alt-A] Hide Panel";
+const CYCLE_TABS_LABEL: &str = "[Alt-[1-3]] Cycle Tabs";
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
     Line::styled(
@@ -132,10 +161,18 @@ fn transcript_title(state: &MissionControlState) -> Line<'static> {
     )
 }
 
+fn panel_toggle_label(state: &MissionControlState) -> &'static str {
+    if state.activity_column_visible() {
+        HIDE_PANEL_LABEL
+    } else {
+        SHOW_PANEL_LABEL
+    }
+}
+
 fn panel_toggle_title(state: &MissionControlState) -> Line<'static> {
     hotkey_line_with_theme(
         state.theme,
-        PANEL_TOGGLE_LABEL,
+        panel_toggle_label(state),
         state.theme.title(state.is_transcript_focused()),
     )
 }
@@ -720,8 +757,10 @@ mod tests {
     }
 
     #[test]
-    fn panel_toggle_title_is_state_independent_and_dims_hotkey() {
-        for column_visible in [true, false] {
+    fn panel_toggle_title_tracks_visibility_and_dims_hotkey() {
+        for (column_visible, expected_label) in
+            [(true, HIDE_PANEL_LABEL), (false, SHOW_PANEL_LABEL)]
+        {
             let mut state = MissionControlState::default();
             if !column_visible {
                 state.toggle_activity_column();
@@ -734,7 +773,7 @@ mod tests {
                 .map(|span| span.content.as_ref())
                 .collect::<String>();
 
-            assert_eq!(text, PANEL_TOGGLE_LABEL);
+            assert_eq!(text, expected_label);
             let hotkey = title
                 .spans
                 .iter()

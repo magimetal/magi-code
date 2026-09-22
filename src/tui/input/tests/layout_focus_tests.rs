@@ -302,7 +302,7 @@ fn alt_p_cycles_primary_agent_not_right_tab() {
 }
 
 #[test]
-fn shift_tab_reverses_tab_order_and_reveals_hidden_column() {
+fn shift_tab_reverses_tab_order_when_panel_is_visible() {
     use crate::tui::state::{RightColumnTab, TuiFocusPane};
 
     for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
@@ -310,7 +310,6 @@ fn shift_tab_reverses_tab_order_and_reveals_hidden_column() {
             let mut state = state_with_activity();
             state.select_right_column_tab(tab);
             state.focus_prompt();
-            state.toggle_activity_column();
             let mut expected = if tab == RightColumnTab::Activity {
                 vec![
                     (TuiFocusPane::ActivityTree, true),
@@ -376,20 +375,30 @@ fn plain_tab_cycles_primary_panes_for_each_selected_tab() {
 }
 
 #[test]
-fn plain_tab_reveals_selected_primary_pane_when_right_column_is_hidden() {
+fn tab_cycles_between_prompt_and_transcript_when_right_column_is_hidden() {
     let mut state = state_with_activity();
     state.focus_transcript();
     state.toggle_activity_column();
     assert!(!state.activity_column_visible());
 
     assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
+    assert!(state.is_prompt_focused());
+    assert!(!state.activity_column_visible());
 
-    assert!(state.activity_column_visible());
-    assert!(state.is_activity_tree_focused());
+    assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
+    assert!(state.is_transcript_focused());
+    assert!(!state.activity_column_visible());
+
+    assert_eq!(
+        handle_key(key(KeyCode::BackTab), &mut state),
+        InputAction::None
+    );
+    assert!(state.is_prompt_focused());
+    assert!(!state.activity_column_visible());
 }
 
 #[test]
-fn alt_a_preserves_selected_tab_and_hides_or_restores_its_rail() {
+fn alt_a_preserves_selected_tab_and_keeps_rail_when_panel_is_hidden() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state_with_activity();
     state.focus_summary();
@@ -411,7 +420,7 @@ fn alt_a_preserves_selected_tab_and_hides_or_restores_its_rail() {
     assert!(
         crate::tui::render::layout_for(area, &state)
             .pane_area(crate::tui::render::TuiPane::RightColumnRail)
-            .is_none()
+            .is_some()
     );
 
     handle_key(

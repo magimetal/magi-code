@@ -226,8 +226,22 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
                 RightColumnTab::Summary => (body[0], None, None, non_empty(right_content), rail),
                 RightColumnTab::Diff => unreachable!("diff layout returned above"),
             }
-        } else {
+        } else if state.transcript_only_layout || !right_column_rail_usable(root[0]) {
             (root[0], None, None, None, None)
+        } else {
+            let transcript = Rect::new(
+                root[0].x,
+                root[0].y,
+                root[0].width.saturating_sub(RIGHT_COLUMN_RAIL_WIDTH),
+                root[0].height,
+            );
+            let rail = Rect::new(
+                transcript.right(),
+                root[0].y,
+                RIGHT_COLUMN_RAIL_WIDTH,
+                root[0].height,
+            );
+            (transcript, None, None, None, Some(rail))
         };
     TuiLayout {
         transcript,
@@ -364,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_activity_column_uses_full_body_and_restores_widths() {
+    fn hidden_activity_column_keeps_tab_rail_and_restores_widths() {
         let area = Rect::new(0, 0, 100, 30);
         let mut state = MissionControlState::default();
         state.focus_activity_layout();
@@ -376,13 +390,22 @@ mod tests {
         let hidden = layout_for(area, &state);
         assert_eq!(
             hidden.transcript,
-            Rect::new(0, 0, 100, hidden.transcript.height)
+            Rect::new(0, 0, 95, hidden.transcript.height)
+        );
+        assert_eq!(
+            hidden.right_column_rail,
+            Some(Rect::new(
+                95,
+                0,
+                RIGHT_COLUMN_RAIL_WIDTH,
+                hidden.transcript.height
+            ))
         );
         assert_eq!(hidden.activity_tree, None);
         assert_eq!(hidden.detail, None);
         assert_eq!(hidden.pane_area(TuiPane::ActivityTree), None);
         assert_eq!(hidden.pane_area(TuiPane::Detail), None);
-        assert_eq!(hidden.pane_at(99, 4), Some(TuiPane::Transcript));
+        assert_eq!(hidden.pane_at(99, 4), Some(TuiPane::RightColumnRail));
 
         state.toggle_activity_column();
         let restored = layout_for(area, &state);

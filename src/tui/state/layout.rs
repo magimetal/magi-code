@@ -73,7 +73,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_next_primary_pane(&mut self) {
-        if self.transcript_only_layout {
+        if self.transcript_only_layout || self.activity_column_hidden {
             if self.is_prompt_focused() {
                 self.focus_transcript();
             } else {
@@ -95,7 +95,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_previous_primary_pane(&mut self) {
-        if self.transcript_only_layout {
+        if self.transcript_only_layout || self.activity_column_hidden {
             self.focus_next_primary_pane();
             return;
         }

@@ -119,7 +119,8 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(!rendered.contains("Header"));
     assert!(!rendered.contains("Mission Control"));
     assert!(rendered.contains("Session:"));
-    assert!(rendered.contains("[Alt-A] Show/Hide Panel"));
+    assert!(rendered.contains("[Alt-A] Hide Panel"));
+    assert!(rendered.contains("[Alt-[1-3]] Cycle Tabs"));
     assert!(rendered.contains("Activity Tree"));
     assert!(!rendered.contains("hide right column"));
     assert!(rendered.contains("Session files"));
@@ -139,7 +140,7 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
 }
 
 #[test]
-fn hidden_activity_column_renders_only_full_width_transcript() {
+fn hidden_activity_column_keeps_tab_rail_without_panel_content() {
     let mut state = MissionControlState::default();
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("hidden-activity"),
@@ -152,7 +153,11 @@ fn hidden_activity_column_renders_only_full_width_transcript() {
 
     let area = Rect::new(0, 0, 100, 30);
     let layout = layout_for(area, &state);
-    assert_eq!(layout.transcript.width, area.width);
+    assert_eq!(
+        layout.transcript.width,
+        area.width - RIGHT_COLUMN_RAIL_WIDTH
+    );
+    assert!(layout.right_column_rail.is_some());
     assert_eq!(layout.activity_tree, None);
     assert_eq!(layout.detail, None);
 
@@ -160,7 +165,11 @@ fn hidden_activity_column_renders_only_full_width_transcript() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
-    assert!(rendered.contains("[Alt-A] Show/Hide Panel"), "{rendered}");
+    assert!(rendered.contains("[Alt-A] Show Panel"), "{rendered}");
+    assert!(rendered.contains("[Alt-[1-3]] Cycle Tabs"), "{rendered}");
+    assert!(rendered.contains("Activity"), "{rendered}");
+    assert!(rendered.contains("Summary"), "{rendered}");
+    assert!(rendered.contains("Diff"), "{rendered}");
     assert!(!rendered.contains("Activity Tree"), "{rendered}");
     assert!(!rendered.contains("Selected Activity Detail"), "{rendered}");
     assert!(!rendered.contains("hidden activity label"), "{rendered}");
@@ -223,7 +232,11 @@ fn summary_renders_controls_status_errors_and_log_without_activity_panes() {
         "{whole_screen}"
     );
     assert!(
-        whole_screen.contains("[Alt-A] Show/Hide Panel"),
+        whole_screen.contains("[Alt-A] Hide Panel"),
+        "{whole_screen}"
+    );
+    assert!(
+        whole_screen.contains("[Alt-[1-3]] Cycle Tabs"),
         "{whole_screen}"
     );
 }
@@ -606,11 +619,11 @@ fn right_column_rail_uses_theme_styles_for_each_runtime_theme_and_selection() {
 }
 
 #[test]
-fn panel_toggle_is_right_aligned_in_transcript_header_in_both_states() {
+fn panel_controls_are_right_aligned_in_transcript_header() {
     const SESSION_ID: &str = "01234567-89ab-cdef-0123-456789abcdef-0123456789abcdef";
-    const PANEL_TOGGLE: &str = "[Alt-A] Show/Hide Panel";
+    const CYCLE_TABS: &str = "[Alt-[1-3]] Cycle Tabs";
 
-    for width in [44, 60, 80] {
+    for width in [60, 80] {
         let area = Rect::new(0, 0, width, 30);
         let mut state = MissionControlState {
             footer_session: SESSION_ID.to_string(),
@@ -634,11 +647,16 @@ fn panel_toggle_is_right_aligned_in_transcript_header_in_both_states() {
             let buffer = terminal.backend().buffer();
             let layout = layout_for(area, &state);
             let title_area = transcript_title_area_for_pane(layout.transcript);
-            let hotkey = find_text_in_area(buffer, title_area, PANEL_TOGGLE)
+            let panel_toggle = if column_visible {
+                "[Alt-A] Hide Panel"
+            } else {
+                "[Alt-A] Show Panel"
+            };
+            let hotkey = find_text_in_area(buffer, title_area, panel_toggle)
                 .unwrap_or_else(|| panic!("missing panel toggle at width {width}"));
 
             assert_eq!(
-                hotkey.0 + PANEL_TOGGLE.len() as u16,
+                hotkey.0 + panel_toggle.len() as u16,
                 title_area.x + title_area.width
             );
             assert_eq!(
@@ -646,7 +664,14 @@ fn panel_toggle_is_right_aligned_in_transcript_header_in_both_states() {
                 Some(TuiPane::Transcript)
             );
             assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
-            if title_area.width >= PANEL_TOGGLE.len() as u16 + " Session:".len() as u16 {
+            let cycle_tabs = find_text_in_area(buffer, layout.transcript, CYCLE_TABS)
+                .unwrap_or_else(|| panic!("missing cycle tabs hint at width {width}"));
+            assert_eq!(
+                cycle_tabs.0 + CYCLE_TABS.len() as u16,
+                title_area.x + title_area.width
+            );
+            assert_eq!(cycle_tabs.1, hotkey.1 + 1);
+            if title_area.width >= panel_toggle.len() as u16 + " Session:".len() as u16 {
                 assert!(
                     find_text_in_area(buffer, title_area, "Session:").is_some(),
                     "title lost session label at width {width}"
