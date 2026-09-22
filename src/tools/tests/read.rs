@@ -361,35 +361,53 @@ fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime 
 }
 
 #[test]
-fn read_skill_scheme_loads_skill_markdown_and_applies_selector() {
+fn read_skill_scheme_always_loads_skill_markdown_in_full() {
     let temp = TempDir::new().unwrap();
     let runtime = runtime_with_skill(&temp, "demo", "one\ntwo\nthree\n");
 
-    let result = runtime.dispatch("read", json!({"path":"skill://demo:2"}));
+    let result = runtime.dispatch("read", json!({"path":"skill://demo"}));
 
     assert!(result.success, "{}", result.content);
-    assert_eq!(result.content, "two");
+    assert_eq!(result.content, "one\ntwo\nthree\n");
     assert_eq!(result.metadata["kind"], "skill");
     assert_eq!(result.metadata["skill"], "demo");
     assert_eq!(result.metadata["reference"], serde_json::Value::Null);
 }
 
 #[test]
-fn read_skill_scheme_loads_reference_and_applies_selector() {
+fn read_skill_scheme_always_loads_reference_in_full() {
     let temp = TempDir::new().unwrap();
     let runtime = runtime_with_skill(&temp, "demo", "# Skill\n");
     let reference = temp.path().join("skills/demo/refs/example.md");
     fs::create_dir_all(reference.parent().unwrap()).unwrap();
     fs::write(&reference, "alpha\nbeta\ngamma\n").unwrap();
 
-    let result = runtime.dispatch("read", json!({"path":"skill://demo/refs/example.md:2"}));
+    let result = runtime.dispatch("read", json!({"path":"skill://demo/refs/example.md"}));
 
     assert!(result.success, "{}", result.content);
-    assert_eq!(result.content, "beta");
+    assert_eq!(result.content, "alpha\nbeta\ngamma\n");
     assert_eq!(result.metadata["kind"], "reference");
     assert_eq!(result.metadata["skill"], "demo");
     assert_eq!(result.metadata["reference"], "refs/example.md");
     assert_eq!(result.metadata["bytes"], "alpha\nbeta\ngamma\n".len());
+}
+
+#[test]
+fn read_skill_scheme_rejects_line_selectors() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime_with_skill(&temp, "demo", "one\ntwo\nthree\n");
+    let reference = temp.path().join("skills/demo/reference.md");
+    fs::write(reference, "alpha\nbeta\ngamma\n").unwrap();
+
+    for path in ["skill://demo:2", "skill://demo/reference.md:2-3"] {
+        let result = runtime.dispatch("read", json!({"path": path}));
+        assert!(!result.success, "accepted {path}");
+        assert!(
+            result.content.contains("do not support line selectors"),
+            "{path}: {}",
+            result.content
+        );
+    }
 }
 
 #[test]

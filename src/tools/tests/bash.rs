@@ -140,7 +140,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     let read_description = read["description"].as_str().unwrap();
     assert_eq!(
         read_description,
-        "**Tool Name**: `read`\nRead ordered local files and skills. Prefer focused reads with line selectors instead of reading an entire file. Local files without a selector return up to 400 lines. Use web open for HTTP(S) URLs. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices.",
+        "**Tool Name**: `read`\nRead ordered local files and skills. Prefer focused local-file reads with line selectors instead of reading an entire file. Skills and skill references always load in full and reject line selectors. Local files without a selector return up to 400 lines. Use web open for HTTP(S) URLs. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices.",
     );
     assert_eq!(
         read_description

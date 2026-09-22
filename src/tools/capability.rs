@@ -100,7 +100,7 @@ impl ToolCapability {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => {
-                "**Tool Name**: `read`\nRead ordered local files and skills. Prefer focused reads with line selectors instead of reading an entire file. Local files without a selector return up to 400 lines. Use web open for HTTP(S) URLs. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices."
+                "**Tool Name**: `read`\nRead ordered local files and skills. Prefer focused local-file reads with line selectors instead of reading an entire file. Skills and skill references always load in full and reject line selectors. Local files without a selector return up to 400 lines. Use web open for HTTP(S) URLs. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices."
             }
             Self::ViewImage => {
                 "**Tool Name**: `view_image`\nInspect one local image with the configured vision model; provide an absolute path and specific visual details to report."
@@ -151,7 +151,7 @@ impl ToolCapability {
                         "minItems": 1,
                         "maxItems": FILE_READ_MAX_FILES,
                         "items": {"type": "string", "minLength": 1},
-                        "description": "Ordered targets: local files or skill://<name>[/relative-reference]. Selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector. Raw disables hashline formatting only. Use web open for HTTP(S) URLs."
+                        "description": "Ordered targets: local files or skill://<name>[/relative-reference]. Local-file selectors: :N, :N-M, :-M, :N+, :N+K, and :raw; combine :raw with one line selector. Skills and skill references always load in full and reject line selectors. Raw disables hashline formatting only. Use web open for HTTP(S) URLs."
                     }
                 },
                 "required": [arg_key::PATHS],
@@ -656,12 +656,9 @@ mod tests {
         assert_eq!(paths["maxItems"], json!(FILE_READ_MAX_FILES));
         assert_eq!(paths["items"]["type"], "string");
         assert_eq!(paths["items"]["minLength"], json!(1));
-        assert!(
-            paths["description"]
-                .as_str()
-                .unwrap()
-                .contains("Selectors:")
-        );
+        let description = paths["description"].as_str().unwrap();
+        assert!(description.contains("Local-file selectors:"));
+        assert!(description.contains("skill references always load in full"));
         assert_eq!(properties.as_object().unwrap().len(), 1);
         let validator = jsonschema::validator_for(parameters).unwrap();
         assert!(validator.is_valid(&json!({"paths": ["src/lib.rs:20-40", "skill://rust-dev"]})));

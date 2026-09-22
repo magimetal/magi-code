@@ -449,6 +449,15 @@ impl ToolRuntime {
         if requested.starts_with("http://") || requested.starts_with("https://") {
             return Ok((requested, ReadSelector::default()));
         }
+        if requested.starts_with("skill://") {
+            let split = split_selector_suffix(requested)?;
+            if split.selector.lines.is_some() {
+                anyhow::bail!(
+                    "skill resources do not support line selectors; skills and references are always read in full"
+                );
+            }
+            return Ok((split.target, split.selector));
+        }
         if requested.contains("://") {
             let split = split_selector_suffix(requested)?;
             return Ok((split.target, split.selector));

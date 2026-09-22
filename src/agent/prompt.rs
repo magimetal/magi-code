@@ -856,7 +856,7 @@ mod tests {
         let guidance = concat!(
             "Keep tool output focused and bounded:\n",
             "- When the relevant location is unknown, use available discovery tools such as `find`, `grep`, or `ast_grep` before reading source.\n",
-            "- Prefer line selectors and small focused reads over complete files.\n",
+            "- Prefer line selectors and small focused reads for local files; always read skills and skill references in full.\n",
             "- Do not batch several large files in one `read` call.\n",
             "- Review each batch before requesting more, and avoid rereading content already returned.\n",
             "- Narrow search paths, patterns, context, and result limits before broadening.\n",
