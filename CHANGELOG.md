@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Ignore stray `context` on `magi_control` context-usage requests instead of failing; clarify action-specific tool guidance.
+
 ## [0.89.1] - 2026-09-22
 
 ### Added

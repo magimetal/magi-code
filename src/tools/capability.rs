@@ -136,7 +136,7 @@ impl ToolCapability {
                 "**Tool Name**: `jev`\nAsk Jev one bounded semantic question. Choice selects one defined option; Score rates ordered descriptive levels; Noul returns probability of yes. Supply all evidence in state. Do not use for generation, factual lookup, deterministic checks, permissions, or irreversible decisions."
             }
             Self::MagiControl => {
-                "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. Use `context_usage` to inspect current context-window use; omit `context` for this action. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. For `compact` only, optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
+                "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. Use `context_usage` to inspect current context-window use; pass only `action` for this action. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. For `compact` only, optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
             }
         }
     }
@@ -371,7 +371,7 @@ impl ToolCapability {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": MAGI_CONTROL_CONTEXT_MAX_CHARS,
-                        "description": "Optional factual context that must be preserved in the compaction summary. Valid only for compact; omit for context_usage."
+                        "description": "Only used with action compact: optional facts to preserve in the compaction summary. Do not send for context_usage; it will be ignored."
                     }
                 },
                 "required": [arg_key::ACTION],
