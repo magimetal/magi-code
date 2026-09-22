@@ -11,6 +11,14 @@ use std::sync::{Arc, atomic::AtomicU64};
 
 use super::preparation::PreparedRun;
 
+fn manual_compaction_instructions(
+    request: &crate::agent::ManualCompactionRequest,
+) -> Option<String> {
+    request.context.as_ref().map(|context| {
+        format!("The requesting agent identified this context as important to preserve:\n{context}")
+    })
+}
+
 pub(super) fn run(
     prepared: PreparedRun<'_>,
     instructions: &[crate::instructions::InstructionFile],
@@ -302,7 +310,8 @@ pub(super) fn run(
         let persistence_degraded = output.persistence_degraded;
         let recovered_incomplete_stream = output.recovered_incomplete_stream;
         let auto_compaction_blocked_by_recovery = output.auto_compaction_blocked_by_recovery;
-        let manual_compaction_requested = output.manual_compaction_requested;
+        let manual_compaction_request = output.manual_compaction_request;
+        let manual_compaction_requested = manual_compaction_request.is_some();
         if !combined.text.is_empty() && !output.text.is_empty() {
             combined.text.push('\n');
         }
@@ -320,7 +329,7 @@ pub(super) fn run(
         combined.persistence_degraded |= persistence_degraded;
         combined.recovered_incomplete_stream |= recovered_incomplete_stream;
         combined.auto_compaction_blocked_by_recovery |= auto_compaction_blocked_by_recovery;
-        combined.manual_compaction_requested = false;
+        combined.manual_compaction_request = None;
 
         if !manual_compaction_requested
             && (!auto_eligible || !compaction_limit.allows(auto_compaction_count))
@@ -407,7 +416,9 @@ pub(super) fn run(
                 cwd: options.cwd.to_path_buf(),
                 cancellation: cancellation.clone(),
                 custom_instructions: None,
-                additional_instructions: None,
+                additional_instructions: manual_compaction_request
+                    .as_ref()
+                    .and_then(manual_compaction_instructions),
             },
             &mut combined,
             &request_sequence,
@@ -585,4 +596,22 @@ fn compact_accounted(
         output.total_tokens = Some(output.total_tokens.unwrap_or(0).saturating_add(total));
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_compaction_context_becomes_additional_instruction() {
+        let instructions = manual_compaction_instructions(&crate::agent::ManualCompactionRequest {
+            context: Some("Keep the failing test and next step.".to_string()),
+        })
+        .unwrap();
+
+        assert_eq!(
+            instructions,
+            "The requesting agent identified this context as important to preserve:\nKeep the failing test and next step."
+        );
+    }
 }

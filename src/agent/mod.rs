@@ -334,6 +334,11 @@ impl AgentSessionConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ManualCompactionRequest {
+    pub(crate) context: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentRunOutput {
     pub text: String,
@@ -344,7 +349,7 @@ pub struct AgentRunOutput {
     pub(crate) persistence_degraded: bool,
     pub(crate) recovered_incomplete_stream: bool,
     pub(crate) auto_compaction_blocked_by_recovery: bool,
-    pub(crate) manual_compaction_requested: bool,
+    pub(crate) manual_compaction_request: Option<ManualCompactionRequest>,
 }
 
 pub(crate) fn filtered_herdr_reporter(
@@ -1585,7 +1590,7 @@ impl AgentSession {
                 &mut run,
                 &cancellation,
             ));
-            if state.output.manual_compaction_requested {
+            if state.output.manual_compaction_request.is_some() {
                 break;
             }
             if let Err(error) = cancellation.check() {
@@ -2474,13 +2479,22 @@ impl AgentSession {
         run: &mut AgentRunRequest<'run, 'sink>,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<()> {
-        let manual_compaction_requested = tool_calls.len() == 1
+        let manual_compaction_request = (tool_calls.len() == 1
             && tool_calls[0].name == crate::tools::contract::tool_name::MAGI_CONTROL
             && tool_calls[0]
                 .arguments
                 .get("action")
                 .and_then(serde_json::Value::as_str)
-                == Some("compact");
+                == Some("compact"))
+        .then(|| ManualCompactionRequest {
+            context: tool_calls[0]
+                .arguments
+                .get("context")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|context| !context.is_empty())
+                .map(str::to_string),
+        });
         let tool_turn_assistant_complete = self.prepare_tool_turn_assistant_complete(state);
         let assistant_complete_error = if let Some(text) = tool_turn_assistant_complete
             && let Some(sink) = run.output_sink.as_deref_mut()
@@ -2515,14 +2529,14 @@ impl AgentSession {
             subdir_instruction_state: Some(&mut state.subdir_instruction_state),
             hook_context: state.hook_context.clone(),
         })?;
-        if manual_compaction_requested
+        if manual_compaction_request.is_some()
             && state
                 .output
                 .tool_results
                 .last()
                 .is_some_and(|result| result.success)
         {
-            state.output.manual_compaction_requested = true;
+            state.output.manual_compaction_request = manual_compaction_request;
         }
         state.turn_state.finish_tool_iteration();
         Ok(())

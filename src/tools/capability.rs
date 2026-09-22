@@ -23,6 +23,8 @@ use crate::subagents::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::OnceLock};
+
+pub(crate) const MAGI_CONTROL_CONTEXT_MAX_CHARS: usize = 12_000;
 const HASH_EDIT_INPUT_DESCRIPTION: &str = "Hashline patch text. Before editing, read each target without :raw. Use the latest [PATH#TAG] from that read and only line anchors displayed under that tag. Before another anchored edit, re-read the affected file. REM has no reusable tag. After an error or unexpected result, inspect touched files, re-read them, and rebuild the patch instead of replaying it.\n\nEach file section starts [PATH#TAG].\n\nBody operations:\nSWAP N.=M: replaces inclusive lines N..M.\nSWAP.BLK N: replaces the syntax block starting at N.\nINS.PRE N: and INS.POST N: insert around line N.\nINS.BLK.POST N: inserts after the block starting at N.\nINS.HEAD: and INS.TAIL: insert at file boundaries.\n\nBodyless operations:\nDEL N or DEL N.=M deletes lines.\nDEL.BLK N deletes a syntax block.\nMV DEST moves the file after line edits.\nREM deletes the file and must be the section's only operation.\n\nAll line numbers refer to the original tagged snapshot; never shift later hunk numbers. .BLK supports Rust, Python, TypeScript/TSX, and Go.\n\nEvery body row is +TEXT. The first + is removed. + means a blank line; use ++text or +-text for content beginning with + or -. Bodies contain final content, never diff context, -old rows, hashline prefixes, or unchanged surrounding lines.\n\nExample:\n[src/app.rs#A1B2]\nSWAP 10.=12:\n+fn main() {\n+    println!(\"ok\");\n+}\nDEL 25:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,7 +136,7 @@ impl ToolCapability {
                 "**Tool Name**: `jev`\nAsk Jev one bounded semantic question. Choice selects one defined option; Score rates ordered descriptive levels; Noul returns probability of yes. Supply all evidence in state. Do not use for generation, factual lookup, deterministic checks, permissions, or irreversible decisions."
             }
             Self::MagiControl => {
-                "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
+                "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. Optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
             }
         }
     }
@@ -364,7 +366,13 @@ impl ToolCapability {
             Self::MagiControl => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::ACTION): {"type": "string", "enum": ["compact"], "description": "Internal action to run immediately."}
+                    (arg_key::ACTION): {"type": "string", "enum": ["compact"], "description": "Internal action to run immediately."},
+                    (arg_key::CONTEXT): {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": MAGI_CONTROL_CONTEXT_MAX_CHARS,
+                        "description": "Optional factual context that must be preserved in the compaction summary."
+                    }
                 },
                 "required": [arg_key::ACTION],
                 "additionalProperties": false
@@ -736,6 +744,27 @@ mod tests {
         assert_eq!(
             properties["include_directories"]["description"],
             "Also return direct child directories; defaults to false."
+        );
+    }
+
+    #[test]
+    fn magi_control_schema_accepts_optional_bounded_context() {
+        let definitions = mvp_tool_definitions_json();
+        let magi_control = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "magi_control")
+            .expect("magi_control definition");
+        let parameters = &magi_control["parameters"];
+
+        assert_eq!(parameters["required"], json!(["action"]));
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(parameters["properties"]["context"]["type"], "string");
+        assert_eq!(parameters["properties"]["context"]["minLength"], 1);
+        assert_eq!(
+            parameters["properties"]["context"]["maxLength"],
+            MAGI_CONTROL_CONTEXT_MAX_CHARS
         );
     }
 

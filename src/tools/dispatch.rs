@@ -185,11 +185,29 @@ impl ToolRuntime {
                 &context.cancellation,
             ),
             ToolCapability::MagiControl => {
-                let action = arguments.get("action").and_then(Value::as_str);
-                if action != Some("compact")
-                    || arguments.as_object().is_none_or(|value| value.len() != 1)
+                let object = arguments
+                    .as_object()
+                    .ok_or_else(|| anyhow::anyhow!("magi_control arguments must be an object"))?;
+                if object.get("action").and_then(Value::as_str) != Some("compact")
+                    || object.keys().any(|key| key != "action" && key != "context")
                 {
-                    anyhow::bail!("magi_control requires exactly {{\"action\":\"compact\"}}");
+                    anyhow::bail!(
+                        "magi_control requires action `compact` and accepts only optional `context`"
+                    );
+                }
+                if let Some(context) = object.get("context") {
+                    let context = context.as_str().ok_or_else(|| {
+                        anyhow::anyhow!("magi_control context must be a nonblank string")
+                    })?;
+                    if context.trim().is_empty() {
+                        anyhow::bail!("magi_control context must be a nonblank string");
+                    }
+                    if context.chars().count() > super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS {
+                        anyhow::bail!(
+                            "magi_control context exceeds maximum length of {} characters",
+                            super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS
+                        );
+                    }
                 }
                 Ok(ToolResult {
                     tool_name: crate::tools::contract::tool_name::MAGI_CONTROL.to_string(),
@@ -808,6 +826,39 @@ mod tests {
         );
         assert!(!unknown.result.success);
         assert!(unknown.touched_paths.is_empty());
+    }
+
+    #[test]
+    fn magi_control_accepts_optional_context_and_rejects_invalid_context() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let without_context = runtime.dispatch("magi_control", json!({"action":"compact"}));
+        assert!(without_context.success, "{}", without_context.content);
+
+        let with_context = runtime.dispatch(
+            "magi_control",
+            json!({"action":"compact", "context":"Preserve the failing test and next step."}),
+        );
+        assert!(with_context.success, "{}", with_context.content);
+
+        for arguments in [
+            json!({"action":"compact", "context":"   "}),
+            json!({"action":"compact", "context":null}),
+            json!({"action":"compact", "unknown":true}),
+        ] {
+            assert!(!runtime.dispatch("magi_control", arguments).success);
+        }
+
+        let oversized = "x".repeat(super::super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS + 1);
+        assert!(
+            !runtime
+                .dispatch(
+                    "magi_control",
+                    json!({"action":"compact", "context":oversized})
+                )
+                .success
+        );
     }
     #[test]
     fn removed_research_tools_are_unknown() {

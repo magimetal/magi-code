@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Add a persistent website theme selector with every built-in magi-code theme, recoloring the site and Mission Control examples from the same semantic palette.
+- Let agents attach bounded must-preserve context to `magi_control` compaction requests so key state reaches the continuation summary.
 
 ### Changed
 
