@@ -28,6 +28,7 @@ fn full_reference(state: &MissionControlState, width: u16) -> Vec<TranscriptVisu
             state.is_transcript_focused(),
             width,
             span.first_entry_index > 0,
+            None,
         );
     }
     lines.push(transcript_bottom_padding_visual_line(width, state.theme));
@@ -407,6 +408,7 @@ fn streaming_viewport_large_response_workload() {
                 state.is_transcript_focused(),
                 80,
                 span.first_entry_index > 0,
+                None,
             );
         }
         lines.push(transcript_bottom_padding_visual_line(80, state.theme));

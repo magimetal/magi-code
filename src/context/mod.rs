@@ -20,7 +20,6 @@ pub(crate) use replay_cache::ConversationReplayCache;
 pub(crate) use replay_cache::ReplayCacheMetrics;
 #[cfg(test)]
 pub(crate) use tokens::estimate_provider_request_input_tokens;
-#[cfg(test)]
 pub(crate) use tokens::estimate_text_tokens;
 pub use tokens::{
     ContextBudget, ContextBudgetOverride, estimate_messages_tokens, usage_input_tokens,

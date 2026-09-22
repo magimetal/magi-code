@@ -174,6 +174,101 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
 }
 
 #[test]
+fn relevant_cards_show_muted_token_estimates_at_bottom_right() {
+    let mut conversation = MissionControlState::default();
+    conversation.apply_output_event(&OutputEvent::UserPrompt {
+        text: "measure this prompt".into(),
+    });
+    conversation.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "measured response".into(),
+    });
+    let states = [
+        conversation,
+        hash_edit_card_state(
+            "token-hash-edit",
+            ActivityStatus::Success,
+            "[src/lib.rs#AAAA]\nSWAP 1:\n+updated",
+            serde_json::json!({"added":1,"removed":1}),
+            "updated src/lib.rs",
+            None,
+        ),
+        write_card_state(
+            "token-write",
+            ActivityStatus::Success,
+            serde_json::json!({"path":"out.txt","content":"written content"}),
+            serde_json::json!({"path":"out.txt","bytes":15}),
+            "wrote out.txt",
+        ),
+        bash_card_state(
+            "token-bash",
+            "bash",
+            ActivityStatus::Success,
+            serde_json::json!({"command":"printf hello"}),
+            serde_json::json!({"exit_code":0}),
+            "hello",
+        ),
+        grep_card_state(
+            "token-grep",
+            "grep",
+            ActivityStatus::Success,
+            serde_json::json!({"patterns":["needle"],"path":"src"}),
+            serde_json::json!({"matches_returned":1}),
+            "src/lib.rs:1:needle",
+        ),
+        list_files_card_state(
+            "token-list-files",
+            ActivityStatus::Success,
+            serde_json::json!({"path":"src"}),
+            serde_json::json!({"entries":2}),
+            "lib.rs\nmain.rs",
+        ),
+    ];
+
+    for state in states {
+        let lines = visual_lines(&state, 80);
+        let footers = lines
+            .iter()
+            .filter(|line| line_text(&line.line).contains('≈'))
+            .collect::<Vec<_>>();
+        assert!(!footers.is_empty(), "{}", state.transcript_visual_text());
+        for footer in footers {
+            let rendered = line_text(&footer.line);
+            assert_eq!(UnicodeWidthStr::width(rendered.as_str()), 80);
+            assert!(rendered.ends_with(' '), "{rendered:?}");
+            assert!(!footer.copyable);
+            let estimate = footer
+                .line
+                .spans
+                .iter()
+                .find(|span| span.content.contains('≈'))
+                .expect("token estimate span");
+            assert_eq!(estimate.style.fg, Some(state.theme.text_muted()));
+            assert!(
+                estimate
+                    .style
+                    .add_modifier
+                    .contains(ratatui::style::Modifier::DIM)
+            );
+        }
+    }
+
+    let narrow = visual_lines(&states_for_narrow_token_footer(), 5);
+    assert!(
+        !narrow
+            .iter()
+            .any(|line| line_text(&line.line).contains('≈'))
+    );
+}
+
+fn states_for_narrow_token_footer() -> MissionControlState {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "response".into(),
+    });
+    state
+}
+
+#[test]
 fn tui_perf_projected_card_counter_only_updates_when_enabled() {
     let mut disabled = MissionControlState::default();
     disabled.transcript.push_back("assistant: off".to_string());

@@ -149,6 +149,7 @@ fn visual_lines_with_rows(
             state.is_transcript_focused(),
             width,
             false,
+            None,
         );
         rows = lines.iter().map(|line| visual_line_rows(line, width)).sum();
     } else {
@@ -758,8 +759,15 @@ fn cached_card_visual_block(
 
     #[cfg(test)]
     VISUAL_BLOCK_REBUILDS.with(|count| count.set(count.get().saturating_add(1)));
-    let lines =
-        card_visual_lines_uncached(state, &span.card, entry_index, active, width, prepend_blank);
+    let lines = card_visual_lines_uncached(
+        state,
+        &span.card,
+        entry_index,
+        active,
+        width,
+        prepend_blank,
+        None,
+    );
     let streaming = streaming::is_windowed(&span.card).then(|| {
         StreamingBody::new(
             Arc::clone(&span.card),
@@ -801,7 +809,15 @@ pub(crate) fn activity_card_visual_lines(
     prepend_blank: bool,
 ) -> Vec<TranscriptVisualLine> {
     let card = super::projection::project_activity_card(state, node);
-    card_visual_lines_uncached(state, &card, usize::MAX, false, width.max(1), prepend_blank)
+    card_visual_lines_uncached(
+        state,
+        &card,
+        usize::MAX,
+        false,
+        width.max(1),
+        prepend_blank,
+        Some(node),
+    )
 }
 
 pub(crate) fn activity_viewer_notice_visual_line(
@@ -832,6 +848,7 @@ fn card_visual_lines_uncached(
     active: bool,
     width: u16,
     prepend_blank: bool,
+    activity_node: Option<&crate::tui::activity::ActivityNode>,
 ) -> Vec<TranscriptVisualLine> {
     let mut lines = Vec::new();
     append_card_visual_lines(
@@ -842,6 +859,7 @@ fn card_visual_lines_uncached(
         active,
         width,
         prepend_blank,
+        activity_node,
     );
     lines
 }
@@ -854,11 +872,20 @@ fn append_card_visual_lines(
     active: bool,
     width: u16,
     prepend_blank: bool,
+    activity_node: Option<&crate::tui::activity::ActivityNode>,
 ) {
     if prepend_blank {
         lines.push(transcript_gap_visual_line(width, state.theme));
     }
-    append_wide_card_lines(state, lines, card, entry_index, active, width);
+    append_wide_card_lines(
+        state,
+        lines,
+        card,
+        entry_index,
+        active,
+        width,
+        activity_node,
+    );
 }
 
 fn append_image_preview_rows(
@@ -993,6 +1020,7 @@ fn append_wide_card_lines(
     entry_index: usize,
     active: bool,
     width: u16,
+    activity_node: Option<&crate::tui::activity::ActivityNode>,
 ) {
     let theme = state.theme;
     let timestamp = transcript_timestamp_text(state, entry_index);
@@ -1001,6 +1029,7 @@ fn append_wide_card_lines(
     if card.role == TranscriptCardRole::UserPrompt {
         append_user_prompt_lines(
             lines,
+            state,
             card,
             body_style,
             width,
@@ -1133,7 +1162,7 @@ fn append_wide_card_lines(
     push_body_blank(lines, card, width, theme);
     append_card_body_lines(lines, state, card, active, body_style, width);
     append_image_preview_rows(state, lines, card, width);
-    push_body_blank(lines, card, width, theme);
+    push_card_token_footer(lines, state, card, active, width, theme, activity_node);
 }
 fn push_body_blank(
     lines: &mut Vec<TranscriptVisualLine>,
@@ -1160,6 +1189,107 @@ fn push_styled_blank(lines: &mut Vec<TranscriptVisualLine>, width: u16, backgrou
         visual_copy_byte_boundaries: Vec::new(),
         hit_regions: Vec::new(),
     });
+}
+
+fn push_card_token_footer(
+    lines: &mut Vec<TranscriptVisualLine>,
+    state: &MissionControlState,
+    card: &TranscriptCard,
+    active: bool,
+    width: u16,
+    theme: MissionControlTheme,
+    activity_node: Option<&crate::tui::activity::ActivityNode>,
+) {
+    let Some(text) = card_token_footer(state, card, activity_node) else {
+        push_body_blank(lines, card, width, theme);
+        return;
+    };
+    let display_width = usize::from(width);
+    let right_padding = usize::from(width >= 3);
+    let text_width = UnicodeWidthStr::width(text.as_str());
+    if text_width.saturating_add(right_padding) > display_width {
+        push_body_blank(lines, card, width, theme);
+        return;
+    }
+    let background = card_body_background(card.role, theme);
+    let leading = display_width.saturating_sub(text_width + right_padding);
+    let style = theme
+        .muted(active)
+        .bg(background)
+        .add_modifier(Modifier::DIM);
+    lines.push(TranscriptVisualLine {
+        image_row: None,
+        status_indicators: Vec::new(),
+        line: Line::from(vec![
+            Span::styled(" ".repeat(leading), Style::default().bg(background)),
+            Span::styled(text, style),
+            Span::styled(" ".repeat(right_padding), Style::default().bg(background)),
+        ]),
+        copy_text: String::new(),
+        copy_byte_range: None,
+        copyable: false,
+        copy_continuation: false,
+        visual_copy_column_offset: 0,
+        visual_copy_byte_boundaries: Vec::new(),
+        hit_regions: Vec::new(),
+    });
+}
+
+fn card_token_footer(
+    state: &MissionControlState,
+    card: &TranscriptCard,
+    activity_node: Option<&crate::tui::activity::ActivityNode>,
+) -> Option<String> {
+    let estimate =
+        |text: &str| (!text.is_empty()).then(|| crate::context::estimate_text_tokens(text) as u64);
+    match card.role {
+        TranscriptCardRole::UserPrompt => estimate(&card.body)
+            .map(|tokens| format!("≈{} in", crate::tui::usage_format::compact_tokens(tokens))),
+        TranscriptCardRole::Assistant => estimate(&card.body)
+            .map(|tokens| format!("≈{} out", crate::tui::usage_format::compact_tokens(tokens))),
+        TranscriptCardRole::Bash
+        | TranscriptCardRole::Read
+        | TranscriptCardRole::Grep
+        | TranscriptCardRole::AstGrep
+        | TranscriptCardRole::Find
+        | TranscriptCardRole::ListFiles
+        | TranscriptCardRole::Web
+        | TranscriptCardRole::Tool
+        | TranscriptCardRole::Write
+        | TranscriptCardRole::HashEdit
+        | TranscriptCardRole::ViewImage => {
+            let detail = activity_node
+                .and_then(|node| node.tool_detail.as_ref())
+                .or_else(|| {
+                    state
+                        .transcript_absolute_index(card.id.entry_index)
+                        .and_then(|index| state.transcript.activity_links().get(&index))
+                        .and_then(|link| state.nodes.get(&link.activity_id))
+                        .and_then(|node| node.tool_detail.as_ref())
+                })?;
+            let input = estimate(detail.output.as_ref());
+            let output = serde_json::to_string(&detail.params)
+                .ok()
+                .and_then(|params| estimate(&params));
+            match (output, input) {
+                (Some(output), Some(input)) => Some(format!(
+                    "≈{} out · ≈{} in",
+                    crate::tui::usage_format::compact_tokens(output),
+                    crate::tui::usage_format::compact_tokens(input)
+                )),
+                (Some(tokens), None) => Some(format!(
+                    "≈{} out",
+                    crate::tui::usage_format::compact_tokens(tokens)
+                )),
+                (None, Some(tokens)) => Some(format!(
+                    "≈{} in",
+                    crate::tui::usage_format::compact_tokens(tokens)
+                )),
+                (None, None) => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 fn horizontal_padding(width: u16) -> (usize, usize) {
@@ -1421,6 +1551,7 @@ fn append_card_body_lines(
 
 fn append_user_prompt_lines(
     lines: &mut Vec<TranscriptVisualLine>,
+    state: &MissionControlState,
     card: &TranscriptCard,
     body_style: Style,
     width: u16,
@@ -1483,7 +1614,7 @@ fn append_user_prompt_lines(
             }
         }
     }
-    push_body_blank(lines, card, width, theme);
+    push_card_token_footer(lines, state, card, active, width, theme, None);
 }
 
 struct UserPromptVisualSpan {
