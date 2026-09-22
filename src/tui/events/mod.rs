@@ -156,6 +156,10 @@ pub(super) fn namespace_activity_event(
             id: namespace_activity_id(id, activity_namespace),
             detail,
         },
+        ActivityEvent::ToolMetadata { id, metadata } => ActivityEvent::ToolMetadata {
+            id: namespace_activity_id(id, activity_namespace),
+            metadata,
+        },
         ActivityEvent::ToolResultDetail { id, detail } => ActivityEvent::ToolResultDetail {
             id: namespace_activity_id(id, activity_namespace),
             detail,

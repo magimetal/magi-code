@@ -1,4 +1,5 @@
 use super::*;
+use crate::rendering::DisplayRole;
 
 #[test]
 fn projects_bash_command_as_bash_card_not_user_turn() {
@@ -157,12 +158,28 @@ fn normal_bash_tool_card_uses_structured_command_and_result_summary() {
     assert_eq!(cards[0].role, TranscriptCardRole::Bash);
     assert_eq!(cards[0].title, "Bash • exit 0");
     assert_eq!(cards[0].body, "Check greeting output\nprintf hi\n5 lines");
+    assert_eq!(cards[0].body_lines[0].plain_text(), "printf hi");
+    assert!(
+        cards[0].body_lines[0]
+            .spans
+            .iter()
+            .any(|span| !matches!(span.role, DisplayRole::Plain | DisplayRole::FallbackCode))
+    );
 
     let visual = state.transcript_visual_text();
+    assert!(visual.contains("✓ Bash • exit 0"), "{visual}");
+    assert!(visual.contains("Check greeting output"), "{visual}");
+    let rendered = visual_lines(&state, 48)
+        .iter()
+        .map(|line| rendered_line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        visual.contains("✓ Bash • exit 0\n  Check greeting output\n  printf hi\n  5 lines"),
-        "{visual}"
+        rendered.contains("│ Intent: Check greeting output"),
+        "{rendered}"
     );
+    assert!(rendered.contains("╰"), "{rendered}");
+    assert!(visual.contains("  printf hi\n  5 lines"), "{visual}");
     assert!(!visual.contains("STATUS:"), "{visual}");
     assert!(!visual.contains("COMMAND:"), "{visual}");
     assert!(!visual.contains("OUTPUT:"), "{visual}");
@@ -307,6 +324,78 @@ fn bash_card_shows_compact_jev_decisions() {
             "Jev: prose 87% · humanized 91% · allowed",
             "Jev: risk 1.92/2 · confidence 94% · allowed by user",
         ]
+    );
+}
+
+#[test]
+fn running_bash_card_shows_jev_metadata_update_immediately_in_matching_border() {
+    let id = ActivityId::new("bash-jev-running");
+    let mut state = linked_tool_state(
+        id.as_str(),
+        "bash",
+        "bash rm",
+        ActivityStatus::Running,
+        Vec::new(),
+        "",
+    );
+    state.apply_activity_event(ActivityEvent::ToolStartedDetail {
+        id: id.clone(),
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "bash".into(),
+            label: "bash rm".into(),
+            params: serde_json::json!({"command":"rm -rf target", "intent":"Remove build output"}),
+            metadata: serde_json::json!({}),
+            status: ActivityStatus::Running,
+            output: "".into(),
+            applied_diff: None,
+        },
+    });
+
+    state.apply_activity_event(ActivityEvent::ToolMetadata {
+        id,
+        metadata: serde_json::json!({
+            "bash_protection": {
+                "score": 1.92,
+                "confidence": 0.94,
+                "decision": "approval required"
+            }
+        }),
+    });
+
+    assert_eq!(
+        project_cards(&state)[0].metadata,
+        ["Jev: risk 1.92/2 · confidence 94% · approval required"]
+    );
+    let lines = visual_lines(&state, 60);
+    let metadata_index = lines
+        .iter()
+        .position(|line| line.copy_text.starts_with("Jev:"))
+        .expect("Jev metadata row");
+    let metadata_color = lines[metadata_index]
+        .line
+        .spans
+        .iter()
+        .find(|span| span.content.contains("Jev:"))
+        .and_then(|span| span.style.fg);
+    let border_color = lines.iter().find_map(|line| {
+        line.line
+            .spans
+            .iter()
+            .find(|span| span.content.contains('╭'))
+            .and_then(|span| span.style.fg)
+    });
+    assert_eq!(border_color, metadata_color);
+    assert!(
+        lines[metadata_index + 2]
+            .line
+            .spans
+            .iter()
+            .any(|span| span.content.contains('╭'))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.copy_text == "Intent: Remove build output")
     );
 }
 

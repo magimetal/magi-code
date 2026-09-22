@@ -1,6 +1,6 @@
 use super::subagent_aggregation;
 use super::*;
-use crate::rendering::{DisplayRole, DisplaySpan};
+use crate::rendering::{DisplayRole, DisplaySpan, highlight::highlight_code};
 
 fn humanize_protection_metadata(detail: Option<&crate::output::ToolActivityDetail>) -> Vec<String> {
     detail
@@ -592,6 +592,8 @@ fn hash_edit_failure_path(
         })
 }
 
+const HASH_EDIT_DIFF_PREVIEW_LINES: usize = 10;
+
 fn hash_edit_diff_preview(diff: &str, diff_truncated: bool) -> Vec<String> {
     let mut changed = Vec::new();
     let mut header_rows_remaining = 0usize;
@@ -617,10 +619,12 @@ fn hash_edit_diff_preview(diff: &str, diff_truncated: bool) -> Vec<String> {
         let safe = transcript::sanitize_preview(line);
         changed.push(truncate_preview_line(&safe, PREVIEW_LINE_MAX_DISPLAY_WIDTH));
     }
-    let limited = diff_truncated || changed.len() > TOOL_PREVIEW_LINES;
-    changed.truncate(TOOL_PREVIEW_LINES);
+    let limited = diff_truncated || changed.len() > HASH_EDIT_DIFF_PREVIEW_LINES;
+    changed.truncate(HASH_EDIT_DIFF_PREVIEW_LINES);
     if limited {
-        changed.push("… diff preview limited to 4 changed lines".to_string());
+        changed.push(format!(
+            "… diff preview limited to {HASH_EDIT_DIFF_PREVIEW_LINES} changed lines"
+        ));
     }
     changed
 }
@@ -660,7 +664,6 @@ fn read_card(
     let omitted = read_usize(detail, "omitted").unwrap_or(0);
     let incomplete = failed > 0 || omitted > 0 || succeeded < total;
     let multi = total > 1;
-    let successful_truncation = read_has_successful_truncation(detail, results, multi);
     let title = if multi {
         match status {
             TranscriptCardStatus::Success if incomplete => {
@@ -668,8 +671,6 @@ fn read_card(
             }
             _ => format!("Read • {total} resources"),
         }
-    } else if status == TranscriptCardStatus::Success && successful_truncation {
-        "Read • truncated".to_string()
     } else {
         "Read".to_string()
     };
@@ -691,8 +692,10 @@ fn read_card(
                 .and_then(read_single_error)
                 .unwrap_or_else(|| "read failed".to_string());
             format!("{target}\n{error}")
+        } else if status == TranscriptCardStatus::Success {
+            format_read_resource(&target, Some(read_line_count(detail)))
         } else {
-            format!("{target}\n{} lines", read_line_count(detail))
+            target
         }
     };
     let card_body = sanitize_display_controls(&card_body);
@@ -747,15 +750,10 @@ fn read_multi_body(targets: &[String], results: Option<&Vec<serde_json::Value>>)
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false)
             {
-                if result
-                    .and_then(|item| item.get("truncated"))
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false)
-                {
-                    format!("△ {target}\n  result truncated")
-                } else {
-                    format!("✓ {target}")
-                }
+                format!(
+                    "✓ {}",
+                    format_read_resource(target, result.and_then(read_result_line_count))
+                )
             } else {
                 format!(
                     "✗ {target}\n  {}",
@@ -771,25 +769,23 @@ fn read_multi_body(targets: &[String], results: Option<&Vec<serde_json::Value>>)
         .join("\n")
 }
 
-fn read_has_successful_truncation(
-    detail: Option<&crate::output::ToolActivityDetail>,
-    results: Option<&Vec<serde_json::Value>>,
-    multi: bool,
-) -> bool {
-    if !multi
-        && detail
-            .and_then(|detail| detail.metadata.get("truncated"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
-    {
-        return true;
-    }
-    results.is_some_and(|items| {
-        items.iter().any(|item| {
-            item.get("success").and_then(serde_json::Value::as_bool) == Some(true)
-                && item.get("truncated").and_then(serde_json::Value::as_bool) == Some(true)
-        })
-    })
+fn format_read_resource(target: &str, line_count: Option<usize>) -> String {
+    line_count.map_or_else(
+        || target.to_string(),
+        |count| {
+            format!(
+                "{target} • {count} {}",
+                if count == 1 { "line" } else { "lines" }
+            )
+        },
+    )
+}
+
+fn read_result_line_count(result: &serde_json::Value) -> Option<usize> {
+    result
+        .get("hashline_seen_lines")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::len)
 }
 
 fn read_usize(detail: Option<&crate::output::ToolActivityDetail>, key: &str) -> Option<usize> {
@@ -861,42 +857,45 @@ fn bash_card(
         .and_then(|node| node.transcript_bash_command.clone())
         .unwrap_or_default();
     let title = bash_title(status, timed_out, exit_code);
-    let mut body_lines = Vec::new();
-    if let Some(intent) = detail
+    let intent = detail
         .and_then(|detail| detail.params.get(crate::tools::contract::arg_key::INTENT))
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .map(sanitized_single_line)
-        .filter(|intent| !intent.is_empty())
-    {
-        body_lines.push(intent);
-    }
-    if !command.is_empty() {
-        body_lines.push(command);
-    }
-    match status {
-        TranscriptCardStatus::Running => {}
+        .filter(|intent| !intent.is_empty());
+    let mut body_rows = intent.iter().cloned().collect::<Vec<_>>();
+    let mut display_lines = if command.is_empty() {
+        Vec::new()
+    } else {
+        body_rows.push(command.clone());
+        highlight_code(&command, Some("bash"))
+    };
+    let status_row = match status {
+        TranscriptCardStatus::Running | TranscriptCardStatus::None => None,
         TranscriptCardStatus::Success => {
             let lines = bash_output_line_count(detail);
-            body_lines.push(format!(
+            Some(format!(
                 "{lines} {}",
                 if lines == 1 { "line" } else { "lines" }
-            ));
+            ))
         }
         TranscriptCardStatus::Failed if timed_out => {
             let timeout = detail
                 .and_then(|detail| detail.params.get("timeout"))
                 .and_then(serde_json::Value::as_u64)
                 .unwrap_or(30);
-            body_lines.push(format!("timed out after {timeout}s"));
+            Some(format!("timed out after {timeout}s"))
         }
-        TranscriptCardStatus::Failed => body_lines.push(
+        TranscriptCardStatus::Failed => Some(
             bash_failure_reason(detail)
                 .or_else(|| node.and_then(|node| first_non_empty_line(&node.preview)))
                 .unwrap_or_else(|| "command failed".to_string()),
         ),
-        TranscriptCardStatus::Canceled => body_lines.push("canceled".to_string()),
-        TranscriptCardStatus::None => {}
+        TranscriptCardStatus::Canceled => Some("canceled".to_string()),
+    };
+    if let Some(status_row) = status_row {
+        display_lines.push(DisplayLine::plain(&status_row));
+        body_rows.push(status_row);
     }
     TranscriptCard {
         id,
@@ -904,8 +903,8 @@ fn bash_card(
         status,
         title,
         metadata: bash_jev_metadata(detail),
-        body: body_lines.join("\n"),
-        body_lines: Vec::new(),
+        body: body_rows.join("\n"),
+        body_lines: display_lines,
         children: Vec::new(),
         subagent_card: None,
     }
@@ -1157,16 +1156,18 @@ fn grep_quoted_patterns(patterns: &[&str]) -> String {
     format!("[{}]", quoted.join(", "))
 }
 
+const GREP_PREVIEW_LINES: usize = 10;
+
 fn grep_preview(output: &str) -> String {
     let sanitized = transcript::sanitize_preview(output.trim_end_matches('\n'));
     let mut lines = sanitized.lines();
     let mut preview = lines
         .by_ref()
-        .take(TOOL_PREVIEW_LINES)
+        .take(GREP_PREVIEW_LINES)
         .map(|line| truncate_preview_line(line, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
         .collect::<Vec<_>>();
     if lines.next().is_some() {
-        preview.push(format!("… preview limited to {TOOL_PREVIEW_LINES} lines"));
+        preview.push(format!("… preview limited to {GREP_PREVIEW_LINES} lines"));
     }
     preview.join("\n")
 }
@@ -1922,31 +1923,53 @@ fn read_body_lines(
                     status,
                     TranscriptCardStatus::Running | TranscriptCardStatus::Canceled
                 ) && index < targets.len());
-            if bare_target_row && targets.iter().any(|target| target == line) {
-                return DisplayLine::from_span(line, DisplayRole::InlineCode);
+            if bare_target_row
+                && let Some(target) = targets
+                    .iter()
+                    .filter(|target| {
+                        line == target.as_str() || line.starts_with(&format!("{target} • "))
+                    })
+                    .max_by_key(|target| target.len())
+            {
+                return read_resource_display_line(line, target, None);
             }
             if multi
-                && let Some((marker, target)) = line.split_once(' ')
-                && matches!(marker, "✓" | "△" | "✗")
-                && targets.iter().any(|expected| expected == target)
+                && let Some((marker, resource)) = line.split_once(' ')
+                && matches!(marker, "✓" | "✗")
+                && let Some(target) = targets
+                    .iter()
+                    .filter(|target| {
+                        resource == target.as_str() || resource.starts_with(&format!("{target} • "))
+                    })
+                    .max_by_key(|target| target.len())
             {
-                return split_role_line(
-                    line,
-                    marker.len() + 1,
-                    DisplayRole::ListMarker,
-                    DisplayRole::InlineCode,
-                );
-            }
-            if !multi
-                && index == 1
-                && status == TranscriptCardStatus::Success
-                && let Some(count) = line.strip_suffix(" lines")
-            {
-                return split_role_line(line, count.len(), DisplayRole::Number, DisplayRole::Plain);
+                return read_resource_display_line(line, target, Some(marker));
             }
             DisplayLine::plain(line)
         })
         .collect()
+}
+
+fn read_resource_display_line(line: &str, target: &str, marker: Option<&str>) -> DisplayLine {
+    let mut spans = Vec::new();
+    let target_start = marker.map_or(0, |marker| {
+        spans.push(DisplaySpan::new(
+            format!("{marker} "),
+            DisplayRole::ListMarker,
+        ));
+        marker.len() + 1
+    });
+    spans.push(DisplaySpan::new(target, DisplayRole::InlineCode));
+    let suffix = &line[target_start + target.len()..];
+    if let Some((prefix, count_and_unit)) = suffix.split_once('•') {
+        spans.push(DisplaySpan::new(prefix, DisplayRole::Plain));
+        spans.push(DisplaySpan::new("• ", DisplayRole::Punctuation));
+        if let Some((count, unit)) = count_and_unit.trim_start().split_once(' ') {
+            spans.push(DisplaySpan::new(count, DisplayRole::Number));
+            spans.push(DisplaySpan::new(format!(" {unit}"), DisplayRole::Plain));
+        }
+    }
+    tool_display_line(spans)
 }
 
 fn grep_match_line(line: &str) -> DisplayLine {

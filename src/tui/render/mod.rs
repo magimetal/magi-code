@@ -812,7 +812,21 @@ pub(super) fn hotkey_line_with_theme(
         if !before.is_empty() {
             spans.push(Span::styled(before.to_string(), base_style));
         }
-        if let Some(end) = after_start.find(']') {
+        let mut depth = 0_usize;
+        let end = after_start
+            .char_indices()
+            .find_map(|(index, character)| match character {
+                '[' => {
+                    depth += 1;
+                    None
+                }
+                ']' => {
+                    depth = depth.saturating_sub(1);
+                    (depth == 0).then_some(index)
+                }
+                _ => None,
+            });
+        if let Some(end) = end {
             let (hotkey, after_end) = after_start.split_at(end + 1);
             spans.push(hotkey_span_with_theme(theme, hotkey.to_string()));
             rest = after_end;
@@ -925,18 +939,17 @@ fn transcript_surface(area: Rect) -> Rect {
 
 pub(crate) fn transcript_title_area_for_pane(area: Rect) -> Rect {
     let surface = transcript_surface(area);
-    let title_surface = inset_when_space_allows(surface, 0, 1);
     Rect::new(
-        title_surface.x,
-        title_surface.y,
-        title_surface.width,
+        surface.x,
+        surface.y,
+        surface.width,
         u16::from(surface.height > 0),
     )
 }
 
 pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
     let surface = transcript_surface(area);
-    let y_offset = surface.height.min(4);
+    let y_offset = surface.height.min(3);
     let height = surface.height.saturating_sub(y_offset);
     Rect::new(
         surface.x,

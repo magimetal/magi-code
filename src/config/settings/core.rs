@@ -392,6 +392,8 @@ pub struct JevAgentToolSettings {
 pub struct JevSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_debug_messages: bool,
     #[serde(default)]
     pub agent_tool: JevAgentToolSettings,
     #[serde(default)]

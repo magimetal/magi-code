@@ -2,6 +2,7 @@ use super::{FieldType, SettingsEditor, SettingsField, TABS, value_text};
 use crate::tui::{
     activity::truncate_display_width,
     modal_container::{draw_modal_container, modal_area, modal_tab},
+    render::render_scrollbar_with_theme,
     theme::MissionControlTheme,
 };
 use ratatui::{
@@ -144,6 +145,33 @@ pub(crate) fn close_control_area(area: Rect, editor: &SettingsEditor) -> Option<
     )
 }
 
+fn render_scrolling_list(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    list: List<'_>,
+    selected: usize,
+    content_length: usize,
+    theme: MissionControlTheme,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let content_area = Rect {
+        width: area.width.saturating_sub(1),
+        ..area
+    };
+    let mut state = ListState::default().with_selected(Some(selected));
+    frame.render_stateful_widget(list, content_area, &mut state);
+    render_scrollbar_with_theme(
+        frame,
+        area,
+        content_length,
+        state.offset(),
+        usize::from(area.height),
+        theme,
+    );
+}
+
 pub(crate) fn draw(
     frame: &mut Frame<'_>,
     terminal_area: Rect,
@@ -215,15 +243,17 @@ pub(crate) fn draw(
                 ListItem::new(format!("[{}] {choice}", if checked { "x" } else { " " }))
             })
             .collect::<Vec<_>>();
-        let mut state = ListState::default().with_selected(Some(picker.selected));
-        frame.render_stateful_widget(
+        render_scrolling_list(
+            frame,
+            list,
             List::new(items).highlight_symbol("› ").highlight_style(
                 Style::default()
                     .fg(theme.text_accent())
                     .bg(theme.surface_selection()),
             ),
-            list,
-            &mut state,
+            picker.selected,
+            picker.choices.len(),
+            theme,
         );
     } else if let Some(picker) = &editor.choice_picker {
         let list = Rect::new(
@@ -237,15 +267,17 @@ pub(crate) fn draw(
             .iter()
             .map(|choice| ListItem::new(*choice))
             .collect::<Vec<_>>();
-        let mut state = ListState::default().with_selected(Some(picker.selected));
-        frame.render_stateful_widget(
+        render_scrolling_list(
+            frame,
+            list,
             List::new(items).highlight_symbol("› ").highlight_style(
                 Style::default()
                     .fg(theme.text_accent())
                     .bg(theme.surface_selection()),
             ),
-            list,
-            &mut state,
+            picker.selected,
+            picker.choices.len(),
+            theme,
         );
     } else if editor.model_picker.is_some() {
         let list = Rect::new(
@@ -324,15 +356,17 @@ fn draw_model_picker(
             ))
         })
         .collect();
-    let mut state = ListState::default().with_selected(Some(picker.selected));
-    frame.render_stateful_widget(
+    render_scrolling_list(
+        frame,
+        area,
         List::new(items).highlight_symbol("› ").highlight_style(
             Style::default()
                 .fg(theme.text_accent())
                 .bg(theme.surface_selection()),
         ),
-        area,
-        &mut state,
+        picker.selected,
+        picker.choices.len(),
+        theme,
     );
 }
 
@@ -450,15 +484,18 @@ fn draw_fields(
             ),
         ])));
     }
-    let mut selection = ListState::default().with_selected(selected_row);
-    frame.render_stateful_widget(
+    let content_length = items.len();
+    render_scrolling_list(
+        frame,
+        area,
         List::new(items).highlight_symbol("› ").highlight_style(
             Style::default()
                 .bg(theme.surface_selection())
                 .add_modifier(Modifier::BOLD),
         ),
-        area,
-        &mut selection,
+        selected_row.unwrap_or(0),
+        content_length,
+        theme,
     );
 }
 
@@ -545,6 +582,11 @@ fn draw_models(
                 }
             }
         }
+        let content_length = items.len();
+        let content_area = Rect {
+            width: rows[0].width.saturating_sub(1),
+            ..rows[0]
+        };
         frame.render_widget(
             List::new(
                 items
@@ -553,7 +595,15 @@ fn draw_models(
                     .take(usize::from(rows[0].height))
                     .collect::<Vec<_>>(),
             ),
+            content_area,
+        );
+        render_scrollbar_with_theme(
+            frame,
             rows[0],
+            content_length,
+            offset,
+            usize::from(rows[0].height),
+            theme,
         );
     }
     frame.render_widget(

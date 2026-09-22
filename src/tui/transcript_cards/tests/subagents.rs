@@ -315,7 +315,7 @@ fn subagent_card_has_one_blank_row_after_final_roster_row() {
 }
 
 #[test]
-fn long_subagent_card_intent_is_single_row_with_body_background() {
+fn long_subagent_card_intent_wraps_inside_matching_border() {
     let mut state = MissionControlState::default();
     let parent = ActivityId::new("subagent_card_wrap");
     state
@@ -345,20 +345,31 @@ fn long_subagent_card_intent_is_single_row_with_body_background() {
 
     let width = 24;
     let lines = visual_lines(&state, width);
-    let intent_lines = lines
+    let intent_start = lines
         .iter()
-        .filter(|line| line.copyable && line.copy_text.contains("wrapped"))
-        .collect::<Vec<_>>();
-    assert_eq!(intent_lines.len(), 1, "expected one intent row: {lines:?}");
-    assert_eq!(visual_line_rows(intent_lines[0], width), 1);
+        .position(|line| line.copy_text.starts_with("Intent: wrapped"))
+        .expect("first intent row");
+    let intent_lines = &lines[intent_start..=intent_start + 2];
+    assert_eq!(
+        intent_lines
+            .iter()
+            .map(|line| line.copy_text.trim())
+            .collect::<String>(),
+        "Intent: wrappedselection fragment"
+    );
+    assert!(intent_lines[1..].iter().all(|line| line.copy_continuation));
     assert!(
-        intent_lines[0]
-            .line
+        intent_lines
+            .iter()
+            .all(|line| visual_line_rows(line, width) == 1)
+    );
+    assert!(intent_lines.iter().all(|line| {
+        line.line
             .spans
             .iter()
             .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel()))
-    );
-    assert!(intent_lines[0].hit_regions.is_empty());
+    }));
+    assert!(intent_lines.iter().all(|line| line.hit_regions.is_empty()));
     let chip = lines
         .iter()
         .find(|line| line.copy_text.contains("[g1 ●]"))
@@ -534,22 +545,22 @@ fn subagent_cache_fallback_survives_waiting_and_unknown_usage_without_changing_t
         );
         let intent_row = lines
             .iter()
-            .position(|line| line.copy_text.trim() == "inspect")
+            .position(|line| line.copy_text.trim() == "Intent: inspect")
             .unwrap();
         assert!(lines[intent_row + 1].copy_text.trim().is_empty());
         assert!(
-            lines[intent_row + 2]
+            lines[intent_row + 3]
                 .copy_text
                 .trim_start()
                 .starts_with('╭')
         );
         assert!(
-            lines[intent_row + 3 + state.subagent_card_rows()]
+            lines[intent_row + 4 + state.subagent_card_rows()]
                 .copy_text
                 .trim_start()
                 .starts_with('╰')
         );
-        let feed = &lines[intent_row + 3..intent_row + 3 + state.subagent_card_rows()];
+        let feed = &lines[intent_row + 4..intent_row + 4 + state.subagent_card_rows()];
         let body_background = lines[intent_row].line.spans[0].style.bg;
         for row in feed {
             assert!(row.copy_text.starts_with("  │ "));

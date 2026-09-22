@@ -233,6 +233,7 @@ pub struct AgentSession {
     reasoning_updates_enabled: bool,
     replay_cache: Arc<Mutex<ConversationReplayCache>>,
     completion_verification: CompletionVerificationSettings,
+    show_jev_debug_messages: bool,
 }
 
 impl Clone for AgentSession {
@@ -251,6 +252,7 @@ impl Clone for AgentSession {
             // bounded and independent rather than serializing or thrashing across children.
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
             completion_verification: self.completion_verification.clone(),
+            show_jev_debug_messages: self.show_jev_debug_messages,
         }
     }
 }
@@ -267,6 +269,7 @@ impl PartialEq for AgentSession {
             && self.send_default_reasoning_summary == other.send_default_reasoning_summary
             && self.reasoning_updates_enabled == other.reasoning_updates_enabled
             && self.completion_verification == other.completion_verification
+            && self.show_jev_debug_messages == other.show_jev_debug_messages
     }
 }
 
@@ -946,6 +949,7 @@ impl AgentSession {
             reasoning_updates_enabled: false,
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
             completion_verification: CompletionVerificationSettings::default(),
+            show_jev_debug_messages: false,
         }
     }
 
@@ -959,6 +963,11 @@ impl AgentSession {
         settings: CompletionVerificationSettings,
     ) -> Self {
         self.completion_verification = settings;
+        self
+    }
+
+    pub(crate) fn with_jev_debug_messages(mut self, enabled: bool) -> Self {
+        self.show_jev_debug_messages = enabled;
         self
     }
 
@@ -2357,25 +2366,25 @@ impl AgentSession {
             &mut run.output_sink,
         )?;
         if let Some(sink) = run.output_sink.as_deref_mut() {
-            sink.output_event(OutputEvent::Diagnostic {
-                level: if action == "accept" {
-                    "info"
-                } else {
-                    "warning"
+            let diagnostic = match &decision {
+                CompletionVerificationDecision::Accept if self.show_jev_debug_messages => {
+                    Some(("info", "Completion check passed.".to_string()))
                 }
-                .into(),
-                message: match &decision {
-                    CompletionVerificationDecision::Accept => {
-                        "Proceeding with the response.".into()
-                    }
-                    CompletionVerificationDecision::Continue { .. } => {
-                        "Some work still needs attention. Continuing…".into()
-                    }
-                    CompletionVerificationDecision::FinishWithLimitation { message, .. } => {
-                        message.clone()
-                    }
-                },
-            })?;
+                CompletionVerificationDecision::Accept => None,
+                CompletionVerificationDecision::Continue { .. } => Some((
+                    "warning",
+                    "Some work still needs attention. Continuing…".to_string(),
+                )),
+                CompletionVerificationDecision::FinishWithLimitation { message, .. } => {
+                    Some(("warning", message.clone()))
+                }
+            };
+            if let Some((level, message)) = diagnostic {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: level.into(),
+                    message,
+                })?;
+            }
         }
         match decision {
             CompletionVerificationDecision::Accept => Ok(false),

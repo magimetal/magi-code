@@ -99,6 +99,7 @@ fn completion_verification_defaults_to_disabled_observe_only() {
         "internal_tooling": {"jev": {"completion_verification": {"enabled": true}}}
     }))
     .unwrap();
+    assert!(!settings.jev.show_debug_messages);
     let verification = settings.jev.completion_verification;
     assert!(verification.enabled);
     assert!(!verification.enforcement_enabled);

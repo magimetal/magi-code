@@ -22,8 +22,8 @@ fn read_card_projects_single_running_success_failure_and_selectors() {
         "secret file content",
     );
     let success = &project_cards(&success)[0];
-    assert_eq!(success.title, "Read • truncated");
-    assert_eq!(success.body, "skill://rust-dev:3+\n2 lines");
+    assert_eq!(success.title, "Read");
+    assert_eq!(success.body, "skill://rust-dev:3+ • 2 lines");
     assert!(!success.body.contains("secret file content"));
 
     let failed = read_card_state(
@@ -77,13 +77,21 @@ fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
             "succeeded":3,
             "failed":0,
             "results":[
-                read_result("src/lib.rs", true, None),
+                {
+                    "requested_path":"src/lib.rs",
+                    "success":true,
+                    "hashline_seen_lines":[1,2]
+                },
                 {
                     "requested_path":"https://example.com:raw",
                     "success":true,
                     "truncated":true
                 },
-                read_result("issue://42", true, None)
+                {
+                    "requested_path":"issue://42",
+                    "success":true,
+                    "hashline_seen_lines":[42]
+                }
             ]
         }),
         "unshown content",
@@ -92,7 +100,7 @@ fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
     assert_eq!(all.title, "Read • 3 resources");
     assert_eq!(
         all.body,
-        "✓ src/lib.rs\n△ https://example.com:raw\n  result truncated\n✓ issue://42"
+        "✓ src/lib.rs • 2 lines\n✓ https://example.com:raw\n✓ issue://42 • 1 line"
     );
 
     let partial = read_card_state(
@@ -185,7 +193,7 @@ fn read_card_treats_one_element_paths_as_single_resource() {
 
     let card = &project_cards(&state)[0];
     assert_eq!(card.title, "Read");
-    assert_eq!(card.body, "session://abc:2\n1 lines");
+    assert_eq!(card.body, "session://abc:2 • 1 line");
 }
 
 #[test]

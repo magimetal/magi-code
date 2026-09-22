@@ -373,6 +373,7 @@ impl MissionControlState {
             | ActivityEvent::UsageUpdate { id, .. }
             | ActivityEvent::UsageSnapshot { id, .. }
             | ActivityEvent::ToolStartedDetail { id, .. }
+            | ActivityEvent::ToolMetadata { id, .. }
             | ActivityEvent::ToolResultDetail { id, .. }
             | ActivityEvent::FinalPreview { id, .. }
             | ActivityEvent::Finished { id, .. } => id.clone(),
@@ -574,6 +575,19 @@ impl MissionControlState {
                         node.last_known_latest_cache_percent = Some(percent);
                     }
                     node.usage = Some(usage);
+                }
+            }
+            ActivityEvent::ToolMetadata { id, metadata } => {
+                invalidate_selected_detail |=
+                    self.activity_update_affects_selected_detail(&previous_selected, &id);
+                if let Some(detail) = self
+                    .nodes
+                    .get_mut(&id)
+                    .and_then(|node| node.tool_detail.as_mut())
+                    && let (Some(current), Some(update)) =
+                        (detail.metadata.as_object_mut(), metadata.as_object())
+                {
+                    current.extend(update.clone());
                 }
             }
             ActivityEvent::ToolStartedDetail { id, detail }

@@ -830,6 +830,14 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         4,
+        "internal_tooling.jev.show_debug_messages",
+        "  Show Jev debug messages",
+        Boolean,
+        s.jev.show_debug_messages,
+        "Show successful Jev diagnostics. Warnings remain visible when disabled."
+    );
+    field!(
+        4,
         "internal_tooling.jev.agent_tool.enabled",
         "  Enable agent tool",
         Boolean,

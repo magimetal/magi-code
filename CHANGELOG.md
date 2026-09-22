@@ -6,9 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add a Jev setting, disabled by default, for showing successful completion-check diagnostics while keeping warnings visible.
+
 ### Changed
 
 - Request detailed OpenAI reasoning summaries instead of provider-selected automatic detail.
+- Show Jev tool assessments as soon as they complete and group Jev and intent details in bordered transcript sections.
+- Refine transcript cards with hidden read results, inline read counts, Bash syntax highlighting, and ten-line grep and hash-edit previews.
+- Tighten Mission Control presentation with scrollbars in settings lists, a compact themed transcript header, corrected hotkey highlighting, and a steady block cursor.
 
 ## [0.88.0] - 2026-09-21
 

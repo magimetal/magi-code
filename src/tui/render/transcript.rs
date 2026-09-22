@@ -74,7 +74,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         );
         frame.render_widget(
             Paragraph::new(Line::styled(
-                format!(" {}", super::header::branch_text(state)),
+                super::header::branch_text(state),
                 theme.muted(false),
             ))
             .style(theme.pane()),
@@ -93,6 +93,16 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
                 cycle_tabs_area,
             );
         }
+    }
+    let separator_y = title_area.y.saturating_add(2);
+    if separator_y < area.bottom() && title_area.width > 0 {
+        frame.render_widget(
+            Paragraph::new(Line::styled(
+                "─".repeat(usize::from(title_area.width)),
+                theme.border_alt(),
+            )),
+            Rect::new(title_area.x, separator_y, title_area.width, 1),
+        );
     }
     if state.transcript.is_empty() || crate::tui::release_notes::shows_restart_welcome(state) {
         welcome::draw_welcome(frame, text_area, state);
@@ -156,7 +166,7 @@ const CYCLE_TABS_LABEL: &str = "[Alt-[1-3]] Cycle Tabs";
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
     Line::styled(
-        format!(" Session: {} ", state.footer_session),
+        format!("Session: {} ", state.footer_session),
         state.theme.title(state.is_transcript_focused()),
     )
 }
@@ -185,7 +195,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     #[test]
-    fn branch_header_sits_below_session_with_blank_row_before_content() {
+    fn branch_header_sits_below_session_with_separator_before_content() {
         let state = MissionControlState {
             footer_session: "session-a".into(),
             footer_cwd: "/repo".into(),
@@ -205,8 +215,14 @@ mod tests {
         assert!(find_text(buffer, "/repo").is_none());
         assert_eq!(branch, (session.0, session.1 + 1));
         assert_eq!(Some(buffer[branch].fg), state.theme.muted(false).fg);
-        for x in area.x..area.right() {
-            assert_eq!(buffer[(x, branch.1 + 1)].symbol(), " ");
+        for x in super::super::transcript_title_area_for_pane(area).x
+            ..super::super::transcript_title_area_for_pane(area).right()
+        {
+            assert_eq!(buffer[(x, branch.1 + 1)].symbol(), "─");
+            assert_eq!(
+                buffer[(x, branch.1 + 1)].fg,
+                state.theme.border_alt().fg.unwrap()
+            );
         }
         let body = find_text(buffer, "transcript body").unwrap();
         assert!(body.1 > branch.1 + 1);
@@ -751,7 +767,7 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
 
-        assert_eq!(text, " Session:  ");
+        assert_eq!(text, "Session:  ");
         assert!(!text.contains("inspect repo"));
         assert!(!text.contains("[Alt-C] to cancel"));
     }
@@ -803,7 +819,7 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let title = find_text(buffer, "Session:").expect("top title");
-        assert_eq!(title.1, area.y + 1);
+        assert_eq!(title.1, area.y);
         assert!(find_text(buffer, "running prompt…").is_none());
         assert!(find_text(buffer, "[Alt-C]").is_none());
     }

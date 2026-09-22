@@ -152,6 +152,21 @@ pub(crate) fn before_hook_failure_activity_result(
     }
 }
 
+fn emit_tool_metadata(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    call: &ToolCall,
+    key: &str,
+    value: serde_json::Value,
+) -> anyhow::Result<()> {
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.activity_event(ActivityEvent::ToolMetadata {
+            id: ActivityId::new(call.id.clone()),
+            metadata: json!({key: value}),
+        })?;
+    }
+    Ok(())
+}
+
 fn request_bash_approval_if_needed(
     tools: Option<&ToolRuntime>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
@@ -221,6 +236,10 @@ fn request_bash_approval_if_needed(
         failure_policy: None,
         cached: assessment.cached,
     };
+    if assessment.requires_approval {
+        display.decision = "approval required";
+    }
+    emit_tool_metadata(output_sink, call, "bash_protection", display.metadata())?;
     if !assessment.requires_approval {
         return Ok((true, Some(display)));
     }
@@ -398,6 +417,9 @@ pub(crate) fn execute_tool_call(
         }
     }
     let (prose_change_allowed, humanize_protection) = assess_proposed_prose_change(tools, &call)?;
+    if let Some(metadata) = humanize_protection.clone() {
+        emit_tool_metadata(output_sink, &call, "humanize_protection", metadata)?;
+    }
     if !prose_change_allowed {
         let result = ToolResult {
             tool_name: call.name.clone(),
@@ -526,7 +548,14 @@ pub(crate) fn execute_tool_call(
         if !result.metadata.is_object() {
             result.metadata = json!({});
         }
-        result.metadata["prompt_injection_protection"] = assessment.metadata(enforcement_enabled);
+        let metadata = assessment.metadata(enforcement_enabled);
+        emit_tool_metadata(
+            output_sink,
+            &call,
+            "prompt_injection_protection",
+            metadata.clone(),
+        )?;
+        result.metadata["prompt_injection_protection"] = metadata;
     }
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {

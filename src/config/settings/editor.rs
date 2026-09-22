@@ -47,6 +47,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "capabilities.tools.view_image.vision_model.model",
     "capabilities.tools.magi_control.compact",
     "internal_tooling.jev.enabled",
+    "internal_tooling.jev.show_debug_messages",
     "internal_tooling.jev.agent_tool.enabled",
     "internal_tooling.jev.completion_verification.enabled",
     "internal_tooling.jev.completion_verification.enforcement_enabled",

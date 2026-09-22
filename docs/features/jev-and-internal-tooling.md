@@ -88,6 +88,7 @@ Settings:
 - **Maximum evidence bytes** bounds state sent to Jev. Default: 32 KiB.
 - **Maximum continuations** caps verifier-triggered continuations per user turn. Default: `1`.
 - **Verifier failure policy** accepts with a warning or rejects with a warning when verification fails. Default: `accept_with_warning`.
+- **Show Jev debug messages** displays successful completion-check diagnostics. Default: off. Warnings remain visible.
 
 ## Cache and data handling
 

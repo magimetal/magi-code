@@ -671,6 +671,12 @@ fn panel_controls_are_right_aligned_in_transcript_header() {
                 title_area.x + title_area.width
             );
             assert_eq!(cycle_tabs.1, hotkey.1 + 1);
+            for x in cycle_tabs.0..cycle_tabs.0 + "[Alt-[1-3]]".len() as u16 {
+                assert_eq!(
+                    buffer[(x, cycle_tabs.1)].fg,
+                    MissionControlTheme::default().text_dim()
+                );
+            }
             if title_area.width >= panel_toggle.len() as u16 + " Session:".len() as u16 {
                 assert!(
                     find_text_in_area(buffer, title_area, "Session:").is_some(),
@@ -726,25 +732,18 @@ fn render_body_starts_with_transcript_title_strip() {
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
     assert_eq!(layout.transcript.y, 0);
-    let top_row = (layout.transcript.x..layout.transcript.x + layout.transcript.width)
-        .map(|x| buffer[(x, layout.transcript.y)].symbol())
-        .collect::<String>();
-    assert_eq!(
-        top_row,
-        " ".repeat(layout.transcript.width as usize),
-        "transcript top padding row is not blank"
-    );
-    assert_eq!(session.1, layout.transcript.y + 1);
+    assert_eq!(session.1, layout.transcript.y);
     let workspace = find_text(buffer, "Branch: main").unwrap();
     assert_eq!(workspace, (session.0, session.1 + 1));
     assert_eq!(Some(buffer[workspace].fg), state.theme.muted(false).fg);
-    let lower_padding_row = (layout.transcript.x..layout.transcript.x + layout.transcript.width)
-        .map(|x| buffer[(x, layout.transcript.y + 3)].symbol())
+    let separator_row = (layout.transcript.x + 1
+        ..layout.transcript.x + layout.transcript.width - 1)
+        .map(|x| buffer[(x, layout.transcript.y + 2)].symbol())
         .collect::<String>();
     assert_eq!(
-        lower_padding_row,
-        " ".repeat(layout.transcript.width as usize),
-        "row below the workspace header is not blank"
+        separator_row,
+        "─".repeat(layout.transcript.width.saturating_sub(2) as usize),
+        "row below workspace header is not separator"
     );
     assert!(find_text(buffer, "Transcript ").is_none());
     assert!(find_text(buffer, "MAGI-CODE").is_some());
@@ -760,11 +759,11 @@ fn render_body_starts_with_transcript_title_strip() {
     let text_area = transcript_text_area_for_pane(layout.transcript);
     assert_eq!(
         title_area,
-        Rect::new(1, layout.transcript.y + 1, layout.transcript.width - 2, 1)
+        Rect::new(1, layout.transcript.y, layout.transcript.width - 2, 1)
     );
     assert_eq!(text_area.x, layout.transcript.x + 1);
     assert_eq!(text_area.width, layout.transcript.width - 2);
-    assert_eq!(text_area.y, layout.transcript.y + 4);
+    assert_eq!(text_area.y, layout.transcript.y + 3);
     assert_eq!(
         text_area.y + text_area.height,
         layout.transcript.y + layout.transcript.height
@@ -779,18 +778,10 @@ fn transcript_geometry_reserves_workspace_row_and_blank_separator() {
         let title = transcript_title_area_for_pane(area);
         let text = transcript_text_area_for_pane(area);
 
-        assert_eq!(
-            title,
-            Rect::new(
-                11,
-                if height > 2 { 21 } else { 20 },
-                6,
-                u16::from(height > 0)
-            )
-        );
+        assert_eq!(title, Rect::new(11, 20, 6, u16::from(height > 0)));
         assert_eq!(
             text,
-            Rect::new(11, 20 + height.min(4), 6, height.saturating_sub(4))
+            Rect::new(11, 20 + height.min(3), 6, height.saturating_sub(3))
         );
     }
 }

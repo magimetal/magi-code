@@ -74,6 +74,7 @@ fn scope_child_activity(mut event: ActivityEvent, parent: &ActivityId) -> Activi
         | ActivityEvent::UsageUpdate { id, .. }
         | ActivityEvent::UsageSnapshot { id, .. }
         | ActivityEvent::ToolStartedDetail { id, .. }
+        | ActivityEvent::ToolMetadata { id, .. }
         | ActivityEvent::ToolResultDetail { id, .. }
         | ActivityEvent::FinalPreview { id, .. }
         | ActivityEvent::Finished { id, .. } => scope(id),

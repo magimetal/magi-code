@@ -381,6 +381,10 @@ pub(crate) enum ActivityEvent {
         id: ActivityId,
         detail: ToolActivityDetail,
     },
+    ToolMetadata {
+        id: ActivityId,
+        metadata: serde_json::Value,
+    },
     ToolResultDetail {
         id: ActivityId,
         detail: ToolActivityDetail,

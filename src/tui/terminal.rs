@@ -4,6 +4,7 @@ pub(in crate::tui) mod synchronized_output;
 
 use anyhow::Result;
 use crossterm::{
+    cursor::SetCursorStyle,
     event::{
         DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
         KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
@@ -57,7 +58,8 @@ impl TerminalOps for CrosstermTerminalOps {
                 io::stdout(),
                 EnterAlternateScreen,
                 EnableMouseCapture,
-                EnableBracketedPaste
+                EnableBracketedPaste,
+                SetCursorStyle::SteadyBlock,
             )
             .map_err(Into::into),
             TerminalOp::EnableEnhancedKeyboard => execute!(
@@ -76,6 +78,7 @@ impl TerminalOps for CrosstermTerminalOps {
                     io::stdout(),
                     DisableBracketedPaste,
                     DisableMouseCapture,
+                    SetCursorStyle::DefaultUserShape,
                     LeaveAlternateScreen
                 )
                 .map_err(Into::into)

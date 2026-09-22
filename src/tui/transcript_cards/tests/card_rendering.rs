@@ -69,7 +69,7 @@ fn bash_tool_card_header_and_body_use_dedicated_projection() {
     let visual = state.transcript_visual_text();
     assert_eq!(
         visual,
-        "✓ Bash • exit 0\n  Check compilation\n  cargo check\n  1 line"
+        "✓ Bash • exit 0\nIntent: Check compilation\n  cargo check\n  1 line"
     );
 }
 

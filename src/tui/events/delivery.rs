@@ -50,6 +50,7 @@ pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
         | ActivityEvent::UsageUpdate { .. }
         | ActivityEvent::UsageSnapshot { .. }
         | ActivityEvent::ToolStartedDetail { .. }
+        | ActivityEvent::ToolMetadata { .. }
         | ActivityEvent::ToolResultDetail { .. }
         | ActivityEvent::FinalPreview { .. }
         | ActivityEvent::Finished { .. }

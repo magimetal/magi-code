@@ -1231,6 +1231,107 @@ fn append_display_body_line(
     push_wide_assistant_spans(lines, card, spans, true, width, body_style);
 }
 
+fn push_box_visual_row(
+    lines: &mut Vec<TranscriptVisualLine>,
+    display: String,
+    copy_text: String,
+    copyable: bool,
+    copy_continuation: bool,
+    style: Style,
+    width: u16,
+    body_style: Style,
+) {
+    lines.push(TranscriptVisualLine {
+        image_row: None,
+        status_indicators: Vec::new(),
+        line: wide_body_line(vec![Span::styled(display, style)], width, body_style),
+        copy_text,
+        copy_byte_range: None,
+        copyable,
+        copy_continuation,
+        visual_copy_column_offset: body_line_copy_offset(width, 2),
+        visual_copy_byte_boundaries: Vec::new(),
+        hit_regions: Vec::new(),
+    });
+}
+
+fn push_bordered_text_box(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    text_rows: impl IntoIterator<Item = String>,
+    style: Style,
+    width: u16,
+    body_style: Style,
+    theme: MissionControlTheme,
+    add_blank_after: bool,
+) {
+    let available = body_wrap_width(width);
+    if available < 5 {
+        for text in text_rows {
+            push_text_line(lines, card, text, style, false, width, body_style);
+        }
+        if add_blank_after {
+            push_body_blank(lines, card, width, theme);
+        }
+        return;
+    }
+    push_box_visual_row(
+        lines,
+        format!("╭{}╮", "─".repeat(available - 2)),
+        String::new(),
+        false,
+        false,
+        style,
+        width,
+        body_style,
+    );
+    let inner_width = available - 4;
+    for text in text_rows {
+        for (index, wrapped) in wrap_spans_to_width(vec![Span::styled(text, style)], inner_width)
+            .into_iter()
+            .enumerate()
+        {
+            let text = spans_text(&wrapped);
+            let padding = inner_width.saturating_sub(UnicodeWidthStr::width(text.as_str()));
+            push_box_visual_row(
+                lines,
+                format!("│ {text}{} │", " ".repeat(padding)),
+                text,
+                true,
+                index > 0,
+                style,
+                width,
+                body_style,
+            );
+        }
+    }
+    push_box_visual_row(
+        lines,
+        format!("╰{}╯", "─".repeat(available - 2)),
+        String::new(),
+        false,
+        false,
+        style,
+        width,
+        body_style,
+    );
+    if add_blank_after {
+        push_body_blank(lines, card, width, theme);
+    }
+}
+
+fn bash_card_has_intent(state: &MissionControlState, card: &TranscriptCard) -> bool {
+    card.role == TranscriptCardRole::Bash
+        && state
+            .transcript_absolute_index(card.id.entry_index)
+            .and_then(|index| state.transcript.activity_links().get(&index))
+            .and_then(|link| state.nodes.get(&link.activity_id))
+            .and_then(|node| node.tool_detail.as_ref())
+            .and_then(|detail| detail.params.get(crate::tools::contract::arg_key::INTENT))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|intent| !intent.trim().is_empty())
+}
+
 fn append_card_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
     state: &MissionControlState,
@@ -1244,15 +1345,54 @@ fn append_card_body_lines(
         append_subagent_card_body_lines(lines, state, card, active, width, body_style);
         return;
     }
-    for metadata in &card.metadata {
+    let bash_intent = bash_card_has_intent(state, card);
+    let metadata_style = theme.dim(active).bg(card_body_background(card.role, theme));
+    let jev_metadata = card
+        .metadata
+        .iter()
+        .filter(|metadata| metadata.starts_with("Jev:"))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !jev_metadata.is_empty() {
+        push_bordered_text_box(
+            lines,
+            card,
+            jev_metadata,
+            metadata_style,
+            width,
+            body_style,
+            theme,
+            !bash_intent,
+        );
+    }
+    for metadata in card
+        .metadata
+        .iter()
+        .filter(|metadata| !metadata.starts_with("Jev:"))
+    {
         push_text_line(
             lines,
             card,
             format!("  {metadata}"),
-            theme.dim(active).bg(card_body_background(card.role, theme)),
+            metadata_style,
             false,
             width,
             body_style,
+        );
+    }
+    if bash_intent && let Some(intent) = card.body.lines().next() {
+        let intent_style = theme
+            .transcript_tool_body()
+            .bg(card_body_background(card.role, theme));
+        push_bordered_text_box(
+            lines,
+            card,
+            [format!("Intent: {intent}")],
+            intent_style,
+            width,
+            body_style,
+            theme,
+            true,
         );
     }
     if streaming::is_windowed(card) {
@@ -1263,7 +1403,7 @@ fn append_card_body_lines(
             append_display_body_line(lines, card, line, theme, body_style, width);
         }
     } else {
-        for body_line in card.body.lines() {
+        for body_line in card.body.lines().skip(usize::from(bash_intent)) {
             push_text_line(
                 lines,
                 card,
@@ -1643,6 +1783,80 @@ fn wrap_user_prompt_spans_to_width(
     rows
 }
 
+fn push_subagent_text_box(
+    lines: &mut Vec<TranscriptVisualLine>,
+    text: &str,
+    style: Style,
+    width: u16,
+    body_style: Style,
+    _theme: MissionControlTheme,
+) {
+    let available = subagent_card_content_width(width);
+    if available < 5 {
+        push_subagent_card_row(
+            lines,
+            vec![SubagentCardSegment::plain(text, style)],
+            width,
+            body_style,
+        );
+        push_subagent_card_row(lines, Vec::new(), width, body_style);
+        return;
+    }
+    push_subagent_card_row(
+        lines,
+        vec![SubagentCardSegment::plain(
+            format!("╭{}╮", "─".repeat(available - 2)),
+            style,
+        )],
+        width,
+        body_style,
+    );
+    if let Some(line) = lines.last_mut() {
+        line.copy_text.clear();
+        line.copyable = false;
+    }
+    let inner_width = available - 4;
+    for (index, wrapped) in
+        wrap_spans_to_width(vec![Span::styled(text.to_string(), style)], inner_width)
+            .into_iter()
+            .enumerate()
+    {
+        let text = spans_text(&wrapped);
+        let padding = inner_width.saturating_sub(UnicodeWidthStr::width(text.as_str()));
+        push_subagent_card_row(
+            lines,
+            vec![SubagentCardSegment::plain(
+                format!("│ {text}{} │", " ".repeat(padding)),
+                style,
+            )],
+            width,
+            body_style,
+        );
+        if let Some(line) = lines.last_mut() {
+            line.copy_text = text;
+            line.copy_continuation = index > 0;
+        }
+    }
+    push_subagent_card_row(
+        lines,
+        vec![SubagentCardSegment::plain(
+            format!("╰{}╯", "─".repeat(available - 2)),
+            style,
+        )],
+        width,
+        body_style,
+    );
+    if let Some(line) = lines.last_mut() {
+        line.copy_text.clear();
+        line.copyable = false;
+    }
+    push_subagent_card_row(lines, Vec::new(), width, body_style);
+    if let Some(line) = lines.last_mut() {
+        line.copy_text.clear();
+        line.copyable = false;
+    }
+}
+
 fn append_subagent_card_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
     state: &MissionControlState,
@@ -1710,18 +1924,11 @@ fn append_subagent_card_body_lines(
         } else {
             selected.intent.as_str()
         };
-        push_subagent_card_row(
-            lines,
-            vec![SubagentCardSegment::plain(
-                intent,
-                theme
-                    .transcript_tool_body()
-                    .bg(card_body_background(card.role, theme)),
-            )],
-            width,
-            body_style,
-        );
-        push_subagent_card_row(lines, Vec::new(), width, body_style);
+        let intent_style = theme
+            .transcript_tool_body()
+            .bg(card_body_background(card.role, theme));
+        let intent = format!("Intent: {intent}");
+        push_subagent_text_box(lines, &intent, intent_style, width, body_style, theme);
     } else {
         push_subagent_card_row(lines, Vec::new(), width, body_style);
         push_subagent_card_row(lines, Vec::new(), width, body_style);

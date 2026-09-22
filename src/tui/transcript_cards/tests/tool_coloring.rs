@@ -49,8 +49,12 @@ fn tool_coloring_read_write_keep_compact_unicode_paths_counts_and_errors() {
     );
     let card = &project_cards(&read)[0];
     assert_eq!(card.body_lines[0].spans[0].role, DisplayRole::InlineCode);
-    assert_eq!(card.body_lines[1].spans[0].role, DisplayRole::Number);
-    assert_eq!(card.body_lines[1].spans[0].text, "2");
+    assert!(
+        card.body_lines[0]
+            .spans
+            .iter()
+            .any(|span| span.role == DisplayRole::Number && span.text == "2")
+    );
     assert!(!card.body.contains("hidden source"));
     assert_colored_body_preserves_copy(&read);
 

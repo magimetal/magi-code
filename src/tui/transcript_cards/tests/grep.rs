@@ -115,23 +115,27 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
             "… search incomplete: workspace walk errors or omissions",
         ),
     ] {
+        let output = (1..=11)
+            .map(|line| format!("src/a.rs:{line}:needle"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let truncated = grep_card_state(
             "grep-truncated",
             "grep",
             ActivityStatus::Success,
             serde_json::json!({"patterns":["needle"],"path":"src"}),
-            serde_json::json!({"matches_returned":4,"truncated":true,"limit_reason":reason}),
-            "a:1:needle\nb:1:needle\nc:1:needle\nd:1:needle\ne:1:needle",
+            serde_json::json!({"matches_returned":11,"truncated":true,"limit_reason":reason}),
+            &output,
         );
         let card = &project_cards(&truncated)[0];
-        assert_eq!(card.title, "Grep • 4 matches returned");
+        assert_eq!(card.title, "Grep • 11 matches returned");
         assert!(
-            card.body.contains("… preview limited to 4 lines"),
+            card.body.contains("… preview limited to 10 lines"),
             "{}",
             card.body
         );
         assert!(card.body.ends_with(message), "{}", card.body);
-        assert!(!card.body.contains("e:1:needle"), "{}", card.body);
+        assert!(!card.body.contains("src/a.rs:11:needle"), "{}", card.body);
     }
 }
 

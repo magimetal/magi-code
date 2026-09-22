@@ -90,19 +90,19 @@ fn hash_edit_card_projects_success_titles_rows_and_diff_preview() {
         ActivityStatus::Success,
         "patch payload",
         serde_json::json!({
-            "outcome":"success", "added":3, "removed":3, "diff_truncated":false,
+            "outcome":"success", "added":6, "removed":6, "diff_truncated":false,
             "files":[{"path":"src/a.rs","destination":null,"operation":"update","status":"committed"}]
         }),
         "applied",
         Some(
-            "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,3 +1,3 @@\n-old1\n+new1\n-old2\n+new2\n-old3\n+new3",
+            "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,6 +1,6 @@\n-old1\n+new1\n-old2\n+new2\n-old3\n+new3\n-old4\n+new4\n-old5\n+new5\n-old6\n+new6",
         ),
     );
     let card = &project_cards(&update)[0];
-    assert_eq!(card.title, "Hash Edit • +3 −3");
+    assert_eq!(card.title, "Hash Edit • +6 −6");
     assert_eq!(
         card.body,
-        "Updated src/a.rs\n-old1\n+new1\n-old2\n+new2\n… diff preview limited to 4 changed lines"
+        "Updated src/a.rs\n-old1\n+new1\n-old2\n+new2\n-old3\n+new3\n-old4\n+new4\n-old5\n+new5\n… diff preview limited to 10 changed lines"
     );
     assert!(!card.body.contains("+++"));
     assert!(!card.body.contains("@@"));
@@ -330,7 +330,7 @@ fn hash_edit_card_sanitizes_and_preserves_copy_at_tiny_widths() {
     assert!(!card.body.contains('\u{1b}'));
     assert!(
         card.body
-            .ends_with("… diff preview limited to 4 changed lines")
+            .ends_with("… diff preview limited to 10 changed lines")
     );
 
     for width in [1, 2, 3, 12, CARD_LAYOUT_MIN_WIDTH, 80] {

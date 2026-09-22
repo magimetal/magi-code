@@ -918,6 +918,7 @@ fn models_settings_scroll_and_mouse_share_rendered_rows_without_growing_modal() 
     assert!(text.contains("Refresh catalog"));
     assert!(text.contains("Model 99"));
     assert!(!text.contains("[x] Model 0 "));
+    assert!(text.contains("┃"));
     let list = geometry.1;
     let selected_row = editor.model_control_document_row(editor.selected - 1);
     let first = models_scroll_offset(selected_row, list.height.saturating_sub(2));
