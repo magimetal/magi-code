@@ -227,11 +227,6 @@ impl ToolRuntime {
                         })
                     }
                     "context_usage" => {
-                        if object.contains_key("context") {
-                            anyhow::bail!(
-                                "magi_control context is valid only for action `compact`"
-                            );
-                        }
                         let usage = context.context_window_usage.ok_or_else(|| {
                             anyhow::anyhow!("current context-window usage is unavailable")
                         })?;
@@ -911,14 +906,23 @@ mod tests {
                 .dispatch("magi_control", json!({"action":"context_usage"}))
                 .success
         );
-        assert!(
-            !runtime
-                .dispatch(
-                    "magi_control",
-                    json!({"action":"context_usage", "context":"invalid"})
-                )
-                .success
+        let usage_with_stray_context = runtime.dispatch_with_context(
+            "magi_control",
+            json!({"action":"context_usage", "context":"stray compaction note"}),
+            ToolDispatchContext::new(None, None).with_context_window_usage(
+                crate::output::ContextWindowUsage {
+                    current_tokens: 42_000,
+                    max_tokens: 100_000,
+                },
+            ),
         );
+        assert!(
+            usage_with_stray_context.success,
+            "{}",
+            usage_with_stray_context.content
+        );
+        assert_eq!(usage_with_stray_context.content, usage.content);
+        assert_eq!(usage_with_stray_context.metadata, usage.metadata);
 
         for arguments in [
             json!({"action":"compact", "context":"   "}),
