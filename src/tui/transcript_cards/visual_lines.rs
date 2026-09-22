@@ -141,14 +141,13 @@ fn visual_lines_with_rows(
     let mut rows = 0usize;
     if state.transcript.is_empty() {
         let card = project_cards(state).pop().expect("empty transcript card");
-        append_card_visual_lines(
+        append_wide_card_lines(
             state,
             &mut lines,
             &card,
             0,
             state.is_transcript_focused(),
             width,
-            false,
             None,
         );
         rows = lines.iter().map(|line| visual_line_rows(line, width)).sum();
@@ -851,41 +850,19 @@ fn card_visual_lines_uncached(
     activity_node: Option<&crate::tui::activity::ActivityNode>,
 ) -> Vec<TranscriptVisualLine> {
     let mut lines = Vec::new();
-    append_card_visual_lines(
+    if prepend_blank {
+        lines.push(transcript_gap_visual_line(width, state.theme));
+    }
+    append_wide_card_lines(
         state,
         &mut lines,
         card,
         entry_index,
         active,
         width,
-        prepend_blank,
         activity_node,
     );
     lines
-}
-
-fn append_card_visual_lines(
-    state: &MissionControlState,
-    lines: &mut Vec<TranscriptVisualLine>,
-    card: &TranscriptCard,
-    entry_index: usize,
-    active: bool,
-    width: u16,
-    prepend_blank: bool,
-    activity_node: Option<&crate::tui::activity::ActivityNode>,
-) {
-    if prepend_blank {
-        lines.push(transcript_gap_visual_line(width, state.theme));
-    }
-    append_wide_card_lines(
-        state,
-        lines,
-        card,
-        entry_index,
-        active,
-        width,
-        activity_node,
-    );
 }
 
 fn append_image_preview_rows(
@@ -1035,7 +1012,6 @@ fn append_wide_card_lines(
             width,
             timestamp.as_deref(),
             active,
-            theme,
         );
         return;
     }
@@ -1557,8 +1533,8 @@ fn append_user_prompt_lines(
     width: u16,
     timestamp: Option<&str>,
     active: bool,
-    theme: MissionControlTheme,
 ) {
+    let theme = state.theme;
     push_body_blank(lines, card, width, theme);
     let timestamp_style = theme
         .muted(active)

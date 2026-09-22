@@ -6,9 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.89.1] - 2026-09-22
+
 ### Added
 
 - Show muted bottom-right token estimates on prompts, responses, and tool cards, including write, hash-edit, Bash, grep, and file-listing activity.
+
+### Fixed
+
+- Expose account-available GPT-6 Sol and GPT-6 Luna models through the Codex model catalog.
 
 ## [0.89.0] - 2026-09-22
 

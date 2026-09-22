@@ -20,16 +20,15 @@ fn full_reference(state: &MissionControlState, width: u16) -> Vec<TranscriptVisu
             );
             card.body_lines = render(&card.body, RenderInputKind::Plain);
         }
-        append_card_visual_lines(
+        lines.extend(card_visual_lines_uncached(
             state,
-            &mut lines,
             &card,
             span.first_entry_index,
             state.is_transcript_focused(),
             width,
             span.first_entry_index > 0,
             None,
-        );
+        ));
     }
     lines.push(transcript_bottom_padding_visual_line(width, state.theme));
     annotate_copy_byte_ranges(&mut lines);
@@ -400,16 +399,15 @@ fn streaming_viewport_large_response_workload() {
             if streaming::is_windowed(&card) {
                 card.body_lines = render(&card.body, RenderInputKind::Plain);
             }
-            append_card_visual_lines(
+            lines.extend(card_visual_lines_uncached(
                 state,
-                &mut lines,
                 &card,
                 span.first_entry_index,
                 state.is_transcript_focused(),
                 80,
                 span.first_entry_index > 0,
                 None,
-            );
+            ));
         }
         lines.push(transcript_bottom_padding_visual_line(80, state.theme));
         annotate_copy_byte_ranges(&mut lines);
