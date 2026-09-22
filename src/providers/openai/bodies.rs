@@ -138,7 +138,7 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
         body["tool_choice"] = json!("auto");
     }
     if request.send_default_reasoning_summary() {
-        let mut reasoning = json!({"summary": "auto"});
+        let mut reasoning = json!({"summary": "detailed"});
         if let Some(effort) = request.thinking_level.explicit_effort() {
             reasoning["effort"] = json!(effort);
         }
@@ -619,7 +619,7 @@ fn insert_reasoning(
     if !send_default_reasoning_summary {
         return;
     }
-    let mut reasoning = json!({"summary": "auto"});
+    let mut reasoning = json!({"summary": "detailed"});
     if let Some(effort) = thinking_level.explicit_effort() {
         reasoning["effort"] = json!(effort);
     }

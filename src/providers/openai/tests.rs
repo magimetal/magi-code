@@ -1250,14 +1250,14 @@ fn codex_reasoning_effort_serializes_only_for_supported_explicit_levels() {
             .with_default_reasoning_summary(true);
         let body = codex_responses_body("gpt-5", &request);
         assert_eq!(body["reasoning"]["effort"], expected);
-        assert_eq!(body["reasoning"]["summary"], "auto");
+        assert_eq!(body["reasoning"]["summary"], "detailed");
     }
 
     let default = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
         .with_thinking_level(crate::thinking::ThinkingLevel::Default)
         .with_default_reasoning_summary(true);
     let default_body = codex_responses_body("gpt-5", &default);
-    assert_eq!(default_body["reasoning"]["summary"], "auto");
+    assert_eq!(default_body["reasoning"]["summary"], "detailed");
     assert!(default_body["reasoning"].get("effort").is_none());
 
     let unsupported = ProviderRequest::new("gpt-4.1", vec![ChatMessage::user("think")])
@@ -1289,10 +1289,10 @@ fn custom_provider_bodies_serialize_reasoning_only_when_supported() {
 
     let responses_body = openai_compatible_responses_body("gpt-5", &request);
     assert_eq!(responses_body["reasoning"]["effort"], "high");
-    assert_eq!(responses_body["reasoning"]["summary"], "auto");
+    assert_eq!(responses_body["reasoning"]["summary"], "detailed");
 
     let default_responses_body = openai_compatible_responses_body("gpt-5", &default);
-    assert_eq!(default_responses_body["reasoning"]["summary"], "auto");
+    assert_eq!(default_responses_body["reasoning"]["summary"], "detailed");
     assert!(default_responses_body["reasoning"].get("effort").is_none());
 }
 
@@ -1305,7 +1305,7 @@ fn custom_responses_body_requests_reasoning_summary_when_supported() {
     let body = openai_compatible_responses_body("gpt-5", &request);
 
     assert_eq!(body["reasoning"]["effort"], "high");
-    assert_eq!(body["reasoning"]["summary"], "auto");
+    assert_eq!(body["reasoning"]["summary"], "detailed");
     assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
 }
 

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Request detailed OpenAI reasoning summaries instead of provider-selected automatic detail.
+
 ## [0.88.0] - 2026-09-21
 
 ### Added
