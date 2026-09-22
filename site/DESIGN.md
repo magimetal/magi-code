@@ -175,7 +175,7 @@ Use the system sans stack for headlines, navigation, descriptions, and controls.
 - Hero, section introductions, and installation copy use balanced lines; longer prose uses `text-wrap: pretty` to reduce orphan words. Browsers without these CSS features use normal wrapping. Inline code stays together when it fits and can wrap within narrower containers. These rules do not change terminal examples.
 - Eyebrows use uppercase monospace with 1.5px tracking. The hero kicker uses 2px tracking before its mobile adjustments. Do not apply uppercase styling to paragraphs.
 - Feature TUI excerpts use `0.9375rem / 1.4`, preserved whitespace, no ligatures, and no synthesized font styles.
-- The welcome replica uses `calc(clamp(1rem, 1.22cqw, 1.125rem) - 1pt)`, with a readable floor near 14.67px at default settings. Only its decorative 96-column logo scales to fit the container.
+- The welcome replica uses `calc(clamp(1rem, 1.22cqw, 1.125rem) - 1pt)`, with a readable floor near 14.67px at default settings. Only its decorative 75-column logo scales to fit the container.
 
 Respect browser font preferences. Do not shrink terminal content to recover a screenshot's aspect ratio. JetBrains Mono is a visual approximation of the reference terminal font, not a confirmed identification.
 

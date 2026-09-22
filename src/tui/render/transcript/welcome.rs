@@ -7,19 +7,15 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
-const LOGO: [&str; 10] = [
-    "███╗       ███╗",
-    "████╗     ████║",
-    "██╔██╗   ██╔██║      ███╗   ███╗  █████╗   ██████╗  ██╗      ██████╗  ██████╗  ██████╗  ███████╗",
-    "██║╚██╗ ██╔╝██║      ████╗ ████║ ██╔══██╗ ██╔════╝  ██║     ██╔════╝ ██╔═══██╗ ██╔══██╗ ██╔════╝",
-    "██║ ╚████╔╝ ██║      ██╔████╔██║ ███████║ ██║  ███╗ ██║ ███╗██║      ██║   ██║ ██║  ██║ █████╗",
-    "██║  ╚██╔╝  ██║      ██║╚██╔╝██║ ██╔══██║ ██║   ██║ ██║ ╚══╝██║      ██║   ██║ ██║  ██║ ██╔══╝",
-    "██║   ╚═╝   ██║      ██║ ╚═╝ ██║ ██║  ██║ ╚██████╔╝ ██║     ╚██████╗ ╚██████╔╝ ██████╔╝ ███████╗",
-    "██║         ██║      ╚═╝     ╚═╝ ╚═╝  ╚═╝  ╚═════╝  ╚═╝      ╚═════╝  ╚═════╝  ╚═════╝  ╚══════╝",
-    "██║         ██║",
-    "╚═╝         ╚═╝",
+const LOGO: [&str; 6] = [
+    "███╗   ███╗  █████╗   ██████╗  ██╗      ██████╗  ██████╗  ██████╗  ███████╗",
+    "████╗ ████║ ██╔══██╗ ██╔════╝  ██║     ██╔════╝ ██╔═══██╗ ██╔══██╗ ██╔════╝",
+    "██╔████╔██║ ███████║ ██║  ███╗ ██║ ███╗██║      ██║   ██║ ██║  ██║ █████╗",
+    "██║╚██╔╝██║ ██╔══██║ ██║   ██║ ██║ ╚══╝██║      ██║   ██║ ██║  ██║ ██╔══╝",
+    "██║ ╚═╝ ██║ ██║  ██║ ╚██████╔╝ ██║     ╚██████╗ ╚██████╔╝ ██████╔╝ ███████╗",
+    "╚═╝     ╚═╝ ╚═╝  ╚═╝  ╚═════╝  ╚═╝      ╚═════╝  ╚═════╝  ╚═════╝  ╚══════╝",
 ];
-const LOGO_WIDTH: u16 = 96;
+const LOGO_WIDTH: u16 = 75;
 const FULL_WELCOME_MIN_HEIGHT: u16 = 34;
 const SIDE_WELCOME: &str = "This session has no context from the main session. It keeps running in the background when closed. Use it for side tasks that don't need the main conversation.";
 const SHORTCUTS: [(&str, &str); 11] = [
@@ -164,7 +160,7 @@ fn draw_welcome_body(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
             let body_height = Paragraph::new(SIDE_WELCOME)
                 .wrap(Wrap { trim: true })
                 .line_count(width);
-            width < 15 || usize::from(welcome_height) < LOGO.len() + 1 + body_height
+            width < LOGO_WIDTH || usize::from(welcome_height) < LOGO.len() + 1 + body_height
         } else {
             width < LOGO_WIDTH || welcome_height < FULL_WELCOME_MIN_HEIGHT
         };
@@ -252,15 +248,6 @@ fn draw_welcome_body(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
 }
 
 fn welcome_logo_lines(compact: bool, state: &MissionControlState) -> Vec<Line<'static>> {
-    if state.transcript_only_layout {
-        return if compact {
-            vec![logo_line("M", state).centered()]
-        } else {
-            LOGO.iter()
-                .map(|row| logo_line(&row.chars().take(15).collect::<String>(), state).centered())
-                .collect()
-        };
-    }
     if compact {
         vec![logo_line("MAGI CODE", state).centered()]
     } else {
@@ -639,8 +626,8 @@ mod tests {
     }
 
     #[test]
-    fn side_welcome_keeps_mark_and_explanation_without_help_wordmark_or_animation() {
-        for (width, height, mark) in [(100, 40, LOGO[0]), (46, 9, "M")] {
+    fn side_welcome_keeps_wordmark_and_explanation_without_help_or_animation() {
+        for (width, height, mark) in [(100, 40, LOGO[0]), (46, 9, "MAGI CODE")] {
             let mut state = MissionControlState {
                 transcript_only_layout: true,
                 color_enabled: true,
@@ -666,12 +653,11 @@ mod tests {
             let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(normalized.contains(SIDE_WELCOME), "{normalized}");
             for absent in [
-                "MAGI CODE",
                 "Useful",
                 "/settings",
                 "[Alt-A]",
                 "is available.",
-                "██╔══██╗",
+                "███╗       ███╗",
             ] {
                 assert!(find_text(&first, absent).is_none(), "unexpected {absent}");
             }

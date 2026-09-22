@@ -15,7 +15,7 @@
 
 /* The reference's text, colors, and terminal chrome at a readable type size.
    Body rows follow the font, not the screenshot's 3922px-wide canvas.
-   Only the decorative 96-column logo scales to its available width. */
+   Only the decorative 75-column logo scales to its available width. */
 .tui-viewport {
   container-type: inline-size;
   border: 1px solid var(--border);
@@ -81,8 +81,8 @@
 }
 .tui-screen .tui-logo {
   /* Seamless blocks: fill the row, then restore the 17:37 cell proportions.
-     The full 96-column artwork occupies the welcome column's width. */
-  font-size: 2.267157cqw;
+     The full 75-column artwork occupies the welcome column's width. */
+  font-size: 2.901962cqw;
   line-height: 1;
   letter-spacing: 0;
   width: max-content;

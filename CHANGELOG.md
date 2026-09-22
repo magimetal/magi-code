@@ -15,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Replace technical completion-verification notices with plain-language messages; keep internal check names and error details in session diagnostics.
 - Remove Jev compaction verification, its settings, status indicators, and website claims. Normal compaction and other Jev features remain available.
+- Remove the standalone ASCII M from empty transcript screens while retaining the MAGI-CODE wordmark, and remove the W status from the landing-page example.
 
 ### Documentation
 
