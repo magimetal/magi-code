@@ -1103,7 +1103,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         "Allow agent-requested compaction",
         Boolean,
         s.tools.magi_control.compact,
-        "Expose compact through magi_control. Disable to hide the action and tool from the agent.",
+        "Allow compact through magi_control. Context usage remains available; disable the whole tool through disabled tools.",
         "Magi control actions"
     );
     fields

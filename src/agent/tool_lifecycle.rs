@@ -17,8 +17,8 @@ use crate::{
     lsp::EditDiagnosticsRequest,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
-        HookContextMetadata, OutputEvent, ProviderContextInjectionDisplay, ToolDispatchContext,
-        pending_activity_status, tool_display_summary,
+        ContextWindowUsage, HookContextMetadata, OutputEvent, ProviderContextInjectionDisplay,
+        ToolDispatchContext, pending_activity_status, tool_display_summary,
     },
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
@@ -1117,6 +1117,7 @@ pub(super) struct ToolLifecycleRun<'a, 'sink, 'session, 'run> {
     pub(super) output: &'a mut AgentRunOutput,
     pub(super) session_persistence: &'a mut SessionPersistence<'session>,
     pub(super) hook_context: HookContextMetadata,
+    pub(super) context_window_usage: Option<ContextWindowUsage>,
     pub(super) subdir_instruction_state:
         Option<&'a mut super::subdir_instructions::SubdirInstructionState>,
 }
@@ -1156,12 +1157,15 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
         }
         let turn_id = format!("turn-{}", run.turn_state.iteration());
         let message_id = format!("tool-{}", activity.activity_id.as_str());
-        let dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
+        let mut dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
             Some(activity.activity_id.clone()),
             activity.activity_sender.clone(),
             run.hook_context.for_tool_call(turn_id, message_id),
             run.cancellation.clone(),
         );
+        if let Some(usage) = run.context_window_usage {
+            dispatch_context = dispatch_context.with_context_window_usage(usage);
+        }
         let outcome = if reject_control_batch {
             let result = ToolResult {
                 tool_name: call.name.clone(),

@@ -1136,6 +1136,7 @@ fn required_tool_call_append_failure_blocks_dispatch_and_side_effects() {
         session_persistence: &mut persistence,
         hook_context: HookContextMetadata::new(InvocationMode::Print),
         subdir_instruction_state: None,
+        context_window_usage: None,
     })
     .unwrap_err()
     .to_string();

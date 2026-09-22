@@ -1584,8 +1584,15 @@ impl AgentSession {
                 break;
             }
 
+            let context_window_usage = crate::output::ContextWindowUsage {
+                current_tokens: stream_result
+                    .provider_input_tokens
+                    .unwrap_or(request_input_tokens),
+                max_tokens: self.context_budget.max_tokens,
+            };
             terminal_try!(self.run_tool_turn_and_maybe_emit_assistant_complete(
                 stream_result.tool_calls,
+                context_window_usage,
                 &mut state,
                 &mut run,
                 &cancellation,
@@ -2475,6 +2482,7 @@ impl AgentSession {
     fn run_tool_turn_and_maybe_emit_assistant_complete<'run, 'sink>(
         &self,
         tool_calls: Vec<ToolCall>,
+        context_window_usage: crate::output::ContextWindowUsage,
         state: &mut PrintTurnState<'run>,
         run: &mut AgentRunRequest<'run, 'sink>,
         cancellation: &AgentCancellation,
@@ -2528,6 +2536,7 @@ impl AgentSession {
             session_persistence: &mut state.session_persistence,
             subdir_instruction_state: Some(&mut state.subdir_instruction_state),
             hook_context: state.hook_context.clone(),
+            context_window_usage: Some(context_window_usage),
         })?;
         if manual_compaction_request.is_some()
             && state

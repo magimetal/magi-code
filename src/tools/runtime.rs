@@ -367,9 +367,6 @@ impl ToolRuntime {
         if self.jev.is_none() {
             disabled.insert(super::contract::tool_name::JEV.to_string());
         }
-        if !self.magi_control_compact {
-            disabled.insert(super::contract::tool_name::MAGI_CONTROL.to_string());
-        }
         Ok(disabled)
     }
 
@@ -378,9 +375,6 @@ impl ToolRuntime {
             return true;
         }
         if name == super::contract::tool_name::JEV && self.jev.is_none() {
-            return true;
-        }
-        if name == super::contract::tool_name::MAGI_CONTROL && !self.magi_control_compact {
             return true;
         }
         let Ok(key) = Self::canonical_disabled_key(name) else {

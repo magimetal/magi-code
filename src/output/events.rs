@@ -469,6 +469,12 @@ impl HookContextMetadata {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ContextWindowUsage {
+    pub(crate) current_tokens: usize,
+    pub(crate) max_tokens: usize,
+}
+
 #[derive(Clone)]
 pub(crate) struct ToolDispatchContext {
     pub(crate) provider_call_id: Option<String>,
@@ -476,6 +482,7 @@ pub(crate) struct ToolDispatchContext {
     pub(crate) activity_sender: Option<ActivitySender>,
     pub(crate) hook_context: HookContextMetadata,
     pub(crate) cancellation: AgentCancellation,
+    pub(crate) context_window_usage: Option<ContextWindowUsage>,
 }
 
 impl ToolDispatchContext {
@@ -515,7 +522,12 @@ impl ToolDispatchContext {
             activity_sender,
             hook_context,
             cancellation,
+            context_window_usage: None,
         }
+    }
+    pub(crate) fn with_context_window_usage(mut self, usage: ContextWindowUsage) -> Self {
+        self.context_window_usage = Some(usage);
+        self
     }
 }
 

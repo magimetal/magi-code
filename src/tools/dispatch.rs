@@ -188,34 +188,80 @@ impl ToolRuntime {
                 let object = arguments
                     .as_object()
                     .ok_or_else(|| anyhow::anyhow!("magi_control arguments must be an object"))?;
-                if object.get("action").and_then(Value::as_str) != Some("compact")
-                    || object.keys().any(|key| key != "action" && key != "context")
-                {
-                    anyhow::bail!(
-                        "magi_control requires action `compact` and accepts only optional `context`"
-                    );
-                }
-                if let Some(context) = object.get("context") {
-                    let context = context.as_str().ok_or_else(|| {
-                        anyhow::anyhow!("magi_control context must be a nonblank string")
+                let action = object
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("magi_control action must be `compact` or `context_usage`")
                     })?;
-                    if context.trim().is_empty() {
-                        anyhow::bail!("magi_control context must be a nonblank string");
-                    }
-                    if context.chars().count() > super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS {
-                        anyhow::bail!(
-                            "magi_control context exceeds maximum length of {} characters",
-                            super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS
-                        );
-                    }
+                if object.keys().any(|key| key != "action" && key != "context") {
+                    anyhow::bail!("magi_control accepts only `action` and optional `context`");
                 }
-                Ok(ToolResult {
-                    tool_name: crate::tools::contract::tool_name::MAGI_CONTROL.to_string(),
-                    success: true,
-                    content: "compaction requested; execution will continue automatically after compaction".to_string(),
-                    metadata: json!({"action": "compact"}),
-                    display: ToolResultDisplay::default(),
-                })
+                match action {
+                    "compact" => {
+                        if !self.magi_control_compact {
+                            anyhow::bail!("magi_control action `compact` is disabled");
+                        }
+                        if let Some(context) = object.get("context") {
+                            let context = context.as_str().ok_or_else(|| {
+                                anyhow::anyhow!("magi_control context must be a nonblank string")
+                            })?;
+                            if context.trim().is_empty() {
+                                anyhow::bail!("magi_control context must be a nonblank string");
+                            }
+                            if context.chars().count()
+                                > super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS
+                            {
+                                anyhow::bail!(
+                                    "magi_control context exceeds maximum length of {} characters",
+                                    super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS
+                                );
+                            }
+                        }
+                        Ok(ToolResult {
+                            tool_name: crate::tools::contract::tool_name::MAGI_CONTROL.to_string(),
+                            success: true,
+                            content: "compaction requested; execution will continue automatically after compaction".to_string(),
+                            metadata: json!({"action": "compact"}),
+                            display: ToolResultDisplay::default(),
+                        })
+                    }
+                    "context_usage" => {
+                        if object.contains_key("context") {
+                            anyhow::bail!(
+                                "magi_control context is valid only for action `compact`"
+                            );
+                        }
+                        let usage = context.context_window_usage.ok_or_else(|| {
+                            anyhow::anyhow!("current context-window usage is unavailable")
+                        })?;
+                        let percentage = if usage.max_tokens == 0 {
+                            0
+                        } else {
+                            usize::try_from(
+                                (usage.current_tokens as u128).saturating_mul(100)
+                                    / usage.max_tokens as u128,
+                            )
+                            .unwrap_or(usize::MAX)
+                        };
+                        Ok(ToolResult {
+                            tool_name: crate::tools::contract::tool_name::MAGI_CONTROL.to_string(),
+                            success: true,
+                            content: format!(
+                                "context window: {percentage}% used ({}/{}) tokens",
+                                usage.current_tokens, usage.max_tokens
+                            ),
+                            metadata: json!({
+                                "action": "context_usage",
+                                "percentage": percentage,
+                                "current_tokens": usage.current_tokens,
+                                "max_tokens": usage.max_tokens,
+                            }),
+                            display: ToolResultDisplay::default(),
+                        })
+                    }
+                    _ => anyhow::bail!("magi_control action must be `compact` or `context_usage`"),
+                }
             }
         }?;
         let touched_paths =
@@ -829,7 +875,7 @@ mod tests {
     }
 
     #[test]
-    fn magi_control_accepts_optional_context_and_rejects_invalid_context() {
+    fn magi_control_handles_compaction_and_context_usage() {
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
 
@@ -841,6 +887,38 @@ mod tests {
             json!({"action":"compact", "context":"Preserve the failing test and next step."}),
         );
         assert!(with_context.success, "{}", with_context.content);
+
+        let usage = runtime.dispatch_with_context(
+            "magi_control",
+            json!({"action":"context_usage"}),
+            ToolDispatchContext::new(None, None).with_context_window_usage(
+                crate::output::ContextWindowUsage {
+                    current_tokens: 42_000,
+                    max_tokens: 100_000,
+                },
+            ),
+        );
+        assert!(usage.success, "{}", usage.content);
+        assert_eq!(
+            usage.content,
+            "context window: 42% used (42000/100000) tokens"
+        );
+        assert_eq!(usage.metadata["percentage"], 42);
+        assert_eq!(usage.metadata["current_tokens"], 42_000);
+        assert_eq!(usage.metadata["max_tokens"], 100_000);
+        assert!(
+            !runtime
+                .dispatch("magi_control", json!({"action":"context_usage"}))
+                .success
+        );
+        assert!(
+            !runtime
+                .dispatch(
+                    "magi_control",
+                    json!({"action":"context_usage", "context":"invalid"})
+                )
+                .success
+        );
 
         for arguments in [
             json!({"action":"compact", "context":"   "}),

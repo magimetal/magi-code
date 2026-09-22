@@ -136,7 +136,7 @@ impl ToolCapability {
                 "**Tool Name**: `jev`\nAsk Jev one bounded semantic question. Choice selects one defined option; Score rates ordered descriptive levels; Noul returns probability of yes. Supply all evidence in state. Do not use for generation, factual lookup, deterministic checks, permissions, or irreversible decisions."
             }
             Self::MagiControl => {
-                "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. Optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
+                "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. Use `context_usage` to inspect current context-window use. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. Optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
             }
         }
     }
@@ -366,12 +366,12 @@ impl ToolCapability {
             Self::MagiControl => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::ACTION): {"type": "string", "enum": ["compact"], "description": "Internal action to run immediately."},
+                    (arg_key::ACTION): {"type": "string", "enum": ["compact", "context_usage"], "description": "Internal action to run immediately."},
                     (arg_key::CONTEXT): {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": MAGI_CONTROL_CONTEXT_MAX_CHARS,
-                        "description": "Optional factual context that must be preserved in the compaction summary."
+                        "description": "Optional factual context that must be preserved in the compaction summary; valid only for compact."
                     }
                 },
                 "required": [arg_key::ACTION],
@@ -748,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn magi_control_schema_accepts_optional_bounded_context() {
+    fn magi_control_schema_accepts_context_usage_and_optional_bounded_compaction_context() {
         let definitions = mvp_tool_definitions_json();
         let magi_control = definitions
             .as_array()
@@ -760,6 +760,10 @@ mod tests {
 
         assert_eq!(parameters["required"], json!(["action"]));
         assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(
+            parameters["properties"]["action"]["enum"],
+            json!(["compact", "context_usage"])
+        );
         assert_eq!(parameters["properties"]["context"]["type"], "string");
         assert_eq!(parameters["properties"]["context"]["minLength"], 1);
         assert_eq!(
