@@ -1235,12 +1235,12 @@ fn push_box_visual_row(
     lines: &mut Vec<TranscriptVisualLine>,
     display: String,
     copy_text: String,
-    copyable: bool,
     copy_continuation: bool,
     style: Style,
     width: u16,
     body_style: Style,
 ) {
+    let copyable = !copy_text.is_empty();
     lines.push(TranscriptVisualLine {
         image_row: None,
         status_indicators: Vec::new(),
@@ -1262,24 +1262,19 @@ fn push_bordered_text_box(
     style: Style,
     width: u16,
     body_style: Style,
-    theme: MissionControlTheme,
-    add_blank_after: bool,
 ) {
     let available = body_wrap_width(width);
     if available < 5 {
         for text in text_rows {
             push_text_line(lines, card, text, style, false, width, body_style);
         }
-        if add_blank_after {
-            push_body_blank(lines, card, width, theme);
-        }
+
         return;
     }
     push_box_visual_row(
         lines,
         format!("╭{}╮", "─".repeat(available - 2)),
         String::new(),
-        false,
         false,
         style,
         width,
@@ -1297,7 +1292,6 @@ fn push_bordered_text_box(
                 lines,
                 format!("│ {text}{} │", " ".repeat(padding)),
                 text,
-                true,
                 index > 0,
                 style,
                 width,
@@ -1310,14 +1304,10 @@ fn push_bordered_text_box(
         format!("╰{}╯", "─".repeat(available - 2)),
         String::new(),
         false,
-        false,
         style,
         width,
         body_style,
     );
-    if add_blank_after {
-        push_body_blank(lines, card, width, theme);
-    }
 }
 
 fn bash_card_has_intent(state: &MissionControlState, card: &TranscriptCard) -> bool {
@@ -1354,16 +1344,10 @@ fn append_card_body_lines(
         .cloned()
         .collect::<Vec<_>>();
     if !jev_metadata.is_empty() {
-        push_bordered_text_box(
-            lines,
-            card,
-            jev_metadata,
-            metadata_style,
-            width,
-            body_style,
-            theme,
-            !bash_intent,
-        );
+        push_bordered_text_box(lines, card, jev_metadata, metadata_style, width, body_style);
+        if !bash_intent {
+            push_body_blank(lines, card, width, theme);
+        }
     }
     for metadata in card
         .metadata
@@ -1391,9 +1375,8 @@ fn append_card_body_lines(
             intent_style,
             width,
             body_style,
-            theme,
-            true,
         );
+        push_body_blank(lines, card, width, theme);
     }
     if streaming::is_windowed(card) {
         return;

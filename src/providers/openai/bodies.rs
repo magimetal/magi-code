@@ -714,7 +714,7 @@ mod tests {
         );
         let body =
             openai_compatible_responses_body("gpt-5", &request(ThinkingLevel::Default, true));
-        assert_eq!(body["reasoning"]["summary"], json!("auto"));
+        assert_eq!(body["reasoning"]["summary"], json!("detailed"));
         assert!(body["reasoning"].get("effort").is_none());
     }
 
@@ -877,7 +877,7 @@ mod tests {
             crate::config::CustomReasoningProtocol::GptLike,
             None,
         );
-        assert_eq!(responses["reasoning"]["summary"], json!("auto"));
+        assert_eq!(responses["reasoning"]["summary"], json!("detailed"));
         assert_eq!(responses["reasoning"]["effort"], json!("high"));
         assert!(responses.get("thinking").is_none());
     }
@@ -899,7 +899,7 @@ mod tests {
             crate::config::CustomReasoningProtocol::GptLike,
             None,
         );
-        assert_eq!(responses["reasoning"]["summary"], json!("auto"));
+        assert_eq!(responses["reasoning"]["summary"], json!("detailed"));
         assert!(responses["reasoning"].get("effort").is_none());
         assert!(responses.get("thinking").is_none());
     }

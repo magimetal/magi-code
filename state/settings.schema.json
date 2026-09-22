@@ -993,6 +993,9 @@
               "web"
             ]
           }
+        },
+        "show_debug_messages": {
+          "type": "boolean"
         }
       }
     },

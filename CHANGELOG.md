@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.89.0] - 2026-09-22
+
 ### Added
 
 - Add a Jev setting, disabled by default, for showing successful completion-check diagnostics while keeping warnings visible.
