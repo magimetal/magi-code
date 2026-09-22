@@ -99,7 +99,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         frame.render_widget(
             Paragraph::new(Line::styled(
                 "─".repeat(usize::from(title_area.width)),
-                theme.border_alt(),
+                ratatui::style::Style::new().fg(theme.border_alternate()),
             )),
             Rect::new(title_area.x, separator_y, title_area.width, 1),
         );
@@ -222,6 +222,10 @@ mod tests {
             assert_eq!(
                 buffer[(x, branch.1 + 1)].fg,
                 state.theme.border_alt().fg.unwrap()
+            );
+            assert_eq!(
+                buffer[(x, branch.1 + 1)].bg,
+                state.theme.surface_background()
             );
         }
         let body = find_text(buffer, "transcript body").unwrap();

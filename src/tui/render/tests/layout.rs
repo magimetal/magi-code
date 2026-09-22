@@ -745,6 +745,12 @@ fn render_body_starts_with_transcript_title_strip() {
         "─".repeat(layout.transcript.width.saturating_sub(2) as usize),
         "row below workspace header is not separator"
     );
+    for x in layout.transcript.x + 1..layout.transcript.right() - 1 {
+        assert_eq!(
+            buffer[(x, layout.transcript.y + 2)].bg,
+            state.theme.surface_background()
+        );
+    }
     assert!(find_text(buffer, "Transcript ").is_none());
     assert!(find_text(buffer, "MAGI-CODE").is_some());
     assert_ne!(
