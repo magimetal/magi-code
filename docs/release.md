@@ -50,7 +50,9 @@ From the clean candidate, confirm `VERSION` equals the Cargo package version and
 ```sh
 test -s "$NOTES_FILE"
 cargo publish --dry-run --locked
-ARCHIVE="target/package/${CRATE}-${VERSION}.crate"
+# Cargo 1.98+ writes target/package/tmp-crate/; older Cargo writes target/package/.
+ARCHIVE="$(find target/package -name "${CRATE}-${VERSION}.crate" -print -quit)"
+test -s "$ARCHIVE"
 tar -tzf "$ARCHIVE"
 tar -xOf "$ARCHIVE" "${CRATE}-${VERSION}/${NOTES_FILE}" | cmp - "$NOTES_FILE"
 ```
