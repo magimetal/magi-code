@@ -154,6 +154,7 @@ pub(crate) struct TuiModelSelectionResult {
     pub(crate) service_tier: Option<String>,
     pub(crate) config: EffectiveConfig,
     pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
+    pub(crate) context_max_tokens: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

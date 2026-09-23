@@ -140,6 +140,7 @@ fn apply_cached_context_window_if_eligible(
 ) {
     if selection.provider != OPENAI_CODEX_PROVIDER
         && selection.provider != crate::providers::ANTHROPIC_PROVIDER
+        && selection.provider != crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER
         && selected_custom_provider.is_none()
     {
         return;
@@ -424,6 +425,45 @@ mod primary_agent_tests {
         };
         apply_cached_context_window_if_eligible(&mut budget, &config, &unsupported, None);
         assert_eq!(budget.max_tokens, 10);
+    }
+
+    #[test]
+    fn claude_subscription_uses_cached_context_window_and_model_override() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER,
+            "claude-sonnet-4-6",
+        );
+        let mut entry = ModelCatalogEntry::new(
+            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER,
+            "claude-sonnet-4-6",
+        );
+        entry.context_window = Some(200_000);
+        crate::model_catalog::write_catalog_cache(
+            &config.paths,
+            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER,
+            &[entry],
+        )
+        .unwrap();
+        let selection = ProviderSelection {
+            provider: crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER.to_string(),
+            model: "claude-sonnet-4-6".to_string(),
+        };
+        let mut budget = ContextBudget::default();
+
+        apply_cached_context_window_if_eligible(&mut budget, &config, &selection, None);
+        assert_eq!(budget.max_tokens, 200_000);
+
+        budget.model_overrides.insert(
+            "claude-subscription/claude-sonnet-4-6".to_string(),
+            ContextBudgetOverride {
+                max_tokens: Some(180_000),
+                ..Default::default()
+            },
+        );
+        apply_cached_context_window_if_eligible(&mut budget, &config, &selection, None);
+        assert_eq!(budget.max_tokens, 180_000);
     }
 
     #[test]

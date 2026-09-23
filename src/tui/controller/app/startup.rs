@@ -599,7 +599,9 @@ impl MissionControlApp {
         if startup_selection_is_current && !newer_catalog_has_current_selection {
             ui_state.refresh_thinking_levels(self.config.thinking_level, loaded.thinking_levels);
         }
-        ui_state.update_context_window(loaded.context_max_tokens);
+        if startup_selection_is_current {
+            ui_state.update_context_window(loaded.context_max_tokens);
+        }
 
         let active_session_id = self.state.active_session_id();
         let startup_title_is_current = loaded.session_generation == self.session_generation
@@ -1386,6 +1388,13 @@ mod tests {
             fast_mode_enabled: true,
             fast_mode_capable: true,
             fast_mode_effective: true,
+            context_usage: Some(state::ContextUsageState {
+                current_tokens: 2_000,
+                max_tokens: 196_000,
+                reasoning_tokens: None,
+                source: crate::output::ContextUsageSource::ProviderExact,
+                request_sequence: 1,
+            }),
             ..Default::default()
         };
         let mut loaded = loaded_decorative(&temp);
@@ -1401,6 +1410,7 @@ mod tests {
         assert!(ui_state.fast_mode_enabled);
         assert!(ui_state.fast_mode_capable);
         assert!(ui_state.fast_mode_effective);
+        assert_eq!(ui_state.context_usage.unwrap().max_tokens, 196_000);
     }
 
     #[test]

@@ -225,7 +225,8 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     assert_eq!(app.state.model, "gpt-next");
     assert_eq!(ui_state.provider, crate::providers::OPENAI_CODEX_PROVIDER);
     assert_eq!(ui_state.model, "gpt-next");
-    assert_eq!(ui_state.context_usage, None);
+    assert_eq!(ui_state.context_usage.unwrap().current_tokens, 0);
+    assert_eq!(ui_state.context_usage.unwrap().max_tokens, 196_000);
     let saved = crate::config::read_settings(&app.config.paths).unwrap();
     assert_eq!(
         saved.selected_model.provider.as_deref(),
@@ -444,7 +445,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
 }
 
 #[test]
-fn tui_direct_model_switch_hides_unknown_context_usage() {
+fn tui_direct_model_switch_resets_usage_and_shows_configured_context_total() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
@@ -491,5 +492,6 @@ fn tui_direct_model_switch_hides_unknown_context_usage() {
     app.select_model("openai-codex/gpt-next", &mut ui_state);
     reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
-    assert_eq!(ui_state.context_usage, None);
+    assert_eq!(ui_state.context_usage.unwrap().current_tokens, 0);
+    assert_eq!(ui_state.context_usage.unwrap().max_tokens, 64_000);
 }

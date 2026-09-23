@@ -38,6 +38,9 @@ fn run_model_selection_job(
         &model,
         crate::thinking::capability_scope_for_provider(&config.custom_providers, &provider),
     );
+    let context_max_tokens = crate::config::load_context_budget(&config)
+        .map(|budget| budget.max_tokens)
+        .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens);
     Some(Ok(TuiModelSelectionResult {
         provider,
         model,
@@ -45,6 +48,7 @@ fn run_model_selection_job(
         service_tier,
         config,
         thinking_levels,
+        context_max_tokens,
     }))
 }
 
@@ -198,6 +202,7 @@ impl MissionControlApp {
                         service_tier: _service_tier,
                         config,
                         thinking_levels,
+                        context_max_tokens,
                     } = result.clone();
                     self.state.model = model.clone();
                     self.state.auth_state = config.auth_state();
@@ -213,6 +218,7 @@ impl MissionControlApp {
                     ui_state.model = model.clone();
                     ui_state.refresh_thinking_levels(config.thinking_level, thinking_levels);
                     ui_state.reset_context_for_model_switch();
+                    ui_state.update_context_window(context_max_tokens);
                     self.refresh_fast_mode_state(ui_state);
                     ui_state.close_model_picker();
                     ui_state.status = format!("model switched to {provider}/{model}");
@@ -408,7 +414,9 @@ mod tests {
                 let entries = if model.is_empty() {
                     Vec::new()
                 } else {
-                    vec![crate::model_catalog::ModelCatalogEntry::new("local", model)]
+                    let mut entry = crate::model_catalog::ModelCatalogEntry::new("local", model);
+                    entry.context_window = Some(196_000);
+                    vec![entry]
                 };
                 crate::model_catalog::write_catalog_cache_for_configured_provider(
                     &paths, "local", &entries,
@@ -446,6 +454,7 @@ mod tests {
             if cached_model == Some("cached-model") {
                 let selected = result.unwrap();
                 assert_eq!(selected.model, "cached-model");
+                assert_eq!(selected.context_max_tokens, 196_000);
                 assert_eq!(
                     crate::config::read_settings(&paths)
                         .unwrap()
