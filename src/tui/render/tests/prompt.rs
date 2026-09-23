@@ -1,12 +1,13 @@
 use super::*;
 
 #[test]
-fn codex_quota_precedes_model_on_prompt_top_border_at_bounded_widths() {
+fn subscription_quotas_precede_model_on_prompt_top_border_at_bounded_widths() {
     let state = MissionControlState {
         provider: "anthropic".into(),
         model: "claude".into(),
         provider_ready: true,
         codex_quota_label: Some("Codex 72/100%(w)".into()),
+        claude_quota_label: Some("Claude 18/100%(5h)".into()),
         ..Default::default()
     };
     for width in [1, 12, 40, 80, 160] {
@@ -16,7 +17,7 @@ fn codex_quota_precedes_model_on_prompt_top_border_at_bounded_widths() {
         if width == 160 {
             let text = find_text(
                 buffer,
-                "Codex 72/100%(w) • [Alt-M] anthropic/claude [Alt-T]",
+                "Claude 18/100%(5h) • Codex 72/100%(w) • [Alt-M] anthropic/claude [Alt-T]",
             )
             .unwrap();
             let layout = layout_for(Rect::new(0, 0, width, 20), &state);

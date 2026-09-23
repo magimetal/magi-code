@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Add Claude subscription support through installed Claude CLI, with host-owned tools and cached model candidates from models.dev.
+- Show Claude subscription quota in the Mission Control prompt border, refreshed in the background.
 
 ### Changed
 

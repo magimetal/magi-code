@@ -725,6 +725,7 @@ pub(crate) struct MissionControlApp {
     pub(crate) next_model_catalog_request_id: u64,
     pub(crate) next_usage_request_id: u64,
     codex_quota: codex_quota::CodexQuotaRefresh,
+    claude_quota: claude_quota::ClaudeQuotaRefresh,
     model_catalog_cache: Option<crate::model_catalog::CatalogForUi>,
     pending_model_catalog_consumer: Option<PendingModelCatalogConsumer>,
     next_model_selection_request_id: u64,
@@ -786,6 +787,7 @@ pub(crate) struct MissionControlApp {
 mod actions;
 mod auth;
 mod catalog;
+mod claude_quota;
 mod codex_quota;
 mod compaction;
 mod completion_worker;
@@ -887,6 +889,7 @@ impl MissionControlApp {
             next_model_catalog_request_id: 0,
             next_usage_request_id: 0,
             codex_quota: Default::default(),
+            claude_quota: Default::default(),
             model_catalog_cache: None,
             pending_model_catalog_consumer: None,
             next_model_selection_request_id: 0,
@@ -1383,6 +1386,9 @@ impl MissionControlApp {
             }
             let now = Instant::now();
             if self.poll_codex_quota(&mut state, now) {
+                redraw_intent.request_immediate();
+            }
+            if self.poll_claude_quota(&mut state, now) {
                 redraw_intent.request_immediate();
             }
             let rainbow_advanced =

@@ -311,6 +311,7 @@ impl MissionControlApp {
         ui_state.open_usage_modal_loading();
         ui_state.status = "loading provider usage…".to_string();
         self.codex_quota.request_modal_refresh();
+        self.claude_quota.request_refresh();
     }
 
     pub(crate) fn open_sessions_modal(

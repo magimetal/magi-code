@@ -3,6 +3,7 @@ mod claude_admission;
 pub(crate) mod claude_inert;
 mod claude_projection;
 pub(crate) mod claude_subscription;
+pub(crate) mod claude_usage;
 mod codex_session;
 pub(crate) use codex_session::CodexTurnContext;
 pub(crate) mod codex_usage;

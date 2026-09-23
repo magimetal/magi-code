@@ -287,11 +287,18 @@ fn prompt_metadata_title_with_theme(
     });
     let show_login = !state.provider_ready;
 
-    if !show_login && model_metadata.is_none() && state.codex_quota_label.is_none() {
+    if !show_login
+        && model_metadata.is_none()
+        && state.codex_quota_label.is_none()
+        && state.claude_quota_label.is_none()
+    {
         return Line::default();
     }
 
     let mut spans = vec![Span::styled(" ", muted)];
+    if let Some(label) = &state.claude_quota_label {
+        spans.push(Span::styled(format!("{label} • "), muted));
+    }
     if let Some(label) = &state.codex_quota_label {
         spans.push(Span::styled(format!("{label} • "), muted));
     }

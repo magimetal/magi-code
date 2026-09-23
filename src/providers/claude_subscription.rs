@@ -49,8 +49,13 @@ fn claude_loopback_no_proxy(existing: &str) -> String {
 }
 
 pub(crate) fn cli_subscription_ready() -> bool {
+    cli_subscription_status().is_some()
+}
+
+/// Returns `claude auth status --json` only when signed in with a claude.ai subscription.
+pub(crate) fn cli_subscription_status() -> Option<Value> {
     if !cfg!(unix) || conflicting_native_auth_override().is_some() {
-        return false;
+        return None;
     }
     use crate::tools::process::{BoundedChildProcessLimits, run_bounded_child_process};
     let mut command = Command::new("claude");
@@ -64,10 +69,8 @@ pub(crate) fn cli_subscription_ready() -> bool {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let Ok(child) = command.spawn() else {
-        return false;
-    };
-    let Ok(output) = run_bounded_child_process(
+    let child = command.spawn().ok()?;
+    let output = run_bounded_child_process(
         child,
         BoundedChildProcessLimits {
             stdout_max_bytes: 8192,
@@ -76,19 +79,18 @@ pub(crate) fn cli_subscription_ready() -> bool {
             poll_interval: Duration::from_millis(20),
         },
         &AgentCancellation::default(),
-    ) else {
-        return false;
-    };
+    )
+    .ok()?;
     if output.timed_out
         || output.stdout_truncated
         || output.cleanup_warning.is_some()
         || !output.status.is_some_and(|status| status.success())
     {
-        return false;
+        return None;
     }
     serde_json::from_str::<Value>(&output.stdout)
         .ok()
-        .is_some_and(|status| {
+        .filter(|status| {
             status.get("loggedIn").and_then(Value::as_bool) == Some(true)
                 && status.get("authMethod").and_then(Value::as_str) == Some("claude.ai")
         })
