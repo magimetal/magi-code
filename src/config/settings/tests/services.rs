@@ -275,7 +275,8 @@ fn lsp_settings_preserved_and_removed_by_settings_update() {
 #[test]
 fn old_mcp_server_definitions_are_not_migrated_by_settings_update() {
     let temp = tempfile::TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,

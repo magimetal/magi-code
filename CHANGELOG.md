@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Ignore stray `context` on `magi_control` context-usage requests instead of failing; clarify action-specific tool guidance.
+- Isolate MCP tests from project-local `.mcp.json` so developer configurations cannot fail the test suite.
 
 ## [0.89.1] - 2026-09-22
 

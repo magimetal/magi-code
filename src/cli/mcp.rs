@@ -20,8 +20,15 @@ use std::{
 };
 
 pub(crate) fn run_list(stdout: &mut impl Write, stderr: &mut impl Write) -> Result<()> {
-    let paths = McPaths::resolve()?;
-    let settings = read_settings(&paths)?;
+    run_list_with_paths(&McPaths::resolve()?, stdout, stderr)
+}
+
+fn run_list_with_paths(
+    paths: &McPaths,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<()> {
+    let settings = read_settings(paths)?;
     writeln!(stdout, "MCP servers")?;
     writeln!(
         stdout,
@@ -463,12 +470,12 @@ mod tests {
     #[test]
     fn list_with_empty_settings_is_human_readable() {
         let temp = tempfile::TempDir::new().unwrap();
-        let env = crate::test_support::env::env_lock();
-        env.set_var("MC_HOME", temp.path());
+        let paths =
+            McPaths::from_root_and_project_dir(temp.path().join("mc"), temp.path().join("project"));
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
 
-        run_list(&mut stdout, &mut stderr).unwrap();
+        run_list_with_paths(&paths, &mut stdout, &mut stderr).unwrap();
 
         let output = String::from_utf8(stdout).unwrap();
         assert!(output.contains("none configured"), "{output}");
@@ -476,7 +483,6 @@ mod tests {
         assert!(output.contains("cwd/.mcp.json"), "{output}");
         assert!(output.contains("enable with /mcp"), "{output}");
         assert!(stderr.is_empty());
-        env.remove_var("MC_HOME");
     }
 }
 
