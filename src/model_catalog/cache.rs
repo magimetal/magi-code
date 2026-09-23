@@ -84,7 +84,10 @@ pub(super) fn read_catalog_cache_for_configured_provider(
 ) -> Option<CachedCatalog> {
     // These are the only built-in catalogs. Keep cache validation separate from provider
     // transport implementations; provider-specific identity metadata is populated above.
-    if matches!(provider, "openai-codex" | "anthropic") {
+    if matches!(
+        provider,
+        "openai-codex" | "anthropic" | "claude-subscription"
+    ) {
         return read_catalog_cache(paths, provider);
     }
     let settings = read_settings(paths).ok()?;

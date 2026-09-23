@@ -256,6 +256,15 @@ impl EffectiveConfig {
             .ok_or_else(|| self.missing_auth_error().into());
         }
 
+        if self.provider_id() == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+            return resolve_provider_credential(
+                self.provider_id(),
+                &read_auth(&self.paths)?,
+                None,
+                &self.custom_providers,
+            )?
+            .ok_or_else(|| self.missing_auth_error().into());
+        }
         if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
             return self.require_auth().map_err(Into::into);
         }
@@ -346,6 +355,8 @@ fn missing_auth_error(
                 "missing auth: custom provider '{provider}' is configured for no-auth but could not be prepared"
             ),
         }
+    } else if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+        "Claude subscription unavailable: on Unix, install Claude Code and run `claude auth login`; unset ANTHROPIC_API_KEY and other native backend overrides; API keys are not used".to_string()
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
         format!(
             "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in {auth_path}"

@@ -2100,15 +2100,22 @@ impl MissionControlState {
         connect.runtime_refresh_pending = false;
     }
 
-    pub(crate) fn start_connect_anthropic_guidance(&mut self) {
+    pub(crate) fn start_connect_cli_guidance(&mut self, provider_id: &str, instructions: &str) {
         if let Some(connect) = &mut self.modals.connect_provider {
             connect.stage = ConnectProviderStage::AnthropicGuidance;
-            connect.provider_id = Some(crate::providers::ANTHROPIC_PROVIDER.to_string());
-            connect.instructions = crate::login::anthropic_api_key_setup_guidance().to_string();
+            connect.provider_id = Some(provider_id.to_string());
+            connect.instructions = instructions.to_string();
             connect.error = None;
             connect.success = None;
             connect.retry_stage = Some(ConnectProviderStage::AnthropicGuidance);
         }
+    }
+
+    pub(crate) fn start_connect_anthropic_guidance(&mut self) {
+        self.start_connect_cli_guidance(
+            crate::providers::ANTHROPIC_PROVIDER,
+            crate::login::anthropic_api_key_setup_guidance(),
+        );
     }
 
     pub(crate) fn start_connect_oauth(&mut self, provider_id: String) {

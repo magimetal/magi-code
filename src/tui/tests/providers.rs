@@ -271,6 +271,29 @@ fn anthropic_connect_provider_shows_setup_guidance_without_starting_worker() {
 }
 
 #[test]
+fn claude_subscription_connect_shows_guidance_not_error() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut ui_state = state::MissionControlState::default();
+
+    app.start_connect_provider(
+        crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER,
+        &mut ui_state,
+    );
+
+    let modal = ui_state.modals.connect_provider.as_ref().unwrap();
+    assert_eq!(modal.stage, state::ConnectProviderStage::AnthropicGuidance);
+    assert!(
+        modal
+            .instructions
+            .contains("claude-subscription/<model-name>")
+    );
+    assert!(modal.error.is_none());
+    assert!(app.worker.is_none());
+}
+
+#[test]
 fn unknown_connect_provider_shows_supported_provider_error() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
@@ -286,11 +309,9 @@ fn unknown_connect_provider_shows_supported_provider_error() {
         ui_state.modals.connect_provider.as_ref().unwrap().stage,
         state::ConnectProviderStage::Error
     );
-    assert!(
-        ui_state
-            .status
-            .contains("supported providers: openai-codex, anthropic, openai, custom-provider")
-    );
+    assert!(ui_state.status.contains(
+        "supported providers: openai-codex, anthropic, claude-subscription, openai, custom-provider"
+    ));
     assert!(
         receiver
             .try_iter()

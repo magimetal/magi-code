@@ -255,6 +255,9 @@ impl ProviderCredential {
             (crate::providers::ANTHROPIC_PROVIDER, Self::ApiKey { key }) if !key.is_empty() => {
                 CredentialReadiness::Ready
             }
+            (crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER, Self::NoAuth) => {
+                CredentialReadiness::Ready
+            }
             (provider, Self::ApiKey { key })
                 if custom_providers.contains_key(provider) && !key.is_empty() =>
             {
@@ -374,6 +377,18 @@ pub(crate) fn resolve_provider_credential_with_readiness(
     cli_api_key: Option<String>,
     custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<ResolvedAuth> {
+    if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+        let ready = cli_api_key.is_none()
+            && crate::providers::claude_subscription::cli_subscription_ready();
+        return Ok(ResolvedAuth {
+            readiness: if ready {
+                CredentialReadiness::Ready
+            } else {
+                CredentialReadiness::Missing
+            },
+            credential: ready.then_some(ProviderCredential::NoAuth),
+        });
+    }
     if let Some(custom) = custom_providers.get(provider) {
         let readiness = custom_provider_auth_readiness(custom);
         let credential = match readiness {
@@ -776,6 +791,31 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(mode);
         fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn claude_subscription_never_accepts_anthropic_api_credentials() {
+        let custom = BTreeMap::new();
+        let provider = crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+        assert_eq!(
+            ProviderCredential::NoAuth.readiness_for_provider(provider, &custom),
+            CredentialReadiness::Ready
+        );
+        assert_eq!(
+            ProviderCredential::ApiKey {
+                key: "fixture".into()
+            }
+            .readiness_for_provider(provider, &custom),
+            CredentialReadiness::Invalid
+        );
+        assert_eq!(
+            ProviderCredential::OAuth {
+                access: "fixture".into(),
+                account_id: None
+            }
+            .readiness_for_provider(provider, &custom),
+            CredentialReadiness::Invalid
+        );
     }
 
     #[test]

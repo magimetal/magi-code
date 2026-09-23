@@ -320,6 +320,11 @@ impl MissionControlApp {
                 ui_state.start_connect_anthropic_guidance();
                 ui_state.status = crate::login::anthropic_api_key_setup_guidance().to_string();
             }
+            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER => {
+                let message = "Claude subscription uses CLI sign-in, not magi-code login. Run `claude auth login` if needed, refresh catalog in /settings → Models, then select claude-subscription/<model-name> in /model. Model access depends on your subscription.";
+                ui_state.start_connect_cli_guidance(provider_id, message);
+                ui_state.status = message.to_string();
+            }
             crate::providers::OPENAI_CODEX_PROVIDER => {
                 self.codex_quota.invalidate();
                 ui_state.codex_quota_label = None;

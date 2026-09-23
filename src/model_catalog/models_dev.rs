@@ -248,6 +248,51 @@ pub(super) fn enrich_with_models_dev_namespace(
     entries
 }
 
+/// models.dev lists candidate CLI model names, not subscription entitlements.
+pub(super) fn claude_subscription_candidates(
+    value: &serde_json::Value,
+) -> Result<Vec<ModelCatalogEntry>, String> {
+    let models = value
+        .pointer("/anthropic/models")
+        .and_then(serde_json::Value::as_object)
+        .ok_or("models.dev Anthropic model list is missing")?;
+    let mut names = models
+        .keys()
+        .filter(|name| {
+            name.starts_with("claude-")
+                && name.len() <= 128
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names.truncate(64);
+    if names.is_empty() {
+        return Err("models.dev Anthropic model list has no Claude candidates".into());
+    }
+    let provider = crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    let entries = names
+        .into_iter()
+        .map(|name| {
+            let mut entry = ModelCatalogEntry::new(provider, name);
+            entry.display_name = models[name]
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .filter(|name| name.len() <= 128)
+                .map(str::to_string);
+            entry
+        })
+        .collect();
+    let mut entries = enrich_with_models_dev_namespace(entries, value, "anthropic");
+    for entry in &mut entries {
+        // API token prices do not represent subscription billing.
+        entry.input_cost = None;
+        entry.output_cost = None;
+    }
+    Ok(entries)
+}
+
 pub(super) fn models_dev_source(
     entries: &[ModelCatalogEntry],
     lookup: Option<&SharedModelsDevLookup>,

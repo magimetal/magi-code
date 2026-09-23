@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add Claude subscription support through installed Claude CLI, with host-owned tools and cached model candidates from models.dev.
+
 ### Fixed
 
 - Ignore stray `context` on `magi_control` context-usage requests instead of failing; clarify action-specific tool guidance.

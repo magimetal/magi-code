@@ -1,6 +1,33 @@
 mod stream;
 
 use self::stream::AnthropicStreamParser;
+
+pub(super) fn parse_captured_sse(
+    bytes: &[u8],
+) -> anyhow::Result<Vec<crate::providers::ProviderEvent>> {
+    let text = std::str::from_utf8(bytes)?;
+    let mut parser = AnthropicStreamParser::default();
+    let events = parser.push_chunk_outcome(text)?.events;
+    parser.finish()?;
+    if !matches!(
+        parser.stop_reason(),
+        Some("end_turn" | "tool_use" | "max_tokens" | "refusal")
+    ) {
+        anyhow::bail!("Claude upstream missing supported stop reason");
+    }
+    let has_input = events.iter().any(|event| {
+        matches!(event,
+        crate::providers::ProviderEvent::UsageObserved(observation) if observation.presence.input)
+    });
+    let has_output = events.iter().any(|event| {
+        matches!(event,
+        crate::providers::ProviderEvent::UsageObserved(observation) if observation.presence.output)
+    });
+    if !(has_input && has_output) {
+        anyhow::bail!("Claude upstream missing complete token usage");
+    }
+    Ok(events)
+}
 use crate::tools::mvp_tool_definitions_json_with_subagents;
 use crate::{
     cancellation::AgentCancellation,

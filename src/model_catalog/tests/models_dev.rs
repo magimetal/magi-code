@@ -1,15 +1,90 @@
 use super::super::models_dev::{
     MODELS_DEV_BODY_MAX_BYTES, ModelsDevFetchError, ModelsDevLookup, SharedModelsDevLookup,
-    enrich_custom_provider_catalog_with_models_dev_value, enrich_with_models_dev_namespace,
-    explicit_reasoning_efforts, fetch_models_dev_catalog_with_timeouts, models_dev_source,
-    supports_reasoning,
+    claude_subscription_candidates, enrich_custom_provider_catalog_with_models_dev_value,
+    enrich_with_models_dev_namespace, explicit_reasoning_efforts,
+    fetch_models_dev_catalog_with_timeouts, models_dev_source, supports_reasoning,
 };
 use super::super::{
-    CachePreference, CatalogSource, ModelCatalogEntry, load_custom_provider_catalog_with_models_dev,
+    CachePreference, CatalogSource, ModelCatalogEntry, load_claude_subscription_catalog,
+    load_custom_provider_catalog_with_models_dev, write_catalog_cache,
 };
-use crate::{config::CustomProviderConfig, thinking::ThinkingLevel};
+use crate::{config::CustomProviderConfig, providers, thinking::ThinkingLevel};
 use std::time::Duration;
 use tempfile::TempDir;
+
+#[test]
+fn subscription_candidates_include_metadata_but_not_api_prices_or_other_namespaces() {
+    let value = serde_json::json!({"anthropic":{"models":{
+        "claude-opus-5-5":{"name":"Claude Opus 5.5","limit":{"context":1000000,"output":128000},"cost":{"input":5,"output":25}},
+        "invalid/name":{"limit":{"context":1000}}
+    }},"openai":{"models":{"gpt-5":{"name":"GPT"}}}});
+    let entries = claude_subscription_candidates(&value).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, "claude-subscription/claude-opus-5-5");
+    assert_eq!(entries[0].context_window, Some(1000000));
+    assert_eq!(entries[0].max_output_tokens, Some(128000));
+    assert_eq!(entries[0].input_cost, None);
+    assert!(
+        claude_subscription_candidates(&serde_json::json!({"anthropic":{"models":{}}})).is_err()
+    );
+}
+
+#[test]
+fn subscription_refresh_falls_back_only_when_cli_ready_and_cache_only_never_probes() {
+    let temp = TempDir::new().unwrap();
+    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
+    let provider = providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    let entry = ModelCatalogEntry::new(provider, "claude-opus-5-5");
+    write_catalog_cache(&paths, provider, std::slice::from_ref(&entry)).unwrap();
+    let unavailable = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
+        attempted: true,
+        value: None,
+    });
+    let cached =
+        load_claude_subscription_catalog(&paths, CachePreference::CacheOnly, &unavailable, || {
+            panic!("CLI probe in cache-only mode")
+        })
+        .unwrap();
+    assert_eq!(cached.entries, vec![entry.clone()]);
+    assert!(
+        load_claude_subscription_catalog(
+            &paths,
+            CachePreference::RefreshAllowStale,
+            &unavailable,
+            || false
+        )
+        .is_err()
+    );
+    let stale = load_claude_subscription_catalog(
+        &paths,
+        CachePreference::RefreshAllowStale,
+        &unavailable,
+        || true,
+    )
+    .unwrap();
+    assert_eq!(stale.entries, vec![entry]);
+    assert!(matches!(stale.source, CatalogSource::StaleCache { .. }));
+    let valid = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
+        attempted: true,
+        value: Some(
+            serde_json::json!({"anthropic":{"models":{"claude-sonnet-4-6":{"limit":{"context":200000}}}}}),
+        ),
+    });
+    let live = load_claude_subscription_catalog(
+        &paths,
+        CachePreference::RefreshAllowStale,
+        &valid,
+        || true,
+    )
+    .unwrap();
+    assert_eq!(live.entries[0].model, "claude-sonnet-4-6");
+    assert_eq!(
+        super::super::cache::read_catalog_cache(&paths, provider)
+            .unwrap()
+            .entries,
+        live.entries
+    );
+}
 
 #[test]
 fn model_catalog_parses_current_reasoning_options_and_none_as_default() {

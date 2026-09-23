@@ -12,6 +12,7 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 | Live Codex quota for `/usage` | `codex_usage.rs` |
 | Bodies, headers, model discovery | `openai/bodies.rs`, `openai/headers.rs`, `openai/catalog.rs` |
 | Anthropic Messages and parser | `anthropic.rs`, `anthropic/stream.rs` |
+| Claude subscription subprocess, loopback admission, inert MCP inventory, replay | `claude_subscription.rs`, `claude_admission.rs`, `claude_inert.rs`, `claude_projection.rs` |
 | Attempts, cancellation, semantic timeout | `openai_stream.rs` |
 | Blocking HTTP and byte-idle watchdog | `transport.rs` |
 | SSE framing and diagnostics | `sse.rs` |
@@ -22,6 +23,7 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 
 - Preparation selects the provider; the factory validates/builds it. The shared `Provider` trait lives in `openai/mod.rs` despite the family-specific location.
 - Keep provider-family auth headers separate, and Chat Completions/Responses body builders distinct.
+- Claude subscription auth comes only from installed `claude` CLI. Keep `anthropic` API-key auth separate. Relay accepts one official Messages request, forwards native headers only in memory, and closes sockets and process tree on cancellation; never run tools in native MCP server. Preserve ordered host replay and validate complete upstream stop/usage before emitting events.
 - `openai/codex/web_search.rs` uses the existing Codex transport/auth-refresh path. Bound raw SSE, require `response.completed`, preserve citations and label synthesis separately from page content. Do not add an experimental search endpoint or Exa fallback.
 - Codex replay sanitization in `openai/bodies.rs` replaces null role-item content with a space, removes role-item `tool_calls`, and strips `id`/`status` from reasoning/function-call items. Retain function calls and outputs, including call identity.
 - Preparation gates primary reasoning updates. `ProviderConversationItem::ReasoningSelection` is local durable metadata; projection emits eligible ordered `configuration_update` items and preserves original effort. Body builders omit unprojected selections.

@@ -2,7 +2,7 @@ use crate::config::{
     self, AuthProviderRecord, CredentialReadiness, McPaths, OPENAI_CODEX_CLIENT_ID,
     OPENAI_CODEX_REDIRECT_URI as REDIRECT_URI,
 };
-use crate::providers::{ANTHROPIC_PROVIDER, OPENAI_CODEX_PROVIDER};
+use crate::providers::{ANTHROPIC_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER, OPENAI_CODEX_PROVIDER};
 use anyhow::Context;
 use base64::Engine;
 use chrono::Utc;
@@ -61,7 +61,7 @@ pub(crate) fn anthropic_api_key_setup_guidance() -> &'static str {
 
 pub(crate) fn unsupported_login_provider_message(provider_id: &str) -> String {
     format!(
-        "unsupported login provider '{provider_id}'; supported providers: openai-codex, anthropic, openai, custom-provider; for anthropic {}",
+        "unsupported login provider '{provider_id}'; supported providers: openai-codex, anthropic, claude-subscription, openai, custom-provider; for anthropic {}",
         anthropic_api_key_setup_guidance()
     )
 }
@@ -77,6 +77,11 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
             id: ANTHROPIC_PROVIDER,
             label: "Anthropic",
             description: "Anthropic Messages API using ANTHROPIC_API_KEY or provider-keyed API-key auth",
+        },
+        LoginProvider {
+            id: CLAUDE_SUBSCRIPTION_PROVIDER,
+            label: "Claude Subscription",
+            description: "Claude Code CLI-managed claude.ai subscription; run `claude auth login`",
         },
         LoginProvider {
             id: OPENAI_PRESET_LOGIN_ID,
@@ -95,7 +100,7 @@ pub(crate) fn logout_providers() -> impl Iterator<Item = LoginProvider> {
     providers().into_iter().filter(|provider| {
         !matches!(
             provider.id,
-            CUSTOM_PROVIDER_LOGIN_ID | OPENAI_PRESET_LOGIN_ID
+            CUSTOM_PROVIDER_LOGIN_ID | OPENAI_PRESET_LOGIN_ID | CLAUDE_SUBSCRIPTION_PROVIDER
         )
     })
 }
@@ -104,6 +109,15 @@ pub(crate) fn provider_status(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LoginProviderStatus> {
+    if provider_id == CLAUDE_SUBSCRIPTION_PROVIDER {
+        return Ok(
+            if crate::providers::claude_subscription::cli_subscription_ready() {
+                LoginProviderStatus::Configured
+            } else {
+                LoginProviderStatus::Missing
+            },
+        );
+    }
     if provider_id == ANTHROPIC_PROVIDER
         && std::env::var("ANTHROPIC_API_KEY")
             .ok()
@@ -767,15 +781,17 @@ mod tests {
     #[test]
     fn provider_list_includes_custom_provider() {
         let list = providers();
-        assert_eq!(list.len(), 4);
+        assert_eq!(list.len(), 5);
         assert_eq!(list[0].id, OPENAI_CODEX_PROVIDER);
         assert_eq!(list[0].label, "OpenAI Codex");
         assert_eq!(list[1].id, ANTHROPIC_PROVIDER);
         assert_eq!(list[1].label, "Anthropic");
-        assert_eq!(list[2].id, OPENAI_PRESET_LOGIN_ID);
-        assert_eq!(list[2].label, "OpenAI");
-        assert_eq!(list[3].id, CUSTOM_PROVIDER_LOGIN_ID);
-        assert_eq!(list[3].label, "Custom Provider");
+        assert_eq!(list[2].id, CLAUDE_SUBSCRIPTION_PROVIDER);
+        assert_eq!(list[2].label, "Claude Subscription");
+        assert_eq!(list[3].id, OPENAI_PRESET_LOGIN_ID);
+        assert_eq!(list[3].label, "OpenAI");
+        assert_eq!(list[4].id, CUSTOM_PROVIDER_LOGIN_ID);
+        assert_eq!(list[4].label, "Custom Provider");
     }
 
     #[test]

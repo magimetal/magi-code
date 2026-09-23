@@ -4,7 +4,7 @@
 
 ## Connect a provider
 
-Run `/login` in Mission Control. Choose OpenAI Codex for ChatGPT OAuth, OpenAI for API-key access, Anthropic for Messages API access billed through Anthropic API credits, or Custom Provider for an OpenAI-compatible service.
+Run `/login` in Mission Control. Choose OpenAI Codex for ChatGPT OAuth, Claude Subscription for CLI-managed claude.ai access, Anthropic for Messages API access billed through Anthropic API credits, OpenAI for API-key access, or Custom Provider for an OpenAI-compatible service.
 
 Never commit credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets. Settings contain non-secret options only; credentials belong in the provider's environment variable or private `auth.json` under `~/.magi-code` (or `$MC_HOME`).
 
@@ -65,6 +65,14 @@ To save the model selection without storing a key:
 
 Use `/settings` → Models → **Refresh catalog**, then `/model anthropic/<model-name>` to select a cached model. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
 
+
+### Claude subscription
+
+Install Claude Code (version 2.1.280 or newer for Opus 5.5) and run `claude auth login`. In magi-code, select `/model claude-subscription/claude-opus-5-5` or launch with `--provider claude-subscription --model claude-opus-5-5`. The CLI must report a logged-in `claude.ai` account through `claude auth status --json`. API keys, stored OAuth tokens, and `--bare` are not used. The separate `anthropic` provider still requires an API key.
+Catalog refresh uses models.dev Anthropic model names and metadata as subscription candidates, not confirmed entitlements; Claude CLI and your account determine actual access. API token prices are omitted. A failed models.dev refresh reuses cached candidates when CLI is ready. Cache-only loading never probes CLI or network; inference still requires CLI readiness.
+
+Each request starts an unmodified Claude CLI process and an ephemeral local relay. The relay admits one request to `https://api.anthropic.com/v1/messages`, forwards native authorization headers in memory only, denies additional generations, and stops the CLI process group on cancellation. Magi-code owns tool execution, approvals, history, and compaction; Claude receives an inert tool inventory. CLI output is withheld until the response and token usage are complete. This route currently requires Unix for process-tree cleanup. Sign out with `claude auth logout`.
+Non-default reasoning levels use Claude CLI `--effort`; default leaves CLI choice intact. Claude CLI also owns its output-token limit rather than inheriting Anthropic API's 4,096-token fallback. The upstream relay honors proxy environment settings. For rejected requests, magi-code shows HTTP status and a bounded error category without logging raw upstream responses or CLI stderr.
 
 ### Custom OpenAI-compatible providers
 

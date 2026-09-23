@@ -54,7 +54,10 @@ enum AnthropicThinkingBlockType {
 }
 
 impl AnthropicStreamParser {
-    fn push_chunk_outcome(&mut self, chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+    pub(super) fn stop_reason(&self) -> Option<&str> {
+        self.message_delta_stop_reason.as_deref()
+    }
+    pub(super) fn push_chunk_outcome(&mut self, chunk: &str) -> anyhow::Result<StreamParseOutcome> {
         self.event_buffer.push_str(chunk);
         let mut buffer = std::mem::take(&mut self.event_buffer);
         let mut events = Vec::new();
@@ -84,7 +87,7 @@ impl AnthropicStreamParser {
         })
     }
 
-    fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+    pub(super) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         if !self.event_buffer.trim().is_empty() {
             let raw_event = std::mem::take(&mut self.event_buffer);
             anyhow::bail!(

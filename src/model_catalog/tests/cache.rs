@@ -62,6 +62,21 @@ fn model_catalog_cache_round_trips_under_mc_cache_without_secrets() {
 }
 
 #[test]
+fn subscription_model_cache_only_uses_persisted_entry_without_cli_auth() {
+    let temp = TempDir::new().unwrap();
+    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
+    let provider = providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    let entry = ModelCatalogEntry::new(provider, "claude-opus-5-5");
+    write_catalog_cache(&paths, provider, std::slice::from_ref(&entry)).unwrap();
+    let catalog = super::super::load_aggregated_catalog(&paths, CachePreference::CacheOnly);
+    assert!(catalog.entries.contains(&entry));
+    assert_eq!(
+        cached_model_context_window(&paths, provider, "claude-opus-5-5"),
+        None
+    );
+}
+
+#[test]
 fn codex_catalog_cache_fingerprint_invalidates_pre_version_cache() {
     let temp = TempDir::new().unwrap();
     let paths = super::super::McPaths::from_root(temp.path().join("mc"));

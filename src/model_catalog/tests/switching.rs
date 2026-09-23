@@ -10,6 +10,52 @@ use std::fs;
 use tempfile::TempDir;
 
 #[test]
+fn switch_model_accepts_cached_claude_subscription_model() {
+    let temp = TempDir::new().unwrap();
+    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
+    let provider = providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    write_catalog_cache(
+        &paths,
+        provider,
+        &[ModelCatalogEntry::new(provider, "claude-opus-5-5")],
+    )
+    .unwrap();
+    let auth = AuthState::Missing {
+        provider: provider.to_string(),
+    };
+
+    let (selected_provider, selected_model, notice) =
+        switch_model(&paths, &auth, "claude-subscription/claude-opus-5-5").unwrap();
+    assert_eq!(selected_provider, provider);
+    assert_eq!(selected_model, "claude-opus-5-5");
+    assert!(notice.is_none());
+    let saved = crate::config::read_settings(&paths).unwrap();
+    assert_eq!(saved.selected_model.provider.as_deref(), Some(provider));
+    assert_eq!(
+        saved.selected_model.model.as_deref(),
+        Some("claude-opus-5-5")
+    );
+}
+
+#[test]
+fn subscription_model_selection_ignores_malformed_unrelated_auth_store() {
+    let temp = TempDir::new().unwrap();
+    let paths = super::super::McPaths::from_root(temp.path().join("mc"));
+    let provider = providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    write_catalog_cache(
+        &paths,
+        provider,
+        &[ModelCatalogEntry::new(provider, "claude-opus-5-5")],
+    )
+    .unwrap();
+    fs::write(&paths.auth_file, "invalid json").unwrap();
+    let auth = AuthState::Missing {
+        provider: provider.to_string(),
+    };
+    assert!(switch_model(&paths, &auth, "claude-subscription/claude-opus-5-5").is_ok());
+}
+
+#[test]
 fn switch_model_accepts_custom_provider_extra_model_from_fresh_cache() {
     let temp = TempDir::new().unwrap();
     let paths = super::super::McPaths::from_root(temp.path().join("mc"));

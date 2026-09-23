@@ -68,6 +68,12 @@ pub fn run_from_env() -> Result<()> {
 }
 
 pub fn run_from_env_with_exit_code() -> std::process::ExitCode {
+    if let Some(path) = std::env::var_os("MAGI_CLAUDE_INERT_MCP_INVENTORY") {
+        return match providers::claude_inert::serve_inventory(std::path::Path::new(&path)) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(_) => std::process::ExitCode::FAILURE,
+        };
+    }
     match run_from_env_inner() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

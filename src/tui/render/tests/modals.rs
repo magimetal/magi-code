@@ -239,6 +239,29 @@ fn connect_provider_render_state(
 }
 
 #[test]
+fn claude_subscription_guidance_does_not_ask_for_an_api_key() {
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_cli_guidance(
+        crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER,
+        "Claude subscription uses CLI sign-in; run claude auth login if needed.",
+    );
+    let backend = TestBackend::new(120, 40);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(rendered.contains("CLI sign-in"));
+    assert!(rendered.contains("Claude subscription uses CLI sign-in"));
+    assert!(!rendered.contains("API key"));
+}
+
+#[test]
 fn connect_provider_modal_stages_render_with_requested_proportions() {
     let cases = [
         (
@@ -253,7 +276,7 @@ fn connect_provider_modal_stages_render_with_requested_proportions() {
         ),
         (
             crate::tui::state::ConnectProviderStage::AnthropicGuidance,
-            "Anthropic uses an API key",
+            "export ANTHROPIC_API_KEY",
             Some("[Enter] providers"),
         ),
         (

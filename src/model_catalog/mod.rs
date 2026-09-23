@@ -19,10 +19,10 @@ use cache::{
     read_custom_provider_catalog_cache, write_custom_provider_catalog_cache,
 };
 use models_dev::{
-    ModelsDevLookup, SharedModelsDevLookup, effective_custom_provider_models_dev_namespace,
-    enrich_custom_provider_catalog, enrich_custom_provider_catalog_with_models_dev_value,
-    enrich_with_models_dev, enrich_with_models_dev_namespace, merge_custom_provider_extra_models,
-    models_dev_source,
+    ModelsDevLookup, SharedModelsDevLookup, claude_subscription_candidates,
+    effective_custom_provider_models_dev_namespace, enrich_custom_provider_catalog,
+    enrich_custom_provider_catalog_with_models_dev_value, enrich_with_models_dev,
+    enrich_with_models_dev_namespace, merge_custom_provider_extra_models, models_dev_source,
 };
 #[cfg_attr(
     not(test),
@@ -220,10 +220,69 @@ fn load_aggregated_catalog_with_models_dev(
             Err(error) => notices.push(error),
         }
     }
+    match load_claude_subscription_catalog(paths, preference, &shared_models_dev, || {
+        crate::providers::claude_subscription::cli_subscription_ready()
+    }) {
+        Ok(result) => {
+            entries.extend(result.entries);
+            if let CatalogSource::StaleCache { diagnostic } = result.source {
+                stale = true;
+                notices.push(diagnostic);
+            }
+        }
+        Err(error) => notices.push(error),
+    }
     AggregatedCatalogForUi {
         entries,
         notices,
         stale,
+    }
+}
+fn load_claude_subscription_catalog(
+    paths: &McPaths,
+    preference: CachePreference,
+    models_dev: &SharedModelsDevLookup,
+    cli_ready: impl FnOnce() -> bool,
+) -> Result<CatalogLoadResult, String> {
+    let provider = providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    if preference == CachePreference::CacheOnly {
+        return Ok(load_cached_catalog(read_catalog_cache(paths, provider)));
+    }
+    if !cli_ready() {
+        return Err("Claude subscription CLI is not ready; sign in with claude auth login".into());
+    }
+    let live = models_dev
+        .get()
+        .map_err(|error| error.to_string())
+        .and_then(claude_subscription_candidates)
+        .and_then(|entries| {
+            write_catalog_cache(paths, provider, &entries).map_err(|error| {
+                format!("Claude subscription model cache could not be saved: {error}")
+            })?;
+            Ok(entries)
+        });
+    match live {
+        Ok(entries) => Ok(CatalogLoadResult {
+            entries,
+            source: CatalogSource::Live,
+        }),
+        Err(error) => {
+            if let Some(cached) = read_catalog_cache(paths, provider)
+                && !cached.entries.is_empty()
+            {
+                return Ok(CatalogLoadResult {
+                    entries: cached.entries,
+                    source: CatalogSource::StaleCache {
+                        diagnostic: format!(
+                            "using stale Claude subscription model candidates; refresh failed: {error}"
+                        ),
+                    },
+                });
+            }
+            Err(format!(
+                "Claude subscription model candidates unavailable: {error}"
+            ))
+        }
     }
 }
 
@@ -685,7 +744,12 @@ fn switch_model_internal(
     if crate::config::disabled_model_ids_from_settings(&settings).contains(&normalized_model_id) {
         anyhow::bail!("cannot select disabled model: {normalized_model_id}");
     }
-    let catalog = {
+    let catalog = if model_id.provider() == providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+        load_cached_catalog(read_catalog_cache(
+            paths,
+            providers::CLAUDE_SUBSCRIPTION_PROVIDER,
+        ))
+    } else {
         let auth = crate::config::read_auth(paths)?;
         let target_credential = crate::config::resolve_provider_credential(
             model_id.provider(),
@@ -747,5 +811,5 @@ fn switch_model_internal(
 }
 
 pub fn model_usage() -> &'static str {
-    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model custom-local/<model-name>)"
+    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model claude-subscription/<model-name>, /model custom-local/<model-name>)"
 }

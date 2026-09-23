@@ -493,7 +493,7 @@ pub(crate) fn spawn_blocking_test_pipe_reader(
 }
 
 #[cfg(unix)]
-fn set_nonblocking(fd: std::os::fd::RawFd) -> io::Result<()> {
+pub(crate) fn set_nonblocking(fd: std::os::fd::RawFd) -> io::Result<()> {
     // SAFETY: `fd` belongs to a live child pipe, and fcntl does not retain the descriptor.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags == -1 {

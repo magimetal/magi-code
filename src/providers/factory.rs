@@ -1,6 +1,7 @@
 use super::{
-    ANTHROPIC_PROVIDER, AnthropicProvider, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider,
-    OpenAiCompatibleProvider, Provider, ProviderSelection, ReqwestHttpTransport,
+    ANTHROPIC_PROVIDER, AnthropicProvider, CLAUDE_SUBSCRIPTION_PROVIDER, OPENAI_CODEX_PROVIDER,
+    OpenAiCodexProvider, OpenAiCompatibleProvider, Provider, ProviderSelection,
+    ReqwestHttpTransport, claude_subscription::ClaudeSubscriptionProvider,
 };
 use crate::{
     config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
@@ -17,13 +18,15 @@ pub(crate) fn supported_custom_provider<'a>(
     let selected_custom_provider = config.custom_providers.get(&selection.provider);
     if selection.provider.as_str() != OPENAI_CODEX_PROVIDER
         && selection.provider.as_str() != ANTHROPIC_PROVIDER
+        && selection.provider.as_str() != CLAUDE_SUBSCRIPTION_PROVIDER
         && selected_custom_provider.is_none()
     {
         anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}', '{}' and configured custom providers",
+            "unsupported provider '{}'; supported providers: '{}', '{}', '{}' and configured custom providers",
             selection.provider,
             OPENAI_CODEX_PROVIDER,
-            ANTHROPIC_PROVIDER
+            ANTHROPIC_PROVIDER,
+            CLAUDE_SUBSCRIPTION_PROVIDER
         );
     }
     Ok(selected_custom_provider)
@@ -162,6 +165,17 @@ fn provider_from_selection_with_settings_for_workload_with_auth(
         (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
         ),
+        (CLAUDE_SUBSCRIPTION_PROVIDER, ProviderCredential::NoAuth) => {
+            if !crate::providers::claude_subscription::cli_subscription_ready() {
+                anyhow::bail!(
+                    "Claude CLI subscription unavailable; install Claude Code and run `claude auth login`"
+                );
+            }
+            Ok(Arc::new(ClaudeSubscriptionProvider))
+        }
+        (CLAUDE_SUBSCRIPTION_PROVIDER, _) => anyhow::bail!(
+            "Claude subscription requires CLI-managed claude.ai login; API keys and stored OAuth tokens are not used"
+        ),
         (ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => {
             let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(
                 &config.paths,
@@ -273,7 +287,7 @@ mod tests {
 
         assert_eq!(
             error,
-            "unsupported provider 'unsupported'; supported providers: 'openai-codex', 'anthropic' and configured custom providers"
+            "unsupported provider 'unsupported'; supported providers: 'openai-codex', 'anthropic', 'claude-subscription' and configured custom providers"
         );
     }
 

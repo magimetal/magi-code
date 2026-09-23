@@ -1,4 +1,8 @@
 mod anthropic;
+mod claude_admission;
+pub(crate) mod claude_inert;
+mod claude_projection;
+pub(crate) mod claude_subscription;
 mod codex_session;
 pub(crate) use codex_session::CodexTurnContext;
 pub(crate) mod codex_usage;
@@ -51,6 +55,7 @@ pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHtt
 
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";
+pub const CLAUDE_SUBSCRIPTION_PROVIDER: &str = "claude-subscription";
 pub const DEFAULT_CODEX_MODEL: &str = "gpt-5.5";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-5-20250929";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";

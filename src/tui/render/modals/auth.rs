@@ -37,6 +37,12 @@ fn connect_provider_tabs(
         ConfigureCustom => (&["Provider", "Details", "Save", "Result"], 1),
         ReplacementConfirmation => (&["Provider", "Details", "Replace", "Result"], 2),
         Saving => (&["Provider", "Details", "Save", "Result"], 2),
+        AnthropicGuidance
+            if connect.provider_id.as_deref()
+                == Some(crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER) =>
+        {
+            (&["Provider", "CLI sign-in"], 1)
+        }
         AnthropicGuidance => (&["Provider", "Environment key"], 1),
         OAuth => (&["Provider", "Authorize", "Result"], 1),
         Success => (&["Provider", "Setup", "Connected"], 2),
@@ -478,18 +484,11 @@ fn draw_connect_provider_guidance(
     connect: &crate::tui::state::ConnectProviderState,
     theme: crate::tui::theme::MissionControlTheme,
 ) {
-    let lines = vec![
-        Line::from(Span::raw("Anthropic uses an API key from the environment.")),
-        Line::from(Span::raw(
-            "The key is never requested or stored by this modal.",
-        )),
-        Line::from(Span::raw(format!(
-            "Set/export the key, then reopen /login: {}",
-            connect.instructions
-        ))),
-    ];
+    // Instructions belong to the selected provider; Claude subscription must not inherit
+    // Anthropic's API-key setup text.
+    let instructions = connect.instructions.as_str();
     frame.render_widget(
-        Paragraph::new(lines)
+        Paragraph::new(instructions)
             .style(theme.pane())
             .wrap(Wrap { trim: false }),
         text_area,
