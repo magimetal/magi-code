@@ -56,6 +56,14 @@ pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHtt
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";
 pub const CLAUDE_SUBSCRIPTION_PROVIDER: &str = "claude-subscription";
+
+/// Providers whose usage follows Anthropic semantics: `input_tokens` excludes cache reads/writes.
+pub(crate) fn reports_anthropic_usage(provider_id: &str) -> bool {
+    matches!(
+        provider_id,
+        ANTHROPIC_PROVIDER | CLAUDE_SUBSCRIPTION_PROVIDER
+    )
+}
 pub const DEFAULT_CODEX_MODEL: &str = "gpt-5.5";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-5-20250929";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";

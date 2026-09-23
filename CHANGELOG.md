@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Ignore stray `context` on `magi_control` context-usage requests instead of failing; clarify action-specific tool guidance.
 - Isolate MCP tests from project-local `.mcp.json` so developer configurations cannot fail the test suite.
 - Avoid failing agent turns on transient process-group signal errors when cleanup confirms all child processes exited.
+- Count cached input tokens for Claude subscription models so prompt context usage no longer stays at 0%.
 
 ## [0.89.1] - 2026-09-22
 

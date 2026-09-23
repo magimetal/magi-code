@@ -8,8 +8,8 @@ use crate::{
     context::project_text_tokens,
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text, sanitize_display_text},
     providers::{
-        ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ReasoningSummary, ToolCall,
-        Usage, UsageObservation,
+        Provider, ProviderEvent, ProviderRequest, ReasoningSummary, ToolCall, Usage,
+        UsageObservation,
         error::{ProviderStreamTrace, incomplete_stream_error, provider_stream_trace_from_error},
     },
     sessions::SessionEventKind,
@@ -172,7 +172,7 @@ fn normalized_usage(
 }
 
 fn normalized_input_tokens(provider_id: &str, usage: &Usage) -> u64 {
-    if provider_id == ANTHROPIC_PROVIDER {
+    if crate::providers::reports_anthropic_usage(provider_id) {
         usage
             .input
             .saturating_add(usage.cache_read)
@@ -184,7 +184,7 @@ fn normalized_input_tokens(provider_id: &str, usage: &Usage) -> u64 {
 fn coverage_known(provider_id: &str, presence: crate::providers::UsagePresence) -> bool {
     presence.input
         && presence.cache_read
-        && (provider_id != ANTHROPIC_PROVIDER || presence.cache_write)
+        && (!crate::providers::reports_anthropic_usage(provider_id) || presence.cache_write)
 }
 
 #[derive(Debug, Default)]
@@ -1148,6 +1148,7 @@ fn ttsr_match_from_error(error: &anyhow::Error) -> Option<Box<TtsrMatch>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::ANTHROPIC_PROVIDER;
     use crate::providers::error::ProviderError;
     #[test]
     fn compaction_usage_merges_presence_and_preserves_reported_totals() {

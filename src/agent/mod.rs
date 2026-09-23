@@ -799,7 +799,7 @@ impl RequestTokenProjectionCache {
     }
 
     fn calibrate_anthropic_input_tokens(&mut self, turn_item_count: usize, input_tokens: usize) {
-        if self.provider_id != crate::providers::ANTHROPIC_PROVIDER {
+        if !crate::providers::reports_anthropic_usage(&self.provider_id) {
             return;
         }
         self.calibrated_turn_items = Some(turn_item_count);
