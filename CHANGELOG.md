@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-09-23
+
 ### Added
 
 - Add Claude subscription support through installed Claude CLI, with host-owned tools and cached model candidates from models.dev.

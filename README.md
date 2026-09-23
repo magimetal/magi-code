@@ -25,7 +25,7 @@
 Requires [Rust 1.88.0+ and Cargo](https://rustup.rs/), network access, and a supported provider account or API key.
 
 ```sh
-cargo install magi-code --locked
+cargo install magi-code --version 0.90.0 --locked
 cd /path/to/your/repository
 magi-code
 ```
@@ -36,7 +36,7 @@ Connect a provider from Mission Control:
 /login
 ```
 
-Choose Codex browser login, an Anthropic API key, or a configured OpenAI-compatible provider. Then ask a question or describe a change. To queue the first prompt at launch:
+Choose Codex browser login, a Claude subscription via installed Claude Code CLI, an Anthropic API key, or a configured OpenAI-compatible provider. Then ask a question or describe a change. To queue the first prompt at launch:
 
 ```sh
 magi-code --prompt "Summarize this repository."
