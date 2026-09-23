@@ -54,11 +54,31 @@ pub(crate) fn cli_subscription_ready() -> bool {
 
 /// Returns `claude auth status --json` only when signed in with a claude.ai subscription.
 pub(crate) fn cli_subscription_status() -> Option<Value> {
-    if !cfg!(unix) || conflicting_native_auth_override().is_some() {
-        return None;
+    probe_cli_subscription().ok()
+}
+
+/// `claude` from `PATH`, else native installer default `~/.local/bin/claude`
+/// (installer does not always put it on `PATH`, e.g. non-login shells or WSL).
+fn claude_cli_program() -> std::path::PathBuf {
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("claude").is_file()));
+    let native_install = dirs::home_dir().map(|home| home.join(".local/bin/claude"));
+    match native_install {
+        Some(path) if !on_path && path.is_file() => path,
+        _ => "claude".into(),
+    }
+}
+
+/// Explains why Claude subscription is unavailable so users can fix setup.
+pub(crate) fn probe_cli_subscription() -> Result<Value, String> {
+    if !cfg!(unix) {
+        return Err("Claude subscription requires Unix (macOS, Linux, or WSL)".into());
+    }
+    if let Some(key) = conflicting_native_auth_override() {
+        return Err(format!("unset {key}; it overrides claude.ai login"));
     }
     use crate::tools::process::{BoundedChildProcessLimits, run_bounded_child_process};
-    let mut command = Command::new("claude");
+    let mut command = Command::new(claude_cli_program());
     command
         .args(["auth", "status", "--json"])
         .stdin(Stdio::null())
@@ -69,31 +89,47 @@ pub(crate) fn cli_subscription_status() -> Option<Value> {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let child = command.spawn().ok()?;
+    let child = command.spawn().map_err(|error| {
+        format!("cannot run `claude` ({error}); install Claude Code and put `claude` on PATH")
+    })?;
     let output = run_bounded_child_process(
         child,
         BoundedChildProcessLimits {
             stdout_max_bytes: 8192,
-            stderr_max_bytes: 1024,
-            timeout: Duration::from_secs(3),
+            stderr_max_bytes: 16 * 1024,
+            // Cold npm/Node starts, especially under WSL, can exceed a few seconds.
+            timeout: Duration::from_secs(10),
             poll_interval: Duration::from_millis(20),
         },
         &AgentCancellation::default(),
     )
-    .ok()?;
-    if output.timed_out
-        || output.stdout_truncated
-        || output.cleanup_warning.is_some()
-        || !output.status.is_some_and(|status| status.success())
-    {
-        return None;
+    .map_err(|error| format!("`claude auth status --json` failed: {error}"))?;
+    if output.timed_out {
+        return Err("`claude auth status --json` timed out".into());
     }
-    serde_json::from_str::<Value>(&output.stdout)
-        .ok()
-        .filter(|status| {
-            status.get("loggedIn").and_then(Value::as_bool) == Some(true)
-                && status.get("authMethod").and_then(Value::as_str) == Some("claude.ai")
-        })
+    if output.stdout_truncated || output.stderr_truncated {
+        return Err("`claude auth status --json` output too large".into());
+    }
+    if let Some(warning) = output.cleanup_warning {
+        return Err(format!("`claude auth status --json` {warning}"));
+    }
+    if !output.status.is_some_and(|status| status.success()) {
+        return Err(
+            "`claude auth status --json` exited unsuccessfully; run `claude auth login`".into(),
+        );
+    }
+    let status = serde_json::from_str::<Value>(&output.stdout)
+        .map_err(|_| "`claude auth status --json` returned invalid JSON; update Claude Code")?;
+    if status.get("loggedIn").and_then(Value::as_bool) != Some(true) {
+        return Err("Claude CLI not signed in; run `claude auth login`".into());
+    }
+    if status.get("authMethod").and_then(Value::as_str) != Some("claude.ai") {
+        return Err(
+            "Claude CLI not signed in with a claude.ai subscription; run `claude auth login`"
+                .into(),
+        );
+    }
+    Ok(status)
 }
 
 impl Provider for ClaudeSubscriptionProvider {
@@ -132,7 +168,7 @@ impl Provider for ClaudeSubscriptionProvider {
         let no_proxy = std::env::var("NO_PROXY")
             .or_else(|_| std::env::var("no_proxy"))
             .unwrap_or_default();
-        let mut command = Command::new("claude");
+        let mut command = Command::new(claude_cli_program());
         command
             .args([
                 "-p",

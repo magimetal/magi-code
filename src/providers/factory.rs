@@ -166,10 +166,8 @@ fn provider_from_selection_with_settings_for_workload_with_auth(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
         ),
         (CLAUDE_SUBSCRIPTION_PROVIDER, ProviderCredential::NoAuth) => {
-            if !crate::providers::claude_subscription::cli_subscription_ready() {
-                anyhow::bail!(
-                    "Claude CLI subscription unavailable; install Claude Code and run `claude auth login`"
-                );
+            if let Err(reason) = crate::providers::claude_subscription::probe_cli_subscription() {
+                anyhow::bail!("Claude CLI subscription unavailable: {reason}");
             }
             Ok(Arc::new(ClaudeSubscriptionProvider))
         }
