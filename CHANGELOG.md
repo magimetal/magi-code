@@ -6,6 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.90.2] - 2026-09-23
+
+### Fixed
+
+- Show the rejected Claude CLI tool name or unexpected prefix in the turn error and saved session record, without logging raw response data.
+- Explain when Claude CLI attempts additional model requests rather than reporting an incomplete relay.
+
+### Changed
+
+- Allow up to 300 seconds for Claude CLI and its upstream relay, up from 180 seconds.
+
 ## [0.90.1] - 2026-09-23
 
 ### Fixed

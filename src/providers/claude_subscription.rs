@@ -17,7 +17,7 @@ use std::{
 };
 
 const MAX_NATIVE_LINE: u64 = 1024 * 1024;
-const NATIVE_TIMEOUT: Duration = Duration::from_secs(180);
+const NATIVE_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(super) struct ClaudeSubscriptionProvider;
 
@@ -340,24 +340,13 @@ impl Provider for ClaudeSubscriptionProvider {
         for event in &mut events {
             match event {
                 ProviderEvent::ToolCall(call) => {
-                    let name = call
-                        .name
-                        .strip_prefix("mcp__magi__")
-                        .filter(|name| names.contains(*name))
-                        .context("Claude CLI returned a tool outside host inventory")?;
-                    call.name = name.to_owned();
+                    call.name = host_tool_name(&call.name, &names)?.to_owned();
                 }
                 ProviderEvent::ResponseItem(item)
                     if item.get("type").and_then(Value::as_str) == Some("function_call") =>
                 {
-                    let name = item
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .and_then(|name| name.strip_prefix("mcp__magi__"))
-                        .filter(|name| names.contains(*name))
-                        .context("Claude CLI returned a tool outside host inventory")?
-                        .to_owned();
-                    item["name"] = json!(name);
+                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+                    item["name"] = json!(host_tool_name(name, &names)?);
                 }
                 _ => {}
             }
@@ -368,6 +357,33 @@ impl Provider for ClaudeSubscriptionProvider {
         }
         Ok(())
     }
+}
+
+fn host_tool_name<'a>(
+    name: &'a str,
+    inventory: &std::collections::HashSet<&str>,
+) -> Result<&'a str> {
+    const PREFIX: &str = "mcp__magi__";
+    let printable = if name.len() <= PREFIX.len() + 50
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        name
+    } else {
+        "[invalid tool name]"
+    };
+    let Some(host_name) = name.strip_prefix(PREFIX) else {
+        bail!(
+            "Claude CLI returned tool with unexpected name `{printable}` (expected {PREFIX} prefix)"
+        );
+    };
+    if !inventory.contains(host_name) {
+        bail!(
+            "Claude CLI returned tool outside host inventory: `{printable}` (not provided for this request)"
+        );
+    }
+    Ok(host_name)
 }
 
 struct OwnedChild(Option<Child>);
@@ -523,6 +539,31 @@ mod tests {
             claude_loopback_no_proxy("internal.example,.corp"),
             "127.0.0.1,localhost,internal.example,.corp"
         );
+    }
+
+    #[test]
+    fn unexpected_claude_tool_name_is_diagnostic_without_exposing_arbitrary_text() {
+        let inventory = std::collections::HashSet::from(["read"]);
+        assert_eq!(
+            host_tool_name("mcp__magi__read", &inventory).unwrap(),
+            "read"
+        );
+        assert!(
+            host_tool_name("mcp__magi__write", &inventory)
+                .unwrap_err()
+                .to_string()
+                .contains("mcp__magi__write")
+        );
+        assert!(
+            host_tool_name("read", &inventory)
+                .unwrap_err()
+                .to_string()
+                .contains("expected mcp__magi__ prefix")
+        );
+        let error = host_tool_name("mcp__magi__read\nsecret", &inventory)
+            .unwrap_err()
+            .to_string();
+        assert!(!error.contains("secret"));
     }
 
     #[test]

@@ -14,7 +14,7 @@ const MAX_HEADERS: usize = 32 * 1024;
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 const SOCKET_POLL: Duration = Duration::from_millis(100);
-const REQUEST_DEADLINE: Duration = Duration::from_secs(180);
+const REQUEST_DEADLINE: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 struct AdmissionState {
@@ -107,12 +107,20 @@ impl ClaudeAdmission {
         self.cancellation.check()?;
         self.shutdown();
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        if !state.claimed || state.failed || state.denied != 0 {
+        if state.denied != 0 {
             bail!(
-                "Claude relay incomplete (claimed={}, failed={}, denied={}, phase={})",
+                "Claude CLI attempted {} additional model requests; magi-code admits one request per generation (claimed={}, failed={}, phase={})",
+                state.denied,
                 state.claimed,
                 state.failed,
-                state.denied,
+                state.phase
+            );
+        }
+        if !state.claimed || state.failed {
+            bail!(
+                "Claude relay incomplete (claimed={}, failed={}, phase={})",
+                state.claimed,
+                state.failed,
                 state.phase
             );
         }
@@ -488,7 +496,8 @@ mod tests {
         let mut denied = String::new();
         second.read_to_string(&mut denied).unwrap();
         assert!(denied.starts_with("HTTP/1.1 400"));
-        assert!(relay.finish().is_err());
+        let message = relay.finish().err().unwrap().to_string();
+        assert!(message.contains("additional model requests"));
     }
 
     #[test]
