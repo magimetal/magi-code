@@ -164,7 +164,12 @@ fn diff_rail_dot_has_color_and_clickable_rows_without_a_file_count() {
                     );
                 }
             }
-            for row in tab.bottom()..layout.prompt.y {
+            assert_eq!(buffer[(tab.x + 2, tab.bottom())].symbol(), "─");
+            assert_eq!(layout.right_column_tab_at(tab.x + 2, tab.bottom()), None);
+            let summary = layout
+                .right_column_tab_area(RightColumnTab::Summary)
+                .unwrap();
+            for row in summary.bottom()..layout.prompt.y {
                 assert_eq!(buffer[(tab.x + 2, row)].symbol(), " ");
                 assert_eq!(layout.right_column_tab_at(tab.x + 2, row), None);
             }
@@ -783,7 +788,7 @@ fn diff_dialog_keeps_alt_tab_shortcuts_while_normal_diff_releases_them() {
         assert!(state.diff.dialog.is_some());
     }
     key(&mut state, KeyCode::Esc);
-    for (number, expected) in [('3', RightColumnTab::Diff), ('1', RightColumnTab::Activity)] {
+    for (number, expected) in [('2', RightColumnTab::Diff), ('1', RightColumnTab::Activity)] {
         handle_key_with_all_viewports(
             KeyEvent::new(KeyCode::Char(number), KeyModifiers::ALT),
             &mut state,

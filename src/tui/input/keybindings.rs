@@ -185,18 +185,18 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "select Activity tab",
     },
     KeyBinding {
-        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Summary),
+        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Diff),
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
         label: "Alt-2",
-        description: "select Summary tab",
+        description: "select Diff tab",
     },
     KeyBinding {
-        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Diff),
+        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Summary),
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('3'), KeyModifiers::ALT),
         label: "Alt-3",
-        description: "select Diff tab",
+        description: "select Summary tab",
     },
     KeyBinding {
         action: KeyCommand::FocusPrompt,

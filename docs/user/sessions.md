@@ -49,7 +49,7 @@ The default removes sessions older than 30 days. Supplying a number changes the 
 
 ## Progress summaries
 
-Open **Summary** or press `Alt-2`, then choose **Start**. The session summarizer turns recent activity into short progress entries.
+Open **Summary** or press `Alt-3`, then choose **Start**. The session summarizer turns recent activity into short progress entries.
 
 Summarizing makes additional provider calls and sends recent session activity after redaction. It is a progress view, not a complete audit and not a replacement for compaction.
 

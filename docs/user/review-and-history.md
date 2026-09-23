@@ -4,7 +4,7 @@ Mission Control can show current Git worktree changes and attach local review co
 
 ## Open Diff
 
-Click **Diff** on the right rail or press `Alt-3`.
+Click **Diff** on the right rail or press `Alt-2`.
 
 - Choose a file in the Files column.
 - Move through original and changed lines with arrow keys.

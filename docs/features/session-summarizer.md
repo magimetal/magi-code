@@ -4,7 +4,7 @@ Mission Control can turn recent session activity into short progress entries in 
 
 ## Start and stop
 
-- Open **Summary** in the right-side rail, or press `Alt-2`.
+- Open **Summary** in the right-side rail, or press `Alt-3`.
 - Click **Start** or **Stop**; `Enter` toggles it while the Summary pane is focused.
 - Use `/summarize-start` or `/summarize-stop` from the prompt.
 

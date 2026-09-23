@@ -510,8 +510,8 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     {
         for tab in [
             RightColumnTab::Activity,
-            RightColumnTab::Summary,
             RightColumnTab::Diff,
+            RightColumnTab::Summary,
         ] {
             if let Some(tab_area) = layout.right_column_tab_area(tab) {
                 let style = if state.right_column_tab == tab {
@@ -534,8 +534,8 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let mut lines = Vec::new();
     for tab in [
         RightColumnTab::Activity,
-        RightColumnTab::Summary,
         RightColumnTab::Diff,
+        RightColumnTab::Summary,
     ] {
         let active = state.right_column_tab == tab;
         let style = if active {
@@ -599,7 +599,7 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         for _ in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
             lines.push(padded_row(None));
         }
-        if tab != RightColumnTab::Diff {
+        if tab != RightColumnTab::Summary {
             lines.push(Line::from(Span::styled(
                 "─".repeat(usize::from(area.width)),
                 theme.right_column_rail_separator(),

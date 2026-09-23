@@ -64,8 +64,8 @@ impl TuiLayout {
     pub(crate) fn right_column_tab_at(&self, column: u16, row: u16) -> Option<RightColumnTab> {
         [
             RightColumnTab::Activity,
-            RightColumnTab::Summary,
             RightColumnTab::Diff,
+            RightColumnTab::Summary,
         ]
         .into_iter()
         .find(|&tab| {
@@ -79,21 +79,21 @@ impl TuiLayout {
         if rail.height < right_column_rail_height() {
             let index = match tab {
                 RightColumnTab::Activity => 0,
-                RightColumnTab::Summary => 1,
-                RightColumnTab::Diff => 2,
+                RightColumnTab::Diff => 1,
+                RightColumnTab::Summary => 2,
             };
             return (index < rail.height).then(|| Rect::new(rail.x, rail.y + index, rail.width, 1));
         }
         let y = match tab {
             RightColumnTab::Activity => rail.y,
-            RightColumnTab::Summary => rail
+            RightColumnTab::Diff => rail
                 .y
                 .saturating_add(right_column_tab_height(RightColumnTab::Activity))
                 .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS),
-            RightColumnTab::Diff => {
+            RightColumnTab::Summary => {
                 rail.y
                     + right_column_tab_height(RightColumnTab::Activity)
-                    + right_column_tab_height(RightColumnTab::Summary)
+                    + right_column_tab_height(RightColumnTab::Diff)
                     + RIGHT_COLUMN_RAIL_SEPARATOR_ROWS * 2
             }
         };

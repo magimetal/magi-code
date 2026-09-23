@@ -76,7 +76,7 @@ Movement is character-based, not guaranteed grapheme-safe. Logical text, cursor,
 
 ### Follow activity
 
-The right column is visible by default. Its far-right rail, when space allows, selects Activity, Summary, or Diff. Activity contains the tree and Session files; Summary contains only the summary log and controls. Diff replaces the body with worktree review while retaining Prompt and the rail. `Alt-1` selects Activity without moving focus, unless Summary is focused; then it restores the last Activity pane's focus because Summary is now hidden. `Alt-2` selects Summary and returns focus to the prompt when visible. Clicking a rail label selects that view. `Alt-A` hides/shows the conversation's column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
+The right column is visible by default. Its far-right rail, when space allows, selects Activity, Diff, or Summary. Activity contains the tree and Session files; Summary contains only the summary log and controls. Diff replaces the body with worktree review while retaining Prompt and the rail. `Alt-1` selects Activity without moving focus, unless Summary is focused; then it restores the last Activity pane's focus because Summary is now hidden. `Alt-2` selects Diff. `Alt-3` selects Summary and returns focus to the prompt when visible. Clicking a rail label selects that view. `Alt-A` hides/shows the conversation's column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
 
 Normal `Tab` cycles Prompt, Transcript, Activity Tree, and Session files, or Prompt, Transcript, and Summary when Summary is selected, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
 
@@ -184,7 +184,7 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Alt-P` | Cycle primary agent selection. |
 | `Esc` | Focus Prompt, close help/modal, or cancel a modal action; provider Saving cannot be cancelled. |
 | `Tab` | Cycle Prompt/Transcript/Activity Tree/Session files or Prompt/Transcript/Summary; in Diff, Prompt/Files/Original/Diff; accept autocomplete; move modal focus. |
-| `Alt-1` / `Alt-2` | Select Activity/Summary; Activity preserves focus unless leaving focused Summary, Summary returns focus to Prompt. |
+| `Alt-1` / `Alt-2` / `Alt-3` | Select Activity/Diff/Summary; Activity preserves focus unless leaving focused Summary, Summary returns focus to Prompt. |
 | `Shift-Tab` | Cycle panes backwards, reversing Tab's pane order and revealing the column if hidden; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
 | `Ctrl-T` | Focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Activity-focused/transcript-focused columns; `Alt-Right`/`Alt-Left` are terminal-dependent aliases. |

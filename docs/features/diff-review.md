@@ -21,7 +21,7 @@ If the view appears stuck, click **Refresh · F5** at the bottom of Files or pre
 | Control | Action |
 | --- | --- |
 | `Tab` / `Shift-Tab` | Cycle Prompt, Files, Original, Diff forwards/backwards. |
-| `Alt+1` / `Alt+2` / `Alt+3` | Select Activity, Summary, or Diff (outside dialogs). |
+| `Alt+1` / `Alt+2` / `Alt+3` | Select Activity, Diff, or Summary (outside dialogs). |
 | `Up` / `Down` | Move through files/comments or lines in the focused column. |
 | `Enter` in Files | Open a selected comment. File selection displays its source. |
 | `Enter` in Original or Diff | Add or edit a comment on the selected line. Removed lines use the original side. |

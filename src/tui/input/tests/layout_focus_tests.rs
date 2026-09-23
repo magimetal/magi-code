@@ -1,5 +1,5 @@
 #[test]
-fn alt_three_selects_diff_from_prompt_in_both_layouts() {
+fn alt_two_selects_diff_from_prompt_in_both_layouts() {
     use crate::tui::state::{RightColumnTab, TuiLayoutMode};
     for mode in [
         TuiLayoutMode::ActivityFocused,
@@ -9,7 +9,7 @@ fn alt_three_selects_diff_from_prompt_in_both_layouts() {
         state.layout_mode = mode;
         state.set_prompt_text("draft", 3);
         handle_key(
-            modified_key(KeyCode::Char('3'), KeyModifiers::ALT),
+            modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
             &mut state,
         );
         assert_eq!(state.right_column_tab, RightColumnTab::Diff);
@@ -29,8 +29,8 @@ fn alt_number_shortcuts_leave_diff_source_focus_in_both_layouts() {
     ] {
         for (number, expected) in [
             ('1', RightColumnTab::Activity),
-            ('2', RightColumnTab::Summary),
-            ('3', RightColumnTab::Diff),
+            ('2', RightColumnTab::Diff),
+            ('3', RightColumnTab::Summary),
         ] {
             let mut state = state_with_activity();
             state.layout_mode = mode;
@@ -190,7 +190,7 @@ fn alt_number_shortcuts_select_right_column_tabs() {
 
     assert_eq!(
         handle_key(
-            modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
+            modified_key(KeyCode::Char('3'), KeyModifiers::ALT),
             &mut state
         ),
         InputAction::None
@@ -353,7 +353,7 @@ fn plain_tab_cycles_primary_panes_for_each_selected_tab() {
             KeyCode::Char('1'),
             crate::tui::state::TuiFocusPane::ActivityTree,
         ),
-        (KeyCode::Char('2'), crate::tui::state::TuiFocusPane::Summary),
+        (KeyCode::Char('3'), crate::tui::state::TuiFocusPane::Summary),
     ] {
         let mut state = state_with_activity();
         handle_key(modified_key(tab_key, KeyModifiers::ALT), &mut state);

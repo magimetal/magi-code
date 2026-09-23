@@ -326,8 +326,8 @@ fn compact_right_column_rail_keeps_all_three_tabs_visible_and_clickable() {
         let buffer = terminal.backend().buffer();
         for (index, tab) in [
             RightColumnTab::Activity,
-            RightColumnTab::Summary,
             RightColumnTab::Diff,
+            RightColumnTab::Summary,
         ]
         .into_iter()
         .enumerate()
@@ -410,7 +410,7 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
             for row in tab_area.y..tab_area.bottom() {
                 assert_eq!(layout.right_column_tab_at(rail.x + 2, row), Some(tab));
             }
-            if tab != RightColumnTab::Diff {
+            if tab != RightColumnTab::Summary {
                 let separator_row = tab_area.bottom();
                 for column in rail.x..rail.right() {
                     assert_eq!(buffer[(column, separator_row)].symbol(), "─");

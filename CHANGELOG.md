@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Add Claude subscription support through installed Claude CLI, with host-owned tools and cached model candidates from models.dev.
 
+### Changed
+
+- Reorder Mission Control right rail to Activity, Diff, Summary; `Alt-2` now selects Diff and `Alt-3` selects Summary.
+
 ### Fixed
 
 - Ignore stray `context` on `magi_control` context-usage requests instead of failing; clarify action-specific tool guidance.

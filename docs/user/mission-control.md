@@ -53,7 +53,7 @@ The command still uses magi-code's shell guardrails, but those guardrails are no
 
 ## Review changes
 
-Select Diff on the right rail or press `Alt-3`. Choose a file to compare its current content with `HEAD`.
+Select Diff on the right rail or press `Alt-2`. Choose a file to compare its current content with `HEAD`.
 
 Select a changed line and press `Enter` to leave a review comment. Comments stay local until you include `#diff-changes` in a prompt. Review comments may contain source context, so do not put secrets in them.
 
