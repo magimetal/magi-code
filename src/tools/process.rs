@@ -67,20 +67,21 @@ fn terminate_unix_process_group(child: &mut Child) -> anyhow::Result<CleanupOutc
     }
 
     if poll_process_group_exit(child, pgid, TERM_GRACE, &mut observed_status, &mut warnings)? {
-        return Ok(CleanupOutcome::new(observed_status, warnings));
+        return Ok(CleanupOutcome::new(observed_status, Vec::new()));
     }
 
     match signal_process_group("-KILL", pgid) {
-        SignalResult::NoSuchProcess => return Ok(CleanupOutcome::new(observed_status, warnings)),
+        SignalResult::NoSuchProcess => return Ok(CleanupOutcome::new(observed_status, Vec::new())),
         SignalResult::Signaled => {}
         SignalResult::Failed => warnings.push("KILL signal command failed"),
     }
 
     let exited =
         poll_process_group_exit(child, pgid, KILL_GRACE, &mut observed_status, &mut warnings)?;
-    if !exited {
-        warnings.push("process group still present after cleanup grace period");
+    if exited {
+        return Ok(CleanupOutcome::new(observed_status, Vec::new()));
     }
+    warnings.push("process group still present after cleanup grace period");
     Ok(CleanupOutcome::new(observed_status, warnings))
 }
 
@@ -882,9 +883,10 @@ mod tests {
             .unwrap();
 
         thread::sleep(Duration::from_millis(50));
-        let _ = terminate_child_tree_and_wait(&mut child).unwrap();
+        let cleanup = terminate_child_tree_and_wait(&mut child).unwrap();
         thread::sleep(Duration::from_millis(500));
 
+        assert!(cleanup.cleanup_warning.is_none(), "{cleanup:?}");
         assert!(
             !marker.exists(),
             "process-group descendant survived cleanup and wrote marker"
