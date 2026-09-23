@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.90.1] - 2026-09-23
+
 ### Fixed
 
 - Find Claude Code at `~/.local/bin/claude` when it is not on `PATH`, allow slower CLI startup (WSL), and report the exact reason Claude subscription is unavailable.
