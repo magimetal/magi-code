@@ -49,7 +49,7 @@ fn run_list_with_paths(
             McpServerConfig::Stdio(_) => "stdio".to_string(),
             McpServerConfig::Http(http) => format!("http {}", sanitized_url(&http.url)),
         };
-        let auth = oauth_status_label(&paths, name, config, &mut *stderr);
+        let auth = oauth_status_label(paths, name, config, &mut *stderr);
         if !config.enabled() {
             writeln!(stdout, "  {name} ({server_type}{auth}): disabled")?;
             continue;
