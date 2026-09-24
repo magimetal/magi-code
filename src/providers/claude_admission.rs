@@ -40,11 +40,23 @@ pub(super) struct ClaudeAdmission {
 }
 
 impl ClaudeAdmission {
-    pub(super) fn start(cancellation: &AgentCancellation) -> Result<Self> {
-        Self::start_at("https://api.anthropic.com".to_string(), cancellation)
+    /// `host_messages`: magi's ordered history; replaces CLI's reordered replay. Empty = passthrough.
+    pub(super) fn start(
+        cancellation: &AgentCancellation,
+        host_messages: Vec<serde_json::Value>,
+    ) -> Result<Self> {
+        Self::start_at(
+            "https://api.anthropic.com".to_string(),
+            cancellation,
+            host_messages,
+        )
     }
 
-    fn start_at(upstream: String, cancellation: &AgentCancellation) -> Result<Self> {
+    fn start_at(
+        upstream: String,
+        cancellation: &AgentCancellation,
+        host_messages: Vec<serde_json::Value>,
+    ) -> Result<Self> {
         if !cfg!(test) && upstream != "https://api.anthropic.com" {
             bail!("Claude subscription relay requires official Anthropic endpoint");
         }
@@ -62,7 +74,15 @@ impl ClaudeAdmission {
                         if worker_cancel.is_canceled() {
                             break;
                         }
-                        if serve(socket, &route, &upstream, &worker_state, &worker_cancel).is_err()
+                        if serve(
+                            socket,
+                            &route,
+                            &upstream,
+                            &host_messages,
+                            &worker_state,
+                            &worker_cancel,
+                        )
+                        .is_err()
                             && !worker_cancel.is_canceled()
                         {
                             worker_state
@@ -205,10 +225,83 @@ fn upstream_error_diagnostic(status: u16, body: &[u8]) -> String {
     }
 }
 
+/// Claude CLI merges replayed `shouldQuery:false` user text into its final user message,
+/// reordering history -> prompt prefix changes every turn -> history never hits cache.
+/// Restore host order, keep CLI reminders first and CLI system messages last, and mark
+/// end of host history as a cache breakpoint. Any unexpected shape -> forward unchanged.
+fn restore_host_conversation(
+    payload: &[u8],
+    host_messages: &[serde_json::Value],
+) -> Option<Vec<u8>> {
+    use serde_json::{Value, json};
+    const MAX_CACHE_BREAKPOINTS: usize = 4;
+    if host_messages.is_empty() {
+        return None;
+    }
+    let mut body: Value = serde_json::from_slice(payload).ok()?;
+    let cli_messages = body.get("messages")?.as_array()?;
+    let mut reminders = Vec::new();
+    let mut cli_system_messages = Vec::new();
+    for message in cli_messages {
+        match message.get("role").and_then(Value::as_str)? {
+            "system" => cli_system_messages.push(message.clone()),
+            "user" => reminders.extend(
+                message
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|block| {
+                        block
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .is_some_and(|text| text.starts_with("<system-reminder>"))
+                    })
+                    .cloned(),
+            ),
+            _ => {}
+        }
+    }
+    let mut messages = host_messages.to_vec();
+    let used_breakpoints = serde_json::to_string(&body["system"])
+        .ok()?
+        .matches("\"cache_control\"")
+        .count()
+        + serde_json::to_string(&body["tools"])
+            .ok()?
+            .matches("\"cache_control\"")
+            .count()
+        + serde_json::to_string(&cli_system_messages)
+            .ok()?
+            .matches("\"cache_control\"")
+            .count();
+    if used_breakpoints < MAX_CACHE_BREAKPOINTS
+        && let Some(last_block) = messages
+            .last_mut()
+            .and_then(|message| message.get_mut("content"))
+            .and_then(Value::as_array_mut)
+            .and_then(|content| content.last_mut())
+    {
+        last_block["cache_control"] = json!({"type":"ephemeral","ttl":"1h"});
+    }
+    if !reminders.is_empty() {
+        let first_user_content = messages
+            .iter_mut()
+            .find(|message| message["role"] == "user")
+            .and_then(|message| message.get_mut("content"))
+            .and_then(Value::as_array_mut)?;
+        first_user_content.splice(0..0, reminders);
+    }
+    messages.extend(cli_system_messages);
+    body["messages"] = Value::Array(messages);
+    serde_json::to_vec(&body).ok()
+}
+
 fn serve(
     mut socket: TcpStream,
     route: &str,
     upstream: &str,
+    host_messages: &[serde_json::Value],
     state: &Mutex<AdmissionState>,
     cancel: &AgentCancellation,
 ) -> Result<()> {
@@ -337,6 +430,7 @@ fn serve(
             Err(_) => bail!("Claude relay request body read failed"),
         }
     }
+    let payload = restore_host_conversation(&payload, host_messages).unwrap_or(payload);
     state.lock().unwrap_or_else(|p| p.into_inner()).phase = "connecting upstream";
     headers.insert(
         reqwest::header::ACCEPT_ENCODING,
@@ -482,7 +576,7 @@ mod tests {
 
     #[test]
     fn second_model_request_is_denied_without_reaching_upstream() {
-        let relay = ClaudeAdmission::start(&AgentCancellation::default()).unwrap();
+        let relay = ClaudeAdmission::start(&AgentCancellation::default(), Vec::new()).unwrap();
         let address = relay.url.strip_prefix("http://").unwrap();
         let (host, route) = address.split_once('/').unwrap();
         let mut first = TcpStream::connect(host).unwrap();
@@ -516,7 +610,7 @@ mod tests {
     #[test]
     fn cancel_closes_stalled_local_connection_promptly() {
         let cancellation = AgentCancellation::default();
-        let relay = ClaudeAdmission::start(&cancellation).unwrap();
+        let relay = ClaudeAdmission::start(&cancellation, Vec::new()).unwrap();
         let address = relay.url.strip_prefix("http://").unwrap();
         let (host, route) = address.split_once('/').unwrap();
         let mut socket = TcpStream::connect(host).unwrap();
@@ -532,7 +626,7 @@ mod tests {
     #[test]
     fn cancellation_interrupts_admission_wait() {
         let (cancel, handle) = AgentCancellation::default().child_token();
-        let relay = ClaudeAdmission::start(&cancel).unwrap();
+        let relay = ClaudeAdmission::start(&cancel, Vec::new()).unwrap();
         let worker = thread::spawn(move || relay.finish());
         thread::sleep(Duration::from_millis(50));
         let started = Instant::now();
@@ -541,10 +635,48 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
     }
     #[test]
+    fn relay_restores_host_order_and_caches_history_prefix() {
+        use serde_json::json;
+        // Shape captured from Claude CLI 2.1.280 for host history q1, a1, q2.
+        let cli_body = json!({
+            "system":[{"type":"text","text":"sys","cache_control":{"type":"ephemeral","ttl":"1h"}}],
+            "tools":[],
+            "messages":[
+                {"role":"assistant","content":[{"type":"text","text":"a1"}]},
+                {"role":"user","content":[
+                    {"type":"text","text":"<system-reminder>ctx</system-reminder>"},
+                    {"type":"text","text":"q1\n"},
+                    {"type":"text","text":"q2"}]},
+                {"role":"system","content":[{"type":"text","text":"# Environment","cache_control":{"type":"ephemeral","ttl":"1h"}}]}
+            ]
+        });
+        let host = vec![
+            json!({"role":"user","content":[{"type":"text","text":"q1"}]}),
+            json!({"role":"assistant","content":[{"type":"text","text":"a1"}]}),
+            json!({"role":"user","content":[{"type":"text","text":"q2"}]}),
+        ];
+        let restored: serde_json::Value = serde_json::from_slice(
+            &restore_host_conversation(&serde_json::to_vec(&cli_body).unwrap(), &host).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            restored["messages"],
+            json!([
+                {"role":"user","content":[
+                    {"type":"text","text":"<system-reminder>ctx</system-reminder>"},
+                    {"type":"text","text":"q1"}]},
+                {"role":"assistant","content":[{"type":"text","text":"a1"}]},
+                {"role":"user","content":[{"type":"text","text":"q2","cache_control":{"type":"ephemeral","ttl":"1h"}}]},
+                {"role":"system","content":[{"type":"text","text":"# Environment","cache_control":{"type":"ephemeral","ttl":"1h"}}]}
+            ])
+        );
+    }
+    #[test]
     fn cancel_drops_upstream_connection_and_forwards_only_first_request() {
         let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let target = format!("http://{}", upstream.local_addr().unwrap());
-        let relay = ClaudeAdmission::start_at(target, &AgentCancellation::default()).unwrap();
+        let relay =
+            ClaudeAdmission::start_at(target, &AgentCancellation::default(), Vec::new()).unwrap();
         let address = relay.url.strip_prefix("http://").unwrap();
         let (host, route) = address.split_once('/').unwrap();
         let mut client = TcpStream::connect(host).unwrap();

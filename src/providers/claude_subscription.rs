@@ -155,7 +155,12 @@ impl Provider for ClaudeSubscriptionProvider {
                 "CLAUDE_CODE_EXTRA_BODY": serde_json::to_string(&projection.extra_body)?
             }}))?,
         )?;
-        let relay = ClaudeAdmission::start(cancellation)?;
+        let host_messages = projection
+            .frames
+            .iter()
+            .map(|frame| frame["message"].clone())
+            .collect();
+        let relay = ClaudeAdmission::start(cancellation, host_messages)?;
         #[cfg(not(test))]
         let executable = std::env::current_exe()?;
         #[cfg(test)]
