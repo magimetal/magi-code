@@ -9,6 +9,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Keep Claude subscription conversation history in its original order: the relay now restores host message order that Claude CLI rearranged during replay and marks the end of history for prompt caching, so later turns reuse cached history instead of only the system prompt and tools.
+### Changed
+
+- Remove unused `walkdir` dependency and dead internal settings re-exports; limit test-only helpers to test builds.
+
+### Documentation
+
+- Document Claude subscription in troubleshooting, installation, `/login`, security, and prompt-construction guides; describe how Claude CLI receives the system prompt and tool definitions.
+- Regenerate website documentation, adding Claude subscription and release notes 0.89.1 through 0.90.4, and add Claude subscription to the landing and features pages.
 
 ## [0.90.4] - 2026-09-23
 

@@ -34,7 +34,11 @@ Set `OPENAI_API_KEY`, choose OpenAI in `/login`, save its prefilled custom-provi
 
 **Anthropic does not authenticate**
 
-Set `ANTHROPIC_API_KEY` in the environment that launches magi-code. Claude Code subscription or OAuth credentials are not supported.
+Set `ANTHROPIC_API_KEY` in the environment that launches magi-code. The `anthropic` provider uses API keys only. For claude.ai subscription access, select the separate `claude-subscription` provider instead.
+
+**Claude Subscription is unavailable**
+
+Install Claude Code, run `claude auth login`, and confirm `claude auth status --json` reports a `claude.ai` login. Unset `ANTHROPIC_API_KEY` and other Claude backend overrides. Magi-code looks for `claude` on `PATH`, then `~/.local/bin/claude`. Native Windows is unsupported; run magi-code and Claude Code inside WSL.
 
 **Wrong provider or model is selected**
 

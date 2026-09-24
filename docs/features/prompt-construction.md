@@ -139,13 +139,17 @@ A selected subagent profile appends its trimmed body in the same exact `<Your-Ro
 
 ## Provider request mapping
 
-The constructed system prompt is stored as a system message in `ProviderRequest` conversation items, then mapped per OpenAI-compatible API mode:
+The constructed system prompt is stored as a system message in `ProviderRequest` conversation items, then mapped per provider API mode:
 
 | Provider API mode | Mapping |
 | --- | --- |
 | Chat completions | System prompt stays in `messages[]` as role `system`; non-system messages, tool calls, and tool results also remain in `messages[]`. Tool schemas use Chat format: `{ "type": "function", "function": { ... } }`. |
 | Responses API, custom providers | All system messages are joined with blank lines into top-level `instructions`; non-system conversation items go into top-level `input`. Tool schemas use Responses format: `{ "type": "function", "name": ..., "parameters": ... }`. |
 | OpenAI Codex Responses | Same `instructions` + `input` split, with Codex defaults such as `text.verbosity=low`, reasoning insertion when supported, and `parallel_tool_calls=true` when tools are enabled. |
+| Anthropic Messages | All system messages are joined with blank lines into top-level `system`; user and assistant turns go into `messages[]`. Tool schemas use `{ "name", "description", "input_schema" }`. |
+| Claude subscription | Magi-code builds the Anthropic Messages body and hands it to Claude CLI. The joined `system` text goes into a temporary file passed with `--system-prompt-file`, which replaces Claude Code's default system prompt. Tool names get an `mcp__magi__` prefix and travel through `CLAUDE_CODE_EXTRA_BODY`. An inert MCP server named `magi` lists the same tools, so the CLI accepts those names without ever running them. `--tools ""` turns off Claude Code's built-in tools. Replayed thinking blocks are dropped. |
+
+Chat completions keeps each system message where it appears in the conversation. Responses, Anthropic, and Claude subscription merge every system message into one system text, so a later message such as a TTSR reminder loses its position.
 
 Prompt cache material includes provider id, model, system prompt, and conversation items, so changing templates, `AGENTS.md`, tools/skills text, or provider model changes cache identity.
 
@@ -179,6 +183,8 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 | Tool names, descriptions, provider schemas | `src/tools/capability.rs` |
 | Skill discovery, frontmatter parsing, priority | `src/skills/mod.rs` |
 | Chat/Responses/Codex request bodies | `src/providers/openai.rs` |
+| Anthropic Messages request body | `src/providers/anthropic.rs` |
+| Claude subscription projection, CLI launch, inert tool inventory | `src/providers/claude_projection.rs`, `src/providers/claude_subscription.rs`, `src/providers/claude_inert.rs` |
 | Related feature overview | `docs/features/instructions-prompts-skills-and-agents.md` |
 
 ## Related docs
