@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep Claude subscription conversation history in its original order: the relay now restores host message order that Claude CLI rearranged during replay and marks the end of history for prompt caching, so later turns reuse cached history instead of only the system prompt and tools.
+
 ## [0.90.4] - 2026-09-23
 
 ### Fixed
