@@ -80,12 +80,12 @@
   padding-block: calc(2 * var(--tui-row));
 }
 .tui-screen .tui-logo {
-  /* Seamless blocks: fill the row, then restore the 17:37 cell proportions.
-     The full 75-column artwork occupies the welcome column's width. */
-  font-size: 2.901962cqw;
+  /* Preserve 17:37 cell proportions; leave 7.5% space on each side. */
+  font-size: 2.466668cqw;
   line-height: 1;
   letter-spacing: 0;
   width: max-content;
+  margin-left: 7.5%;
   transform: scaleX(0.765766);
   transform-origin: top left;
   color: var(--tui-accent);
