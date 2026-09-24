@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Fold and unfold provider groups in `/settings` → Models: Left folds the selected row's group and selects its header, Right unfolds it, and clicking a header's `▸`/`▾` arrow does either. Headers show each group's model count. Fold state lasts until the settings modal closes and is not saved.
+
+### Fixed
+
+- Line up Models tab scrolling and click targets with rendered rows, which were one line off.
+
 ## [0.90.5] - 2026-09-24
 
 ### Added

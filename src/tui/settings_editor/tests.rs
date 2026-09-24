@@ -901,10 +901,10 @@ fn models_settings_scroll_and_mouse_share_rendered_rows_without_growing_modal() 
     editor.models = (0..100)
         .map(|i| (format!("provider/model-{i}"), format!("Model {i}")))
         .collect();
-    for _ in 0..100 {
+    for _ in 0..101 {
         editor.key(key(KeyCode::Down));
     }
-    assert_eq!(editor.selected, 100);
+    assert_eq!(editor.selected, 101);
     assert_eq!(render::models_geometry(area, &editor), geometry);
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     terminal.draw(|f| draw(f, area, &editor)).unwrap();
@@ -937,6 +937,32 @@ fn models_settings_scroll_and_mouse_share_rendered_rows_without_growing_modal() 
         area,
     );
     assert!(!editor.model_enabled(&clicked_id));
+}
+
+#[test]
+fn models_settings_provider_groups_fold_and_unfold() {
+    let mut editor = ready_editor();
+    editor.tab = MODELS_TAB;
+    editor.models = ["alpha/a1", "alpha/a2", "beta/b1"]
+        .iter()
+        .map(|id| (id.to_string(), id.to_string()))
+        .collect();
+    editor.key(key(KeyCode::Down));
+    editor.key(key(KeyCode::Down));
+    editor.key(key(KeyCode::Left));
+    assert_eq!(
+        editor.selected, 1,
+        "folding from a model selects its header"
+    );
+    assert_eq!(editor.model_controls().len(), 3);
+    editor.key(key(KeyCode::Down));
+    assert!(matches!(
+        editor.model_controls()[editor.selected - 1],
+        ModelControl::Provider { .. }
+    ));
+    editor.key(key(KeyCode::Up));
+    editor.key(key(KeyCode::Right));
+    assert_eq!(editor.model_controls().len(), 5);
 }
 
 #[test]
