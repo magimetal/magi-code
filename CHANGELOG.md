@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.90.5] - 2026-09-24
+
 ### Added
 
 - Show live reset countdowns on the Mission Control prompt border for Claude's five-hour quota and Codex's five-hour or weekly quota; retain window labels when reset times are unavailable or past.
@@ -13,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Keep Claude subscription conversation history in its original order: the relay now restores host message order that Claude CLI rearranged during replay and marks the end of history for prompt caching, so later turns reuse cached history instead of only the system prompt and tools.
+
 ### Changed
 
 - Remove unused `walkdir` dependency and dead internal settings re-exports; limit test-only helpers to test builds.

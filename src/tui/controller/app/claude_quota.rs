@@ -88,16 +88,13 @@ impl MissionControlApp {
             quota.last_label_update = Some(now);
             changed = old_label != state.claude_quota_label;
         }
-        if quota.usage.is_some()
+        if let Some(usage) = quota.usage.as_ref()
             && quota
                 .last_label_update
                 .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
         {
             quota.last_label_update = Some(now);
-            let label = quota_label(
-                quota.usage.as_ref().expect("checked usage"),
-                chrono::Utc::now(),
-            );
+            let label = quota_label(usage, chrono::Utc::now());
             if label != state.claude_quota_label {
                 state.claude_quota_label = label;
                 changed = true;
