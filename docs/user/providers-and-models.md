@@ -9,7 +9,7 @@ Enter `/login` and choose:
 - **OpenAI Codex**: browser sign-in with a ChatGPT account.
 - **OpenAI**: set `OPENAI_API_KEY` before launching magi-code.
 - **Anthropic**: set `ANTHROPIC_API_KEY` before launching magi-code.
-- **Claude Subscription**: install Claude Code, run `claude auth login`, then refresh model catalog and select `claude-subscription/<model-name>`. Uses CLI-managed claude.ai login, not an API key.
+- **Claude Subscription**: install Claude Code and run `claude auth login`. Then refresh the model catalog and pick a `claude-subscription/<model-name>` model. This uses your claude.ai sign-in, not an API key.
 - **Custom Provider**: enter an OpenAI-compatible base URL and optional API-key environment-variable name.
 
 API-key providers show environment setup instructions instead of a key-entry field. Restart magi-code after setting an environment variable.
@@ -22,9 +22,16 @@ magi-code
 ```
 
 Do not put keys in `settings.json`, prompts, or repository files.
-Claude Subscription requires the installed `claude` CLI and an active claude.ai sign-in. Magi-code runs `claude` from `PATH`, falling back to `~/.local/bin/claude`. It works on macOS, Linux, and WSL; native Windows is unsupported, so run magi-code and Claude Code inside WSL. It does not store or reuse Claude credentials in magi-code. Keep `ANTHROPIC_API_KEY` and other Claude backend overrides unset when using this provider. `/logout` cannot sign out the CLI; use `claude auth logout`.
-Subscription refresh lists Claude candidates from models.dev Anthropic catalog, not models verified for your account. CLI may reject a candidate depending on version, plan, or availability. Cache-only selection does not contact models.dev or probe CLI; inference still checks CLI readiness. If refresh fails, cached candidates remain visible only when CLI is ready.
-Reasoning selections pass through Claude CLI `--effort`; CLI sets the output limit. When a candidate is unavailable, the resulting error identifies the category without exposing raw provider output.
+
+### Claude Subscription
+
+You need the `claude` CLI installed and signed in to claude.ai. Magi-code looks for `claude` on your `PATH` first, then at `~/.local/bin/claude`. It works on macOS, Linux, and WSL. Native Windows isn't supported, so on Windows run both magi-code and Claude Code inside WSL.
+
+Magi-code never stores or reuses your Claude credentials. Leave `ANTHROPIC_API_KEY` and other Claude backend overrides unset while you use this provider. `/logout` can't sign you out of the CLI; run `claude auth logout` for that.
+
+Refreshing the catalog lists Claude models from the models.dev Anthropic catalog. Your account hasn't been checked against that list, so the CLI may reject a model because of your CLI version, your plan, or availability. Picking a model from the cache doesn't contact models.dev or run the CLI, but sending a request still checks that the CLI is ready. If a refresh fails, the cached models stay visible only while the CLI is ready.
+
+Your reasoning selection is passed to the CLI's `--effort` flag, and the CLI sets the output limit. When a model isn't available, the error names the kind of problem without showing raw provider output.
 
 ## Choose a model
 

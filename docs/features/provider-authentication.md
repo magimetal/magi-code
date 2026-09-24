@@ -65,14 +65,25 @@ To save the model selection without storing a key:
 
 Use `/settings` → Models → **Refresh catalog**, then `/model anthropic/<model-name>` to select a cached model. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
 
-
 ### Claude subscription
 
-Install Claude Code (version 2.1.280 or newer for Opus 5.5) and run `claude auth login`. In magi-code, select `/model claude-subscription/claude-opus-5-5` or launch with `--provider claude-subscription --model claude-opus-5-5`. The CLI must report a logged-in `claude.ai` account through `claude auth status --json`. API keys, stored OAuth tokens, and `--bare` are not used. The separate `anthropic` provider still requires an API key.
-Catalog refresh uses models.dev Anthropic model names and metadata as subscription candidates, not confirmed entitlements; Claude CLI and your account determine actual access. API token prices are omitted. A failed models.dev refresh reuses cached candidates when CLI is ready. Cache-only loading never probes CLI or network; inference still requires CLI readiness.
+This provider uses your claude.ai subscription through the Claude Code CLI you already have installed. It doesn't need an Anthropic API key. The separate `anthropic` provider still does.
 
-Each request starts an unmodified Claude CLI process and an ephemeral local relay. The relay admits one request to `https://api.anthropic.com/v1/messages`, forwards native authorization headers in memory only, denies additional generations, and stops the CLI process group on cancellation. Magi-code owns tool execution, approvals, history, and compaction; Claude receives an inert tool inventory. CLI output is withheld until the response and token usage are complete. This route currently requires Unix for process-tree cleanup. Sign out with `claude auth logout`.
-Non-default reasoning levels use Claude CLI `--effort`; default leaves CLI choice intact. Claude CLI also owns its output-token limit rather than inheriting Anthropic API's 4,096-token fallback. Claude CLI and its upstream relay have a 300-second request limit. The upstream relay honors proxy environment settings. For rejected requests, magi-code shows HTTP status and a bounded error category without logging raw upstream responses or CLI stderr.
+To set it up, install Claude Code and run `claude auth login`. Opus 5.5 needs Claude Code 2.1.280 or newer. Then select `/model claude-subscription/claude-opus-5-5`, or launch with `--provider claude-subscription --model claude-opus-5-5`. When magi-code sets up the provider, it runs `claude auth status --json` and expects a signed-in `claude.ai` account. It never uses API keys, stored OAuth tokens, or `--bare`. To sign out, run `claude auth logout`.
+
+#### Model catalog
+
+Refreshing the catalog lists Anthropic models from models.dev, using their names and metadata. These are candidates. They aren't confirmed for your account, and the CLI and your plan decide what you can actually use. API token prices are left out. If a models.dev refresh fails and the CLI is ready, magi-code keeps showing the cached candidates. Loading from cache alone never runs the CLI or touches the network, but sending a request still requires a ready CLI.
+
+#### How requests run
+
+Each request starts a fresh, unmodified Claude CLI process and a temporary local relay. The relay lets exactly one request through to `https://api.anthropic.com/v1/messages` and refuses any further generations. It forwards the CLI's own authorization headers and keeps them in memory only. When you cancel, magi-code stops the whole CLI process group. That cleanup is why this provider requires Unix.
+
+Magi-code still runs tools, handles approvals, and owns session history and compaction. Claude sees the tool definitions and can request tool calls, but the CLI cannot execute them; magi-code does. Magi-code holds back CLI output until the full response and its token usage have arrived.
+
+Reasoning levels other than default map to the CLI's `--effort` flag. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The CLI and relay each allow 300 seconds per request. The relay respects your proxy environment settings.
+
+When a request is rejected, magi-code shows the HTTP status and a short error category. It never logs raw upstream responses or CLI stderr.
 
 ### Custom OpenAI-compatible providers
 

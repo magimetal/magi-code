@@ -312,6 +312,7 @@ pre code { font: inherit; }
 .feature-guide-body p { margin-top: 14px; color: var(--muted); font-size: 1rem; text-wrap: pretty; }
 .feature-guide kbd { padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--accent-bright); font: .875em var(--mono); white-space: nowrap; }
 .feature-playbook { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0 0 28px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--border); }
+.feature-playbook > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .feature-playbook > div { min-width: 0; padding: 28px; background: var(--theme-code); }
 .feature-playbook h3 { font-size: 1.25rem; }
 .feature-playbook p, .feature-playbook li, .feature-playbook dd { color: var(--muted); font-size: 1rem; }
