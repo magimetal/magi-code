@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Support JavaScript and JSX syntax blocks in `hash_edit` `.BLK` operations.
+
 ## [0.90.5] - 2026-09-24
 
 ### Added
