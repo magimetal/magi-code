@@ -1128,7 +1128,7 @@ impl AgentSession {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn run_print_with_tools_streaming_output_cancellable<P: Provider + ?Sized>(
         &self,
         provider: &P,

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Remove unused `walkdir` dependency and dead internal settings re-exports; limit test-only helpers to test builds.
+
 ## [0.90.4] - 2026-09-23
 
 ### Fixed
