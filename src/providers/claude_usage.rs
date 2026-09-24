@@ -39,6 +39,7 @@ pub(crate) struct ClaudeUsage {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct ClaudeWindow {
     pub(crate) utilization: f64,
+    pub(crate) resets_at: Option<String>,
 }
 
 /// Hash the CLI-reported account, not its rotating OAuth token.
@@ -183,13 +184,36 @@ fn parse_token(text: &str) -> Result<String, String> {
     Ok(access)
 }
 
-pub(crate) fn quota_label(usage: &ClaudeUsage) -> Option<String> {
+pub(crate) fn quota_label(
+    usage: &ClaudeUsage,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<String> {
     let (window, suffix) = usage
         .five_hour
         .as_ref()
         .map(|window| (window, "5h"))
         .or_else(|| usage.seven_day.as_ref().map(|window| (window, "w")))?;
-    Some(format!("Claude {:.0}/100%({suffix})", window.utilization))
+    let reset = if suffix == "5h" {
+        window.resets_at.as_deref()
+    } else {
+        None
+    }
+    .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
+    .map(|reset| reset.signed_duration_since(now).num_seconds())
+    .filter(|&seconds| seconds > 0)
+    .map(|seconds| {
+        let minutes = (seconds + 59) / 60;
+        if minutes < 60 {
+            format!("{minutes}m")
+        } else {
+            format!("{}h{}m", minutes / 60, minutes % 60)
+        }
+    });
+    Some(format!(
+        "Claude {:.0}/100%({})",
+        window.utilization,
+        reset.as_deref().unwrap_or(suffix)
+    ))
 }
 
 #[cfg(test)]
@@ -197,14 +221,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claude_subscription_usage_prefers_five_hour_window_and_falls_back_to_weekly() {
+    fn claude_subscription_usage_shows_time_until_five_hour_reset() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .to_utc();
         let usage = parse_usage(
-            r#"{"five_hour":{"utilization":18.3,"resets_at":"2026-01-01T00:00:00Z"},"seven_day":{"utilization":38.0}}"#,
+            r#"{"five_hour":{"utilization":18.3,"resets_at":"2026-01-01T02:12:00Z"},"seven_day":{"utilization":38.0}}"#,
         )
         .unwrap();
-        assert_eq!(quota_label(&usage).as_deref(), Some("Claude 18/100%(5h)"));
+        assert_eq!(
+            quota_label(&usage, now).as_deref(),
+            Some("Claude 18/100%(2h12m)")
+        );
+        assert_eq!(
+            quota_label(&usage, now + chrono::Duration::minutes(1)).as_deref(),
+            Some("Claude 18/100%(2h11m)")
+        );
+        assert_eq!(
+            quota_label(&usage, now + chrono::Duration::minutes(131)).as_deref(),
+            Some("Claude 18/100%(1m)")
+        );
+        assert_eq!(
+            quota_label(&usage, now + chrono::Duration::minutes(132)).as_deref(),
+            Some("Claude 18/100%(5h)")
+        );
         let weekly = parse_usage(r#"{"five_hour":null,"seven_day":{"utilization":38.0}}"#).unwrap();
-        assert_eq!(quota_label(&weekly).as_deref(), Some("Claude 38/100%(w)"));
+        assert_eq!(
+            quota_label(&weekly, now).as_deref(),
+            Some("Claude 38/100%(w)")
+        );
+        let missing_reset = parse_usage(r#"{"five_hour":{"utilization":18.3}}"#).unwrap();
+        assert_eq!(
+            quota_label(&missing_reset, now).as_deref(),
+            Some("Claude 18/100%(5h)")
+        );
+        let invalid_reset =
+            parse_usage(r#"{"five_hour":{"utilization":18.3,"resets_at":"invalid"}}"#).unwrap();
+        assert_eq!(
+            quota_label(&invalid_reset, now).as_deref(),
+            Some("Claude 18/100%(5h)")
+        );
         assert!(parse_usage(r#"{"five_hour":null,"seven_day":null}"#).is_err());
         assert!(parse_usage(r#"{"five_hour":{"utilization":-1}}"#).is_err());
     }

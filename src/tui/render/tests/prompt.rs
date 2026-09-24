@@ -6,8 +6,8 @@ fn subscription_quotas_precede_model_on_prompt_top_border_at_bounded_widths() {
         provider: "anthropic".into(),
         model: "claude".into(),
         provider_ready: true,
-        codex_quota_label: Some("Codex 72/100%(w)".into()),
-        claude_quota_label: Some("Claude 18/100%(5h)".into()),
+        codex_quota_label: Some("Codex 72/100%(2d14h12m)".into()),
+        claude_quota_label: Some("Claude 18/100%(2h12m)".into()),
         ..Default::default()
     };
     for width in [1, 12, 40, 80, 160] {
@@ -17,7 +17,7 @@ fn subscription_quotas_precede_model_on_prompt_top_border_at_bounded_widths() {
         if width == 160 {
             let text = find_text(
                 buffer,
-                "Claude 18/100%(5h) • Codex 72/100%(w) • [Alt-M] anthropic/claude [Alt-T]",
+                "Claude 18/100%(2h12m) • Codex 72/100%(2d14h12m) • [Alt-M] anthropic/claude [Alt-T]",
             )
             .unwrap();
             let layout = layout_for(Rect::new(0, 0, width, 20), &state);

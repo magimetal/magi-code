@@ -5,7 +5,7 @@ use std::{
 
 use super::MissionControlApp;
 use crate::{
-    providers::claude_usage::{connected_account, load_claude_usage, quota_label},
+    providers::claude_usage::{ClaudeUsage, connected_account, load_claude_usage, quota_label},
     tui::{TuiEvent, state::MissionControlState},
 };
 
@@ -17,13 +17,15 @@ pub(super) struct ClaudeQuotaRefresh {
     worker: Option<JoinHandle<QuotaCheck>>,
     account: Option<[u8; 32]>,
     last_attempt: Option<Instant>,
+    usage: Option<ClaudeUsage>,
+    last_label_update: Option<Instant>,
     last_check: Option<Instant>,
     manual_refresh: bool,
 }
 
 struct QuotaCheck {
     account: Option<[u8; 32]>,
-    label: Option<String>,
+    usage: Option<ClaudeUsage>,
     attempted_at: Option<Instant>,
 }
 
@@ -65,20 +67,41 @@ impl MissionControlApp {
                 .join()
                 .unwrap_or(QuotaCheck {
                     account: None,
-                    label: None,
+                    usage: None,
                     attempted_at: Some(now),
                 });
             let old_label = state.claude_quota_label.clone();
             if quota.account != check.account {
                 quota.account = check.account;
                 quota.last_attempt = None;
+                quota.usage = None;
                 state.claude_quota_label = None;
             }
             if let Some(attempted_at) = check.attempted_at {
                 quota.last_attempt = Some(attempted_at);
-                state.claude_quota_label = check.label;
+                quota.usage = check.usage;
             }
+            state.claude_quota_label = quota
+                .usage
+                .as_ref()
+                .and_then(|usage| quota_label(usage, chrono::Utc::now()));
+            quota.last_label_update = Some(now);
             changed = old_label != state.claude_quota_label;
+        }
+        if quota.usage.is_some()
+            && quota
+                .last_label_update
+                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
+        {
+            quota.last_label_update = Some(now);
+            let label = quota_label(
+                quota.usage.as_ref().expect("checked usage"),
+                chrono::Utc::now(),
+            );
+            if label != state.claude_quota_label {
+                state.claude_quota_label = label;
+                changed = true;
+            }
         }
         let refresh_due = quota.account.is_some()
             && quota
@@ -100,7 +123,7 @@ impl MissionControlApp {
                 let account = connected_account();
                 let mut check = QuotaCheck {
                     account,
-                    label: None,
+                    usage: None,
                     attempted_at: None,
                 };
                 if account.is_some() && (force || previous.is_none()) {
@@ -108,7 +131,7 @@ impl MissionControlApp {
                     let usage = load_claude_usage();
                     check.account = connected_account();
                     if check.account == account {
-                        check.label = usage.ok().and_then(|usage| quota_label(&usage));
+                        check.usage = usage.ok();
                     }
                 }
                 let _ = sender.try_send(TuiEvent::WorkerOutcomeReady);
@@ -116,5 +139,45 @@ impl MissionControlApp {
             }));
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_claude_reset_countdown_updates_prompt_without_fetching_usage() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = crossbeam_channel::bounded(1);
+        let mut app = super::super::tests::test_app(&temp, sender);
+        let now = Instant::now();
+        app.claude_quota.account = Some([1; 32]);
+        app.claude_quota.last_attempt = Some(now);
+        app.claude_quota.last_check = Some(now);
+        app.claude_quota.last_label_update = Some(now - Duration::from_secs(2));
+        app.claude_quota.usage = Some(ClaudeUsage {
+            five_hour: Some(crate::providers::claude_usage::ClaudeWindow {
+                utilization: 94.0,
+                resets_at: Some(
+                    (chrono::Utc::now()
+                        + chrono::Duration::minutes(65)
+                        + chrono::Duration::seconds(30))
+                    .to_rfc3339(),
+                ),
+            }),
+            seven_day: None,
+        });
+        let mut state = MissionControlState {
+            claude_quota_label: Some("Claude 94/100%(5h)".into()),
+            ..Default::default()
+        };
+        assert!(app.poll_claude_quota(&mut state, now));
+        assert_eq!(
+            state.claude_quota_label.as_deref(),
+            Some("Claude 94/100%(1h6m)")
+        );
+        assert!(!app.poll_claude_quota(&mut state, now + Duration::from_millis(500)));
+        assert!(app.claude_quota.worker.is_none());
     }
 }

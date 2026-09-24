@@ -18,6 +18,8 @@ pub(super) struct CodexQuotaRefresh {
     worker: Option<JoinHandle<QuotaCheck>>,
     account: Option<CodexAccountIdentity>,
     last_attempt: Option<Instant>,
+    usage: Option<CodexUsage>,
+    last_label_update: Option<Instant>,
     last_check: Option<Instant>,
     modal_requested: bool,
     discard_pending: bool,
@@ -26,7 +28,7 @@ pub(super) struct CodexQuotaRefresh {
 struct QuotaCheck {
     account: Option<CodexAccountIdentity>,
     result: Option<UsageLoadResult>,
-    label: Option<String>,
+    usage: Option<CodexUsage>,
     attempted_at: Option<Instant>,
 }
 
@@ -39,6 +41,8 @@ impl CodexQuotaRefresh {
         self.account = None;
         self.last_check = None;
         self.last_attempt = None;
+        self.usage = None;
+        self.last_label_update = None;
         self.discard_pending = self.worker.is_some();
     }
 
@@ -94,10 +98,27 @@ impl MissionControlApp {
                 let check = result.unwrap_or_else(|_| QuotaCheck {
                     account: self.codex_quota.account,
                     result: Some(UsageLoadResult::Error("Codex usage worker failed".into())),
-                    label: None,
+                    usage: None,
                     attempted_at: Some(now),
                 });
                 changed = self.apply_codex_quota_check(state, check);
+            }
+        }
+        if self.codex_quota.usage.is_some()
+            && self
+                .codex_quota
+                .last_label_update
+                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
+        {
+            self.codex_quota.last_label_update = Some(now);
+            let label = self
+                .codex_quota
+                .usage
+                .as_ref()
+                .and_then(|usage| codex_quota_label(usage, chrono::Utc::now()));
+            if label != state.codex_quota_label {
+                state.codex_quota_label = label;
+                changed = true;
             }
         }
         let refresh_due = self.codex_quota.refresh_due(now, state.last_agent_activity);
@@ -131,6 +152,7 @@ impl MissionControlApp {
         let connection_changed = self.codex_quota.account != check.account;
         self.codex_quota.account = check.account;
         if connection_changed {
+            self.codex_quota.usage = None;
             if check.account.is_none() {
                 self.codex_quota.last_attempt = None;
             }
@@ -141,7 +163,13 @@ impl MissionControlApp {
         }
         let has_result = check.result.is_some();
         if has_result || check.account.is_none() {
-            state.codex_quota_label = check.label;
+            self.codex_quota.usage = check.usage;
+            state.codex_quota_label = self
+                .codex_quota
+                .usage
+                .as_ref()
+                .and_then(|usage| codex_quota_label(usage, chrono::Utc::now()));
+            self.codex_quota.last_label_update = Some(Instant::now());
         }
         if let Some(result) = check.result
             && self.codex_quota.modal_requested
@@ -203,7 +231,7 @@ fn check_codex_quota_with_loader(
     let mut check = QuotaCheck {
         account,
         result: None,
-        label: None,
+        usage: None,
         attempted_at: None,
     };
     if account.is_none() {
@@ -236,7 +264,7 @@ fn check_codex_quota_with_loader(
     }
     check.result = Some(match usage {
         Ok(usage) => {
-            check.label = codex_quota_label(&usage.usage);
+            check.usage = Some(usage.usage.clone());
             UsageLoadResult::Loaded(usage_report(usage.usage))
         }
         Err(error) => UsageLoadResult::Error(error),
@@ -244,7 +272,7 @@ fn check_codex_quota_with_loader(
     check
 }
 
-fn codex_quota_label(usage: &CodexUsage) -> Option<String> {
+fn codex_quota_label(usage: &CodexUsage, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
     let weekly = usage
         .plan
         .as_deref()
@@ -255,7 +283,31 @@ fn codex_quota_label(usage: &CodexUsage) -> Option<String> {
         .iter()
         .find(|window| window.limit_window_seconds == Some(seconds))?;
     let suffix = if weekly { "w" } else { "5h" };
-    Some(format!("Codex {:.0}/100%({suffix})", window.used_percent))
+    let reset = window
+        .reset_at
+        .and_then(|timestamp| chrono::DateTime::from_timestamp(timestamp, 0))
+        .map(|reset| reset.signed_duration_since(now).num_seconds())
+        .filter(|&seconds| seconds > 0)
+        .map(|seconds| {
+            let minutes = seconds.saturating_add(59) / 60;
+            if weekly {
+                format!(
+                    "{}d{}h{}m",
+                    minutes / 1_440,
+                    minutes / 60 % 24,
+                    minutes % 60
+                )
+            } else if minutes < 60 {
+                format!("{minutes}m")
+            } else {
+                format!("{}h{}m", minutes / 60, minutes % 60)
+            }
+        });
+    Some(format!(
+        "Codex {:.0}/100%({})",
+        window.used_percent,
+        reset.as_deref().unwrap_or(suffix)
+    ))
 }
 
 #[cfg(test)]
@@ -311,10 +363,17 @@ mod tests {
                 });
             if connected == Some("test-account") {
                 assert!(matches!(check.result, Some(UsageLoadResult::Loaded(_))));
-                assert_eq!(check.label.as_deref(), Some("Codex 12/100%(5h)"));
+                assert_eq!(
+                    check
+                        .usage
+                        .as_ref()
+                        .and_then(|usage| codex_quota_label(usage, chrono::Utc::now()))
+                        .as_deref(),
+                    Some("Codex 12/100%(5h)")
+                );
             } else {
                 assert!(matches!(check.result, Some(UsageLoadResult::Error(_))));
-                assert!(check.label.is_none());
+                assert!(check.usage.is_none());
             }
         }
     }
@@ -380,6 +439,15 @@ mod tests {
             ..Default::default()
         };
         app.open_usage_modal(&mut state);
+        app.codex_quota.usage = Some(CodexUsage {
+            plan: Some("plus".into()),
+            windows: vec![CodexUsageWindow {
+                label: "5h".into(),
+                limit_window_seconds: Some(18_000),
+                used_percent: 9.0,
+                reset_at: Some(chrono::Utc::now().timestamp() + 3_600),
+            }],
+        });
         app.codex_quota.account = test_account();
         let now = Instant::now();
         assert!(app.apply_codex_quota_check(
@@ -387,10 +455,11 @@ mod tests {
             QuotaCheck {
                 account: test_account(),
                 result: Some(UsageLoadResult::Error("offline".into())),
-                label: None,
+                usage: None,
                 attempted_at: Some(now),
             }
         ));
+        assert!(app.codex_quota.usage.is_none());
         assert!(state.codex_quota_label.is_none());
         assert!(state.pending_usage_request_id.is_none());
         assert_eq!(state.status, "failed to load provider usage");
@@ -419,14 +488,22 @@ mod tests {
         let mut state = MissionControlState::default();
         let now = Instant::now();
         app.codex_quota.last_check = Some(now);
-        app.codex_quota.worker = Some(std::thread::spawn(move || QuotaCheck {
-            account: test_account(),
-            result: Some(UsageLoadResult::Loaded(usage_report(CodexUsage {
+        app.codex_quota.worker = Some(std::thread::spawn(move || {
+            let usage = CodexUsage {
                 plan: None,
-                windows: vec![],
-            }))),
-            label: Some("Codex 12/100%(5h)".into()),
-            attempted_at: Some(now),
+                windows: vec![CodexUsageWindow {
+                    label: "5h".into(),
+                    limit_window_seconds: Some(18_000),
+                    used_percent: 12.0,
+                    reset_at: None,
+                }],
+            };
+            QuotaCheck {
+                account: test_account(),
+                result: Some(UsageLoadResult::Loaded(usage_report(usage.clone()))),
+                usage: Some(usage),
+                attempted_at: Some(now),
+            }
         }));
         app.open_usage_modal(&mut state);
         app.open_usage_modal(&mut state);
@@ -463,18 +540,103 @@ mod tests {
             ],
         };
         assert_eq!(
-            codex_quota_label(&usage).as_deref(),
+            codex_quota_label(&usage, chrono::Utc::now()).as_deref(),
             Some("Codex 72/100%(w)")
         );
         for plan in [Some("plus"), Some("free"), Some("unknown"), None] {
             usage.plan = plan.map(str::to_owned);
             assert_eq!(
-                codex_quota_label(&usage).as_deref(),
+                codex_quota_label(&usage, chrono::Utc::now()).as_deref(),
                 Some("Codex 13/100%(5h)")
             );
         }
         usage.windows.pop();
-        assert_eq!(codex_quota_label(&usage), None);
+        assert_eq!(codex_quota_label(&usage, chrono::Utc::now()), None);
+    }
+
+    #[test]
+    fn quota_shows_five_hour_and_weekly_reset_countdowns() {
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let mut usage = CodexUsage {
+            plan: Some("plus".into()),
+            windows: vec![
+                CodexUsageWindow {
+                    label: "Weekly".into(),
+                    limit_window_seconds: Some(604_800),
+                    used_percent: 72.0,
+                    reset_at: Some(now.timestamp() + 2 * 86_400 + 14 * 3_600 + 12 * 60),
+                },
+                CodexUsageWindow {
+                    label: "5h".into(),
+                    limit_window_seconds: Some(18_000),
+                    used_percent: 38.0,
+                    reset_at: Some(now.timestamp() + 2 * 3_600 + 12 * 60),
+                },
+            ],
+        };
+        assert_eq!(
+            codex_quota_label(&usage, now).as_deref(),
+            Some("Codex 38/100%(2h12m)")
+        );
+        usage.plan = Some("pro".into());
+        assert_eq!(
+            codex_quota_label(&usage, now).as_deref(),
+            Some("Codex 72/100%(2d14h12m)")
+        );
+        assert_eq!(
+            codex_quota_label(&usage, now + chrono::Duration::minutes(1)).as_deref(),
+            Some("Codex 72/100%(2d14h11m)")
+        );
+        usage.windows[0].reset_at = Some(now.timestamp() - 1);
+        assert_eq!(
+            codex_quota_label(&usage, now).as_deref(),
+            Some("Codex 72/100%(w)")
+        );
+        usage.plan = Some("plus".into());
+        usage.windows[1].reset_at = None;
+        assert_eq!(
+            codex_quota_label(&usage, now).as_deref(),
+            Some("Codex 38/100%(5h)")
+        );
+    }
+
+    #[test]
+    fn cached_codex_reset_countdown_updates_prompt_without_fetching_usage() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = crossbeam_channel::bounded(1);
+        let mut app = super::super::tests::test_app(&temp, sender);
+        let now = Instant::now();
+        app.codex_quota.account = test_account();
+        app.codex_quota.last_attempt = Some(now);
+        app.codex_quota.last_check = Some(now);
+        app.codex_quota.last_label_update = Some(now - Duration::from_secs(2));
+        app.codex_quota.usage = Some(CodexUsage {
+            plan: Some("pro".into()),
+            windows: vec![CodexUsageWindow {
+                label: "Weekly".into(),
+                limit_window_seconds: Some(604_800),
+                used_percent: 38.0,
+                reset_at: Some(
+                    (chrono::Utc::now()
+                        + chrono::Duration::days(2)
+                        + chrono::Duration::hours(14)
+                        + chrono::Duration::minutes(12)
+                        + chrono::Duration::seconds(30))
+                    .timestamp(),
+                ),
+            }],
+        });
+        let mut state = MissionControlState {
+            codex_quota_label: Some("Codex 38/100%(w)".into()),
+            ..Default::default()
+        };
+        assert!(app.poll_codex_quota(&mut state, now));
+        assert_eq!(
+            state.codex_quota_label.as_deref(),
+            Some("Codex 38/100%(2d14h13m)")
+        );
+        assert!(!app.poll_codex_quota(&mut state, now + Duration::from_millis(500)));
+        assert!(app.codex_quota.worker.is_none());
     }
 
     #[test]
@@ -493,7 +655,7 @@ mod tests {
         refresh.worker = Some(std::thread::spawn(|| QuotaCheck {
             account: None,
             result: None,
-            label: None,
+            usage: None,
             attempted_at: None,
         }));
         assert!(!refresh.refresh_due(due, Some(due)));
