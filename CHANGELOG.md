@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.90.4] - 2026-09-23
+
+### Fixed
+
+- Show Claude CLI's sanitized prompt-too-long error when replay exceeds its effective limit, including guidance to compact or start a new session; preserve full history.
+
 ## [0.90.3] - 2026-09-23
 
 ### Fixed

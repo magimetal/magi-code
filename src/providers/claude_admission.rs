@@ -152,7 +152,11 @@ impl Drop for ClaudeAdmission {
 /// Return only a fixed diagnostic category, never an upstream body or CLI stderr.
 pub(super) fn claude_error_hint(message: &[u8]) -> Option<&'static str> {
     let text = String::from_utf8_lossy(&message[..message.len().min(8192)]).to_ascii_lowercase();
-    if text.contains("model")
+    if text.contains("prompt") && text.contains("too long") {
+        Some(
+            "Claude CLI rejected prompt as too long; run /compact or start /new; session history was not truncated",
+        )
+    } else if text.contains("model")
         && [
             "not available",
             "does not exist",
@@ -465,6 +469,15 @@ mod tests {
             upstream_error_diagnostic(429, b"garbage"),
             "Claude upstream returned HTTP 429: Claude rate limit reached; retry later"
         );
+    }
+
+    #[test]
+    fn oversized_claude_prompt_reports_safe_recovery_guidance() {
+        let hint = claude_error_hint(b"Prompt is too long; private-token=fixture-secret").unwrap();
+        assert!(hint.contains("/compact"));
+        assert!(hint.contains("/new"));
+        assert!(!hint.contains("fixture-secret"));
+        assert_eq!(claude_error_hint(b"prompt too brief"), None);
     }
 
     #[test]

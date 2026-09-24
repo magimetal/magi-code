@@ -302,7 +302,7 @@ impl Provider for ClaudeSubscriptionProvider {
         cancellation.check()?;
         let hint = completion.error_hint.or(stderr_hint);
         let response = relay.finish().map_err(|error| match hint {
-            Some(hint) => error.context(hint),
+            Some(hint) => anyhow::anyhow!("{error}; {hint}"),
             None => error,
         })?;
         if !(completion.assistant && completion.result && completion.stop) {
@@ -417,6 +417,25 @@ fn receive(
     }
 }
 
+fn replay_acknowledged(event: &Value) -> Result<bool> {
+    if event.get("type").and_then(Value::as_str) != Some("result") {
+        return Ok(false);
+    }
+    if event.get("num_turns").and_then(Value::as_u64) != Some(0)
+        || event.get("is_error").and_then(Value::as_bool) == Some(true)
+    {
+        let hint = event
+            .get("result")
+            .and_then(Value::as_str)
+            .and_then(|message| claude_error_hint(message.as_bytes()));
+        bail!(
+            "Claude CLI does not support zero-turn history replay; {}",
+            hint.unwrap_or("check Claude CLI version")
+        );
+    }
+    Ok(true)
+}
+
 struct NativeCompletion {
     assistant: bool,
     result: bool,
@@ -461,12 +480,7 @@ fn run_native(
             loop {
                 let event = receive(receiver, cancellation, deadline)?
                     .context("Claude CLI exited before replay acknowledgment")?;
-                if event.get("type").and_then(Value::as_str) == Some("result") {
-                    if event.get("num_turns").and_then(Value::as_u64) != Some(0)
-                        || event.get("is_error").and_then(Value::as_bool) == Some(true)
-                    {
-                        bail!("Claude CLI does not support zero-turn history replay");
-                    }
+                if replay_acknowledged(&event)? {
                     break;
                 }
             }
@@ -522,6 +536,18 @@ fn run_native(
 mod tests {
     use super::*;
     use crate::providers::ChatMessage;
+
+    #[test]
+    fn oversized_history_replay_reports_recovery_without_exposing_cli_result() {
+        let error = replay_acknowledged(&json!({
+            "type": "result", "num_turns": 0, "is_error": true,
+            "result": "Prompt is too long; private-token=fixture-secret"
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("/compact"));
+        assert!(!error.contains("fixture-secret"));
+    }
 
     #[test]
     fn selected_reasoning_level_reaches_claude_cli() {
