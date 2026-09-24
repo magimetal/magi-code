@@ -146,7 +146,7 @@ components:
 
 ## Overview
 
-The site introduces a terminal coding harness to developers. It pairs spacious, readable product copy with dense, recognizable terminal examples. Dark neutral surfaces, lavender accents, a Unicode logo, and restrained orbital motion establish the identity. The terminal is the centerpiece; decoration stays behind it.
+The site introduces a terminal coding harness to developers. It pairs spacious, readable product copy with dense, recognizable terminal examples. Dark neutral surfaces, lavender accents, a Unicode logo, and a page-wide spiral galaxy establish the identity. The terminal is the centerpiece; decoration stays behind it.
 
 This document follows the [DESIGN.md format](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md) approximately. Tokens describe the current design, not a new theme. Headline token sizes are desktop caps; fluid sizing and responsive exceptions are specified below.
 
@@ -203,9 +203,9 @@ Check page-wide overflow from 320px through wide desktop and with 200% text enla
 
 Use surface changes, thin borders, and low-opacity gradients before shadows. Standard showcase cards use `linear-gradient(145deg, #211c2c, #181821 65%)`; a few feature groups have muted cyan/green washes to break up the long page.
 
-The hero has a faint grid, orbital ellipses, and a local Canvas2D particle field. Its terminal wrapper uses a diffuse lavender glow and dark lower shadow. The primary button uses a subtle `0 0 32px #cba6f717` glow, increasing on hover. Avoid heavy floating-card shadows throughout the rest of the page.
+The page sits over a fixed WebGL2 spiral galaxy tinted from theme accents, with a light vignette for text contrast. Hero intro, section headings, install copy, and FAQ heading sit on a soft, edgeless blurred backing (`--background` at 60%); the gradient headline adds a `drop-shadow` filter because `background-clip: text` rules out `text-shadow`. Light themes drop the galaxy's dust haze and keep only stars. The hero adds a faint grid and orbital ellipses. Showcase and Jev cards are translucent with background blur so the galaxy reads through them. Its terminal wrapper uses a diffuse lavender glow and dark lower shadow. The primary button uses a subtle `0 0 32px #cba6f717` glow, increasing on hover. Avoid heavy floating-card shadows throughout the rest of the page.
 
-Motion is optional: 180ms button transitions, 650ms section entrances, a slow 16-second hero orbit, and a 32-second agent orbit. Canvas drawing is capped at 30Hz, 72 particles, and 1.5 DPR, and stops offscreen or when the document is hidden. The logo shimmer changes colors in seven 83ms steps without moving glyphs.
+Motion is optional: 180ms button transitions, 650ms section entrances, a slow 16-second hero orbit, and a 32-second agent orbit. The galaxy camera eases through five scroll stages: tilted hero shot, dive along an arm, top-down diff view, subagent clusters orbiting the core, and a pulled-back install view with a brighter core. Section entrances send a pulse ring through the disk; fine pointers tilt the camera slightly. The logo shimmer changes colors in seven 83ms steps without moving glyphs.
 
 **Pause motion** freezes ongoing decoration and suppresses entrances. Reduced-motion and forced-colors preferences produce static rendering. Content must remain visible before JavaScript runs or if it fails.
 
