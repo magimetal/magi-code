@@ -4,7 +4,8 @@ use super::{
 };
 use crate::{
     config::McPaths,
-    persistence::{CrossProcessFileLock, atomic_write, sync_parent_dir},
+    persistence::{CrossProcessFileLock, atomic_write_with_permissions, sync_parent_dir},
+    sessions::{SESSION_FILE_MODE, SESSION_ROOT_MODE},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -150,7 +151,8 @@ impl CheckpointStore {
                 bytes: bytes.len() as u64,
             });
         }
-        atomic_write(&path, bytes)?;
+        create_private_dir_all(&self.blobs_dir())?;
+        atomic_write_with_permissions(&path, bytes, Some(SESSION_FILE_MODE))?;
         Ok(SnapshotBlobRef {
             sha256,
             bytes: bytes.len() as u64,
@@ -184,7 +186,7 @@ impl CheckpointStore {
         crate::sessions::validate_session_id(record.event.session_id.clone())?;
         let ledger = self.ledger_path(&record.event.session_id);
         if let Some(parent) = ledger.parent() {
-            fs::create_dir_all(parent)?;
+            create_private_dir_all(parent)?;
         }
         let mut line = serde_json::to_vec(record)?;
         line.push(b'\n');
@@ -419,12 +421,29 @@ fn ensure_open_ledger_matches_path(file: &fs::File, path: &Path) -> anyhow::Resu
         use std::os::unix::fs::MetadataExt;
         if path_metadata.dev() != file_metadata.dev()
             || path_metadata.ino() != file_metadata.ino()
+            // SAFETY: geteuid has no preconditions and only reads process identity.
             || file_metadata.uid() != unsafe { libc::geteuid() }
         {
             anyhow::bail!("unsafe checkpoint ledger entry");
         }
     }
     Ok(())
+}
+
+/// Creates checkpoint directories owner-only: snapshots may hold `.env` files and credentials.
+fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(SESSION_ROOT_MODE)
+            .create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
+    }
 }
 
 fn validate_owned_directory(path: &std::path::Path) -> anyhow::Result<bool> {
@@ -507,6 +526,18 @@ mod tests {
         let first = store.write_blob(b"same").unwrap();
         let second = store.write_blob(b"same").unwrap();
         assert_eq!(first, second);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blob_files_and_directories_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let blob = store.write_blob(b"SECRET=value").unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&store.blob_path(&blob.sha256)), 0o600);
+        assert_eq!(mode(&store.blobs_dir()), 0o700);
     }
 
     #[test]

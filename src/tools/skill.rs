@@ -145,6 +145,16 @@ fn load_primary_skill_file(
     ))
 }
 
+/// Maps a missing reference target to a user-facing message; other IO errors pass through.
+fn skill_reference_io_error(error: std::io::Error, reference: Option<&str>) -> anyhow::Error {
+    match reference {
+        Some(reference) if error.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::anyhow!("reference '{reference}' was not found in the selected skill directory")
+        }
+        _ => error.into(),
+    }
+}
+
 fn load_skill_file(
     skill_name: &str,
     kind: &'static str,
@@ -153,30 +163,15 @@ fn load_skill_file(
     candidate: PathBuf,
     descriptor_path_sha256: &str,
 ) -> anyhow::Result<LoadedSkillFile> {
-    let canonical_candidate = match candidate.canonicalize() {
-        Ok(path) => path,
-        Err(error) if reference.is_some() && error.kind() == std::io::ErrorKind::NotFound => {
-            anyhow::bail!(
-                "reference '{}' was not found in the selected skill directory",
-                reference.unwrap()
-            )
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let canonical_candidate = candidate
+        .canonicalize()
+        .map_err(|error| skill_reference_io_error(error, reference))?;
     if !canonical_candidate.starts_with(canonical_skill_dir) {
         anyhow::bail!("{kind} path escapes the selected skill directory");
     }
 
-    let metadata = match fs::symlink_metadata(&candidate) {
-        Ok(metadata) => metadata,
-        Err(error) if reference.is_some() && error.kind() == std::io::ErrorKind::NotFound => {
-            anyhow::bail!(
-                "reference '{}' was not found in the selected skill directory",
-                reference.unwrap()
-            )
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let metadata = fs::symlink_metadata(&candidate)
+        .map_err(|error| skill_reference_io_error(error, reference))?;
     if metadata.file_type().is_symlink() {
         anyhow::bail!("{kind} target must not be a symlink");
     }

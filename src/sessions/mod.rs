@@ -44,9 +44,9 @@ pub(crate) use metadata::{
 pub(crate) use prune::parse_prune_sessions_days;
 pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, SessionReadStats};
 pub(crate) use scope::resolve_session_scope_path;
-pub(crate) use store::prepare_session_root;
 #[cfg(test)]
 pub(crate) use store::secure_test_session_root;
+pub(crate) use store::{SESSION_FILE_MODE, SESSION_ROOT_MODE, prepare_session_root};
 #[cfg(unix)]
 pub(crate) use store::{apply_repair_plan, discover_repair_plan};
 #[cfg(test)]
