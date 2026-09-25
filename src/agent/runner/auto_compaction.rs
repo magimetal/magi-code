@@ -1,10 +1,16 @@
 use super::{ProviderRunOptions, bounded_auto_compaction_diagnostic, reborrow_output_sink};
 use crate::{
-    agent::steering::AgentSteering,
-    agent::{AgentRunOutput, AgentRunRequest, AgentSession},
-    cancellation::is_run_canceled,
-    config::AutoCompactionLimit,
-    output::{OutputEvent, UserPromptOrigin},
+    agent::steering::{AgentSteering, SteeringReservation},
+    agent::{
+        AgentOutputSink, AgentRunOutput, AgentRunRequest, AgentSession, ManualCompactionRequest,
+        PreflightRequestProjection,
+    },
+    cancellation::{AgentCancellation, is_run_canceled},
+    compaction::CompactionResult,
+    config::{AutoCompactionSettings, EffectiveConfig, Settings},
+    output::{InvocationMode, OutputEvent, UserPromptOrigin},
+    sessions::Session,
+    tools::ToolRuntime,
 };
 use anyhow::Result;
 use std::sync::{Arc, atomic::AtomicU64};
@@ -40,203 +46,42 @@ pub(super) fn run(
         auto_policy,
         herdr_reporter,
     } = prepared;
-    let config = active_config.as_ref();
+    let request_sequence = Arc::new(AtomicU64::new(0));
+    let scope = CompactionScope {
+        config: active_config.as_ref(),
+        settings: &settings,
+        cancellation: &cancellation,
+        agent: &parent_agent_for_provider,
+        tools: &tools,
+        auto: &auto,
+        request_sequence: &request_sequence,
+    };
+    let compaction_limit = auto.compaction_limit();
     let mut prompt = options.prompt.to_string();
     let mut prompt_origin = UserPromptOrigin::User;
     let mut effective_prompt: Option<String> = None;
+    let mut preflight_projection = None;
     let mut combined = AgentRunOutput::default();
     let mut auto_compaction_count = 0_usize;
-    let compaction_limit: AutoCompactionLimit = auto.compaction_limit();
     let mut preflight_compaction_used = false;
-    let request_sequence = Arc::new(AtomicU64::new(0));
     let mut projected_candidate: Option<(String, String)> = None;
     let mut steering_reservation = None;
-    let mut preflight_projection = None;
 
     if auto_eligible {
-        cancellation.check()?;
-        let session = options
-            .session
-            .expect("auto-compaction eligibility requires session");
-        let effective_current_prompt = AgentSession::effective_prompt_for_projection(
+        let (effective_current_prompt, outcome) = scope.preflight_compaction(
             &prompt,
-            Some(&tools),
-            options.invocation_mode,
-        );
-        let hard_threshold = context_budget.threshold_tokens();
-        let static_tokens = parent_agent_for_provider
-            .project_prompt_input_tokens_without_session(&effective_current_prompt, Some(&tools))?;
-        effective_prompt = Some(effective_current_prompt.clone());
-        if static_tokens <= hard_threshold && compaction_limit.allows(auto_compaction_count) {
-            let projected = parent_agent_for_provider.project_prompt_for_preflight(
-                &effective_current_prompt,
-                session,
-                Some(&tools),
-            )?;
-            let current_tokens = projected.projection.tokens;
-            let max_tokens = parent_agent_for_provider.context_max_tokens();
-            let timing = &settings.jev.compaction_timing;
-            let early_compaction_reason = if current_tokens <= hard_threshold
-                && timing.enabled
-                && current_tokens
-                    > crate::agent::compaction_timing::soft_threshold_tokens(timing, max_tokens)
-            {
-                match crate::agent::compaction_timing::unrelated_work_probability(
-                    &prompt,
-                    &projected
-                        .request
-                        .conversation_items_iter()
-                        .collect::<Vec<_>>(),
-                ) {
-                    Ok(probability) if probability >= timing.threshold => Some(format!(
-                        "Jev compaction timing: new request starts unrelated work (p={probability:.2})"
-                    )),
-                    Ok(_) => None,
-                    Err(error) => {
-                        if settings.jev.show_debug_messages
-                            && let Some(sink) = options.output_sink.as_deref_mut()
-                        {
-                            sink.output_event(OutputEvent::Diagnostic {
-                                level: "warning".to_string(),
-                                message: format!("Jev compaction timing skipped: {error}"),
-                            })?;
-                        }
-                        None
-                    }
-                }
-            } else {
-                None
-            };
-            if current_tokens > hard_threshold || early_compaction_reason.is_some() {
-                // Compaction invalidates this handoff; release the old request before work.
-                drop(projected);
+            context_budget.threshold_tokens(),
+            compaction_limit.allows(auto_compaction_count),
+            &mut combined,
+            options,
+        )?;
+        effective_prompt = Some(effective_current_prompt);
+        match outcome {
+            PreflightOutcome::NotAttempted => {}
+            PreflightOutcome::Projected(projected) => preflight_projection = Some(*projected),
+            PreflightOutcome::Compacted => {
                 preflight_compaction_used = true;
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::CompactionTriggered {
-                        current_tokens,
-                        max_tokens,
-                        threshold: early_compaction_reason.unwrap_or_else(|| {
-                            format!("preflight hard budget ({hard_threshold} tokens)")
-                        }),
-                    })?;
-                    sink.output_event(OutputEvent::CompactionStarted)?;
-                }
-                let compaction = compact_accounted(
-                    crate::compaction::CompactSessionJob {
-                        active_config: config.clone(),
-                        settings: settings.clone(),
-                        session: session.clone(),
-                        cwd: options.cwd.to_path_buf(),
-                        cancellation: cancellation.clone(),
-                        custom_instructions: None,
-                        additional_instructions: None,
-                    },
-                    &mut combined,
-                    &request_sequence,
-                    &mut options.output_sink,
-                );
-                let summary = match compaction {
-                    Ok(Some(result)) => {
-                        super::emit_compaction_fast_observation(
-                            &mut options.output_sink,
-                            &result,
-                            &request_sequence,
-                        )?;
-                        if let Some(warning) = result.rotation_warning.as_ref()
-                            && let Some(sink) = options.output_sink.as_deref_mut()
-                        {
-                            sink.output_event(OutputEvent::Diagnostic {
-                                level: "warning".to_string(),
-                                message: warning.clone(),
-                            })?;
-                        }
-                        result.summary
-                    }
-                    Ok(None) => {
-                        let message = bounded_auto_compaction_diagnostic(
-                            "automatic preflight compaction produced no usable summary; old primary remains authoritative; no provider request was sent",
-                        );
-                        if let Some(sink) = options.output_sink.as_deref_mut() {
-                            sink.output_event(OutputEvent::CompactionFailed {
-                                message: message.clone(),
-                                canceled: false,
-                            })?;
-                            sink.output_event(OutputEvent::Diagnostic {
-                                level: "error".to_string(),
-                                message: message.clone(),
-                            })?;
-                        }
-                        return Err(anyhow::anyhow!(message));
-                    }
-                    Err(error) if is_run_canceled(&error) => {
-                        let message = "automatic preflight compaction canceled; old primary remains authoritative; no provider request was sent".to_string();
-                        if let Some(sink) = options.output_sink.as_deref_mut() {
-                            sink.output_event(OutputEvent::CompactionFailed {
-                                message: message.clone(),
-                                canceled: true,
-                            })?;
-                            sink.output_event(OutputEvent::Diagnostic {
-                                level: "warning".to_string(),
-                                message: message.clone(),
-                            })?;
-                        }
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        let authority = error
-                            .downcast_ref::<crate::sessions::CompactionRotationError>()
-                            .map(|_| "")
-                            .unwrap_or(" old primary remains authoritative;");
-                        let message = bounded_auto_compaction_diagnostic(format!(
-                            "automatic preflight compaction failed;{authority} no provider request was sent: {error}"
-                        ));
-                        if let Some(sink) = options.output_sink.as_deref_mut() {
-                            sink.output_event(OutputEvent::CompactionFailed {
-                                message: message.clone(),
-                                canceled: false,
-                            })?;
-                            sink.output_event(OutputEvent::Diagnostic {
-                                level: "error".to_string(),
-                                message: message.clone(),
-                            })?;
-                        }
-                        return Err(anyhow::anyhow!(message));
-                    }
-                };
-                let projected_tokens = parent_agent_for_provider.project_prompt_input_tokens(
-                    &effective_current_prompt,
-                    session,
-                    Some(&tools),
-                )?;
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::CompactionCompleted {
-                        current_tokens: projected_tokens,
-                        max_tokens: parent_agent_for_provider.context_max_tokens(),
-                        summary: summary.clone(),
-                    })?;
-                }
-                let _compacted_tokens = match parent_agent_for_provider.ensure_prompt_context_fits(
-                    &effective_current_prompt,
-                    session,
-                    Some(&tools),
-                ) {
-                    Ok(tokens) => tokens,
-                    Err(error) => {
-                        let message = bounded_auto_compaction_diagnostic(format!(
-                            "automatic preflight compaction completed, but current prompt still exceeds hard context budget; new checkpoint remains authoritative; no provider request was sent: {error}"
-                        ));
-                        if let Some(sink) = options.output_sink.as_deref_mut() {
-                            sink.output_event(OutputEvent::Diagnostic {
-                                level: "error".to_string(),
-                                message: message.clone(),
-                            })?;
-                        }
-                        return Err(anyhow::anyhow!(message));
-                    }
-                };
                 auto_compaction_count = auto_compaction_count.saturating_add(1);
-            } else {
-                preflight_projection = Some(projected);
             }
         }
     }
@@ -277,102 +122,25 @@ pub(super) fn run(
         // Preparation has either persisted the reserved prompt or failed. Release
         // any unacknowledged prefix before considering another continuation.
         drop(steering_reservation.take());
-        let mut continuation_context_overflow = None;
-        let output = match output_result {
-            Ok(output) => output,
-            Err(error)
-                if auto_eligible
-                    && compaction_limit.allows(auto_compaction_count)
-                    && error
-                        .downcast_ref::<crate::agent::ContextBudgetError>()
-                        .is_some_and(|budget| {
-                            budget.phase() == crate::agent::ContextBudgetPhase::Continuation
-                        }) =>
-            {
-                let budget = error
-                    .downcast::<crate::agent::ContextBudgetError>()
-                    .expect("context budget error checked above");
-                let threshold = budget.threshold_tokens();
-                let threshold_display = auto_policy
-                    .as_ref()
-                    .filter(|(soft_threshold, _)| *soft_threshold == threshold)
-                    .map(|(_, display)| display.clone())
-                    .unwrap_or_else(|| format!("continuation hard budget ({threshold} tokens)"));
-                continuation_context_overflow = Some((
-                    budget.estimated_tokens(),
-                    threshold_display,
-                    budget.to_string(),
-                ));
-                budget.into_partial_output().unwrap_or_default()
-            }
-            Err(error)
-                if preflight_compaction_used
-                    && error
-                        .downcast_ref::<crate::agent::RequiredUserInputPersistenceError>()
-                        .is_some() =>
-            {
-                let message = bounded_auto_compaction_diagnostic(format!(
-                    "current user input persistence failed after preflight compaction; new checkpoint remains authoritative; no provider request was sent: {error}"
-                ));
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::Diagnostic {
-                        level: "error".to_string(),
-                        message: message.clone(),
-                    })?;
-                }
-                return Err(anyhow::anyhow!(message));
-            }
-            Err(error)
-                if auto_compaction_count > 0
-                    && error
-                        .downcast_ref::<crate::agent::RequiredUserInputPersistenceError>()
-                        .is_some() =>
-            {
-                let message = bounded_auto_compaction_diagnostic(format!(
-                    "automatic continuation persistence failed; new checkpoint remains authoritative; no provider continuation was sent: {error}"
-                ));
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::Diagnostic {
-                        level: "error".to_string(),
-                        message: message.clone(),
-                    })?;
-                }
-                return Err(anyhow::anyhow!(message));
-            }
-            Err(error) => return Err(error),
-        };
-        let persistence_degraded = output.persistence_degraded;
-        let recovered_incomplete_stream = output.recovered_incomplete_stream;
-        let auto_compaction_blocked_by_recovery = output.auto_compaction_blocked_by_recovery;
-        let manual_compaction_request = output.manual_compaction_request;
-        let manual_compaction_requested = manual_compaction_request.is_some();
-        if !combined.text.is_empty() && !output.text.is_empty() {
-            combined.text.push('\n');
-        }
-        combined.text.push_str(&output.text);
-        combined.usage = output.usage;
-        if !matches!(output.fast_outcome, crate::fast::FastOutcome::NotRequested) {
-            combined.fast_outcome = output.fast_outcome.clone();
-        }
-        combined.total_tokens = match (combined.total_tokens, output.total_tokens) {
-            (Some(total), Some(next)) => Some(total.saturating_add(next)),
-            (None, next) => next,
-            (total, None) => total,
-        };
-        combined.tool_results.extend(output.tool_results);
-        combined.persistence_degraded |= persistence_degraded;
-        combined.recovered_incomplete_stream |= recovered_incomplete_stream;
-        combined.auto_compaction_blocked_by_recovery |= auto_compaction_blocked_by_recovery;
-        combined.manual_compaction_request = None;
+        let (output, continuation_overflow) = recover_continuation_overflow(
+            output_result,
+            auto_eligible && compaction_limit.allows(auto_compaction_count),
+            auto_policy.as_ref(),
+            preflight_compaction_used,
+            auto_compaction_count > 0,
+            &mut options.output_sink,
+        )?;
+        let signals = merge_turn_output(&mut combined, output);
+        let manual_compaction_requested = signals.manual_compaction_request.is_some();
 
         if !manual_compaction_requested
             && (!auto_eligible || !compaction_limit.allows(auto_compaction_count))
         {
             return Ok(combined);
         }
-        if persistence_degraded || auto_compaction_blocked_by_recovery {
-            if let Some((_, _, message)) = continuation_context_overflow {
-                return Err(anyhow::anyhow!(message));
+        if signals.persistence_degraded || signals.auto_compaction_blocked_by_recovery {
+            if let Some(overflow) = continuation_overflow {
+                return Err(anyhow::anyhow!(overflow.message));
             }
             return Ok(combined);
         }
@@ -381,23 +149,12 @@ pub(super) fn run(
             .session
             .ok_or_else(|| anyhow::anyhow!("magi_control compaction requires an active session"))?;
         let observed_steering = steering.as_ref().and_then(AgentSteering::reserve_collapsed);
-        let candidate = observed_steering
-            .as_ref()
-            .map(|reservation| reservation.text())
-            .unwrap_or("continue");
-        let effective_candidate = match projected_candidate.as_ref() {
-            _ if observed_steering.is_none() => candidate.to_string(),
-            Some((raw, effective)) if raw == candidate => effective.clone(),
-            _ => {
-                let effective = AgentSession::effective_prompt_for_projection(
-                    candidate,
-                    Some(&tools),
-                    options.invocation_mode,
-                );
-                projected_candidate = Some((candidate.to_string(), effective.clone()));
-                effective
-            }
-        };
+        let effective_candidate = continuation_prompt_projection(
+            observed_steering.as_ref(),
+            &mut projected_candidate,
+            &tools,
+            options.invocation_mode,
+        );
         let current_tokens = parent_agent_for_provider.project_prompt_input_tokens(
             &effective_candidate,
             session,
@@ -405,7 +162,7 @@ pub(super) fn run(
         )?;
         let max_tokens = parent_agent_for_provider.context_max_tokens();
         if !manual_compaction_requested
-            && continuation_context_overflow.is_none()
+            && continuation_overflow.is_none()
             && !auto.triggered(current_tokens as u64, max_tokens as u64)
         {
             if let Some(batch) = observed_steering {
@@ -419,186 +176,48 @@ pub(super) fn run(
         }
         // Compaction does not consume this candidate; allow recall while it runs.
         drop(observed_steering);
-        let (trigger_tokens, trigger_threshold) = if manual_compaction_requested {
-            (current_tokens, "agent-requested compaction".to_string())
-        } else {
-            continuation_context_overflow
-                .as_ref()
-                .map(|(estimated, threshold, _)| (*estimated, threshold.clone()))
-                .unwrap_or_else(|| {
-                    (
-                        current_tokens,
-                        auto.threshold_display()
-                            .unwrap_or_else(|| "invalid threshold".to_string()),
-                    )
-                })
-        };
-        if let Some(sink) = options.output_sink.as_deref_mut() {
-            sink.output_event(OutputEvent::CompactionTriggered {
-                current_tokens: trigger_tokens,
-                max_tokens,
-                threshold: trigger_threshold,
-            })?;
-            sink.output_event(OutputEvent::CompactionStarted)?;
-        }
-
-        let compaction = compact_accounted(
-            crate::compaction::CompactSessionJob {
-                active_config: config.clone(),
-                settings: settings.clone(),
-                session: session.clone(),
-                cwd: options.cwd.to_path_buf(),
-                cancellation: cancellation.clone(),
-                custom_instructions: None,
-                additional_instructions: manual_compaction_request
-                    .as_ref()
-                    .and_then(manual_compaction_instructions),
-            },
+        let (trigger_tokens, trigger_threshold) =
+            match (manual_compaction_requested, continuation_overflow) {
+                (true, _) => (current_tokens, "agent-requested compaction".to_string()),
+                (false, Some(overflow)) => (overflow.estimated_tokens, overflow.threshold_display),
+                (false, None) => (
+                    current_tokens,
+                    auto.threshold_display()
+                        .unwrap_or_else(|| "invalid threshold".to_string()),
+                ),
+            };
+        emit_compaction_started(
+            &mut options.output_sink,
+            trigger_tokens,
+            max_tokens,
+            trigger_threshold,
+        )?;
+        let result = scope.compact_for_continuation(
+            session,
+            signals.manual_compaction_request.as_ref(),
             &mut combined,
-            &request_sequence,
-            &mut options.output_sink,
-        );
-        let result = match compaction {
-            Ok(Some(result)) => result,
-            Ok(None) => {
-                let message = "automatic compaction produced no usable summary; old primary remains authoritative; no continuation was sent";
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::CompactionFailed {
-                        message: message.to_string(),
-                        canceled: false,
-                    })?;
-                    sink.output_event(OutputEvent::Diagnostic {
-                        level: "error".to_string(),
-                        message: message.to_string(),
-                    })?;
-                }
-                anyhow::bail!(message)
-            }
-            Err(error) => {
-                if is_run_canceled(&error) {
-                    let message = "automatic compaction canceled; old primary remains authoritative; no continuation was sent";
-                    if let Some(sink) = options.output_sink.as_deref_mut() {
-                        sink.output_event(OutputEvent::CompactionFailed {
-                            message: message.to_string(),
-                            canceled: true,
-                        })?;
-                        sink.output_event(OutputEvent::Diagnostic {
-                            level: "warning".to_string(),
-                            message: message.to_string(),
-                        })?;
-                    }
-                    return Err(error);
-                }
-                let message = if let Some(rotation_error) =
-                    error.downcast_ref::<crate::sessions::CompactionRotationError>()
-                {
-                    bounded_auto_compaction_diagnostic(format!(
-                        "automatic compaction failed; no continuation was sent: {rotation_error}"
-                    ))
-                } else {
-                    bounded_auto_compaction_diagnostic(format!(
-                        "automatic compaction failed; old primary remains authoritative; no continuation was sent: {error}"
-                    ))
-                };
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::CompactionFailed {
-                        message: message.clone(),
-                        canceled: false,
-                    })?;
-                    sink.output_event(OutputEvent::Diagnostic {
-                        level: "error".to_string(),
-                        message: message.clone(),
-                    })?;
-                }
-                return Err(anyhow::anyhow!(message));
-            }
-        };
-        super::emit_compaction_fast_observation(
-            &mut options.output_sink,
-            &result,
-            &request_sequence,
+            options,
         )?;
         auto_compaction_count = auto_compaction_count.saturating_add(1);
 
         let observed_steering = steering.as_ref().and_then(AgentSteering::reserve_collapsed);
-        if let Some(warning) = result.rotation_warning.as_ref()
-            && let Some(sink) = options.output_sink.as_deref_mut()
-        {
-            sink.output_event(OutputEvent::Diagnostic {
-                level: "warning".to_string(),
-                message: warning.clone(),
-            })?;
+        if let Some(warning) = result.rotation_warning.as_ref() {
+            emit_diagnostic(&mut options.output_sink, "warning", warning)?;
         }
-        let candidate = observed_steering
-            .as_ref()
-            .map(|reservation| reservation.text())
-            .unwrap_or("continue");
-        let effective_candidate = match projected_candidate.as_ref() {
-            _ if observed_steering.is_none() => candidate.to_string(),
-            Some((raw, effective)) if raw == candidate => effective.clone(),
-            _ => {
-                let effective = AgentSession::effective_prompt_for_projection(
-                    candidate,
-                    Some(&tools),
-                    options.invocation_mode,
-                );
-                projected_candidate = Some((candidate.to_string(), effective.clone()));
-                effective
-            }
-        };
-        let projected_tokens = parent_agent_for_provider.project_prompt_input_tokens(
-            &effective_candidate,
+        let effective_candidate = continuation_prompt_projection(
+            observed_steering.as_ref(),
+            &mut projected_candidate,
+            &tools,
+            options.invocation_mode,
+        );
+        scope.verify_compacted_continuation(
             session,
-            Some(&tools),
+            &effective_candidate,
+            max_tokens,
+            result.summary,
+            manual_compaction_requested,
+            options,
         )?;
-        if let Some(sink) = options.output_sink.as_deref_mut() {
-            sink.output_event(OutputEvent::CompactionCompleted {
-                current_tokens: projected_tokens,
-                max_tokens,
-                summary: result.summary.clone(),
-            })?;
-        }
-        let compacted_tokens = match parent_agent_for_provider.ensure_prompt_context_fits(
-            &effective_candidate,
-            session,
-            Some(&tools),
-        ) {
-            Ok(tokens) => tokens,
-            Err(error) => {
-                let message = bounded_auto_compaction_diagnostic(format!(
-                    "automatic compaction completed, but projected continuation exceeds normal context budget; new checkpoint remains authoritative; no provider continuation was sent: {error}"
-                ));
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::Diagnostic {
-                        level: "error".to_string(),
-                        message: message.clone(),
-                    })?;
-                }
-                return Err(anyhow::anyhow!(message));
-            }
-        };
-        if !manual_compaction_requested
-            && auto.triggered(compacted_tokens as u64, max_tokens as u64)
-        {
-            let message = "automatic compaction completed, but projected context remains at or above threshold; new checkpoint remains authoritative; no continuation was sent";
-            if let Some(sink) = options.output_sink.as_deref_mut() {
-                sink.output_event(OutputEvent::Diagnostic {
-                    level: "error".to_string(),
-                    message: message.to_string(),
-                })?;
-            }
-            anyhow::bail!(message)
-        }
-        if let Err(error) = cancellation.check() {
-            let message = "automatic continuation canceled; new checkpoint remains authoritative; no provider continuation was sent";
-            if let Some(sink) = options.output_sink.as_deref_mut() {
-                sink.output_event(OutputEvent::Diagnostic {
-                    level: "warning".to_string(),
-                    message: message.to_string(),
-                })?;
-            }
-            return Err(error);
-        }
         match observed_steering {
             Some(batch) => {
                 prompt = batch.text().to_string();
@@ -613,6 +232,482 @@ pub(super) fn run(
             }
         }
     }
+}
+
+/// Shared run state needed by every compaction phase.
+struct CompactionScope<'r> {
+    config: &'r EffectiveConfig,
+    settings: &'r Settings,
+    cancellation: &'r AgentCancellation,
+    agent: &'r AgentSession,
+    tools: &'r ToolRuntime,
+    auto: &'r AutoCompactionSettings,
+    request_sequence: &'r Arc<AtomicU64>,
+}
+
+enum PreflightOutcome {
+    NotAttempted,
+    Projected(Box<PreflightRequestProjection>),
+    Compacted,
+}
+
+struct ContinuationOverflow {
+    estimated_tokens: usize,
+    threshold_display: String,
+    message: String,
+}
+
+struct TurnCompactionSignals {
+    persistence_degraded: bool,
+    auto_compaction_blocked_by_recovery: bool,
+    manual_compaction_request: Option<ManualCompactionRequest>,
+}
+
+impl CompactionScope<'_> {
+    fn compact(
+        &self,
+        session: &Session,
+        additional_instructions: Option<String>,
+        combined: &mut AgentRunOutput,
+        options: &mut ProviderRunOptions<'_, '_>,
+    ) -> Result<Option<CompactionResult>> {
+        compact_accounted(
+            crate::compaction::CompactSessionJob {
+                active_config: self.config.clone(),
+                settings: self.settings.clone(),
+                session: session.clone(),
+                cwd: options.cwd.to_path_buf(),
+                cancellation: self.cancellation.clone(),
+                custom_instructions: None,
+                additional_instructions,
+            },
+            combined,
+            self.request_sequence,
+            &mut options.output_sink,
+        )
+    }
+
+    /// Projects the first request and compacts first when it would not fit or
+    /// Jev timing says the prompt starts unrelated work.
+    fn preflight_compaction(
+        &self,
+        prompt: &str,
+        hard_threshold: usize,
+        compaction_allowed: bool,
+        combined: &mut AgentRunOutput,
+        options: &mut ProviderRunOptions<'_, '_>,
+    ) -> Result<(String, PreflightOutcome)> {
+        self.cancellation.check()?;
+        let session = options
+            .session
+            .expect("auto-compaction eligibility requires session");
+        let effective_prompt = AgentSession::effective_prompt_for_projection(
+            prompt,
+            Some(self.tools),
+            options.invocation_mode,
+        );
+        let static_tokens = self
+            .agent
+            .project_prompt_input_tokens_without_session(&effective_prompt, Some(self.tools))?;
+        if static_tokens > hard_threshold || !compaction_allowed {
+            return Ok((effective_prompt, PreflightOutcome::NotAttempted));
+        }
+        let projected = self.agent.project_prompt_for_preflight(
+            &effective_prompt,
+            session,
+            Some(self.tools),
+        )?;
+        let current_tokens = projected.projection.tokens;
+        let max_tokens = self.agent.context_max_tokens();
+        let early_reason = if current_tokens <= hard_threshold {
+            early_compaction_reason(
+                self.settings,
+                prompt,
+                &projected,
+                max_tokens,
+                &mut options.output_sink,
+            )?
+        } else {
+            None
+        };
+        if current_tokens <= hard_threshold && early_reason.is_none() {
+            return Ok((
+                effective_prompt,
+                PreflightOutcome::Projected(Box::new(projected)),
+            ));
+        }
+        // Compaction invalidates this handoff; release the old request before work.
+        drop(projected);
+        let threshold = early_reason
+            .unwrap_or_else(|| format!("preflight hard budget ({hard_threshold} tokens)"));
+        emit_compaction_started(
+            &mut options.output_sink,
+            current_tokens,
+            max_tokens,
+            threshold,
+        )?;
+        self.compact_before_first_request(session, &effective_prompt, combined, options)?;
+        Ok((effective_prompt, PreflightOutcome::Compacted))
+    }
+
+    fn compact_before_first_request(
+        &self,
+        session: &Session,
+        effective_prompt: &str,
+        combined: &mut AgentRunOutput,
+        options: &mut ProviderRunOptions<'_, '_>,
+    ) -> Result<()> {
+        let summary = match self.compact(session, None, combined, options) {
+            Ok(Some(result)) => {
+                super::emit_compaction_fast_observation(
+                    &mut options.output_sink,
+                    &result,
+                    self.request_sequence,
+                )?;
+                if let Some(warning) = result.rotation_warning.as_ref() {
+                    emit_diagnostic(&mut options.output_sink, "warning", warning)?;
+                }
+                result.summary
+            }
+            Ok(None) => {
+                let message = bounded_auto_compaction_diagnostic(
+                    "automatic preflight compaction produced no usable summary; old primary remains authoritative; no provider request was sent",
+                );
+                emit_compaction_failed(&mut options.output_sink, &message, false)?;
+                return Err(anyhow::anyhow!(message));
+            }
+            Err(error) if is_run_canceled(&error) => {
+                let message = "automatic preflight compaction canceled; old primary remains authoritative; no provider request was sent";
+                emit_compaction_failed(&mut options.output_sink, message, true)?;
+                return Err(error);
+            }
+            Err(error) => {
+                let authority = error
+                    .downcast_ref::<crate::sessions::CompactionRotationError>()
+                    .map(|_| "")
+                    .unwrap_or(" old primary remains authoritative;");
+                let message = bounded_auto_compaction_diagnostic(format!(
+                    "automatic preflight compaction failed;{authority} no provider request was sent: {error}"
+                ));
+                emit_compaction_failed(&mut options.output_sink, &message, false)?;
+                return Err(anyhow::anyhow!(message));
+            }
+        };
+        let projected_tokens =
+            self.agent
+                .project_prompt_input_tokens(effective_prompt, session, Some(self.tools))?;
+        if let Some(sink) = options.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::CompactionCompleted {
+                current_tokens: projected_tokens,
+                max_tokens: self.agent.context_max_tokens(),
+                summary,
+            })?;
+        }
+        if let Err(error) =
+            self.agent
+                .ensure_prompt_context_fits(effective_prompt, session, Some(self.tools))
+        {
+            let message = bounded_auto_compaction_diagnostic(format!(
+                "automatic preflight compaction completed, but current prompt still exceeds hard context budget; new checkpoint remains authoritative; no provider request was sent: {error}"
+            ));
+            emit_diagnostic(&mut options.output_sink, "error", &message)?;
+            return Err(anyhow::anyhow!(message));
+        }
+        Ok(())
+    }
+
+    fn compact_for_continuation(
+        &self,
+        session: &Session,
+        manual_compaction_request: Option<&ManualCompactionRequest>,
+        combined: &mut AgentRunOutput,
+        options: &mut ProviderRunOptions<'_, '_>,
+    ) -> Result<CompactionResult> {
+        let additional_instructions =
+            manual_compaction_request.and_then(manual_compaction_instructions);
+        let result = match self.compact(session, additional_instructions, combined, options) {
+            Ok(Some(result)) => result,
+            Ok(None) => {
+                let message = "automatic compaction produced no usable summary; old primary remains authoritative; no continuation was sent";
+                emit_compaction_failed(&mut options.output_sink, message, false)?;
+                anyhow::bail!(message)
+            }
+            Err(error) if is_run_canceled(&error) => {
+                let message = "automatic compaction canceled; old primary remains authoritative; no continuation was sent";
+                emit_compaction_failed(&mut options.output_sink, message, true)?;
+                return Err(error);
+            }
+            Err(error) => {
+                let message = if let Some(rotation_error) =
+                    error.downcast_ref::<crate::sessions::CompactionRotationError>()
+                {
+                    bounded_auto_compaction_diagnostic(format!(
+                        "automatic compaction failed; no continuation was sent: {rotation_error}"
+                    ))
+                } else {
+                    bounded_auto_compaction_diagnostic(format!(
+                        "automatic compaction failed; old primary remains authoritative; no continuation was sent: {error}"
+                    ))
+                };
+                emit_compaction_failed(&mut options.output_sink, &message, false)?;
+                return Err(anyhow::anyhow!(message));
+            }
+        };
+        super::emit_compaction_fast_observation(
+            &mut options.output_sink,
+            &result,
+            self.request_sequence,
+        )?;
+        Ok(result)
+    }
+
+    /// Confirms the next continuation fits after compaction and the run was not canceled.
+    fn verify_compacted_continuation(
+        &self,
+        session: &Session,
+        effective_candidate: &str,
+        max_tokens: usize,
+        summary: String,
+        manual_compaction_requested: bool,
+        options: &mut ProviderRunOptions<'_, '_>,
+    ) -> Result<()> {
+        let projected_tokens = self.agent.project_prompt_input_tokens(
+            effective_candidate,
+            session,
+            Some(self.tools),
+        )?;
+        if let Some(sink) = options.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::CompactionCompleted {
+                current_tokens: projected_tokens,
+                max_tokens,
+                summary,
+            })?;
+        }
+        let compacted_tokens = match self.agent.ensure_prompt_context_fits(
+            effective_candidate,
+            session,
+            Some(self.tools),
+        ) {
+            Ok(tokens) => tokens,
+            Err(error) => {
+                let message = bounded_auto_compaction_diagnostic(format!(
+                    "automatic compaction completed, but projected continuation exceeds normal context budget; new checkpoint remains authoritative; no provider continuation was sent: {error}"
+                ));
+                emit_diagnostic(&mut options.output_sink, "error", &message)?;
+                return Err(anyhow::anyhow!(message));
+            }
+        };
+        if !manual_compaction_requested
+            && self
+                .auto
+                .triggered(compacted_tokens as u64, max_tokens as u64)
+        {
+            let message = "automatic compaction completed, but projected context remains at or above threshold; new checkpoint remains authoritative; no continuation was sent";
+            emit_diagnostic(&mut options.output_sink, "error", message)?;
+            anyhow::bail!(message)
+        }
+        if let Err(error) = self.cancellation.check() {
+            let message = "automatic continuation canceled; new checkpoint remains authoritative; no provider continuation was sent";
+            emit_diagnostic(&mut options.output_sink, "warning", message)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+/// Jev timing reason to compact early when the prompt starts unrelated work.
+fn early_compaction_reason(
+    settings: &Settings,
+    prompt: &str,
+    projected: &PreflightRequestProjection,
+    max_tokens: usize,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+) -> Result<Option<String>> {
+    let timing = &settings.jev.compaction_timing;
+    if !timing.enabled
+        || projected.projection.tokens
+            <= crate::agent::compaction_timing::soft_threshold_tokens(timing, max_tokens)
+    {
+        return Ok(None);
+    }
+    let conversation = projected
+        .request
+        .conversation_items_iter()
+        .collect::<Vec<_>>();
+    match crate::agent::compaction_timing::unrelated_work_probability(prompt, &conversation) {
+        Ok(probability) if probability >= timing.threshold => Ok(Some(format!(
+            "Jev compaction timing: new request starts unrelated work (p={probability:.2})"
+        ))),
+        Ok(_) => Ok(None),
+        Err(error) => {
+            if settings.jev.show_debug_messages {
+                emit_diagnostic(
+                    output_sink,
+                    "warning",
+                    &format!("Jev compaction timing skipped: {error}"),
+                )?;
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// Turns a continuation budget overflow into partial output so compaction can
+/// recover; reports input persistence failures that follow a compaction.
+fn recover_continuation_overflow(
+    output_result: Result<AgentRunOutput>,
+    continuation_compaction_allowed: bool,
+    auto_policy: Option<&(usize, String)>,
+    preflight_compaction_used: bool,
+    auto_compaction_used: bool,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+) -> Result<(AgentRunOutput, Option<ContinuationOverflow>)> {
+    let error = match output_result {
+        Ok(output) => return Ok((output, None)),
+        Err(error) => error,
+    };
+    if continuation_compaction_allowed
+        && error
+            .downcast_ref::<crate::agent::ContextBudgetError>()
+            .is_some_and(|budget| budget.phase() == crate::agent::ContextBudgetPhase::Continuation)
+    {
+        let budget = error
+            .downcast::<crate::agent::ContextBudgetError>()
+            .expect("context budget error checked above");
+        let threshold = budget.threshold_tokens();
+        let threshold_display = auto_policy
+            .filter(|(soft_threshold, _)| *soft_threshold == threshold)
+            .map(|(_, display)| display.clone())
+            .unwrap_or_else(|| format!("continuation hard budget ({threshold} tokens)"));
+        let overflow = ContinuationOverflow {
+            estimated_tokens: budget.estimated_tokens(),
+            threshold_display,
+            message: budget.to_string(),
+        };
+        return Ok((
+            budget.into_partial_output().unwrap_or_default(),
+            Some(overflow),
+        ));
+    }
+    let input_persistence_failed = error
+        .downcast_ref::<crate::agent::RequiredUserInputPersistenceError>()
+        .is_some();
+    let message = if input_persistence_failed && preflight_compaction_used {
+        format!(
+            "current user input persistence failed after preflight compaction; new checkpoint remains authoritative; no provider request was sent: {error}"
+        )
+    } else if input_persistence_failed && auto_compaction_used {
+        format!(
+            "automatic continuation persistence failed; new checkpoint remains authoritative; no provider continuation was sent: {error}"
+        )
+    } else {
+        return Err(error);
+    };
+    let message = bounded_auto_compaction_diagnostic(message);
+    emit_diagnostic(output_sink, "error", &message)?;
+    Err(anyhow::anyhow!(message))
+}
+
+fn merge_turn_output(
+    combined: &mut AgentRunOutput,
+    output: AgentRunOutput,
+) -> TurnCompactionSignals {
+    if !combined.text.is_empty() && !output.text.is_empty() {
+        combined.text.push('\n');
+    }
+    combined.text.push_str(&output.text);
+    combined.usage = output.usage;
+    if !matches!(output.fast_outcome, crate::fast::FastOutcome::NotRequested) {
+        combined.fast_outcome = output.fast_outcome;
+    }
+    combined.total_tokens = match (combined.total_tokens, output.total_tokens) {
+        (Some(total), Some(next)) => Some(total.saturating_add(next)),
+        (None, next) => next,
+        (total, None) => total,
+    };
+    combined.tool_results.extend(output.tool_results);
+    combined.persistence_degraded |= output.persistence_degraded;
+    combined.recovered_incomplete_stream |= output.recovered_incomplete_stream;
+    combined.auto_compaction_blocked_by_recovery |= output.auto_compaction_blocked_by_recovery;
+    combined.manual_compaction_request = None;
+    TurnCompactionSignals {
+        persistence_degraded: output.persistence_degraded,
+        auto_compaction_blocked_by_recovery: output.auto_compaction_blocked_by_recovery,
+        manual_compaction_request: output.manual_compaction_request,
+    }
+}
+
+/// Effective prompt for the next continuation, reusing the cached projection
+/// when the steering text is unchanged.
+fn continuation_prompt_projection(
+    observed_steering: Option<&SteeringReservation>,
+    projected_candidate: &mut Option<(String, String)>,
+    tools: &ToolRuntime,
+    invocation_mode: InvocationMode,
+) -> String {
+    let Some(reservation) = observed_steering else {
+        return "continue".to_string();
+    };
+    let candidate = reservation.text();
+    if let Some((raw, effective)) = projected_candidate.as_ref()
+        && raw == candidate
+    {
+        return effective.clone();
+    }
+    let effective =
+        AgentSession::effective_prompt_for_projection(candidate, Some(tools), invocation_mode);
+    *projected_candidate = Some((candidate.to_string(), effective.clone()));
+    effective
+}
+
+fn emit_diagnostic(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    level: &str,
+    message: &str,
+) -> Result<()> {
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::Diagnostic {
+            level: level.to_string(),
+            message: message.to_string(),
+        })?;
+    }
+    Ok(())
+}
+
+fn emit_compaction_started(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    current_tokens: usize,
+    max_tokens: usize,
+    threshold: String,
+) -> Result<()> {
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::CompactionTriggered {
+            current_tokens,
+            max_tokens,
+            threshold,
+        })?;
+        sink.output_event(OutputEvent::CompactionStarted)?;
+    }
+    Ok(())
+}
+
+/// Canceled compactions report as warnings; all other failures as errors.
+fn emit_compaction_failed(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    message: &str,
+    canceled: bool,
+) -> Result<()> {
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::CompactionFailed {
+            message: message.to_string(),
+            canceled,
+        })?;
+        sink.output_event(OutputEvent::Diagnostic {
+            level: if canceled { "warning" } else { "error" }.to_string(),
+            message: message.to_string(),
+        })?;
+    }
+    Ok(())
 }
 
 fn compact_accounted(

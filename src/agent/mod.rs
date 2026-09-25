@@ -539,6 +539,19 @@ impl PreflightRequestProjection {
     }
 }
 
+/// Whether the turn loop should issue another provider request.
+enum TurnLoopStep {
+    Continue,
+    Break,
+}
+
+/// Steering inputs shared by the turn loop's continuation boundaries.
+struct TurnSteering<'s> {
+    steering: Option<&'s AgentSteering>,
+    defer_final: bool,
+    expand: &'s dyn Fn(&str) -> String,
+}
+
 struct PrintTurnState<'run> {
     base_conversation: Arc<[ProviderConversationItem]>,
     tool_request_configuration: ToolRequestConfiguration,
@@ -1167,6 +1180,11 @@ impl AgentSession {
             )
             .unwrap_or_else(|| text.to_string())
         };
+        let turn_steering = TurnSteering {
+            steering: steering.as_ref(),
+            defer_final: defer_final_steering,
+            expand: &expand_steering_prompt,
+        };
         macro_rules! terminal_try {
             ($expression:expr) => {
                 match $expression {
@@ -1231,32 +1249,7 @@ impl AgentSession {
                 match self.build_turn_request_and_emit_context_usage(&mut state, &mut run) {
                     Ok(request) => request,
                     Err(error) => {
-                        state.output.persistence_degraded = state.session_persistence.is_degraded();
-                        let is_recoverable_continuation_budget =
-                            !state.output.persistence_degraded
-                                && run.continuation_auto_compaction_policy.is_some()
-                                && error.downcast_ref::<ContextBudgetError>().is_some_and(
-                                    |budget| budget.phase() == ContextBudgetPhase::Continuation,
-                                );
-                        if is_recoverable_continuation_budget {
-                            let _ = state.session_persistence.record_terminal_status(
-                                TurnStatus::CompactionRequired,
-                                &state.output.text,
-                                &mut run.output_sink,
-                            );
-                        } else {
-                            let _ = self.record_terminal_failure(&mut state, &mut run, &error);
-                        }
-                        state.output.persistence_degraded = state.session_persistence.is_degraded();
-                        return match error.downcast::<ContextBudgetError>() {
-                            Ok(budget) if budget.phase() == ContextBudgetPhase::Continuation => {
-                                Err(budget
-                                    .with_partial_output(std::mem::take(&mut state.output))
-                                    .into())
-                            }
-                            Ok(budget) => Err(budget.into()),
-                            Err(error) => Err(error),
-                        };
+                        return Err(self.fail_turn_request_build(error, &mut state, &mut run));
                     }
                 };
 
@@ -1286,18 +1279,12 @@ impl AgentSession {
                     continue;
                 }
                 Err(failure) => {
-                    let reason = if auto_continue_used {
-                        Some("auto-continue already used for this turn")
-                    } else {
-                        failure.auto_continue_block_reason()
-                    };
-                    if failure.recovery_diagnostic_relevant() {
-                        let _ = self.record_auto_continue_decision(
-                            &failure, "blocked", reason, &mut state, &mut run,
-                        );
-                    }
-                    self.record_provider_stream_failure(&failure, &mut state, &mut run);
-                    return Err(failure.error);
+                    return Err(self.fail_provider_stream(
+                        failure,
+                        auto_continue_used,
+                        &mut state,
+                        &mut run,
+                    ));
                 }
             };
             if let Err(error) = self.run_reasoning_message_hooks(
@@ -1360,61 +1347,17 @@ impl AgentSession {
             }
 
             if stream_result.tool_calls.is_empty() {
-                if state.turn_state.assistant_segment().trim().is_empty()
-                    && let Some(batch) = steering_batch
-                {
-                    if defer_final_steering {
-                        break;
-                    }
-                    terminal_try!(cancellation.check());
-                    state.turn_state.finish_text_action_for_continuation();
-                    terminal_try!(inject_steering_update_at_continuation_boundary(
-                        steering.as_ref(),
-                        Some(batch),
-                        &mut state.turn_state,
-                        &state.session_persistence,
-                        &mut run.output_sink,
-                        expand_steering_prompt,
-                    ));
-                    tool_execution_expectation.invalidate();
-                    continue;
-                }
-
-                if terminal_try!(self.verify_or_continue_terminal_completion(
+                match terminal_try!(self.finish_turn_without_tool_calls(
                     &mut state,
                     &mut run,
                     &cancellation,
+                    &turn_steering,
+                    steering_batch,
+                    &mut tool_execution_expectation,
                 )) {
-                    continue;
+                    TurnLoopStep::Continue => continue,
+                    TurnLoopStep::Break => break,
                 }
-                terminal_try!(self.complete_assistant_turn_without_tools(
-                    &mut state,
-                    &mut run,
-                    &cancellation,
-                ));
-                terminal_try!(cancellation.check());
-                if !defer_final_steering {
-                    let steering_batch =
-                        steering.as_ref().and_then(AgentSteering::observe_collapsed);
-                    if steering_batch.is_some() {
-                        state.turn_state.finish_text_action_for_continuation();
-                        let steering_was_injected =
-                            terminal_try!(inject_steering_update_at_continuation_boundary(
-                                steering.as_ref(),
-                                steering_batch,
-                                &mut state.turn_state,
-                                &state.session_persistence,
-                                &mut run.output_sink,
-                                expand_steering_prompt,
-                            ));
-                        if steering_was_injected {
-                            tool_execution_expectation.invalidate();
-                            continue;
-                        }
-                    }
-                }
-
-                break;
             }
 
             let context_window_usage = crate::output::ContextWindowUsage {
@@ -1441,58 +1384,11 @@ impl AgentSession {
             let steering_provider_text = steering_batch
                 .as_ref()
                 .map(|batch| expand_steering_prompt(&batch.text));
-            if !state.session_persistence.is_degraded()
-                && !state.output.auto_compaction_blocked_by_recovery
-                && let Some((soft_threshold, _display)) =
-                    run.continuation_auto_compaction_policy.as_ref()
-            {
-                let temporary_steering = steering_provider_text
-                    .as_ref()
-                    .map(|text| ProviderConversationItem::Message(ChatMessage::user(text.clone())));
-                let temporary_suffix = temporary_steering.as_slice();
-                let turn_items = state.turn_state.request_items_slice();
-                let has_skill_reads = state.base_conversation.iter().chain(turn_items).any(|item| {
-                    matches!(item, ProviderConversationItem::ToolResult(result) if !result.skill_reads.is_empty())
-                });
-                let projection = if has_skill_reads {
-                    // Skill references depend on the complete retained request, not an
-                    // additive estimate of raw suffix items (or past provider usage).
-                    let turn_with_steering = turn_items
-                        .iter()
-                        .chain(temporary_suffix)
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    let request = self.request_from_shared_conversation(
-                        Arc::clone(&state.base_conversation),
-                        &turn_with_steering,
-                        run.semantic_progress_timeout,
-                        state.prompt_cache_key.as_deref(),
-                        &state.tool_request_configuration,
-                    );
-                    project_provider_request_input_tokens(&self.provider_id, &request)
-                } else {
-                    state
-                        .request_projection_cache
-                        .project_deterministic_turn_items(turn_items, temporary_suffix)
-                };
-                if projection.tokens >= *soft_threshold {
-                    let _ = state.session_persistence.record_terminal_status(
-                        TurnStatus::CompactionRequired,
-                        &state.output.text,
-                        &mut run.output_sink,
-                    );
-                    state.output.persistence_degraded = state.session_persistence.is_degraded();
-                    return Err(ContextBudgetError::new(
-                        ContextBudgetPhase::Continuation,
-                        projection.tokens,
-                        *soft_threshold,
-                        self.context_budget.max_tokens,
-                        self.context_budget.reserve_tokens,
-                    )
-                    .with_partial_output(std::mem::take(&mut state.output))
-                    .into());
-                }
-            }
+            self.check_continuation_soft_budget(
+                &mut state,
+                &mut run,
+                steering_provider_text.as_deref(),
+            )?;
             if terminal_try!(inject_steering_update_at_continuation_boundary(
                 steering.as_ref(),
                 steering_batch,
@@ -1507,6 +1403,180 @@ impl AgentSession {
         state.title_guard.finish();
         state.output.persistence_degraded = state.session_persistence.is_degraded();
         Ok(state.output)
+    }
+
+    /// Records terminal status for a request that could not be built. Continuation
+    /// budget overflows keep partial output so automatic compaction can recover.
+    fn fail_turn_request_build(
+        &self,
+        error: anyhow::Error,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Error {
+        state.output.persistence_degraded = state.session_persistence.is_degraded();
+        let is_recoverable_continuation_budget = !state.output.persistence_degraded
+            && run.continuation_auto_compaction_policy.is_some()
+            && error
+                .downcast_ref::<ContextBudgetError>()
+                .is_some_and(|budget| budget.phase() == ContextBudgetPhase::Continuation);
+        if is_recoverable_continuation_budget {
+            let _ = state.session_persistence.record_terminal_status(
+                TurnStatus::CompactionRequired,
+                &state.output.text,
+                &mut run.output_sink,
+            );
+        } else {
+            let _ = self.record_terminal_failure(state, run, &error);
+        }
+        state.output.persistence_degraded = state.session_persistence.is_degraded();
+        match error.downcast::<ContextBudgetError>() {
+            Ok(budget) if budget.phase() == ContextBudgetPhase::Continuation => budget
+                .with_partial_output(std::mem::take(&mut state.output))
+                .into(),
+            Ok(budget) => budget.into(),
+            Err(error) => error,
+        }
+    }
+
+    /// Records why a failed provider stream was not auto-continued.
+    fn fail_provider_stream(
+        &self,
+        failure: ProviderStreamFailure,
+        auto_continue_used: bool,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Error {
+        let reason = if auto_continue_used {
+            Some("auto-continue already used for this turn")
+        } else {
+            failure.auto_continue_block_reason()
+        };
+        if failure.recovery_diagnostic_relevant() {
+            let _ = self.record_auto_continue_decision(&failure, "blocked", reason, state, run);
+        }
+        self.record_provider_stream_failure(&failure, state, run);
+        failure.error
+    }
+
+    /// Completes a response with no tool calls, continuing only for queued
+    /// steering or completion verification.
+    fn finish_turn_without_tool_calls(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        cancellation: &AgentCancellation,
+        steering: &TurnSteering<'_>,
+        steering_batch: Option<SteeringBatch>,
+        tool_execution_expectation: &mut ToolExecutionExpectation,
+    ) -> anyhow::Result<TurnLoopStep> {
+        if state.turn_state.assistant_segment().trim().is_empty()
+            && let Some(batch) = steering_batch
+        {
+            if steering.defer_final {
+                return Ok(TurnLoopStep::Break);
+            }
+            cancellation.check()?;
+            state.turn_state.finish_text_action_for_continuation();
+            inject_steering_update_at_continuation_boundary(
+                steering.steering,
+                Some(batch),
+                &mut state.turn_state,
+                &state.session_persistence,
+                &mut run.output_sink,
+                steering.expand,
+            )?;
+            tool_execution_expectation.invalidate();
+            return Ok(TurnLoopStep::Continue);
+        }
+
+        if self.verify_or_continue_terminal_completion(state, run, cancellation)? {
+            return Ok(TurnLoopStep::Continue);
+        }
+        self.complete_assistant_turn_without_tools(state, run, cancellation)?;
+        cancellation.check()?;
+        if !steering.defer_final {
+            let steering_batch = steering.steering.and_then(AgentSteering::observe_collapsed);
+            if steering_batch.is_some() {
+                state.turn_state.finish_text_action_for_continuation();
+                let steering_was_injected = inject_steering_update_at_continuation_boundary(
+                    steering.steering,
+                    steering_batch,
+                    &mut state.turn_state,
+                    &state.session_persistence,
+                    &mut run.output_sink,
+                    steering.expand,
+                )?;
+                if steering_was_injected {
+                    tool_execution_expectation.invalidate();
+                    return Ok(TurnLoopStep::Continue);
+                }
+            }
+        }
+        Ok(TurnLoopStep::Break)
+    }
+
+    /// Stops before a continuation whose projected request reaches the soft
+    /// compaction threshold, handing partial output to automatic compaction.
+    fn check_continuation_soft_budget(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        steering_provider_text: Option<&str>,
+    ) -> anyhow::Result<()> {
+        if state.session_persistence.is_degraded()
+            || state.output.auto_compaction_blocked_by_recovery
+        {
+            return Ok(());
+        }
+        let Some(&(soft_threshold, _)) = run.continuation_auto_compaction_policy.as_ref() else {
+            return Ok(());
+        };
+        let temporary_steering = steering_provider_text
+            .map(|text| ProviderConversationItem::Message(ChatMessage::user(text)));
+        let temporary_suffix = temporary_steering.as_slice();
+        let turn_items = state.turn_state.request_items_slice();
+        let has_skill_reads = state.base_conversation.iter().chain(turn_items).any(|item| {
+            matches!(item, ProviderConversationItem::ToolResult(result) if !result.skill_reads.is_empty())
+        });
+        let projection = if has_skill_reads {
+            // Skill references depend on the complete retained request, not an
+            // additive estimate of raw suffix items (or past provider usage).
+            let turn_with_steering = turn_items
+                .iter()
+                .chain(temporary_suffix)
+                .cloned()
+                .collect::<Vec<_>>();
+            let request = self.request_from_shared_conversation(
+                Arc::clone(&state.base_conversation),
+                &turn_with_steering,
+                run.semantic_progress_timeout,
+                state.prompt_cache_key.as_deref(),
+                &state.tool_request_configuration,
+            );
+            project_provider_request_input_tokens(&self.provider_id, &request)
+        } else {
+            state
+                .request_projection_cache
+                .project_deterministic_turn_items(turn_items, temporary_suffix)
+        };
+        if projection.tokens < soft_threshold {
+            return Ok(());
+        }
+        let _ = state.session_persistence.record_terminal_status(
+            TurnStatus::CompactionRequired,
+            &state.output.text,
+            &mut run.output_sink,
+        );
+        state.output.persistence_degraded = state.session_persistence.is_degraded();
+        Err(ContextBudgetError::new(
+            ContextBudgetPhase::Continuation,
+            projection.tokens,
+            soft_threshold,
+            self.context_budget.max_tokens,
+            self.context_budget.reserve_tokens,
+        )
+        .with_partial_output(std::mem::take(&mut state.output))
+        .into())
     }
 
     fn prepare_initial_run<'run, 'sink>(

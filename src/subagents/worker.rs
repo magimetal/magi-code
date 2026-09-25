@@ -84,212 +84,42 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         status: ActivityStatus::Running,
         metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1, None),
     });
-    let child_run = match child_agent_for_task(&task, &cwd, config) {
-        Ok(run) => {
-            finisher.try_enrich(config, || ActivityEvent::Started {
-                id: task_activity_id.clone(),
-                parent_id: Some(batch_id.clone()),
-                kind: ActivityKind::SubagentTask,
-                status: ActivityStatus::Running,
-                metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1, Some(&run)),
-            });
-            run
-        }
-        Err(error) => {
+    let setup = ChildRunSetup {
+        id: &id,
+        task: &task,
+        cwd: &cwd,
+        config,
+        task_activity_id: &task_activity_id,
+        batch_id,
+        finisher: &finisher,
+        reporter: reporter.as_ref(),
+        cancellation: &cancellation,
+    };
+    let PreparedChildRun {
+        run: child_run,
+        request_agent,
+        session,
+        tools,
+        hooks: child_hooks,
+    } = match setup.prepare() {
+        Ok(prepared) => prepared,
+        Err(failure) => {
             return finish_failed_subagent(FailedSubagentInput {
                 config,
                 task_activity_id,
                 id,
                 task,
                 cwd,
-                error: error.to_string(),
+                error: failure.error,
                 finisher: &finisher,
-                session: None,
+                session: failure.session.as_ref(),
                 partial_output: None,
                 usage: None,
             });
         }
     };
-    let session = match config.sessions_root.as_ref() {
-        Some(root) => match SessionManager::new(root.join("subagents"))
-            .create()
-            .and_then(crate::sessions::Session::activate)
-        {
-            Ok(session) => Some(session),
-            Err(error) => {
-                return finish_failed_subagent(FailedSubagentInput {
-                    config,
-                    task_activity_id,
-                    id,
-                    task,
-                    cwd,
-                    error: format!("subagent session creation failed: {error}"),
-                    finisher: &finisher,
-                    session: None,
-                    partial_output: None,
-                    usage: None,
-                });
-            }
-        },
-        None => None,
-    };
-    // Publish the durable edge before any child provider work starts. Nested runs
-    // share the child store, but append their edge to their immediate parent.
-    if let (Some(root), Some(parent_id), Some(child)) =
-        (&config.sessions_root, &config.parent_session_id, &session)
-    {
-        let parent_root = if config.depth == 0 {
-            root.clone()
-        } else {
-            root.join("subagents")
-        };
-        let linked = SessionManager::new(parent_root)
-            .open_existing(parent_id.clone())
-            .and_then(|parent| {
-                crate::sessions::record_session_event(
-                    Some(&parent),
-                    &config.parent_cwd,
-                    SessionEventKind::SubagentSession,
-                    json!({"session_id": child.id()}),
-                )
-            });
-        if let Err(error) = linked {
-            return finish_failed_subagent(FailedSubagentInput {
-                config,
-                task_activity_id,
-                id,
-                task,
-                cwd,
-                error: format!("subagent session linkage failed: {error}"),
-                finisher: &finisher,
-                session: session.as_ref(),
-                partial_output: None,
-                usage: None,
-            });
-        }
-    }
-    if let (Some(reporter), Some(session)) = (&reporter, &session) {
-        reporter.session(session.id().to_string(), session.path().to_path_buf());
-        reporter.progress();
-    }
     let output_schema = resolve_output_schema_for_task(&task, config);
     let prompt = subagent_prompt(&id, &task, output_schema.as_ref());
-    let profile_disabled_tools = task
-        .identity
-        .as_deref()
-        .and_then(|identity| config.profiles.get(identity))
-        .map(|profile| &profile.disabled_tools)
-        .filter(|disabled_tools| !disabled_tools.is_empty());
-    let cloned_tools = match profile_disabled_tools {
-        Some(disabled_tools) => config
-            .parent_tools
-            .clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
-                &cwd,
-                config.depth + 1,
-                disabled_tools,
-            ),
-        None => config
-            .parent_tools
-            .clone_for_cwd_with_subagent_depth(&cwd, config.depth + 1),
-    }
-    .and_then(|mut tools| {
-        tools.restrict_to_inspection(task.mode == crate::subagents::SubagentMode::Inspect);
-        let scope = crate::sessions::task_scope::TaskScope::new(&task, &tools)?;
-        crate::sessions::record_session_event(
-            session.as_ref(),
-            &cwd,
-            SessionEventKind::TaskScope,
-            serde_json::to_value(&scope)?,
-        )?;
-        tools.with_task_scope(scope)
-    });
-    let mut tools = match cloned_tools {
-        Ok(tools) => tools,
-        Err(error) => {
-            return finish_failed_subagent(FailedSubagentInput {
-                config,
-                task_activity_id,
-                id,
-                task,
-                cwd,
-                error: error.to_string(),
-                finisher: &finisher,
-                session: session.as_ref(),
-                partial_output: None,
-                usage: None,
-            });
-        }
-    };
-    let child_agent = child_run.agent.clone();
-    let request_agent = if tools.subagents_schema_enabled()
-        && let Some(subagent_profiles_prompt) = &config.subagent_profiles_prompt
-    {
-        child_agent.with_appended_system_prompt(subagent_profiles_prompt)
-    } else {
-        child_agent.clone()
-    };
-    let child_compaction = child_run.compaction.clone();
-    let child_config = SubagentRunConfig {
-        parent_agent: child_agent.clone(),
-        provider: Arc::clone(&child_run.provider),
-        provider_override: config.provider_override.clone(),
-        parent_tools: tools.clone(),
-        parent_cwd: cwd.clone(),
-        cancellation: cancellation.clone(),
-        subagent_controls: config.subagent_controls.clone(),
-        profiles: config.profiles.clone(),
-        subagent_profiles_prompt: if tools.subagents_schema_enabled() {
-            config.subagent_profiles_prompt.clone()
-        } else {
-            None
-        },
-        sessions_root: config.sessions_root.clone(),
-        parent_session_id: None,
-        depth: config.depth + 1,
-        parent_activity_id: Some(task_activity_id.clone()),
-        activity_sender: config.activity_sender.clone(),
-        inherited_hooks: config.inherited_hooks.clone(),
-        semantic_progress_timeout: config.semantic_progress_timeout,
-        schema_validation_max_retries: config.schema_validation_max_retries,
-        compaction: child_compaction.clone(),
-    };
-    tools = tools.with_subagents(move |arguments, context| {
-        let mut config = child_config.clone();
-        config.parent_session_id = context.hook_context.session_id;
-        // Tool execution uses a local activity ID; activity delivery scopes it
-        // through the child sink. Register nested controls under that same ID.
-        config.parent_activity_id =
-            context
-                .parent_activity_id
-                .map(|id| match child_config.parent_activity_id.as_ref() {
-                    Some(parent) if id != *parent && !id.is_path_descendant_of(parent) => {
-                        parent.child(id.as_str())
-                    }
-                    _ => id,
-                });
-        config.activity_sender = context.activity_sender;
-        dispatch_subagents(arguments, config)
-    });
-    let child_hooks = match config.inherited_hooks.as_ref() {
-        Some(hooks) => match hooks.clone_for_cwd(&cwd) {
-            Ok(hooks) => Some(hooks),
-            Err(error) => {
-                return finish_failed_subagent(FailedSubagentInput {
-                    config,
-                    task_activity_id,
-                    id,
-                    task,
-                    cwd,
-                    error: format!("subagent inherited hook setup failed: {error}"),
-                    finisher: &finisher,
-                    session: session.as_ref(),
-                    partial_output: None,
-                    usage: None,
-                });
-            }
-        },
-        None => None,
-    };
     let request_sequence = Arc::new(AtomicU64::new(0));
     let mut child_sink = SubagentActivitySink {
         parent_id: task_activity_id.clone(),
@@ -330,7 +160,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             semantic_progress_timeout: config.semantic_progress_timeout,
             agent_id: task.identity.clone().or_else(|| task.agent.clone()),
             request_sequence: Arc::clone(&request_sequence),
-            compaction: child_compaction.as_ref(),
+            compaction: child_run.compaction.as_ref(),
             auto_compaction_state: &mut auto_compaction_state,
         });
         match run_result {
@@ -428,20 +258,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 };
                 let _ = child_sink.finish_compaction(finish_status);
                 child_sink.finish_assistant(finish_status);
-                let error = error.downcast_ref::<HookPolicyError>().map_or_else(
-                    || error.to_string(),
-                    |hook_error| hook_error.parent_safe_summary().to_string(),
-                );
-                let error = if retryable
-                    && provider_retry_attempt >= SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS
-                {
-                    format!(
-                        "[provider retry exhausted after {} attempts] {error}",
-                        provider_retry_attempt.saturating_add(1)
-                    )
-                } else {
-                    error
-                };
+                let error = subagent_failure_message(&error, retryable, provider_retry_attempt);
                 finisher.finish(config, task_activity_id.clone(), finish_status);
                 let mut result = finish_failed_subagent(FailedSubagentInput {
                     config,
@@ -462,6 +279,241 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     };
     result.changed_files = child_sink.changed_files.into_iter().collect();
     result
+}
+
+/// Borrowed task identity needed while preparing a child run.
+struct ChildRunSetup<'a> {
+    id: &'a str,
+    task: &'a SubagentTask,
+    cwd: &'a Path,
+    config: &'a SubagentRunConfig,
+    task_activity_id: &'a ActivityId,
+    batch_id: &'a ActivityId,
+    finisher: &'a TaskActivityFinisher,
+    reporter: Option<&'a SchedulerTaskReporter>,
+    cancellation: &'a AgentCancellation,
+}
+
+struct PreparedChildRun {
+    run: ChildAgentRun,
+    request_agent: AgentSession,
+    session: Option<Session>,
+    tools: ToolRuntime,
+    hooks: Option<HookRuntime>,
+}
+
+struct ChildSetupFailure {
+    error: String,
+    session: Option<Session>,
+}
+
+impl ChildRunSetup<'_> {
+    /// Resolves the child agent, durable session, tools and hooks before any
+    /// child provider work starts.
+    fn prepare(&self) -> Result<PreparedChildRun, ChildSetupFailure> {
+        let config = self.config;
+        let run = child_agent_for_task(self.task, self.cwd, config).map_err(|error| {
+            ChildSetupFailure {
+                error: error.to_string(),
+                session: None,
+            }
+        })?;
+        self.finisher.try_enrich(config, || ActivityEvent::Started {
+            id: self.task_activity_id.clone(),
+            parent_id: Some(self.batch_id.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: subagent_task_activity_metadata(
+                self.id,
+                self.task,
+                config.depth + 1,
+                Some(&run),
+            ),
+        });
+        let session = self.open_linked_session()?;
+        if let (Some(reporter), Some(session)) = (self.reporter, &session) {
+            reporter.session(session.id().to_string(), session.path().to_path_buf());
+            reporter.progress();
+        }
+        let (tools, request_agent) = match self.child_tools(&run, session.as_ref()) {
+            Ok(tools) => tools,
+            Err(error) => {
+                return Err(ChildSetupFailure {
+                    error: error.to_string(),
+                    session,
+                });
+            }
+        };
+        let hooks = match config.inherited_hooks.as_ref() {
+            Some(hooks) => match hooks.clone_for_cwd(self.cwd) {
+                Ok(hooks) => Some(hooks),
+                Err(error) => {
+                    return Err(ChildSetupFailure {
+                        error: format!("subagent inherited hook setup failed: {error}"),
+                        session,
+                    });
+                }
+            },
+            None => None,
+        };
+        Ok(PreparedChildRun {
+            run,
+            request_agent,
+            session,
+            tools,
+            hooks,
+        })
+    }
+
+    fn open_linked_session(&self) -> Result<Option<Session>, ChildSetupFailure> {
+        let config = self.config;
+        let session = match config.sessions_root.as_ref() {
+            Some(root) => Some(
+                SessionManager::new(root.join("subagents"))
+                    .create()
+                    .and_then(Session::activate)
+                    .map_err(|error| ChildSetupFailure {
+                        error: format!("subagent session creation failed: {error}"),
+                        session: None,
+                    })?,
+            ),
+            None => None,
+        };
+        // Publish the durable edge before any child provider work starts. Nested runs
+        // share the child store, but append their edge to their immediate parent.
+        if let (Some(root), Some(parent_id), Some(child)) =
+            (&config.sessions_root, &config.parent_session_id, &session)
+        {
+            let parent_root = if config.depth == 0 {
+                root.clone()
+            } else {
+                root.join("subagents")
+            };
+            let linked = SessionManager::new(parent_root)
+                .open_existing(parent_id.clone())
+                .and_then(|parent| {
+                    crate::sessions::record_session_event(
+                        Some(&parent),
+                        &config.parent_cwd,
+                        SessionEventKind::SubagentSession,
+                        json!({"session_id": child.id()}),
+                    )
+                });
+            if let Err(error) = linked {
+                return Err(ChildSetupFailure {
+                    error: format!("subagent session linkage failed: {error}"),
+                    session,
+                });
+            }
+        }
+        Ok(session)
+    }
+
+    /// Clones parent tools for the child scope, records the task scope, and
+    /// wires nested subagent dispatch.
+    fn child_tools(
+        &self,
+        run: &ChildAgentRun,
+        session: Option<&Session>,
+    ) -> anyhow::Result<(ToolRuntime, AgentSession)> {
+        let (task, cwd, config) = (self.task, self.cwd, self.config);
+        let profile_disabled_tools = task
+            .identity
+            .as_deref()
+            .and_then(|identity| config.profiles.get(identity))
+            .map(|profile| &profile.disabled_tools)
+            .filter(|disabled_tools| !disabled_tools.is_empty());
+        let mut tools = match profile_disabled_tools {
+            Some(disabled_tools) => config
+                .parent_tools
+                .clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
+                    cwd,
+                    config.depth + 1,
+                    disabled_tools,
+                ),
+            None => config
+                .parent_tools
+                .clone_for_cwd_with_subagent_depth(cwd, config.depth + 1),
+        }?;
+        tools.restrict_to_inspection(task.mode == crate::subagents::SubagentMode::Inspect);
+        let scope = crate::sessions::task_scope::TaskScope::new(task, &tools)?;
+        crate::sessions::record_session_event(
+            session,
+            cwd,
+            SessionEventKind::TaskScope,
+            serde_json::to_value(&scope)?,
+        )?;
+        let tools = tools.with_task_scope(scope)?;
+        let child_agent = run.agent.clone();
+        let request_agent = if tools.subagents_schema_enabled()
+            && let Some(subagent_profiles_prompt) = &config.subagent_profiles_prompt
+        {
+            child_agent.with_appended_system_prompt(subagent_profiles_prompt)
+        } else {
+            child_agent.clone()
+        };
+        let child_config = SubagentRunConfig {
+            parent_agent: child_agent,
+            provider: Arc::clone(&run.provider),
+            provider_override: config.provider_override.clone(),
+            parent_tools: tools.clone(),
+            parent_cwd: cwd.to_path_buf(),
+            cancellation: self.cancellation.clone(),
+            subagent_controls: config.subagent_controls.clone(),
+            profiles: config.profiles.clone(),
+            subagent_profiles_prompt: if tools.subagents_schema_enabled() {
+                config.subagent_profiles_prompt.clone()
+            } else {
+                None
+            },
+            sessions_root: config.sessions_root.clone(),
+            parent_session_id: None,
+            depth: config.depth + 1,
+            parent_activity_id: Some(self.task_activity_id.clone()),
+            activity_sender: config.activity_sender.clone(),
+            inherited_hooks: config.inherited_hooks.clone(),
+            semantic_progress_timeout: config.semantic_progress_timeout,
+            schema_validation_max_retries: config.schema_validation_max_retries,
+            compaction: run.compaction.clone(),
+        };
+        let tools = tools.with_subagents(move |arguments, context| {
+            let mut config = child_config.clone();
+            config.parent_session_id = context.hook_context.session_id;
+            // Tool execution uses a local activity ID; activity delivery scopes it
+            // through the child sink. Register nested controls under that same ID.
+            config.parent_activity_id = context.parent_activity_id.map(|id| {
+                match child_config.parent_activity_id.as_ref() {
+                    Some(parent) if id != *parent && !id.is_path_descendant_of(parent) => {
+                        parent.child(id.as_str())
+                    }
+                    _ => id,
+                }
+            });
+            config.activity_sender = context.activity_sender;
+            dispatch_subagents(arguments, config)
+        });
+        Ok((tools, request_agent))
+    }
+}
+
+/// Parent-safe failure text; hook policy errors expose only their summary.
+fn subagent_failure_message(
+    error: &anyhow::Error,
+    retryable: bool,
+    provider_retry_attempt: u64,
+) -> String {
+    let error = error.downcast_ref::<HookPolicyError>().map_or_else(
+        || error.to_string(),
+        |hook_error| hook_error.parent_safe_summary().to_string(),
+    );
+    if retryable && provider_retry_attempt >= SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS {
+        format!(
+            "[provider retry exhausted after {} attempts] {error}",
+            provider_retry_attempt.saturating_add(1)
+        )
+    } else {
+        error
+    }
 }
 
 #[derive(Default)]
