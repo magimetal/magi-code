@@ -101,35 +101,36 @@
                     </div>
                     <p class="tui-invitation">Type a prompt below to begin.</p>
                   </div>
+                  <div class="tui-transcript"></div>
                 </div>
                 <div class="tui-sidebar">
                   <section class="tui-panel" aria-labelledby="tui-activity-title">
                     <h2 class="tui-panel-title" id="tui-activity-title">Activity Tree</h2>
-                    <p>No activity yet. Type a prompt below.</p>
+                    <p class="tui-activity-body">No activity yet. Type a prompt below.</p>
                     <div class="tui-scrollbar" aria-hidden="true"><span>↑</span><i></i><span>↓</span></div>
                   </section>
                   <section class="tui-panel" aria-labelledby="tui-files-title">
                     <h2 class="tui-panel-title" id="tui-files-title">Session files <span class="tui-file-key">· <span class="tui-accent">R read</span> <span class="tui-yellow">E edited</span></span></h2>
-                    <p>No recorded file activity.</p>
+                    <p class="tui-files-body">No recorded file activity.</p>
                     <div class="tui-scrollbar" aria-hidden="true"><span>↑</span><i></i><span>↓</span></div>
                   </section>
                 </div>
                 <div class="tui-tabs" role="group" aria-label="Panel tabs, Activity selected">
-                  <div class="tui-tab tui-tab-active"><span class="tui-tab-label">Activity</span></div>
+                  <div class="tui-tab tui-tab-active" data-tab="activity"><span class="tui-tab-label">Activity</span></div>
+                  <div class="tui-tab tui-tab-diff" data-tab="diff"><span class="tui-tab-badge tui-accent" aria-hidden="true" hidden>●</span><span class="tui-tab-label">Diff</span></div>
                   <div class="tui-tab"><span class="tui-tab-label">Summary</span></div>
-                  <div class="tui-tab"><span class="tui-tab-label">Diff</span></div>
                 </div>
               </div>
               <div class="tui-prompt" role="group" aria-label="Empty prompt, Mission Control ready">
-                <div class="tui-prompt-top"><b class="tui-accent">Mission Control ready</b><span class="tui-rule" aria-hidden="true"></span><span>Codex 82/100%(w) • <span class="tui-dim">[Alt-M]</span> openai-codex/gpt-6-astra <span class="tui-dim">[Alt-T]</span> (XHigh) • <span class="tui-dim">[Alt-P]</span> Agent: None</span></div>
-                <span class="tui-cursor" aria-hidden="true"></span>
-                <div class="tui-prompt-bottom"><span>Session: 0m00s • <span class="tui-cyan">0(in)</span> <span class="tui-accent">0(out)</span> <span class="tui-green">—(cache)</span> • Current Ctx: 0% [.........] 272k • <span class="tui-cyan">Compact at 80%</span></span><span class="tui-rule" aria-hidden="true"></span><span class="tui-accent">MAGI-CODE v0.81.0</span></div>
+                <div class="tui-prompt-top"><span class="tui-prompt-status"><b class="tui-accent">Mission Control ready</b></span><span class="tui-rule" aria-hidden="true"></span><span>Codex 82/100%(w) • <span class="tui-dim">[Alt-M]</span> openai-codex/gpt-6-astra <span class="tui-dim">[Alt-T]</span> (XHigh) • <span class="tui-dim">[Alt-P]</span> Agent: None</span></div>
+                <div class="tui-prompt-line"><span class="tui-prompt-text"></span><span class="tui-cursor" aria-hidden="true"></span></div>
+                <div class="tui-prompt-bottom"><span class="tui-prompt-usage">Session: 0m00s • <span class="tui-cyan">0(in)</span> <span class="tui-accent">0(out)</span> <span class="tui-green">—(cache)</span> • Current Ctx: 0% [..........] 272k • <span class="tui-cyan">Compact at 80%</span></span><span class="tui-rule" aria-hidden="true"></span><span class="tui-accent">MAGI-CODE v0.81.0</span></div>
               </div>
             </div>
           </div>
           <figcaption>
             <span>Follow the white rabbit, but take your time.</span>
-            <span>Welcome screen · HTML / CSS</span>
+            <span class="tui-demo-caption">Welcome screen · HTML / CSS</span>
             <label class="tui-shimmer-control"><input id="pause-motion" class="tui-shimmer-toggle" type="checkbox"> Pause motion</label>
           </figcaption>
         </figure>

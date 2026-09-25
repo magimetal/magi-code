@@ -35,6 +35,472 @@
     for (const item of items) observer.observe(item);
   }
 
+  // Synthetic session played in the hero terminal. Runs only while the terminal is on screen,
+  // the tab is visible, motion is allowed, and "Pause motion" is off. Without JS the welcome stays.
+  // Card titles follow src/tui/transcript_cards: "Agent …" while streaming, "Reasoning", "Tool • exit N".
+  const DEMO_SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+  const DEMO_START_SECONDS = 12 * 3600 + 3 * 60 + 4;
+  // Files the session touches. Edits and writes feed the Diff tab (src/tui/diff/render.rs).
+  const DEMO_SOURCES = {
+    "src/session.ts": [
+      "import { readSession } from \"./store\";",
+      "",
+      "export const SESSION_TTL = 30 * 60 * 1000;",
+      "",
+      "export function loadSession(id: string) {",
+      "  return load(id);",
+      "}",
+      "",
+      "function load(id: string) {",
+      "  return readSession(id) ?? null;",
+      "}",
+      "",
+      "function loadSaved(id: string, now = Date.now()) {",
+      "  const session = readSession(id);",
+      "  if (!session || session.expiresAt <= now) return null;",
+      "  return session;",
+      "}",
+    ],
+    "tests/session.test.ts": [
+      "import { test, expect } from \"vitest\";",
+      "import { loadSession, SESSION_TTL } from \"../src/session\";",
+      "import { saveSession } from \"../src/store\";",
+      "import { fixedClock } from \"./clock\";",
+      "",
+      "const now = Date.parse(\"2026-01-01T00:00:00Z\");",
+      "",
+      "test(\"restores saved sessions\", () => {",
+      "  saveSession({ id: \"a41f\", expiresAt: now + SESSION_TTL });",
+      "  expect(loadSession(\"a41f\")?.id).toBe(\"a41f\");",
+      "});",
+      "",
+      "test(\"rejects expired sessions\", () => {",
+      "  saveSession({ id: \"a41f\", expiresAt: now + SESSION_TTL });",
+      "  const clock = fixedClock(now);",
+      "  clock.install();",
+      "  expect(loadSession(\"a41f\")).toBeNull();",
+      "});",
+    ],
+  };
+  const DEMO_RELOAD_TEST = [
+    "import { test } from \"vitest\";",
+    "import request from \"supertest\";",
+    "import { createApp } from \"../src/app\";",
+    "import { SESSION_TTL } from \"../src/session\";",
+    "import { saveSession } from \"../src/store\";",
+    "",
+    "test(\"reload returns 401 for expired session\", async () => {",
+    "  saveSession({ id: \"b7c2\", expiresAt: Date.now() - SESSION_TTL });",
+    "  await request(createApp())",
+    "    .get(\"/session/reload\")",
+    "    .set(\"Cookie\", [\"sid=b7c2\"])",
+    "    .expect(401);",
+    "});",
+  ];
+  const DEMO_TURNS = [
+    {
+      prompt: "Expired sessions still restore after reload. Fix it and run the tests.",
+      steps: [
+        { reasoning: "Restore probably skips the expiry check. Find every place that loads a session." },
+        { tool: "grep loadSession src", title: "Grep • 3 matches", ms: 900, body: "src/routes.ts:12   loadSession(req.params.id)\nsrc/session.ts:5   export function loadSession(id: string) {\nsrc/session.ts:13  function loadSaved(id: string, now = Date.now()) {" },
+        { tool: "read src/session.ts, src/routes.ts", title: "Read • 2 resources", ms: 1100, files: [["src/session.ts", "R"], ["src/routes.ts", "R"]], body: "src/session.ts · 17 lines\nsrc/routes.ts · 18 lines" },
+        { reasoning: "loadSession() calls load(id), which ignores expiresAt. loadSaved(id) already checks it, so route through that." },
+        { tool: "hash_edit src/session.ts", title: "Hash Edit • +1 −1", ms: 1000, files: [["src/session.ts", "E"]], edit: ["src/session.ts", "  return load(id);", "  return loadSaved(id);"], body: [["Updated src/session.ts\n"], ["-  return load(id);\n", "tui-removed"], ["+  return loadSaved(id);", "tui-added"]] },
+        { tool: "bash npm test", title: "Bash • exit 1", ms: 2400, failed: true, body: "npm test\n✓ restores saved sessions\n✗ rejects expired sessions\n  expected null, received Session { id: \"a41f\" }\n1 passed, 1 failed" },
+        { reasoning: "The code is right now. The expiry test starts its clock inside the TTL, so the session never expires. Fix the fixture." },
+        { tool: "read tests/session.test.ts", title: "Read", ms: 900, files: [["tests/session.test.ts", "R"]], body: "tests/session.test.ts · 18 lines" },
+        { tool: "hash_edit tests/session.test.ts", title: "Hash Edit • +1 −1", ms: 1000, files: [["tests/session.test.ts", "E"]], edit: ["tests/session.test.ts", "  const clock = fixedClock(now);", "  const clock = fixedClock(now + SESSION_TTL + 1);"], body: [["Updated tests/session.test.ts\n"], ["-  const clock = fixedClock(now);\n", "tui-removed"], ["+  const clock = fixedClock(now + SESSION_TTL + 1);", "tui-added"]] },
+        { tool: "bash npm test", title: "Bash • exit 0", ms: 2200, body: "npm test\n✓ restores saved sessions\n✓ rejects expired sessions\n2 tests passed" },
+        { agent: "Fixed. loadSession() now calls loadSaved(id), which rejects sessions past expiresAt.\n\nThe expiry test could never fail: its clock started inside the TTL. It now starts past it.\n\nTests: 2 passed." },
+      ],
+    },
+    {
+      prompt: "Add a test for the reload route too.",
+      steps: [
+        { reasoning: "Cover the route itself: reloading with an expired session id should return 401. Load the project's testing skill first." },
+        { tool: "read skill://api-testing", title: "Read", ms: 800, body: "skill://api-testing · SKILL.md · 64 lines\nRoute tests: supertest against createApp(), no live server." },
+        { reasoning: "The skill wants supertest. Check how it sends a session cookie." },
+        { tool: "web search supertest send cookie header", title: "Web Search", ms: 1800, body: "supertest send cookie header\n5 results\n1. supertest README · .set(\"Cookie\", [\"sid=…\"])\n2. Testing Express sessions with supertest" },
+        { tool: "read src/routes.ts", title: "Read", ms: 800, files: [["src/routes.ts", "R"]], body: "src/routes.ts · 18 lines" },
+        { tool: "write tests/reload.test.ts", title: `Write • ${DEMO_RELOAD_TEST.join("\n").length + 1} bytes`, ms: 1100, files: [["tests/reload.test.ts", "W"]], write: ["tests/reload.test.ts", DEMO_RELOAD_TEST], body: "Wrote tests/reload.test.ts" },
+        { tool: "bash npm test", title: "Bash • exit 0", ms: 2200, body: "npm test\n✓ restores saved sessions\n✓ rejects expired sessions\n✓ reload returns 401 for expired session\n3 tests passed" },
+        { tool: "bash npm run lint", title: "Bash • exit 0", ms: 1500, body: "npm run lint\nNo problems found." },
+        { agent: "Added tests/reload.test.ts, following the api-testing skill. It reloads with an expired session cookie through supertest and expects 401.\n\nAll 3 tests pass and lint is clean." },
+      ],
+    },
+  ];
+
+  function setupSessionDemo() {
+    const screen = document.querySelector(".tui-screen");
+    const transcript = screen?.querySelector(".tui-transcript");
+    const promptText = screen?.querySelector(".tui-prompt-text");
+    const status = screen?.querySelector(".tui-prompt-status");
+    const usage = screen?.querySelector(".tui-prompt-usage");
+    const activityEmpty = screen?.querySelector(".tui-activity-body");
+    const filesEmpty = screen?.querySelector(".tui-files-body");
+    if (!transcript || !promptText || !status || !usage || !activityEmpty || !filesEmpty) return;
+    if (!("IntersectionObserver" in window)) return;
+
+    const pause = document.querySelector("input#pause-motion");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const initialStatus = status.innerHTML;
+    const initialUsage = usage.innerHTML;
+    const activityList = el("ul", "tui-activity-list");
+    const filesTree = el("pre", "tui-files-tree");
+    activityEmpty.after(activityList);
+    filesEmpty.after(filesTree);
+
+    // Diff view: Files · Original · Diff (old → new), shown in place of transcript and sidebar.
+    const tabGroup = screen.querySelector(".tui-tabs");
+    const diffView = el("div", "tui-diff");
+    const diffPane = (title) => {
+      const pane = el("section", "tui-diff-pane");
+      const lines = el("pre", "tui-diff-lines");
+      pane.append(el("h3", "tui-panel-title", title), lines);
+      diffView.append(pane);
+      return lines;
+    };
+    const diffFiles = diffPane("Files · /repo");
+    const diffOriginal = diffPane("Original");
+    const diffChanged = diffPane("Diff (old → new)");
+    diffFiles.parentElement.append(el("span", "tui-diff-refresh", "[Refresh · F5]"));
+    tabGroup.before(diffView);
+
+    // Activity and Diff become real buttons only when JS runs; Summary stays static.
+    const tabButtons = {};
+    for (const tab of tabGroup.querySelectorAll("[data-tab]")) {
+      const button = el("button", tab.className);
+      button.type = "button";
+      button.append(...tab.childNodes);
+      tab.replaceWith(button);
+      tabButtons[tab.dataset.tab] = button;
+      button.addEventListener("click", () => showTab(tab.dataset.tab));
+    }
+    const diffBadge = tabButtons.diff.querySelector(".tui-tab-badge");
+    let activeTab = "activity";
+    let unseenChanges = false;
+    let selectedPath = null;
+
+    let onScreen = false;
+    let resume = null;
+    let spinnerFrame = 0;
+    let session = null;
+
+    const running = () => onScreen && !document.hidden && !pause?.checked && !reducedMotion.matches;
+    const reconcile = () => {
+      if (running() && resume) { resume(); resume = null; }
+    };
+
+    // Waits `ms` of unpaused time, so pausing freezes the session mid-step.
+    async function wait(ms) {
+      while (ms > 0) {
+        if (!running()) await new Promise((resolve) => { resume = resolve; });
+        const slice = Math.min(ms, 83);
+        await new Promise((resolve) => setTimeout(resolve, slice));
+        ms -= slice;
+        if (session) session.elapsedMs += slice;
+      }
+    }
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text) node.textContent = text;
+      return node;
+    }
+
+    function spinner() {
+      return el("span", "tui-cyan tui-spinner", DEMO_SPINNER[spinnerFrame]);
+    }
+
+    function clockTime() {
+      const total = DEMO_START_SECONDS + Math.floor(session.elapsedMs / 1000);
+      return [3600, 60, 1].map((unit, index) => String(Math.floor(total / unit) % (index ? 60 : 24)).padStart(2, "0")).join(":");
+    }
+
+    function scrollTranscript() {
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+
+    function formatTokens(count) {
+      return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+    }
+
+    function renderUsage() {
+      const seconds = Math.floor(session.elapsedMs / 1000);
+      const percent = Math.round((session.tokensIn / 272000) * 100);
+      const bar = [...Array(10)].map((_, cell) => (cell < Math.round(percent / 10) ? "#" : cell === 8 ? "|" : ".")).join("");
+      usage.replaceChildren(
+        `Session: ${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s • `,
+        el("span", "tui-cyan", `${formatTokens(session.tokensIn)}(in)`), " ",
+        el("span", "tui-accent", `${formatTokens(session.tokensOut)}(out)`), " ",
+        el("span", "tui-green", session.tokensIn && session.tokensCached ? `${Math.round((session.tokensCached / session.tokensIn) * 100)}%(cache)` : "—(cache)"),
+        ` • Current Ctx: ${percent}% [${bar}] 272k • `,
+        el("span", "tui-cyan", "Compact at 80%"),
+      );
+    }
+
+    // Session files pane: one level of folders, colored by strongest flag (E > W > R).
+    function renderFiles() {
+      const paths = [...session.files.keys()].sort();
+      const folders = [...new Set(paths.map((path) => path.split("/")[0]))];
+      filesTree.replaceChildren();
+      folders.forEach((folder, folderIndex) => {
+        const lastFolder = folderIndex === folders.length - 1;
+        if (folderIndex) filesTree.append("\n");
+        filesTree.append(`${lastFolder ? "└── " : "├── "}${folder}/`);
+        const children = paths.filter((path) => path.startsWith(`${folder}/`));
+        children.forEach((path, index) => {
+          const flags = session.files.get(path);
+          const color = flags.includes("E") ? "tui-yellow" : flags.includes("W") ? "tui-green" : "tui-accent";
+          const branch = `${lastFolder ? "    " : "│   "}${index === children.length - 1 ? "└── " : "├── "}`;
+          filesTree.append("\n", el("span", color, `${branch}${path.slice(folder.length + 1)} ${flags.join(" ")}`));
+        });
+      });
+      filesEmpty.hidden = paths.length > 0;
+    }
+
+    function addTokens(tokensIn, tokensOut, tokensCached) {
+      session.tokensIn += tokensIn;
+      session.tokensOut += tokensOut;
+      session.tokensCached += tokensCached;
+      renderUsage();
+    }
+
+    function reset() {
+      session = { elapsedMs: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, files: new Map(), changes: new Map() };
+      screen.classList.remove("is-simulating");
+      transcript.replaceChildren();
+      activityList.replaceChildren();
+      filesTree.replaceChildren();
+      activityEmpty.hidden = false;
+      filesEmpty.hidden = false;
+      promptText.textContent = "";
+      status.innerHTML = initialStatus;
+      usage.innerHTML = initialUsage;
+      unseenChanges = false;
+      renderTabs();
+      renderDiff();
+    }
+
+    function showTab(name) {
+      activeTab = name;
+      if (name === "diff") unseenChanges = false;
+      screen.classList.toggle("is-diff", name === "diff");
+      renderTabs();
+      renderDiff();
+    }
+
+    // The ● badge marks unseen changes while another tab is active (src/tui/render/mod.rs).
+    function renderTabs() {
+      for (const [name, button] of Object.entries(tabButtons)) {
+        button.classList.toggle("tui-tab-active", name === activeTab);
+        button.setAttribute("aria-pressed", String(name === activeTab));
+      }
+      diffBadge.hidden = !unseenChanges || activeTab === "diff";
+      tabButtons.diff.setAttribute("aria-label", diffBadge.hidden ? "Diff" : "Diff, changed");
+      tabGroup.setAttribute("aria-label", `Panel tabs, ${activeTab === "diff" ? "Diff" : "Activity"} selected`);
+    }
+
+    // Whole-file rows, context included; removals precede additions (similar::iter_all_changes).
+    function diffRows(before, after) {
+      const common = Array.from({ length: before.length + 1 }, () => new Array(after.length + 1).fill(0));
+      for (let i = before.length - 1; i >= 0; i--) {
+        for (let j = after.length - 1; j >= 0; j--) {
+          common[i][j] = before[i] === after[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+        }
+      }
+      const rows = [];
+      let i = 0;
+      let j = 0;
+      while (i < before.length || j < after.length) {
+        if (i < before.length && j < after.length && before[i] === after[j]) rows.push({ prefix: " ", old: ++i, new: ++j, text: after[j - 1] });
+        else if (j >= after.length || (i < before.length && common[i + 1][j] >= common[i][j + 1])) rows.push({ prefix: "-", old: ++i, text: before[i - 1] });
+        else rows.push({ prefix: "+", new: ++j, text: after[j - 1] });
+      }
+      return rows;
+    }
+
+    function sourceLine(gutter, text, className) {
+      const row = el("span", className);
+      row.append(el("span", className ? "" : "tui-dim", gutter), text);
+      return row;
+    }
+
+    function renderDiff() {
+      const paths = [...session.changes.keys()].sort();
+      diffFiles.replaceChildren();
+      diffOriginal.replaceChildren();
+      diffChanged.replaceChildren();
+      if (!paths.length) {
+        diffOriginal.textContent = "No working-tree changes";
+        return;
+      }
+      if (!paths.includes(selectedPath)) selectedPath = paths[0];
+      let folder = null;
+      for (const path of paths) {
+        const [dir, name] = path.split("/");
+        if (dir !== folder) diffFiles.append(el("span", "", `${dir}/`));
+        folder = dir;
+        const { flag } = session.changes.get(path);
+        const color = flag === "W" ? "tui-green" : "tui-yellow";
+        const row = el("button", "tui-diff-file");
+        row.type = "button";
+        row.append(el("b", color, `${flag} `), el("span", path === selectedPath ? "tui-diff-selected" : color, `  ${name}`));
+        row.addEventListener("click", () => { selectedPath = path; renderDiff(); });
+        diffFiles.append(row);
+      }
+      const { original, current } = session.changes.get(selectedPath);
+      const rows = diffRows(original, current);
+      const removed = new Set(rows.filter((row) => row.prefix === "-").map((row) => row.old));
+      const oldDigits = String(Math.max(original.length, 1)).length;
+      const newDigits = String(Math.max(current.length, 1)).length;
+      original.forEach((text, index) => {
+        diffOriginal.append(sourceLine(`${String(index + 1).padStart(oldDigits)} `, text, removed.has(index + 1) ? "tui-removed" : ""));
+      });
+      for (const row of rows) {
+        const gutter = `${String(row.old ?? "").padStart(oldDigits)} ${String(row.new ?? "").padStart(newDigits)}${row.prefix}`;
+        diffChanged.append(sourceLine(gutter, row.text, { "+": "tui-added", "-": "tui-removed" }[row.prefix] ?? ""));
+      }
+    }
+
+    function recordChange(path, change) {
+      session.changes.set(path, change);
+      unseenChanges = activeTab !== "diff";
+      renderTabs();
+      renderDiff();
+    }
+
+    // Transcript card: header band (title left, time right) over a body band.
+    function addCard(kind, title) {
+      const card = el("div", `tui-band tui-band-${kind}`);
+      const header = el("div", "tui-band-header");
+      const label = el("span", "", title);
+      header.append(label, el("span", "tui-dim", clockTime()));
+      const body = el("pre", "tui-band-body");
+      card.append(header, body);
+      transcript.append(card);
+      scrollTranscript();
+      return { label, body };
+    }
+
+    async function streamText(node, text, msPerWord) {
+      for (const word of text.split(/(?<=\s)/)) {
+        node.append(word);
+        scrollTranscript();
+        await wait(msPerWord);
+      }
+    }
+
+    function addUserCard(text) {
+      const card = el("div", "tui-user");
+      card.append(el("span", "tui-dim", `${clockTime()} | `), `User: ${text}`);
+      transcript.append(card);
+      scrollTranscript();
+    }
+
+    async function runReasoning(text) {
+      const { body } = addCard("reasoning", "Reasoning");
+      await streamText(body, text, 60);
+      addTokens(0, 70, 0);
+      await wait(400);
+    }
+
+    async function runAgent(text) {
+      const { label, body } = addCard("agent", "Agent …");
+      await streamText(body, text, 75);
+      label.textContent = "Agent";
+      addTokens(9600, 220, 8400);
+    }
+
+    async function runTool(step) {
+      const headerIcon = spinner();
+      const { label } = addCard("tool", "");
+      const body = label.closest(".tui-band").querySelector(".tui-band-body");
+      label.replaceChildren(headerIcon, ` ${step.title.split(" • ")[0]}`);
+
+      const rowIcon = spinner();
+      const row = el("li");
+      row.append(el("span", "tui-dim", `${clockTime()} •`), " ", rowIcon, ` ${step.tool}`);
+      activityList.append(row);
+      activityEmpty.hidden = true;
+
+      await wait(step.ms);
+      const parts = typeof step.body === "string" ? [[step.body]] : step.body;
+      for (const [text, className] of parts) body.append(className ? el("span", className, text) : text);
+      label.lastChild.textContent = ` ${step.title}`;
+      for (const icon of [headerIcon, rowIcon]) {
+        icon.className = step.failed ? "tui-removed" : "tui-success";
+        icon.textContent = step.failed ? "✗" : "✓";
+      }
+      for (const [path, flag] of step.files ?? []) {
+        const flags = session.files.get(path) ?? [];
+        if (!flags.includes(flag)) session.files.set(path, [...flags, flag]);
+      }
+      if (step.files) renderFiles();
+      if (step.edit) {
+        const [path, from, to] = step.edit;
+        const change = session.changes.get(path) ?? { flag: "E", original: DEMO_SOURCES[path], current: DEMO_SOURCES[path] };
+        recordChange(path, { ...change, current: change.current.map((line) => (line === from ? to : line)) });
+      }
+      if (step.write) recordChange(step.write[0], { flag: "W", original: [], current: step.write[1] });
+      addTokens(2400, 90, 2000);
+      scrollTranscript();
+      await wait(450);
+    }
+
+    async function typePrompt(text) {
+      for (const character of text) {
+        promptText.textContent += character;
+        await wait(character === " " ? 70 : 38);
+      }
+      await wait(600);
+      promptText.textContent = "";
+    }
+
+    async function play() {
+      reset();
+      await wait(1800);
+      for (const [turnIndex, turn] of DEMO_TURNS.entries()) {
+        await typePrompt(turn.prompt);
+        screen.classList.add("is-simulating");
+        addUserCard(turn.prompt);
+        status.replaceChildren(spinner(), " working ", el("span", "tui-dim", "[Alt-C]"), " to cancel");
+        addTokens(turnIndex ? 14800 : 9800, 0, turnIndex ? 13600 : 0);
+        await wait(1000);
+        for (const step of turn.steps) {
+          if (step.reasoning) await runReasoning(step.reasoning);
+          else if (step.agent) await runAgent(step.agent);
+          else await runTool(step);
+        }
+        status.replaceChildren(el("b", "tui-accent tui-run-complete", "run complete"));
+        if (turnIndex < DEMO_TURNS.length - 1) await wait(2500);
+      }
+    }
+
+    // One shared ticker animates every spinner and the session clock.
+    setInterval(() => {
+      if (!running() || !screen.classList.contains("is-simulating")) return;
+      spinnerFrame = (spinnerFrame + 1) % DEMO_SPINNER.length;
+      for (const node of screen.querySelectorAll(".tui-spinner")) node.textContent = DEMO_SPINNER[spinnerFrame];
+      renderUsage();
+    }, 83);
+
+    new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      reconcile();
+    }, { threshold: 0.2 }).observe(screen);
+    pause?.addEventListener("change", reconcile);
+    document.addEventListener("visibilitychange", reconcile);
+    reducedMotion.addEventListener?.("change", reconcile);
+
+    screen.setAttribute("aria-label", "Mission Control, simulated session with synthetic content");
+    const caption = document.querySelector(".tui-demo-caption");
+    if (caption) caption.textContent = "Simulated session · synthetic content";
+
+    play();
+  }
+
   // Camera stops along the page. Each stage is fully active when its element sits near the upper third of the viewport.
   const GALAXY_STAGES = [
     // Hero: tilted wide shot framed behind the terminal.
@@ -511,6 +977,7 @@ void main() {
 
   function init() {
     setupCopy();
+    setupSessionDemo();
     const galaxy = setupGalaxy();
     setupReveals(galaxy?.pulse);
   }

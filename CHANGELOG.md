@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Replace the website's hero-only Canvas2D particle field with a page-wide WebGL2 spiral galaxy whose camera moves through five scroll stages (hero, Activity Tree, diff review, agents, install), with section-entrance pulses, pointer tilt, adaptive quality, and translucent cards; soft text backings and a headline drop shadow keep copy readable. Pause motion, reduced motion, and forced colors still freeze, still, or hide it.
+- Play a synthetic session once in the website's hero Mission Control replica: prompt typing, transcript cards, Activity Tree, Session files, status, and usage, ending on `run complete`. Rail tabs follow the TUI order (Activity, Diff, Summary); Activity and Diff are clickable. Session edits populate a Diff view mirroring the TUI (Files, Original, and whole-file Diff columns), and the Diff tab shows a `●` badge until opened. Reduced motion and no-JavaScript keep the static welcome screen.
 
 ## [0.90.5] - 2026-09-24
 
