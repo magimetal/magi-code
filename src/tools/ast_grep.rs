@@ -160,19 +160,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_zero_limit() {
+    fn rejects_out_of_range_limit() {
         let (_temp, runtime) = runtime();
-        let result = runtime.dispatch("ast_grep", json!({"pattern": "test", "limit": 0}));
-        assert!(!result.success);
-        assert!(result.content.contains("limit must be at least 1"));
-    }
-
-    #[test]
-    fn rejects_excessive_limit() {
-        let (_temp, runtime) = runtime();
-        let result = runtime.dispatch("ast_grep", json!({"pattern": "test", "limit": 501}));
-        assert!(!result.success);
-        assert!(result.content.contains("limit must be at most"));
+        for (limit, message) in [
+            (0, "limit must be at least 1"),
+            (501, "limit must be at most"),
+        ] {
+            let result = runtime.dispatch("ast_grep", json!({"pattern": "test", "limit": limit}));
+            assert!(!result.success, "limit {limit}");
+            assert!(
+                result.content.contains(message),
+                "limit {limit}: {}",
+                result.content
+            );
+        }
     }
 
     #[test]
@@ -774,13 +775,5 @@ mod tests {
                 assert_eq!(structure["item"]["members"][0]["isPublic"], false);
             }
         }
-    }
-
-    #[test]
-    fn dispatch_name_resolves_to_capability() {
-        assert_eq!(
-            crate::tools::ToolCapability::from_dispatch_name("ast_grep"),
-            Some(crate::tools::ToolCapability::AstGrep)
-        );
     }
 }

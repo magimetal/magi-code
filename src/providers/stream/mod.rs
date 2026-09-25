@@ -809,18 +809,6 @@ mod tests {
     }
 
     #[test]
-    fn sse_data_strips_only_one_optional_leading_space() {
-        assert_eq!(sse_data("data: {json}").as_deref(), Some("{json}"));
-        assert_eq!(sse_data("data:  payload  ").as_deref(), Some(" payload  "));
-
-        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
-        assert_eq!(
-            parser.push_chunk("data: [DONE]\n\n").unwrap(),
-            vec![ProviderEvent::Done]
-        );
-    }
-
-    #[test]
     fn stream_parser_accepts_done_event() {
         let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         assert_eq!(

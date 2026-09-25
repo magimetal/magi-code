@@ -164,22 +164,15 @@ mod tests {
     }
 
     #[test]
-    fn jsonrpc_message_rejects_wrong_version() {
-        let error = serde_json::from_value::<JsonRpcMessage>(json!({
-            "jsonrpc":"1.0","id":1,"result":{}
-        }))
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("jsonrpc"), "{error}");
-    }
-
-    #[test]
-    fn jsonrpc_message_rejects_missing_version() {
-        let error = serde_json::from_value::<JsonRpcMessage>(json!({
-            "id":1,"result":{}
-        }))
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("jsonrpc"), "{error}");
+    fn jsonrpc_message_rejects_wrong_or_missing_version() {
+        for message in [
+            json!({"jsonrpc":"1.0","id":1,"result":{}}),
+            json!({"id":1,"result":{}}),
+        ] {
+            let error = serde_json::from_value::<JsonRpcMessage>(message.clone())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("jsonrpc"), "{message}: {error}");
+        }
     }
 }

@@ -576,113 +576,72 @@ mod tests {
     }
 
     #[test]
-    fn codex_credential_from_store_refreshes_empty_access_and_persists_returned_token() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
-        stored_auth.providers.insert(
-            OPENAI_CODEX_PROVIDER.to_string(),
-            AuthProviderRecord::OAuth {
-                access: String::new(),
-                refresh: Some("stored-refresh".into()),
-                expires: Some(Utc::now().timestamp() + 3600),
-                account_id: Some("old-acct".into()),
-            },
-        );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+    fn codex_credential_from_store_refreshes_empty_or_expired_access_and_persists_returned_token() {
+        for (stored_access, stored_expires) in [
+            (String::new(), Utc::now().timestamp() + 3600),
+            ("expired-access".to_string(), 1),
+        ] {
+            let temp = TempDir::new().unwrap();
+            let paths = McPaths::from_root(temp.path().join("mc"));
+            let mut stored_auth = crate::config::Auth::default();
+            stored_auth.providers.insert(
+                OPENAI_CODEX_PROVIDER.to_string(),
+                AuthProviderRecord::OAuth {
+                    access: stored_access.clone(),
+                    refresh: Some("stored-refresh".into()),
+                    expires: Some(stored_expires),
+                    account_id: Some("old-acct".into()),
+                },
+            );
+            crate::config::write_auth(&paths, &stored_auth).unwrap();
 
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let calls_for_exchange = std::sync::Arc::clone(&calls);
-        let credential = codex_credential_from_store_with_exchange(&paths, |refresh| {
-            calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            assert_eq!(refresh, "stored-refresh");
-            Ok(NormalizedToken {
-                access: "new-access".into(),
-                refresh: None,
-                expires: Some(4102444800),
-                account_id: "new-acct".into(),
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let calls_for_exchange = std::sync::Arc::clone(&calls);
+            let credential = codex_credential_from_store_with_exchange(&paths, |refresh| {
+                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(refresh, "stored-refresh");
+                Ok(NormalizedToken {
+                    access: "new-access".into(),
+                    refresh: None,
+                    expires: Some(4102444800),
+                    account_id: "new-acct".into(),
+                })
             })
-        })
-        .unwrap();
+            .unwrap();
 
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(
-            credential,
-            ProviderCredential::OAuth {
-                access: "new-access".into(),
-                account_id: Some("new-acct".into()),
-            }
-        );
-        assert!(AuthState::for_provider(OPENAI_CODEX_PROVIDER, Some(&credential)).is_ready());
-        let stored_auth = crate::config::read_auth(&paths).unwrap();
-        let Some(AuthProviderRecord::OAuth {
-            access,
-            refresh,
-            expires,
-            account_id,
-        }) = stored_auth.providers.get(OPENAI_CODEX_PROVIDER)
-        else {
-            panic!("missing codex oauth record")
-        };
-        assert_eq!(access, "new-access");
-        assert_eq!(refresh.as_deref(), Some("stored-refresh"));
-        assert_eq!(*expires, Some(4102444800));
-        assert_eq!(account_id.as_deref(), Some("new-acct"));
-    }
-
-    #[test]
-    fn codex_credential_from_store_refreshes_expired_access_and_persists_returned_token() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
-        stored_auth.providers.insert(
-            OPENAI_CODEX_PROVIDER.to_string(),
-            AuthProviderRecord::OAuth {
-                access: "expired-access".into(),
-                refresh: Some("stored-refresh".into()),
-                expires: Some(1),
-                account_id: Some("old-acct".into()),
-            },
-        );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
-
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let calls_for_exchange = std::sync::Arc::clone(&calls);
-        let credential = codex_credential_from_store_with_exchange(&paths, |refresh| {
-            calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            assert_eq!(refresh, "stored-refresh");
-            Ok(NormalizedToken {
-                access: "new-access".into(),
-                refresh: None,
-                expires: Some(4102444800),
-                account_id: "new-acct".into(),
-            })
-        })
-        .unwrap();
-
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(
-            credential,
-            ProviderCredential::OAuth {
-                access: "new-access".into(),
-                account_id: Some("new-acct".into()),
-            }
-        );
-        assert!(AuthState::for_provider(OPENAI_CODEX_PROVIDER, Some(&credential)).is_ready());
-        let stored_auth = crate::config::read_auth(&paths).unwrap();
-        let Some(AuthProviderRecord::OAuth {
-            access,
-            refresh,
-            expires,
-            account_id,
-        }) = stored_auth.providers.get(OPENAI_CODEX_PROVIDER)
-        else {
-            panic!("missing codex oauth record")
-        };
-        assert_eq!(access, "new-access");
-        assert_eq!(refresh.as_deref(), Some("stored-refresh"));
-        assert_eq!(*expires, Some(4102444800));
-        assert_eq!(account_id.as_deref(), Some("new-acct"));
+            assert_eq!(
+                calls.load(std::sync::atomic::Ordering::SeqCst),
+                1,
+                "{stored_access:?}"
+            );
+            assert_eq!(
+                credential,
+                ProviderCredential::OAuth {
+                    access: "new-access".into(),
+                    account_id: Some("new-acct".into()),
+                },
+                "{stored_access:?}"
+            );
+            assert!(AuthState::for_provider(OPENAI_CODEX_PROVIDER, Some(&credential)).is_ready());
+            let stored_auth = crate::config::read_auth(&paths).unwrap();
+            let Some(AuthProviderRecord::OAuth {
+                access,
+                refresh,
+                expires,
+                account_id,
+            }) = stored_auth.providers.get(OPENAI_CODEX_PROVIDER)
+            else {
+                panic!("{stored_access:?}: missing codex oauth record")
+            };
+            assert_eq!(access, "new-access", "{stored_access:?}");
+            assert_eq!(
+                refresh.as_deref(),
+                Some("stored-refresh"),
+                "{stored_access:?}"
+            );
+            assert_eq!(*expires, Some(4102444800), "{stored_access:?}");
+            assert_eq!(account_id.as_deref(), Some("new-acct"), "{stored_access:?}");
+        }
     }
 
     #[test]

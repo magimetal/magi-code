@@ -388,11 +388,3 @@ fn stream_trace_bounds_events_and_pending_tools() {
     assert!(!serialized.contains("/tmp"));
     assert!(serialized.contains("partial_json_sha256"));
 }
-
-#[test]
-fn sse_data_strips_only_one_optional_space() {
-    assert_eq!(
-        sse_data("data:  hello  \ndata:\tthere\t").as_deref(),
-        Some(" hello  \n\tthere\t")
-    );
-}

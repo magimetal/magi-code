@@ -305,89 +305,53 @@ mod tests {
     }
 
     #[test]
-    fn resolves_rust_function() {
-        let text = "fn main() {\n    println!(\"hi\");\n}\n";
-        assert_eq!(
-            resolve("main.rs", text, 1),
-            ResolvedBlock { start: 1, end: 3 }
-        );
-    }
-
-    #[test]
-    fn resolves_rust_impl_method_with_attribute() {
-        let text = "struct Agent;\nimpl Agent {\n    #[test]\n    fn runs() {\n        assert!(true);\n    }\n}\n";
-        assert_eq!(
-            resolve("lib.rs", text, 3),
-            ResolvedBlock { start: 3, end: 6 }
-        );
-    }
-
-    #[test]
-    fn resolves_python_decorator_def() {
-        let text = "@decorator\ndef run():\n    return 1\n";
-        assert_eq!(
-            resolve("app.py", text, 1),
-            ResolvedBlock { start: 1, end: 3 }
-        );
-    }
-
-    #[test]
-    fn resolves_typescript_function_class_and_arrow_block() {
-        let text = "function run() {\n  return 1;\n}\n\nclass Agent {\n  method() {\n    return 2;\n  }\n}\n\nconst fn = () => {\n  return 3;\n};\n";
-        assert_eq!(
-            resolve("app.ts", text, 1),
-            ResolvedBlock { start: 1, end: 3 }
-        );
-        assert_eq!(
-            resolve("app.ts", text, 5),
-            ResolvedBlock { start: 5, end: 9 }
-        );
-        assert_eq!(
-            resolve("app.ts", text, 11),
-            ResolvedBlock { start: 11, end: 13 }
-        );
-    }
-
-    #[test]
-    fn resolves_tsx_component() {
-        let text = "export function View() {\n  return <div>{1}</div>;\n}\n";
-        assert_eq!(
-            resolve("view.tsx", text, 1),
-            ResolvedBlock { start: 1, end: 3 }
-        );
-    }
-
-    #[test]
-    fn resolves_javascript_function_and_jsx_component() {
-        let function = "function run() {\n  return 1;\n}\n";
-        assert_eq!(
-            resolve("app.js", function, 1),
-            ResolvedBlock { start: 1, end: 3 }
-        );
-
+    fn resolves_multi_line_blocks_across_languages() {
+        let typescript = "function run() {\n  return 1;\n}\n\nclass Agent {\n  method() {\n    return 2;\n  }\n}\n\nconst fn = () => {\n  return 3;\n};\n";
         let component = "export function View() {\n  return <div>{1}</div>;\n}\n";
-        assert_eq!(
-            resolve("view.jsx", component, 1),
-            ResolvedBlock { start: 1, end: 3 }
-        );
-    }
-
-    #[test]
-    fn resolves_go_function() {
-        let text = "package main\n\nfunc Run() {\n\tprintln(\"hi\")\n}\n";
-        assert_eq!(
-            resolve("main.go", text, 3),
-            ResolvedBlock { start: 3, end: 5 }
-        );
-    }
-
-    #[test]
-    fn resolves_nested_construct_smallest_node() {
-        let text = "fn outer() {\n    if true {\n        println!(\"hi\");\n    }\n}\n";
-        assert_eq!(
-            resolve("main.rs", text, 2),
-            ResolvedBlock { start: 2, end: 4 }
-        );
+        let cases = [
+            (
+                "main.rs",
+                "fn main() {\n    println!(\"hi\");\n}\n",
+                1,
+                1,
+                3,
+            ),
+            (
+                "lib.rs",
+                "struct Agent;\nimpl Agent {\n    #[test]\n    fn runs() {\n        assert!(true);\n    }\n}\n",
+                3,
+                3,
+                6,
+            ),
+            (
+                "main.rs",
+                "fn outer() {\n    if true {\n        println!(\"hi\");\n    }\n}\n",
+                2,
+                2,
+                4,
+            ),
+            ("app.py", "@decorator\ndef run():\n    return 1\n", 1, 1, 3),
+            ("app.ts", typescript, 1, 1, 3),
+            ("app.ts", typescript, 5, 5, 9),
+            ("app.ts", typescript, 11, 11, 13),
+            ("view.tsx", component, 1, 1, 3),
+            ("app.js", "function run() {\n  return 1;\n}\n", 1, 1, 3),
+            ("view.jsx", component, 1, 1, 3),
+            (
+                "main.go",
+                "package main\n\nfunc Run() {\n\tprintln(\"hi\")\n}\n",
+                3,
+                3,
+                5,
+            ),
+        ];
+        for (path, text, line, start, end) in cases {
+            assert_eq!(
+                resolve(path, text, line),
+                ResolvedBlock { start, end },
+                "{path} line {line}"
+            );
+        }
     }
 
     #[test]

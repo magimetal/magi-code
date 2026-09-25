@@ -176,155 +176,150 @@ fn tab_in_settings_modals_returns_scope_toggle_actions() {
 }
 
 #[test]
-fn skills_modal_uses_actual_viewport_to_keep_selection_visible_and_clamps() {
-    let mut state = MissionControlState::default();
-    state.open_skills_modal(
-        (0..6)
-            .map(|index| crate::tui::state::SkillToggleRow {
-                name: format!("skill-{index}"),
-                source: "test".to_string(),
-                enabled: true,
-            })
-            .collect(),
-        2,
-    );
-    let viewports = KeyViewports {
-        skills_modal: Some(PickerViewport { visible_rows: 2 }),
-        ..KeyViewports::default()
+fn toggle_modals_use_actual_viewport_to_keep_selection_visible_and_clamps() {
+    use crate::tui::state::{
+        McpServerToggleRow, SkillToggleRow, SubagentProfileToggleRow, ToolToggleRow,
     };
 
-    for _ in 0..3 {
-        assert_eq!(
-            handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]),
-            InputAction::None
-        );
-    }
-    let modal = state.modals.skills_modal.as_ref().unwrap();
-    assert_eq!(modal.selected, 3);
-    assert_eq!(state.scroll_offset(&state.scroll_views.skills_modal), 3);
-
-    for _ in 0..10 {
-        handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.skills_modal.as_ref().unwrap().selected, 5);
-    assert_eq!(state.scroll_offset(&state.scroll_views.skills_modal), 5);
-
-    for _ in 0..10 {
-        handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.skills_modal.as_ref().unwrap().selected, 0);
-    assert_eq!(state.scroll_offset(&state.scroll_views.skills_modal), 0);
-}
-
-#[test]
-fn mcp_modal_uses_actual_viewport_to_keep_selection_visible_and_clamps() {
-    let mut state = MissionControlState::default();
-    state.open_mcp_modal(
-        (0..6)
-            .map(|index| crate::tui::state::McpServerToggleRow {
-                name: format!("server-{index}"),
-                kind: "stdio",
-                enabled: true,
-            })
-            .collect(),
-        2,
+    type ModalSelection = fn(&MissionControlState) -> (usize, usize);
+    type ModalCase = (
+        &'static str,
+        fn(&mut MissionControlState),
+        KeyViewports,
+        ModalSelection,
+        [usize; 2],
     );
-    let viewports = KeyViewports {
-        mcp_modal: Some(PickerViewport { visible_rows: 2 }),
-        ..KeyViewports::default()
-    };
+    let viewport = Some(PickerViewport { visible_rows: 2 });
+    let cases: [ModalCase; 4] = [
+        (
+            "skills",
+            |state| {
+                state.open_skills_modal(
+                    (0..6)
+                        .map(|index| SkillToggleRow {
+                            name: format!("skill-{index}"),
+                            source: "test".to_string(),
+                            enabled: true,
+                        })
+                        .collect(),
+                    2,
+                )
+            },
+            KeyViewports {
+                skills_modal: viewport,
+                ..KeyViewports::default()
+            },
+            |state| {
+                (
+                    state.modals.skills_modal.as_ref().unwrap().selected,
+                    state.scroll_offset(&state.scroll_views.skills_modal),
+                )
+            },
+            [3, 5],
+        ),
+        (
+            "mcp",
+            |state| {
+                state.open_mcp_modal(
+                    (0..6)
+                        .map(|index| McpServerToggleRow {
+                            name: format!("server-{index}"),
+                            kind: "stdio",
+                            enabled: true,
+                        })
+                        .collect(),
+                    2,
+                )
+            },
+            KeyViewports {
+                mcp_modal: viewport,
+                ..KeyViewports::default()
+            },
+            |state| {
+                (
+                    state.modals.mcp_modal.as_ref().unwrap().selected,
+                    state.scroll_offset(&state.scroll_views.mcp_modal),
+                )
+            },
+            [2, 4],
+        ),
+        (
+            "tools",
+            |state| {
+                state.open_tools_modal(
+                    (0..6)
+                        .map(|index| ToolToggleRow {
+                            name: format!("tool-{index}"),
+                            kind: "built-in".to_string(),
+                            enabled: true,
+                        })
+                        .collect(),
+                    2,
+                )
+            },
+            KeyViewports {
+                tools_modal: viewport,
+                ..KeyViewports::default()
+            },
+            |state| {
+                (
+                    state.modals.tools_modal.as_ref().unwrap().selected,
+                    state.scroll_offset(&state.scroll_views.tools_modal),
+                )
+            },
+            [2, 4],
+        ),
+        (
+            "subagents",
+            |state| {
+                state.open_subagents_modal(
+                    (0..6)
+                        .map(|index| SubagentProfileToggleRow {
+                            id: format!("agent-{index}"),
+                            description: format!("Agent {index}"),
+                            enabled: true,
+                        })
+                        .collect(),
+                    2,
+                )
+            },
+            KeyViewports {
+                subagents_modal: viewport,
+                ..KeyViewports::default()
+            },
+            |state| {
+                (
+                    state.modals.subagents_modal.as_ref().unwrap().selected,
+                    state.scroll_offset(&state.scroll_views.subagents_modal),
+                )
+            },
+            [2, 4],
+        ),
+    ];
 
-    for _ in 0..3 {
-        handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
+    for (case, open_modal, viewports, selection_and_scroll, [middle_scroll, end_scroll]) in cases {
+        let mut state = MissionControlState::default();
+        open_modal(&mut state);
+
+        for _ in 0..3 {
+            assert_eq!(
+                handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]),
+                InputAction::None,
+                "{case}"
+            );
+        }
+        assert_eq!(selection_and_scroll(&state), (3, middle_scroll), "{case}");
+
+        for _ in 0..10 {
+            handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
+        }
+        assert_eq!(selection_and_scroll(&state), (5, end_scroll), "{case}");
+
+        for _ in 0..10 {
+            handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]);
+        }
+        assert_eq!(selection_and_scroll(&state), (0, 0), "{case}");
     }
-    assert_eq!(state.modals.mcp_modal.as_ref().unwrap().selected, 3);
-    assert_eq!(state.scroll_offset(&state.scroll_views.mcp_modal), 2);
-
-    for _ in 0..10 {
-        handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.mcp_modal.as_ref().unwrap().selected, 5);
-    assert_eq!(state.scroll_offset(&state.scroll_views.mcp_modal), 4);
-
-    for _ in 0..10 {
-        handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.mcp_modal.as_ref().unwrap().selected, 0);
-    assert_eq!(state.scroll_offset(&state.scroll_views.mcp_modal), 0);
-}
-
-#[test]
-fn tools_modal_uses_actual_viewport_to_keep_selection_visible_and_clamps() {
-    let mut state = MissionControlState::default();
-    state.open_tools_modal(
-        (0..6)
-            .map(|index| crate::tui::state::ToolToggleRow {
-                name: format!("tool-{index}"),
-                kind: "built-in".to_string(),
-                enabled: true,
-            })
-            .collect(),
-        2,
-    );
-    let viewports = KeyViewports {
-        tools_modal: Some(PickerViewport { visible_rows: 2 }),
-        ..KeyViewports::default()
-    };
-
-    for _ in 0..3 {
-        handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.tools_modal.as_ref().unwrap().selected, 3);
-    assert_eq!(state.scroll_offset(&state.scroll_views.tools_modal), 2);
-
-    for _ in 0..10 {
-        handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.tools_modal.as_ref().unwrap().selected, 5);
-    assert_eq!(state.scroll_offset(&state.scroll_views.tools_modal), 4);
-
-    for _ in 0..10 {
-        handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.tools_modal.as_ref().unwrap().selected, 0);
-    assert_eq!(state.scroll_offset(&state.scroll_views.tools_modal), 0);
-}
-
-#[test]
-fn subagents_modal_uses_actual_viewport_to_keep_selection_visible_and_clamps() {
-    let mut state = MissionControlState::default();
-    state.open_subagents_modal(
-        (0..6)
-            .map(|index| crate::tui::state::SubagentProfileToggleRow {
-                id: format!("agent-{index}"),
-                description: format!("Agent {index}"),
-                enabled: true,
-            })
-            .collect(),
-        2,
-    );
-    let viewports = KeyViewports {
-        subagents_modal: Some(PickerViewport { visible_rows: 2 }),
-        ..KeyViewports::default()
-    };
-
-    for _ in 0..3 {
-        handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.subagents_modal.as_ref().unwrap().selected, 3);
-    assert_eq!(state.scroll_offset(&state.scroll_views.subagents_modal), 2);
-
-    for _ in 0..10 {
-        handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.subagents_modal.as_ref().unwrap().selected, 5);
-    assert_eq!(state.scroll_offset(&state.scroll_views.subagents_modal), 4);
-
-    for _ in 0..10 {
-        handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]);
-    }
-    assert_eq!(state.modals.subagents_modal.as_ref().unwrap().selected, 0);
-    assert_eq!(state.scroll_offset(&state.scroll_views.subagents_modal), 0);
 }
 
 #[test]

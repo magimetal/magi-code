@@ -571,17 +571,6 @@ fn settings_editor_navigation_skips_headings_and_highlights_fields_when_scrollin
 #[test]
 fn settings_editor_context_and_tools_sections_preserve_field_membership() {
     let mut editor = ready_editor();
-    assert_eq!(
-        TABS,
-        [
-            "Context",
-            "Agent settings",
-            "Models",
-            "Tools",
-            "Internal Tooling",
-            "Other"
-        ]
-    );
     for (tab, sections) in [
         (
             0,

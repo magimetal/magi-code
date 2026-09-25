@@ -465,21 +465,25 @@ fn http_parses_post_sse_response() {
 }
 
 #[test]
-fn http_get_sse_unsupported_does_not_break_post_flow() {
-    let server = MockServer::start(Mode::GetUnsupported);
-    let mut client = McpClient::connect(&server.config()).unwrap();
-    client.initialize().unwrap();
-    assert_eq!(client.list_tools().unwrap().len(), 1);
-    client.shutdown();
+fn http_get_sse_unsupported_or_priming_does_not_break_post_flow() {
+    for mode in [Mode::GetUnsupported, Mode::SsePriming] {
+        let server = MockServer::start(mode);
+        let mut client = McpClient::connect(&server.config()).unwrap();
+        client.initialize().unwrap();
+        assert_eq!(client.list_tools().unwrap().len(), 1);
+        client.shutdown();
+    }
 }
 
 #[test]
 fn http_status_error_body_is_capped() {
-    let server = MockServer::start(Mode::StatusError);
-    let client = McpClient::connect(&server.config()).unwrap();
-    let error = client.initialize().unwrap_err().to_string();
-    assert!(error.contains("500"), "{error}");
-    assert!(error.len() < 1200, "{}", error.len());
+    for (mode, status) in [(Mode::StatusError, "500"), (Mode::Unauthorized, "401")] {
+        let server = MockServer::start(mode);
+        let client = McpClient::connect(&server.config()).unwrap();
+        let error = client.initialize().unwrap_err().to_string();
+        assert!(error.contains(status), "{error}");
+        assert!(error.len() < 1200, "{status}: {}", error.len());
+    }
 }
 
 #[test]
@@ -489,15 +493,6 @@ fn http_success_json_body_is_capped() {
     let error = client.initialize().unwrap_err().to_string();
     assert!(error.contains("response body"), "{error}");
     assert!(error.contains("exceeded"), "{error}");
-}
-
-#[test]
-fn http_get_sse_priming_does_not_break_post_flow() {
-    let server = MockServer::start(Mode::SsePriming);
-    let mut client = McpClient::connect(&server.config()).unwrap();
-    client.initialize().unwrap();
-    assert_eq!(client.list_tools().unwrap().len(), 1);
-    client.shutdown();
 }
 
 #[test]
@@ -573,15 +568,6 @@ fn http_session_tracking_and_multiple_request_ids_work() {
     assert!(seen.session_on_list);
     assert!(seen.protocol_on_list);
     assert!(seen.request_ids.windows(2).all(|pair| pair[0] != pair[1]));
-}
-
-#[test]
-fn http_401_error_body_is_capped() {
-    let server = MockServer::start(Mode::Unauthorized);
-    let client = McpClient::connect(&server.config()).unwrap();
-    let error = client.initialize().unwrap_err().to_string();
-    assert!(error.contains("401"), "{error}");
-    assert!(error.len() < 1200, "{}", error.len());
 }
 
 #[test]

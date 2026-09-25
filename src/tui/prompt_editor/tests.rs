@@ -644,55 +644,41 @@ fn multiline_high_column_movement_is_bounded_and_exact() {
 }
 
 #[test]
-fn one_mib_selection_crossing_anchor_forward_is_bounded_and_exact() {
+fn one_mib_selection_crossing_anchor_is_bounded_and_exact_in_both_directions() {
     let combining = "\u{0301}";
     let text = combining.repeat(MAX_PROMPT_BYTES / combining.len());
     let anchor = usize::from(u16::MAX) + 20_000;
-    let current = anchor - 10_000;
-    let target = anchor + 20_000;
-    let mut textarea = TextArea::new(vec![text.clone()]);
-    move_textarea_cursor_to(&mut textarea, (0, anchor)).unwrap();
-    textarea.start_selection();
-    move_textarea_cursor_to(&mut textarea, (0, current)).unwrap();
+    for (direction, current, target) in [
+        ("forward", anchor - 10_000, anchor + 20_000),
+        ("backward", anchor + 20_000, anchor - 10_000),
+    ] {
+        let mut textarea = TextArea::new(vec![text.clone()]);
+        move_textarea_cursor_to(&mut textarea, (0, anchor)).unwrap();
+        textarea.start_selection();
+        move_textarea_cursor_to(&mut textarea, (0, current)).unwrap();
 
-    let calls = move_textarea_cursor_to(&mut textarea, (0, target)).unwrap();
+        let calls = move_textarea_cursor_to(&mut textarea, (0, target)).unwrap();
 
-    assert!(
-        calls <= 8,
-        "forward anchor crossing used {calls} native calls"
-    );
-    assert_eq!(textarea.cursor(), (0, target));
-    assert_eq!(textarea.selection_range(), Some(((0, anchor), (0, target))));
-    assert!(textarea.is_selecting());
-    assert_eq!(textarea.lines(), &[text]);
-    assert!(textarea.search_pattern().is_none());
-    assert!(textarea.atomic_ranges().is_empty());
-}
-
-#[test]
-fn one_mib_selection_crossing_anchor_backward_is_bounded_and_exact() {
-    let combining = "\u{0301}";
-    let text = combining.repeat(MAX_PROMPT_BYTES / combining.len());
-    let anchor = usize::from(u16::MAX) + 20_000;
-    let current = anchor + 20_000;
-    let target = anchor - 10_000;
-    let mut textarea = TextArea::new(vec![text.clone()]);
-    move_textarea_cursor_to(&mut textarea, (0, anchor)).unwrap();
-    textarea.start_selection();
-    move_textarea_cursor_to(&mut textarea, (0, current)).unwrap();
-
-    let calls = move_textarea_cursor_to(&mut textarea, (0, target)).unwrap();
-
-    assert!(
-        calls <= 8,
-        "backward anchor crossing used {calls} native calls"
-    );
-    assert_eq!(textarea.cursor(), (0, target));
-    assert_eq!(textarea.selection_range(), Some(((0, target), (0, anchor))));
-    assert!(textarea.is_selecting());
-    assert_eq!(textarea.lines(), &[text]);
-    assert!(textarea.search_pattern().is_none());
-    assert!(textarea.atomic_ranges().is_empty());
+        assert!(
+            calls <= 8,
+            "{direction} anchor crossing used {calls} native calls"
+        );
+        assert_eq!(textarea.cursor(), (0, target), "{direction}");
+        let expected_range = if target > anchor {
+            ((0, anchor), (0, target))
+        } else {
+            ((0, target), (0, anchor))
+        };
+        assert_eq!(
+            textarea.selection_range(),
+            Some(expected_range),
+            "{direction}"
+        );
+        assert!(textarea.is_selecting(), "{direction}");
+        assert_eq!(textarea.lines(), std::slice::from_ref(&text), "{direction}");
+        assert!(textarea.search_pattern().is_none(), "{direction}");
+        assert!(textarea.atomic_ranges().is_empty(), "{direction}");
+    }
 }
 
 proptest::proptest! {

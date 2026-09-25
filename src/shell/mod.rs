@@ -1019,43 +1019,23 @@ mod tests {
     }
 
     #[test]
-    fn shell_usage_command_reports_tui_only() {
+    fn shell_tui_only_commands_report_tui_only() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        let error = handle_builtin(BuiltInCommand::Usage, None, &mut state)
-            .unwrap_err()
-            .to_string();
-        assert_eq!(error, "/usage is only available in Mission Control TUI");
-    }
-
-    #[test]
-    fn shell_mcp_command_reports_tui_only() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let error = handle_builtin(BuiltInCommand::Mcp, None, &mut state)
-            .unwrap_err()
-            .to_string();
-        assert_eq!(error, "/mcp is only available in Mission Control TUI");
-    }
-
-    #[test]
-    fn shell_tools_command_reports_tui_only() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let error = handle_builtin(BuiltInCommand::Tools, None, &mut state)
-            .unwrap_err()
-            .to_string();
-        assert_eq!(error, "/tools is only available in Mission Control TUI");
-    }
-
-    #[test]
-    fn shell_subagents_command_reports_tui_only() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let error = handle_builtin(BuiltInCommand::Subagents, None, &mut state)
-            .unwrap_err()
-            .to_string();
-        assert_eq!(error, "/subagents is only available in Mission Control TUI");
+        for (command, name) in [
+            (BuiltInCommand::Usage, "usage"),
+            (BuiltInCommand::Mcp, "mcp"),
+            (BuiltInCommand::Tools, "tools"),
+            (BuiltInCommand::Subagents, "subagents"),
+        ] {
+            let error = handle_builtin(command, None, &mut state)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                error,
+                format!("/{name} is only available in Mission Control TUI")
+            );
+        }
     }
 
     #[test]

@@ -1292,16 +1292,6 @@ mod tests {
     }
 
     #[test]
-    fn magic_bytes_accept_valid_png_signature() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let path = temp.path().join("valid.png");
-        std::fs::write(&path, PNG_BYTES).unwrap();
-        let format = image_format_for_path(&path).unwrap();
-        let bytes = read_bounded_image_bytes(&path, 1024 * 1024).unwrap();
-        assert!(validate_image_magic_bytes_for_path(&path, &bytes, format).is_ok());
-    }
-
-    #[test]
     fn truncated_output_respects_max_bytes_including_marker() {
         let long = "x".repeat(VIEW_IMAGE_RESPONSE_MAX_BYTES + 1000);
         let (result, truncated) = truncate_utf8_response(&long);

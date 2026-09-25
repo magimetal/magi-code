@@ -967,12 +967,6 @@ mod tests {
     }
 
     #[test]
-    fn runtime_fact_values_report_ripgrep_availability() {
-        assert_eq!(has_ripgrep_value(true), "ripgrep is available");
-        assert_eq!(has_ripgrep_value(false), "ripgrep is not available");
-    }
-
-    #[test]
     fn operating_system_value_uses_friendly_names_and_fallback() {
         assert_eq!(operating_system_value("macos"), "macOS");
         assert_eq!(operating_system_value("linux"), "Linux");

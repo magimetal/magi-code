@@ -1213,29 +1213,18 @@ fn default_requests_include_tool_fields_in_provider_bodies() {
 }
 
 #[test]
-fn openai_codex_text_verbosity_defaults_to_low_in_body() {
-    let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")]);
-    let body = codex_responses_body("gpt-5", &request);
+fn openai_codex_text_verbosity_defaults_to_low_and_uses_configured_level_in_body() {
+    for (configured, expected) in [
+        (None, "low"),
+        (Some(TextVerbosity::Medium), "medium"),
+        (Some(TextVerbosity::High), "high"),
+    ] {
+        let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")])
+            .with_text_verbosity(configured);
+        let body = codex_responses_body("gpt-5", &request);
 
-    assert_eq!(body["text"]["verbosity"], "low");
-}
-
-#[test]
-fn openai_codex_text_verbosity_uses_configured_medium_in_body() {
-    let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")])
-        .with_text_verbosity(Some(TextVerbosity::Medium));
-    let body = codex_responses_body("gpt-5", &request);
-
-    assert_eq!(body["text"]["verbosity"], "medium");
-}
-
-#[test]
-fn openai_codex_text_verbosity_uses_configured_high_in_body() {
-    let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")])
-        .with_text_verbosity(Some(TextVerbosity::High));
-    let body = codex_responses_body("gpt-5", &request);
-
-    assert_eq!(body["text"]["verbosity"], "high");
+        assert_eq!(body["text"]["verbosity"], expected, "{configured:?}");
+    }
 }
 
 #[test]

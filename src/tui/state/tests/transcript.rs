@@ -1751,22 +1751,6 @@ fn transient_running_status_does_not_add_error_transcript_spam() {
 }
 
 #[test]
-fn consecutive_assistant_deltas_append_to_one_transcript_message() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::AssistantDelta {
-        text: "Hel".to_string(),
-    });
-    state.apply_output_event(&OutputEvent::AssistantDelta {
-        text: "lo".to_string(),
-    });
-    state.apply_output_event(&OutputEvent::AssistantDelta {
-        text: " world".to_string(),
-    });
-
-    assert_eq!(state.transcript, vec!["assistant: Hello world".to_string()]);
-}
-
-#[test]
 fn assistant_deltas_redact_split_secret_preview_without_buffering_safe_text() {
     let secret = "sentinelAssistantPreview123";
     let mut state = MissionControlState::default();

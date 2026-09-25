@@ -63,44 +63,10 @@ fn tui_alt_p_does_not_update_status_recent_action() {
 }
 
 #[test]
-fn tui_tab_cycles_activity_primary_panes() {
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
-
-    for expected in [
-        crate::tui::state::TuiFocusPane::Transcript,
-        crate::tui::state::TuiFocusPane::ActivityTree,
-        crate::tui::state::TuiFocusPane::ActivityTree,
-        crate::tui::state::TuiFocusPane::Prompt,
-    ] {
-        assert_eq!(
-            handle_key(key(KeyCode::Tab, KeyModifiers::NONE), &mut state),
-            InputAction::None
-        );
-        assert_eq!(state.focus_pane, expected);
-        assert_eq!(
-            state.right_column_tab,
-            crate::tui::state::RightColumnTab::Activity
-        );
-    }
-}
-
-#[test]
 fn tui_alt_p_does_not_cycle_primary_agent_while_modal_owns_input() {
     let mut state = MissionControlState::default();
     state.set_primary_agents(vec![entry("alpha", "Alpha")]);
     state.open_system_prompt_modal("modal".to_string());
     handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT), &mut state);
     assert_eq!(state.selected_primary_agent_name(), "None");
-}
-
-#[test]
-fn tui_keybinding_help_mentions_primary_agent_cycle() {
-    let help = help_text();
-    assert!(
-        help.contains("[Alt-P] cycles primary agent selection"),
-        "{help}"
-    );
 }

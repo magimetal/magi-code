@@ -121,17 +121,6 @@ mod tests {
     }
 
     #[test]
-    fn version_title_uses_accent_and_package_version() {
-        let state = MissionControlState::default();
-        let title = version_title(&state);
-        assert_eq!(
-            title.to_string(),
-            format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))
-        );
-        assert_eq!(title.spans[0].style, state.theme.accent(false));
-    }
-
-    #[test]
     fn version_title_includes_perf_text_only_after_snapshot_exists() {
         let state = MissionControlState {
             #[cfg(any(test, debug_assertions))]

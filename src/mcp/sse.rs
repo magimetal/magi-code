@@ -308,7 +308,16 @@ mod tests {
             retry: None,
             data: r#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_string(),
         };
-        assert!(jsonrpc_message_from_event(&event).unwrap().is_some());
+        assert_eq!(
+            jsonrpc_message_from_event(&event).unwrap(),
+            Some(crate::mcp::jsonrpc::JsonRpcMessage::Response(
+                crate::mcp::jsonrpc::JsonRpcResponse {
+                    jsonrpc: "2.0".to_string(),
+                    id: crate::mcp::jsonrpc::RequestId::Number(1),
+                    result: serde_json::json!({}),
+                }
+            ))
+        );
     }
     #[test]
     fn decoder_handles_split_utf8_crlf_and_event_boundaries() {
