@@ -6,9 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.91.0] - 2026-09-25
+
 ### Added
 
 - Fold and unfold provider groups in `/settings` → Models: Left folds the selected row's group and selects its header, Right unfolds it, and clicking a header's `▸`/`▾` arrow does either. Headers show each group's model count. Fold state lasts until the settings modal closes and is not saved.
+- Jev skill suggestion (`internal_tooling.jev.skill_suggestion`, off by default): when a typed prompt clearly fits an installed skill, Jev adds a short user-role note naming it. The note is saved with the session and restored on reload.
+- Jev compaction timing (`internal_tooling.jev.compaction_timing`, off by default): between the soft threshold (default 60% of context) and the automatic compaction limit, Jev checks whether a new prompt starts unrelated work and compacts first if so.
 
 ### Fixed
 
@@ -20,6 +24,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Jev bash protection scores risk against structured level criteria. Routine `git commit` and `git push` now score below the `cautious` cutoff, so `cautious` and `strict` ask for approval less often; high-risk gating is unchanged.
 - Internal cleanup with no change in behavior: removed six unused render helpers; switched lint suppressions from `#[allow]` to `#[expect]` and removed eight that no longer applied; added a `[lints]` table to `Cargo.toml` so local `cargo clippy` flags new `#[allow]` attributes; renamed the agent turn entrypoints to `run_turn` / `run_turn_untracked` and moved test-only `run_print_*` wrappers into test code; moved six large inline test modules into sibling `tests.rs` files.
 - Internal cleanup with no change in behavior: split four long functions into named steps: the Mission Control event loop, the auto-compaction run loop, the agent turn loop (`run_turn`), and subagent setup and failure handling (`run_one_subagent`). Input and tool calls are still saved before provider work, and cancellation checks still run at the same points.
 - Remove token-triggered streaming reminders (TTSR) and the `agent.reminders` setting. It was off by default. If you turned it on, its guardrail stops silently: there is no warning, and existing `agent.reminders` blocks still load but do nothing. Old `ttsr_injection` session events stay hidden on replay.
