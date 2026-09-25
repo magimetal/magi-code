@@ -62,11 +62,22 @@ pub(crate) fn sanitize_display_controls(text: &str) -> String {
     out
 }
 
+/// Secret-value suppression state. Carrying the terminator inside each active variant makes
+/// "suppressing without a terminator" unrepresentable.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum SecretSuppression {
+    #[default]
+    Inactive,
+    /// Introducer seen; `<redacted>` marker not yet emitted because value start is still unknown.
+    AwaitingMarker(char),
+    /// Marker emitted; dropping secret bytes until the terminator.
+    Draining(char),
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct StreamingRedactor {
     pending: String,
-    suppressing_secret_until: Option<char>,
-    redaction_marker_pending: bool,
+    suppression: SecretSuppression,
 }
 
 impl StreamingRedactor {
@@ -79,18 +90,22 @@ impl StreamingRedactor {
         self.pending.push_str(text);
         let mut emitted = String::new();
         loop {
-            if self.suppressing_secret_until.is_some() {
-                if self.redaction_marker_pending {
-                    emitted.push_str(&self.start_pending_secret());
-                    if self.redaction_marker_pending {
+            match self.suppression {
+                SecretSuppression::AwaitingMarker(terminator) => {
+                    emitted.push_str(&self.start_pending_secret(terminator));
+                    if matches!(self.suppression, SecretSuppression::AwaitingMarker(_)) {
                         break;
                     }
-                }
-                self.drain_suppressed_secret();
-                if self.suppressing_secret_until.is_none() {
                     continue;
                 }
-                break;
+                SecretSuppression::Draining(terminator) => {
+                    self.drain_suppressed_secret(terminator);
+                    if self.suppression == SecretSuppression::Inactive {
+                        continue;
+                    }
+                    break;
+                }
+                SecretSuppression::Inactive => {}
             }
             let char_count = self.pending.chars().count();
             if char_count <= Self::HOLD_BACK_CHARS {
@@ -129,14 +144,13 @@ impl StreamingRedactor {
                 if matches!(terminator, '"' | '\'') {
                     self.pending.drain(..terminator.len_utf8());
                 }
-                self.suppressing_secret_until = Some(terminator);
+                self.suppression = SecretSuppression::Draining(terminator);
                 emitted.push_str(&redacted);
                 continue;
             }
             if let Some((prefix_end, terminator)) = forced_secret_introducer(&self.pending) {
                 emitted.push_str(&self.pending.drain(..prefix_end).collect::<String>());
-                self.suppressing_secret_until = Some(terminator);
-                self.redaction_marker_pending = true;
+                self.suppression = SecretSuppression::AwaitingMarker(terminator);
                 continue;
             }
             emitted.push_str(&redact_sensitive_text(
@@ -146,30 +160,26 @@ impl StreamingRedactor {
         emitted
     }
 
-    fn start_pending_secret(&mut self) -> String {
+    fn start_pending_secret(&mut self, terminator: char) -> String {
         let Some(value_start) = self.pending.find(|ch: char| !ch.is_whitespace()) else {
             return std::mem::take(&mut self.pending);
         };
         let value_start_char = self.pending[value_start..].chars().next().unwrap();
-        if matches!(value_start_char, '"' | '\'') {
-            self.suppressing_secret_until = Some(value_start_char);
-        }
+        let terminator = if matches!(value_start_char, '"' | '\'') {
+            value_start_char
+        } else {
+            terminator
+        };
         let mut emitted = self.pending.drain(..value_start).collect::<String>();
-        let terminator = self
-            .suppressing_secret_until
-            .expect("suppression terminator");
         emitted.push_str("<redacted>");
         if matches!(terminator, '"' | '\'') {
             self.pending.drain(..terminator.len_utf8());
         }
-        self.redaction_marker_pending = false;
+        self.suppression = SecretSuppression::Draining(terminator);
         emitted
     }
 
-    fn drain_suppressed_secret(&mut self) -> String {
-        let terminator = self
-            .suppressing_secret_until
-            .expect("suppression terminator");
+    fn drain_suppressed_secret(&mut self, terminator: char) {
         let delimiter = self.pending.find(|ch: char| {
             if terminator == ' ' {
                 ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']')
@@ -185,7 +195,7 @@ impl StreamingRedactor {
                     index + self.pending[index..].chars().next().unwrap().len_utf8()
                 };
                 self.pending.drain(..split);
-                self.suppressing_secret_until = None;
+                self.suppression = SecretSuppression::Inactive;
             }
             None => {
                 let char_count = self.pending.chars().count();
@@ -195,20 +205,20 @@ impl StreamingRedactor {
                 }
             }
         }
-        String::new()
     }
 
     pub(crate) fn flush(&mut self) -> String {
-        if self.suppressing_secret_until.is_some() {
+        if self.suppression != SecretSuppression::Inactive {
             let mut emitted = String::new();
-            if self.redaction_marker_pending {
-                emitted.push_str(&self.start_pending_secret());
+            if let SecretSuppression::AwaitingMarker(terminator) = self.suppression {
+                emitted.push_str(&self.start_pending_secret(terminator));
             }
-            self.drain_suppressed_secret();
-            if self.suppressing_secret_until.is_some() {
+            if let SecretSuppression::Draining(terminator) = self.suppression {
+                self.drain_suppressed_secret(terminator);
+            }
+            if self.suppression != SecretSuppression::Inactive {
                 self.pending.clear();
-                self.suppressing_secret_until = None;
-                self.redaction_marker_pending = false;
+                self.suppression = SecretSuppression::Inactive;
                 return emitted;
             }
             if !self.pending.is_empty() {

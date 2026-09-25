@@ -1,5 +1,6 @@
+use anyhow::Context;
 #[cfg(unix)]
-use std::os::raw::c_int;
+use libc::c_int;
 use std::{
     collections::HashMap,
     error::Error,
@@ -465,31 +466,15 @@ fn pid_liveness(pid: u32) -> LockPid {
     }
     // SAFETY: `kill(pid, 0)` sends no signal; it only asks the OS whether `pid` exists and whether
     // this process may signal it. `pid` is validated positive and converted to platform `c_int`.
-    let result = unsafe { kill(pid, 0) };
+    let result = unsafe { libc::kill(pid, 0) };
     if result == 0 {
         return LockPid::Alive;
     }
     match std::io::Error::last_os_error().raw_os_error() {
-        Some(ESRCH) => LockPid::Dead,
-        Some(EPERM) => LockPid::Alive,
+        Some(libc::ESRCH) => LockPid::Dead,
+        Some(libc::EPERM) => LockPid::Alive,
         _ => LockPid::Alive,
     }
-}
-
-/// POSIX errno returned by `kill(2)` when `pid` does not exist. The numeric value `3` (ESRCH) is
-/// stable across all supported Unix targets (Linux, macOS, FreeBSD, NetBSD, OpenBSD).
-#[cfg(unix)]
-const ESRCH: c_int = 3;
-/// POSIX errno returned by `kill(2)` when `pid` exists but this process may not signal it; treated
-/// as alive. The numeric value `1` (EPERM) is stable across supported Unix targets.
-#[cfg(unix)]
-const EPERM: c_int = 1;
-
-// `kill(2)` per POSIX: `int kill(pid_t pid, int sig)`. `pid_t` is `c_int` on all supported Unix
-// targets, so the FFI uses `c_int` rather than a hand-assumed fixed-width `i32`.
-#[cfg(unix)]
-unsafe extern "C" {
-    fn kill(pid: c_int, sig: c_int) -> c_int;
 }
 
 struct LeaseRenewer {
@@ -676,7 +661,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 pub(crate) fn atomic_write_with_permissions(
     path: &Path,
     bytes: &[u8],
-    #[allow(unused_variables)] unix_mode: Option<u32>,
+    #[cfg_attr(not(unix), allow(unused_variables))] unix_mode: Option<u32>,
 ) -> anyhow::Result<()> {
     atomic_write_with_permissions_and_parent_sync(path, bytes, unix_mode, sync_parent_dir)
 }
@@ -684,13 +669,14 @@ pub(crate) fn atomic_write_with_permissions(
 fn atomic_write_with_permissions_and_parent_sync(
     path: &Path,
     bytes: &[u8],
-    #[allow(unused_variables)] unix_mode: Option<u32>,
+    #[cfg_attr(not(unix), allow(unused_variables))] unix_mode: Option<u32>,
     sync_parent: impl FnOnce(&Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("target path has no parent: {}", path.display()))?;
-    fs::create_dir_all(parent)?;
+    let step_failed = |step: &str| format!("atomic write {step} failed: {}", path.display());
+    fs::create_dir_all(parent).with_context(|| step_failed("create parent directory"))?;
     let temp = temp_path(path);
     let mut temp_guard = TempFileCleanupGuard::new(temp.clone());
     #[cfg(unix)]
@@ -702,17 +688,21 @@ fn atomic_write_with_permissions_and_parent_sync(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(target_mode.unwrap_or(0o666));
     }
-    let mut file = options.open(&temp)?;
-    file.write_all(bytes)?;
-    file.flush()?;
-    file.sync_all()?;
+    let mut file = options
+        .open(&temp)
+        .with_context(|| step_failed("open temporary file"))?;
+    file.write_all(bytes)
+        .with_context(|| step_failed("write"))?;
+    file.flush().with_context(|| step_failed("flush"))?;
+    file.sync_all().with_context(|| step_failed("sync"))?;
     drop(file);
     #[cfg(unix)]
     if let Some(mode) = target_mode {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&temp, fs::Permissions::from_mode(mode))?;
+        fs::set_permissions(&temp, fs::Permissions::from_mode(mode))
+            .with_context(|| step_failed("set permissions"))?;
     }
-    fs::rename(&temp, path)?;
+    fs::rename(&temp, path).with_context(|| step_failed("rename"))?;
     temp_guard.disarm();
     sync_parent(parent).map_err(|error| AtomicWriteCommittedButUndurable {
         path: path.to_path_buf(),

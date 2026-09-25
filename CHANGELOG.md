@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Line up Models tab scrolling and click targets with rendered rows, which were one line off.
 - Support JavaScript and JSX syntax blocks in `hash_edit` `.BLK` operations.
 - Start Claude CLI in the workspace folder for Claude subscription turns. It previously ran in a new temporary folder each turn, and Claude CLI told the model its working directory was that `.tmp*` folder, which was deleted after the turn and was not a git repository.
+- Store file checkpoint snapshots and their folders as owner-only (`0600` files, `0700` folders). Snapshots can hold `.env` files and credentials, and were previously readable by other local users.
+- Name the file and failed step in atomic-write errors (for example `atomic write rename failed: <path>`) instead of a bare OS error.
 
 ### Changed
 
