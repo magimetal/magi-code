@@ -14,6 +14,8 @@ use ratatui::{
 };
 
 const BROWSE_SHORTCUTS: &str = "[Ctrl-S] Save • [Enter] Edit • [Tab] tabs • [Ctrl-G] scope";
+const MODELS_SHORTCUTS: &str =
+    "[Ctrl-S] Save • [Enter] Toggle • [←/→] Fold • [Tab] tabs • [Ctrl-G] scope";
 const EDIT_SHORTCUTS: &str = "[Enter] Accept";
 
 fn wrapped_height(text: &str, width: u16) -> u16 {
@@ -205,6 +207,8 @@ pub(crate) fn draw(
         EDIT_SHORTCUTS
     } else if area.width < 56 {
         "[Ctrl-S] Save [Enter] [Tab] [Ctrl-G]"
+    } else if editor.tab == super::MODELS_TAB {
+        MODELS_SHORTCUTS
     } else {
         BROWSE_SHORTCUTS
     };
@@ -538,23 +542,34 @@ fn draw_models(
         let selected_row = editor.model_control_document_row(selected_control);
         let offset = super::models_scroll_offset(selected_row, rows[0].height);
         let mut items = Vec::new();
-        for (control_index, control) in controls.iter().enumerate() {
-            match *control {
+        for row in editor.model_rows() {
+            let Some(control_index) = row else {
+                items.push(ListItem::new("└─".to_string()).style(theme.border(false)));
+                continue;
+            };
+            let row_style = |default: Style| {
+                if editor.selected == control_index + 1 {
+                    selected_style
+                } else {
+                    default
+                }
+            };
+            match controls[control_index] {
                 super::ModelControl::Provider { start, end } => {
-                    let provider = editor.models[start]
-                        .0
-                        .split_once('/')
-                        .map_or(editor.models[start].0.as_str(), |(provider, _)| provider);
+                    let provider = super::model_provider(&editor.models[start].0);
                     let enabled =
                         (start..end).all(|index| editor.model_enabled(&editor.models[index].0));
-                    let text = format!("┌─ [{}] {provider} ", if enabled { "x" } else { " " });
-                    items.push(ListItem::new(text).style(
-                        if editor.selected == control_index + 1 {
-                            selected_style
-                        } else {
-                            theme.accent(true)
-                        },
-                    ));
+                    let arrow = if editor.provider_collapsed(provider) {
+                        "▸"
+                    } else {
+                        "▾"
+                    };
+                    let text = format!(
+                        "┌─ {arrow} [{}] {provider} ({})",
+                        if enabled { "x" } else { " " },
+                        end - start
+                    );
+                    items.push(ListItem::new(text).style(row_style(theme.accent(true))));
                 }
                 super::ModelControl::Model(index) => {
                     let (id, label) = &editor.models[index];
@@ -563,22 +578,10 @@ fn draw_models(
                         "│  [{}] {label}",
                         if editor.model_enabled(id) { "x" } else { " " }
                     );
-                    items.push(ListItem::new(text).style(
-                        if editor.selected == control_index + 1 {
-                            selected_style
-                        } else {
-                            Style::default().fg(theme.text_primary())
-                        },
-                    ));
-                    if index + 1 == editor.models.len()
-                        || editor.models[index + 1]
-                            .0
-                            .split_once('/')
-                            .map(|pair| pair.0)
-                            != id.split_once('/').map(|pair| pair.0)
-                    {
-                        items.push(ListItem::new("└─".to_string()).style(theme.border(false)));
-                    }
+                    items.push(
+                        ListItem::new(text)
+                            .style(row_style(Style::default().fg(theme.text_primary()))),
+                    );
                 }
             }
         }

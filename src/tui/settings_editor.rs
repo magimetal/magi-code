@@ -107,6 +107,7 @@ pub(crate) struct SettingsEditor {
     pub notice: String,
     pub busy: bool,
     pub models: Vec<(String, String)>,
+    collapsed_providers: std::collections::BTreeSet<String>,
     pub catalog_loading: bool,
     pub catalog_notice: String,
     discard_armed: bool,
@@ -137,6 +138,7 @@ impl SettingsEditor {
             notice: "Loading settings…".into(),
             busy: true,
             models: Vec::new(),
+            collapsed_providers: std::collections::BTreeSet::new(),
             catalog_loading: false,
             catalog_notice: String::new(),
             discard_armed: false,
@@ -301,24 +303,70 @@ impl SettingsEditor {
                 end += 1;
             }
             controls.push(ModelControl::Provider { start, end });
-            controls.extend((start..end).map(ModelControl::Model));
+            if !self.collapsed_providers.contains(provider) {
+                controls.extend((start..end).map(ModelControl::Model));
+            }
             start = end;
         }
         controls
     }
 
-    pub(super) fn model_control_document_row(&self, control_index: usize) -> usize {
+    /// Rendered list rows: `Some(control_index)` for selectable rows, `None` for group footers.
+    pub(super) fn model_rows(&self) -> Vec<Option<usize>> {
         let controls = self.model_controls();
-        let providers_before = controls[..control_index.min(controls.len())]
+        let mut rows = Vec::new();
+        for (index, control) in controls.iter().enumerate() {
+            rows.push(Some(index));
+            let ends_expanded_group = matches!(control, ModelControl::Model(_))
+                && !matches!(controls.get(index + 1), Some(ModelControl::Model(_)));
+            if ends_expanded_group {
+                rows.push(None);
+            }
+        }
+        rows
+    }
+
+    pub(super) fn model_control_document_row(&self, control_index: usize) -> usize {
+        self.model_rows()
             .iter()
-            .filter(|control| matches!(control, ModelControl::Provider { .. }))
-            .count();
-        control_index.saturating_add(providers_before)
+            .position(|row| *row == Some(control_index))
+            .unwrap_or(0)
     }
 
     pub(super) fn model_control_at_document_row(&self, row: usize) -> Option<usize> {
-        (0..self.model_controls().len())
-            .find(|index| self.model_control_document_row(*index) == row)
+        self.model_rows().get(row).copied().flatten()
+    }
+
+    pub(super) fn provider_collapsed(&self, provider: &str) -> bool {
+        self.collapsed_providers.contains(provider)
+    }
+
+    /// Folds or unfolds the provider group containing the selected row.
+    fn set_selected_provider_collapsed(&mut self, collapsed: bool) {
+        let controls = self.model_controls();
+        let Some(controls_through_selected) = self
+            .selected
+            .checked_sub(1)
+            .and_then(|index| controls.get(..=index))
+        else {
+            return;
+        };
+        let Some(header_index) = controls_through_selected
+            .iter()
+            .rposition(|control| matches!(control, ModelControl::Provider { .. }))
+        else {
+            return;
+        };
+        let ModelControl::Provider { start, .. } = controls[header_index] else {
+            return;
+        };
+        let provider = model_provider(&self.models[start].0).to_owned();
+        if collapsed {
+            self.collapsed_providers.insert(provider);
+            self.selected = header_index + 1;
+        } else {
+            self.collapsed_providers.remove(&provider);
+        }
     }
 
     fn toggle_selected_model_control(&mut self) {
@@ -426,6 +474,12 @@ impl SettingsEditor {
                 self.selected = 0;
             }
             (KeyCode::Up, _) => self.selected = self.selected.saturating_sub(1),
+            (KeyCode::Left, _) if self.tab == MODELS_TAB => {
+                self.set_selected_provider_collapsed(true)
+            }
+            (KeyCode::Right, _) if self.tab == MODELS_TAB => {
+                self.set_selected_provider_collapsed(false)
+            }
             (KeyCode::Down, _) => {
                 let last = if self.tab == MODELS_TAB {
                     self.model_controls().len()
@@ -1121,6 +1175,9 @@ fn model_provider(id: &str) -> &str {
     id.split_once('/').map_or(id, |(provider, _)| provider)
 }
 
+/// Leading header columns (`┌─ ▾`) that fold/unfold a provider group on click.
+const MODEL_FOLD_ARROW_COLUMNS: u16 = 5;
+
 impl SettingsEditor {
     pub fn mouse(
         &mut self,
@@ -1157,7 +1214,16 @@ impl SettingsEditor {
                         + usize::from(mouse.row - list.y);
                     if let Some(control_index) = self.model_control_at_document_row(document_row) {
                         self.selected = control_index + 1;
-                        self.toggle_selected_model_control();
+                        let clicked_fold_arrow = mouse.column < list.x + MODEL_FOLD_ARROW_COLUMNS;
+                        match self.model_controls()[control_index] {
+                            ModelControl::Provider { start, .. } if clicked_fold_arrow => {
+                                let provider = model_provider(&self.models[start].0);
+                                self.set_selected_provider_collapsed(
+                                    !self.provider_collapsed(provider),
+                                );
+                            }
+                            _ => self.toggle_selected_model_control(),
+                        }
                     }
                 }
                 _ => {}
