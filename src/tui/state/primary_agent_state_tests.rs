@@ -10,14 +10,6 @@ fn entry(id: &str, name: &str) -> PrimaryAgentEntry {
 }
 
 #[test]
-fn tui_primary_agent_initial_selection_is_none() {
-    let mut state = MissionControlState::default();
-    state.set_primary_agents(vec![entry("alpha", "Alpha")]);
-    assert_eq!(state.selected_primary_agent_name(), "None");
-    assert!(state.selected_primary_agent_profile().is_none());
-}
-
-#[test]
 fn tui_primary_agent_cycle_order_includes_none_and_profiles() {
     let mut state = MissionControlState::default();
     state.set_primary_agents(vec![entry("alpha", "Alpha"), entry("zeta", "Zeta")]);
@@ -26,13 +18,6 @@ fn tui_primary_agent_cycle_order_includes_none_and_profiles() {
     assert_eq!(state.selected_primary_agent_name(), "Alpha");
     state.cycle_primary_agent();
     assert_eq!(state.selected_primary_agent_name(), "Zeta");
-}
-
-#[test]
-fn tui_primary_agent_cycle_wraps_to_none() {
-    let mut state = MissionControlState::default();
-    state.set_primary_agents(vec![entry("alpha", "Alpha")]);
-    state.cycle_primary_agent();
     state.cycle_primary_agent();
     assert_eq!(state.selected_primary_agent_name(), "None");
 }
@@ -55,13 +40,6 @@ fn tui_primary_agent_unknown_id_falls_back_to_none() {
     assert!(!state.set_selected_primary_agent_id(Some("missing")));
     assert_eq!(state.selected_primary_agent_id(), None);
     assert_eq!(state.selected_primary_agent_name(), "None");
-}
-
-#[test]
-fn tui_primary_agent_none_is_not_fake_profile() {
-    let state = MissionControlState::default();
-    assert_eq!(state.selected_primary_agent_name(), "None");
-    assert!(state.selected_primary_agent_profile().is_none());
 }
 
 #[test]

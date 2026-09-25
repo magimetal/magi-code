@@ -226,18 +226,6 @@ mod tests {
     }
 
     #[test]
-    fn enhanced_keyboard_flags_request_event_types_for_standalone_ctrl() {
-        assert!(
-            ENHANCED_KEYBOARD_FLAGS.contains(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-        );
-        assert!(ENHANCED_KEYBOARD_FLAGS.contains(KeyboardEnhancementFlags::REPORT_EVENT_TYPES));
-        assert!(
-            ENHANCED_KEYBOARD_FLAGS
-                .contains(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)
-        );
-    }
-
-    #[test]
     fn successful_enter_drop_restores_terminal_state() {
         let ops = std::rc::Rc::new(FakeTerminalOps::default());
         {

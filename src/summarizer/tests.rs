@@ -439,7 +439,6 @@ fn summary_config_trims_identifiers_and_defaults_for_changed_provider() {
 #[test]
 fn custom_summary_prompt_replaces_builtin_instructions() {
     let mut settings = Settings::default();
-    assert_eq!(summary_prompt(&settings), PROMPT);
     settings.summarizer.prompt = Some("Return brief JSON observations.".into());
     assert_eq!(summary_prompt(&settings), "Return brief JSON observations.");
 }

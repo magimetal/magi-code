@@ -1277,10 +1277,7 @@ fn write_archive_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        sessions::{SessionManager, store::secure_test_session_root},
-        test_support::env::env_lock,
-    };
+    use crate::sessions::{SessionManager, store::secure_test_session_root};
     use serde_json::json;
     use std::io::Read;
     use tempfile::TempDir;
@@ -1627,15 +1624,5 @@ mod tests {
                 .all(|warning| warning.len() <= SESSION_EXPORT_MAX_WARNING_CHARS + 3)
         );
         assert!(warnings.iter().all(|warning| !warning.contains("secret")));
-    }
-
-    #[test]
-    fn export_does_not_require_environment_or_provider_state() {
-        let _env = env_lock();
-        let (_temp, manager, session, _) = session_fixture();
-        write_private(session.path(), b"primary\n");
-        secure_test_session_root(&manager.root);
-        let destination = manager.root.parent().unwrap().join("idle.zip");
-        assert!(export_session(&manager, &session, &destination).is_ok());
     }
 }

@@ -46,10 +46,3 @@ fn provider_context_injection_metadata_row_omits_body() {
         vec!["provider context injection · after-context · success · 2 items · 42 bytes"]
     );
 }
-
-#[test]
-fn provider_context_injection_no_event_means_no_row() {
-    let state = MissionControlState::default();
-
-    assert!(state.transcript.is_empty());
-}

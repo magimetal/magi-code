@@ -954,49 +954,42 @@ mod tests {
     }
 
     #[test]
-    fn session_title_metadata_rejects_oversized_jsonl() {
-        let temp = TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.open("oversized-title").unwrap();
-        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
-        fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(session.path())
-            .unwrap()
-            .set_len((MAX_METADATA_VISIT_BYTES as u64) + 1)
-            .unwrap();
-        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
+    fn title_and_listing_metadata_reject_oversized_jsonl() {
+        type ReadMetadataError = fn(&crate::sessions::Session) -> String;
+        let cases: [(&str, ReadMetadataError); 2] = [
+            ("title", |session| {
+                session_title_metadata(session).unwrap_err().to_string()
+            }),
+            ("listing", |session| {
+                session_metadata_for_listing(session)
+                    .unwrap_err()
+                    .to_string()
+            }),
+        ];
 
-        let error = session_title_metadata(&session).unwrap_err().to_string();
+        for (case, read_metadata_error) in cases {
+            let temp = TempDir::new().unwrap();
+            let manager = SessionManager::new(temp.path().join("sessions"));
+            let session = manager.open("oversized-metadata").unwrap();
+            fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+            fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(session.path())
+                .unwrap()
+                .set_len((MAX_METADATA_VISIT_BYTES as u64) + 1)
+                .unwrap();
+            crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
-        assert!(error.contains("tolerant read limit exceeded"), "{error}");
-        assert!(error.contains("bytes"), "{error}");
-    }
+            let error = read_metadata_error(&session);
 
-    #[test]
-    fn metadata_rebuild_rejects_oversized_jsonl() {
-        let temp = TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.open("oversized-metadata").unwrap();
-        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
-        fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(session.path())
-            .unwrap()
-            .set_len((MAX_METADATA_VISIT_BYTES as u64) + 1)
-            .unwrap();
-        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
-
-        let error = session_metadata_for_listing(&session)
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("tolerant read limit exceeded"), "{error}");
-        assert!(error.contains("bytes"), "{error}");
+            assert!(
+                error.contains("tolerant read limit exceeded"),
+                "{case}: {error}"
+            );
+            assert!(error.contains("bytes"), "{case}: {error}");
+        }
     }
 
     #[test]

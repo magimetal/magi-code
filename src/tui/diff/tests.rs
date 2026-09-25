@@ -878,13 +878,10 @@ fn empty_save_keeps_dialog_and_refresh_requires_another_first_click() {
 }
 
 #[test]
-fn compact_comment_keeps_wrapped_paragraph_cursor_visible() {
-    assert_compact_comment_cursor_visible(false);
-}
-
-#[test]
-fn compact_comment_keeps_trailing_newline_cursor_visible() {
-    assert_compact_comment_cursor_visible(true);
+fn compact_comment_keeps_cursor_visible_for_wrapped_paragraph_and_trailing_newline() {
+    for trailing_newline in [false, true] {
+        assert_compact_comment_cursor_visible(trailing_newline);
+    }
 }
 
 fn assert_compact_comment_cursor_visible(trailing_newline: bool) {

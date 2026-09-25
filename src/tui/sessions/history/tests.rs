@@ -118,115 +118,85 @@ fn hydrate_session_history_preserves_assistant_turn_with_repeated_prefix() {
 }
 
 #[test]
-fn hydrate_session_history_reconciles_segment_output_after_diagnostic() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let session_id = "assistant-diagnostic-session";
-    let event = |event_type, payload| {
-        crate::sessions::SessionEvent::new(
-            event_type,
-            session_id.to_string(),
-            temp.path().to_path_buf(),
-            payload,
-        )
-    };
-    let events = vec![
-        event("assistant_chunk", serde_json::json!({"text":"I'll read."})),
-        event(
-            "tool_call",
-            serde_json::json!({"id":"call_read","name":"read","arguments":{"paths":["src/lib.rs"]}}),
+fn hydrate_session_history_reconciles_assistant_output_after_tool_segment() {
+    let cases = [
+        (
+            "diagnostic after segment",
+            "I'll read.",
+            "Done.",
+            vec![
+                (
+                    "diagnostic",
+                    serde_json::json!({"level":"info","message":"provider metadata"}),
+                ),
+                ("assistant_output", serde_json::json!({"text":"Done."})),
+            ],
+            vec!["assistant: Done.", "info: provider metadata"],
         ),
-        event(
-            "tool_result",
-            serde_json::json!({"call_id":"call_read","result":{"tool_name":"read","success":true,"content":"contents","metadata":{}}}),
+        (
+            "cumulative output strips prior segment",
+            "I'll read.",
+            "Found it.",
+            vec![(
+                "assistant_output",
+                serde_json::json!({"text":"I'll read.Found it."}),
+            )],
+            vec!["assistant: Found it."],
         ),
-        event("assistant_chunk", serde_json::json!({"text":"Done."})),
-        event(
-            "diagnostic",
-            serde_json::json!({"level":"info","message":"provider metadata"}),
-        ),
-        event("assistant_output", serde_json::json!({"text":"Done."})),
-    ];
-    let mut ui_state = state::MissionControlState::default();
-
-    hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
-    assert_eq!(ui_state.transcript.len(), 4);
-    assert_eq!(ui_state.transcript[0], "assistant: I'll read.");
-    assert!(ui_state.transcript[1].starts_with("tool: "));
-    assert_eq!(ui_state.transcript[2], "assistant: Done.");
-    assert_eq!(ui_state.transcript[3], "info: provider metadata");
-}
-
-#[test]
-fn hydrate_session_history_strips_prior_segment_from_cumulative_output() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let session_id = "cumulative-assistant-session";
-    let event = |event_type, payload| {
-        crate::sessions::SessionEvent::new(
-            event_type,
-            session_id.to_string(),
-            temp.path().to_path_buf(),
-            payload,
-        )
-    };
-    let events = vec![
-        event("assistant_chunk", serde_json::json!({"text":"I'll read."})),
-        event(
-            "tool_call",
-            serde_json::json!({"id":"call_read","name":"read","arguments":{"paths":["src/lib.rs"]}}),
-        ),
-        event(
-            "tool_result",
-            serde_json::json!({"call_id":"call_read","result":{"tool_name":"read","success":true,"content":"contents","metadata":{}}}),
-        ),
-        event("assistant_chunk", serde_json::json!({"text":"Found it."})),
-        event(
-            "assistant_output",
-            serde_json::json!({"text":"I'll read.Found it."}),
+        (
+            "repeated identical cumulative segments",
+            "Same.",
+            "Same.",
+            vec![("assistant_output", serde_json::json!({"text":"Same.Same."}))],
+            vec!["assistant: Same."],
         ),
     ];
-    let mut ui_state = state::MissionControlState::default();
 
-    hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+    for (case, first_chunk, second_chunk, tail, expected_after_tool) in cases {
+        let temp = tempfile::TempDir::new().unwrap();
+        let event = |event_type: &str, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                "assistant-reconcile-session".to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let mut events = vec![
+            event("assistant_chunk", serde_json::json!({"text": first_chunk})),
+            event(
+                "tool_call",
+                serde_json::json!({"id":"call_read","name":"read","arguments":{"paths":["src/lib.rs"]}}),
+            ),
+            event(
+                "tool_result",
+                serde_json::json!({"call_id":"call_read","result":{"tool_name":"read","success":true,"content":"contents","metadata":{}}}),
+            ),
+            event("assistant_chunk", serde_json::json!({"text": second_chunk})),
+        ];
+        events.extend(
+            tail.into_iter()
+                .map(|(event_type, payload)| event(event_type, payload)),
+        );
+        let mut ui_state = state::MissionControlState::default();
 
-    assert_eq!(ui_state.transcript.len(), 3);
-    assert_eq!(ui_state.transcript[0], "assistant: I'll read.");
-    assert!(ui_state.transcript[1].starts_with("tool: "));
-    assert_eq!(ui_state.transcript[2], "assistant: Found it.");
-}
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 
-#[test]
-fn hydrate_session_history_handles_repeated_identical_cumulative_segments() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let session_id = "repeated-cumulative-assistant-session";
-    let event = |event_type, payload| {
-        crate::sessions::SessionEvent::new(
-            event_type,
-            session_id.to_string(),
-            temp.path().to_path_buf(),
-            payload,
-        )
-    };
-    let events = vec![
-        event("assistant_chunk", serde_json::json!({"text":"Same."})),
-        event(
-            "tool_call",
-            serde_json::json!({"id":"call_read","name":"read","arguments":{"paths":["src/lib.rs"]}}),
-        ),
-        event(
-            "tool_result",
-            serde_json::json!({"call_id":"call_read","result":{"tool_name":"read","success":true,"content":"contents","metadata":{}}}),
-        ),
-        event("assistant_chunk", serde_json::json!({"text":"Same."})),
-        event("assistant_output", serde_json::json!({"text":"Same.Same."})),
-    ];
-    let mut ui_state = state::MissionControlState::default();
-
-    hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
-
-    assert_eq!(ui_state.transcript.len(), 3);
-    assert_eq!(ui_state.transcript[0], "assistant: Same.");
-    assert!(ui_state.transcript[1].starts_with("tool: "));
-    assert_eq!(ui_state.transcript[2], "assistant: Same.");
+        assert_eq!(
+            ui_state.transcript.len(),
+            2 + expected_after_tool.len(),
+            "{case}"
+        );
+        assert_eq!(
+            ui_state.transcript[0],
+            format!("assistant: {first_chunk}"),
+            "{case}"
+        );
+        assert!(ui_state.transcript[1].starts_with("tool: "), "{case}");
+        for (offset, expected) in expected_after_tool.iter().enumerate() {
+            assert_eq!(ui_state.transcript[2 + offset], *expected, "{case}");
+        }
+    }
 }
 
 #[test]

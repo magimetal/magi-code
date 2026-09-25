@@ -1608,57 +1608,35 @@ fn session_switch_result_ignored_after_generation_change() {
 }
 
 #[test]
-fn session_switch_result_with_stale_request_id_keeps_current_pending_switch() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (sender, receiver) = bounded::<TuiEvent>(4);
-    let mut app = test_app(&temp, sender);
-    let pending = PendingSessionSwitch {
-        request_id: 2,
-        session_id: "current-session".to_string(),
-        generation: app.session_generation,
-    };
-    app.pending_session_switch = Some(pending.clone());
-    let mut ui_state = state::MissionControlState {
-        status: "still loading".to_string(),
-        ..Default::default()
-    };
-    let mut result = DrainResult::default();
-    result.session_switch_loaded.push((
-        1,
-        pending.session_id.clone(),
-        Err("stale result".to_string()),
-    ));
+fn session_switch_result_with_stale_request_or_session_id_keeps_current_pending_switch() {
+    for (stale_request_id, stale_session_id) in [(1, "current-session"), (2, "stale-session")] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let pending = PendingSessionSwitch {
+            request_id: 2,
+            session_id: "current-session".to_string(),
+            generation: app.session_generation,
+        };
+        app.pending_session_switch = Some(pending.clone());
+        let mut ui_state = state::MissionControlState {
+            status: "still loading".to_string(),
+            ..Default::default()
+        };
+        let mut result = DrainResult::default();
+        result.session_switch_loaded.push((
+            stale_request_id,
+            stale_session_id.to_string(),
+            Err("stale result".to_string()),
+        ));
 
-    assert!(!app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
-    assert_eq!(app.pending_session_switch, Some(pending));
-    assert_eq!(ui_state.status, "still loading");
-}
-
-#[test]
-fn session_switch_result_with_stale_session_id_keeps_current_pending_switch() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (sender, receiver) = bounded::<TuiEvent>(4);
-    let mut app = test_app(&temp, sender);
-    let pending = PendingSessionSwitch {
-        request_id: 2,
-        session_id: "current-session".to_string(),
-        generation: app.session_generation,
-    };
-    app.pending_session_switch = Some(pending.clone());
-    let mut ui_state = state::MissionControlState {
-        status: "still loading".to_string(),
-        ..Default::default()
-    };
-    let mut result = DrainResult::default();
-    result.session_switch_loaded.push((
-        pending.request_id,
-        "stale-session".to_string(),
-        Err("stale result".to_string()),
-    ));
-
-    assert!(!app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
-    assert_eq!(app.pending_session_switch, Some(pending));
-    assert_eq!(ui_state.status, "still loading");
+        assert!(
+            !app.handle_session_switch_drain(&mut ui_state, &result, &receiver),
+            "{stale_request_id} {stale_session_id}"
+        );
+        assert_eq!(app.pending_session_switch, Some(pending));
+        assert_eq!(ui_state.status, "still loading");
+    }
 }
 
 #[test]

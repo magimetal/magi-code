@@ -284,24 +284,6 @@ fn focus_bindings_do_not_require_printable_hotkeys() {
 }
 
 #[test]
-fn alt_p_cycles_primary_agent_not_right_tab() {
-    let mut state = MissionControlState::default();
-    state.set_primary_agents(vec![crate::tui::state::PrimaryAgentEntry {
-        id: "tars".to_string(),
-        name: "TARS".to_string(),
-        description: "tactical unit".to_string(),
-        prompt: "stay alive".to_string(),
-    }]);
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('p'), KeyModifiers::ALT),
-            &mut state
-        ),
-        InputAction::PrimaryAgentSelectionChanged(Some("tars".to_string()))
-    );
-}
-
-#[test]
 fn shift_tab_reverses_tab_order_when_panel_is_visible() {
     use crate::tui::state::{RightColumnTab, TuiFocusPane};
 

@@ -866,135 +866,64 @@ mod tests {
     }
 
     #[test]
-    fn transcript_selection_preserves_band_background_and_highlights_content_only() {
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
-            text: "hello wide selection".to_string(),
-        });
-        let area = Rect::new(0, 0, 56, 8);
-        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
-        let body_line = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
-            .into_iter()
-            .enumerate()
-            .find_map(|(row, line)| {
-                let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
-                rendered.find("hello").map(|column| (row as u16, column))
-            })
-            .expect("user message row");
-        let start = state
-            .transcript_text_position_for_cell(
-                body_line.0,
-                u16::try_from(body_line.1).unwrap_or(u16::MAX),
-                text_area.height,
-                wrap_width,
-            )
-            .expect("selection start");
-        let end = state
-            .transcript_text_position_for_cell(
-                body_line.0,
-                u16::try_from(body_line.1 + "hello".len()).unwrap_or(u16::MAX),
-                text_area.height,
-                wrap_width,
-            )
-            .expect("selection end");
-        state.start_selection(TuiPane::Transcript, start);
-        state.update_selection(TuiPane::Transcript, end);
+    fn transcript_selection_highlights_content_only_at_wide_and_compact_widths() {
+        for (text, area) in [
+            ("hello wide selection", Rect::new(0, 0, 56, 8)),
+            ("hello compact selection", Rect::new(0, 0, 36, 9)),
+        ] {
+            let mut state = MissionControlState::default();
+            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+                text: text.to_string(),
+            });
+            let text_area =
+                crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+            let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
+            let body_line = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
+                .into_iter()
+                .enumerate()
+                .find_map(|(row, line)| {
+                    let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
+                    rendered.find("hello").map(|column| (row as u16, column))
+                })
+                .expect("user message row");
+            let start = state
+                .transcript_text_position_for_cell(
+                    body_line.0,
+                    u16::try_from(body_line.1).unwrap_or(u16::MAX),
+                    text_area.height,
+                    wrap_width,
+                )
+                .expect("selection start");
+            let end = state
+                .transcript_text_position_for_cell(
+                    body_line.0,
+                    u16::try_from(body_line.1 + "hello".len()).unwrap_or(u16::MAX),
+                    text_area.height,
+                    wrap_width,
+                )
+                .expect("selection end");
+            state.start_selection(TuiPane::Transcript, start);
+            state.update_selection(TuiPane::Transcript, end);
 
-        let backend = TestBackend::new(area.width, area.height);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
-            .unwrap();
+            let backend = TestBackend::new(area.width, area.height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal
+                .draw(|frame| draw_transcript(frame, area, &state))
+                .unwrap();
 
-        let buffer = terminal.backend().buffer();
-        let body = find_text(buffer, "User: hello").expect("body row");
-        assert_eq!(
-            buffer[(body.0 - 1, body.1)].bg,
-            MissionControlTheme::default().surface_panel()
-        );
-        for offset in 0..6 {
-            assert_eq!(
-                buffer[(body.0 + offset, body.1)].bg,
-                MissionControlTheme::default().surface_panel()
-            );
+            let buffer = terminal.backend().buffer();
+            let body = find_text(buffer, "User: hello").expect("body row");
+            let panel = MissionControlTheme::default().surface_panel();
+            let selection = MissionControlTheme::default().surface_selection();
+            assert_eq!(buffer[(body.0 - 1, body.1)].bg, panel, "{text}");
+            for offset in 0..6 {
+                assert_eq!(buffer[(body.0 + offset, body.1)].bg, panel, "{text}");
+            }
+            for offset in 6..11 {
+                assert_eq!(buffer[(body.0 + offset, body.1)].bg, selection, "{text}");
+            }
+            assert_eq!(buffer[(body.0 + 11, body.1)].bg, panel, "{text}");
         }
-        for offset in 6..11 {
-            assert_eq!(
-                buffer[(body.0 + offset, body.1)].bg,
-                MissionControlTheme::default().surface_selection()
-            );
-        }
-        assert_eq!(
-            buffer[(body.0 + 11, body.1)].bg,
-            MissionControlTheme::default().surface_panel()
-        );
-    }
-
-    #[test]
-    fn compact_transcript_selection_highlights_content_without_border_columns() {
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
-            text: "hello compact selection".to_string(),
-        });
-        let area = Rect::new(0, 0, 36, 9);
-        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
-        let body_line = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
-            .into_iter()
-            .enumerate()
-            .find_map(|(row, line)| {
-                let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
-                rendered.find("hello").map(|column| (row as u16, column))
-            })
-            .expect("user message row");
-        let start = state
-            .transcript_text_position_for_cell(
-                body_line.0,
-                u16::try_from(body_line.1).unwrap_or(u16::MAX),
-                text_area.height,
-                wrap_width,
-            )
-            .expect("selection start");
-        let end = state
-            .transcript_text_position_for_cell(
-                body_line.0,
-                u16::try_from(body_line.1 + "hello".len()).unwrap_or(u16::MAX),
-                text_area.height,
-                wrap_width,
-            )
-            .expect("selection end");
-        state.start_selection(TuiPane::Transcript, start);
-        state.update_selection(TuiPane::Transcript, end);
-
-        let backend = TestBackend::new(area.width, area.height);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        let body = find_text(buffer, "User: hello").expect("body row");
-        assert_eq!(
-            buffer[(body.0 - 1, body.1)].bg,
-            MissionControlTheme::default().surface_panel()
-        );
-        for offset in 0..6 {
-            assert_eq!(
-                buffer[(body.0 + offset, body.1)].bg,
-                MissionControlTheme::default().surface_panel()
-            );
-        }
-        for offset in 6..11 {
-            assert_eq!(
-                buffer[(body.0 + offset, body.1)].bg,
-                MissionControlTheme::default().surface_selection()
-            );
-        }
-        assert_eq!(
-            buffer[(body.0 + 11, body.1)].bg,
-            MissionControlTheme::default().surface_panel()
-        );
     }
     #[test]
     fn compact_assistant_code_gutter_selection_renders_alpha_without_utf8_panic() {

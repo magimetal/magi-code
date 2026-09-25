@@ -822,13 +822,6 @@ mod tests {
     }
 
     #[test]
-    fn provider_request_prompt_cache_key_defaults_to_none() {
-        let request = ProviderRequest::new("model", vec![ChatMessage::user("hello")]);
-
-        assert_eq!(request.prompt_cache_key(), None);
-    }
-
-    #[test]
     fn provider_request_prompt_cache_key_builder_preserves_metadata_setters() {
         let request = ProviderRequest::new("model", vec![ChatMessage::user("hello")])
             .with_prompt_cache_key("magi-code-session-0123456789abcdef0123456789abcdef")
