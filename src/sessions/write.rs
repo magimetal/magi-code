@@ -300,7 +300,7 @@ fn rotate_session_history(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn rotate_session_history_with_injected_failure(
     session: &Session,
     cwd: &Path,

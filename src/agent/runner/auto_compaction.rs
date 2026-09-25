@@ -266,7 +266,7 @@ pub(super) fn run(
             .then(|| auto_policy.clone())
             .flatten(),
         };
-        let output_result = parent_agent_for_provider.run_print_with_tools_streaming_output_inner(
+        let output_result = parent_agent_for_provider.run_turn(
             provider.as_ref(),
             request,
             steering.clone(),

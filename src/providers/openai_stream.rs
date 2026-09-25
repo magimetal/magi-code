@@ -160,7 +160,7 @@ fn stream_with_transport_attempt_result_with_parser<T: HttpTransport, P: Provide
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn stream_with_transport_attempt_result_with_parser_and_sleep<
     T: HttpTransport,
     P: ProviderStreamParser,

@@ -404,7 +404,7 @@ pub struct CustomProviderFastMode {
 }
 
 #[derive(JsonSchema)]
-#[allow(dead_code)]
+#[expect(dead_code)]
 struct CustomProviderFastModeSchema {
     #[schemars(regex(pattern = r"^\s*[A-Za-z0-9_.-]{1,64}\s*$"))]
     service_tier: String,

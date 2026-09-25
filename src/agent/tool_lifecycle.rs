@@ -993,7 +993,7 @@ fn record_subdir_provider_context_item(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn discover_and_record_subdir_context_items(
     tools: Option<&ToolRuntime>,
     session_persistence: &mut SessionPersistence<'_>,
@@ -1072,7 +1072,7 @@ pub(super) struct MessageHookOutcome {
 ///
 /// Mirrors the tool after-hook flow: emit lifecycle/injection audit records,
 /// collect provider-visible context items, and surface policy failures.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(super) fn run_message_phase_hooks(
     hooks: Option<&HookRuntime>,
     phase: HookPhase,

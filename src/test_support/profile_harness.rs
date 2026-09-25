@@ -540,7 +540,7 @@ fn print_find_benchmark_line(value: Value) {
     println!("{FIND_BENCH_PREFIX}{value}");
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "benchmark output builder mirrors JSON fields for call-site clarity"
 )]
@@ -1514,7 +1514,7 @@ fn print_content_search_benchmark_line(value: Value) {
     println!("{CONTENT_SEARCH_BENCH_PREFIX}{value}");
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "benchmark output builder mirrors JSON fields for call-site clarity"
 )]
@@ -1575,7 +1575,7 @@ fn content_search_benchmark_line(
     value
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "benchmark harness records each scenario dimension explicitly"
 )]
@@ -1760,7 +1760,7 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "benchmark harness coordinates paired engines with explicit dimensions"
 )]

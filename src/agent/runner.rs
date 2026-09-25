@@ -2238,7 +2238,7 @@ mod primary_agent_tests {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn run_auto_compact_fixture_in_mode(
         temp: &tempfile::TempDir,
         config: &EffectiveConfig,

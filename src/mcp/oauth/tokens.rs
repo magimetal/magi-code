@@ -284,7 +284,7 @@ pub(crate) fn auth_status(
         Some(_) => Ok("authenticated"),
     }
 }
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn exchange_code(
     token_endpoint: &str,
     code: &str,
@@ -386,7 +386,7 @@ pub(super) fn read_oauth_success_text(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn stored_token_from_response(
     response: TokenResponse,
     client_id: &str,

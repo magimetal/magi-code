@@ -661,7 +661,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 pub(crate) fn atomic_write_with_permissions(
     path: &Path,
     bytes: &[u8],
-    #[cfg_attr(not(unix), allow(unused_variables))] unix_mode: Option<u32>,
+    #[cfg_attr(not(unix), expect(unused_variables))] unix_mode: Option<u32>,
 ) -> anyhow::Result<()> {
     atomic_write_with_permissions_and_parent_sync(path, bytes, unix_mode, sync_parent_dir)
 }
@@ -669,7 +669,7 @@ pub(crate) fn atomic_write_with_permissions(
 fn atomic_write_with_permissions_and_parent_sync(
     path: &Path,
     bytes: &[u8],
-    #[cfg_attr(not(unix), allow(unused_variables))] unix_mode: Option<u32>,
+    #[cfg_attr(not(unix), expect(unused_variables))] unix_mode: Option<u32>,
     sync_parent: impl FnOnce(&Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let parent = path

@@ -1468,7 +1468,7 @@ fn push_visual_line_rows_with_leading_columns(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn push_visual_unit(
     unit: VisualUnit,
     is_whitespace: bool,

@@ -333,7 +333,7 @@ impl CompactionUsage {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn emit_usage_observation(
     provider_id: &str,
     request_sequence: u64,

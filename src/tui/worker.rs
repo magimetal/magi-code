@@ -27,7 +27,7 @@ pub(crate) struct CompactionRuntimeRefresh {
 
 #[derive(Debug, Clone)]
 // Completion events are boxed at the TUI channel boundary; keep this internal payload inline.
-#[allow(clippy::large_enum_variant)]
+#[expect(clippy::large_enum_variant)]
 pub(crate) enum WorkerFinalEvent {
     Done,
     RunCanceled {

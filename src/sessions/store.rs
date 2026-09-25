@@ -693,7 +693,7 @@ fn stat_relative(
     }
     // SAFETY: fstatat returned success, so every field of stat has been initialized.
     let stat = unsafe { stat.assume_init() };
-    #[allow(clippy::unnecessary_cast)]
+    #[cfg_attr(target_os = "linux", expect(clippy::unnecessary_cast))]
     let device = stat.st_dev as u64;
     Ok((
         device,
