@@ -1,5 +1,5 @@
 use crate::{
-    bash_protection::{BashProtection, BashRiskAssessment, RISK_INSTRUCTIONS, RISK_LEVELS},
+    bash_protection::{BashProtection, BashRiskAssessment, RISK_INSTRUCTIONS, risk_levels},
     config::HumanizeProtectionSettings,
     typesafe::{JevAnswer, JevQuestion, TypeSafeClient},
 };
@@ -96,10 +96,7 @@ impl HumanizeProtection {
                 "bash_risk".to_string(),
                 JevQuestion::Score {
                     instructions: RISK_INSTRUCTIONS.to_string(),
-                    criteria: RISK_LEVELS
-                        .iter()
-                        .map(|level| (*level).to_string())
-                        .collect(),
+                    criteria: risk_levels(),
                 },
             );
         }

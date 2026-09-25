@@ -11,7 +11,7 @@
 | Cargo updates, version checks, process bounds and restart | `updates.rs`, `updates/`; idle handoff: `tui/controller/app/updates.rs` |
 | Title-provider orchestration versus durable recording | `session_titles.rs` versus `sessions/` |
 | Summary provider work and separate checkpoint log | `summarizer.rs`, `summarizer/`; display: `tui/state/summary.rs` |
-| Compaction summary generation and durable rotation | `compaction.rs` versus `sessions/write.rs`; uses the selected compaction provider without a Jev check |
+| Compaction summary generation and durable rotation | `compaction.rs` versus `sessions/write.rs`; summary generation uses the selected compaction provider without a Jev check. Optional Jev compaction timing (`agent/compaction_timing.rs`) only decides whether preflight compacts early |
 | Diff snapshots, comments and opt-in comments-only context | `diff_review.rs`, `diff_review/`; display: `tui/diff.rs`, `tui/diff/` |
 | Display events versus projection | `output/` versus `rendering/`, `tui/` |
 | Shared protected file access | `persistence.rs` |

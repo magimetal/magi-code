@@ -61,18 +61,18 @@ pub(crate) use settings::set_selected_model;
 pub use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashProtectionFailurePolicy,
     BashProtectionLevel, BashProtectionSettings, BashToolSettings, CompactionSettings,
-    CompletionVerificationFailurePolicy, CompletionVerificationSettings, FastSettings,
-    FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
+    CompactionTimingSettings, CompletionVerificationFailurePolicy, CompletionVerificationSettings,
+    FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
     HumanizeProtectionFailurePolicy, HumanizeProtectionSettings, InstructionsSettings,
     IntegrationsSettings, JevSettings, ListFilesToolSettings, LspServerConfig, LspServersSettings,
     LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
     McpStdioServerConfig, ModelsSettings, OpenAiCodexSettings, OpenAiResponsesSettings,
     PromptInjectionFailurePolicy, PromptInjectionProtectionLevel,
     PromptInjectionProtectionSettings, ProviderStreamSettings, ReadToolSettings,
-    SelectedModelSettings, SessionTitleSettings, Settings, SideAgentSettings, SkillsSettings,
-    SubagentsSettings, SubagentsToolSettings, SummarizerSettings, TextVerbosity, ToolSettings,
-    TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
-    ViewImageVisionModelSettings, WriteToolSettings,
+    SelectedModelSettings, SessionTitleSettings, Settings, SideAgentSettings,
+    SkillSuggestionSettings, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
+    SummarizerSettings, TextVerbosity, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
+    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{

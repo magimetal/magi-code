@@ -333,6 +333,26 @@
         }
       }
     },
+    "CompactionTimingSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "soft_threshold_percent": {
+          "type": "integer",
+          "format": "uint8",
+          "default": 60,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "threshold": {
+          "type": "number",
+          "format": "double",
+          "default": 0.7
+        }
+      }
+    },
     "CompletionVerificationFailurePolicy": {
       "type": "string",
       "enum": [
@@ -918,6 +938,10 @@
               "failure_policy": "auto_approve",
               "protection_level": "relaxed"
             },
+            "compaction_timing": {
+              "soft_threshold_percent": 60,
+              "threshold": 0.7
+            },
             "completion_verification": {
               "failure_policy": "accept_with_warning",
               "max_continuations": 1,
@@ -936,6 +960,10 @@
               "tools": [
                 "web"
               ]
+            },
+            "skill_suggestion": {
+              "fit_threshold": 0.3,
+              "gate_threshold": 0.3
             }
           }
         }
@@ -961,6 +989,13 @@
           "default": {
             "failure_policy": "auto_approve",
             "protection_level": "relaxed"
+          }
+        },
+        "compaction_timing": {
+          "$ref": "#/$defs/CompactionTimingSettings",
+          "default": {
+            "soft_threshold_percent": 60,
+            "threshold": 0.7
           }
         },
         "completion_verification": {
@@ -996,6 +1031,13 @@
         },
         "show_debug_messages": {
           "type": "boolean"
+        },
+        "skill_suggestion": {
+          "$ref": "#/$defs/SkillSuggestionSettings",
+          "default": {
+            "fit_threshold": 0.3,
+            "gate_threshold": 0.3
+          }
         }
       }
     },
@@ -1316,6 +1358,24 @@
             "string",
             "null"
           ]
+        }
+      }
+    },
+    "SkillSuggestionSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "fit_threshold": {
+          "type": "number",
+          "format": "double",
+          "default": 0.3
+        },
+        "gate_threshold": {
+          "type": "number",
+          "format": "double",
+          "default": 0.3
         }
       }
     },
