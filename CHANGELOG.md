@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Support JavaScript and JSX syntax blocks in `hash_edit` `.BLK` operations.
+### Changed
+
+- Replace the website's hero-only Canvas2D particle field with a page-wide WebGL2 spiral galaxy whose camera moves through five scroll stages (hero, Activity Tree, diff review, agents, install), with section-entrance pulses, pointer tilt, adaptive quality, and translucent cards; soft text backings and a headline drop shadow keep copy readable. Pause motion, reduced motion, and forced colors still freeze, still, or hide it.
 
 ## [0.90.5] - 2026-09-24
 
