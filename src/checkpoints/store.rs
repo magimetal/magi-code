@@ -5,7 +5,7 @@ use super::{
 use crate::{
     config::McPaths,
     persistence::{CrossProcessFileLock, atomic_write_with_permissions, sync_parent_dir},
-    sessions::{SESSION_FILE_MODE, SESSION_ROOT_MODE},
+    sessions::SESSION_FILE_MODE,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -437,7 +437,7 @@ fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new()
             .recursive(true)
-            .mode(SESSION_ROOT_MODE)
+            .mode(crate::sessions::SESSION_ROOT_MODE)
             .create(path)
     }
     #[cfg(not(unix))]
