@@ -731,7 +731,6 @@ fn run_child_agent_once(
                 agent_id: run.agent_id.clone(),
                 herdr_reporter: None,
                 initial_instructions: &[],
-                ttsr: crate::config::TtsrSettings::default(),
                 continuation_auto_compaction_policy,
             },
             Some(run.steering.clone()),

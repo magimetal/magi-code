@@ -17,7 +17,7 @@ use super::{
         OpenAiResponsesSettings, SessionSettings, Settings,
     },
     helpers::default_file_autocomplete_respects_gitignore,
-    providers::{ProviderStreamSettings, SelectedModelSettings, TtsrSettings},
+    providers::{ProviderStreamSettings, SelectedModelSettings},
     services::LspSettings,
     tools::{SubagentsToolSettings, ToolSettings},
 };
@@ -95,9 +95,6 @@ struct AgentSettingsSchema {
         skip_serializing_if = "AgentSubagentsSettingsSchema::is_default"
     )]
     subagents: AgentSubagentsSettingsSchema,
-    #[serde(default, skip_serializing_if = "TtsrSettings::is_default")]
-    #[schemars(!skip_serializing_if)]
-    reminders: TtsrSettings,
 }
 
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
@@ -377,7 +374,6 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
                 settings: settings.subagents.clone(),
                 execution: settings.tools.subagents.clone(),
             },
-            reminders: settings.ttsr.clone(),
         },
     )?;
     insert_wire_group(
@@ -563,7 +559,6 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
         integrations: automation.integrations,
         tui: parse_group(group_object(root, "interface", "interface")?, "tui")?,
         provider_stream: providers.streaming,
-        ttsr: agent.reminders,
         selected_primary_agent: agent.primary_agent,
         jev: internal_tooling.jev,
     };

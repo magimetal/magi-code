@@ -1,4 +1,3 @@
-use regex::Regex;
 use std::{collections::BTreeMap, net::IpAddr};
 
 use super::{
@@ -7,9 +6,7 @@ use super::{
         MAX_TUI_SUBAGENT_CARD_ROWS, MIN_TUI_SUBAGENT_CARD_ROWS, SubagentsSettings, TuiSettings,
     },
     core::Settings,
-    providers::{
-        MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS, ProviderStreamSettings, TtsrSettings,
-    },
+    providers::{MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS, ProviderStreamSettings},
     services::{
         LspSettings, MAX_LSP_DIAGNOSTICS_WAIT_MS, MAX_LSP_IDLE_SHUTDOWN_MINUTES,
         MAX_MCP_TIMEOUT_SECONDS, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
@@ -29,7 +26,6 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.provider_stream.validate()?;
     settings.subagents.validate()?;
     settings.tui.validate()?;
-    settings.ttsr.validate()?;
     for (name, threshold) in [
         (
             "internal_tooling.jev.humanize_protection.content_threshold",
@@ -346,26 +342,6 @@ fn validate_provider_stream_timeout(field: &str, value: Option<u64>) -> anyhow::
         );
     }
     Ok(())
-}
-
-impl TtsrSettings {
-    fn validate(&self) -> anyhow::Result<()> {
-        if self.rules.len() > 128 {
-            anyhow::bail!("ttsr.rules must contain at most 128 rules");
-        }
-        for (index, rule) in self.rules.iter().enumerate() {
-            if rule.pattern.trim().is_empty() {
-                anyhow::bail!("ttsr.rules[{index}].pattern must not be empty");
-            }
-            Regex::new(&rule.pattern).map_err(|_| {
-                anyhow::anyhow!("ttsr.rules[{index}].pattern must be a valid regex")
-            })?;
-            if rule.reminder.trim().is_empty() {
-                anyhow::bail!("ttsr.rules[{index}].reminder must not be empty");
-            }
-        }
-        Ok(())
-    }
 }
 
 impl SubagentsSettings {

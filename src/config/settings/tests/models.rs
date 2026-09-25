@@ -93,37 +93,11 @@ fn subagents_schema_retry_settings_default_bounds_and_update_preservation() {
 }
 
 #[test]
-fn settings_ttsr_defaults_disabled_and_explicit_true_survives() {
-    let default_settings: Settings = serde_json::from_str("{}").unwrap();
-    assert!(!default_settings.ttsr.enabled);
-
-    let explicit_enabled: Settings =
-        serde_json::from_str(r#"{"agent":{"reminders":{"enabled":true}}}"#).unwrap();
-    assert!(explicit_enabled.ttsr.enabled);
-}
-
-#[test]
-fn settings_ttsr_rejects_invalid_regex_and_empty_reminder() {
-    let invalid_regex = parse_validated_settings(
-        r#"{"agent":{"reminders":{"rules":[{"pattern":"(","reminder":"stop"}]}}}"#,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(invalid_regex.contains("ttsr.rules[0].pattern"));
-
-    let empty_reminder = parse_validated_settings(
-        r#"{"agent":{"reminders":{"rules":[{"pattern":"danger","reminder":"  "}]}}}"#,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(empty_reminder.contains("ttsr.rules[0].reminder"));
-}
-
-#[test]
-fn ttsr_settings_survive_update_raw_from_settings() {
+fn settings_with_legacy_agent_reminders_still_load_and_survive_update() {
     let mut raw = json!({
-        "agent": {"reminders": {"rules": [{"pattern": "danger", "reminder": "stop"}]}, "primary_agent": "old"}
+        "agent": {"reminders": {"enabled": true, "rules": [{"pattern": "danger", "reminder": "stop"}]}, "primary_agent": "old"}
     });
+    parse_validated_settings(&raw.to_string()).unwrap();
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
     let before = settings.clone();
     settings.selected_primary_agent = Some("new".to_string());

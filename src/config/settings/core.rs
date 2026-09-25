@@ -9,7 +9,7 @@ use super::{
         SessionTitleSettings, SkillsSettings, SubagentsSettings, TuiSettings,
     },
     helpers::is_false,
-    providers::{ProviderStreamSettings, SelectedModelSettings, TtsrSettings},
+    providers::{ProviderStreamSettings, SelectedModelSettings},
     services::{LspSettings, McpServersSettings},
     tools::ToolSettings,
 };
@@ -498,7 +498,6 @@ pub struct Settings {
     pub integrations: IntegrationsSettings,
     pub tui: TuiSettings,
     pub provider_stream: ProviderStreamSettings,
-    pub ttsr: TtsrSettings,
     pub selected_primary_agent: Option<String>,
     pub jev: JevSettings,
 }
@@ -532,7 +531,6 @@ impl Default for Settings {
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
             provider_stream: ProviderStreamSettings::default(),
-            ttsr: TtsrSettings::default(),
             selected_primary_agent: None,
             jev: JevSettings::default(),
         }

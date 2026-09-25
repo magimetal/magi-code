@@ -341,20 +341,7 @@ Define servers under `mcpServers` in `CONFIG_DIR/.mcp.json` (resolved `MC_HOME`,
 
 Diagnose with `magi-code mcp list` and `magi-code mcp test <server>`. See [MCP stdio and HTTP tools](mcp-stdio-tools.md) for fields, approval examples, and limits.
 
-### Reminders and hooks
-
-`agent.reminders.enabled` defaults false. Optional `rules` accepts up to 128 non-secret `{ "pattern", "reminder" }` objects: nonempty valid regex and nonempty reminder. For example:
-
-```json
-{
-  "agent": { "reminders": {
-    "enabled": true,
-    "rules": [{ "pattern": "(?i)force push", "reminder": "Do not force-push unless explicitly requested in the current turn." }]
-  } }
-}
-```
-
-Rules inspect assistant text deltas and completed tool-call arguments during streaming. A match aborts the stream, records hidden local `ttsr_injection`, injects the reminder, and retries. Built-in rules cover destructive commands, secret exfiltration, credential routing, cwd widening, and force push. These token-triggered streaming reminders (TTSR) are separate from phase-boundary hooks.
+### Hooks
 
 Example hook settings:
 

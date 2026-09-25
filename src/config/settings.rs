@@ -45,7 +45,7 @@ pub(crate) use providers::{
     DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS,
     DEFAULT_SUBAGENT_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS,
 };
-pub use providers::{ProviderStreamSettings, SelectedModelSettings, TtsrRuleSetting, TtsrSettings};
+pub use providers::{ProviderStreamSettings, SelectedModelSettings};
 pub(crate) use services::DEFAULT_MCP_TIMEOUT_SECONDS;
 #[cfg(test)]
 pub(crate) use services::{DEFAULT_LSP_DIAGNOSTICS_WAIT_MS, DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES};

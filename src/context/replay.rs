@@ -291,7 +291,6 @@ struct ReplayTurn {
     provider_visible_chars: usize,
     original_provider_visible_chars: usize,
     provider_activity_after_user: bool,
-    has_ttsr_retry_context: bool,
     cwd: Option<PathBuf>,
     tool_call_ids: std::collections::HashSet<String>,
 }
@@ -428,17 +427,6 @@ impl ConversationReplayBuilder {
                         .push(abort_recovery_from_payload(&event.payload));
                 }
             }
-            Some(SessionEventKind::TtsrInjection) => {
-                if self.active_turn.is_some()
-                    && let Some(reminder) = event.payload.get("reminder").and_then(Value::as_str)
-                    && !reminder.trim().is_empty()
-                {
-                    if let Some(turn) = self.active_turn.as_mut() {
-                        turn.has_ttsr_retry_context = true;
-                    }
-                    self.push_message(ChatMessage::system(reminder));
-                }
-            }
             Some(SessionEventKind::SkillSuggestion) => {
                 if self.active_turn.is_some()
                     && let Some(hint) = event.payload.get("hint").and_then(Value::as_str)
@@ -542,7 +530,7 @@ impl ConversationReplayBuilder {
         let oversized =
             turn.original_provider_visible_chars > UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT;
         let unsafe_tool_call_repair_failure = turn_has_unsafe_tool_call_progress(&turn);
-        if committed || (eof && turn.has_ttsr_retry_context) {
+        if committed {
             self.items.extend(turn.items);
         } else if turn.provider_activity_after_user {
             if turn_partial_terminal {
@@ -1479,38 +1467,31 @@ mod tests {
     }
 
     #[test]
-    fn ttsr_injection_replays_hidden_system_reminder() {
+    fn legacy_ttsr_injection_event_stays_hidden_on_replay() {
+        let line = r#"{"event_type":"ttsr_injection","timestamp":"2026-01-01T00:00:00Z","session_id":"session","cwd":"/tmp/replay-test","payload":{"schema_version":1,"turn_index":0,"request_sequence":0,"rule_source":"builtin","rule_pattern":"danger","matched_text_redacted":"[REDACTED]","reminder":"legacy reminder","aborted_turn":0}}"#;
+        let legacy: SessionEvent = serde_json::from_str(line).unwrap();
+        assert_eq!(legacy.kind(), Some(SessionEventKind::TtsrInjection));
         let replay = build_conversation_replay_from_events(
             "session",
             &[
                 event(SessionEventKind::UserInput, json!({"text":"do safe thing"})),
+                legacy,
+                event(SessionEventKind::AssistantOutput, json!({"text":"done"})),
                 event(
-                    SessionEventKind::TtsrInjection,
-                    json!({
-                        "schema_version": 1,
-                        "turn_index": 0,
-                        "request_sequence": 0,
-                        "rule_source": "builtin",
-                        "rule_pattern": "danger",
-                        "matched_text_redacted": "[REDACTED]",
-                        "reminder": "System TTSR reminder",
-                        "aborted_turn": 0
-                    }),
+                    SessionEventKind::TurnStatus,
+                    json!({"status":"complete","assistant_text":"done"}),
                 ),
             ],
         );
 
         assert!(replay.legacy_lossy_events.is_empty());
-        assert!(replay.items.iter().any(|item| matches!(
-            item,
-            ProviderConversationItem::Message(message)
-                if message.role == crate::providers::MessageRole::System
-                    && message.content == "System TTSR reminder"
-        )));
-        assert!(!replay.items.iter().any(|item| matches!(
-            item,
-            ProviderConversationItem::LegacyReplayNote { event_type, .. } if event_type == "ttsr_injection"
-        )));
+        assert!(!replay.items.iter().any(|item| match item {
+            ProviderConversationItem::Message(message) =>
+                message.content.contains("legacy reminder"),
+            ProviderConversationItem::LegacyReplayNote { event_type, .. } =>
+                event_type == "ttsr_injection",
+            _ => false,
+        }));
     }
 
     #[test]
