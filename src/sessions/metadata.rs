@@ -67,10 +67,10 @@ pub(crate) fn report_session_diagnostic(
         .chars()
         .take(500)
         .collect::<String>();
-    eprintln!(
+    crate::output::emit_terminal_warning(format!(
         "warning: session operation={} category=session_jsonl failed: {error}",
         operation.as_str()
-    );
+    ));
 }
 const SESSION_METADATA_SCHEMA_VERSION: u64 = 3;
 const SESSION_METADATA_EXTENSION: &str = "metadata.json";
@@ -437,7 +437,9 @@ pub(crate) fn rebuild_session_metadata_from_jsonl(
 ) -> anyhow::Result<SessionMetadataRecord> {
     let record = rebuild_session_metadata_record_from_jsonl(session)?;
     cache_session_metadata(session, Some(record.clone()))?;
-    if let Err(error) = write_session_metadata(session, &record) {
+    if let Err(error) = write_session_metadata(session, &record)
+        && !is_session_file_not_found(&error)
+    {
         report_session_diagnostic(
             SessionDiagnosticOperation::Metadata,
             &metadata_path_for_session(session),
@@ -445,6 +447,16 @@ pub(crate) fn rebuild_session_metadata_from_jsonl(
         );
     }
     Ok(record)
+}
+
+/// Concurrent sidecar rebuilds (startup listing vs auto-prune) can race on the same file;
+/// JSONL stays the source of truth and the in-memory record is already cached, so skip the warning.
+fn is_session_file_not_found(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_error| io_error.kind() == std::io::ErrorKind::NotFound)
+    })
 }
 
 pub(crate) fn write_rotated_session_metadata(

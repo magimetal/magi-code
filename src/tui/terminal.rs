@@ -94,7 +94,9 @@ impl TerminalOps for CrosstermTerminalOps {
 
 impl TerminalGuard {
     pub(crate) fn enter() -> Result<Self> {
-        Self::enter_with_ops(Box::new(CrosstermTerminalOps))
+        let guard = Self::enter_with_ops(Box::new(CrosstermTerminalOps))?;
+        crate::output::hold_terminal_warnings();
+        Ok(guard)
     }
 
     fn enter_with_ops(ops: Box<dyn TerminalOps>) -> Result<Self> {
@@ -125,6 +127,7 @@ pub(crate) fn restore_terminal_best_effort() {
     let _ = ops.run(TerminalOp::DisableEnhancedKeyboard);
     let _ = ops.run(TerminalOp::DisableInputAndLeaveAlternateScreen);
     let _ = ops.run(TerminalOp::DisableRawMode);
+    crate::output::release_terminal_warnings();
 }
 
 impl Drop for TerminalGuard {
@@ -136,6 +139,7 @@ impl Drop for TerminalGuard {
             .ops
             .run(TerminalOp::DisableInputAndLeaveAlternateScreen);
         let _ = self.ops.run(TerminalOp::DisableRawMode);
+        crate::output::release_terminal_warnings();
     }
 }
 #[cfg(test)]

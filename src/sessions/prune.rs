@@ -183,7 +183,9 @@ fn retention_cutoff(now: SystemTime, retention_days: u64) -> Option<SystemTime> 
 }
 
 fn log_auto_prune_failure() {
-    eprintln!("warning: session operation=auto_prune category=session_jsonl failed");
+    crate::output::emit_terminal_warning(
+        "warning: session operation=auto_prune category=session_jsonl failed".to_string(),
+    );
 }
 
 impl SessionManager {
