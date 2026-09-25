@@ -469,33 +469,18 @@ mod tests {
     }
 
     #[test]
-    fn streaming_redactor_holds_split_sk_secret_until_flush() {
-        let mut redactor = StreamingRedactor::default();
-        let mut emitted = String::new();
-        emitted.push_str(&redactor.push("sk-"));
-        assert_eq!(emitted, "");
-        emitted.push_str(&redactor.push("abc123secret"));
-        assert_eq!(emitted, "");
+    fn streaming_redactor_holds_split_secret_until_flush() {
+        for prefix in ["sk-", "eyJ"] {
+            let mut redactor = StreamingRedactor::default();
+            let mut emitted = String::new();
+            emitted.push_str(&redactor.push(prefix));
+            assert_eq!(emitted, "", "{prefix}");
+            emitted.push_str(&redactor.push("abc123secret"));
+            assert_eq!(emitted, "", "{prefix}");
 
-        emitted.push_str(&redactor.flush());
-        assert_eq!(emitted, "<redacted>");
-        assert!(!emitted.contains("sk-"));
-        assert!(!emitted.contains("abc123secret"));
-    }
-
-    #[test]
-    fn streaming_redactor_holds_split_eyj_secret_until_flush() {
-        let mut redactor = StreamingRedactor::default();
-        let mut emitted = String::new();
-        emitted.push_str(&redactor.push("eyJ"));
-        assert_eq!(emitted, "");
-        emitted.push_str(&redactor.push("abc123secret"));
-        assert_eq!(emitted, "");
-
-        emitted.push_str(&redactor.flush());
-        assert_eq!(emitted, "<redacted>");
-        assert!(!emitted.contains("eyJ"));
-        assert!(!emitted.contains("abc123secret"));
+            emitted.push_str(&redactor.flush());
+            assert_eq!(emitted, "<redacted>", "{prefix}");
+        }
     }
 
     #[test]

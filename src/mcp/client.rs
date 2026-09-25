@@ -477,22 +477,17 @@ mod tests {
     }
 
     #[test]
-    fn list_tools_rejects_repeated_cursor() {
-        let mut client = McpClient::connect_stdio(&mock_config("repeated_cursor", 2)).unwrap();
-        client.initialize().unwrap();
-        let error = client.list_tools().unwrap_err().to_string();
-        assert!(error.contains("repeated pagination cursor"), "{error}");
-        client.shutdown();
-    }
-
-    #[test]
-    fn list_tools_rejects_excessive_pagination() {
-        let mut client =
-            McpClient::connect_stdio(&mock_config("infinite_unique_cursor", 2)).unwrap();
-        client.initialize().unwrap();
-        let error = client.list_tools().unwrap_err().to_string();
-        assert!(error.contains("exceeded 100 pages"), "{error}");
-        client.shutdown();
+    fn list_tools_rejects_bad_pagination() {
+        for (mode, message) in [
+            ("repeated_cursor", "repeated pagination cursor"),
+            ("infinite_unique_cursor", "exceeded 100 pages"),
+        ] {
+            let mut client = McpClient::connect_stdio(&mock_config(mode, 2)).unwrap();
+            client.initialize().unwrap();
+            let error = client.list_tools().unwrap_err().to_string();
+            assert!(error.contains(message), "{mode}: {error}");
+            client.shutdown();
+        }
     }
 
     #[test]

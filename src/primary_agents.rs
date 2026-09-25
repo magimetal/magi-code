@@ -336,23 +336,28 @@ mod tests {
     }
 
     #[test]
-    fn primary_agent_rejects_empty_name() {
-        let temp = TempDir::new().unwrap();
-        write_profile(
-            temp.path(),
-            "empty-name.md",
-            "---\nname: \ndescription: D\n---\nBody",
-        );
-        let messages = discover_primary_agent_profiles(temp.path())
-            .diagnostics
-            .into_iter()
-            .map(|d| d.message)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            messages.contains("missing required frontmatter field 'name'"),
-            "{messages}"
-        );
+    fn primary_agent_rejects_empty_or_non_string_name() {
+        for (frontmatter_name, message) in [
+            ("", "missing required frontmatter field 'name'"),
+            ("[TARS]", "frontmatter field 'name' must be a YAML string"),
+        ] {
+            let temp = TempDir::new().unwrap();
+            write_profile(
+                temp.path(),
+                "bad-name.md",
+                &format!("---\nname: {frontmatter_name}\ndescription: D\n---\nBody"),
+            );
+            let messages = discover_primary_agent_profiles(temp.path())
+                .diagnostics
+                .into_iter()
+                .map(|d| d.message)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                messages.contains(message),
+                "{frontmatter_name:?}: {messages}"
+            );
+        }
     }
 
     #[test]
@@ -367,26 +372,6 @@ mod tests {
             discover_primary_agent_profiles(temp.path())
                 .profiles
                 .is_empty()
-        );
-    }
-
-    #[test]
-    fn primary_agent_rejects_non_string_name() {
-        let temp = TempDir::new().unwrap();
-        write_profile(
-            temp.path(),
-            "list-name.md",
-            "---\nname: [TARS]\ndescription: D\n---\nBody",
-        );
-        let messages = discover_primary_agent_profiles(temp.path())
-            .diagnostics
-            .into_iter()
-            .map(|d| d.message)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            messages.contains("frontmatter field 'name' must be a YAML string"),
-            "{messages}"
         );
     }
 

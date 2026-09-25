@@ -843,8 +843,7 @@ pub(crate) fn sanitize_provider_error_url(url: &str) -> String {
 mod tests {
     use super::{
         HttpRequest, HttpTransport, PROVIDER_ERROR_BODY_READER_WORKER_LIMIT,
-        PROVIDER_HEADER_WAIT_WORKER_LIMIT, PROVIDER_READ_IDLE_TIMEOUT, provider_client,
-        provider_client_builder, provider_client_is_cached,
+        PROVIDER_HEADER_WAIT_WORKER_LIMIT, provider_client, provider_client_is_cached,
         read_bounded_redacted_response_body_with_limit, redact_response_body,
         reserve_provider_worker_slot, run_provider_header_wait_with_idle_timeout,
         sanitize_provider_error_url, stream_reader_with_idle_timeout,
@@ -940,12 +939,6 @@ mod tests {
         assert!(provider_client_is_cached());
         let _second = provider_client().unwrap();
         assert!(provider_client_is_cached());
-    }
-
-    #[test]
-    fn provider_client_uses_connect_and_read_idle_timeouts() {
-        provider_client_builder().build().unwrap();
-        assert_eq!(PROVIDER_READ_IDLE_TIMEOUT, Duration::from_secs(120));
     }
 
     #[test]

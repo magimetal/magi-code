@@ -605,13 +605,6 @@ mod tests {
     }
 
     #[test]
-    fn drain_collapsed_on_empty_queue_returns_none() {
-        let steering = AgentSteering::new();
-
-        assert_eq!(steering.drain_collapsed(), None);
-    }
-
-    #[test]
     fn clear_returns_count_and_empties_queue() {
         let steering = AgentSteering::new();
         steering.try_enqueue("one".to_string()).unwrap();

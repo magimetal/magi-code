@@ -1684,65 +1684,58 @@ mod tests {
     }
 
     #[test]
-    fn session_preview_handles_chunk_only_and_empty_terminal_fallbacks() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.open("chunk-preview-session").unwrap();
-        for (kind, payload) in [
-            ("user_input", serde_json::json!({"text":"prompt"})),
-            ("assistant_chunk", serde_json::json!({"text":"partial "})),
+    fn session_preview_uses_completed_output_or_chunk_fallback() {
+        let cases = [
             (
-                "assistant_chunk",
-                serde_json::json!({"text":"answer\nnext"}),
+                "chunk-only with empty terminal text",
+                vec![
+                    ("user_input", serde_json::json!({"text":"prompt"})),
+                    ("assistant_chunk", serde_json::json!({"text":"partial "})),
+                    (
+                        "assistant_chunk",
+                        serde_json::json!({"text":"answer\nnext"}),
+                    ),
+                    ("assistant_chunk", serde_json::json!({"text":"\n"})),
+                    (
+                        "turn_status",
+                        serde_json::json!({"status":"canceled","assistant_text":"  "}),
+                    ),
+                ],
+                "partial answer\nnext",
             ),
-            ("assistant_chunk", serde_json::json!({"text":"\n"})),
             (
-                "turn_status",
-                serde_json::json!({"status":"canceled","assistant_text":"  "}),
+                "completed output replaces chunks",
+                vec![
+                    ("user_input", serde_json::json!({"text":"prompt"})),
+                    ("assistant_chunk", serde_json::json!({"text":"partial"})),
+                    (
+                        "assistant_output",
+                        serde_json::json!({"text":"completed answer"}),
+                    ),
+                ],
+                "completed answer",
             ),
-        ] {
-            session
-                .append(&crate::sessions::SessionEvent::new(
-                    kind,
-                    session.id().to_string(),
-                    temp.path().to_path_buf(),
-                    payload,
-                ))
-                .unwrap();
+        ];
+
+        for (case, events, expected) in cases {
+            let temp = tempfile::TempDir::new().unwrap();
+            let manager = SessionManager::new(temp.path().join("sessions"));
+            let session = manager.open("preview-fallback-session").unwrap();
+            for (kind, payload) in events {
+                session
+                    .append(&crate::sessions::SessionEvent::new(
+                        kind,
+                        session.id().to_string(),
+                        temp.path().to_path_buf(),
+                        payload,
+                    ))
+                    .unwrap();
+            }
+
+            let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
+                panic!("{case}: expected ready preview");
+            };
+            assert_eq!(preview.most_recent.unwrap().text, expected, "{case}");
         }
-
-        let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
-            panic!("expected ready preview");
-        };
-        assert_eq!(preview.most_recent.unwrap().text, "partial answer\nnext");
-    }
-
-    #[test]
-    fn session_preview_completed_output_replaces_chunk_fallback() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.open("completed-preview-session").unwrap();
-        for (kind, payload) in [
-            ("user_input", serde_json::json!({"text":"prompt"})),
-            ("assistant_chunk", serde_json::json!({"text":"partial"})),
-            (
-                "assistant_output",
-                serde_json::json!({"text":"completed answer"}),
-            ),
-        ] {
-            session
-                .append(&crate::sessions::SessionEvent::new(
-                    kind,
-                    session.id().to_string(),
-                    temp.path().to_path_buf(),
-                    payload,
-                ))
-                .unwrap();
-        }
-
-        let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
-            panic!("expected ready preview");
-        };
-        assert_eq!(preview.most_recent.unwrap().text, "completed answer");
     }
 }

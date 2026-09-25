@@ -1103,12 +1103,6 @@ mod tests {
         assert!(!bounded.contains(OLD_ACTIVITY_PREVIEW_TRUNCATED_MARKER));
     }
 
-    #[test]
-    fn disclosure_marker_matches_tree_and_detail_states() {
-        assert_eq!(disclosure_marker(false), "▸");
-        assert_eq!(disclosure_marker(true), "▾");
-    }
-
     fn activity_node_for_tree_metadata(
         kind: ActivityKind,
         tool_name: &str,

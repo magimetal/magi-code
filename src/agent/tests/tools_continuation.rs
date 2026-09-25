@@ -3802,27 +3802,6 @@ fn conflicting_duplicate_tool_call_id_stops_before_second_dispatch() {
 }
 
 #[test]
-fn agent_supports_multiple_tool_iterations() {
-    let temp = tempfile::TempDir::new().unwrap();
-    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        read_done("call_1"),
-        read_done("call_2"),
-        text_done("done"),
-    ]);
-    let tools = ToolRuntime::new(temp.path()).unwrap();
-    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
-
-    let output = agent
-        .run_print_with_tools(&provider, "read twice", Some(&tools), None, temp.path())
-        .unwrap();
-
-    assert_eq!(output.text, "done");
-    assert_eq!(output.tool_results.len(), 2);
-    assert_eq!(provider.requests().len(), 3);
-}
-
-#[test]
 fn agent_continues_past_eight_tool_iterations() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();

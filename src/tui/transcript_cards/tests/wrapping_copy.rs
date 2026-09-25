@@ -177,63 +177,36 @@ fn compact_assistant_markdown_code_gutter_stays_visual_but_not_copy_text() {
 }
 
 #[test]
-fn compact_code_gutter_visual_selection_copy_starts_at_visible_code_text() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::AssistantComplete {
-        text: "```text\nalpha\n```".into(),
-    });
+fn code_gutter_visual_selection_copy_starts_at_visible_code_text_at_compact_and_wide_widths() {
+    for width in [CARD_LAYOUT_MIN_WIDTH - 1, CARD_LAYOUT_MIN_WIDTH] {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "```text\nalpha\n```".into(),
+        });
 
-    let width = CARD_LAYOUT_MIN_WIDTH - 1;
-    let rendered = visual_lines(&state, width)
-        .iter()
-        .map(|line| line_text(&line.line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(rendered.contains("  │ alpha"), "{rendered}");
+        let rendered = visual_lines(&state, width)
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("  │ alpha"), "width {width}: {rendered}");
 
-    let alpha_row = visual_lines(&state, width)
-        .iter()
-        .position(|line| line_text(&line.line).contains("  │ alpha"))
-        .expect("alpha row");
-    let start = text_position_for_visual_cell(&state, alpha_row, 5, width).expect("alpha start");
-    let end = text_position_for_visual_cell(&state, alpha_row, 10, width).expect("alpha end");
-    state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
-    state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+        let alpha_row = visual_lines(&state, width)
+            .iter()
+            .position(|line| line_text(&line.line).contains("  │ alpha"))
+            .expect("alpha row");
+        let start =
+            text_position_for_visual_cell(&state, alpha_row, 5, width).expect("alpha start");
+        let end = text_position_for_visual_cell(&state, alpha_row, 10, width).expect("alpha end");
+        state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+        state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
 
-    assert_eq!(
-        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
-        Some("alpha".to_string())
-    );
-}
-
-#[test]
-fn wide_code_gutter_visual_selection_copy_starts_at_visible_code_text() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::AssistantComplete {
-        text: "```text\nalpha\n```".into(),
-    });
-
-    let width = CARD_LAYOUT_MIN_WIDTH;
-    let rendered = visual_lines(&state, width)
-        .iter()
-        .map(|line| line_text(&line.line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(rendered.contains("  │ alpha"), "{rendered}");
-
-    let alpha_row = visual_lines(&state, width)
-        .iter()
-        .position(|line| line_text(&line.line).contains("  │ alpha"))
-        .expect("alpha row");
-    let start = text_position_for_visual_cell(&state, alpha_row, 5, width).expect("alpha start");
-    let end = text_position_for_visual_cell(&state, alpha_row, 10, width).expect("alpha end");
-    state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
-    state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
-
-    assert_eq!(
-        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
-        Some("alpha".to_string())
-    );
+        assert_eq!(
+            state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
+            Some("alpha".to_string()),
+            "width {width}"
+        );
+    }
 }
 
 #[test]

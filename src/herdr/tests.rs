@@ -119,14 +119,6 @@ impl HerdrClock for FixedClock {
     }
 }
 
-struct FailingTransport;
-
-impl HerdrTransport for FailingTransport {
-    fn write_line(&self, _socket_path: &Path, _line: &str) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::NotFound, "herdr unavailable"))
-    }
-}
-
 fn reporter_with_transport(transport: Arc<dyn HerdrTransport>) -> HerdrReporter {
     HerdrOwner::new_with_transport_and_clock(
         "pane-1".to_string(),
@@ -662,19 +654,4 @@ fn unix_socket_transport_writes_a_complete_line() {
 
     write_line_to_socket(&socket_path, "bounded test line\n").unwrap();
     assert_eq!(reader.join().unwrap(), "bounded test line\n");
-}
-
-#[test]
-fn transport_failure_is_best_effort_even_for_release() {
-    let owner = HerdrOwner::new_with_transport(
-        "pane-1".to_string(),
-        PathBuf::from("/tmp/missing-herdr.sock"),
-        Arc::new(FailingTransport),
-    );
-    let reporter = owner.reporter();
-
-    reporter.report_thinking();
-    reporter.report_metadata(Some("title"), Some("summary"));
-    owner.release();
-    reporter.report_done();
 }

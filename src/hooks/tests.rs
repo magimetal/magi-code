@@ -1911,21 +1911,16 @@ fn message_phase_hooks_ignore_include_tools_filter() {
 }
 
 #[test]
-fn config_rejects_block_failure_policy_for_after_assistant() {
-    let json =
-        r#"{"enabled":true,"after_assistant":[{"command":"true","failure_policy":"block"}]}"#;
-    let result: Result<HookSettings, _> = serde_json::from_str(json);
-    let err = result.unwrap_err().to_string();
-    assert!(err.contains("block"));
-}
-
-#[test]
-fn config_rejects_block_failure_policy_for_after_reasoning() {
-    let json =
-        r#"{"enabled":true,"after_reasoning":[{"command":"true","failure_policy":"block"}]}"#;
-    let result: Result<HookSettings, _> = serde_json::from_str(json);
-    let err = result.unwrap_err().to_string();
-    assert!(err.contains("block"));
+fn config_rejects_block_failure_policy_for_message_phase_hooks() {
+    for phase in ["after_assistant", "after_reasoning"] {
+        let json = format!(
+            r#"{{"enabled":true,"{phase}":[{{"command":"true","failure_policy":"block"}}]}}"#
+        );
+        let err = serde_json::from_str::<HookSettings>(&json)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("block"), "{phase}: {err}");
+    }
 }
 
 #[test]

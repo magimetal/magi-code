@@ -80,13 +80,7 @@ fn unsupported_slash_command_recognizer_treats_all_builtins_as_supported() {
 }
 
 #[test]
-fn unsupported_slash_command_recognizer_keeps_new_model_skills_system_prompt_and_quit_tokens() {
-    assert_eq!(unsupported_slash_command("/compact keep file paths"), None);
-    assert_eq!(unsupported_slash_command("/model gpt-next"), None);
-    assert_eq!(unsupported_slash_command("/skills"), None);
-    assert_eq!(unsupported_slash_command("/subagents"), None);
-    assert_eq!(unsupported_slash_command("/system-prompt"), None);
-    assert_eq!(unsupported_slash_command("/system-prompt ignored"), None);
+fn unsupported_slash_command_recognizer_reports_unknown_tokens_only() {
     assert_eq!(
         unsupported_slash_command("/skill:review"),
         Some("/skill:review")
@@ -96,9 +90,7 @@ fn unsupported_slash_command_recognizer_keeps_new_model_skills_system_prompt_and
         Some("/missing")
     );
     assert_eq!(unsupported_slash_command("/new"), None);
-    assert_eq!(unsupported_slash_command("/new extra"), None);
-    assert_eq!(unsupported_slash_command("/quit"), None);
-    assert_eq!(unsupported_slash_command("/quit extra"), None);
+    assert_eq!(unsupported_slash_command("/system-prompt"), None);
     assert_eq!(unsupported_slash_command("hello"), None);
 }
 

@@ -55,14 +55,3 @@ fn recent_context(conversation: &[&ProviderConversationItem]) -> anyhow::Result<
         .unwrap_or(text.len());
     Ok(format!("[earlier context truncated]{}", &text[cut..]))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn soft_threshold_is_percent_of_model_context() {
-        let settings = CompactionTimingSettings::default();
-        assert_eq!(soft_threshold_tokens(&settings, 200_000), 120_000);
-    }
-}

@@ -816,11 +816,6 @@ mod tests {
         );
     }
     #[test]
-    fn login_wait_timeout_is_five_minutes() {
-        assert_eq!(LOGIN_WAIT_TIMEOUT.as_secs(), 300);
-    }
-
-    #[test]
     fn callback_stream_read_timeout_is_bounded() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();

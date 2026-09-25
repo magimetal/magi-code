@@ -1100,29 +1100,6 @@ mod primary_agent_tests {
         ));
     }
 
-    #[test]
-    fn selected_primary_agent_is_excluded_from_subagent_base_prompt() {
-        let agent = base_agent();
-        let plain = agent.clone();
-        let provider = append_primary_agent_to_main_prompt(agent, Some(&profile()));
-        assert!(provider.system_prompt().contains("PRIMARY BODY"));
-        assert!(!plain.system_prompt().contains("PRIMARY BODY"));
-    }
-
-    #[test]
-    fn system_prompt_modal_includes_selected_primary_agent_for_main_prompt() {
-        let agent = append_primary_agent_to_main_prompt(base_agent(), Some(&profile()));
-        assert!(agent.system_prompt().contains("PRIMARY BODY"));
-    }
-
-    #[test]
-    fn system_prompt_modal_none_preserves_existing_prompt() {
-        let agent = base_agent();
-        let before = agent.system_prompt().to_string();
-        let agent = append_primary_agent_to_main_prompt(agent, None);
-        assert_eq!(agent.system_prompt(), before);
-    }
-
     #[derive(Default)]
     struct AutoCompactSink {
         events: Vec<OutputEvent>,

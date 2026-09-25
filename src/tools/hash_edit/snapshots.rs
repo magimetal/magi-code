@@ -321,10 +321,11 @@ mod tests {
     fn seen_lines_refreshes_recency_for_eviction() {
         let mut store = HashlineSnapshotStore::with_limits(2, 4, usize::MAX);
         let a_hash = store.record("a.txt", "a", []);
-        store.record("b.txt", "b", []);
+        let b_hash = store.record("b.txt", "b", []);
         store.record_seen_lines(Path::new("a.txt"), &a_hash, [1]);
         store.record("c.txt", "c", []);
         assert!(store.find_by_hash(Path::new("a.txt"), &a_hash).is_some());
+        assert!(store.find_by_hash(Path::new("b.txt"), &b_hash).is_none());
         assert_accounting(&store);
     }
 

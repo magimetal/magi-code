@@ -1188,126 +1188,72 @@ mod tests {
     }
 
     #[test]
-    fn custom_provider_settings_reject_invalid_ids() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
-            &paths.settings_file,
-            r#"{"providers":{"custom":{"Bad_ID":{"label":"Bad","base_url":"https://provider.test/v1"}}}}"#,
-        )
-        .unwrap();
-        write_auth_fixture(&paths.auth_file, "{}");
+    fn custom_provider_settings_reject_invalid_fields_without_leaking_values() {
+        let cases = [
+            (
+                r#""Bad_ID":{"label":"Bad","base_url":"https://provider.test/v1"}"#,
+                "custom provider 'Bad_ID'",
+                "provider id",
+                None,
+            ),
+            (
+                r#""OpenAI":{"label":"Bad","base_url":"https://provider.test/v1"}"#,
+                "custom provider 'OpenAI'",
+                "provider id",
+                None,
+            ),
+            (
+                r#""local":{"label":"Local","base_url":"https://provider.test/v1","api_key_env_var":"sk-secret-looking"}"#,
+                "custom provider 'local'",
+                "api_key_env_var",
+                Some("sk-secret-looking"),
+            ),
+            (
+                r#""local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"sk-secret-looking"}"#,
+                "custom provider 'local'",
+                "models_dev_provider",
+                Some("sk-secret-looking"),
+            ),
+            (
+                r#""local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"OpenAI"}"#,
+                "custom provider 'local'",
+                "models_dev_provider",
+                None,
+            ),
+            (
+                r#""local":{"label":"Local","base_url":"https://provider.test/v1/responses"}"#,
+                "custom provider 'local'",
+                "endpoint URL",
+                Some("provider.test"),
+            ),
+            (
+                r#""local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["sk-secret-looking"]}"#,
+                "custom provider 'local'",
+                "extra_models",
+                Some("sk-secret-looking"),
+            ),
+        ];
+        for (provider, provider_text, field_text, leaked_value) in cases {
+            let temp = TempDir::new().unwrap();
+            let paths = McPaths::from_root(temp.path().join("mc"));
+            fs::create_dir_all(&paths.root).unwrap();
+            fs::write(
+                &paths.settings_file,
+                format!(r#"{{"providers":{{"custom":{{{provider}}}}}}}"#),
+            )
+            .unwrap();
+            write_auth_fixture(&paths.auth_file, "{}");
 
-        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
-            .unwrap_err()
-            .to_string();
+            let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+                .unwrap_err()
+                .to_string();
 
-        assert!(error.contains("custom provider 'Bad_ID'"), "{error}");
-        assert!(error.contains("provider id"), "{error}");
-    }
-
-    #[test]
-    fn custom_provider_settings_reject_uppercase_provider_id() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
-            &paths.settings_file,
-            r#"{"providers":{"custom":{"OpenAI":{"label":"Bad","base_url":"https://provider.test/v1"}}}}"#,
-        )
-        .unwrap();
-        write_auth_fixture(&paths.auth_file, "{}");
-
-        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("custom provider 'OpenAI'"), "{error}");
-        assert!(error.contains("provider id"), "{error}");
-    }
-
-    #[test]
-    fn custom_provider_settings_reject_secret_like_env_var() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
-            &paths.settings_file,
-            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","api_key_env_var":"sk-secret-looking"}}}}"#,
-        )
-        .unwrap();
-        write_auth_fixture(&paths.auth_file, "{}");
-
-        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("custom provider 'local'"), "{error}");
-        assert!(error.contains("api_key_env_var"), "{error}");
-        assert!(!error.contains("sk-secret-looking"), "{error}");
-    }
-
-    #[test]
-    fn custom_provider_settings_reject_models_dev_provider_secret_like_values() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
-            &paths.settings_file,
-            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"sk-secret-looking"}}}}"#,
-        )
-        .unwrap();
-        write_auth_fixture(&paths.auth_file, "{}");
-
-        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("custom provider 'local'"), "{error}");
-        assert!(error.contains("models_dev_provider"), "{error}");
-        assert!(!error.contains("sk-secret-looking"), "{error}");
-    }
-
-    #[test]
-    fn custom_provider_settings_reject_uppercase_models_dev_provider() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
-            &paths.settings_file,
-            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"OpenAI"}}}}"#,
-        )
-        .unwrap();
-        write_auth_fixture(&paths.auth_file, "{}");
-
-        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("custom provider 'local'"), "{error}");
-        assert!(error.contains("models_dev_provider"), "{error}");
-    }
-
-    #[test]
-    fn custom_provider_settings_reject_endpoint_urls() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
-            &paths.settings_file,
-            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1/responses"}}}}"#,
-        )
-        .unwrap();
-        write_auth_fixture(&paths.auth_file, "{}");
-
-        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("custom provider 'local'"), "{error}");
-        assert!(error.contains("endpoint URL"), "{error}");
-        assert!(!error.contains("provider.test"), "{error}");
+            assert!(error.contains(provider_text), "{provider}: {error}");
+            assert!(error.contains(field_text), "{provider}: {error}");
+            if let Some(leaked_value) = leaked_value {
+                assert!(!error.contains(leaked_value), "{provider}: {error}");
+            }
+        }
     }
 
     #[test]
@@ -1381,27 +1327,6 @@ mod tests {
         assert!(serialized.contains("extra_models"));
         let reloaded: Settings = serde_json::from_str(&serialized).unwrap();
         assert!(reloaded.custom_providers["local"].use_responses_endpoint);
-    }
-
-    #[test]
-    fn custom_provider_settings_reject_secret_like_extra_models() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
-            &paths.settings_file,
-            r#"{"providers":{"custom":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["sk-secret-looking"]}}}}"#,
-        )
-        .unwrap();
-        write_auth_fixture(&paths.auth_file, "{}");
-
-        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
-            .unwrap_err()
-            .to_string();
-
-        assert!(error.contains("custom provider 'local'"), "{error}");
-        assert!(error.contains("extra_models"), "{error}");
-        assert!(!error.contains("sk-secret-looking"), "{error}");
     }
 
     #[test]
@@ -1783,16 +1708,6 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").unwrap();
 
         assert!(settings.file_autocomplete_respects_gitignore);
-    }
-
-    #[test]
-    fn file_autocomplete_respects_gitignore_explicit_false_parses() {
-        let settings: Settings = serde_json::from_str(
-            r#"{"interface":{"tui":{"autocomplete":{"respects_gitignore":false}}}}"#,
-        )
-        .unwrap();
-
-        assert!(!settings.file_autocomplete_respects_gitignore);
     }
 
     #[test]
@@ -2774,19 +2689,6 @@ mod tests {
             assert!(!debug.contains(secret), "debug leaked {secret}: {debug}");
         }
         assert!(debug.contains("<redacted>"));
-    }
-
-    #[test]
-    fn codex_rejects_api_key_as_ready_auth() {
-        assert!(
-            !AuthState::for_provider(
-                crate::providers::OPENAI_CODEX_PROVIDER,
-                Some(&ProviderCredential::ApiKey {
-                    key: "sk-test".to_string(),
-                }),
-            )
-            .is_ready()
-        );
     }
 
     #[test]

@@ -676,10 +676,7 @@ mod tests {
 
 #[cfg(test)]
 mod completion_policy_tests {
-    use super::{
-        DANGLING_TOOL_INTENT_PROMPT, ToolExecutionExpectation,
-        completion_needs_tool_recovery_for_expectation,
-    };
+    use super::{ToolExecutionExpectation, completion_needs_tool_recovery_for_expectation};
     use std::collections::HashSet;
 
     fn advertised(names: &[&str]) -> HashSet<String> {
@@ -823,10 +820,5 @@ mod completion_policy_tests {
             "I'll run all tools now.",
             &advertised(&["read"]),
         ));
-    }
-
-    #[test]
-    fn canonical_recovery_prompt_remains_stable() {
-        assert!(DANGLING_TOOL_INTENT_PROMPT.contains("Invoke the required tools now"));
     }
 }

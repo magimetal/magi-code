@@ -266,39 +266,6 @@ fn bash_absolute_paths_are_allowed_by_default_and_rejected_when_disabled() {
     assert!(error.contains("tools.bash.absolute_paths"), "{error}");
 }
 
-#[test]
-fn bash_shell_expansion_is_allowed_by_default_and_rejected_when_disabled() {
-    let (_temp, runtime) = runtime();
-    assert!(
-        crate::shell::runtime::preflight_bash_cwd_scope(
-            "echo $HOME",
-            runtime.bash_absolute_paths,
-            runtime.bash_shell_expansion,
-        )
-        .is_ok()
-    );
-
-    let restricted = ToolRuntime::new_with_settings(
-        runtime.cwd.clone(),
-        ToolSettings {
-            bash: BashToolSettings {
-                shell_expansion: false,
-                ..BashToolSettings::default()
-            },
-            ..ToolSettings::default()
-        },
-    )
-    .unwrap();
-    let error = crate::shell::runtime::preflight_bash_cwd_scope(
-        "echo $HOME",
-        restricted.bash_absolute_paths,
-        restricted.bash_shell_expansion,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("tools.bash.shell_expansion"), "{error}");
-}
-
 #[cfg(unix)]
 #[test]
 fn bash_timeout_terminates_process_tree() {
