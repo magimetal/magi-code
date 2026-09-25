@@ -19,7 +19,10 @@ use std::{
 const MAX_NATIVE_LINE: u64 = 1024 * 1024;
 const NATIVE_TIMEOUT: Duration = Duration::from_secs(300);
 
-pub(super) struct ClaudeSubscriptionProvider;
+/// `cwd` is the host workspace; Claude CLI reports it as its working directory.
+pub(super) struct ClaudeSubscriptionProvider {
+    pub(super) cwd: std::path::PathBuf,
+}
 
 fn conflicting_native_auth_override() -> Option<&'static str> {
     [
@@ -205,7 +208,7 @@ impl Provider for ClaudeSubscriptionProvider {
                 "--mcp-config",
                 &mcp.to_string(),
             ])
-            .current_dir(root.path())
+            .current_dir(&self.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -620,14 +623,16 @@ mod tests {
             ],
         );
         let mut text = String::new();
-        ClaudeSubscriptionProvider
-            .stream_cancellable(request, &AgentCancellation::default(), &mut |event| {
-                if let ProviderEvent::TextDelta(delta) = event {
-                    text.push_str(&delta);
-                }
-                Ok(())
-            })
-            .unwrap();
+        ClaudeSubscriptionProvider {
+            cwd: std::env::current_dir().unwrap(),
+        }
+        .stream_cancellable(request, &AgentCancellation::default(), &mut |event| {
+            if let ProviderEvent::TextDelta(delta) = event {
+                text.push_str(&delta);
+            }
+            Ok(())
+        })
+        .unwrap();
         assert!(
             text.contains("QUALIFIED_TOOL_RESULT"),
             "Claude did not use host tool result"
@@ -646,14 +651,16 @@ mod tests {
             )],
         );
         let mut calls = Vec::new();
-        ClaudeSubscriptionProvider
-            .stream_cancellable(request, &AgentCancellation::default(), &mut |event| {
-                if let ProviderEvent::ToolCall(call) = event {
-                    calls.push(call);
-                }
-                Ok(())
-            })
-            .unwrap();
+        ClaudeSubscriptionProvider {
+            cwd: std::env::current_dir().unwrap(),
+        }
+        .stream_cancellable(request, &AgentCancellation::default(), &mut |event| {
+            if let ProviderEvent::ToolCall(call) = event {
+                calls.push(call);
+            }
+            Ok(())
+        })
+        .unwrap();
         assert!(
             calls.iter().any(|call| call.name == "read"),
             "Claude made no host-owned read call"

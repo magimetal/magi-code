@@ -130,7 +130,7 @@ pub(crate) fn provider_from_selection_with_settings_with_codex_exchange(
 fn provider_from_selection_with_settings_for_workload_with_auth(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
-    _cwd: &Path,
+    cwd: &Path,
     settings: &Settings,
     workload: FastWorkload,
     resolve_auth: impl FnOnce(&EffectiveConfig) -> Result<ProviderCredential>,
@@ -169,7 +169,9 @@ fn provider_from_selection_with_settings_for_workload_with_auth(
             if let Err(reason) = crate::providers::claude_subscription::probe_cli_subscription() {
                 anyhow::bail!("Claude CLI subscription unavailable: {reason}");
             }
-            Ok(Arc::new(ClaudeSubscriptionProvider))
+            Ok(Arc::new(ClaudeSubscriptionProvider {
+                cwd: cwd.to_path_buf(),
+            }))
         }
         (CLAUDE_SUBSCRIPTION_PROVIDER, _) => anyhow::bail!(
             "Claude subscription requires CLI-managed claude.ai login; API keys and stored OAuth tokens are not used"
