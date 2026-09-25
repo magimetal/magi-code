@@ -1095,129 +1095,7 @@ impl AgentSession {
             .with_thinking_level(effective_thinking)
     }
 
-    // Retained for crate-internal compatibility tests around simple print-mode runs;
-    // structured CLI/TUI paths use output sinks.
-    #[cfg(test)]
-    pub fn run_print_with_tools<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        prompt: &str,
-        tools: Option<&ToolRuntime>,
-        session: Option<&Session>,
-        cwd: &Path,
-    ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming(provider, prompt, tools, session, cwd, None)
-    }
-
-    // Retained for crate-internal compatibility tests around text-delta callbacks;
-    // structured CLI/TUI paths use `run_print_with_tools_streaming_output`.
-    #[cfg(test)]
-    pub fn run_print_with_tools_streaming<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        prompt: &str,
-        tools: Option<&ToolRuntime>,
-        session: Option<&Session>,
-        cwd: &Path,
-        on_text_delta: Option<&mut AssistantTextSink<'_>>,
-    ) -> anyhow::Result<AgentRunOutput> {
-        match on_text_delta {
-            Some(sink) => {
-                let mut sink = AssistantOnlySink {
-                    on_text_delta: sink,
-                };
-                self.run_print_with_tools_streaming_output(
-                    provider,
-                    prompt,
-                    tools,
-                    session,
-                    cwd,
-                    Some(&mut sink),
-                )
-            }
-            None => self
-                .run_print_with_tools_streaming_output(provider, prompt, tools, session, cwd, None),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run_print_with_tools_streaming_output_cancellable<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        request: AgentRunRequest<'_, '_>,
-    ) -> anyhow::Result<AgentRunOutput> {
-        let invocation_mode = request.invocation_mode;
-        let reporter = request.herdr_reporter.clone();
-        let request_sequence = Arc::new(AtomicU64::new(0));
-        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
-            let mut request = request;
-            request.herdr_reporter = herdr_reporter;
-            self.run_print_with_tools_streaming_output_inner(
-                provider,
-                request,
-                None,
-                false,
-                request_sequence,
-                None,
-            )
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_steering<
-        P: Provider + ?Sized,
-    >(
-        &self,
-        provider: &P,
-        request: AgentRunRequest<'_, '_>,
-        steering: AgentSteering,
-    ) -> anyhow::Result<AgentRunOutput> {
-        let invocation_mode = request.invocation_mode;
-        let reporter = request.herdr_reporter.clone();
-        let request_sequence = Arc::new(AtomicU64::new(0));
-        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
-            let mut request = request;
-            request.herdr_reporter = herdr_reporter;
-            self.run_print_with_tools_streaming_output_inner(
-                provider,
-                request,
-                Some(steering),
-                false,
-                request_sequence,
-                None,
-            )
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_deferred_steering<
-        P: Provider + ?Sized,
-    >(
-        &self,
-        provider: &P,
-        request: AgentRunRequest<'_, '_>,
-        steering: AgentSteering,
-    ) -> anyhow::Result<AgentRunOutput> {
-        let invocation_mode = request.invocation_mode;
-        let reporter = request.herdr_reporter.clone();
-        let request_sequence = Arc::new(AtomicU64::new(0));
-        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
-            let mut request = request;
-            request.herdr_reporter = herdr_reporter;
-            self.run_print_with_tools_streaming_output_inner(
-                provider,
-                request,
-                Some(steering),
-                true,
-                request_sequence,
-                None,
-            )
-        })
-    }
-
-    pub(crate) fn run_print_with_tools_streaming_output_cancellable_untracked<
-        P: Provider + ?Sized,
-    >(
+    pub(crate) fn run_turn_untracked<P: Provider + ?Sized>(
         &self,
         provider: &P,
         request: AgentRunRequest<'_, '_>,
@@ -1225,7 +1103,7 @@ impl AgentSession {
         defer_final_steering: bool,
         request_sequence: Arc<AtomicU64>,
     ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming_output_inner(
+        self.run_turn(
             provider,
             request,
             steering,
@@ -1235,45 +1113,7 @@ impl AgentSession {
         )
     }
 
-    #[cfg(test)]
-    pub fn run_print_with_tools_streaming_output<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        prompt: &str,
-        tools: Option<&ToolRuntime>,
-        session: Option<&Session>,
-        cwd: &Path,
-        output_sink: Option<&mut dyn AgentOutputSink>,
-    ) -> anyhow::Result<AgentRunOutput> {
-        let request_sequence = Arc::new(AtomicU64::new(0));
-        self.run_print_with_tools_streaming_output_inner(
-            provider,
-            AgentRunRequest {
-                prompt,
-                prompt_origin: crate::output::UserPromptOrigin::User,
-                effective_prompt: None,
-                tools,
-                hooks: None,
-                session,
-                cwd,
-                output_sink,
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                invocation_mode: InvocationMode::Print,
-                semantic_progress_timeout: None,
-                agent_id: None,
-                initial_instructions: &[],
-                herdr_reporter: None,
-                continuation_auto_compaction_policy: None,
-            },
-            None,
-            false,
-            request_sequence,
-            None,
-        )
-    }
-
-    fn run_print_with_tools_streaming_output_inner<P: Provider + ?Sized>(
+    fn run_turn<P: Provider + ?Sized>(
         &self,
         provider: &P,
         run: AgentRunRequest<'_, '_>,
@@ -1987,7 +1827,7 @@ impl AgentSession {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn collect_provider_turn<P: Provider + ?Sized>(
         &self,
         provider: &P,

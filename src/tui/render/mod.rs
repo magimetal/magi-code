@@ -72,7 +72,6 @@ pub(super) fn render_scroll_view_persistent<W: Widget>(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_scroll_view_persistent_with_theme<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -95,37 +94,7 @@ pub(super) fn render_scroll_view_persistent_with_theme<W: Widget>(
     );
 }
 
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-#[expect(dead_code)]
-pub(super) fn render_scroll_view_persistent_with_metrics<W: Widget>(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    content_width: u16,
-    offset: u16,
-    content_height: u16,
-    scrollbar_content_length: usize,
-    scrollbar_position: usize,
-    scrollbar_viewport_length: usize,
-    widget: W,
-    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
-) {
-    render_scroll_view_persistent_with_metrics_and_theme(
-        frame,
-        area,
-        content_width,
-        offset,
-        content_height,
-        scrollbar_content_length,
-        scrollbar_position,
-        scrollbar_viewport_length,
-        widget,
-        scroll_state,
-        MissionControlTheme::default(),
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(super) fn render_scroll_view_persistent_with_metrics_and_theme<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -156,7 +125,7 @@ pub(super) fn render_scroll_view_persistent_with_metrics_and_theme<W: Widget>(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn render_scroll_view_persistent_impl<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -315,24 +284,6 @@ fn render_scroll_view_gutter_with_theme(
         theme,
     );
 }
-#[cfg(test)]
-#[expect(dead_code)]
-pub(super) fn render_scrollbar(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    content_length: usize,
-    position: usize,
-    viewport_length: usize,
-) {
-    render_scrollbar_with_theme(
-        frame,
-        area,
-        content_length,
-        position,
-        viewport_length,
-        MissionControlTheme::default(),
-    );
-}
 fn scrollbar_styles(theme: MissionControlTheme) -> (Style, Style) {
     let background = theme.surface_background();
     (
@@ -398,25 +349,6 @@ pub(super) fn render_horizontal_scrollbar_with_theme(
         .end_style(track_style);
     frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
 }
-#[cfg(test)]
-#[expect(dead_code)]
-pub(super) fn render_scroll_view_persistent_state<W: Widget>(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    content_height: u16,
-    widget: W,
-    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
-) {
-    render_scroll_view_persistent_state_with_theme(
-        frame,
-        area,
-        content_height,
-        widget,
-        scroll_state,
-        MissionControlTheme::default(),
-    );
-}
-
 pub(super) fn render_scroll_view_persistent_state_with_theme<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -780,23 +712,11 @@ pub(super) fn hotkey_style_with_theme(theme: MissionControlTheme) -> Style {
         .remove_modifier(Modifier::BOLD)
 }
 
-#[cfg(test)]
-#[expect(dead_code)]
-pub(super) fn hotkey_span(text: impl Into<String>) -> Span<'static> {
-    hotkey_span_with_theme(MissionControlTheme::default(), text)
-}
-
 pub(super) fn hotkey_span_with_theme(
     theme: MissionControlTheme,
     text: impl Into<String>,
 ) -> Span<'static> {
     Span::styled(text.into(), hotkey_style_with_theme(theme))
-}
-
-#[cfg(test)]
-#[expect(dead_code)]
-pub(super) fn hotkey_line(text: impl Into<String>, base_style: Style) -> Line<'static> {
-    hotkey_line_with_theme(MissionControlTheme::default(), text, base_style)
 }
 
 pub(super) fn hotkey_line_with_theme(
@@ -870,12 +790,6 @@ pub(super) fn themed_block_with_theme(
         .border_style(theme.border(active))
         .title(padded_title_text(title, theme.title(active)))
         .style(theme.app())
-}
-
-#[cfg(test)]
-#[expect(dead_code)]
-pub(super) fn overlay_block(title: &'static str) -> Block<'static> {
-    overlay_block_with_theme(MissionControlTheme::default(), title)
 }
 
 pub(super) fn overlay_block_with_theme(

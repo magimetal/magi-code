@@ -71,7 +71,7 @@ fn preflight_projection_preserves_first_request_and_budget() {
         let provider = ScriptedProvider::new(vec![text_done("answer")]);
         let mut sink = CapturingOutputSink::default();
         agent
-            .run_print_with_tools_streaming_output_inner(
+            .run_turn(
                 &provider,
                 AgentRunRequest {
                     session: Some(&session),
@@ -187,7 +187,7 @@ fn preflight_projection_rejects_changed_context_before_provider() {
         let before_execution = std::fs::read(session.path()).unwrap();
         let provider = ScriptedProvider::new(vec![text_done("must not run")]);
         let error = agent
-            .run_print_with_tools_streaming_output_inner(
+            .run_turn(
                 &provider,
                 AgentRunRequest {
                     session: Some(&session),
@@ -247,7 +247,7 @@ fn preflight_projection_keeps_prompt_snapshot_and_fresh_replay_diagnostics() {
     let provider = ScriptedProvider::new(vec![text_done("answer")]);
     let mut sink = CapturingOutputSink::default();
     agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_turn(
             &provider,
             AgentRunRequest {
                 effective_prompt: Some(&effective_prompt),

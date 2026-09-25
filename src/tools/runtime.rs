@@ -206,7 +206,6 @@ impl ToolRuntime {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[cfg(test)]
     pub(crate) fn new_with_full_settings_and_mcp(
         cwd: impl Into<PathBuf>,
@@ -226,7 +225,6 @@ impl ToolRuntime {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_with_full_settings_and_mcp_with_disabled_tools(
         cwd: impl Into<PathBuf>,
         paths: crate::config::McPaths,

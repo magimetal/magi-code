@@ -2300,7 +2300,7 @@ fn subagent_card_chip_text(child: &TranscriptCardChild) -> String {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn append_subagent_card_roster(
     lines: &mut Vec<TranscriptVisualLine>,
     ordered: &[&super::projection::TranscriptCardChild],

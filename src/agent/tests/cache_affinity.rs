@@ -163,7 +163,7 @@ fn codex_affinity_survives_retry_and_tool_continuation_but_not_new_turns_or_chil
         (&child, InvocationMode::Subagent),
     ] {
         agent
-            .run_print_with_tools_streaming_output_cancellable_untracked(
+            .run_turn_untracked(
                 &provider,
                 AgentRunRequest {
                     session: Some(session),

@@ -25,12 +25,11 @@ use crate::config::{CustomProviderConfig, HookSettings};
 
 pub(crate) const SETTINGS_SCHEMA_VERSION: u64 = 2;
 
-#[allow(dead_code)]
 fn default_session_retention_days() -> u64 {
     super::core::DEFAULT_SESSION_RETENTION_DAYS
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 #[derive(Default, JsonSchema)]
 struct SettingsSchema {
     #[schemars(range(min = 2, max = 2))]
@@ -207,7 +206,7 @@ struct AutomationSettingsSchema {
     integrations: IntegrationsSettings,
 }
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 #[derive(Default, JsonSchema)]
 struct SessionsSettingsSchema {
     #[serde(default = "default_session_retention_days")]

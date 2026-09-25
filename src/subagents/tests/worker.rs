@@ -504,7 +504,7 @@ fn run_persisted_child_auto_compaction_fixture_with_options(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn assert_child_auto_compaction_run(
     output: &SubagentsOutput,
     provider: &ChildCompactionProvider,
