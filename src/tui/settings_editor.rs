@@ -1059,6 +1059,58 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
 
     field!(
         4,
+        "internal_tooling.jev.skill_suggestion.enabled",
+        "  Suggest skills",
+        Boolean,
+        s.jev.skill_suggestion.enabled,
+        "Used only when Jev tooling is enabled. Before each typed prompt, Jev ranks skills and adds one hint naming the best fit. Off sends requests unchanged.",
+        "  Skill suggestion"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.skill_suggestion.gate_threshold",
+        "  Skill need threshold",
+        Number,
+        s.jev.skill_suggestion.gate_threshold,
+        "Probability from 0 to 1 that a prompt needs any skill before candidates are checked."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.skill_suggestion.fit_threshold",
+        "  Skill fit threshold",
+        Number,
+        s.jev.skill_suggestion.fit_threshold,
+        "Probability from 0 to 1 that the best candidate fits before it is suggested."
+    );
+
+    field!(
+        4,
+        "internal_tooling.jev.compaction_timing.enabled",
+        "  Compact at task boundaries",
+        Boolean,
+        s.jev.compaction_timing.enabled,
+        "Used only when Jev tooling and auto-compaction are enabled. Between the soft threshold and the auto-compaction threshold, compact early when Jev judges the new prompt starts unrelated work. Off keeps current timing.",
+        "  Compaction timing"
+    );
+    field!(
+        4,
+        "internal_tooling.jev.compaction_timing.soft_threshold_percent",
+        "  Soft threshold percent",
+        Number,
+        s.jev.compaction_timing.soft_threshold_percent,
+        "Context percentage from 1 to 99 where early compaction checks begin."
+    );
+    field!(
+        4,
+        "internal_tooling.jev.compaction_timing.threshold",
+        "  Task boundary threshold",
+        Number,
+        s.jev.compaction_timing.threshold,
+        "Probability from 0 to 1 required to compact early."
+    );
+
+    field!(
+        4,
         "internal_tooling.jev.reset_cache",
         "Reset Jev cache",
         Action,

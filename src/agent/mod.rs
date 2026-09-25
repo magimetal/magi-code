@@ -1,3 +1,4 @@
+mod compaction_timing;
 mod completion_verification;
 mod prompt;
 pub(crate) mod prompt_injections;
@@ -5,6 +6,7 @@ pub(crate) mod provider_stream;
 pub(crate) mod recovery;
 pub(crate) mod runner;
 mod session_persistence;
+pub(crate) mod skill_suggestion;
 pub(crate) mod steering;
 mod subdir_instructions;
 #[cfg(test)]
@@ -234,6 +236,7 @@ pub struct AgentSession {
     replay_cache: Arc<Mutex<ConversationReplayCache>>,
     completion_verification: CompletionVerificationSettings,
     show_jev_debug_messages: bool,
+    skill_suggestion: Option<skill_suggestion::SkillSuggestionContext>,
 }
 
 impl Clone for AgentSession {
@@ -253,6 +256,7 @@ impl Clone for AgentSession {
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
             completion_verification: self.completion_verification.clone(),
             show_jev_debug_messages: self.show_jev_debug_messages,
+            skill_suggestion: self.skill_suggestion.clone(),
         }
     }
 }
@@ -270,6 +274,7 @@ impl PartialEq for AgentSession {
             && self.reasoning_updates_enabled == other.reasoning_updates_enabled
             && self.completion_verification == other.completion_verification
             && self.show_jev_debug_messages == other.show_jev_debug_messages
+            && self.skill_suggestion == other.skill_suggestion
     }
 }
 
@@ -950,6 +955,7 @@ impl AgentSession {
             replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
             completion_verification: CompletionVerificationSettings::default(),
             show_jev_debug_messages: false,
+            skill_suggestion: None,
         }
     }
 
@@ -968,6 +974,14 @@ impl AgentSession {
 
     pub(crate) fn with_jev_debug_messages(mut self, enabled: bool) -> Self {
         self.show_jev_debug_messages = enabled;
+        self
+    }
+
+    pub(crate) fn with_skill_suggestion(
+        mut self,
+        context: Option<skill_suggestion::SkillSuggestionContext>,
+    ) -> Self {
+        self.skill_suggestion = context;
         self
     }
 
@@ -1335,6 +1349,7 @@ impl AgentSession {
             provider_prompt,
             &replay_diagnostics,
         ));
+        terminal_try!(self.apply_skill_suggestion(&mut state, &mut run, &cancellation));
         loop {
             terminal_try!(cancellation.check());
             if staged_dangling_tool_recovery {
@@ -2324,6 +2339,65 @@ impl AgentSession {
                 return Err(HookPolicyError::new(diagnostic).into());
             }
             cancellation.check()?;
+        }
+        Ok(())
+    }
+
+    /// Adds one user-role hint after the typed prompt. Disabled or skipped runs leave the
+    /// request unchanged; Jev failures only drop the hint.
+    fn apply_skill_suggestion(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<()> {
+        let Some(context) = self.skill_suggestion.as_ref() else {
+            return Ok(());
+        };
+        if run.prompt_origin != crate::output::UserPromptOrigin::User
+            || run.invocation_mode == InvocationMode::Subagent
+            || context.prompt_names_skill(run.prompt)
+        {
+            return Ok(());
+        }
+        cancellation.check()?;
+        let result = context.suggest(run.prompt);
+        cancellation.check()?;
+        let suggestion = match result {
+            Ok(Some(suggestion)) => suggestion,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                if self.show_jev_debug_messages
+                    && let Some(sink) = run.output_sink.as_deref_mut()
+                {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "warning".into(),
+                        message: format!("Jev skill suggestion skipped: {error}"),
+                    })?;
+                }
+                return Ok(());
+            }
+        };
+        let hint = suggestion.hint();
+        state.session_persistence.try_record(
+            SessionEventKind::SkillSuggestion,
+            json!({
+                "schema_version": 1,
+                "skill": suggestion.skill,
+                "gate": suggestion.gate,
+                "fit": suggestion.fit,
+                "hint": hint,
+            }),
+            &mut run.output_sink,
+        )?;
+        state.turn_state.append_skill_suggestion_hint(hint);
+        if self.show_jev_debug_messages
+            && let Some(sink) = run.output_sink.as_deref_mut()
+        {
+            sink.output_event(OutputEvent::Diagnostic {
+                level: "info".into(),
+                message: format!("Jev suggested skill: {}", suggestion.skill),
+            })?;
         }
         Ok(())
     }

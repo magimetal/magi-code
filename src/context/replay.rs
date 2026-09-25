@@ -439,6 +439,14 @@ impl ConversationReplayBuilder {
                     self.push_message(ChatMessage::system(reminder));
                 }
             }
+            Some(SessionEventKind::SkillSuggestion) => {
+                if self.active_turn.is_some()
+                    && let Some(hint) = event.payload.get("hint").and_then(Value::as_str)
+                    && !hint.trim().is_empty()
+                {
+                    self.push_message(ChatMessage::user(hint));
+                }
+            }
             Some(SessionEventKind::TurnStatus) => {
                 if let Some(payload) = event.turn_status_payload()
                     && let Some(turn) = self.active_turn.as_mut()
@@ -1503,6 +1511,39 @@ mod tests {
             item,
             ProviderConversationItem::LegacyReplayNote { event_type, .. } if event_type == "ttsr_injection"
         )));
+    }
+
+    #[test]
+    fn skill_suggestion_replays_hint_as_user_message_after_prompt() {
+        let hint = "<skill_relevance>\nRelevant to the current request: git-commit. Ignore this if it does not fit what the user actually asked for.\n</skill_relevance>";
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(
+                    SessionEventKind::UserInput,
+                    json!({"text":"commit my work"}),
+                ),
+                event(
+                    SessionEventKind::SkillSuggestion,
+                    json!({"schema_version": 1, "skill": "git-commit", "gate": 0.8, "fit": 0.9, "hint": hint}),
+                ),
+            ],
+        );
+
+        let user_messages: Vec<&str> = replay
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::Message(message)
+                    if message.role == crate::providers::MessageRole::User =>
+                {
+                    Some(message.content.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(user_messages, ["commit my work", hint]);
+        assert!(replay.legacy_lossy_events.is_empty());
     }
 
     #[test]

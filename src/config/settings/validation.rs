@@ -39,12 +39,28 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
             "internal_tooling.jev.humanize_protection.humanized_threshold",
             settings.jev.humanize_protection.humanized_threshold,
         ),
+        (
+            "internal_tooling.jev.skill_suggestion.gate_threshold",
+            settings.jev.skill_suggestion.gate_threshold,
+        ),
+        (
+            "internal_tooling.jev.skill_suggestion.fit_threshold",
+            settings.jev.skill_suggestion.fit_threshold,
+        ),
+        (
+            "internal_tooling.jev.compaction_timing.threshold",
+            settings.jev.compaction_timing.threshold,
+        ),
     ] {
         anyhow::ensure!(
             (0.0..=1.0).contains(&threshold),
             "{name} must be between 0 and 1"
         );
     }
+    anyhow::ensure!(
+        (1..=99).contains(&settings.jev.compaction_timing.soft_threshold_percent),
+        "internal_tooling.jev.compaction_timing.soft_threshold_percent must be between 1 and 99"
+    );
     let completion = &settings.jev.completion_verification;
     anyhow::ensure!(
         (0.0..=1.0).contains(&completion.threshold),
@@ -64,10 +80,25 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
         "internal_tooling.jev.prompt_injection_protection.max_assessed_bytes must be positive"
     );
 
-    anyhow::ensure!(
-        settings.jev.enabled || !settings.jev.agent_tool.enabled,
-        "internal_tooling.jev.agent_tool.enabled requires internal_tooling.jev.enabled"
-    );
+    for (name, enabled) in [
+        (
+            "internal_tooling.jev.agent_tool.enabled",
+            settings.jev.agent_tool.enabled,
+        ),
+        (
+            "internal_tooling.jev.skill_suggestion.enabled",
+            settings.jev.skill_suggestion.enabled,
+        ),
+        (
+            "internal_tooling.jev.compaction_timing.enabled",
+            settings.jev.compaction_timing.enabled,
+        ),
+    ] {
+        anyhow::ensure!(
+            settings.jev.enabled || !enabled,
+            "{name} requires internal_tooling.jev.enabled"
+        );
+    }
     if settings.jev.enabled {
         crate::typesafe::TypeSafeClient::from_environment()?;
     }

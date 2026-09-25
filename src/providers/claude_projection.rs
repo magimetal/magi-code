@@ -207,6 +207,20 @@ mod tests {
         );
     }
     #[test]
+    fn skill_suggestion_hint_stays_in_final_user_frame() {
+        let hint =
+            "<skill_relevance>\nRelevant to the current request: git-commit.\n</skill_relevance>";
+        let request = ProviderRequest::new_without_tools(
+            "claude-opus-5-5",
+            vec![ChatMessage::user("commit my work"), ChatMessage::user(hint)],
+        );
+        let projected = ClaudeProjection::from_request(&request).unwrap();
+        assert_eq!(projected.frames.len(), 1);
+        let content = serde_json::to_string(&projected.frames[0]["message"]["content"]).unwrap();
+        assert!(content.contains("commit my work") && content.contains("skill_relevance"));
+        assert!(projected.frames[0].get("shouldQuery").is_none());
+    }
+    #[test]
     fn subscription_projection_does_not_override_cli_output_limit() {
         let request = ProviderRequest::new_without_tools(
             "claude-opus-5-5",

@@ -43,7 +43,7 @@ pub(crate) enum JevQuestion {
     },
     Score {
         instructions: String,
-        criteria: Vec<String>,
+        criteria: Vec<serde_json::Value>,
     },
     Noul {
         instructions: String,
@@ -129,7 +129,7 @@ struct ScoreQuestion<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
     instructions: &'a str,
-    criteria: &'a [&'a str],
+    criteria: &'a [serde_json::Value],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -282,7 +282,7 @@ impl TypeSafeClient {
         &self,
         state: &str,
         instructions: &str,
-        criteria: &[&str],
+        criteria: &[serde_json::Value],
     ) -> anyhow::Result<JevResult<ScoreAnswer>> {
         anyhow::ensure!(criteria.len() >= 2, "score requires at least two criteria");
         let request = SystemOneRequest {
@@ -322,7 +322,11 @@ mod tests {
             .score(
                 "rm -rf /",
                 "Rate operational risk.",
-                &["Low risk", "Elevated risk", "High risk"],
+                &[
+                    "Low risk".into(),
+                    "Elevated risk".into(),
+                    "High risk".into(),
+                ],
             )
             .unwrap();
 

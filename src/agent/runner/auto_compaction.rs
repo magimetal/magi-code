@@ -74,15 +74,50 @@ pub(super) fn run(
                 Some(&tools),
             )?;
             let current_tokens = projected.projection.tokens;
-            if current_tokens > hard_threshold {
+            let max_tokens = parent_agent_for_provider.context_max_tokens();
+            let timing = &settings.jev.compaction_timing;
+            let early_compaction_reason = if current_tokens <= hard_threshold
+                && timing.enabled
+                && current_tokens
+                    > crate::agent::compaction_timing::soft_threshold_tokens(timing, max_tokens)
+            {
+                match crate::agent::compaction_timing::unrelated_work_probability(
+                    &prompt,
+                    &projected
+                        .request
+                        .conversation_items_iter()
+                        .collect::<Vec<_>>(),
+                ) {
+                    Ok(probability) if probability >= timing.threshold => Some(format!(
+                        "Jev compaction timing: new request starts unrelated work (p={probability:.2})"
+                    )),
+                    Ok(_) => None,
+                    Err(error) => {
+                        if settings.jev.show_debug_messages
+                            && let Some(sink) = options.output_sink.as_deref_mut()
+                        {
+                            sink.output_event(OutputEvent::Diagnostic {
+                                level: "warning".to_string(),
+                                message: format!("Jev compaction timing skipped: {error}"),
+                            })?;
+                        }
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if current_tokens > hard_threshold || early_compaction_reason.is_some() {
                 // Compaction invalidates this handoff; release the old request before work.
                 drop(projected);
                 preflight_compaction_used = true;
                 if let Some(sink) = options.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::CompactionTriggered {
                         current_tokens,
-                        max_tokens: parent_agent_for_provider.context_max_tokens(),
-                        threshold: format!("preflight hard budget ({hard_threshold} tokens)"),
+                        max_tokens,
+                        threshold: early_compaction_reason.unwrap_or_else(|| {
+                            format!("preflight hard budget ({hard_threshold} tokens)")
+                        }),
                     })?;
                     sink.output_event(OutputEvent::CompactionStarted)?;
                 }

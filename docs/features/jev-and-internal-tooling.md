@@ -90,6 +90,34 @@ Settings:
 - **Verifier failure policy** accepts with a warning or rejects with a warning when verification fails. Default: `accept_with_warning`.
 - **Show Jev debug messages** displays successful completion-check diagnostics. Default: off. Warnings remain visible.
 
+## Skill suggestion
+
+**Skill suggestion** checks each prompt you type against your installed skills. When one clearly fits, it adds a short note after your prompt naming that skill. The agent can ignore the note if the skill does not fit what you asked for.
+
+It is off by default. When off, requests are unchanged. The note is added as a user message, so the system prompt and prompt caching are not affected. It is saved with the session and restored when the session is reloaded.
+
+No note is added for steering messages, automatic compaction, subagents, prompts that already name a skill with `$name`, or projects with fewer than two skills. If Jev fails, the prompt is sent without a note.
+
+Settings:
+
+- **Gate threshold** decides whether the prompt needs a skill at all. Default: `0.3`.
+- **Fit threshold** sets how well the best skill must fit before it is suggested. Default: `0.3`.
+
+Each typed prompt waits for up to two Jev requests while this is enabled.
+
+## Compaction timing
+
+**Compaction timing** can compact a session before the normal limit when you start unrelated work. At the start of a turn, if context is between the soft threshold and the automatic compaction limit, Jev checks whether the new prompt starts a separate task. If it does, the session compacts first.
+
+It is off by default. The automatic compaction limit still applies, and a failed Jev request leaves compaction unchanged.
+
+Settings:
+
+- **Soft threshold percent** sets the share of the model's context window where checks begin. Range: `1` to `99`. Default: `60`.
+- **Threshold** sets the probability of unrelated work required to compact early. Default: `0.7`.
+
+Both features require Jev to be enabled.
+
 ## Cache and data handling
 
 Jev requests send the state needed for an enabled assessment to TypeSafe. This may include commands, proposed file edits, selected tool output, or bounded conversation evidence. Do not enable a feature for data you cannot send to TypeSafe.

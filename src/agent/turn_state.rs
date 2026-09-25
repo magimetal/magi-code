@@ -114,6 +114,11 @@ impl AgentTurnState {
         )));
     }
 
+    pub(super) fn append_skill_suggestion_hint(&mut self, hint: String) {
+        self.flush_pending_assistant_replay();
+        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::user(hint)));
+    }
+
     pub(super) fn append_provider_context_items(
         &mut self,
         items: impl IntoIterator<Item = ProviderConversationItem>,

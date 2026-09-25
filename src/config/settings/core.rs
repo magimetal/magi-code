@@ -382,6 +382,60 @@ impl Default for CompletionVerificationSettings {
     }
 }
 
+fn default_skill_suggestion_gate_threshold() -> f64 {
+    0.3
+}
+fn default_skill_suggestion_fit_threshold() -> f64 {
+    0.3
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct SkillSuggestionSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default = "default_skill_suggestion_gate_threshold")]
+    pub gate_threshold: f64,
+    #[serde(default = "default_skill_suggestion_fit_threshold")]
+    pub fit_threshold: f64,
+}
+
+impl Default for SkillSuggestionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            gate_threshold: default_skill_suggestion_gate_threshold(),
+            fit_threshold: default_skill_suggestion_fit_threshold(),
+        }
+    }
+}
+
+fn default_compaction_timing_soft_threshold_percent() -> u8 {
+    60
+}
+fn default_compaction_timing_threshold() -> f64 {
+    0.7
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct CompactionTimingSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default = "default_compaction_timing_soft_threshold_percent")]
+    pub soft_threshold_percent: u8,
+    #[serde(default = "default_compaction_timing_threshold")]
+    pub threshold: f64,
+}
+
+impl Default for CompactionTimingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            soft_threshold_percent: default_compaction_timing_soft_threshold_percent(),
+            threshold: default_compaction_timing_threshold(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct JevAgentToolSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -404,6 +458,10 @@ pub struct JevSettings {
     pub prompt_injection_protection: PromptInjectionProtectionSettings,
     #[serde(default)]
     pub completion_verification: CompletionVerificationSettings,
+    #[serde(default)]
+    pub skill_suggestion: SkillSuggestionSettings,
+    #[serde(default)]
+    pub compaction_timing: CompactionTimingSettings,
 }
 
 impl JevSettings {
