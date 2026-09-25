@@ -149,7 +149,7 @@ The constructed system prompt is stored as a system message in `ProviderRequest`
 | Anthropic Messages | All system messages are joined with blank lines into top-level `system`; user and assistant turns go into `messages[]`. Tool schemas use `{ "name", "description", "input_schema" }`. |
 | Claude subscription | Magi-code builds the Anthropic Messages body and hands it to Claude CLI. The joined `system` text goes into a temporary file passed with `--system-prompt-file`, which replaces Claude Code's default system prompt. Tool names get an `mcp__magi__` prefix and travel through `CLAUDE_CODE_EXTRA_BODY`. An inert MCP server named `magi` lists the same tools, so the CLI accepts those names without ever running them. `--tools ""` turns off Claude Code's built-in tools. Replayed thinking blocks are dropped. |
 
-Chat completions keeps each system message where it appears in the conversation. Responses, Anthropic, and Claude subscription merge every system message into one system text, so a later message such as a TTSR reminder loses its position.
+Chat completions keeps each system message where it appears in the conversation. Responses, Anthropic, and Claude subscription merge every system message into one system text, so a later system message loses its position.
 
 Prompt cache material includes provider id, model, system prompt, and conversation items, so changing templates, `AGENTS.md`, tools/skills text, or provider model changes cache identity.
 

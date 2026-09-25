@@ -260,7 +260,6 @@ pub(super) fn run(
                 .as_ref()
                 .map(|profile| profile.id.clone()),
             initial_instructions: instructions,
-            ttsr: settings.ttsr.clone(),
             herdr_reporter: herdr_reporter.clone(),
             continuation_auto_compaction_policy: (auto_eligible
                 && compaction_limit.allows(auto_compaction_count))

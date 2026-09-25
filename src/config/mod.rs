@@ -71,8 +71,8 @@ pub use settings::{
     PromptInjectionProtectionSettings, ProviderStreamSettings, ReadToolSettings,
     SelectedModelSettings, SessionTitleSettings, Settings, SideAgentSettings,
     SkillSuggestionSettings, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
-    SummarizerSettings, TextVerbosity, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
-    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
+    SummarizerSettings, TextVerbosity, ToolSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
 pub(crate) use settings::{

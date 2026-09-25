@@ -840,7 +840,6 @@ fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> ProviderEven
 fn run_request<'a, 'sink>(prompt: &'a str, cwd: &'a std::path::Path) -> AgentRunRequest<'a, 'sink> {
     AgentRunRequest {
         initial_instructions: &[],
-        ttsr: crate::config::TtsrSettings::default(),
         prompt,
         prompt_origin: crate::output::UserPromptOrigin::User,
         effective_prompt: None,
@@ -993,4 +992,3 @@ mod session_replay;
 mod skill_delivery;
 mod titles_herdr;
 mod tools_continuation;
-mod ttsr;
