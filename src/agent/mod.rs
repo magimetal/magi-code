@@ -14,7 +14,6 @@ mod tests;
 mod tool_continuation;
 mod tool_lifecycle;
 mod tool_result_diagnostics;
-pub(crate) mod ttsr;
 mod turn_state;
 mod util;
 
@@ -217,7 +216,6 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) invocation_mode: InvocationMode,
     pub(crate) agent_id: Option<String>,
     pub(crate) initial_instructions: &'a [InstructionFile],
-    pub(crate) ttsr: crate::config::TtsrSettings,
     pub(crate) herdr_reporter: Option<HerdrReporter>,
     pub(crate) continuation_auto_compaction_policy: Option<(usize, String)>,
 }
@@ -1097,129 +1095,7 @@ impl AgentSession {
             .with_thinking_level(effective_thinking)
     }
 
-    // Retained for crate-internal compatibility tests around simple print-mode runs;
-    // structured CLI/TUI paths use output sinks.
-    #[cfg(test)]
-    pub fn run_print_with_tools<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        prompt: &str,
-        tools: Option<&ToolRuntime>,
-        session: Option<&Session>,
-        cwd: &Path,
-    ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming(provider, prompt, tools, session, cwd, None)
-    }
-
-    // Retained for crate-internal compatibility tests around text-delta callbacks;
-    // structured CLI/TUI paths use `run_print_with_tools_streaming_output`.
-    #[cfg(test)]
-    pub fn run_print_with_tools_streaming<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        prompt: &str,
-        tools: Option<&ToolRuntime>,
-        session: Option<&Session>,
-        cwd: &Path,
-        on_text_delta: Option<&mut AssistantTextSink<'_>>,
-    ) -> anyhow::Result<AgentRunOutput> {
-        match on_text_delta {
-            Some(sink) => {
-                let mut sink = AssistantOnlySink {
-                    on_text_delta: sink,
-                };
-                self.run_print_with_tools_streaming_output(
-                    provider,
-                    prompt,
-                    tools,
-                    session,
-                    cwd,
-                    Some(&mut sink),
-                )
-            }
-            None => self
-                .run_print_with_tools_streaming_output(provider, prompt, tools, session, cwd, None),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run_print_with_tools_streaming_output_cancellable<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        request: AgentRunRequest<'_, '_>,
-    ) -> anyhow::Result<AgentRunOutput> {
-        let invocation_mode = request.invocation_mode;
-        let reporter = request.herdr_reporter.clone();
-        let request_sequence = Arc::new(AtomicU64::new(0));
-        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
-            let mut request = request;
-            request.herdr_reporter = herdr_reporter;
-            self.run_print_with_tools_streaming_output_inner(
-                provider,
-                request,
-                None,
-                false,
-                request_sequence,
-                None,
-            )
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_steering<
-        P: Provider + ?Sized,
-    >(
-        &self,
-        provider: &P,
-        request: AgentRunRequest<'_, '_>,
-        steering: AgentSteering,
-    ) -> anyhow::Result<AgentRunOutput> {
-        let invocation_mode = request.invocation_mode;
-        let reporter = request.herdr_reporter.clone();
-        let request_sequence = Arc::new(AtomicU64::new(0));
-        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
-            let mut request = request;
-            request.herdr_reporter = herdr_reporter;
-            self.run_print_with_tools_streaming_output_inner(
-                provider,
-                request,
-                Some(steering),
-                false,
-                request_sequence,
-                None,
-            )
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_deferred_steering<
-        P: Provider + ?Sized,
-    >(
-        &self,
-        provider: &P,
-        request: AgentRunRequest<'_, '_>,
-        steering: AgentSteering,
-    ) -> anyhow::Result<AgentRunOutput> {
-        let invocation_mode = request.invocation_mode;
-        let reporter = request.herdr_reporter.clone();
-        let request_sequence = Arc::new(AtomicU64::new(0));
-        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
-            let mut request = request;
-            request.herdr_reporter = herdr_reporter;
-            self.run_print_with_tools_streaming_output_inner(
-                provider,
-                request,
-                Some(steering),
-                true,
-                request_sequence,
-                None,
-            )
-        })
-    }
-
-    pub(crate) fn run_print_with_tools_streaming_output_cancellable_untracked<
-        P: Provider + ?Sized,
-    >(
+    pub(crate) fn run_turn_untracked<P: Provider + ?Sized>(
         &self,
         provider: &P,
         request: AgentRunRequest<'_, '_>,
@@ -1227,7 +1103,7 @@ impl AgentSession {
         defer_final_steering: bool,
         request_sequence: Arc<AtomicU64>,
     ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming_output_inner(
+        self.run_turn(
             provider,
             request,
             steering,
@@ -1237,46 +1113,7 @@ impl AgentSession {
         )
     }
 
-    #[cfg(test)]
-    pub fn run_print_with_tools_streaming_output<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        prompt: &str,
-        tools: Option<&ToolRuntime>,
-        session: Option<&Session>,
-        cwd: &Path,
-        output_sink: Option<&mut dyn AgentOutputSink>,
-    ) -> anyhow::Result<AgentRunOutput> {
-        let request_sequence = Arc::new(AtomicU64::new(0));
-        self.run_print_with_tools_streaming_output_inner(
-            provider,
-            AgentRunRequest {
-                prompt,
-                prompt_origin: crate::output::UserPromptOrigin::User,
-                effective_prompt: None,
-                tools,
-                hooks: None,
-                session,
-                cwd,
-                output_sink,
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                invocation_mode: InvocationMode::Print,
-                semantic_progress_timeout: None,
-                agent_id: None,
-                initial_instructions: &[],
-                ttsr: crate::config::TtsrSettings::default(),
-                herdr_reporter: None,
-                continuation_auto_compaction_policy: None,
-            },
-            None,
-            false,
-            request_sequence,
-            None,
-        )
-    }
-
-    fn run_print_with_tools_streaming_output_inner<P: Provider + ?Sized>(
+    fn run_turn<P: Provider + ?Sized>(
         &self,
         provider: &P,
         run: AgentRunRequest<'_, '_>,
@@ -1294,7 +1131,6 @@ impl AgentSession {
             ..run
         };
 
-        let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let request_tools = tool_request_configuration(run.tools);
         let mut prepared = self.prepare_initial_run(&run, request_tools, preflight_projection)?;
         self.record_initial_user_input(&mut prepared, &mut run)?;
@@ -1316,7 +1152,6 @@ impl AgentSession {
         let replay_diagnostics = std::mem::take(&mut prepared.session_read_diagnostics);
         let provider_prompt = std::mem::take(&mut prepared.provider_prompt);
         let mut state = self.start_print_turn_state(prepared, &run, title_guard, request_sequence);
-        let mut ttsr_retry_count = 0_u8;
         let mut auto_continue_used = false;
         let mut staged_dangling_tool_recovery = false;
         let steering_tools = run.tools;
@@ -1425,42 +1260,16 @@ impl AgentSession {
                     }
                 };
 
-            let (request_cancellation, request_cancel_handle) = cancellation.child_token();
             let stream_result = match self.collect_provider_turn(
                 provider,
                 request,
                 &mut state,
                 &mut run,
-                &request_cancellation,
+                &cancellation,
                 request_sequence,
                 request_input_tokens,
-                ttsr_rules.as_mut(),
-                &request_cancel_handle,
             ) {
-                Ok(stream_result) => {
-                    ttsr_retry_count = 0;
-                    stream_result
-                }
-                Err(failure) if failure.ttsr_match.is_some() && ttsr_retry_count < 3 => {
-                    terminal_try!(cancellation.check());
-                    ttsr_retry_count = ttsr_retry_count.saturating_add(1);
-                    state.output.auto_compaction_blocked_by_recovery = true;
-                    let _ = self.record_ttsr_injection_and_retry(
-                        &failure,
-                        &mut state,
-                        &mut run,
-                        request_sequence,
-                    );
-                    if let Some(ttsr_rules) = ttsr_rules.as_mut() {
-                        ttsr_rules.reset_stream_buffer();
-                    }
-                    continue;
-                }
-                Err(failure) if failure.ttsr_match.is_some() => {
-                    let _ = self.record_ttsr_retry_exhaustion(&failure, &mut state, &mut run);
-                    self.record_provider_stream_failure(&failure, &mut state, &mut run);
-                    return Err(failure.error);
-                }
+                Ok(stream_result) => stream_result,
                 Err(failure) if !auto_continue_used && failure.eligible_for_auto_continue() => {
                     terminal_try!(cancellation.check());
                     let _ = self.record_auto_continue_decision(
@@ -2018,7 +1827,7 @@ impl AgentSession {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn collect_provider_turn<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -2028,8 +1837,6 @@ impl AgentSession {
         cancellation: &AgentCancellation,
         request_sequence: u64,
         request_input_tokens: usize,
-        ttsr: Option<&mut ttsr::TtsrRuleSet>,
-        ttsr_cancel_handle: &crate::cancellation::AgentCancellationHandle,
     ) -> Result<ProviderStreamResult, ProviderStreamFailure> {
         collect_provider_events(
             provider,
@@ -2046,8 +1853,6 @@ impl AgentSession {
                 model: &self.model,
                 request_sequence,
                 request_input_tokens,
-                ttsr,
-                ttsr_cancel_handle: Some(ttsr_cancel_handle),
             },
         )
     }
@@ -2085,55 +1890,6 @@ impl AgentSession {
             })?;
         }
         Ok(())
-    }
-
-    fn record_ttsr_injection_and_retry(
-        &self,
-        failure: &ProviderStreamFailure,
-        state: &mut PrintTurnState<'_>,
-        run: &mut AgentRunRequest<'_, '_>,
-        request_sequence: u64,
-    ) -> anyhow::Result<()> {
-        let Some(ttsr_match) = failure.ttsr_match.as_ref() else {
-            return Ok(());
-        };
-        state.session_persistence.try_record(
-            SessionEventKind::TtsrInjection,
-            json!({
-                "schema_version": 1,
-                "turn_index": state.turn_state.iteration(),
-                "request_sequence": request_sequence,
-                "rule_source": ttsr_match.source.as_str(),
-                "rule_pattern": ttsr_match.pattern,
-                "matched_text_redacted": ttsr_match.matched_text_redacted,
-                "reminder": ttsr_match.reminder,
-                "aborted_turn": state.turn_state.iteration(),
-            }),
-            &mut run.output_sink,
-        )?;
-        state
-            .turn_state
-            .append_ttsr_system_reminder(ttsr_match.reminder.clone());
-        Ok(())
-    }
-
-    fn record_ttsr_retry_exhaustion(
-        &self,
-        failure: &ProviderStreamFailure,
-        state: &mut PrintTurnState<'_>,
-        run: &mut AgentRunRequest<'_, '_>,
-    ) -> anyhow::Result<()> {
-        let Some(ttsr_match) = failure.ttsr_match.as_ref() else {
-            return Ok(());
-        };
-        state.session_persistence.try_record(
-            SessionEventKind::Diagnostic,
-            json!({
-                "level": "warning",
-                "message": format!("TTSR retry cap exhausted for rule_source={} matched_text={}", ttsr_match.source.as_str(), ttsr_match.matched_text_redacted)
-            }),
-            &mut run.output_sink,
-        )
     }
 
     fn record_provider_stream_failure(

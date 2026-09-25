@@ -260,14 +260,13 @@ pub(super) fn run(
                 .as_ref()
                 .map(|profile| profile.id.clone()),
             initial_instructions: instructions,
-            ttsr: settings.ttsr.clone(),
             herdr_reporter: herdr_reporter.clone(),
             continuation_auto_compaction_policy: (auto_eligible
                 && compaction_limit.allows(auto_compaction_count))
             .then(|| auto_policy.clone())
             .flatten(),
         };
-        let output_result = parent_agent_for_provider.run_print_with_tools_streaming_output_inner(
+        let output_result = parent_agent_for_provider.run_turn(
             provider.as_ref(),
             request,
             steering.clone(),

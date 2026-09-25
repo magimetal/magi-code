@@ -107,13 +107,6 @@ impl AgentTurnState {
         self.finish_text_action_for_continuation();
     }
 
-    pub(super) fn append_ttsr_system_reminder(&mut self, reminder: String) {
-        self.flush_pending_assistant_replay();
-        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::system(
-            reminder,
-        )));
-    }
-
     pub(super) fn append_skill_suggestion_hint(&mut self, hint: String) {
         self.flush_pending_assistant_replay();
         self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::user(hint)));

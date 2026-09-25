@@ -13,7 +13,7 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 | Tool records and continuation | `tool_lifecycle.rs`, `tool_continuation.rs`, `session_persistence.rs` |
 | Prompt additions and directory instructions | `prompt.rs`, `prompt_injections.rs`, `subdir_instructions.rs` |
 | Opt-in review context | `prompt_injections.rs`, `mod.rs`; backend: `../diff_review.rs`, `../diff_review/` |
-| Steering, recovery, response rules | `steering.rs`, `recovery.rs`, `ttsr.rs` |
+| Steering, recovery, response rules | `steering.rs`, `recovery.rs` |
 | Empty failed-search diagnostics | `tool_result_diagnostics.rs` |
 
 ## Local rules

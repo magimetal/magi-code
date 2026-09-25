@@ -180,23 +180,23 @@ impl MissionControlApp {
             .settings_editor
             .as_ref()
             .map_or(0, |editor| editor.tab);
-        ui.modals.settings_editor =
-            Some(crate::tui::settings_editor::SettingsEditor::loading(scope));
-        ui.modals.settings_editor.as_mut().unwrap().tab = tab;
+        let editor = ui
+            .modals
+            .settings_editor
+            .insert(crate::tui::settings_editor::SettingsEditor::loading(scope));
+        editor.tab = tab;
         if let Some(catalog) = &self.model_catalog_cache {
-            ui.modals
-                .settings_editor
-                .as_mut()
-                .unwrap()
-                .set_catalog(catalog);
+            editor.set_catalog(catalog);
         }
         self.start_settings_persistence(SettingsChange::EditorLoad(scope), ui);
         self.update_settings_editor_pending(ui);
         if self.model_catalog_cache.is_none() && !self.settings_persistence.catalog_pending() {
             self.start_settings_catalog(crate::model_catalog::CachePreference::CacheOnly, ui);
         }
-        ui.modals.settings_editor.as_mut().unwrap().catalog_loading =
-            self.settings_persistence.catalog.is_some() || self.model_catalog_loading;
+        if let Some(editor) = ui.modals.settings_editor.as_mut() {
+            editor.catalog_loading =
+                self.settings_persistence.catalog.is_some() || self.model_catalog_loading;
+        }
     }
 
     fn update_settings_editor_pending(&self, ui: &mut state::MissionControlState) {

@@ -95,10 +95,10 @@ pub(crate) fn usage_text_content(
     loading: bool,
     result: Option<&UsageLoadResult>,
 ) -> Option<String> {
-    if loading || result.is_none() {
+    let Some(result) = result.filter(|_| !loading) else {
         return Some("Loading provider usage…".to_string());
-    }
-    match result.unwrap() {
+    };
+    match result {
         UsageLoadResult::Error(message) => Some(format!(
             "Could not load usage: {message}\n\nRerun /usage to retry."
         )),

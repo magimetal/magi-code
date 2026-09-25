@@ -712,32 +712,30 @@ fn run_child_agent_once(
     prompt_origin: crate::output::UserPromptOrigin,
     continuation_auto_compaction_policy: Option<(usize, String)>,
 ) -> anyhow::Result<AgentRunOutput> {
-    run.agent
-        .run_print_with_tools_streaming_output_cancellable_untracked(
-            run.provider,
-            AgentRunRequest {
-                prompt,
-                prompt_origin,
-                effective_prompt: None,
-                tools: Some(run.tools),
-                hooks: run.hooks,
-                session: run.session,
-                cwd: run.cwd,
-                output_sink: Some(&mut *run.sink),
-                cancellation: run.cancellation.clone(),
-                session_title_job: None,
-                semantic_progress_timeout: Some(run.semantic_progress_timeout),
-                invocation_mode: crate::output::InvocationMode::Subagent,
-                agent_id: run.agent_id.clone(),
-                herdr_reporter: None,
-                initial_instructions: &[],
-                ttsr: crate::config::TtsrSettings::default(),
-                continuation_auto_compaction_policy,
-            },
-            Some(run.steering.clone()),
-            false,
-            Arc::clone(&run.request_sequence),
-        )
+    run.agent.run_turn_untracked(
+        run.provider,
+        AgentRunRequest {
+            prompt,
+            prompt_origin,
+            effective_prompt: None,
+            tools: Some(run.tools),
+            hooks: run.hooks,
+            session: run.session,
+            cwd: run.cwd,
+            output_sink: Some(&mut *run.sink),
+            cancellation: run.cancellation.clone(),
+            session_title_job: None,
+            semantic_progress_timeout: Some(run.semantic_progress_timeout),
+            invocation_mode: crate::output::InvocationMode::Subagent,
+            agent_id: run.agent_id.clone(),
+            herdr_reporter: None,
+            initial_instructions: &[],
+            continuation_auto_compaction_policy,
+        },
+        Some(run.steering.clone()),
+        false,
+        Arc::clone(&run.request_sequence),
+    )
 }
 
 const SUBAGENT_COMPACTION_SCOPE_PREFIX: &str = "The following single JSON document extends to the end of this instruction. The document contains the authoritative scope for this compaction:\n";
@@ -1258,7 +1256,7 @@ pub(super) fn failed_result_with_session_and_output(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn failed_result_with_session_and_output_and_usage(
     id: String,
     task: SubagentTask,

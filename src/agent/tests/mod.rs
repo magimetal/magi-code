@@ -504,7 +504,6 @@ impl HttpTransport for AnthropicPendingToolMessageStopTransport {
     }
 }
 
-#[allow(clippy::enum_variant_names)]
 enum AutoContinueStep {
     TextThenEligibleTimeout(&'static str),
     TextThenToolThenEligibleTimeout,
@@ -840,7 +839,6 @@ fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> ProviderEven
 fn run_request<'a, 'sink>(prompt: &'a str, cwd: &'a std::path::Path) -> AgentRunRequest<'a, 'sink> {
     AgentRunRequest {
         initial_instructions: &[],
-        ttsr: crate::config::TtsrSettings::default(),
         prompt,
         prompt_origin: crate::output::UserPromptOrigin::User,
         effective_prompt: None,
@@ -982,6 +980,138 @@ fn edit_call(id: &str, path: &str, _old_text: &str, new_text: &str) -> ProviderE
     )
 }
 
+// Test-only entrypoints; production callers use `run_turn` / `run_turn_untracked`.
+impl AgentSession {
+    pub(crate) fn run_print_with_tools<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        session: Option<&Session>,
+        cwd: &Path,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_print_with_tools_streaming(provider, prompt, tools, session, cwd, None)
+    }
+
+    pub(crate) fn run_print_with_tools_streaming<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        session: Option<&Session>,
+        cwd: &Path,
+        on_text_delta: Option<&mut AssistantTextSink<'_>>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        match on_text_delta {
+            Some(sink) => {
+                let mut sink = AssistantOnlySink {
+                    on_text_delta: sink,
+                };
+                self.run_print_with_tools_streaming_output(
+                    provider,
+                    prompt,
+                    tools,
+                    session,
+                    cwd,
+                    Some(&mut sink),
+                )
+            }
+            None => self
+                .run_print_with_tools_streaming_output(provider, prompt, tools, session, cwd, None),
+        }
+    }
+
+    pub(crate) fn run_print_with_tools_streaming_output<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        session: Option<&Session>,
+        cwd: &Path,
+        output_sink: Option<&mut dyn AgentOutputSink>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_turn(
+            provider,
+            AgentRunRequest {
+                prompt,
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
+                tools,
+                hooks: None,
+                session,
+                cwd,
+                output_sink,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                invocation_mode: InvocationMode::Print,
+                semantic_progress_timeout: None,
+                agent_id: None,
+                initial_instructions: &[],
+                herdr_reporter: None,
+                continuation_auto_compaction_policy: None,
+            },
+            None,
+            false,
+            Arc::new(AtomicU64::new(0)),
+            None,
+        )
+    }
+
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_tracked_turn_for_test(provider, request, None, false)
+    }
+
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_steering<
+        P: Provider + ?Sized,
+    >(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+        steering: AgentSteering,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_tracked_turn_for_test(provider, request, Some(steering), false)
+    }
+
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_deferred_steering<
+        P: Provider + ?Sized,
+    >(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+        steering: AgentSteering,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_tracked_turn_for_test(provider, request, Some(steering), true)
+    }
+
+    fn run_tracked_turn_for_test<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+        steering: Option<AgentSteering>,
+        defer_final_steering: bool,
+    ) -> anyhow::Result<AgentRunOutput> {
+        let invocation_mode = request.invocation_mode;
+        let reporter = request.herdr_reporter.clone();
+        let request_sequence = Arc::new(AtomicU64::new(0));
+        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
+            let mut request = request;
+            request.herdr_reporter = herdr_reporter;
+            self.run_turn(
+                provider,
+                request,
+                steering,
+                defer_final_steering,
+                request_sequence,
+                None,
+            )
+        })
+    }
+}
+
 mod cache_affinity;
 mod cancellation;
 mod execution_evidence;
@@ -993,4 +1123,3 @@ mod session_replay;
 mod skill_delivery;
 mod titles_herdr;
 mod tools_continuation;
-mod ttsr;

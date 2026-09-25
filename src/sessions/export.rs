@@ -1173,7 +1173,7 @@ fn write_archive(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 #[cfg(unix)]
 fn write_archive_inner(
     manifest: &mut ExportManifest,
