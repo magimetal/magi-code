@@ -14,6 +14,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Line up Models tab scrolling and click targets with rendered rows, which were one line off.
 - Support JavaScript and JSX syntax blocks in `hash_edit` `.BLK` operations.
+- Start Claude CLI in the workspace folder for Claude subscription turns. It previously ran in a new temporary folder each turn, and Claude CLI told the model its working directory was that `.tmp*` folder, which was deleted after the turn and was not a git repository.
+
 ### Changed
 
 - Replace the website's hero-only Canvas2D particle field with a page-wide WebGL2 spiral galaxy whose camera moves through five scroll stages (hero, Activity Tree, diff review, agents, install), with section-entrance pulses, pointer tilt, adaptive quality, and translucent cards; soft text backings and a headline drop shadow keep copy readable. Pause motion, reduced motion, and forced colors still freeze, still, or hide it.
