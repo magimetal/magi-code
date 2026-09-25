@@ -25,6 +25,7 @@ pub(crate) struct BlockResolver;
 enum LanguageKind {
     Rust,
     Python,
+    JavaScript,
     TypeScript,
     Tsx,
     Go,
@@ -35,6 +36,7 @@ impl LanguageKind {
         match path.extension().and_then(|extension| extension.to_str()) {
             Some("rs") => Some(Self::Rust),
             Some("py") => Some(Self::Python),
+            Some("js" | "jsx") => Some(Self::JavaScript),
             Some("ts") => Some(Self::TypeScript),
             Some("tsx") => Some(Self::Tsx),
             Some("go") => Some(Self::Go),
@@ -46,6 +48,7 @@ impl LanguageKind {
         match self {
             Self::Rust => tree_sitter_rust::LANGUAGE.into(),
             Self::Python => tree_sitter_python::LANGUAGE.into(),
+            Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
             Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Self::Go => tree_sitter_go::LANGUAGE.into(),
@@ -56,6 +59,7 @@ impl LanguageKind {
         match self {
             Self::Rust => "Rust",
             Self::Python => "Python",
+            Self::JavaScript => "JavaScript",
             Self::TypeScript => "TypeScript",
             Self::Tsx => "TSX",
             Self::Go => "Go",
@@ -67,7 +71,7 @@ impl BlockResolver {
     pub(crate) fn resolve(path: &Path, text: &str, line: usize) -> Result<ResolvedBlock, String> {
         let language_kind = LanguageKind::from_path(path).ok_or_else(|| {
             format!(
-                ".BLK edits are only supported for .rs, .py, .ts, .tsx, and .go files; got {}",
+                ".BLK edits are only supported for .rs, .py, .js, .jsx, .ts, .tsx, and .go files; got {}",
                 path.display()
             )
         })?;
@@ -349,6 +353,21 @@ mod tests {
         let text = "export function View() {\n  return <div>{1}</div>;\n}\n";
         assert_eq!(
             resolve("view.tsx", text, 1),
+            ResolvedBlock { start: 1, end: 3 }
+        );
+    }
+
+    #[test]
+    fn resolves_javascript_function_and_jsx_component() {
+        let function = "function run() {\n  return 1;\n}\n";
+        assert_eq!(
+            resolve("app.js", function, 1),
+            ResolvedBlock { start: 1, end: 3 }
+        );
+
+        let component = "export function View() {\n  return <div>{1}</div>;\n}\n";
+        assert_eq!(
+            resolve("view.jsx", component, 1),
             ResolvedBlock { start: 1, end: 3 }
         );
     }
