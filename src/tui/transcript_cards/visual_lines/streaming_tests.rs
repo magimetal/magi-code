@@ -378,7 +378,7 @@ fn streaming_viewport_completed_prefix_appends_preserve_rows_and_copy_offsets() 
 }
 
 #[test]
-#[ignore = "manual projection workload; reports wall time, not physical terminal latency"]
+#[ignore = "manual projection workload; reports wall time, not physical terminal latency; run with --release --ignored --nocapture"]
 fn streaming_viewport_large_response_workload() {
     // The correctness oracle above deliberately sanitizes independently. Do
     // not time it: projection already sanitizes, and sharing a state would let

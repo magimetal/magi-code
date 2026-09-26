@@ -479,7 +479,7 @@ fn render_autocomplete_small_terminal_does_not_panic() {
 }
 
 #[test]
-#[ignore = "requires an upstream tui-textarea-2 viewport-row fix"]
+#[ignore = "requires an upstream tui-textarea-2 viewport-row fix; run with --ignored to check upstream status"]
 fn render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing_visible() {
     let logical_rows = usize::from(u16::MAX) + 2;
     let mut text = String::with_capacity(logical_rows.saturating_mul(2).saturating_add(3));
