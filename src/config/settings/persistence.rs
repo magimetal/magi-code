@@ -105,14 +105,6 @@ pub(crate) fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
     read_settings_document(paths).map(|document| document.settings)
 }
 
-#[cfg(test)]
-pub(super) fn read_settings_with_session_settings(
-    paths: &McPaths,
-) -> anyhow::Result<(Settings, SessionSettings)> {
-    read_settings_document_with_session_settings(paths)
-        .map(|(document, session_settings)| (document.settings, session_settings))
-}
-
 pub(crate) fn read_settings_document(paths: &McPaths) -> anyhow::Result<SettingsDocument> {
     read_settings_document_with_session_settings(paths).map(|(document, _)| document)
 }
@@ -370,10 +362,6 @@ fn is_dynamic_map(path: &[&str]) -> bool {
             | ["agent", "context", "model_overrides"]
     )
 }
-
-#[cfg(test)]
-pub(super) const KNOWN_SUBAGENTS_KEYS: &[&str] =
-    &["disabled", "schema_validation_max_retries", "execution"];
 
 fn preserve_explicit_disabled_list(
     raw: &mut Value,

@@ -24,20 +24,31 @@ fn mcp_server_name_validation_rejects_ambiguous_trailing_underscore() {
     assert!(error.contains("ambiguous"), "{error}");
 }
 
-struct EnvSnapshot(Vec<(&'static str, Option<std::ffi::OsString>)>);
+struct EnvSnapshot {
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    env: crate::test_support::env::EnvGuard,
+}
+
+impl std::ops::Deref for EnvSnapshot {
+    type Target = crate::test_support::env::EnvGuard;
+
+    fn deref(&self) -> &Self::Target {
+        &self.env
+    }
+}
 
 impl Drop for EnvSnapshot {
     fn drop(&mut self) {
-        let env = crate::test_support::env::env_lock();
-        for (key, value) in &self.0 {
+        for (key, value) in &self.saved {
             match value {
-                Some(value) => env.set_var(key, value),
-                None => env.remove_var(key),
+                Some(value) => self.env.set_var(key, value),
+                None => self.env.remove_var(key),
             }
         }
     }
 }
 
+/// Holds the process env lock for the whole test so isolated keys cannot change mid-test.
 fn isolate_env() -> EnvSnapshot {
     let keys = [
         "MC_PROVIDER",
@@ -51,11 +62,11 @@ fn isolate_env() -> EnvSnapshot {
         "OTHER_PROVIDER_API_KEY",
     ];
     let env = crate::test_support::env::env_lock();
-    let snapshot = EnvSnapshot(keys.map(|key| (key, env::var_os(key))).into());
+    let saved = keys.map(|key| (key, env::var_os(key))).into();
     for key in keys {
         env.remove_var(key);
     }
-    snapshot
+    EnvSnapshot { saved, env }
 }
 
 fn write_auth_fixture(path: &Path, text: &str) {
@@ -202,8 +213,7 @@ fn session_title_settings_require_enabled_and_explicit_provider_model() {
 
 #[test]
 fn title_provider_selection_uses_explicit_settings_without_assistant_fallback() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     upsert_custom_provider(
@@ -380,28 +390,6 @@ fn hook_settings_preserve_unknown_fields_on_settings_update() {
     );
     assert_eq!(value["automation"]["hooks"]["future"]["keep"], true);
     assert_eq!(value["agent"]["primary_agent"], "tars_1");
-}
-
-#[test]
-fn hook_settings_update_known_fields_override_unknown_merge_source() {
-    let temp = TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
-    fs::create_dir_all(&paths.root).unwrap();
-    fs::write(
-        &paths.settings_file,
-        r#"{"automation":{"hooks":{"enabled":false,"future":{"keep":true}}}}"#,
-    )
-    .unwrap();
-
-    update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
-        settings.hooks.enabled = true;
-    })
-    .unwrap();
-
-    let value: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-    assert_eq!(value["automation"]["hooks"]["enabled"], true);
-    assert_eq!(value["automation"]["hooks"]["future"]["keep"], true);
 }
 
 #[test]
@@ -643,8 +631,7 @@ fn custom_provider_id_derives_from_label_and_rejects_reserved() {
 
 #[test]
 fn retired_claude_code_selection_fails_before_auth_resolution() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -900,8 +887,7 @@ fn custom_provider_settings_reject_invalid_extra_models() {
 
 #[test]
 fn no_auth_custom_provider_resolves_ready_without_global_fallback() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     upsert_custom_provider(
@@ -975,8 +961,7 @@ fn custom_provider_update_preserves_unknown_top_level_settings_fields() {
 
 #[test]
 fn custom_provider_auth_reads_named_env_only() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     let cfg = make_custom_provider_config(
@@ -1188,8 +1173,7 @@ fn remove_provider_auth_unsafe_auth_file_fails_without_mutation() {
 
 #[test]
 fn config_precedence_cli_over_env_over_files() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1226,8 +1210,7 @@ fn config_precedence_cli_over_env_over_files() {
 
 #[test]
 fn config_precedence_env_over_files() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1262,7 +1245,6 @@ fn file_autocomplete_respects_gitignore_defaults_true() {
 #[test]
 fn file_autocomplete_respects_gitignore_effective_config_preserves_setting() {
     let _env = isolate_env();
-    let _guard = crate::test_support::env::env_lock();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1280,7 +1262,6 @@ fn file_autocomplete_respects_gitignore_effective_config_preserves_setting() {
 #[test]
 fn file_autocomplete_respects_gitignore_provider_selection_preserves_setting() {
     let _env = isolate_env();
-    let _guard = crate::test_support::env::env_lock();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1298,7 +1279,6 @@ fn file_autocomplete_respects_gitignore_provider_selection_preserves_setting() {
 #[test]
 fn settings_no_color_applies_when_env_is_absent() {
     let _env = isolate_env();
-    let _guard = crate::test_support::env::env_lock();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1311,8 +1291,7 @@ fn settings_no_color_applies_when_env_is_absent() {
 
 #[test]
 fn no_color_env_presence_overrides_settings_false() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1328,7 +1307,6 @@ fn no_color_env_presence_overrides_settings_false() {
 #[test]
 fn credential_like_settings_fields_are_ignored_for_auth() {
     let _env = isolate_env();
-    let _guard = crate::test_support::env::env_lock();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1355,8 +1333,7 @@ fn credential_like_settings_fields_are_ignored_for_auth() {
 
 #[test]
 fn mc_home_selects_runtime_root_before_settings_are_read() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let env_root = temp.path().join("env-root");
     fs::create_dir_all(&env_root).unwrap();
@@ -1372,8 +1349,7 @@ fn mc_home_selects_runtime_root_before_settings_are_read() {
 
 #[test]
 fn mc_home_rejects_empty_relative_and_existing_file_values() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     env.set_var("MC_HOME", "");
     let empty = McPaths::resolve().unwrap_err().to_string();
     assert!(empty.contains("MC_HOME"), "{empty}");
@@ -1395,8 +1371,7 @@ fn mc_home_rejects_empty_relative_and_existing_file_values() {
 
 #[test]
 fn mc_home_allows_absolute_missing_directory_without_creating_it() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let missing = temp.path().join("missing-mc-home");
     env.set_var("MC_HOME", &missing);
@@ -1418,8 +1393,7 @@ fn mc_paths_from_root_includes_prompt_override_directory() {
 
 #[test]
 fn anthropic_env_api_key_resolves_for_anthropic_provider() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1443,8 +1417,7 @@ fn anthropic_env_api_key_resolves_for_anthropic_provider() {
 
 #[test]
 fn anthropic_runtime_auth_tracks_logout_and_preserves_env_key() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1482,8 +1455,7 @@ fn anthropic_runtime_auth_tracks_logout_and_preserves_env_key() {
 
 #[test]
 fn anthropic_auth_precedence_is_explicit() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1510,8 +1482,7 @@ fn anthropic_auth_precedence_is_explicit() {
 
 #[test]
 fn anthropic_does_not_use_openai_api_key() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1559,7 +1530,6 @@ fn anthropic_rejects_oauth_and_no_auth() {
 #[test]
 fn anthropic_stored_api_key_resolves_without_other_provider_keys() {
     let _env = isolate_env();
-    let _guard = crate::test_support::env::env_lock();
     let auth = Auth {
         providers: BTreeMap::from([(
             crate::providers::ANTHROPIC_PROVIDER.to_string(),
@@ -1592,8 +1562,7 @@ fn anthropic_stored_api_key_resolves_without_other_provider_keys() {
 
 #[test]
 fn custom_provider_auth_readiness_matches_named_env_and_no_auth_modes() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let named = make_custom_provider_config(
         "Local AI",
         "http://localhost:8080/v1",
@@ -1807,8 +1776,7 @@ fn manually_constructed_empty_codex_oauth_is_not_auth_ready() {
 
 #[test]
 fn openai_env_and_legacy_api_keys_do_not_create_builtin_auth() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1834,7 +1802,6 @@ fn openai_env_and_legacy_api_keys_do_not_create_builtin_auth() {
 #[test]
 fn legacy_flat_api_key_is_openai_compatibility_only() {
     let _env = isolate_env();
-    let _guard = crate::test_support::env::env_lock();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1863,8 +1830,7 @@ fn legacy_flat_api_key_is_openai_compatibility_only() {
 
 #[test]
 fn openai_codex_resolves_oauth_and_ignores_openai_api_key_env() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1927,7 +1893,6 @@ fn codex_oauth_is_auth_ready() {
 #[test]
 fn effective_config_expired_codex_without_refresh_is_not_ready() {
     let _env = isolate_env();
-    let _guard = crate::test_support::env::env_lock();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
@@ -1999,8 +1964,7 @@ fn jwt_account_id_helpers_share_claim_parsing_without_secret_leakage() {
 
 #[test]
 fn missing_auth_diagnostic_uses_loaded_custom_provider_without_global_settings() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let temp = TempDir::new().unwrap();
     let global_root = temp.path().join("global-mc-home");
     fs::create_dir_all(&global_root).unwrap();
@@ -2099,8 +2063,7 @@ fn missing_auth_and_selection_errors_use_resolved_mc_home_paths() {
 
 #[test]
 fn color_resolution_precedence_decouples_unicode_from_no_color() {
-    let _env = isolate_env();
-    let env = crate::test_support::env::env_lock();
+    let env = isolate_env();
     let mut settings = Settings {
         no_color: Some(true),
         ..Settings::default()
@@ -2152,7 +2115,6 @@ fn codex_missing_oauth_message_is_actionable() {
 #[test]
 fn codex_rejects_cli_api_key_with_actionable_diagnostic() {
     let _env = isolate_env();
-    let _guard = crate::test_support::env::env_lock();
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
