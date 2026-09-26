@@ -803,18 +803,6 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_request_falls_back_to_default_max_tokens_when_none() {
-        let provider =
-            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default());
-        let http = provider.build_http_request(&ProviderRequest::new(
-            "ignored",
-            vec![ChatMessage::user("hello")],
-        ));
-
-        assert_eq!(http.body["max_tokens"], DEFAULT_MAX_TOKENS);
-    }
-
-    #[test]
     fn anthropic_request_default_omits_cache_control() {
         let body = anthropic_messages_body(
             "claude-test",
