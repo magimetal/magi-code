@@ -879,7 +879,6 @@ fn tui_duplicate_custom_provider_connect_cancel_preserves_record() {
     );
 
     assert!(ui_state.back_connect_provider());
-    ui_state.status = "custom provider replacement cancelled; edit the form or cancel".to_string();
     let connect = ui_state.modals.connect_provider.as_ref().unwrap();
     assert_eq!(connect.stage, state::ConnectProviderStage::ConfigureCustom);
     assert!(connect.replacement.is_none());
