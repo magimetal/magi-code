@@ -214,32 +214,7 @@ pub(super) fn write_card_state(
     metadata: serde_json::Value,
     output: &str,
 ) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let activity_id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} write",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript.link_activity(
-        0,
-        TranscriptActivityLink {
-            activity_id: activity_id.clone(),
-            tool_name: "write".into(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id: activity_id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: "write".into(),
-            label: "write".into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
+    tool_card_state(id, "write", status, params, metadata, output)
 }
 
 pub(super) fn list_files_card_state(
