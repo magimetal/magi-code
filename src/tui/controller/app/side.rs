@@ -111,16 +111,10 @@ impl SideRuntime {
             errors.push(format!("side: {error}"));
         }
         if let Some(worker) = self.creation.take() {
-            let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
-            while !worker.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if worker.is_finished() {
-                if let Err(error) = worker.join() {
-                    errors.push(format!("side: {error}"));
-                }
-            } else {
-                errors.push("side session creation did not finish before shutdown".into());
+            match worker.join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT) {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => errors.push(format!("side: {error}")),
+                None => errors.push("side session creation did not finish before shutdown".into()),
             }
         }
         errors

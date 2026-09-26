@@ -21,7 +21,6 @@ pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
 const PROVIDER_ERROR_BODY_REDACTION_SLACK_BYTES: usize = 4 * 1024;
 const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROVIDER_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
-const PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PROVIDER_HEADER_WAIT_WORKER_LIMIT: usize = 32;
 const PROVIDER_STREAM_READER_WORKER_LIMIT: usize = 32;
 const PROVIDER_ERROR_BODY_READER_WORKER_LIMIT: usize = 32;
@@ -389,17 +388,7 @@ pub(crate) fn join_provider_worker_with_timeout(
     handle: thread::JoinHandle<()>,
     timeout: Duration,
 ) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if handle.is_finished() {
-            let _ = handle.join();
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL);
-    }
+    crate::thread_join::join_with_timeout(handle, timeout).is_ok()
 }
 
 fn recv_timeout_cancellable<T>(

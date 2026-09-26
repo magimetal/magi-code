@@ -48,16 +48,12 @@ impl CodexQuotaRefresh {
 
     pub(super) fn cleanup(&mut self) -> Option<String> {
         let worker = self.worker.take()?;
-        let deadline = Instant::now() + Duration::from_millis(50);
-        while !worker.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
         // Like decorative startup, this worker owns only cloned paths/data and a
         // wake sender. HTTP has its own timeout; it never owns terminal state.
-        if worker.is_finished() && worker.join().is_err() {
-            return Some("Codex usage worker panicked".into());
+        match crate::thread_join::join_with_timeout(worker, Duration::from_millis(50)) {
+            Ok(Err(_)) => Some("Codex usage worker panicked".into()),
+            _ => None,
         }
-        None
     }
 
     fn refresh_due(&self, now: Instant, activity: Option<Instant>) -> bool {
