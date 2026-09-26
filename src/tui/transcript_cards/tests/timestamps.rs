@@ -82,7 +82,6 @@ fn user_prompt_without_timestamp_has_no_dangling_separator() {
     let lines = visual_lines(&state, 24);
     assert_eq!(lines[1].copy_text, "User: hello");
     assert_eq!(line_text(&lines[1].line), "  User: hello           ");
-    assert!(!line_text(&lines[1].line).contains(" | "));
     assert_eq!(visual_text_for_width(&state, 24), "User: hello");
 }
 
@@ -188,7 +187,6 @@ fn transcript_timestamp_copy_mapping_collapses_trailing_region_and_hidden_title(
     let lines = visual_lines(&state, width);
     let header_copy = lines[0].copy_text.clone();
     assert_eq!(header_copy, "✓ Tool • very");
-    assert!(!header_copy.contains("hidden-tail"));
     let rendered = line_text(&lines[0].line);
     assert!(rendered.ends_with(" 03:04:05 "), "{rendered:?}");
     let timestamp_start = usize::from(width) - "03:04:05 ".len();
@@ -217,5 +215,4 @@ fn transcript_timestamp_copy_mapping_collapses_trailing_region_and_hidden_title(
         .finish_selection(crate::tui::layout::TuiPane::Transcript, width)
         .expect("visible header copy");
     assert_eq!(copied, header_copy);
-    assert!(!copied.contains("hidden-tail"));
 }
