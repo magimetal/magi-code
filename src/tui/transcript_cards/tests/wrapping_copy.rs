@@ -166,6 +166,15 @@ fn code_gutter_visual_selection_copy_starts_at_visible_code_text_at_47_and_48_co
             .join("\n");
         assert!(rendered.contains("  │ alpha"), "width {width}: {rendered}");
 
+        let copy_text = visual_lines(&state, width)
+            .iter()
+            .filter(|line| line.copyable)
+            .map(|line| line.copy_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(copy_text.contains("alpha"), "width {width}: {copy_text}");
+        assert!(!copy_text.contains("│ alpha"), "width {width}: {copy_text}");
+
         let alpha_row = visual_lines(&state, width)
             .iter()
             .position(|line| line_text(&line.line).contains("  │ alpha"))
