@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Audit `src/tools` tests and test-only code: drop duplicate read, write, skill-reference and image-serialization tests, merge bash disabled-setting and image truncation tests, move test-only helpers out of production code, and point the image media-type test at the production mapping instead of a test-only copy (#671, part 7; tools tests 404 → 390).
 - Remove unused public API: `ChatMessage::tool`, `context::estimate_messages_tokens` and `context::usage_input_tokens`. `McPaths::from_root` is now test-only; use `McPaths::from_root_and_project_dir` (#671, part 5).
 - Continue unit-test signal audit across remaining folders: merge repetitive Rust highlight-role, fence-rule, bash-mode and HTTP-fragment tests into table-driven tests, drop a duplicate custom-provider enrichment test, and assert exact LSP framing errors (4,224 → 4,208 tests).
 - Remove `logo.png` from the published crate (13.5 MB → 11.2 MB package). The README still shows it on GitHub.
