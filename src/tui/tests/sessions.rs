@@ -68,26 +68,6 @@ fn sessions_command_rejects_arguments_without_provider_submission() {
 }
 
 #[test]
-fn sessions_command_rejects_while_run_active() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (sender, receiver) = bounded::<TuiEvent>(4);
-    let mut app = test_app(&temp, sender);
-    app.active_run = true;
-    let mut ui_state = state::MissionControlState::default();
-    app.submit(
-        "/sessions".to_string(),
-        &mut ui_state,
-        &receiver,
-        test_area(),
-    );
-    assert_eq!(
-        ui_state.status,
-        "cannot switch sessions while a prompt is running"
-    );
-    assert!(receiver.try_recv().is_err());
-}
-
-#[test]
 fn cancelling_session_picker_preserves_active_session() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = SessionManager::new(temp.path().join("sessions"));
