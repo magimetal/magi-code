@@ -768,7 +768,7 @@ fn worker_failure_cancels_unfinished_siblings_without_changing_child_failures() 
 }
 
 #[test]
-fn scheduler_mutex_poisoning_returns_errors() {
+fn scheduler_queue_mutex_poisoning_returns_error() {
     let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
     let task = PreparedSubagentTask {
         index: 0,
@@ -796,43 +796,6 @@ fn scheduler_mutex_poisoning_returns_errors() {
         .unwrap_err()
         .to_string();
     assert!(queue_error.contains("subagent queue mutex poisoned"));
-
-    let results: SharedTaskResults = Arc::new(Mutex::new(vec![None]));
-    let poisoned_results = Arc::clone(&results);
-    let _ = thread::spawn(move || {
-        let _guard = poisoned_results.lock().unwrap();
-        panic!("poison results");
-    })
-    .join();
-    let result_error = SubagentScheduler::record_result(
-        &results,
-        0,
-        failed_result(
-            "g1".to_string(),
-            SubagentTask {
-                mode: Default::default(),
-                intent: "one".to_string(),
-                agent: None,
-                identity: None,
-                context: None,
-                cwd: None,
-            },
-            PathBuf::from("."),
-            "failed".to_string(),
-        ),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(result_error.contains("subagent results mutex poisoned"));
-}
-
-#[test]
-fn scheduler_missing_result_guard_returns_error() {
-    let results: SharedTaskResults = Arc::new(Mutex::new(vec![None]));
-    let error = SubagentScheduler::finish_results(results)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("subagent result missing at index 0"));
 }
 
 #[test]

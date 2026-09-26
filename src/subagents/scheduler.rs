@@ -36,8 +36,6 @@ pub(super) struct PreparedSubagentTask {
 }
 
 pub(super) type SharedTaskQueue = Arc<Mutex<std::vec::IntoIter<PreparedSubagentTask>>>;
-#[cfg(test)]
-pub(super) type SharedTaskResults = Arc<Mutex<Vec<Option<SubagentTaskResult>>>>;
 
 #[derive(Clone, Copy)]
 pub(super) struct SchedulerWaitConfig {
@@ -770,38 +768,6 @@ impl SubagentScheduler {
             .map(|state| state.prepared.cancellation.is_canceled())
             .collect();
         (error, cancellations)
-    }
-
-    #[cfg(test)]
-    pub(super) fn record_result(
-        results: &SharedTaskResults,
-        index: usize,
-        result: SubagentTaskResult,
-    ) -> anyhow::Result<()> {
-        let mut results = results
-            .lock()
-            .map_err(|_| anyhow::anyhow!("subagent results mutex poisoned"))?;
-        let slot = results
-            .get_mut(index)
-            .ok_or_else(|| anyhow::anyhow!("subagent result index out of bounds: {index}"))?;
-        *slot = Some(result);
-        Ok(())
-    }
-
-    #[cfg(test)]
-    pub(super) fn finish_results(
-        results: SharedTaskResults,
-    ) -> anyhow::Result<Vec<SubagentTaskResult>> {
-        Arc::try_unwrap(results)
-            .map_err(|_| anyhow::anyhow!("subagent results still shared"))?
-            .into_inner()
-            .map_err(|_| anyhow::anyhow!("subagent results mutex poisoned"))?
-            .into_iter()
-            .enumerate()
-            .map(|(index, result)| {
-                result.ok_or_else(|| anyhow::anyhow!("subagent result missing at index {index}"))
-            })
-            .collect()
     }
 }
 

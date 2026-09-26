@@ -87,52 +87,23 @@ fn subagent_schema_valid_output_sets_structured_output() {
         assert_eq!(provider.requests.lock().unwrap().len(), 2);
         assert_eq!(result.total_tokens, expected_total);
         assert_eq!(output.summary.total_tokens, expected_total);
+        assert_eq!(output.summary.completed, 1);
+        let requests = provider.requests.lock().unwrap();
+        let first_prompt = requests[0].messages().last().unwrap().content.clone();
+        assert!(
+            first_prompt.contains("Output schema contract"),
+            "{first_prompt}"
+        );
+        let retry_prompt = requests[1].messages().last().unwrap().content.clone();
+        assert!(
+            retry_prompt.contains("schema_validation_error"),
+            "{retry_prompt}"
+        );
+        assert!(
+            retry_prompt.contains("Return only a JSON object"),
+            "{retry_prompt}"
+        );
     }
-}
-
-#[test]
-fn subagent_schema_invalid_output_retries_with_feedback() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let provider = Arc::new(SchemaRetryProvider::new(false));
-    let mut cfg = config(provider.clone(), temp.path());
-    cfg.profiles.insert(
-        "tars-code-writing-execution".to_string(),
-        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
-    );
-
-    let output = run_subagents(
-        SubagentsArgs {
-            concurrency: Some(1),
-            tasks: vec![SubagentTask {
-                mode: Default::default(),
-                intent: "implement".into(),
-                agent: None,
-                identity: Some("tars-code-writing-execution".into()),
-                context: None,
-                cwd: None,
-            }],
-        },
-        cfg,
-    )
-    .unwrap();
-
-    assert_eq!(output.summary.completed, 1);
-    let requests = provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    let first_prompt = requests[0].messages().last().unwrap().content.clone();
-    assert!(
-        first_prompt.contains("Output schema contract"),
-        "{first_prompt}"
-    );
-    let retry_prompt = requests[1].messages().last().unwrap().content.clone();
-    assert!(
-        retry_prompt.contains("schema_validation_error"),
-        "{retry_prompt}"
-    );
-    assert!(
-        retry_prompt.contains("Return only a JSON object"),
-        "{retry_prompt}"
-    );
 }
 
 #[test]
@@ -1022,6 +993,19 @@ fn subagent_non_retryable_provider_error_is_not_retried() {
     assert_eq!(usage.whole_run.output, 2);
     assert_eq!(usage.latest, Some(usage.whole_run));
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert!(
+        output.results[0]
+            .output
+            .contains("checkpoint before failure"),
+        "{}",
+        output.results[0].output
+    );
+    assert!(
+        output.results[0]
+            .session_path
+            .as_ref()
+            .is_some_and(|path| path.exists())
+    );
 }
 
 #[test]
@@ -1083,44 +1067,6 @@ fn run_subagents_caps_large_child_output_in_result() {
         result
             .output
             .contains(SUBAGENT_TRUNCATION_MARKER.trim_start())
-    );
-}
-
-#[test]
-fn failed_subagent_result_includes_partial_session_snapshot() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let provider = Arc::new(PartialThenFailProvider::new());
-    let mut cfg = config(provider.clone(), temp.path());
-    cfg.sessions_root = Some(temp.path().join("sessions"));
-
-    let output = run_subagents(
-        SubagentsArgs {
-            concurrency: Some(1),
-            tasks: vec![SubagentTask {
-                mode: Default::default(),
-                intent: "partial fail".into(),
-                agent: None,
-                identity: None,
-                context: None,
-                cwd: None,
-            }],
-        },
-        cfg,
-    )
-    .unwrap();
-
-    let result = &output.results[0];
-    assert_eq!(result.status, SubagentStatus::Failed);
-    assert!(
-        result.output.contains("checkpoint before failure"),
-        "{}",
-        result.output
-    );
-    assert!(
-        result
-            .session_path
-            .as_ref()
-            .is_some_and(|path| path.exists())
     );
 }
 
