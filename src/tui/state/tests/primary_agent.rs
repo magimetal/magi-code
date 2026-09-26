@@ -1,5 +1,5 @@
-use crate::tui::state::prompt_state::RunningPromptStatus;
 use super::*;
+use crate::tui::state::prompt_state::RunningPromptStatus;
 
 fn entry(id: &str, name: &str) -> PrimaryAgentEntry {
     PrimaryAgentEntry {

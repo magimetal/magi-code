@@ -59,23 +59,17 @@ fn budgeted_drain_stops_at_elapsed_budget() {
     }
     let mut ui_state = state::MissionControlState::default();
     let start = Instant::now();
-    let mut calls = 0;
 
-    let outcome = drain_tui_events_budgeted_with_clock(
+    let outcome = drain_tui_events_budgeted_from(
         &receiver,
         &mut ui_state,
         DrainBudget {
             max_events: 4,
             max_elapsed: Duration::from_millis(2),
         },
-        || {
-            calls += 1;
-            if calls == 1 {
-                start
-            } else {
-                start + Duration::from_millis(3)
-            }
-        },
+        0,
+        start,
+        || start + Duration::from_millis(3),
     );
 
     assert_eq!(outcome.processed, 1);
@@ -699,36 +693,4 @@ fn compaction_activity_finished_failed_without_duplicate_node() {
         ui_state.nodes.get(&id).unwrap().status,
         ActivityStatus::Failed
     );
-}
-
-#[test]
-fn drain_stale_tui_events_discards_queued_previous_run_events() {
-    let (sender, receiver) = bounded::<TuiEvent>(8);
-    sender
-        .send(TuiEvent::Output(OutputEvent::UserPrompt {
-            text: "old".to_string(),
-        }))
-        .unwrap();
-    sender
-        .send(TuiEvent::Activity(ActivityEvent::Started {
-            id: crate::output::ActivityId::new("old-tool"),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("old tool"),
-        }))
-        .unwrap();
-    sender.send(TuiEvent::Done).unwrap();
-    sender
-        .send(TuiEvent::RunFinished {
-            worker_id: 0,
-            final_event: None,
-        })
-        .unwrap();
-
-    let result = drain_stale_tui_events(&receiver);
-
-    assert!(result.changed);
-    assert!(result.run_finished);
-    assert!(receiver.try_recv().is_err());
 }

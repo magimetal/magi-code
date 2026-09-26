@@ -66,16 +66,9 @@ pub(crate) struct DrainResult {
 }
 
 #[cfg(test)]
-pub(crate) fn drain_tui_events(
-    receiver: &Receiver<TuiEvent>,
-    state: &mut state::MissionControlState,
-) -> DrainResult {
-    let mut result = DrainResult::default();
-    while let Ok(event) = receiver.try_recv() {
-        apply_tui_event_to_state(state, event, &mut result);
-    }
-    result
-}
+mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::*;
 
 /// Retained session-switch events precede newly queued events and share the
 /// same count/time budget. The snapshot never goes back through its sender.
@@ -110,26 +103,6 @@ pub(crate) fn drain_tui_events_with_pending(
     outcome.exhausted = tail.exhausted;
     outcome.result.merge(tail.result);
     outcome
-}
-
-#[cfg(test)]
-pub(crate) fn drain_tui_events_budgeted(
-    receiver: &Receiver<TuiEvent>,
-    state: &mut state::MissionControlState,
-    budget: DrainBudget,
-) -> DrainOutcome {
-    drain_tui_events_budgeted_with_clock(receiver, state, budget, Instant::now)
-}
-
-#[cfg(test)]
-pub(crate) fn drain_tui_events_budgeted_with_clock(
-    receiver: &Receiver<TuiEvent>,
-    state: &mut state::MissionControlState,
-    budget: DrainBudget,
-    mut now: impl FnMut() -> Instant,
-) -> DrainOutcome {
-    let started = now();
-    drain_tui_events_budgeted_from(receiver, state, budget, 0, started, now)
 }
 
 pub(crate) fn drain_tui_events_budgeted_from(
@@ -510,18 +483,6 @@ pub(crate) fn apply_control_event_to_state(
     result.changed = true;
 }
 
-#[cfg(test)]
-pub(crate) fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
-    let mut result = DrainResult::default();
-    while let Ok(event) = receiver.try_recv() {
-        if let TuiEvent::RunFinished { worker_id, .. } = event {
-            result.run_finished = true;
-            result.run_finished_worker_ids.push(worker_id);
-        }
-        result.changed = true;
-    }
-    result
-}
 pub(crate) fn picker_visible_rows(list_area: Option<ratatui::layout::Rect>) -> usize {
     list_area
         .map(|area| area.height.max(1) as usize)
