@@ -128,6 +128,7 @@ mod tests {
             assert_eq!(parsed, n);
             assert_eq!(parsed.server(), server);
             assert_eq!(parsed.tool(), tool);
+            assert_eq!(n.to_string(), format!("mcp__{server}__{tool}"));
         }
     }
 

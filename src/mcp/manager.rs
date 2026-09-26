@@ -1,5 +1,3 @@
-#[cfg(test)]
-pub(crate) use crate::mcp::names::MCP_QUALIFIED_NAME_MAX_BYTES;
 use crate::{
     cancellation::AgentCancellation,
     config::{McpServerConfig, McpServersSettings, validate_mcp_server_name},
@@ -344,10 +342,6 @@ impl Drop for McpManager {
     }
 }
 
-#[cfg(test)]
-fn qualified_name(server: &str, tool: &str) -> String {
-    QualifiedMcpToolName::new(server, tool).unwrap().to_string()
-}
 fn bounded_error(mut error: String) -> String {
     const MAX_ERROR_BYTES: usize = 512;
     if error.len() > MAX_ERROR_BYTES {
@@ -413,11 +407,6 @@ mod tests {
         assert!(!error.contains("user:pass"), "{error}");
         assert!(!error.contains("url-secret"), "{error}");
         assert!(!error.contains("token="), "{error}");
-    }
-
-    #[test]
-    fn qualified_names_are_prefixed() {
-        assert_eq!(qualified_name("mock", "echo"), "mcp__mock__echo");
     }
 
     #[test]
