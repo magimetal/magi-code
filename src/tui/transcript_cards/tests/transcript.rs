@@ -45,7 +45,6 @@ fn user_prompt_card_has_one_padding_row_above_its_text() {
         .map(|line| line_text(&line.line))
         .collect::<Vec<_>>();
 
-    assert!(rendered.len() >= 3);
     assert!(rendered[0].trim().is_empty());
     assert!(rendered[1].contains("User: prompt"));
     assert!(rendered[2].contains("≈2 in"), "{:?}", rendered[2]);
