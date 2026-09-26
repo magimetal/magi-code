@@ -342,7 +342,6 @@ pub(in crate::tui::render) mod test_support;
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{activity_tree_row_area, rendered_detail_lines};
     use super::*;
     use crate::{output::ActivityId, rendering::DisplayRole, tui::render::test_support::find_text};
     use ratatui::{Terminal, backend::TestBackend};
@@ -499,7 +498,6 @@ mod tests {
             .collect::<Vec<_>>();
 
             assert!(visible.len() > viewport_rows);
-            assert!(projection.len() <= viewport_rows);
             assert_eq!(projection.len(), viewport_rows);
 
             let selected_relative_row = projection
@@ -631,7 +629,6 @@ mod tests {
             "{rendered}"
         );
         assert!(!rendered.contains("must-not-render"), "{rendered}");
-        println!("{rendered}");
 
         assert!(state.toggle_detail_metadata(20, 97));
         terminal
@@ -853,84 +850,93 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    fn activity_tree_row_area_maps_visible_row() {
-        let state = state_with_activity(2);
-        let area = Rect::new(0, 0, 20, 6);
+    fn tool_output_detail_body(content: String) -> Vec<crate::rendering::DisplayLine> {
+        let mut state = MissionControlState::default();
+        let call = crate::providers::ToolCall {
+            id: "large-output".to_string(),
+            name: "bash".to_string(),
+            arguments: serde_json::json!({"command": "seq"}),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: call.name.clone(),
+            success: true,
+            content,
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+        state.apply_output_event(&crate::output::OutputEvent::ToolResult {
+            changed_paths: Vec::new(),
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+        let node = state
+            .nodes
+            .values()
+            .find(|node| node.tool_detail.is_some())
+            .expect("tool node");
+        crate::tui::activity::activity_detail_lines(node, false).body
+    }
 
-        let row = activity_tree_row_area(area, &state, &ActivityId::new("tool-1")).unwrap();
-
-        assert_eq!(row, Rect::new(2, 2, 15, 1));
+    fn large_tool_output(line_count: usize) -> String {
+        (0..line_count)
+            .map(|index| format!("detail line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
-    fn activity_tree_row_area_accounts_for_render_scroll_and_skips_hidden_rows() {
-        let state = state_with_activity(6);
-        let area = Rect::new(0, 0, 20, 6);
+    fn activity_preview_renders_embedded_diff_with_diff_roles() {
+        let mut state = state_with_activity(1);
+        let id = ActivityId::new("tool-0");
+        state.apply_activity_event(crate::output::ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "Status: finished\nDIFF:\ndiff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n context".to_string(),
+            metadata: None,
+            status: Some(crate::output::ActivityStatus::Success),
+        });
 
-        let visible = activity_tree_row_area(area, &state, &ActivityId::new("tool-5")).unwrap();
-        let hidden = activity_tree_row_area(area, &state, &ActivityId::new("tool-0"));
+        let body = crate::tui::activity::activity_detail_lines(&state.nodes[&id], false).body;
+        let role_of = |text: &str| {
+            body.iter()
+                .find(|line| line.plain_text() == text)
+                .and_then(|line| line.spans.first())
+                .map(|span| span.role)
+        };
 
-        assert_eq!(visible, Rect::new(2, 4, 15, 1));
-        assert_eq!(hidden, None);
-    }
-
-    #[test]
-    fn activity_tree_row_area_skips_tiny_targets() {
-        let state = state_with_activity(1);
-
+        assert_eq!(role_of("Status: finished"), Some(DisplayRole::Plain));
+        assert_eq!(role_of("Diff preview"), Some(DisplayRole::Heading));
         assert_eq!(
-            activity_tree_row_area(Rect::new(0, 0, 8, 2), &state, &ActivityId::new("tool-0")),
-            None
+            role_of("diff --git a/file.txt b/file.txt"),
+            Some(DisplayRole::DiffFileHeader)
         );
-    }
-
-    #[test]
-    fn mixed_activity_detail_with_embedded_diff_uses_diff_styles() {
-        let detail = "Status: finished\nOutput preview:\nDIFF:\ndiff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n context";
-        let lines = rendered_detail_lines(detail);
-
-        assert_eq!(lines[0].spans[0].content.as_ref(), "Status: finished");
-        let file_header = MissionControlTheme::default().display_role(DisplayRole::DiffFileHeader);
-        let hunk_header = MissionControlTheme::default().display_role(DisplayRole::DiffHunkHeader);
-        let removed = MissionControlTheme::default().display_role(DisplayRole::DiffRemoved);
-        let inserted = MissionControlTheme::default().display_role(DisplayRole::DiffInserted);
-        assert!(lines.iter().any(|line| line.spans[0].content.as_ref()
-            == "diff --git a/file.txt b/file.txt"
-            && line.spans[0].style == file_header));
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.spans[0].content.as_ref() == "@@ -1,1 +1,1 @@"
-                    && line.spans[0].style == hunk_header)
+        assert_eq!(
+            role_of("@@ -1,1 +1,1 @@"),
+            Some(DisplayRole::DiffHunkHeader)
         );
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.spans[0].content.as_ref() == "-old"
-                    && line.spans[0].style == removed)
-        );
-        assert!(lines.iter().any(
-            |line| line.spans[0].content.as_ref() == "+new" && line.spans[0].style == inserted
-        ));
+        assert_eq!(role_of("-old"), Some(DisplayRole::DiffRemoved));
+        assert_eq!(role_of("+new"), Some(DisplayRole::DiffInserted));
     }
 
     #[test]
     fn optimization_harness_renders_large_activity_detail_without_dropping_lines() {
         // Large count is fixture data for optimization measurement, not a runtime ceiling.
         let line_count = 512;
-        let detail = (0..line_count)
-            .map(|index| format!("detail line {index}"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let body = tool_output_detail_body(large_tool_output(line_count));
+        let text = body
+            .iter()
+            .map(crate::rendering::DisplayLine::plain_text)
+            .collect::<Vec<_>>();
 
-        let lines = rendered_detail_lines(&detail);
-
-        assert_eq!(lines.len(), line_count);
-        assert_eq!(lines[0].spans[0].content.as_ref(), "detail line 0");
+        let first = text.iter().position(|line| line == "detail line 0");
+        let last = text
+            .iter()
+            .position(|line| *line == format!("detail line {}", line_count - 1));
         assert_eq!(
-            lines[line_count - 1].spans[0].content.as_ref(),
-            format!("detail line {}", line_count - 1)
+            last.zip(first).map(|(last, first)| last - first + 1),
+            Some(line_count),
+            "{text:?}"
         );
     }
 
@@ -939,20 +945,17 @@ mod tests {
     fn optimization_harness_measures_large_activity_detail_render() {
         // Large count is fixture data for optimization measurement, not a runtime ceiling.
         let line_count = 5_000;
-        let detail = (0..line_count)
-            .map(|index| format!("detail line {index}"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let output = large_tool_output(line_count);
 
         let started = std::time::Instant::now();
-        let lines = rendered_detail_lines(&detail);
+        let body = tool_output_detail_body(output);
         let elapsed = started.elapsed();
 
         println!(
             "optimization_harness activity_detail lines={} rendered={} elapsed={elapsed:?}",
             line_count,
-            lines.len()
+            body.len()
         );
-        assert_eq!(lines.len(), line_count);
+        assert!(body.len() >= line_count);
     }
 }

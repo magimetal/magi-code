@@ -26,18 +26,3 @@ pub(in crate::tui::render) fn activity_tree_row_area(
         1,
     ))
 }
-
-pub(super) fn rendered_detail_lines(detail_text: &str) -> Vec<Line<'static>> {
-    let is_git_diff = detail_text.lines().any(|line| {
-        line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")
-    });
-    let kind = if is_git_diff {
-        crate::rendering::RenderInputKind::Diff
-    } else {
-        crate::rendering::RenderInputKind::Plain
-    };
-    crate::rendering::render(detail_text, kind)
-        .into_iter()
-        .map(|line| display_line_to_tui_line_with_theme(MissionControlTheme::default(), line))
-        .collect()
-}

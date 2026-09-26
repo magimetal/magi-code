@@ -1215,7 +1215,6 @@ fn activity_tree_auto_scrolls_to_new_tail_on_append() {
     assert_eq!(state.selected, 4);
     assert!(state.activity_follow_tail);
     assert_eq!(state.activity_tree_render_scroll(3), 2);
-    assert_eq!(state.activity_tree_render_scroll(3), 2);
 }
 
 #[test]
