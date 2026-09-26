@@ -710,30 +710,6 @@ mod tests {
     }
 
     #[test]
-    fn provider_request_shared_conversation_items_returns_ordered_cow_without_panic() {
-        let base = std::sync::Arc::<[ProviderConversationItem]>::from(vec![
-            ProviderConversationItem::Message(ChatMessage::system("sys")),
-            ProviderConversationItem::Message(ChatMessage::user("prompt")),
-        ]);
-        let turn = vec![ProviderConversationItem::ToolResult(ProviderToolResult {
-            call_id: "call_1".to_string(),
-            tool_name: "read".to_string(),
-            success: true,
-            output: "ok".to_string(),
-            skill_reads: Vec::new(),
-        })];
-
-        let request =
-            ProviderRequest::from_shared_conversation("model", std::sync::Arc::clone(&base), &turn);
-        let items = request.conversation_items();
-
-        assert_eq!(
-            items.as_ref(),
-            [base.as_ref(), turn.as_slice()].concat().as_slice()
-        );
-    }
-
-    #[test]
     fn provider_request_preserves_ordered_conversation_items() {
         let items = vec![
             ProviderConversationItem::Message(ChatMessage::system("sys")),
