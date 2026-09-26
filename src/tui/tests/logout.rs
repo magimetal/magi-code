@@ -125,7 +125,7 @@ fn logout_picker_escape_preserves_auth_runtime_state_and_workers() {
         input::DEFAULT_PICKER_VISIBLE_ROWS as usize,
     );
 
-    let action = input::handle_key(
+    let action = input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Esc,
             crossterm::event::KeyModifiers::NONE,

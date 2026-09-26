@@ -899,7 +899,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
 
-    input::handle_key(
+    input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Esc,
             crossterm::event::KeyModifiers::NONE,
@@ -1225,7 +1225,7 @@ fn mouse_activity_tree_opens_details_and_keyboard_preserves_expansion_access() {
     assert_eq!(state.selected_activity_id(), Some(sibling.clone()));
     assert!(state.expanded.contains(&parent));
 
-    input::handle_key(
+    input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Esc,
             crossterm::event::KeyModifiers::NONE,
@@ -1245,14 +1245,14 @@ fn mouse_activity_tree_opens_details_and_keyboard_preserves_expansion_access() {
     assert_eq!(state.selected_activity_id(), Some(parent.clone()));
     assert!(state.expanded.contains(&parent));
 
-    input::handle_key(
+    input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Esc,
             crossterm::event::KeyModifiers::NONE,
         ),
         &mut state,
     );
-    input::handle_key(
+    input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Left,
             crossterm::event::KeyModifiers::NONE,
@@ -1260,7 +1260,7 @@ fn mouse_activity_tree_opens_details_and_keyboard_preserves_expansion_access() {
         &mut state,
     );
     assert!(!state.expanded.contains(&parent));
-    input::handle_key(
+    input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Right,
             crossterm::event::KeyModifiers::NONE,

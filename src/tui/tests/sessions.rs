@@ -122,7 +122,7 @@ fn cancelling_session_picker_preserves_active_session() {
         1,
     );
 
-    let action = input::handle_key(
+    let action = input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Esc,
             crossterm::event::KeyModifiers::NONE,

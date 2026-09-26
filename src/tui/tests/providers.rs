@@ -12,7 +12,7 @@ fn pending_login_read_cannot_start_hidden_oauth_after_escape() {
     let mut ui = state::MissionControlState::default();
     app.submit("/login".into(), &mut ui, &receiver, test_area());
     assert!(ui.modals.connect_provider.is_some());
-    let action = input::handle_key(
+    let action = input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Esc,
             crossterm::event::KeyModifiers::NONE,

@@ -1954,7 +1954,7 @@ mod tests {
             ..Default::default()
         };
         let prompt_revision_before = ui_state.prompt_content_revision();
-        let action = input::handle_key(
+        let action = input::test_support::handle_key(
             crossterm::event::KeyEvent::new(
                 crossterm::event::KeyCode::Char('!'),
                 crossterm::event::KeyModifiers::NONE,
@@ -2002,7 +2002,7 @@ mod tests {
             ..Default::default()
         };
         let prompt_revision_before = ui_state.prompt_content_revision();
-        let action = input::handle_key(
+        let action = input::test_support::handle_key(
             crossterm::event::KeyEvent::new(
                 crossterm::event::KeyCode::Char('c'),
                 crossterm::event::KeyModifiers::CONTROL,
@@ -2077,7 +2077,7 @@ mod tests {
             panic!("expected queued key event");
         };
         let prompt_revision_before = ui_state.prompt_content_revision();
-        let action = input::handle_key(key, &mut ui_state);
+        let action = input::test_support::handle_key(key, &mut ui_state);
         app.mark_initial_prompt_input(
             ui_state.prompt_content_revision() != prompt_revision_before,
             Some(&action),
@@ -2294,7 +2294,7 @@ mod tests {
         app.mark_pending_startup_prompt_painted();
         ui_state.set_prompt_text("draft", 2);
 
-        let action = input::handle_key(
+        let action = input::test_support::handle_key(
             crossterm::event::KeyEvent::new(
                 crossterm::event::KeyCode::Enter,
                 crossterm::event::KeyModifiers::NONE,

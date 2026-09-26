@@ -772,7 +772,7 @@ fn diff_plain_unknown_source_uses_themed_change_foregrounds() {
 
 #[test]
 fn diff_dialog_keeps_alt_tab_shortcuts_while_normal_diff_releases_them() {
-    use crate::tui::input::{KeyViewports, handle_key_with_all_viewports};
+    use crate::tui::input::{KeyViewports, test_support::handle_key_with_all_viewports};
     let mut state = state();
     key(&mut state, KeyCode::BackTab);
     key(&mut state, KeyCode::Enter);

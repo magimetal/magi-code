@@ -1093,7 +1093,7 @@ fn activity_tree_cache_invalidates_after_expansion_change() {
     state.selected = 0;
 
     state.focus_activity_tree();
-    crate::tui::input::handle_key(
+    crate::tui::input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Left,
             crossterm::event::KeyModifiers::NONE,
