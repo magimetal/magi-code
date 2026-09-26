@@ -1331,7 +1331,6 @@ fn short_session_id(session_id: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
 
 #[cfg(test)]

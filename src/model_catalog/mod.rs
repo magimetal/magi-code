@@ -43,7 +43,6 @@ const MAX_CUSTOM_PROVIDER_CATALOG_WORKERS: usize = 4;
 pub(crate) use cache::write_catalog_cache_for_configured_provider;
 
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
 
 pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String> {
