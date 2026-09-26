@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 use crate::{
     output::ContextUsageSource,
-    providers::{ChatMessage, ProviderConversationItem, ProviderRequest, Usage},
+    providers::{ProviderConversationItem, ProviderRequest},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -94,18 +94,6 @@ impl ContextBudget {
 
 pub(crate) fn estimate_text_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(4).max(1)
-}
-
-pub fn estimate_messages_tokens(messages: &[ChatMessage]) -> usize {
-    messages
-        .iter()
-        .map(|message| estimate_text_tokens(&message.content) + 4)
-        .sum()
-}
-
-pub fn usage_input_tokens(usage: &Usage) -> usize {
-    // ponytail: usize::MAX saturation assumes 64-bit targets; on 32-bit, provider token counts exceeding u32::MAX would over-trigger compaction. Upgrade to u64 budget math if exact >usize accounting becomes required.
-    usize::try_from(usage.input).unwrap_or(usize::MAX)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

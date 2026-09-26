@@ -1,7 +1,7 @@
 use magi_code::{
-    ChatMessage, MessageRole, ThinkingLevel, Usage,
+    ChatMessage, MessageRole, ThinkingLevel,
     config::{McPaths, Settings, ToolSettings},
-    context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
+    context::ContextBudget,
     sessions::{SessionManager, latest_session_title, validate_session_id},
 };
 
@@ -9,16 +9,8 @@ use magi_code::{
 fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
     let _entrypoint: fn() -> anyhow::Result<()> = magi_code::run_from_env;
 
-    let messages = vec![ChatMessage::user("hello")];
-    assert_eq!(estimate_messages_tokens(&messages), 6);
+    let messages = [ChatMessage::user("hello")];
     assert_eq!(messages[0].role, MessageRole::User);
-    assert_eq!(
-        usage_input_tokens(&Usage {
-            input: 7,
-            ..Usage::default()
-        }),
-        7
-    );
 
     let settings = Settings {
         context: Some(ContextBudget::default()),
@@ -42,7 +34,8 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
     };
     assert_eq!(ThinkingLevel::Low.to_string(), "low");
 
-    let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));
+    let root = std::path::PathBuf::from("/tmp/magi-code-foundation");
+    let paths = McPaths::from_root_and_project_dir(root.join("mc"), root.join("project"));
     let session_manager = SessionManager::new(paths.sessions);
     assert_eq!(
         validate_session_id("safe-session_1".to_string()).unwrap(),

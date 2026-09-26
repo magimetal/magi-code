@@ -103,13 +103,6 @@ impl ChatMessage {
             content: content.into(),
         }
     }
-
-    pub fn tool(content: impl Into<String>) -> Self {
-        Self {
-            role: MessageRole::Tool,
-            content: content.into(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

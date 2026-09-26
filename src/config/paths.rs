@@ -57,12 +57,10 @@ impl McPaths {
         Self::from_parts(root, project_settings_file, local_settings_file)
     }
 
-    /// Compatibility wrapper that uses the current process directory as the project directory.
-    ///
-    /// New internal callers should use [`Self::from_root_and_project_dir`] so path resolution is
-    /// deterministic. This wrapper retains the historical `from_root` behavior and does not
-    /// detect a local settings file.
-    pub fn from_root(root: PathBuf) -> Self {
+    /// Test fixture root: uses the current process directory as the project directory and never
+    /// detects a local settings file, so tests stay hermetic.
+    #[cfg(test)]
+    pub(crate) fn from_root(root: PathBuf) -> Self {
         let project_settings_file = project_settings_file_for(&current_project_dir());
         Self::from_parts(root, project_settings_file, None)
     }
