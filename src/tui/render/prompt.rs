@@ -611,38 +611,45 @@ mod tests {
     }
 
     #[test]
-    fn prompt_bash_mode_border_turns_yellow_for_bang_input() {
-        let state = MissionControlState {
-            prompt_editor: crate::tui::state::PromptEditor::new("!git status", "!git status".len()),
-            provider_ready: true,
-            ..MissionControlState::default()
-        };
+    fn prompt_border_and_title_switch_to_bash_mode_only_for_bang_input() {
+        use crate::appearance::RuntimeAppearance;
 
-        let buffer = rendered_prompt_buffer(&state);
-
-        assert_eq!(
-            buffer[(0, 0)].fg,
-            MissionControlTheme::default().text_accent()
+        let appearance = RuntimeAppearance::default();
+        let mut custom = (*appearance.theme).clone();
+        custom.roles.border_active = opaline::OpalineColor::new(10, 200, 10);
+        custom.roles.border_default = opaline::OpalineColor::new(10, 200, 10);
+        custom.roles.text_command_active = opaline::OpalineColor::new(230, 200, 10);
+        custom.roles.border_command_active = opaline::OpalineColor::new(230, 200, 10);
+        custom.roles.text_command = opaline::OpalineColor::new(230, 200, 10);
+        custom.roles.border_command = opaline::OpalineColor::new(230, 200, 10);
+        let theme = MissionControlTheme::from_runtime_appearance(
+            &appearance.with_resolved_theme(custom),
+            1,
         );
-        assert!(contains_text(&buffer, "Bash Mode"));
-    }
 
-    #[test]
-    fn prompt_normal_border_stays_green_without_bang_input() {
-        let state = MissionControlState {
-            prompt_editor: crate::tui::state::PromptEditor::new("git status", "git status".len()),
-            provider_ready: true,
-            ..MissionControlState::default()
-        };
+        let mut border_colors = Vec::new();
+        for (text, bash_mode) in [("!git status", true), ("git status", false)] {
+            let state = MissionControlState {
+                prompt_editor: crate::tui::state::PromptEditor::new(text, text.len()),
+                provider_ready: true,
+                theme,
+                ..MissionControlState::default()
+            };
+            let focused = state.is_prompt_focused();
+            let expected_border = if bash_mode {
+                theme.bash_border(focused)
+            } else {
+                theme.border(focused)
+            };
 
-        let buffer = rendered_prompt_buffer(&state);
+            let buffer = rendered_prompt_buffer(&state);
 
-        assert_eq!(
-            buffer[(0, 0)].fg,
-            MissionControlTheme::default().text_accent()
-        );
-        assert!(contains_text(&buffer, "Session:"));
-        assert!(!contains_text(&buffer, "Bash Mode"));
+            assert_eq!(Some(buffer[(0, 0)].fg), expected_border.fg, "{text}");
+            assert_eq!(contains_text(&buffer, "Bash Mode"), bash_mode, "{text}");
+            assert!(contains_text(&buffer, "Session:"), "{text}");
+            border_colors.push(buffer[(0, 0)].fg);
+        }
+        assert_ne!(border_colors[0], border_colors[1]);
     }
     #[test]
     fn prompt_metadata_shows_provider_without_fast_label() {
