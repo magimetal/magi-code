@@ -215,27 +215,8 @@ fn wide_assistant_literal_pipe_copy_selection_preserves_authored_text() {
 }
 
 #[test]
-fn wide_visual_text_copy_excludes_full_card_border_glyphs() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::UserPrompt {
-        text: "copy text without decoration".into(),
-    });
-
-    let copy_text = visual_text(&state);
-
-    assert!(copy_text.contains("User: "));
-    assert!(copy_text.contains("copy text without decoration"));
-    for border in ['┌', '┐', '└', '┘', '│', '─'] {
-        assert!(
-            !copy_text.contains(border),
-            "copy text leaked {border}: {copy_text}"
-        );
-    }
-}
-
-#[test]
-fn compact_visual_lines_at_narrow_widths_have_no_card_border_and_copy_has_no_artifacts() {
-    for width in [20, 32, CARD_LAYOUT_MIN_WIDTH - 1] {
+fn visual_lines_have_no_card_border_and_copy_has_no_artifacts_across_widths() {
+    for width in [20, 32, CARD_LAYOUT_MIN_WIDTH] {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::UserPrompt {
             text: "hello compact copy".into(),
@@ -268,9 +249,12 @@ fn compact_visual_lines_at_narrow_widths_have_no_card_border_and_copy_has_no_art
             .expect("copied text");
         assert!(copied.contains("hello compact copy"));
         assert!(copied.contains("plain assistant answer"));
-        assert!(!copied.contains('┌'));
-        assert!(!copied.contains('│'));
-        assert!(!copied.contains('─'));
+        for border in ['┌', '┐', '└', '┘', '│', '─'] {
+            assert!(
+                !copied.contains(border),
+                "width {width}: copy leaked {border}: {copied}"
+            );
+        }
     }
 }
 
