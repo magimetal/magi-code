@@ -137,16 +137,11 @@ impl MissionControlState {
     }
 
     pub(crate) fn transcript_visual_text(&self) -> String {
-        if let Some(text) = self.transcript_cache.borrow().visual_text.clone() {
-            return text;
-        }
-        let text = if self.transcript.is_empty() {
+        if self.transcript.is_empty() {
             "Transcript will appear here. Type a prompt below.".to_string()
         } else {
             crate::tui::transcript_cards::visual_text(self)
-        };
-        self.transcript_cache.borrow_mut().visual_text = Some(text.clone());
-        text
+        }
     }
 
     pub(crate) fn scroll_detail_mouse_down(&mut self, visible_rows: u16, wrap_width: u16) -> bool {

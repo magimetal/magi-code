@@ -707,9 +707,9 @@ fn transcript_cache_invalidates_after_tool_error_and_reset_entries() {
     );
     assert!(state.transcript_cache.borrow().visual_lines.is_empty());
 
-    let _ = state.transcript_visual_text();
+    let _ = state.transcript_visual_rows(8);
     state.record_error_transcript("boom");
-    assert!(state.transcript_cache.borrow().visual_text.is_none());
+    assert!(state.transcript_cache.borrow().visual_rows.is_empty());
 
     let _ = state.transcript_visual_rows(8);
     state.reset_for_new_session();

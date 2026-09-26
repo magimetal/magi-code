@@ -79,8 +79,6 @@ const MAX_TRANSCRIPT_WIDTH_CACHES: usize = 4;
 
 #[derive(Debug, Default)]
 pub(crate) struct TranscriptRenderCache {
-    #[cfg(test)]
-    pub(crate) visual_text: Option<String>,
     pub(crate) visual_rows: HashMap<u16, usize>,
     pub(crate) scrollbar_rows: HashMap<u16, CachedTranscriptScrollbarRows>,
     pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
@@ -107,10 +105,6 @@ impl TranscriptRenderCache {
     }
 
     pub(crate) fn clear_visual_aggregates(&mut self) {
-        #[cfg(test)]
-        {
-            self.visual_text = None;
-        }
         self.visual_rows.clear();
         self.scrollbar_rows.clear();
         self.visual_lines.clear();
