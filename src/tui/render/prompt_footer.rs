@@ -2,10 +2,6 @@ use crate::tui::{
     state::MissionControlState,
     usage_format::{USAGE_SEPARATOR, compact_tokens, usage_metric_spans},
 };
-#[cfg(test)]
-use crate::{
-    output::NormalizedUsageSnapshot, tui::usage_format::usage_fields as session_usage_fields,
-};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -192,6 +188,9 @@ pub(super) fn truncate_line(line: Line<'static>, width: usize) -> Line<'static> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        output::NormalizedUsageSnapshot, tui::usage_format::usage_fields as session_usage_fields,
+    };
     use ratatui::{Terminal, backend::TestBackend};
 
     fn footer_state() -> MissionControlState {

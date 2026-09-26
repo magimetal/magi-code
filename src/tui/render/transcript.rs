@@ -4,21 +4,13 @@ use super::{
     hotkey_line_with_theme, render_scroll_view_persistent_with_metrics_and_theme,
     transcript_scroll_view_content_width,
 };
-#[cfg(test)]
-use crate::tui::layout::TuiPane;
 use crate::tui::state::MissionControlState;
-#[cfg(test)]
-use crate::tui::theme::MissionControlTheme;
-#[cfg(test)]
-use ratatui::text::Span;
 use ratatui::{
     Frame,
     layout::Rect,
     text::Line,
     widgets::{Block, Paragraph, Wrap},
 };
-#[cfg(test)]
-use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
@@ -190,9 +182,13 @@ fn panel_toggle_title(state: &MissionControlState) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::layout::TuiPane;
     use crate::tui::render::test_support::find_text;
+    use crate::tui::theme::MissionControlTheme;
     use crate::tui::transcript_projection::visual_line_with_selection_for_test;
     use ratatui::backend::TestBackend;
+    use ratatui::text::Span;
+    use unicode_segmentation::UnicodeSegmentation;
 
     #[test]
     fn branch_header_sits_below_session_with_separator_before_content() {

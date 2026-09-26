@@ -266,11 +266,6 @@ fn compact_status_title(state: &MissionControlState, style: Style, width: usize)
     Line::from(spans)
 }
 
-#[cfg(test)]
-fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
-    prompt_metadata_title_with_theme(state, state.theme)
-}
-
 fn prompt_metadata_title_with_theme(
     state: &MissionControlState,
     theme: MissionControlTheme,
@@ -493,6 +488,10 @@ fn animated_status_spans(state: &MissionControlState, title_style: Style) -> Vec
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+
+    fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
+        prompt_metadata_title_with_theme(state, state.theme)
+    }
 
     fn rendered_prompt_buffer(state: &MissionControlState) -> ratatui::buffer::Buffer {
         let backend = TestBackend::new(80, 6);
