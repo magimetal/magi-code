@@ -23,7 +23,7 @@
 
 ## Instruction loading
 
-`instructions/mod.rs` owns startup source order and budgets; `instructions/subdir.rs` owns touched-path discovery. Both contain discovery tests.
+`instructions.rs` owns startup source order and budgets; `instructions/subdir.rs` owns touched-path discovery. Both contain discovery tests.
 
 - Load user `AGENTS.md`, explicit project-root `AGENTS.md`, then configured Markdown paths in listed order. Do not scan arbitrary ancestors or automatically load `CLAUDE.md`.
 - Configured entries must be absolute `.md` paths; errors retain the indexed setting name. Startup limits are 256 KiB per file and 1 MiB combined. Missing optional guides are ignored; other startup read failures propagate.
@@ -32,7 +32,7 @@
 
 ## Skill discovery
 
-`skills/mod.rs` discovers descriptors; selected skill/reference reads belong to `tools/skill.rs`. Discovery tests cover precedence, shallow traversal, frontmatter, duplicates, enablement and unsafe sources.
+`skills.rs` discovers descriptors; selected skill/reference reads belong to `tools/skill.rs`. Discovery tests cover precedence, shallow traversal, frontmatter, duplicates, enablement and unsafe sources.
 
 - Scan `SKILL.md` in a skill directory or one grouping directory below the root, not arbitrarily deep. Collision priority is repository `.agents/skills`, configured additional roots, `$MC_HOME/skills`, then legacy `~/.agents/skills`.
 - Additional roots must be absolute and are processed in listed order; later additional roots replace earlier same-name discoveries. Sort paths, diagnose within-root duplicates and retain deterministic `BTreeMap` output. Names come from containing directories, not frontmatter `name`.

@@ -16,7 +16,7 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 | Attempts, cancellation, semantic timeout | `openai_stream.rs` |
 | Blocking HTTP and byte-idle watchdog | `transport.rs` |
 | SSE framing and diagnostics | `sse.rs` |
-| Chat/Responses event assembly | `stream/mod.rs`, `stream/chat_completions.rs`, `stream/openai_responses.rs` |
+| Chat/Responses event assembly | `stream.rs`, `stream/chat_completions.rs`, `stream/openai_responses.rs` |
 | Inline calls and reasoning summaries | `stream/inline_tools.rs`, `stream/reasoning.rs` |
 
 ## Local rules

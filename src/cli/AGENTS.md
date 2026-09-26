@@ -6,7 +6,7 @@ Parses Clap arguments, validates launch modes, and hands work to runtime owners.
 
 | Task | Path |
 | --- | --- |
-| Arguments, subcommands, startup routing | `mod.rs` |
+| Arguments, subcommands, startup routing | `../cli.rs` |
 | Cross-flag/mode validation | `validation.rs` |
 | Session operations | `sessions.rs` |
 | MCP commands | `mcp.rs` |

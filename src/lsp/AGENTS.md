@@ -6,7 +6,7 @@ Manages language servers and collects diagnostics after document edits.
 
 | Task | Path |
 | --- | --- |
-| Shared types and limits | `mod.rs` |
+| Shared types and limits | `../lsp.rs` |
 | Server reuse, failure isolation, idle shutdown | `manager.rs` |
 | Initialization, document sync, fresh diagnostics | `client.rs` |
 | Framed process transport | `stdio.rs` |

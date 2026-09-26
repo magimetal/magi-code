@@ -7,7 +7,7 @@ Bounded content search lives here; the parent owns routing and path policy.
 - `engine.rs`: traversal, ranking, pagination, context, and scan budgets.
 - `matcher.rs`: case-sensitive regex compilation, syntax adjustments, and literal fallback.
 - `reader.rs`: bounded regular-file reads and recoverable file races.
-- `mod.rs`: provider content and scan metadata.
+- `../grep.rs`: provider content and scan metadata.
 - `../tests/grep_search.rs`: tool-level pagination and output-cap regressions.
 
 ## Local contracts

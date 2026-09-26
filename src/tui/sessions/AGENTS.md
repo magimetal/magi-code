@@ -4,7 +4,7 @@
 
 | Task | Location |
 | --- | --- |
-| Module facade | `mod.rs` |
+| Module facade | `../sessions.rs` |
 | Picker rows, preview reads, command workflows | `commands.rs` |
 | Listing/pruning worker and result application | `../controller/app/session_maintenance.rs` |
 | Recorded events to display state | `history.rs` |

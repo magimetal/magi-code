@@ -19,7 +19,7 @@ Keep a test when it uses the lowest useful layer, asserts an observable contract
 | CLI hook cleanup | Immediate marker absence does not prove descendant cleanup | tautological | `tests/cli_smoke.rs` | rewrite with PID publication and `ESRCH` |
 | ast-grep timeout | 30-second test is costly and obscures timeout contract | timing-sensitive | `src/tools/ast_grep.rs` | rewrite with test-only short context timeout; production remains 30s |
 | Auth concurrency duplicate | Same duplicate contract existed in facade and auth module | duplicate contract | `src/config/auth.rs` | consolidate; retain lower-level canonical test |
-| Settings unknown fields | Parser rejection and facade wiring are distinct risks | unique contracts | `src/config/settings.rs`, `src/config/mod.rs` | keep both; distinct owners |
+| Settings unknown fields | Parser rejection and facade wiring are distinct risks | unique contracts | `src/config/settings.rs`, `src/config.rs` | keep both; distinct owners |
 | Resume/continue integration | Resume identity and continue selection are separate CLI contracts | unique contracts | `tests/cli_smoke.rs` | keep both |
 | Responsiveness timing gate | Draw latency is a performance diagnostic, not a general correctness claim | benchmark/diagnostic | TUI render tests | keep as explicit timing gate |
 | SSE partitions | Chunk boundaries must not change complete events or metadata | P2 boundary | `src/mcp/sse.rs` | keep oracle comparison including `finish()` |

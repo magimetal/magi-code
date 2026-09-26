@@ -177,11 +177,11 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 | Behavior | Source |
 | --- | --- |
 | Prompt section order, template loading, variable rendering, dynamic context delimiters | `src/agent/prompt.rs` |
-| Agent session prompt creation and primary-agent append hook | `src/agent/mod.rs` |
-| `AGENTS.md` discovery order | `src/instructions/mod.rs` |
+| Agent session prompt creation and primary-agent append hook | `src/agent.rs` |
+| `AGENTS.md` discovery order | `src/instructions.rs` |
 | Bundled prompt text | `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, `prompts/subagents.md`, `prompts/compact.md` |
 | Tool names, descriptions, provider schemas | `src/tools/capability.rs` |
-| Skill discovery, frontmatter parsing, priority | `src/skills/mod.rs` |
+| Skill discovery, frontmatter parsing, priority | `src/skills.rs` |
 | Chat/Responses/Codex request bodies | `src/providers/openai.rs` |
 | Anthropic Messages request body | `src/providers/anthropic.rs` |
 | Claude subscription projection, CLI launch, inert tool inventory | `src/providers/claude_projection.rs`, `src/providers/claude_subscription.rs`, `src/providers/claude_inert.rs` |
