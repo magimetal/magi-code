@@ -1,10 +1,10 @@
 mod copy_mapping;
 mod projection;
+#[cfg(test)]
+mod test_support;
 mod visual_lines;
 pub(crate) use visual_lines::StreamingBody;
 
-#[cfg(test)]
-pub(crate) use copy_mapping::visual_text;
 pub(crate) use copy_mapping::{text_position_for_visual_cell, visual_text_for_width};
 #[cfg(test)]
 pub(crate) use projection::TranscriptCardStatus;
@@ -15,6 +15,8 @@ pub(crate) use projection::test_support::{
 pub(crate) use projection::{TranscriptActivityLink, TranscriptCard};
 #[cfg(test)]
 pub(crate) use projection::{TranscriptCardRole, project_cards};
+#[cfg(test)]
+pub(crate) use test_support::{CARD_LAYOUT_MIN_WIDTH, visual_text};
 #[cfg(test)]
 pub(crate) use visual_lines::test_support::{
     reset_visual_cache_counters_for_test, visible_scrollback_visual_lines,
@@ -29,8 +31,6 @@ pub(crate) use visual_lines::{
 #[cfg(test)]
 pub(crate) use visual_lines::{cached_visual_lines_ref, visual_lines};
 
-#[cfg(test)]
-pub(crate) const CARD_LAYOUT_MIN_WIDTH: u16 = 48;
 pub(super) const TOOL_PREVIEW_LINES: usize = 4;
 pub(super) const BASH_MODE_RESPONSE_TITLE: &str = "Bash Mode Response";
 pub(crate) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: u16 = 2;
