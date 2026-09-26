@@ -331,16 +331,6 @@ pub(crate) fn run_bounded_child_process(
     })
 }
 
-#[cfg(test)]
-pub(crate) fn read_bounded_pipe(
-    pipe: impl Read,
-    max_bytes: usize,
-    truncated: Arc<AtomicBool>,
-) -> String {
-    read_bounded_pipe_until_stopped(pipe, max_bytes, truncated, &AtomicBool::new(false), None)
-        .output
-}
-
 #[derive(Debug)]
 struct PipeReadOutput {
     output: String,
@@ -587,6 +577,11 @@ mod tests {
             timeout,
             poll_interval: Duration::from_millis(10),
         }
+    }
+
+    fn read_bounded_pipe(pipe: impl Read, max_bytes: usize, truncated: Arc<AtomicBool>) -> String {
+        read_bounded_pipe_until_stopped(pipe, max_bytes, truncated, &AtomicBool::new(false), None)
+            .output
     }
 
     #[cfg(unix)]
