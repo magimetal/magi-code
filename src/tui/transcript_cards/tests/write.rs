@@ -33,7 +33,6 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     let card = &project_cards(&success)[0];
     assert_eq!(card.title, "Write • 42 bytes");
     assert_eq!(card.body, "/tmp/resolved.txt");
-    assert!(!card.body.contains("42 bytes"));
     assert!(!success.transcript_visual_text().contains("secret content"));
     assert_eq!(card.metadata, ["Jev: prose 91% · humanized 96% · allowed"]);
 
@@ -47,8 +46,6 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     let card = &project_cards(&failed)[0];
     assert_eq!(card.title, "Write");
     assert_eq!(card.body, "fallback.txt\npermission denied");
-    assert!(!card.body.contains("should-not-win"));
-    assert!(!card.body.contains("trace must not render"));
 
     let denied = write_card_state(
         "write-humanize-denied",
