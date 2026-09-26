@@ -1,20 +1,5 @@
 use super::*;
 
-#[test]
-fn write_still_creates_files() {
-    let (temp, runtime) = runtime();
-
-    let write = runtime.dispatch(
-        "write",
-        json!({"path":"dir/file.txt","content":"alpha beta"}),
-    );
-    assert!(write.success, "{}", write.content);
-    assert_eq!(
-        fs::read_to_string(temp.path().join("dir/file.txt")).unwrap(),
-        "alpha beta"
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn write_rejects_final_symlink_and_symlink_parent_escape() {
@@ -62,7 +47,7 @@ fn write_rejects_final_symlink_and_symlink_parent_escape() {
 }
 
 #[test]
-fn write_revalidates_created_parent_inside_cwd() {
+fn write_creates_missing_nested_parent_directories() {
     let (temp, runtime) = runtime();
     let result = runtime.dispatch(
         "write",
@@ -70,10 +55,6 @@ fn write_revalidates_created_parent_inside_cwd() {
     );
 
     assert!(result.success, "{}", result.content);
-    assert_eq!(
-        fs::canonicalize(temp.path().join("new/nested")).unwrap(),
-        temp.path().join("new/nested").canonicalize().unwrap()
-    );
     assert_eq!(
         fs::read_to_string(temp.path().join("new/nested/file.txt")).unwrap(),
         "allowed"
