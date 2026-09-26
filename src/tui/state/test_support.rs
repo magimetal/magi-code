@@ -201,6 +201,22 @@ impl MissionControlState {
             .collect();
         self.open_rewind_picker_with_previews(plans, previews);
     }
+
+    pub(crate) fn prompt_cursor(&self) -> usize {
+        self.prompt_editor.cursor()
+    }
+
+    pub(crate) fn prompt_cursor_visible(&self) -> bool {
+        self.prompt_editor.cursor_visible()
+    }
+
+    pub(crate) fn set_prompt_cursor_visible(&mut self, visible: bool) {
+        self.prompt_editor.set_cursor_visible(visible);
+    }
+
+    pub(crate) fn prompt_visual_rows(&self, wrap_width: u16) -> usize {
+        self.prompt_editor.visual_rows(wrap_width)
+    }
 }
 
 fn activity_detail_plain_text(summary: &[DisplayLine], body: &[DisplayLine]) -> String {

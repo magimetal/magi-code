@@ -31,16 +31,6 @@ impl MissionControlState {
         self.prompt_editor.starts_with_bang()
     }
 
-    #[cfg(test)]
-    pub(crate) fn prompt_cursor(&self) -> usize {
-        self.prompt_editor.cursor()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn prompt_cursor_visible(&self) -> bool {
-        self.prompt_editor.cursor_visible()
-    }
-
     pub(crate) fn prompt_cursor_at_position(&self, position: Position) -> Option<usize> {
         self.prompt_editor.cursor_at_position(position)
     }
@@ -48,11 +38,6 @@ impl MissionControlState {
     pub(crate) fn set_prompt_text(&mut self, text: &str, cursor: usize) -> PromptEditResult {
         let result = self.prompt_editor.set_text(text, cursor);
         self.apply_prompt_edit_result(result)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_prompt_cursor_visible(&mut self, visible: bool) {
-        self.prompt_editor.set_cursor_visible(visible);
     }
 
     pub(crate) fn move_prompt_cursor_to(
@@ -335,10 +320,5 @@ impl MissionControlState {
 
     pub(crate) fn prompt_visible_rows(&self, wrap_width: u16) -> u16 {
         self.prompt_editor.visible_rows(wrap_width)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn prompt_visual_rows(&self, wrap_width: u16) -> usize {
-        self.prompt_editor.visual_rows(wrap_width)
     }
 }
