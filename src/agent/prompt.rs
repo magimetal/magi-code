@@ -75,26 +75,6 @@ pub(crate) fn load_compact_prompt(prompt_dir: Option<&Path>) -> anyhow::Result<S
     )
 }
 
-#[cfg(test)]
-fn build_system_prompt_from_templates(
-    prompt_dir: Option<&Path>,
-    defaults: &PromptTemplateDefaults<'_>,
-    instructions: &[InstructionFile],
-    skills: &SkillDiscovery,
-    subagents_section: Option<&str>,
-) -> anyhow::Result<String> {
-    Ok(build_system_prompt_sections_from_templates(
-        prompt_dir,
-        defaults,
-        instructions,
-        skills,
-        subagents_section,
-    )?
-    .into_iter()
-    .map(|section| section.content)
-    .collect())
-}
-
 fn build_system_prompt_sections_from_templates(
     prompt_dir: Option<&Path>,
     defaults: &PromptTemplateDefaults<'_>,
@@ -110,26 +90,6 @@ fn build_system_prompt_sections_from_templates(
         subagents_section,
         &values,
     )
-}
-
-#[cfg(test)]
-fn build_system_prompt_from_templates_with_values(
-    prompt_dir: Option<&Path>,
-    defaults: &PromptTemplateDefaults<'_>,
-    instructions: &[InstructionFile],
-    subagents_section: Option<&str>,
-    values: &TemplateValues,
-) -> anyhow::Result<String> {
-    Ok(build_system_prompt_sections_from_templates_with_values(
-        prompt_dir,
-        defaults,
-        instructions,
-        subagents_section,
-        values,
-    )?
-    .into_iter()
-    .map(|section| section.content)
-    .collect())
 }
 
 fn build_system_prompt_sections_from_templates_with_values(
@@ -325,17 +285,6 @@ fn push_instruction_sections(
     }
 }
 
-#[cfg(test)]
-fn render_dynamic_instructions(instructions: &[InstructionFile]) -> String {
-    let mut sections = Vec::new();
-    push_instruction_sections(&mut sections, instructions);
-    sections.last_mut().unwrap().content.push('\n');
-    sections
-        .into_iter()
-        .map(|section| section.content)
-        .collect()
-}
-
 fn render_skills_list(skills: &SkillDiscovery) -> String {
     if skills.skills.is_empty() {
         return "- none".to_string();
@@ -507,14 +456,6 @@ impl TemplateValues {
             runtime_facts: RuntimePromptFacts::detect(),
         }
     }
-
-    #[cfg(test)]
-    fn for_tests(runtime_facts: RuntimePromptFacts) -> Self {
-        Self {
-            skills_list: "SKILLS".to_string(),
-            runtime_facts,
-        }
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -564,6 +505,63 @@ mod tests {
             operating_system: operating_system.to_string(),
             terminal_environment: terminal_environment.to_string(),
         }
+    }
+
+    impl TemplateValues {
+        fn for_tests(runtime_facts: RuntimePromptFacts) -> Self {
+            Self {
+                skills_list: "SKILLS".to_string(),
+                runtime_facts,
+            }
+        }
+    }
+
+    fn build_system_prompt_from_templates(
+        prompt_dir: Option<&Path>,
+        defaults: &PromptTemplateDefaults<'_>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+        subagents_section: Option<&str>,
+    ) -> anyhow::Result<String> {
+        Ok(build_system_prompt_sections_from_templates(
+            prompt_dir,
+            defaults,
+            instructions,
+            skills,
+            subagents_section,
+        )?
+        .into_iter()
+        .map(|section| section.content)
+        .collect())
+    }
+
+    fn build_system_prompt_from_templates_with_values(
+        prompt_dir: Option<&Path>,
+        defaults: &PromptTemplateDefaults<'_>,
+        instructions: &[InstructionFile],
+        subagents_section: Option<&str>,
+        values: &TemplateValues,
+    ) -> anyhow::Result<String> {
+        Ok(build_system_prompt_sections_from_templates_with_values(
+            prompt_dir,
+            defaults,
+            instructions,
+            subagents_section,
+            values,
+        )?
+        .into_iter()
+        .map(|section| section.content)
+        .collect())
+    }
+
+    fn render_dynamic_instructions(instructions: &[InstructionFile]) -> String {
+        let mut sections = Vec::new();
+        push_instruction_sections(&mut sections, instructions);
+        sections.last_mut().unwrap().content.push('\n');
+        sections
+            .into_iter()
+            .map(|section| section.content)
+            .collect()
     }
 
     #[test]
