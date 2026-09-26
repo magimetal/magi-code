@@ -497,17 +497,6 @@ fn fetch_response_with_client(
     Ok(response)
 }
 
-#[cfg(test)]
-fn fetch_with_client(
-    args: UrlFetchInput,
-    url: Url,
-    client: &Client,
-    cancellation: &AgentCancellation,
-) -> anyhow::Result<UrlFetchOutput> {
-    let response = fetch_response_with_client(client, &url, cancellation)?;
-    fetch_with_response(args, url, response, cancellation)
-}
-
 fn fetch_with_response(
     args: UrlFetchInput,
     url: Url,
@@ -817,6 +806,16 @@ mod tests {
             addrs: vec![addr],
         })
         .unwrap()
+    }
+
+    fn fetch_with_client(
+        args: UrlFetchInput,
+        url: Url,
+        client: &Client,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<UrlFetchOutput> {
+        let response = fetch_response_with_client(client, &url, cancellation)?;
+        fetch_with_response(args, url, response, cancellation)
     }
 
     #[test]
