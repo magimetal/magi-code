@@ -3218,7 +3218,7 @@ fn edit_tool_start_event_precedes_failure_result_and_provider_gets_raw_error() {
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![
         vec![
-            edit_call("call_edit", "file.txt", "missing", "secret replacement"),
+            edit_call("call_edit", "file.txt", "secret replacement"),
             done(),
         ],
         vec![done()],
