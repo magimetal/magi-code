@@ -717,32 +717,21 @@ fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state(
 }
 
 #[test]
-fn quit_submits_as_exit_even_when_cursor_is_not_at_end() {
-    let mut state = MissionControlState {
-        prompt_editor: crate::tui::state::PromptEditor::new("/quit", 1),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
+fn quit_submits_as_exit_with_mid_cursor_or_trailing_args() {
+    for (text, cursor) in [("/quit", 1), ("/quit extra", "/quit extra".len())] {
+        let mut state = MissionControlState {
+            prompt_editor: crate::tui::state::PromptEditor::new(text, cursor),
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
 
-    assert!(matches!(
-        handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]),
-        InputAction::Exit
-    ));
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]),
+            InputAction::Exit
+        ));
+    }
 }
 
-#[test]
-fn quit_with_trailing_args_submits_as_exit() {
-    let mut state = MissionControlState {
-        prompt_editor: crate::tui::state::PromptEditor::new("/quit extra", "/quit extra".len()),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
-
-    assert!(matches!(
-        handle_key_with_viewports(key(KeyCode::Enter), &mut state, None, None, &[]),
-        InputAction::Exit
-    ));
-}
 #[test]
 fn native_paste_expands_for_submit_and_copy_actions() {
     let payload = "one\ntwo\nthree";
