@@ -66,15 +66,4 @@ impl MissionControlState {
             .and_then(|index| self.primary_agents.get(index).cloned())
             .map(Into::into)
     }
-
-    #[cfg(test)]
-    pub(crate) fn cycle_primary_agent(&mut self) {
-        self.selected_primary_agent =
-            match (self.selected_primary_agent, self.primary_agents.is_empty()) {
-                (_, true) => None,
-                (None, false) => Some(0),
-                (Some(index), false) if index + 1 < self.primary_agents.len() => Some(index + 1),
-                (Some(_), false) => None,
-            };
-    }
 }
