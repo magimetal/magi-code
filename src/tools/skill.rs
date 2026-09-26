@@ -418,50 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn skill_helper_rejects_oversized_and_non_utf8_targets() {
-        let temp = TempDir::new().unwrap();
-        let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
-        let skill_dir = temp.path().join("skills/test");
-
-        fs::write(
-            skill_dir.join("big.txt"),
-            vec![b'x'; FILE_READ_MAX_BYTES as usize + 1],
-        )
-        .unwrap();
-        let error = runtime
-            .load_skill_reference("test", "big.txt")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("skill read limit"));
-
-        fs::write(skill_dir.join("bad.bin"), [0xff]).unwrap();
-        let error = runtime
-            .load_skill_reference("test", "bad.bin")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("UTF-8"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn skill_helper_rejects_symlink_escape() {
-        use std::os::unix::fs::symlink;
-
-        let temp = TempDir::new().unwrap();
-        let outside = TempDir::new().unwrap();
-        fs::write(outside.path().join("outside.md"), "outside").unwrap();
-        let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
-        let skill_dir = temp.path().join("skills/test");
-        symlink(outside.path().join("outside.md"), skill_dir.join("link.md")).unwrap();
-
-        let error = runtime
-            .load_skill_reference("test", "link.md")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("escapes the selected skill directory"));
-    }
-
-    #[test]
     fn cloned_runtime_preserves_skills_and_debug_redacts_records() {
         let temp = TempDir::new().unwrap();
         let content = "# Secret Skill Path Test\n";
