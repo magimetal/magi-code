@@ -768,8 +768,6 @@ mod tests {
             .collect::<String>();
 
         assert_eq!(text, "Session:  ");
-        assert!(!text.contains("inspect repo"));
-        assert!(!text.contains("[Alt-C] to cancel"));
     }
 
     #[test]

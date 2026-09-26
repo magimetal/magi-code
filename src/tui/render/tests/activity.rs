@@ -547,7 +547,7 @@ fn render_activity_tree_omits_nested_assistant_preview() {
 }
 
 #[test]
-fn render_activity_status_kind_and_selection_styles() {
+fn render_activity_tree_shows_mark_for_every_status() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         ..Default::default()
