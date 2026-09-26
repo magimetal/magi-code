@@ -2928,15 +2928,9 @@ fn sink_error_during_activity_finished_stops_without_continuation() {
 
     assert_eq!(error, "sink activity broke");
     assert_eq!(provider.requests().len(), 1);
-    let event_types = session
-        .read_events()
-        .unwrap()
-        .into_iter()
-        .map(|event| event.event_type)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        event_types,
-        vec!["user_input", "tool_call", "tool_result", "turn_status"]
+    assert_event_types(
+        &session,
+        &["user_input", "tool_call", "tool_result", "turn_status"],
     );
 }
 
