@@ -117,6 +117,11 @@ fn render_pane_text_backgrounds_follow_activity_tree_focus() {
         buffer[detail_text].bg,
         MissionControlTheme::default().surface_background()
     );
+    let prompt = layout_for(Rect::new(0, 0, 100, 24), &state).prompt;
+    assert_eq!(
+        buffer[(prompt.x, prompt.y)].bg,
+        MissionControlTheme::default().surface_background()
+    );
 
     state.focus_activity_tree();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
