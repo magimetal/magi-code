@@ -3,71 +3,36 @@ use super::support::*;
 use std::time::Instant;
 
 #[test]
-fn double_ctrl_accepts_crossterm_standalone_left_and_right_ctrl_modifier_keys() {
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::Transcript,
-        ..Default::default()
-    };
-    let first = Instant::now();
-    let left_ctrl = modified_key(
-        KeyCode::Modifier(ModifierKeyCode::LeftControl),
-        KeyModifiers::CONTROL,
-    );
-    let right_ctrl = modified_key(
-        KeyCode::Modifier(ModifierKeyCode::RightControl),
-        KeyModifiers::CONTROL,
-    );
+fn double_ctrl_accepts_standalone_ctrl_keys_with_or_without_ctrl_modifier_flag() {
+    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::NONE] {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let left_ctrl = modified_key(KeyCode::Modifier(ModifierKeyCode::LeftControl), modifiers);
+        let right_ctrl = modified_key(KeyCode::Modifier(ModifierKeyCode::RightControl), modifiers);
 
-    assert_eq!(
-        handle_key_at(left_ctrl, &mut state, KeyViewports::default(), &[], first),
-        InputAction::None
-    );
-    assert!(state.is_transcript_focused());
-    assert!(state.last_standalone_ctrl.is_some());
+        assert_eq!(
+            handle_key_at(left_ctrl, &mut state, KeyViewports::default(), &[], first),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_ctrl.is_some());
 
-    assert_eq!(
-        handle_key_at(
-            right_ctrl,
-            &mut state,
-            KeyViewports::default(),
-            &[],
-            first + Duration::from_millis(250),
-        ),
-        InputAction::None
-    );
-    assert!(state.is_prompt_focused());
-    assert!(state.last_standalone_ctrl.is_none());
-}
-
-#[test]
-fn double_ctrl_accepts_modifier_ctrl_keys_without_ctrl_modifier_flag() {
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::Transcript,
-        ..Default::default()
-    };
-    let first = Instant::now();
-    let left_ctrl = key(KeyCode::Modifier(ModifierKeyCode::LeftControl));
-    let right_ctrl = key(KeyCode::Modifier(ModifierKeyCode::RightControl));
-
-    assert_eq!(
-        handle_key_at(left_ctrl, &mut state, KeyViewports::default(), &[], first),
-        InputAction::None
-    );
-    assert!(state.is_transcript_focused());
-    assert!(state.last_standalone_ctrl.is_some());
-
-    assert_eq!(
-        handle_key_at(
-            right_ctrl,
-            &mut state,
-            KeyViewports::default(),
-            &[],
-            first + Duration::from_millis(250),
-        ),
-        InputAction::None
-    );
-    assert!(state.is_prompt_focused());
-    assert!(state.last_standalone_ctrl.is_none());
+        assert_eq!(
+            handle_key_at(
+                right_ctrl,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_ctrl.is_none());
+    }
 }
 
 #[test]

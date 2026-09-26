@@ -223,92 +223,54 @@ fn context_usage_fallback_same_sequence_does_not_replace_exact() {
 }
 
 #[test]
-fn context_usage_resets_freshness_for_new_prompt_run() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::ContextUsage {
-        current_tokens: 500,
-        max_tokens: 1000,
-        reasoning_tokens: Some(9),
-        source: ContextUsageSource::ProviderExact,
-        request_sequence: 1,
-    });
-    state.apply_output_event(&OutputEvent::UserPrompt {
-        text: "next prompt".to_string(),
-    });
-    assert_eq!(
-        state.context_usage,
-        Some(ContextUsageState {
+fn user_and_automatic_prompts_reset_context_freshness_for_new_prompt_run() {
+    for prompt in [
+        OutputEvent::UserPrompt {
+            text: "next prompt".to_string(),
+        },
+        OutputEvent::AutomaticUserPrompt {
+            text: "automatic prompt".to_string(),
+        },
+    ] {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
             current_tokens: 500,
             max_tokens: 1000,
-            reasoning_tokens: None,
-            source: ContextUsageSource::FallbackEstimate,
-            request_sequence: 0,
-        })
-    );
+            reasoning_tokens: Some(9),
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        });
+        state.apply_output_event(&prompt);
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 500,
+                max_tokens: 1000,
+                reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
+            })
+        );
 
-    state.apply_output_event(&OutputEvent::ContextUsage {
-        current_tokens: 700,
-        max_tokens: 1000,
-        reasoning_tokens: None,
-        source: ContextUsageSource::TokenizerEstimate,
-        request_sequence: 0,
-    });
-
-    assert_eq!(
-        state.context_usage,
-        Some(ContextUsageState {
+        state.apply_output_event(&OutputEvent::ContextUsage {
             current_tokens: 700,
             max_tokens: 1000,
             reasoning_tokens: None,
             source: ContextUsageSource::TokenizerEstimate,
             request_sequence: 0,
-        })
-    );
-}
+        });
 
-#[test]
-fn automatic_user_prompt_resets_context_freshness_for_new_prompt_run() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::ContextUsage {
-        current_tokens: 500,
-        max_tokens: 1000,
-        reasoning_tokens: Some(9),
-        source: ContextUsageSource::ProviderExact,
-        request_sequence: 1,
-    });
-    state.apply_output_event(&OutputEvent::AutomaticUserPrompt {
-        text: "automatic prompt".to_string(),
-    });
-
-    assert_eq!(
-        state.context_usage,
-        Some(ContextUsageState {
-            current_tokens: 500,
-            max_tokens: 1000,
-            reasoning_tokens: None,
-            source: ContextUsageSource::FallbackEstimate,
-            request_sequence: 0,
-        })
-    );
-
-    state.apply_output_event(&OutputEvent::ContextUsage {
-        current_tokens: 700,
-        max_tokens: 1000,
-        reasoning_tokens: None,
-        source: ContextUsageSource::TokenizerEstimate,
-        request_sequence: 0,
-    });
-
-    assert_eq!(
-        state.context_usage,
-        Some(ContextUsageState {
-            current_tokens: 700,
-            max_tokens: 1000,
-            reasoning_tokens: None,
-            source: ContextUsageSource::TokenizerEstimate,
-            request_sequence: 0,
-        })
-    );
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 700,
+                max_tokens: 1000,
+                reasoning_tokens: None,
+                source: ContextUsageSource::TokenizerEstimate,
+                request_sequence: 0,
+            })
+        );
+    }
 }
 
 #[test]
