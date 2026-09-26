@@ -19,7 +19,8 @@ Use the [technical feature reference](features/README.md) for exhaustive setting
 - [Contributing](../CONTRIBUTING.md)
 - [Documentation archive](archive/)
 - [Release process](release.md)
+- [Build-time dependency inventory](build-proc-macro-inventory.md)
 
 ## Writing documentation
 
-[Documentation guide](documentation-audit.md) defines audience, scope, and accuracy rules.
+[Documentation guide](documentation-guide.md) defines audience, scope, and accuracy rules.

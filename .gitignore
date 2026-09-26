@@ -38,3 +38,6 @@ secrets.json
 /.mc/
 /tmp/
 /temp/
+
+# Generated script output
+/scripts/output/

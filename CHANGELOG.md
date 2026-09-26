@@ -9,6 +9,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Continue unit-test signal audit across remaining folders: merge repetitive Rust highlight-role, fence-rule, bash-mode and HTTP-fragment tests into table-driven tests, drop a duplicate custom-provider enrichment test, and assert exact LSP framing errors (4,224 → 4,208 tests).
+- Remove `logo.png` from the published crate (13.5 MB → 11.2 MB package). The README still shows it on GitHub.
+- Remove a committed Bash command audit report (`scripts/output/bash-command-audit.json`, 4.4 MB) and ignore `scripts/output/`. Remove the unreferenced `config/example.settings.json`.
+- Duplicate-detection configs (`dupes.toml`, `.jscpd.json`) now exclude `docs/archive` instead of paths that no longer exist.
+
+### Documentation
+
+- Move retired design RFCs from `docs/rfc/` to `docs/archive/rfc/`, rename `docs/documentation-audit.md` to `docs/documentation-guide.md`, and move the build-time dependency inventory to `docs/build-proc-macro-inventory.md`.
+- `AGENTS.md`: new modules use `foo.rs` + `foo/`, not `foo/mod.rs`; existing files migrate under #675.
+
 ### Fixed
 
 - Stop session event creation from stalling on a slow or hung `git`: the worktree scope cache no longer holds its lock while running `git`, and a panic while holding it no longer makes later events panic.
@@ -312,7 +321,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Removed curated Git/Cargo output compression and `capabilities.tools.output_compression`. Provider continuations retain captured output; failed-search diagnostics, existing output limits, history compaction, and offline measurement remain unchanged.
 - Replace the Diff tab's file count with a colored dot for unseen changes, clearing it when the diff is viewed. Detect content edits even when the file count stays the same.
 - Added a thick black surround on all four sides of Mission Control modals without changing their layout or controls.
-- **Breaking:** Removed the application service, Unix daemon, `--app` option, and public Rust `PersistentService` API. Conversations use Mission Control; frontend service integrations are no longer supported. The [retired protocol RFC](docs/rfc/0002-persistent-service-protocol.md) preserves the historical design.
+- **Breaking:** Removed the application service, Unix daemon, `--app` option, and public Rust `PersistentService` API. Conversations use Mission Control; frontend service integrations are no longer supported. The [retired protocol RFC](docs/archive/rfc/0002-persistent-service-protocol.md) preserves the historical design.
 - Custom OpenAI-compatible providers now default to the Responses endpoint, including when `use_responses_endpoint` is omitted. Set it to `false` to use Chat Completions; explicit overrides are preserved when saving settings.
 - Enabled automatic compaction by default at 80% of the model context window, with no fixed token threshold. Explicit settings overrides remain unchanged.
 

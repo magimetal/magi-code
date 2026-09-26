@@ -1,7 +1,7 @@
 min_nodes = 15
 min_lines = 8
 similarity_threshold = 0.85
-exclude = ["target", "repos", "docs/plans"]
+exclude = ["target", "docs/archive"]
 exclude_tests = false
 max_exact_duplicates = 190
 max_near_duplicates = 110

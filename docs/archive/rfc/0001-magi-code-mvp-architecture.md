@@ -3,7 +3,7 @@
 - **Status:** Implemented / Historical
 - **Date:** 2026-05-13
 - **Reconciled:** 2026-05-15
-- **Related:** [PRD-0001](../archive/prd/0001-magi-code-cli-coding-agent-mvp.md), [ADR-0001](../archive/adr/0001-use-rust-for-the-mvp-runtime.md), [ADR-0002](../archive/adr/0002-use-mc-for-configuration-and-caches.md), [ADR-0004](../archive/adr/0004-use-token-aware-context-and-local-caching.md), [ADR-0005](../archive/adr/0005-subagent-parity-and-tool-safety-boundaries.md), [ADR-0006](../archive/adr/0006-separate-openai-api-key-and-codex-oauth-transports.md)
+- **Related:** [PRD-0001](../prd/0001-magi-code-cli-coding-agent-mvp.md), [ADR-0001](../adr/0001-use-rust-for-the-mvp-runtime.md), [ADR-0002](../adr/0002-use-mc-for-configuration-and-caches.md), [ADR-0004](../adr/0004-use-token-aware-context-and-local-caching.md), [ADR-0005](../adr/0005-subagent-parity-and-tool-safety-boundaries.md), [ADR-0006](../adr/0006-separate-openai-api-key-and-codex-oauth-transports.md)
 
 ## Purpose
 

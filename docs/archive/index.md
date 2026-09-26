@@ -4,6 +4,7 @@ These records preserve old ADRs, PRDs, plans, measurements, acceptance results, 
 
 - [Architecture decision records](adr/README.md)
 - [Product requirement documents](prd/README.md)
+- [Design RFCs](rfc/README.md)
 - [Implementation plans](plans/)
 - [Historical version records and prior guide](releases.md)
 - [First crates.io publication runbook](first-publication.md)

@@ -48,6 +48,7 @@ CI additionally checks the release profile, partitions tests, audits dependencie
 - Workers own execution; TUI state is display-only. Keep bounded delivery, critical-event reconciliation, and rendering separate.
 - Keep prompt, skill, and agent inputs unique, ordered, and bounded. Raw outputs and local display metadata reach providers only through explicit projection contracts.
 - Reuse `src/cancellation.rs` and `src/path_utils.rs`; keep runtime internals private unless external-use evidence requires public API.
+- New modules use `foo.rs` + `foo/`, never `foo/mod.rs`. Do not add `#[path]` attributes. Existing `mod.rs` files migrate under #675.
 - Do not add another binary, unbounded channels, or unbounded tool/process work. Do not bypass MCP approvals, credential protections, hook redaction, or session append boundaries.
 - Do not put credentials or raw secret responses in logs or fixtures. Ordinary checks must not require live provider credentials.
 - Do not add guides under `tests/`, test subdirectories, `src/test_support`, or build output. Ratatui backend tests establish layout, not physical-terminal compatibility.

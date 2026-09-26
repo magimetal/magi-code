@@ -1,6 +1,6 @@
 # Build-script / proc-macro dependency inventory
 
-cargo-deny 0.19.8 has no native lint for build-time code (build scripts, proc-macros, native-link crates); see [archived ADR-0036](../archive/adr/0036-add-cargo-deny-supply-chain-ci-gate.md). This inventory keeps that surface visible and reproducible.
+cargo-deny 0.19.8 has no native lint for build-time code (build scripts, proc-macros, native-link crates); see [archived ADR-0036](archive/adr/0036-add-cargo-deny-supply-chain-ci-gate.md). This inventory keeps that surface visible and reproducible.
 
 ## Regenerate
 
