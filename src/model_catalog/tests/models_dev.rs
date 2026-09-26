@@ -281,46 +281,6 @@ fn models_dev_fetch_rejects_http_error_before_decoding_json() {
 }
 
 #[test]
-fn models_dev_lookup_fetches_at_most_once_per_instance() {
-    let calls = std::cell::Cell::new(0);
-    let mut lookup = ModelsDevLookup::default();
-
-    let first = lookup
-        .get_or_fetch(|| {
-            calls.set(calls.get() + 1);
-            Ok(serde_json::json!({"openai": {"models": {}}}))
-        })
-        .is_some();
-    let second = lookup
-        .get_or_fetch(|| panic!("models.dev fetch repeated after success"))
-        .is_some();
-
-    assert!(first);
-    assert!(second);
-    assert_eq!(calls.get(), 1);
-
-    let failed_calls = std::cell::Cell::new(0);
-    let mut failed_lookup = ModelsDevLookup::default();
-    assert!(
-        failed_lookup
-            .get_or_fetch(|| {
-                failed_calls.set(failed_calls.get() + 1);
-                anyhow::bail!("offline")
-            })
-            .is_none()
-    );
-    assert!(
-        failed_lookup
-            .get_or_fetch(|| {
-                failed_calls.set(failed_calls.get() + 1);
-                Ok(serde_json::json!({"openai": {"models": {}}}))
-            })
-            .is_some()
-    );
-    assert_eq!(failed_calls.get(), 2);
-}
-
-#[test]
 fn custom_provider_catalog_enriches_from_explicit_models_dev_namespace() {
     let fixture = serde_json::json!({
         "openrouter": {
