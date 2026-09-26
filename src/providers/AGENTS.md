@@ -21,7 +21,7 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 
 ## Local rules
 
-- Preparation selects the provider; the factory validates/builds it. The shared `Provider` trait lives in `openai/mod.rs` despite the family-specific location.
+- Preparation selects the provider; the factory validates/builds it. The shared `Provider` trait lives in `openai.rs` despite the family-specific location.
 - Keep provider-family auth headers separate, and Chat Completions/Responses body builders distinct.
 - Claude subscription auth comes only from installed `claude` CLI. Keep `anthropic` API-key auth separate. Relay accepts one official Messages request, forwards native headers only in memory, and closes sockets and process tree on cancellation; never run tools in native MCP server. Preserve ordered host replay and validate complete upstream stop/usage before emitting events.
 - `openai/codex/web_search.rs` uses the existing Codex transport/auth-refresh path. Bound raw SSE, require `response.completed`, preserve citations and label synthesis separately from page content. Do not add an experimental search endpoint or Exa fallback.

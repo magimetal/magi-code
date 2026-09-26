@@ -1582,7 +1582,6 @@ pub(crate) fn take_prompt_action(state: &mut MissionControlState) -> InputAction
 }
 
 #[cfg(test)]
-#[path = "tests/mod.rs"]
 mod tests;
 
 #[cfg(test)]
