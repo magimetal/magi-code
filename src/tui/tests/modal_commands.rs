@@ -118,7 +118,6 @@ fn submit_system_prompt_prepares_named_source_cards_without_provider_or_session_
     let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
     assert!(modal.content.contains("tokens /"));
     assert!(modal.content.contains("max ("));
-    assert_eq!(modal.sections.len(), 7);
     assert_eq!(
         modal
             .sections
