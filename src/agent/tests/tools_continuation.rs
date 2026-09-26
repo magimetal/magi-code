@@ -1880,6 +1880,12 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
 
     assert_eq!(output.text, "done");
     assert_eq!(provider.requests().len(), 1);
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::Diagnostic { .. }))
+    );
 
     let user_input_count = session
         .read_events()
@@ -2959,15 +2965,9 @@ fn sink_error_during_tool_result_stops_without_continuation() {
 
     assert_eq!(error, "sink tool result broke");
     assert_eq!(provider.requests().len(), 1);
-    let event_types = session
-        .read_events()
-        .unwrap()
-        .into_iter()
-        .map(|event| event.event_type)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        event_types,
-        vec!["user_input", "tool_call", "tool_result", "turn_status"]
+    assert_event_types(
+        &session,
+        &["user_input", "tool_call", "tool_result", "turn_status"],
     );
     let events = session.read_events().unwrap();
     let statuses = events
