@@ -6,7 +6,7 @@ Runs lifecycle hooks and separates provider context from local diagnostics.
 
 | Task | Path |
 | --- | --- |
-| Runtime facade | `mod.rs` |
+| Runtime facade | `../hooks.rs` |
 | Execution, policy, cancellation, injection | `runtime.rs` |
 | Payloads, affected paths, stdout parsing | `payload.rs` |
 | Phases and durable record shapes | `records.rs` |

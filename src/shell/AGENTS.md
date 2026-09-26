@@ -6,7 +6,7 @@ Owns shared session/config state, local command helpers, and platform-shell spaw
 
 | Task | Path |
 | --- | --- |
-| Shared active state and command helpers | `mod.rs` |
+| Shared active state and command helpers | `../shell.rs` |
 | Compaction command helper | `compact.rs` |
 | Platform process spawning | `runtime.rs` |
 | Deadline-aware MCP/LSP child stdin writes | `child_pipe_writer.rs` |

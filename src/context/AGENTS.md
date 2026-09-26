@@ -6,7 +6,7 @@ Projects session history into provider conversations and estimates request budge
 
 | Task | Path |
 | --- | --- |
-| Context types and event visibility | `mod.rs` |
+| Context types and event visibility | `../context.rs` |
 | Turn reconstruction and compaction cutoff | `replay.rs` |
 | Session replay reuse | `replay_cache.rs` |
 | Test-only replay material | `cache.rs` |

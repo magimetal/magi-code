@@ -4,7 +4,7 @@
 
 | Task | Location |
 | --- | --- |
-| Shared facade and display limits | `mod.rs` |
+| Shared facade and display limits | `../transcript_cards.rs` |
 | Card types and transcript/activity conversion | `projection.rs` |
 | Span cache, subagent grouping, tool adapters | `projection/` |
 | Wrapped visual lines and visible windows | `visual_lines.rs`, `visual_lines/` |
@@ -13,7 +13,7 @@
 
 ## Local contracts
 
-- Card types live in `projection.rs`; `mod.rs` reexports the shared surface. Keep implementation children private to their owning module.
+- Card types live in `projection.rs`; `../transcript_cards.rs` reexports the shared surface. Keep implementation children private to their owning module.
 - Preserve source/activity ids for navigation and cache identity without turning cards into session records.
 - Wrapping must respect grapheme boundaries and terminal display columns. Copy mapping must agree with visual wrapping, including narrow panes.
 - Window visible history and reuse cached projections rather than rebuilding every card per frame.

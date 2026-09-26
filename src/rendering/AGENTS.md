@@ -6,7 +6,7 @@ Converts text into semantic display lines; callers own terminal layout and state
 
 | Task | Path |
 | --- | --- |
-| Input kinds, display spans/roles, dispatch | `mod.rs` |
+| Input kinds, display spans/roles, dispatch | `../rendering.rs` |
 | Markdown structure | `markup.rs` |
 | Syntax-aware code roles | `highlight.rs` |
 | Diff line classification | `diff.rs` |

@@ -6,7 +6,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 
 | Task | Path |
 | --- | --- |
-| Effective configuration and selection | `mod.rs` |
+| Effective configuration and selection | `../config.rs` |
 | Home/project paths and storage | `paths.rs`, `settings_storage.rs` |
 | Settings facade | `settings.rs` |
 | Models and defaults | `settings/core.rs`, `settings/agent.rs`, `settings/providers.rs`, `settings/services.rs`, `settings/tools.rs` |

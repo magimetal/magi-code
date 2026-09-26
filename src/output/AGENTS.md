@@ -6,7 +6,7 @@ Defines runtime output events, display redaction, and shared tool summaries.
 
 | Task | Path |
 | --- | --- |
-| Event contracts | `events.rs`, `mod.rs` |
+| Event contracts | `events.rs`, `../output.rs` |
 | Sensitive text and terminal controls | `redaction.rs` |
 | Pending/completed tool and activity summaries | `tool_summary.rs` |
 

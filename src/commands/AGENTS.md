@@ -6,7 +6,7 @@ Defines shared slash-command grammar and runtime selection helpers.
 
 | Task | Path |
 | --- | --- |
-| Built-ins, registry, parsing, Fast arguments | `mod.rs` |
+| Built-ins, registry, parsing, Fast arguments | `../commands.rs` |
 | Model selection, runtime refresh, logout outcomes | `runtime.rs` |
 | Rewind argument regression tests | `rewind.rs` |
 

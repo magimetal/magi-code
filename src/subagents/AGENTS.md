@@ -6,7 +6,7 @@ Schedules child runs with separate cwd/session/activity state and bounded result
 
 | Change | Files |
 | --- | --- |
-| Dispatch, task/result shape, limits | `mod.rs`, `dto.rs` |
+| Dispatch, task/result shape, limits | `../subagents.rs`, `dto.rs` |
 | Inheritance and child paths | `config.rs`, `cwd.rs` |
 | Identity profiles | `profiles.rs` |
 | Worker scheduling and waiting | `scheduler.rs` |
