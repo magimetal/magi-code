@@ -40,10 +40,6 @@ use crate::{
 pub(crate) const CODEX_MODEL_CATALOG_CLIENT_VERSION: &str = "0.156.0";
 
 pub trait Provider: Send + Sync {
-    #[cfg(test)]
-    fn service_tier_for_test(&self) -> Option<&str> {
-        None
-    }
     fn requested_service_tier(&self) -> Option<&str> {
         None
     }
