@@ -800,36 +800,31 @@ fn startup_leaves_invalid_or_unsupported_project_settings_unchanged() {
 }
 
 #[test]
-fn startup_preserves_project_when_global_schema_is_unsupported() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (paths, project_settings) = paths_with_local_settings(&temp);
-    let global = r#"{"schema_version":99,"provider":"global-provider"}"#;
-    let project = r#"{"agent":{"model":{"provider":"project-provider"}}}"#;
-    fs::write(&paths.settings_file, global).unwrap();
-    fs::write(&project_settings, project).unwrap();
+fn startup_rejects_bad_global_settings_without_rewriting_global_or_project() {
+    for (global, project) in [
+        (
+            r#"{"schema_version":99,"provider":"global-provider"}"#,
+            r#"{"agent":{"model":{"provider":"project-provider"}}}"#,
+        ),
+        (
+            r#"{"agent":null}"#,
+            r#"{"agent":{"model":{"model":"project-model"}}}"#,
+        ),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, project_settings) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, global).unwrap();
+        fs::write(&project_settings, project).unwrap();
 
-    assert!(
-        load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default()).is_err()
-    );
-    assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), global);
-    assert_eq!(fs::read_to_string(&project_settings).unwrap(), project);
+        assert!(
+            load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default())
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), global);
+        assert_eq!(fs::read_to_string(&project_settings).unwrap(), project);
+    }
 }
 
-#[test]
-fn startup_does_not_let_project_override_repair_invalid_global_settings() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (paths, project_settings) = paths_with_local_settings(&temp);
-    let global = r#"{"agent":null}"#;
-    let project = r#"{"agent":{"model":{"model":"project-model"}}}"#;
-    fs::write(&paths.settings_file, global).unwrap();
-    fs::write(&project_settings, project).unwrap();
-
-    assert!(
-        load_startup_config_with_settings(paths.clone(), CliConfigOverrides::default()).is_err()
-    );
-    assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), global);
-    assert_eq!(fs::read_to_string(&project_settings).unwrap(), project);
-}
 #[test]
 fn startup_ignores_project_fast_and_appearance_without_rewriting_them() {
     let temp = tempfile::TempDir::new().unwrap();
