@@ -754,10 +754,7 @@ mod tests {
         );
     }
 
-    fn mock_call(
-        operation: &str,
-        response: String,
-    ) -> (anyhow::Result<ToolResult>, String, ToolRuntime) {
+    fn mock_call(response: String) -> (anyhow::Result<ToolResult>, String, ToolRuntime) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
@@ -793,7 +790,6 @@ mod tests {
         });
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
-        assert_eq!(operation, "search");
         let value = json!({"operation":"search", "query":"Rust docs", "limit":2, "domainFilter":[" example.com ", "-old.example.com"], "recencyFilter":"week"});
         let args = serde_json::from_value::<WebArgs>(value)
             .unwrap()
@@ -825,7 +821,7 @@ mod tests {
     #[test]
     fn exa_search_returns_references_and_reuses_cached_content() {
         let body = json!({"results":[{"url":"https://1.1.1.1/page", "title":"Docs", "text":"Rust docs: cached needle"}]}).to_string();
-        let (outcome, request, runtime) = mock_call("search", http_response("200 OK", &body));
+        let (outcome, request, runtime) = mock_call(http_response("200 OK", &body));
         let result = outcome.unwrap();
         assert!(result.success, "{}", result.content);
         assert!(request.starts_with("POST /search HTTP/1.1"));
@@ -852,21 +848,20 @@ mod tests {
     #[test]
     fn exa_errors_bounds_and_unsafe_results_fail_safely() {
         for status in ["401 Unauthorized", "429 Too Many Requests", "302 Found"] {
-            let (outcome, _, _) =
-                mock_call("search", http_response(status, "secret provider body"));
+            let (outcome, _, _) = mock_call(http_response(status, "secret provider body"));
             let result = outcome.unwrap();
             assert!(!result.success);
             assert!(!result.content.contains("secret provider body"));
             assert_eq!(result.metadata["rate_limited"], status.starts_with("429"));
         }
-        let (outcome, _, _) = mock_call("search", http_response("200 OK", "not-json"));
+        let (outcome, _, _) = mock_call(http_response("200 OK", "not-json"));
         assert!(outcome.unwrap_err().to_string().contains("malformed JSON"));
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
             RESPONSE_MAX_BYTES + 1
         );
         assert!(
-            mock_call("search", response)
+            mock_call(response)
                 .0
                 .unwrap_err()
                 .to_string()
@@ -874,7 +869,7 @@ mod tests {
         );
         let body = json!({"results":[{"url":"http://127.0.0.1/private", "text":"private marker"}]})
             .to_string();
-        let (outcome, _, runtime) = mock_call("search", http_response("200 OK", &body));
+        let (outcome, _, runtime) = mock_call(http_response("200 OK", &body));
         let result = outcome.unwrap();
         assert!(result.success);
         assert!(!result.content.contains("private marker"));
