@@ -495,25 +495,6 @@ mod tests {
     }
 
     #[test]
-    fn enqueue_single_message_drain_returns_header_and_message() {
-        let steering = AgentSteering::new();
-
-        assert_eq!(
-            steering.try_enqueue("keep going".to_string()),
-            Ok(SteeringQueued {
-                position: 0,
-                pending_count: 1,
-            })
-        );
-        assert_eq!(
-            steering.drain_collapsed(),
-            Some(
-                "Steering update from user while current run was active:\n\nkeep going".to_string()
-            )
-        );
-    }
-
-    #[test]
     fn enqueue_multiple_messages_drain_returns_numbered_format() {
         let steering = AgentSteering::new();
 

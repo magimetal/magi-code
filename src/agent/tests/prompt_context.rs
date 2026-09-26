@@ -323,20 +323,7 @@ fn projection_replay_is_reused_by_execution(invocation_mode: crate::output::Invo
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    for (kind, payload) in [
-        (SessionEventKind::UserInput, json!({"text": "earlier"})),
-        (SessionEventKind::AssistantOutput, json!({"text": "answer"})),
-        (SessionEventKind::TurnStatus, json!({"status": "completed"})),
-    ] {
-        session
-            .append(&SessionEvent::new_kind(
-                kind,
-                session.id().to_string(),
-                temp.path().to_path_buf(),
-                payload,
-            ))
-            .unwrap();
-    }
+    append_preflight_history(&session, temp.path(), "earlier");
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     agent
         .project_prompt_input_tokens("next", &session, None)

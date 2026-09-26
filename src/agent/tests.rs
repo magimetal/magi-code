@@ -784,7 +784,7 @@ impl Provider for FailingProvider {
     }
 }
 
-fn event_types(session: &crate::sessions::Session) -> Vec<String> {
+pub(super) fn event_types(session: &crate::sessions::Session) -> Vec<String> {
     session
         .read_events()
         .unwrap()
@@ -972,7 +972,7 @@ fn bash_call(id: &str, command: &str) -> ProviderEvent {
     )
 }
 
-fn edit_call(id: &str, path: &str, _old_text: &str, new_text: &str) -> ProviderEvent {
+fn edit_call(id: &str, path: &str, new_text: &str) -> ProviderEvent {
     tool_call(
         id,
         "hash_edit",

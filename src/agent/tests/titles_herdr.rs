@@ -112,13 +112,13 @@ fn print_mode_title_guard_drop_detaches_blocked_thread_non_blocking() {
 }
 
 #[test]
-fn print_mode_title_guard_skips_join_when_canceled() {
+fn side_mode_title_guard_skips_join_when_canceled() {
     let (release_sender, worker_done, worker) = blocked_worker();
     let cancel = Arc::new(AtomicBool::new(true));
     let (receiver, operation) = run_operation(move || {
         let _guard = TitleGenerationGuard::new(
             Some(worker),
-            InvocationMode::Print,
+            InvocationMode::Side,
             AgentCancellation::new(cancel),
         );
     });

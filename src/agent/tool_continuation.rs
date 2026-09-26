@@ -122,7 +122,7 @@ mod tests {
         let call = ToolCall {
             id: "call_hash_edit".to_string(),
             name: "hash_edit".to_string(),
-            arguments: json!({"input":"[file.txt#ABCD]\nSWAP 1.=1:\n+other"}),
+            arguments: json!({"input":"[file.txt#ABCD]\nSWAP 1.=1:\n+secret payload"}),
         };
 
         let metadata = tool_activity_metadata(&call, None);
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(metadata.label, "hash_edit");
         assert_eq!(
             metadata.fields,
-            vec![("bytes".to_string(), "33".to_string())]
+            vec![("bytes".to_string(), "42".to_string())]
         );
         let debug = format!("{metadata:?}");
         assert!(!debug.contains("SWAP"));

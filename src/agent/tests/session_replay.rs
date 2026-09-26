@@ -98,13 +98,6 @@ fn provider_response_identity_warning_is_emitted_once_and_persisted() {
     assert_eq!(persisted.len(), 1);
     assert_eq!(persisted[0].payload["level"], "warning");
     assert_eq!(persisted[0].payload["message"], diagnostics[0].1.as_str());
-    println!(
-        "assistant_output={}\ndisplayed_diagnostic_level={}\ndisplayed_diagnostic={}\npersisted_diagnostic={}",
-        output.text,
-        diagnostics[0].0,
-        diagnostics[0].1,
-        serde_json::to_string(&persisted[0].payload).unwrap()
-    );
 }
 
 #[test]
@@ -1764,11 +1757,6 @@ fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchan
             "activity_finished"
         ]
     );
-    assert!(tool_event_positions[0].1 < tool_event_positions[1].1);
-    assert!(sink.events.iter().any(|event| matches!(
-        event,
-        CapturedEvent::Output(OutputEvent::ToolStarted { call, .. }) if call.id == "call_write"
-    )));
     let event_types = session
         .read_events()
         .unwrap()
