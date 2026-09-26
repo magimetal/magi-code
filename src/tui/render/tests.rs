@@ -5,7 +5,9 @@ use crate::output::{
 };
 use ratatui::{backend::TestBackend, buffer::Buffer, style::Modifier};
 
+use super::modals::{CONNECT_PROVIDER_MODAL, PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect};
 use super::test_support::{find_text, find_text_in_area};
+use crate::tui::layout::RIGHT_COLUMN_RAIL_WIDTH;
 
 const TEST_PICKER_VISIBLE_ROWS: usize = crate::tui::input::DEFAULT_PICKER_VISIBLE_ROWS as usize;
 
@@ -62,13 +64,14 @@ fn production_scroll_view_keeps_invariant_gutter_with_always_vertical_bar() {
         let scroll_state = RefCell::new(tui_scrollview::ScrollViewState::default());
         terminal
             .draw(|frame| {
-                render_scroll_view_persistent(
+                render_scroll_view_persistent_with_theme(
                     frame,
                     frame.area(),
                     0,
                     content_height,
                     Paragraph::new("one\ntwo\nthree\nfour"),
                     &scroll_state,
+                    MissionControlTheme::default(),
                 );
             })
             .unwrap();

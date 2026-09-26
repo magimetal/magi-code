@@ -342,7 +342,6 @@ mod tests {
         assert_eq!(images.placements.len(), 1);
         let placement = &images.placements[0];
         assert_eq!(placement.area, Rect::new(5, 5, 10, 1));
-        assert_eq!(placement.area.right(), area.right() - 1);
     }
 
     #[test]

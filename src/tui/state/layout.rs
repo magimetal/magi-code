@@ -198,22 +198,6 @@ impl MissionControlState {
         self.ignore_next_standalone_ctrl_release = false;
         suppressed
     }
-    #[cfg(test)]
-    pub(crate) fn scroll_transcript_mouse_up(
-        &mut self,
-        visible_rows: u16,
-        wrap_width: u16,
-    ) -> bool {
-        self.scroll_transcript_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
-    }
-    #[cfg(test)]
-    pub(crate) fn scroll_transcript_mouse_down(
-        &mut self,
-        visible_rows: u16,
-        wrap_width: u16,
-    ) -> bool {
-        self.scroll_transcript_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
-    }
 
     pub(crate) fn scroll_transcript_up_by(
         &mut self,
@@ -283,20 +267,6 @@ impl MissionControlState {
         cache.touch_visual_width(wrap_width);
         cache.visual_rows.insert(wrap_width, rows);
         rows
-    }
-
-    #[cfg(test)]
-    pub(crate) fn transcript_visual_text(&self) -> String {
-        if let Some(text) = self.transcript_cache.borrow().visual_text.clone() {
-            return text;
-        }
-        let text = if self.transcript.is_empty() {
-            "Transcript will appear here. Type a prompt below.".to_string()
-        } else {
-            super::super::transcript_cards::visual_text(self)
-        };
-        self.transcript_cache.borrow_mut().visual_text = Some(text.clone());
-        text
     }
 
     pub(crate) fn active_assistant_transcript_index(&self) -> Option<usize> {
@@ -379,10 +349,6 @@ impl MissionControlState {
         };
         self.set_scroll_offset(&self.scroll_views.activity_tree, offset);
     }
-    #[cfg(test)]
-    pub(crate) fn scroll_detail_mouse_down(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
-        self.scroll_detail_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
-    }
 
     pub(crate) fn scroll_detail_up_by(
         &mut self,
@@ -399,15 +365,6 @@ impl MissionControlState {
         self.detail_offset() != before
     }
 
-    #[cfg(test)]
-    pub(crate) fn scroll_detail_down(&mut self) {
-        let _ = self.scroll_detail_down_by(1, 1, 80);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn scroll_detail_up(&mut self) {
-        let _ = self.scroll_detail_up_by(1, u16::MAX, 80);
-    }
     pub(crate) fn scroll_detail_down_by(
         &mut self,
         rows: u16,
@@ -439,16 +396,6 @@ impl MissionControlState {
         }
         self.detail_body_visual_rows(wrap_width)
             .saturating_sub(visible_rows as usize)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn detail_visual_rows(&self, wrap_width: u16) -> usize {
-        self.selected_activity_display_lines()
-            .iter()
-            .map(|line| {
-                transcript::ratatui_wrapped_visual_rows(&line.plain_text(), wrap_width.max(1))
-            })
-            .sum()
     }
 
     pub(crate) fn detail_body_visual_rows(&self, wrap_width: u16) -> usize {
@@ -725,11 +672,6 @@ impl MissionControlState {
         if previous_selection.as_ref() != current_selection.as_ref() {
             self.reset_detail();
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn visible_nodes(&self) -> Vec<(usize, ActivityId)> {
-        self.cached_visible_nodes().clone()
     }
 
     pub(crate) fn visible_node_count(&self) -> usize {

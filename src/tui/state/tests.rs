@@ -1,7 +1,14 @@
+use super::modal::{SessionPickerState, SkillsModalState};
+use super::transcript_state::transcript_tool_metadata_part;
 use super::*;
+use crate::output::ActivityEvent;
+use crate::tui::activity::compact_activity_metadata;
+use crate::tui::prompt_editor::{MAX_PROMPT_BYTES, MAX_VISIBLE_ROWS as MAX_PROMPT_VISIBLE_ROWS};
+use crate::tui::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
 use crate::tui::transcript_cards::{
     project_cards, project_entry_count_for_test, reset_project_entry_count_for_test,
 };
+use ratatui::text::Line;
 
 fn cached_render_line_text(lines: &[Line<'static>]) -> String {
     lines
@@ -120,5 +127,6 @@ mod layout_focus;
 mod misc;
 mod modals;
 mod pickers;
+mod primary_agent;
 mod provider_context_injection;
 mod transcript;

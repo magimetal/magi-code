@@ -6,9 +6,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(crate) fn take_project_span_visits_for_test() -> usize {
-    PROJECT_SPAN_VISITS.with(|count| count.replace(0))
-}
+pub(super) mod test_support;
 
 pub(crate) struct ProjectedTranscriptCard {
     pub(crate) card: Arc<TranscriptCard>,
@@ -73,13 +71,6 @@ pub(crate) fn project_card_spans(
     })
 }
 
-#[cfg(test)]
-pub(crate) fn project_card_spans_reverse(
-    state: &MissionControlState,
-) -> impl Iterator<Item = ProjectedTranscriptCard> + '_ {
-    project_card_spans_reverse_from(state, state.transcript.len())
-}
-
 pub(crate) fn project_card_spans_reverse_from(
     state: &MissionControlState,
     mut end: usize,
@@ -140,14 +131,6 @@ fn cached_project_entry(
         },
     );
     card
-}
-
-#[cfg(test)]
-pub(crate) fn cached_card_ptr_for_test(
-    state: &MissionControlState,
-    entry_index: usize,
-) -> *const TranscriptCard {
-    Arc::as_ptr(&project_card_span(state, entry_index, next_forward_span(state, entry_index)).card)
 }
 
 fn transcript_card_content_marker(

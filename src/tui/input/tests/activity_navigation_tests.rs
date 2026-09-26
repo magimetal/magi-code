@@ -2,21 +2,6 @@ use super::super::*;
 use super::support::*;
 
 #[test]
-fn alt_c_collapses_all_activity_tree_when_no_startup_prompt_is_queued() {
-    let mut state = state_with_parent_and_child();
-    state.expanded.insert(ActivityId::new("parent"));
-
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
-            &mut state,
-        ),
-        InputAction::None
-    );
-    assert!(state.expanded.is_empty());
-}
-
-#[test]
 fn modifier_bindings_trigger_activity_actions() {
     let mut state = state_with_activity();
     state.focus_activity_tree();
@@ -116,7 +101,7 @@ fn changing_activity_selection_resets_detail() {
         });
     }
     state.focus_activity_tree();
-    state.scroll_detail_down();
+    assert!(state.scroll_detail_down_by(1, 1, 80));
     assert_eq!(state.detail_offset(), 1);
 
     assert!(matches!(
@@ -126,7 +111,7 @@ fn changing_activity_selection_resets_detail() {
     assert_eq!(state.selected, 1);
     assert_eq!(state.detail_offset(), 0);
 
-    state.scroll_detail_down();
+    assert!(state.scroll_detail_down_by(1, 1, 80));
     assert!(matches!(
         handle_key(
             modified_key(KeyCode::Char('r'), KeyModifiers::ALT),
@@ -168,7 +153,7 @@ fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
     });
     assert_eq!(state.visible_nodes().len(), 2);
     state.selected = 1;
-    state.scroll_detail_down();
+    assert!(state.scroll_detail_down_by(1, 1, 80));
 
     assert!(matches!(
         handle_key(

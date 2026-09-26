@@ -227,7 +227,7 @@ mod tests {
         assert!(!recall_selected_steering(&mut state, &selected));
         selected.try_enqueue("must remain queued".into()).unwrap();
         state.with_selected_subagent_prompt(|state| {
-            state.set_prompt_text(&"x".repeat(state::MAX_PROMPT_BYTES), 0);
+            state.set_prompt_text(&"x".repeat(crate::tui::prompt_editor::MAX_PROMPT_BYTES), 0);
         });
         assert!(recall_selected_steering(&mut state, &selected));
         assert_eq!(selected.pending_count(), 1);

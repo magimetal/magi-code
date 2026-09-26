@@ -85,7 +85,6 @@ fn find_card_projects_bounded_preview_and_pagination() {
         card.body,
         "\"card\"\ndirectories in src\noffset 2 · limit 5\nsrc/a/\nsrc/b/\nsrc/c/\nsrc/d/\n… preview limited to 4 paths\n… showing 3–7 of 8 paths\n… index not ready; results may be incomplete"
     );
-    assert!(!card.body.contains("src/e/"));
 
     let unknown_total = find_card_state(
         "find-truncated",

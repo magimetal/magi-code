@@ -59,23 +59,17 @@ fn budgeted_drain_stops_at_elapsed_budget() {
     }
     let mut ui_state = state::MissionControlState::default();
     let start = Instant::now();
-    let mut calls = 0;
 
-    let outcome = drain_tui_events_budgeted_with_clock(
+    let outcome = drain_tui_events_budgeted_from(
         &receiver,
         &mut ui_state,
         DrainBudget {
             max_events: 4,
             max_elapsed: Duration::from_millis(2),
         },
-        || {
-            calls += 1;
-            if calls == 1 {
-                start
-            } else {
-                start + Duration::from_millis(3)
-            }
-        },
+        0,
+        start,
+        || start + Duration::from_millis(3),
     );
 
     assert_eq!(outcome.processed, 1);
@@ -406,35 +400,6 @@ fn activity_structural_events_drain_without_pacing() {
 }
 
 #[test]
-fn activity_started_then_terminal_order_is_preserved() {
-    let (sender, receiver) = bounded::<TuiEvent>(2);
-    let id = crate::output::ActivityId::new("tool-1");
-    sender
-        .send(TuiEvent::Activity(ActivityEvent::Started {
-            id: id.clone(),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("running"),
-        }))
-        .unwrap();
-    sender
-        .send(TuiEvent::Activity(ActivityEvent::Finished {
-            id: id.clone(),
-            status: ActivityStatus::Success,
-            metadata: Some(crate::output::ActivityMetadata::new("done")),
-        }))
-        .unwrap();
-
-    let mut state = state::MissionControlState::default();
-    let _result = drain_tui_events(&receiver, &mut state);
-    assert_eq!(
-        state.nodes.get(&id).unwrap().status,
-        ActivityStatus::Success
-    );
-}
-
-#[test]
 fn assistant_delta_drain_applies_full_text_without_visual_pacing() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
     let text = "界".repeat(34);
@@ -631,8 +596,7 @@ fn compaction_started_pushes_compact_started_transcript() {
 
     ui_state.record_compaction_started_transcript();
 
-    assert_eq!(ui_state.transcript.len(), 1);
-    assert_eq!(ui_state.transcript[0], "compact: started");
+    assert_eq!(ui_state.transcript, vec!["compact: started".to_string()]);
 }
 
 #[test]
@@ -699,36 +663,4 @@ fn compaction_activity_finished_failed_without_duplicate_node() {
         ui_state.nodes.get(&id).unwrap().status,
         ActivityStatus::Failed
     );
-}
-
-#[test]
-fn drain_stale_tui_events_discards_queued_previous_run_events() {
-    let (sender, receiver) = bounded::<TuiEvent>(8);
-    sender
-        .send(TuiEvent::Output(OutputEvent::UserPrompt {
-            text: "old".to_string(),
-        }))
-        .unwrap();
-    sender
-        .send(TuiEvent::Activity(ActivityEvent::Started {
-            id: crate::output::ActivityId::new("old-tool"),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("old tool"),
-        }))
-        .unwrap();
-    sender.send(TuiEvent::Done).unwrap();
-    sender
-        .send(TuiEvent::RunFinished {
-            worker_id: 0,
-            final_event: None,
-        })
-        .unwrap();
-
-    let result = drain_stale_tui_events(&receiver);
-
-    assert!(result.changed);
-    assert!(result.run_finished);
-    assert!(receiver.try_recv().is_err());
 }

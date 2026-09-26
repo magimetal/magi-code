@@ -1,3 +1,4 @@
+use super::test_support::handle_key;
 use super::*;
 use crate::tui::state::{MissionControlState, PrimaryAgentEntry};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

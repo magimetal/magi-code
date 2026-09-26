@@ -550,14 +550,11 @@ fn settings_editor_navigation_skips_headings_and_highlights_fields_when_scrollin
                     .draw(|frame| draw(frame, frame.area(), &editor))
                     .unwrap();
                 let buffer = terminal.backend().buffer();
-                let selected_y = (0..height)
-                    .find(|&y| {
-                        let line: String = (0..84).map(|x| buffer[(x, y)].symbol()).collect();
-                        line.contains(label)
-                            && (0..84).any(|x| buffer[(x, y)].bg == theme.surface_selection())
-                    })
-                    .unwrap();
-                assert!((0..84).any(|x| buffer[(x, selected_y)].bg == theme.surface_selection()));
+                assert!((0..height).any(|y| {
+                    let line: String = (0..84).map(|x| buffer[(x, y)].symbol()).collect();
+                    line.contains(label)
+                        && (0..84).any(|x| buffer[(x, y)].bg == theme.surface_selection())
+                }));
                 editor.key(key(if step >= count - 1 {
                     KeyCode::Up
                 } else {

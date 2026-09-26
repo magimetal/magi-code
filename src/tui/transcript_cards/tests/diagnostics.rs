@@ -56,5 +56,4 @@ fn maps_hook_diagnostic_without_raw_prefix_in_body() {
     assert_eq!(cards[0].role, TranscriptCardRole::Diagnostic);
     assert_eq!(cards[0].title, "Hook diagnostic");
     assert_eq!(cards[0].body, "tool warning");
-    assert!(!cards[0].body.contains("hook:"));
 }

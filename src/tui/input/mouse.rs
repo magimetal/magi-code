@@ -1,37 +1,4 @@
-#[cfg(test)]
-use super::clipboard;
 use crate::tui::{input, render, state};
-#[cfg(test)]
-use std::ops::Not;
-#[cfg(test)]
-use std::time::Instant;
-
-#[cfg(test)]
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct MouseHandlingResult {
-    pub(crate) changed: bool,
-    pub(crate) copy: Option<String>,
-}
-
-#[cfg(test)]
-impl MouseHandlingResult {
-    fn changed(changed: bool) -> Self {
-        Self {
-            changed,
-            copy: None,
-        }
-    }
-}
-
-#[cfg(test)]
-impl Not for MouseHandlingResult {
-    type Output = bool;
-
-    fn not(self) -> Self::Output {
-        !self.changed && self.copy.is_none()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MouseScrollBatch {
     pub(crate) target: MouseScrollTarget,
@@ -744,30 +711,6 @@ fn clear_selection_command() -> input::DisplayCommand {
     input::DisplayCommand::Mouse(input::MouseCommand::ClearSelection)
 }
 
-#[cfg(test)]
-pub(crate) fn handle_mouse_event(
-    mouse: crossterm::event::MouseEvent,
-    terminal_area: ratatui::layout::Rect,
-    state: &mut state::MissionControlState,
-) -> MouseHandlingResult {
-    handle_mouse_event_with_scroll_rows(mouse, terminal_area, state, state::MOUSE_WHEEL_SCROLL_ROWS)
-}
-
-#[cfg(test)]
-pub(crate) fn handle_mouse_event_with_scroll_rows(
-    mouse: crossterm::event::MouseEvent,
-    terminal_area: ratatui::layout::Rect,
-    state: &mut state::MissionControlState,
-    scroll_rows: u16,
-) -> MouseHandlingResult {
-    let Some(command) = classify_mouse_event(mouse, terminal_area, state, scroll_rows) else {
-        return MouseHandlingResult::changed(false);
-    };
-    let (changed, copy) =
-        crate::tui::controller::apply_display_command_for_test(command, state, &[]);
-    MouseHandlingResult { changed, copy }
-}
-
 fn subagent_card_target(
     mouse: crossterm::event::MouseEvent,
     terminal_area: ratatui::layout::Rect,
@@ -808,24 +751,6 @@ fn subagent_card_target(
         .iter()
         .find(|region| region.columns.contains(&column))
         .map(|region| region.target.clone())
-}
-
-#[cfg(test)]
-pub(crate) fn apply_copy_request<C: clipboard::ClipboardWriter + ?Sized>(
-    text: &str,
-    state: &mut state::MissionControlState,
-    clipboard: &mut C,
-    now: Instant,
-) -> bool {
-    if text.is_empty() {
-        return false;
-    }
-    if clipboard.copy(text).is_ok() {
-        state.show_copy_success_toast(now);
-    } else {
-        state.show_copy_failure_toast(now);
-    }
-    true
 }
 
 fn normalized_diff_scroll_kind(

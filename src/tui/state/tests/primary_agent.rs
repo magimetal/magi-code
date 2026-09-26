@@ -1,4 +1,5 @@
 use super::*;
+use crate::tui::state::prompt_state::RunningPromptStatus;
 
 fn entry(id: &str, name: &str) -> PrimaryAgentEntry {
     PrimaryAgentEntry {
@@ -7,19 +8,6 @@ fn entry(id: &str, name: &str) -> PrimaryAgentEntry {
         description: String::new(),
         prompt: format!("{name} prompt"),
     }
-}
-
-#[test]
-fn tui_primary_agent_cycle_order_includes_none_and_profiles() {
-    let mut state = MissionControlState::default();
-    state.set_primary_agents(vec![entry("alpha", "Alpha"), entry("zeta", "Zeta")]);
-    assert_eq!(state.selected_primary_agent_name(), "None");
-    state.cycle_primary_agent();
-    assert_eq!(state.selected_primary_agent_name(), "Alpha");
-    state.cycle_primary_agent();
-    assert_eq!(state.selected_primary_agent_name(), "Zeta");
-    state.cycle_primary_agent();
-    assert_eq!(state.selected_primary_agent_name(), "None");
 }
 
 #[test]

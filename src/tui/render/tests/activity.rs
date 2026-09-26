@@ -331,7 +331,7 @@ fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_wi
             .activity_tree
             .expect("activity tree");
         let agent_row_area =
-            super::super::activity::activity_tree_row_area(tree, &state, &agent_id)
+            super::super::activity::test_support::activity_tree_row_area(tree, &state, &agent_id)
                 .expect("agent row");
         let agent_row = (agent_row_area.x..agent_row_area.x + agent_row_area.width)
             .map(|x| buffer[(x, agent_row_area.y)].symbol())
@@ -347,8 +347,9 @@ fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_wi
             state.theme.muted(false).fg.expect("muted style foreground")
         );
 
-        let read_row_area = super::super::activity::activity_tree_row_area(tree, &state, &read_id)
-            .expect("read row");
+        let read_row_area =
+            super::super::activity::test_support::activity_tree_row_area(tree, &state, &read_id)
+                .expect("read row");
         let read_row = (read_row_area.x..read_row_area.x + read_row_area.width)
             .map(|x| buffer[(x, read_row_area.y)].symbol())
             .collect::<String>();
@@ -546,7 +547,7 @@ fn render_activity_tree_omits_nested_assistant_preview() {
 }
 
 #[test]
-fn render_activity_status_kind_and_selection_styles() {
+fn render_activity_tree_shows_mark_for_every_status() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         ..Default::default()

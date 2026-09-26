@@ -4,21 +4,13 @@ use super::{
     hotkey_line_with_theme, render_scroll_view_persistent_with_metrics_and_theme,
     transcript_scroll_view_content_width,
 };
-#[cfg(test)]
-use crate::tui::layout::TuiPane;
 use crate::tui::state::MissionControlState;
-#[cfg(test)]
-use crate::tui::theme::MissionControlTheme;
-#[cfg(test)]
-use ratatui::text::Span;
 use ratatui::{
     Frame,
     layout::Rect,
     text::Line,
     widgets::{Block, Paragraph, Wrap},
 };
-#[cfg(test)]
-use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
@@ -190,9 +182,13 @@ fn panel_toggle_title(state: &MissionControlState) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::layout::TuiPane;
     use crate::tui::render::test_support::find_text;
+    use crate::tui::theme::MissionControlTheme;
     use crate::tui::transcript_projection::visual_line_with_selection_for_test;
     use ratatui::backend::TestBackend;
+    use ratatui::text::Span;
+    use unicode_segmentation::UnicodeSegmentation;
 
     #[test]
     fn branch_header_sits_below_session_with_separator_before_content() {
@@ -772,8 +768,6 @@ mod tests {
             .collect::<String>();
 
         assert_eq!(text, "Session:  ");
-        assert!(!text.contains("inspect repo"));
-        assert!(!text.contains("[Alt-C] to cancel"));
     }
 
     #[test]
@@ -926,123 +920,69 @@ mod tests {
         }
     }
     #[test]
-    fn compact_assistant_code_gutter_selection_renders_alpha_without_utf8_panic() {
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
-            text: "```text\nalpha\n```".to_string(),
-        });
-        let area = Rect::new(
-            0,
-            0,
-            crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 1,
-            crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 2,
-        );
-        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        let _ = crate::tui::transcript_cards::visual_lines(
-            &state,
-            transcript_scroll_view_content_width(text_area).max(1),
-        );
-        let alpha_row = crate::tui::transcript_cards::visual_lines(
-            &state,
-            transcript_scroll_view_content_width(text_area).max(1),
-        )
-        .iter()
-        .position(|line| {
-            crate::tui::transcript_cards::rendered_line_text(&line.line).contains("  │ alpha")
-        })
-        .expect("alpha row");
-        let start = state
-            .transcript_text_position_for_cell(
-                alpha_row as u16,
-                5,
-                text_area.height,
-                transcript_scroll_view_content_width(text_area).max(1),
-            )
-            .expect("selection start");
-        let end = state
-            .transcript_text_position_for_cell(
-                alpha_row as u16,
-                10,
-                text_area.height,
-                transcript_scroll_view_content_width(text_area).max(1),
-            )
-            .expect("selection end");
-        state.start_selection(TuiPane::Transcript, start);
-        state.update_selection(TuiPane::Transcript, end);
+    fn assistant_code_gutter_selection_renders_alpha_without_utf8_panic_across_areas() {
+        let min_width = crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH;
+        for (area_width, area_height, unselected_offsets) in [
+            (min_width + 1, min_width + 2, &[2, 3][..]),
+            (min_width + 4, 16, &[0, 2, 3][..]),
+        ] {
+            let mut state = MissionControlState::default();
+            state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+                text: "```text\nalpha\n```".to_string(),
+            });
+            let area = Rect::new(0, 0, area_width, area_height);
+            let text_area =
+                crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+            let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
+            let _ = crate::tui::transcript_cards::visual_lines(&state, wrap_width);
+            let alpha_row = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
+                .iter()
+                .position(|line| {
+                    crate::tui::transcript_cards::rendered_line_text(&line.line)
+                        .contains("  │ alpha")
+                })
+                .expect("alpha row");
+            let start = state
+                .transcript_text_position_for_cell(
+                    alpha_row as u16,
+                    5,
+                    text_area.height,
+                    wrap_width,
+                )
+                .expect("selection start");
+            let end = state
+                .transcript_text_position_for_cell(
+                    alpha_row as u16,
+                    10,
+                    text_area.height,
+                    wrap_width,
+                )
+                .expect("selection end");
+            state.start_selection(TuiPane::Transcript, start);
+            state.update_selection(TuiPane::Transcript, end);
 
-        let backend = TestBackend::new(area.width, area.height);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
-            .unwrap();
+            let backend = TestBackend::new(area.width, area.height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal
+                .draw(|frame| draw_transcript(frame, area, &state))
+                .unwrap();
 
-        let buffer = terminal.backend().buffer();
-        let row_start = find_text(buffer, "  │ alpha").expect("compact code row");
-        assert_ne!(
-            buffer[(row_start.0 + 2, row_start.1)].bg,
-            MissionControlTheme::default().surface_selection()
-        );
-        assert_ne!(
-            buffer[(row_start.0 + 3, row_start.1)].bg,
-            MissionControlTheme::default().surface_selection()
-        );
-        for offset in 4..9 {
-            assert_eq!(
-                buffer[(row_start.0 + offset, row_start.1)].bg,
-                MissionControlTheme::default().surface_selection()
-            );
-        }
-    }
-
-    #[test]
-    fn wide_assistant_code_gutter_selection_renders_alpha_without_utf8_panic() {
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
-            text: "```text\nalpha\n```".to_string(),
-        });
-        let area = Rect::new(
-            0,
-            0,
-            crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 4,
-            16,
-        );
-        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
-        let _ = crate::tui::transcript_cards::visual_lines(&state, wrap_width);
-        let alpha_row = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
-            .iter()
-            .position(|line| {
-                crate::tui::transcript_cards::rendered_line_text(&line.line).contains("  │ alpha")
-            })
-            .expect("alpha row");
-        let start = state
-            .transcript_text_position_for_cell(alpha_row as u16, 5, text_area.height, wrap_width)
-            .expect("selection start");
-        let end = state
-            .transcript_text_position_for_cell(alpha_row as u16, 10, text_area.height, wrap_width)
-            .expect("selection end");
-        state.start_selection(TuiPane::Transcript, start);
-        state.update_selection(TuiPane::Transcript, end);
-
-        let backend = TestBackend::new(area.width, area.height);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        let row_start = find_text(buffer, "  │ alpha").expect("code row");
-        for offset in [0, 2, 3] {
-            assert_ne!(
-                buffer[(row_start.0 + offset, row_start.1)].bg,
-                MissionControlTheme::default().surface_selection()
-            );
-        }
-        for offset in 4..9 {
-            assert_eq!(
-                buffer[(row_start.0 + offset, row_start.1)].bg,
-                MissionControlTheme::default().surface_selection()
-            );
+            let buffer = terminal.backend().buffer();
+            let row_start = find_text(buffer, "  │ alpha").expect("code row");
+            for &offset in unselected_offsets {
+                assert_ne!(
+                    buffer[(row_start.0 + offset, row_start.1)].bg,
+                    MissionControlTheme::default().surface_selection(),
+                    "area {area_width}x{area_height} offset {offset}"
+                );
+            }
+            for offset in 4..9 {
+                assert_eq!(
+                    buffer[(row_start.0 + offset, row_start.1)].bg,
+                    MissionControlTheme::default().surface_selection(),
+                    "area {area_width}x{area_height} offset {offset}"
+                );
+            }
         }
     }
 

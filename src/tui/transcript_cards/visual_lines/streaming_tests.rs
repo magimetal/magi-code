@@ -1,3 +1,4 @@
+use super::test_support::visible_scrollback_visual_lines;
 use super::*;
 use crate::output::OutputEvent;
 use crate::rendering::{RenderInputKind, render};

@@ -22,27 +22,16 @@ mod span_cache;
 mod subagent_aggregation;
 mod tool_adapters;
 
-#[cfg(test)]
-pub(crate) use span_cache::project_card_spans_reverse;
 pub(crate) use span_cache::{
     ProjectedTranscriptCard, project_card_spans, project_card_spans_reverse_from,
 };
+
 #[cfg(test)]
-pub(crate) use span_cache::{cached_card_ptr_for_test, take_project_span_visits_for_test};
+pub(crate) mod test_support;
 
 #[cfg(test)]
 thread_local! {
     static PROJECT_ENTRY_COUNT: Cell<usize> = const { Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn reset_project_entry_count_for_test() {
-    PROJECT_ENTRY_COUNT.with(|count| count.set(0));
-}
-
-#[cfg(test)]
-pub(crate) fn project_entry_count_for_test() -> usize {
-    PROJECT_ENTRY_COUNT.with(Cell::get)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]

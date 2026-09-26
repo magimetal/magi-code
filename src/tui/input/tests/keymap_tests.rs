@@ -1,11 +1,12 @@
 use super::super::*;
 use super::support::*;
+use crate::tui::input::keybindings::DEFAULT_KEYBINDINGS;
 use std::collections::HashSet;
 
 #[test]
 fn keybindings_have_no_duplicate_keys_in_same_context() {
     let mut seen = HashSet::new();
-    for binding in default_keybindings() {
+    for binding in DEFAULT_KEYBINDINGS {
         assert!(
             seen.insert((binding.context, binding.key)),
             "duplicate keybinding in {:?}: {}",
@@ -235,7 +236,7 @@ fn alt_t_on_unsupported_model_reports_diagnostic_without_changing_prompt() {
 #[test]
 fn help_text_is_generated_from_keymap_and_mentions_auth_commands() {
     let help = help_text();
-    for binding in default_keybindings() {
+    for binding in DEFAULT_KEYBINDINGS {
         assert!(help.contains(binding.label), "missing {}", binding.label);
         assert!(
             help.contains(binding.description),

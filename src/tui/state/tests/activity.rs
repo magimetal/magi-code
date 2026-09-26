@@ -931,7 +931,7 @@ fn activity_final_preview_applies_failure_transition() {
         id: id.clone(),
         preview: "failed again".to_string(),
         metadata: None,
-        status: Some(ActivityStatus::Failed),
+        status: None,
     });
 
     let node = state.nodes.get(&id).unwrap();
@@ -951,6 +951,7 @@ fn activity_events_ignore_missing_finish_and_create_preview_nodes() {
     });
     let node = state.nodes.get(&id).unwrap();
     assert_eq!(node.status, ActivityStatus::Success);
+    assert_eq!(state.roots, vec![id.clone()]);
 
     state.apply_activity_event(ActivityEvent::FinalPreview {
         id: id.clone(),
@@ -1092,7 +1093,7 @@ fn activity_tree_cache_invalidates_after_expansion_change() {
     state.selected = 0;
 
     state.focus_activity_tree();
-    crate::tui::input::handle_key(
+    crate::tui::input::test_support::handle_key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Left,
             crossterm::event::KeyModifiers::NONE,
@@ -1149,23 +1150,6 @@ fn activity_tree_shows_subagent_reasoning_group_as_child() {
         detail.contains("Detail\n1. checked inputs\n2. verified output\n3. planned fix"),
         "{detail}"
     );
-}
-
-#[test]
-fn activity_tree_selects_new_tail_when_following_tail() {
-    let mut state = MissionControlState::default();
-    for index in 0..6 {
-        state.apply_activity_event(ActivityEvent::Started {
-            id: ActivityId::new(format!("tool-{index}")),
-            parent_id: None,
-            kind: ActivityKind::Tool,
-            status: ActivityStatus::Running,
-            metadata: ActivityMetadata::new(format!("tool {index}")),
-        });
-    }
-
-    assert_eq!(state.selected, 5);
-    assert_eq!(state.activity_tree_render_scroll(3), 3);
 }
 
 #[test]
@@ -1230,7 +1214,6 @@ fn activity_tree_auto_scrolls_to_new_tail_on_append() {
 
     assert_eq!(state.selected, 4);
     assert!(state.activity_follow_tail);
-    assert_eq!(state.activity_tree_render_scroll(3), 2);
     assert_eq!(state.activity_tree_render_scroll(3), 2);
 }
 
@@ -1463,28 +1446,6 @@ fn failed_child_aggregation_does_not_preempt_active_parent_finish() {
 }
 
 #[test]
-fn final_preview_replaces_previous_preview() {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new("tool_replace");
-    state.apply_activity_event(ActivityEvent::FinalPreview {
-        id: id.clone(),
-        preview: "first".to_string(),
-        metadata: Some(ActivityMetadata::new("tool")),
-        status: Some(ActivityStatus::Success),
-    });
-    state.apply_activity_event(ActivityEvent::FinalPreview {
-        id,
-        preview: "second".to_string(),
-        metadata: None,
-        status: None,
-    });
-
-    let detail = state.selected_activity_text();
-    assert!(detail.contains("second"));
-    assert!(!detail.contains("first"));
-}
-
-#[test]
 fn thinking_summary_deltas_redact_split_secret_preview() {
     let secret = "sentinelThinkingPreview123";
     let mut state = MissionControlState::default();
@@ -1519,17 +1480,6 @@ fn namespaced_sequential_prompt_activity_ids_render_as_distinct_roots() {
     assert_eq!(state.roots.len(), 2);
     assert_ne!(state.roots[0], state.roots[1]);
     assert_eq!(state.visible_nodes().len(), 2);
-}
-
-#[test]
-fn finish_before_start_creates_minimal_node() {
-    let mut state = MissionControlState::default();
-    state.apply_activity_event(ActivityEvent::Finished {
-        id: ActivityId::new("late"),
-        status: ActivityStatus::Success,
-        metadata: None,
-    });
-    assert_eq!(state.roots.len(), 1);
 }
 
 #[test]

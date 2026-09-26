@@ -1049,7 +1049,10 @@ mod tests {
         .into_parts();
         assert_eq!(action, InputAction::CancelSelectedSubagent);
         assert_eq!(
-            input::handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut state),
+            input::test_support::handle_key(
+                KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                &mut state
+            ),
             InputAction::None
         );
         assert!(!state.subagent_viewer_visible());

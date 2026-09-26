@@ -52,7 +52,7 @@ fn render_prompt_shows_selected_primary_agent_name() {
         description: String::new(),
         prompt: String::new(),
     }]);
-    state.cycle_primary_agent();
+    assert!(state.set_selected_primary_agent_id(Some("tars")));
     assert!(rendered(&state).contains("[Alt-P] Agent: TARS"));
 }
 

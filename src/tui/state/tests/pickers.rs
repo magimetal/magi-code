@@ -391,7 +391,7 @@ fn help_clamps_to_wrapped_overflow() {
 }
 
 #[test]
-fn keyboard_detail_keeps_five_row_step_and_render_clamps() {
+fn detail_scroll_moves_one_row_and_clamps_at_top() {
     let mut state = MissionControlState::default();
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("tool-1"),
@@ -405,14 +405,11 @@ fn keyboard_detail_keeps_five_row_step_and_render_clamps() {
         preview: "detail row 1\ndetail row 2".to_string(),
     });
 
-    state.scroll_detail_down();
-    assert_eq!(
-        state.detail_offset(),
-        usize::from(KEYBOARD_DETAIL_SCROLL_ROWS)
-    );
+    assert!(state.scroll_detail_down_by(1, 1, 80));
     assert_eq!(state.detail_offset(), 1);
-    state.scroll_detail_up();
+    assert!(state.scroll_detail_up_by(1, u16::MAX, 80));
     assert_eq!(state.detail_offset(), 0);
+    assert!(!state.scroll_detail_up_by(1, u16::MAX, 80));
 }
 
 #[test]

@@ -326,7 +326,7 @@ fn cancel_running_prompt_sets_visible_status_before_worker_reconciliation() {
     assert_eq!(ui_state.status, "canceling: inspect repo");
     assert!(matches!(
         ui_state.running_prompt.as_ref().map(|prompt| prompt.status),
-        Some(state::RunningPromptStatus::Canceling)
+        Some(state::prompt_state::RunningPromptStatus::Canceling)
     ));
     assert!(app.worker.is_some());
     while !app.worker.as_ref().unwrap().handle.is_finished() {

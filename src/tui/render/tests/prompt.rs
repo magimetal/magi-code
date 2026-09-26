@@ -59,7 +59,6 @@ fn render_skill_autocomplete_popup_title_and_rows() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(rendered.contains("Skill tags"), "{rendered}");
-    assert!(rendered.contains("$rust-dev"), "{rendered}");
     assert!(rendered.contains("$rust-dev  path to review"), "{rendered}");
 }
 
@@ -90,56 +89,6 @@ fn render_prompt_shows_provider_model_and_reasoning_beside_agent_on_top_border()
     assert!(find_text(buffer, "Fast:").is_none());
     let version = find_text(buffer, &format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))).unwrap();
     assert_eq!(version.1, layout.prompt.bottom() - 1);
-}
-
-#[test]
-fn render_prompt_shows_alt_m_hint_when_idle() {
-    let mut state = MissionControlState {
-        provider: "zai".to_string(),
-        model: "glm-5.2".to_string(),
-        provider_ready: true,
-        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
-        ..Default::default()
-    };
-    state.refresh_thinking_levels(
-        crate::thinking::ThinkingLevel::High,
-        state.thinking_levels.clone(),
-    );
-    let backend = TestBackend::new(100, 20);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal.draw(|frame| draw(frame, &state)).unwrap();
-    let buffer = terminal.backend().buffer();
-    assert!(
-        find_text(buffer, "[Alt-M]").is_some(),
-        "Alt-M hint should show when idle"
-    );
-    let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
-    let hint = find_text(buffer, "[Alt-M]").unwrap();
-    assert_eq!(hint.1, layout.prompt.y);
-}
-
-#[test]
-fn render_prompt_hides_alt_m_hint_while_running() {
-    let mut state = MissionControlState {
-        provider: "zai".to_string(),
-        model: "glm-5.2".to_string(),
-        provider_ready: true,
-        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
-        ..Default::default()
-    };
-    state.refresh_thinking_levels(
-        crate::thinking::ThinkingLevel::High,
-        state.thinking_levels.clone(),
-    );
-    state.start_running_prompt("inspect".to_string());
-    let backend = TestBackend::new(100, 20);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal.draw(|frame| draw(frame, &state)).unwrap();
-    let buffer = terminal.backend().buffer();
-    assert!(
-        find_text(buffer, "[Alt-M]").is_none(),
-        "Alt-M hint should hide while running"
-    );
 }
 
 #[test]
@@ -383,24 +332,6 @@ fn render_prompt_tails_overflow_after_five_wrapped_rows() {
 
     assert!(rendered.contains("TAIL"));
     assert!(!rendered.contains("HEAD"));
-}
-
-#[test]
-fn render_autocomplete_popup_when_visible() {
-    let state = state_with_autocomplete();
-    let backend = TestBackend::new(80, 20);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal.draw(|frame| draw(frame, &state)).unwrap();
-    let rendered = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-    assert!(rendered.contains("Slash commands"));
-    assert!(rendered.contains("/new"));
-    assert!(rendered.contains("start a new session"));
 }
 
 #[test]

@@ -8,15 +8,9 @@ pub(in crate::tui) mod transcript;
 mod transcript_modal;
 pub(crate) use transcript_modal::TranscriptModal;
 
-#[cfg(test)]
-pub(crate) use super::layout::RIGHT_COLUMN_RAIL_WIDTH;
 pub(crate) use super::layout::{TuiPane, layout_for};
 use super::state::{MissionControlState, RightColumnTab};
 use super::theme::MissionControlTheme;
-#[cfg(test)]
-pub(in crate::tui::render) use modals::{
-    CONNECT_PROVIDER_MODAL, PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect,
-};
 pub(crate) use modals::{
     connect_provider_choice_list_area, connect_provider_custom_field_visible,
     connect_provider_modal_visible, connect_provider_oauth_button_areas,
@@ -50,26 +44,6 @@ pub(super) fn scroll_view_content_width(area: Rect) -> u16 {
 
 pub(super) fn transcript_scroll_view_content_width(area: Rect) -> u16 {
     area.width.saturating_sub(2)
-}
-
-#[cfg(test)]
-pub(super) fn render_scroll_view_persistent<W: Widget>(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    offset: u16,
-    content_height: u16,
-    widget: W,
-    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
-) {
-    render_scroll_view_persistent_with_theme(
-        frame,
-        area,
-        offset,
-        content_height,
-        widget,
-        scroll_state,
-        MissionControlTheme::default(),
-    );
 }
 
 pub(super) fn render_scroll_view_persistent_with_theme<W: Widget>(
@@ -700,11 +674,6 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     );
 }
 
-#[cfg(test)]
-pub(super) fn hotkey_style() -> Style {
-    hotkey_style_with_theme(MissionControlTheme::default())
-}
-
 pub(super) fn hotkey_style_with_theme(theme: MissionControlTheme) -> Style {
     Style::new()
         .fg(theme.text_dim())
@@ -776,11 +745,6 @@ pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'
     };
     Line::styled(padded, style)
 }
-#[cfg(test)]
-pub(super) fn themed_block(title: impl Into<String>, active: bool) -> Block<'static> {
-    themed_block_with_theme(MissionControlTheme::default(), title, active)
-}
-
 pub(super) fn themed_block_with_theme(
     theme: MissionControlTheme,
     title: impl Into<String>,

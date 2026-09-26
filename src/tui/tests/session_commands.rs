@@ -65,11 +65,9 @@ fn submit_new_preserves_queued_controller_events_for_centralized_drain() {
         &receiver,
         test_area(),
     );
-    let status = ui_state.status.clone();
     assert_eq!(receiver.len(), 4);
 
-    assert!(status.starts_with("new session: "));
-    assert_eq!(ui_state.status, status);
+    assert!(ui_state.status.starts_with("new session: "));
     assert!(ui_state.transcript.is_empty());
     assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
     assert!(ui_state.nodes.is_empty());

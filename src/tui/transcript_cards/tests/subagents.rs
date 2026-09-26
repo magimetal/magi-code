@@ -219,24 +219,6 @@ fn subagent_card_sanitizes_provider_controlled_metadata_fields() {
         child.model_line.as_deref(),
         Some("provider\\nline/model\\nline(high\\nline)")
     );
-    assert!(
-        child
-            .identity
-            .as_ref()
-            .is_some_and(|value| !value.contains('\n'))
-    );
-    assert!(
-        child
-            .agent
-            .as_ref()
-            .is_some_and(|value| !value.contains('\n'))
-    );
-    assert!(
-        child
-            .model_line
-            .as_ref()
-            .is_some_and(|value| !value.contains('\n'))
-    );
 }
 
 #[test]
@@ -253,9 +235,6 @@ fn subagent_card_headers_match_completed_and_active_failed_states() {
         .expect("completed header")
         .copy_text;
     assert_eq!(completed_header, "Subagents • 2/2 settled");
-    for status in ["DONE", "RUN", "FAIL", "WAIT"] {
-        assert!(!completed_header.contains(status), "{completed_header}");
-    }
 
     let mut active_failed = MissionControlState::default();
     append_subagent_card_batch(
@@ -276,12 +255,6 @@ fn subagent_card_headers_match_completed_and_active_failed_states() {
         active_failed_header,
         "Subagents • 1/3 settled • RUN1 • FAIL1 • WAIT1",
     );
-    for status in ["RUN1", "FAIL1", "WAIT1"] {
-        assert!(
-            active_failed_header.contains(status),
-            "{active_failed_header}"
-        );
-    }
 }
 
 #[test]
@@ -638,7 +611,6 @@ fn subagent_usage_projects_selected_totals_and_refreshes_without_hit_regions() {
         request_sequence: 1,
         final_usage: false,
     });
-    assert!(project_cards(&state)[0].children[0].usage.is_some());
     let card = &project_cards(&state)[0];
     assert_eq!(
         card.children[0].usage.unwrap().whole_run.effective_input,

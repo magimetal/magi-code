@@ -1,6 +1,6 @@
 use super::super::*;
 use super::support::*;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[test]
 fn double_ctrl_accepts_standalone_ctrl_keys_with_or_without_ctrl_modifier_flag() {

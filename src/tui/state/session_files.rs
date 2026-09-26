@@ -157,11 +157,6 @@ impl SessionFiles {
         Text::from(lines)
     }
 
-    #[cfg(test)]
-    fn text(&self) -> Text<'_> {
-        self.visible_text(0, u16::MAX, MissionControlTheme::default())
-    }
-
     fn has_omissions(&self) -> bool {
         self.omitted || self.tree_omitted
     }
@@ -254,6 +249,12 @@ impl FileTree {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    impl SessionFiles {
+        fn text(&self) -> Text<'_> {
+            self.visible_text(0, u16::MAX, MissionControlTheme::default())
+        }
+    }
 
     #[test]
     fn session_files_clear_immediately_on_new_session() {

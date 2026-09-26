@@ -103,10 +103,11 @@ fn grouped_reasoning_reuses_assembled_card_and_refreshes_after_growth() {
     // Revising a later member must refresh the cached group without clearing
     // the entire cache or changing the first member's revision.
     state.apply_output_event(&summary("second", "revised"));
-    let revised = super::super::projection::project_card_spans_reverse(&state)
-        .next()
-        .unwrap()
-        .card;
+    let revised =
+        super::super::projection::project_card_spans_reverse_from(&state, state.transcript.len())
+            .next()
+            .unwrap()
+            .card;
     assert_eq!(revised.body, "first\n\nrevised\n\nthird");
     assert!(!std::sync::Arc::ptr_eq(&grown, &revised));
 }
@@ -460,7 +461,7 @@ fn transcript_width_cache_evicts_oldest_width_from_every_cache() {
 
 #[test]
 fn history_index_seeks_cached_heights_without_revisiting_newer_cards() {
-    use super::super::projection::take_project_span_visits_for_test;
+    use super::super::projection::test_support::take_project_span_visits_for_test;
     let mut state = MissionControlState::default();
     for index in 0..120 {
         state.transcript.push_back(format!(

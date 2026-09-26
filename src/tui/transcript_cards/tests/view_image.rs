@@ -64,7 +64,6 @@ fn view_image_card_bounds_failures_and_sanitizes_untrusted_text() {
         let card = &project_cards(&state)[0];
         assert_eq!(card.title, title);
         assert_eq!(card.body, "authorization: <redacted> <redacted>");
-        assert!(!card.body.contains('\n'));
         let visible = visual_text(&state);
         assert!(!visible.contains(secret));
         assert!(!visible.contains('\u{1b}'));

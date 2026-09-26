@@ -1,5 +1,3 @@
-#[cfg(test)]
-use super::CARD_LAYOUT_MIN_WIDTH;
 use super::visual_lines::{TranscriptVisualLine, visit_visual_lines};
 use crate::tui::{state::MissionControlState, transcript};
 
@@ -78,11 +76,6 @@ pub(crate) fn text_position_for_visual_cell(
         None
     })
     .flatten()
-}
-
-#[cfg(test)]
-pub(crate) fn visual_text(state: &MissionControlState) -> String {
-    visual_text_for_width(state, CARD_LAYOUT_MIN_WIDTH)
 }
 
 pub(crate) fn visual_text_for_width(state: &MissionControlState, wrap_width: u16) -> String {

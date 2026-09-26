@@ -2,6 +2,7 @@ use super::super::*;
 pub(super) use crate::output::{
     ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus,
 };
+pub(super) use crate::tui::input::test_support::*;
 
 pub(super) fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)

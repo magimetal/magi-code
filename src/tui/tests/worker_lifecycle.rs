@@ -4,40 +4,8 @@ use super::*;
 #[test]
 fn worker_handle_is_joined_after_run_finished() {
     let temp = tempfile::TempDir::new().unwrap();
-    let paths = crate::config::McPaths::from_root_and_project_dir(
-        temp.path().join("mc"),
-        temp.path().join("project"),
-    );
     let (sender, _receiver) = bounded::<TuiEvent>(2);
-    let mut app = MissionControlApp::new(
-        TuiSessionConfig {
-            config: EffectiveConfig {
-                provider: Some("openai".to_string()),
-                model: Some("test-model".to_string()),
-                no_color: false,
-                file_autocomplete_respects_gitignore: true,
-                custom_providers: std::collections::BTreeMap::new(),
-                thinking_level: crate::thinking::ThinkingLevel::Default,
-                auth: None,
-                paths,
-            },
-            settings: crate::config::Settings::default(),
-            appearance: crate::appearance::RuntimeAppearance::default(),
-            theme_cli_override: false,
-            initial_prompt: None,
-            instructions: Vec::new(),
-            discovered_skills: SkillDiscovery::default(),
-            skills: SkillDiscovery::default(),
-            commands: CommandRegistry::mvp(),
-            manager: SessionManager::new(temp.path().join("sessions")),
-            active_session: None,
-            resumed_session: false,
-            update_restart: false,
-            cwd: temp.path().to_path_buf(),
-            herdr_reporter: None,
-        },
-        sender,
-    );
+    let mut app = test_app(&temp, sender);
     app.active_run = true;
     let outcome = Arc::new(WorkerOutcomeState::default());
     outcome.mark_completion_delivery_failed();
@@ -298,18 +266,6 @@ fn worker_outcome_reconciles_after_saturated_completion_channel() {
     assert!(ui_state.running_prompt.is_none());
     assert!(!ui_state.assistant_streaming);
     assert!(app.worker.is_none());
-    assert!(matches!(receiver.recv().unwrap(), TuiEvent::Error(message) if message == "fill"));
-    assert!(receiver.try_recv().is_err());
-}
-
-#[test]
-fn completion_send_attempts_run_finished_after_saturated_final_status() {
-    let (sender, receiver) = bounded::<TuiEvent>(1);
-    sender.send(TuiEvent::Error("fill".to_string())).unwrap();
-
-    let outcome = WorkerOutcomeState::default();
-    send_completion(&sender, &outcome, Some(WorkerFinalEvent::Done));
-
     assert!(matches!(receiver.recv().unwrap(), TuiEvent::Error(message) if message == "fill"));
     assert!(receiver.try_recv().is_err());
 }

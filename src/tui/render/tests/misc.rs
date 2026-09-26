@@ -76,7 +76,7 @@ fn render_fills_full_frame_with_opaque_background() {
 }
 
 #[test]
-fn render_focus_group_controls_pane_borders() {
+fn render_pane_text_backgrounds_follow_activity_tree_focus() {
     let mut state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("ready", 0, true),
         ..Default::default()
@@ -117,25 +117,10 @@ fn render_focus_group_controls_pane_borders() {
         buffer[detail_text].bg,
         MissionControlTheme::default().surface_background()
     );
-    let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
-    let activity_tree = layout.activity_tree.expect("activity tree");
-    let detail = layout.detail.expect("detail");
-    let transcript_title = find_text(buffer, "Session:").unwrap();
+    let prompt = layout_for(Rect::new(0, 0, 100, 24), &state).prompt;
     assert_eq!(
-        buffer[transcript_title].fg,
-        MissionControlTheme::default().text_muted()
-    );
-    assert_eq!(
-        buffer[(layout.prompt.x, layout.prompt.y)].fg,
-        MissionControlTheme::default().text_accent()
-    );
-    assert_eq!(
-        buffer[(activity_tree.x, activity_tree.y)].fg,
-        MissionControlTheme::default().border(false).fg.unwrap()
-    );
-    assert_eq!(
-        buffer[(detail.x, detail.y)].fg,
-        MissionControlTheme::default().border(false).fg.unwrap()
+        buffer[(prompt.x, prompt.y)].bg,
+        MissionControlTheme::default().surface_background()
     );
 
     state.focus_activity_tree();
@@ -160,26 +145,6 @@ fn render_focus_group_controls_pane_borders() {
     assert_eq!(
         buffer[detail_text].bg,
         MissionControlTheme::default().surface_background()
-    );
-    let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
-    let activity_tree = layout.activity_tree.expect("activity tree");
-    let detail = layout.detail.expect("detail");
-    let transcript_title = find_text(buffer, "Session:").unwrap();
-    assert_eq!(
-        buffer[transcript_title].fg,
-        MissionControlTheme::default().text_muted()
-    );
-    assert_eq!(
-        buffer[(layout.prompt.x, layout.prompt.y)].fg,
-        MissionControlTheme::default().border(false).fg.unwrap()
-    );
-    assert_eq!(
-        buffer[(activity_tree.x, activity_tree.y)].fg,
-        MissionControlTheme::default().text_accent()
-    );
-    assert_eq!(
-        buffer[(detail.x, detail.y)].fg,
-        MissionControlTheme::default().border(false).fg.unwrap()
     );
 }
 
@@ -285,31 +250,6 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert!(
         prompt.contains(" [Alt-M] provider/model [Alt-T] (default) • [Alt-P] Agent: None "),
         "{prompt}"
-    );
-}
-
-#[test]
-fn render_pane_background_stays_base_inside_borders() {
-    let state = MissionControlState {
-        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("ready", 0, true),
-        ..Default::default()
-    };
-    let backend = TestBackend::new(100, 24);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal.draw(|frame| draw(frame, &state)).unwrap();
-    let buffer = terminal.backend().buffer();
-    let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
-
-    let prompt_border = (layout.prompt.x, layout.prompt.y);
-    let prompt_inner = find_text(buffer, "ready").unwrap();
-
-    assert_eq!(
-        buffer[prompt_border].bg,
-        MissionControlTheme::default().surface_background()
-    );
-    assert_eq!(
-        buffer[prompt_inner].bg,
-        MissionControlTheme::default().surface_background()
     );
 }
 

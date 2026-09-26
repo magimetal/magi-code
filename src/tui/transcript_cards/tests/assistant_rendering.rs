@@ -117,12 +117,9 @@ fn completed_assistant_renders_markdown_projection() {
 
 #[test]
 fn tool_preview_card_body_is_line_bounded_without_visible_truncation_marker() {
-    let marker = "[… activity preview truncated …]";
     let body = bounded_lines("one\ntwo\nthree\nfour\nfive", 4);
 
     assert_eq!(body, "one\ntwo\nthree\nfour");
-    assert_eq!(body.lines().count(), 4);
-    assert!(!body.contains(marker));
 }
 
 #[test]

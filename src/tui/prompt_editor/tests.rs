@@ -244,17 +244,9 @@ fn paste_is_normalized_and_total_size_is_rejected_atomically() {
 }
 
 #[test]
-fn normalization_preserves_tabs_newlines_and_unicode_but_filters_controls() {
-    assert_eq!(
-        normalize_prompt_text("a\0\x01\x1b\x7f\tb\r\nc\rdé界"),
-        "a\tb\nc\ndé界"
-    );
-}
-
-#[test]
 fn normalization_filters_all_prohibited_controls_in_one_pass() {
     assert_eq!(
-        normalize_prompt_text("a\0\x07\x08\x0b\x0c\x1b\x7f\tb\nc\r\nd\reé界"),
+        normalize_prompt_text("a\0\x01\x07\x08\x0b\x0c\x1b\x7f\tb\nc\r\nd\reé界"),
         "a\tb\nc\nd\neé界"
     );
 }
