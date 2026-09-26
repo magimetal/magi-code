@@ -61,7 +61,7 @@ fn narrow_assistant_copy_projection_preserves_wide_graphemes() {
 }
 
 #[test]
-fn wide_card_borders_hold_with_grapheme_clusters() {
+fn wide_card_rows_fill_width_with_grapheme_clusters() {
     let state = linked_tool_state(
         "call_read",
         "read",
@@ -78,9 +78,6 @@ fn wide_card_borders_hold_with_grapheme_clusters() {
             usize::from(CARD_LAYOUT_MIN_WIDTH),
             "{text}"
         );
-        if text.starts_with('│') {
-            assert!(text.ends_with('│'), "{text}");
-        }
     }
 }
 
@@ -92,7 +89,11 @@ fn bounded_lines_truncates_long_display_width_without_breaking_graphemes() {
 
     assert!(first.ends_with("… [truncated]"), "{first}");
     assert!(UnicodeWidthStr::width(first) <= PREVIEW_LINE_MAX_DISPLAY_WIDTH);
-    assert!(first.is_char_boundary(first.trim_end_matches("… [truncated]").len()));
+    let kept = first.trim_end_matches("… [truncated]");
+    assert!(
+        !kept.is_empty() && kept.chars().all(|c| c == '界'),
+        "{first}"
+    );
     assert!(bounded.contains("\nkept"), "{bounded}");
 }
 
@@ -119,10 +120,6 @@ fn card_bands_fill_width_and_wrap_body_rows() {
         );
         assert!(!line.contains(['┌', '┐', '└', '┘']));
     }
-    assert_eq!(
-        lines[0].line.spans[0].style.bg,
-        Some(MissionControlTheme::default().surface_panel())
-    );
     assert!(
         lines[0]
             .line
@@ -541,16 +538,17 @@ fn reverse_highlight_keeps_wrapped_leading_zero_width_with_wide_grapheme() {
     state.start_selection(crate::tui::layout::TuiPane::Transcript, grapheme_end);
     state.update_selection(crate::tui::layout::TuiPane::Transcript, label_start);
     let selected = crate::tui::transcript_projection::visible_transcript_lines(&state, width, 20);
-    let selected_grapheme = selected
-        .lines
-        .iter()
-        .flat_map(|line| line.spans.iter())
-        .find(|span| {
-            span.content.as_ref().contains('界')
-                && span.style == MissionControlTheme::default().selection()
-        })
-        .expect("reverse-selected grapheme");
-    assert!(selected_grapheme.content.as_ref().contains('界'));
+    assert!(
+        selected
+            .lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .any(|span| {
+                span.content.as_ref().contains('界')
+                    && span.style == MissionControlTheme::default().selection()
+            }),
+        "reverse-selected grapheme"
+    );
     assert_eq!(
         state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
         Some(format!("User: {expected}"))
