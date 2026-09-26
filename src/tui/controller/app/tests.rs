@@ -1502,6 +1502,11 @@ fn session_switch_result_applies_snapshot_and_preserves_critical_events() {
     ));
     assert!(app.active_run);
     assert!(app.worker.is_some());
+    // Join the real provider worker without the 50ms cleanup grace period; under a loaded
+    // parallel test run that bounded join can time out and fail cleanup spuriously.
+    let worker = app.worker.take().unwrap();
+    worker.cancel.store(true, Ordering::SeqCst);
+    worker.handle.join().unwrap();
     app.cleanup_after_run().unwrap();
     let lines = lines.lock().unwrap();
     assert_eq!(lines.len(), 2);
