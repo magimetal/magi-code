@@ -31,46 +31,6 @@ pub(crate) use visual_lines::{
 };
 
 #[cfg(test)]
-pub(crate) use crate::{
-    output::{ActivityId, ActivityStatus},
-    rendering::plain_projection,
-    tui::state::MissionControlState,
-};
-#[cfg(test)]
-pub(crate) use ratatui::text::{Line, Span};
-#[cfg(test)]
-pub(crate) use unicode_width::UnicodeWidthStr;
-#[cfg(test)]
-fn bounded_lines(text: &str, max_lines: usize) -> String {
-    projection::bounded_lines(text, max_lines)
-}
-
-#[cfg(test)]
-fn transcript_status_from_activity(status: ActivityStatus) -> TranscriptCardStatus {
-    projection::transcript_status_from_activity(status)
-}
-
-#[cfg(test)]
-fn status_mark(status: TranscriptCardStatus) -> &'static str {
-    visual_lines::status_mark(status)
-}
-
-#[cfg(test)]
-fn wrap_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Vec<Span<'static>>> {
-    visual_lines::wrap_spans_to_width(spans, max_width)
-}
-
-#[cfg(test)]
-fn spans_text(spans: &[Span<'static>]) -> String {
-    visual_lines::spans_text(spans)
-}
-
-#[cfg(test)]
-fn spans_display_width(spans: &[Span<'static>]) -> usize {
-    visual_lines::spans_display_width(spans)
-}
-
-#[cfg(test)]
 pub(crate) const CARD_LAYOUT_MIN_WIDTH: u16 = 48;
 pub(super) const TOOL_PREVIEW_LINES: usize = 4;
 pub(super) const BASH_MODE_RESPONSE_TITLE: &str = "Bash Mode Response";

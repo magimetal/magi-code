@@ -1,7 +1,15 @@
+use super::projection::{bounded_lines, transcript_status_from_activity};
+use super::visual_lines::{spans_display_width, spans_text, status_mark, wrap_spans_to_width};
 use super::*;
-use crate::output::{ActivityEvent, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent};
+use crate::output::{
+    ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
+};
+use crate::rendering::plain_projection;
+use crate::tui::state::MissionControlState;
 use crate::tui::theme::MissionControlTheme;
 use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
 
 mod support;
 use support::*;
