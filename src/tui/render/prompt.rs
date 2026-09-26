@@ -707,7 +707,10 @@ mod tests {
                 .iter()
                 .find(|span| span.content.as_ref() == hotkey)
                 .expect("hotkey span");
-            assert_eq!(span.style, crate::tui::render::hotkey_style());
+            assert_eq!(
+                span.style,
+                crate::tui::render::hotkey_style_with_theme(MissionControlTheme::default())
+            );
         }
         let separator = title
             .spans
@@ -806,7 +809,7 @@ mod tests {
                     .find(|span| span.content.as_ref() == hotkey)
                     .expect("hotkey")
                     .style,
-                crate::tui::render::hotkey_style()
+                crate::tui::render::hotkey_style_with_theme(MissionControlTheme::default())
             );
         }
         assert!(

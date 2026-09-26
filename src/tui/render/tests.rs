@@ -62,13 +62,14 @@ fn production_scroll_view_keeps_invariant_gutter_with_always_vertical_bar() {
         let scroll_state = RefCell::new(tui_scrollview::ScrollViewState::default());
         terminal
             .draw(|frame| {
-                render_scroll_view_persistent(
+                render_scroll_view_persistent_with_theme(
                     frame,
                     frame.area(),
                     0,
                     content_height,
                     Paragraph::new("one\ntwo\nthree\nfour"),
                     &scroll_state,
+                    MissionControlTheme::default(),
                 );
             })
             .unwrap();

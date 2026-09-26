@@ -52,26 +52,6 @@ pub(super) fn transcript_scroll_view_content_width(area: Rect) -> u16 {
     area.width.saturating_sub(2)
 }
 
-#[cfg(test)]
-pub(super) fn render_scroll_view_persistent<W: Widget>(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    offset: u16,
-    content_height: u16,
-    widget: W,
-    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
-) {
-    render_scroll_view_persistent_with_theme(
-        frame,
-        area,
-        offset,
-        content_height,
-        widget,
-        scroll_state,
-        MissionControlTheme::default(),
-    );
-}
-
 pub(super) fn render_scroll_view_persistent_with_theme<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -698,11 +678,6 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
             .alignment(Alignment::Center),
         inner,
     );
-}
-
-#[cfg(test)]
-pub(super) fn hotkey_style() -> Style {
-    hotkey_style_with_theme(MissionControlTheme::default())
 }
 
 pub(super) fn hotkey_style_with_theme(theme: MissionControlTheme) -> Style {
