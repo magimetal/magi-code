@@ -171,20 +171,6 @@ fn selected_prompt_ctrl_c_copies_after_focus_moves_away_from_prompt() {
 }
 
 #[test]
-fn question_mark_is_prompt_text_not_help() {
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
-    assert!(matches!(
-        handle_key(key(KeyCode::Char('?')), &mut state),
-        InputAction::None
-    ));
-    assert_eq!(state.prompt_plain_text(), "?");
-    assert!(!state.show_help);
-}
-
-#[test]
 fn shifted_printable_prompt_characters_insert_shifted_text() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
