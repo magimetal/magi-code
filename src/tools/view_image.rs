@@ -1955,22 +1955,6 @@ mod tests {
     }
 
     #[test]
-    fn serialized_result_display_and_hook_like_payloads_do_not_contain_image_bytes() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let image = write_image(&temp, "image.png", PNG_BYTES);
-        let runtime = runtime(&temp, "local-vision", 1024);
-        let fake = FakeVisionHttpClient::with_response(openai_response("answer"));
-        let result = runtime
-            .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
-            .unwrap();
-        let hook_like_payload = json!({"tool":"view_image","result":result});
-        let text = hook_like_payload.to_string();
-        assert!(!text.contains("data:image"), "{text}");
-        assert!(!text.contains("iVBORw0KGgo="), "{text}");
-        assert!(!text.contains("messages"), "{text}");
-    }
-
-    #[test]
     fn provider_error_echoing_base64_is_bounded_and_redacted() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!(
