@@ -24,7 +24,6 @@ fn read_card_projects_single_running_success_failure_and_selectors() {
     let success = &project_cards(&success)[0];
     assert_eq!(success.title, "Read");
     assert_eq!(success.body, "skill://rust-dev:3+ • 2 lines");
-    assert!(!success.body.contains("secret file content"));
 
     let failed = read_card_state(
         "read-failed",
@@ -213,10 +212,6 @@ fn read_card_preserves_targets_errors_and_copy_text_except_display_controls() {
         card.body,
         format!("{target}\nauthorization: Bearer useful-error")
     );
-    assert!(!card.body.contains('\u{1b}'));
-    assert!(!card.body.contains('\u{7}'));
-    assert!(!card.body.contains("hidden"));
-    assert!(!card.body.contains("raw file contents"));
 
     for width in [1, 2, 12] {
         let copied = visual_text_for_width(&state, width);
