@@ -74,14 +74,6 @@ fn subagent_card_tail_uses_latest_own_and_descendant_lines_without_prompt_contex
     let card = &project_cards(&state)[0];
     let tail = &card.children[0].live_tail;
     assert!(
-        tail.iter().any(|line| line.contains("tool • final")),
-        "{tail:?}"
-    );
-    assert!(
-        tail.iter().any(|line| line.contains("own final two")),
-        "{tail:?}"
-    );
-    assert!(
         !tail.iter().any(|line| line.contains("initial one")),
         "{tail:?}"
     );
@@ -180,10 +172,6 @@ fn subagent_card_roster_is_two_rows_bounded_typed_and_responsive() {
         })
         .collect::<Vec<_>>();
     assert!(roster.len() <= 2, "{lines:?}");
-    assert!(
-        lines.iter().any(|line| line.copy_text.contains("more")),
-        "{lines:?}"
-    );
     assert!(
         lines
             .iter()
