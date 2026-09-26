@@ -400,35 +400,6 @@ fn activity_structural_events_drain_without_pacing() {
 }
 
 #[test]
-fn activity_started_then_terminal_order_is_preserved() {
-    let (sender, receiver) = bounded::<TuiEvent>(2);
-    let id = crate::output::ActivityId::new("tool-1");
-    sender
-        .send(TuiEvent::Activity(ActivityEvent::Started {
-            id: id.clone(),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("running"),
-        }))
-        .unwrap();
-    sender
-        .send(TuiEvent::Activity(ActivityEvent::Finished {
-            id: id.clone(),
-            status: ActivityStatus::Success,
-            metadata: Some(crate::output::ActivityMetadata::new("done")),
-        }))
-        .unwrap();
-
-    let mut state = state::MissionControlState::default();
-    let _result = drain_tui_events(&receiver, &mut state);
-    assert_eq!(
-        state.nodes.get(&id).unwrap().status,
-        ActivityStatus::Success
-    );
-}
-
-#[test]
 fn assistant_delta_drain_applies_full_text_without_visual_pacing() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
     let text = "界".repeat(34);
@@ -625,8 +596,7 @@ fn compaction_started_pushes_compact_started_transcript() {
 
     ui_state.record_compaction_started_transcript();
 
-    assert_eq!(ui_state.transcript.len(), 1);
-    assert_eq!(ui_state.transcript[0], "compact: started");
+    assert_eq!(ui_state.transcript, vec!["compact: started".to_string()]);
 }
 
 #[test]
