@@ -5,7 +5,9 @@ use crate::output::{
 };
 use ratatui::{backend::TestBackend, buffer::Buffer, style::Modifier};
 
+use super::modals::{CONNECT_PROVIDER_MODAL, PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect};
 use super::test_support::{find_text, find_text_in_area};
+use crate::tui::layout::RIGHT_COLUMN_RAIL_WIDTH;
 
 const TEST_PICKER_VISIBLE_ROWS: usize = crate::tui::input::DEFAULT_PICKER_VISIBLE_ROWS as usize;
 

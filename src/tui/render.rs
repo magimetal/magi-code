@@ -8,15 +8,9 @@ pub(in crate::tui) mod transcript;
 mod transcript_modal;
 pub(crate) use transcript_modal::TranscriptModal;
 
-#[cfg(test)]
-pub(crate) use super::layout::RIGHT_COLUMN_RAIL_WIDTH;
 pub(crate) use super::layout::{TuiPane, layout_for};
 use super::state::{MissionControlState, RightColumnTab};
 use super::theme::MissionControlTheme;
-#[cfg(test)]
-pub(in crate::tui::render) use modals::{
-    CONNECT_PROVIDER_MODAL, PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect,
-};
 pub(crate) use modals::{
     connect_provider_choice_list_area, connect_provider_custom_field_visible,
     connect_provider_modal_visible, connect_provider_oauth_button_areas,
