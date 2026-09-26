@@ -776,11 +776,6 @@ pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'
     };
     Line::styled(padded, style)
 }
-#[cfg(test)]
-pub(super) fn themed_block(title: impl Into<String>, active: bool) -> Block<'static> {
-    themed_block_with_theme(MissionControlTheme::default(), title, active)
-}
-
 pub(super) fn themed_block_with_theme(
     theme: MissionControlTheme,
     title: impl Into<String>,

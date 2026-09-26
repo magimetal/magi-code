@@ -1,5 +1,3 @@
-#[cfg(test)]
-use super::themed_block;
 use super::{bordered_block, pane_text_area, render_scrollbar_with_theme, themed_block_with_theme};
 use crate::tui::theme::MissionControlTheme;
 use crate::{
@@ -22,35 +20,7 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-#[cfg(test)]
-const ACTIVITY_ROW_MIN_WIDTH: u16 = 8;
 const ACTIVITY_TREE_PREVIEW_MAX_DISPLAY_WIDTH: usize = 80;
-
-#[cfg(test)]
-pub(crate) fn activity_tree_row_area(
-    area: Rect,
-    state: &MissionControlState,
-    target_id: &crate::output::ActivityId,
-) -> Option<Rect> {
-    let text_area = activity_tree_text_area(area);
-    if text_area.width < ACTIVITY_ROW_MIN_WIDTH || text_area.height == 0 {
-        return None;
-    }
-    let visible = state.cached_visible_nodes();
-    let render_scroll = state.activity_tree_render_scroll(text_area.height);
-    let row = activity_tree_projection(&visible, render_scroll, usize::from(text_area.height))
-        .find_map(|(index, (_, id))| {
-            (id == target_id).then_some(index.saturating_sub(render_scroll))
-        })?;
-    Some(Rect::new(
-        text_area.x,
-        text_area
-            .y
-            .saturating_add(super::usize_to_u16_saturating(row)),
-        super::scroll_view_content_width(text_area),
-        1,
-    ))
-}
 
 fn activity_tree_projection<'a>(
     visible: &'a [(usize, crate::output::ActivityId)],
@@ -277,27 +247,6 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     );
 }
 
-#[cfg(test)]
-fn rendered_detail_lines(detail_text: &str) -> Vec<Line<'static>> {
-    let is_git_diff = detail_text.lines().any(|line| {
-        line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")
-    });
-    let kind = if is_git_diff {
-        crate::rendering::RenderInputKind::Diff
-    } else {
-        crate::rendering::RenderInputKind::Plain
-    };
-    crate::rendering::render(detail_text, kind)
-        .into_iter()
-        .map(display_line_to_tui_line)
-        .collect()
-}
-
-#[cfg(test)]
-pub(in crate::tui::render) fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
-    display_line_to_tui_line_with_theme(MissionControlTheme::default(), line)
-}
-
 pub(in crate::tui::render) fn display_line_to_tui_line_with_theme(
     theme: MissionControlTheme,
     line: DisplayLine,
@@ -389,10 +338,20 @@ fn activity_tree_label(
 }
 
 #[cfg(test)]
+pub(in crate::tui::render) mod test_support;
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::{activity_tree_row_area, rendered_detail_lines};
     use super::*;
     use crate::{output::ActivityId, rendering::DisplayRole, tui::render::test_support::find_text};
     use ratatui::{Terminal, backend::TestBackend};
+
+    fn default_pane_text_area(area: Rect) -> Rect {
+        pane_text_area(
+            themed_block_with_theme(MissionControlTheme::default(), "", false).inner(area),
+        )
+    }
 
     fn state_with_activity(count: usize) -> MissionControlState {
         let mut state = MissionControlState::default();
@@ -744,7 +703,7 @@ mod tests {
                 .join("\n"),
         });
         let area = Rect::new(0, 0, 80, 12);
-        let text_area = pane_text_area(themed_block("", false).inner(area));
+        let text_area = default_pane_text_area(area);
         let wrap_width = super::super::scroll_view_content_width(text_area).max(1);
         let summary_height = text_area
             .height
@@ -780,7 +739,7 @@ mod tests {
                 .join("\n"),
         });
         let area = Rect::new(0, 0, 80, 20);
-        let text_area = pane_text_area(themed_block("", false).inner(area));
+        let text_area = default_pane_text_area(area);
         let wrap_width = super::super::scroll_view_content_width(text_area);
         let body_height = state.detail_body_viewport_rows(text_area.height, wrap_width);
         let max_offset = state
@@ -818,7 +777,7 @@ mod tests {
     #[test]
     fn activity_detail_summary_wraps_before_scrollbar_gutter() {
         let area = Rect::new(0, 0, 40, 20);
-        let text_area = pane_text_area(themed_block("", false).inner(area));
+        let text_area = default_pane_text_area(area);
         let wrap_width = super::super::scroll_view_content_width(text_area);
         let mut state = MissionControlState::default();
         let id = ActivityId::new("wrapped-summary");
