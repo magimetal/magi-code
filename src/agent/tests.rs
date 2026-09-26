@@ -784,7 +784,7 @@ impl Provider for FailingProvider {
     }
 }
 
-fn event_types(session: &crate::sessions::Session) -> Vec<String> {
+pub(super) fn event_types(session: &crate::sessions::Session) -> Vec<String> {
     session
         .read_events()
         .unwrap()

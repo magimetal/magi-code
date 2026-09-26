@@ -1658,14 +1658,7 @@ while True:
     }
 
     #[cfg(unix)]
-    fn event_types(session: &crate::sessions::Session) -> Vec<String> {
-        session
-            .read_events()
-            .unwrap()
-            .into_iter()
-            .map(|event| event.event_type)
-            .collect()
-    }
+    use crate::agent::tests::event_types;
 
     #[derive(Default)]
     struct CaptureSink {
