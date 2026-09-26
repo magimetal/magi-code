@@ -198,11 +198,6 @@ impl UsageAccumulator {
             self.has_usage = true;
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn snapshot(&self) -> crate::output::NormalizedUsageSnapshot {
-        self.current_whole_run()
-    }
 }
 pub(super) struct SubagentActivitySink {
     pub(super) parent_id: ActivityId,

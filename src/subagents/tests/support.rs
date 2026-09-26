@@ -11,8 +11,8 @@ pub(super) use super::super::{
     dto::{MAX_SUBAGENT_TASK_CONTEXT_BYTES, MAX_SUBAGENT_TASK_INTENT_BYTES},
     scheduler::{
         PreparedSubagentTask, SCHEDULER_EVENT_CHANNEL_BOUND, SchedulerTaskReporter,
-        SchedulerWaitConfig, SharedTaskQueue, SharedTaskResults, SubagentScheduler,
-        TaskActivityFinisher, WorkerEvent, output_from_results, send_terminal_worker_event,
+        SchedulerWaitConfig, SharedTaskQueue, SubagentScheduler, TaskActivityFinisher, WorkerEvent,
+        output_from_results, send_terminal_worker_event,
     },
     worker::{
         SNAPSHOT_BYTE_LIMIT, SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
