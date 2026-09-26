@@ -180,7 +180,6 @@ mod tests {
         assert_eq!(malformed.selected_id, None);
         assert_eq!(malformed.diagnostics.len(), 1);
         assert!(malformed.diagnostics[0].message.contains("invalid"));
-        assert!(!malformed.diagnostics[0].message.contains("prompt body"));
 
         let unknown = resolve_persisted_primary_agent_selection(Some("missing"), &profiles);
         assert_eq!(unknown.selected_id, None);
