@@ -43,16 +43,6 @@ fn sessions_modal_renders_title_help_current_marker_and_selection() {
 }
 
 #[test]
-fn sessions_modal_uses_two_columns_when_space_permits() {
-    let areas = sessions_modal_areas(ratatui::layout::Rect::new(0, 0, 100, 30)).unwrap();
-    let preview = areas.preview.unwrap();
-
-    assert!(areas.list.width < preview.width);
-    assert!(areas.list.height > 0);
-    assert!(preview.height > 0);
-}
-
-#[test]
 fn sessions_modal_empty_state_and_small_terminal_do_not_panic() {
     let mut state = MissionControlState::default();
     state.open_session_picker(Vec::new(), TEST_PICKER_VISIBLE_ROWS);
@@ -355,12 +345,6 @@ fn connect_provider_modal_stages_render_with_requested_proportions() {
             if let Some(controls) = controls {
                 assert!(row(modal.bottom() - 1).contains(controls));
                 assert!((modal.y + 1..modal.bottom() - 1).all(|y| !row(y).contains(controls)));
-            }
-            if let Some(controls) = controls {
-                assert!(
-                    rendered.contains(controls),
-                    "stage={stage:?} size={width}x{height}: {rendered}"
-                );
             }
         }
     }

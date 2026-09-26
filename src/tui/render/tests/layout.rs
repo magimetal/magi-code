@@ -707,7 +707,6 @@ fn duplicate_session_headers_render_as_one_transcript_card() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = rendered_text_in_area(terminal.backend().buffer(), Rect::new(0, 0, 100, 20));
-    println!("{rendered}");
 
     assert_eq!(rendered.matches("gpt-5").count(), 1, "{rendered}");
     assert!(rendered.contains("/repo/first"), "{rendered}");
