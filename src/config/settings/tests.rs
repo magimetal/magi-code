@@ -12,10 +12,7 @@ use super::super::settings_storage::{
     update_settings_json, with_settings_file_lock, write_file_if_changed,
 };
 use super::super::{CliConfigOverrides, CustomProviderConfig, McPaths};
-use super::persistence::{
-    KNOWN_SUBAGENTS_KEYS, read_settings_document_with_session_settings,
-    read_settings_with_session_settings, update_raw_from_settings,
-};
+use super::persistence::{read_settings_document_with_session_settings, update_raw_from_settings};
 use crate::thinking::ThinkingLevel;
 
 fn read_settings_value(paths: &McPaths) -> serde_json::Value {

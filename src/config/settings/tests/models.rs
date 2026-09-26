@@ -48,7 +48,7 @@ fn session_retention_settings_default_thirty_zero_disables_and_custom_values() {
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(&paths.settings_file, r#"{"sessions":{"retention_days":7}}"#).unwrap();
-    let (_, loaded) = read_settings_with_session_settings(&paths).unwrap();
+    let (_, loaded) = read_settings_document_with_session_settings(&paths).unwrap();
     assert_eq!(loaded, custom);
 
     let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
@@ -89,7 +89,6 @@ fn subagents_schema_retry_settings_default_bounds_and_update_preservation() {
         raw["agent"]["subagents"]["schema_validation_max_retries"],
         5
     );
-    assert!(KNOWN_SUBAGENTS_KEYS.contains(&"schema_validation_max_retries"));
 }
 
 #[test]
