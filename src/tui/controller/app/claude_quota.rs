@@ -36,14 +36,10 @@ impl ClaudeQuotaRefresh {
 
     pub(super) fn cleanup(&mut self) -> Option<String> {
         let worker = self.worker.take()?;
-        let deadline = Instant::now() + Duration::from_millis(50);
-        while !worker.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
+        match crate::thread_join::join_with_timeout(worker, Duration::from_millis(50)) {
+            Ok(Err(_)) => Some("Claude usage worker panicked".into()),
+            _ => None,
         }
-        if worker.is_finished() && worker.join().is_err() {
-            return Some("Claude usage worker panicked".into());
-        }
-        None
     }
 }
 

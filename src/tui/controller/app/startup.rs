@@ -11,43 +11,27 @@ pub(super) struct PendingStartupPrompt {
 const DECORATIVE_STARTUP_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
 
 fn join_decorative_startup_worker(worker: JoinHandle<()>) -> bool {
-    let deadline = Instant::now() + DECORATIVE_STARTUP_JOIN_GRACE_PERIOD;
-    while !worker.is_finished() {
-        if Instant::now() >= deadline {
-            // Decorative startup owns only cloned data and a TUI sender. It
-            // never touches terminal state, so detaching is safer than
-            // allowing an optional load to hold up fatal/quit cleanup.
-            drop(worker);
-            return false;
-        }
-        thread::yield_now();
-    }
-    worker.join().is_err()
+    // Decorative startup owns only cloned data and a TUI sender. It never
+    // touches terminal state, so detaching is safer than allowing an optional
+    // load to hold up fatal/quit cleanup.
+    matches!(
+        crate::thread_join::join_with_timeout(worker, DECORATIVE_STARTUP_JOIN_GRACE_PERIOD),
+        Ok(Err(_))
+    )
 }
 
 fn join_critical_or_provider_worker(worker: JoinHandle<()>, worker_name: &str) -> Option<String> {
-    let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
-    while !worker.is_finished() {
-        let now = Instant::now();
-        if now >= deadline {
-            if worker.is_finished() {
-                break;
-            }
-            // These workers own cloned startup/provider inputs and communicate
-            // through channels. They never borrow the app or terminal, so a
-            // timed-out handle can be safely detached after the grace period.
-            drop(worker);
-            return Some(format!(
-                "{worker_name} did not stop within {}ms; detached",
-                WORKER_EXIT_JOIN_TIMEOUT.as_millis()
-            ));
-        }
-        thread::sleep((deadline - now).min(Duration::from_millis(1)));
+    // These workers own cloned startup/provider inputs and communicate through
+    // channels. They never borrow the app or terminal, so a timed-out handle
+    // can be safely detached after the grace period.
+    match crate::thread_join::join_with_timeout(worker, WORKER_EXIT_JOIN_TIMEOUT) {
+        Ok(Ok(())) => None,
+        Ok(Err(_)) => Some(format!("{worker_name} panicked")),
+        Err(_detached) => Some(format!(
+            "{worker_name} did not stop within {}ms; detached",
+            WORKER_EXIT_JOIN_TIMEOUT.as_millis()
+        )),
     }
-    worker
-        .join()
-        .err()
-        .map(|_| format!("{worker_name} panicked"))
 }
 
 pub(super) fn join_provider_worker(worker: WorkerState) -> Option<String> {
@@ -383,16 +367,10 @@ impl MissionControlApp {
         errors.extend(self.codex_quota.cleanup());
         errors.extend(self.claude_quota.cleanup());
         if let Some(worker) = self.footer_git_branch_worker.take() {
-            let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
-            while !worker.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if worker.is_finished() {
-                if let Err(error) = worker.join() {
-                    errors.push(format!("footer branch worker: {error}"));
-                }
-            } else {
-                errors.push("footer branch worker did not finish before shutdown".into());
+            match worker.join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT) {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => errors.push(format!("footer branch worker: {error}")),
+                None => errors.push("footer branch worker did not finish before shutdown".into()),
             }
         }
         self.pending_footer_git_branch_request_id = None;

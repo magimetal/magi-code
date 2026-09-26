@@ -9,6 +9,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Continue unit-test signal audit across remaining folders: merge repetitive Rust highlight-role, fence-rule, bash-mode and HTTP-fragment tests into table-driven tests, drop a duplicate custom-provider enrichment test, and assert exact LSP framing errors (4,224 → 4,208 tests).
+### Fixed
+
+- Stop session event creation from stalling on a slow or hung `git`: the worktree scope cache no longer holds its lock while running `git`, and a panic while holding it no longer makes later events panic.
+- Hook payload cleanup no longer panics on a poisoned lock, which could abort the process during unwinding.
+
+### Changed
+
+- Internal cleanup with no change in behavior: one shared join-with-timeout helper replaces about a dozen copied polling loops in provider and Mission Control shutdown code; removed three redundant transcript entry clones. Claude relay polling is kept as is, with the reason noted in code.
 
 ## [0.91.0] - 2026-09-25
 

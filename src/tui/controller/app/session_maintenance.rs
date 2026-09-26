@@ -29,17 +29,11 @@ impl SessionMaintenanceRuntime {
         let Some(worker) = self.worker.take() else {
             return Vec::new();
         };
-        let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
-        while !worker.handle.is_finished() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
-        if !worker.handle.is_finished() {
-            return vec!["session maintenance did not finish before shutdown".into()];
-        }
-        match worker.handle.join() {
-            Ok(Some(result)) => result.rows.err().into_iter().collect(),
-            Ok(None) => Vec::new(),
-            Err(error) => vec![error],
+        match worker.handle.join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT) {
+            None => vec!["session maintenance did not finish before shutdown".into()],
+            Some(Ok(Some(result))) => result.rows.err().into_iter().collect(),
+            Some(Ok(None)) => Vec::new(),
+            Some(Err(error)) => vec![error],
         }
     }
 }

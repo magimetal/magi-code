@@ -131,30 +131,22 @@ impl SettingsPersistenceRuntime {
             .into_iter()
             .collect::<Vec<_>>();
         if let Some(worker) = self.catalog.take() {
-            let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
-            while !worker.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if worker.is_finished() {
-                if let Err(error) = worker.join() {
-                    errors.push(error);
+            match worker.join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT) {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => errors.push(error),
+                None => {
+                    errors.push("settings catalog refresh did not finish before shutdown".into())
                 }
-            } else {
-                errors.push("settings catalog refresh did not finish before shutdown".into());
             }
         }
         if let Some(worker) = self.worker.take() {
-            let deadline = Instant::now() + WORKER_EXIT_JOIN_TIMEOUT;
-            while !worker.handle.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if !worker.handle.is_finished() {
-                errors.push(format!(
-                    "settings persistence request {} did not finish before shutdown",
-                    worker.request_id
-                ));
-            } else if let Err(error) = worker.handle.join() {
-                errors.push(error);
+            let request_id = worker.request_id;
+            match worker.handle.join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT) {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => errors.push(error),
+                None => errors.push(format!(
+                    "settings persistence request {request_id} did not finish before shutdown"
+                )),
             }
         }
         errors

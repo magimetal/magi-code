@@ -58,17 +58,39 @@ impl<T: Send + 'static> CompletionWorker<T> {
     }
 
     pub(super) fn join(self) -> Result<Option<T>, String> {
-        self.handle
-            .join()
-            .map_err(|_| "completion worker panicked".to_string())?;
-        if self.consumed {
-            Ok(None)
-        } else {
-            self.receiver
-                .recv()
-                .map_err(|_| "completion worker exited without an outcome".to_string())?
-                .map(Some)
-        }
+        let Self {
+            handle,
+            receiver,
+            consumed,
+        } = self;
+        collect_completion_outcome(handle.join(), &receiver, consumed)
+    }
+
+    /// Returns `None` and detaches the thread when it does not finish in time.
+    pub(super) fn join_with_timeout(self, timeout: Duration) -> Option<Result<Option<T>, String>> {
+        let Self {
+            handle,
+            receiver,
+            consumed,
+        } = self;
+        let joined = crate::thread_join::join_with_timeout(handle, timeout).ok()?;
+        Some(collect_completion_outcome(joined, &receiver, consumed))
+    }
+}
+
+fn collect_completion_outcome<T>(
+    joined: thread::Result<()>,
+    receiver: &Receiver<Result<T, String>>,
+    consumed: bool,
+) -> Result<Option<T>, String> {
+    joined.map_err(|_| "completion worker panicked".to_string())?;
+    if consumed {
+        Ok(None)
+    } else {
+        receiver
+            .recv()
+            .map_err(|_| "completion worker exited without an outcome".to_string())?
+            .map(Some)
     }
 }
 
