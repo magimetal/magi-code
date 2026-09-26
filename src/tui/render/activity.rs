@@ -917,6 +917,36 @@ mod tests {
         );
         assert_eq!(role_of("-old"), Some(DisplayRole::DiffRemoved));
         assert_eq!(role_of("+new"), Some(DisplayRole::DiffInserted));
+
+        let theme = MissionControlTheme::default();
+        let rendered = body
+            .into_iter()
+            .map(|line| display_line_to_tui_line_with_theme(theme, line))
+            .collect::<Vec<_>>();
+        let style_of = |text: &str| {
+            rendered
+                .iter()
+                .find(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect::<String>()
+                        == text
+                })
+                .and_then(|line| line.spans.first())
+                .map(|span| span.style)
+        };
+        for (text, role) in [
+            (
+                "diff --git a/file.txt b/file.txt",
+                DisplayRole::DiffFileHeader,
+            ),
+            ("@@ -1,1 +1,1 @@", DisplayRole::DiffHunkHeader),
+            ("-old", DisplayRole::DiffRemoved),
+            ("+new", DisplayRole::DiffInserted),
+        ] {
+            assert_eq!(style_of(text), Some(theme.display_role(role)), "{text}");
+        }
     }
 
     #[test]
