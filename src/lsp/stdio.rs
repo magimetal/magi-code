@@ -511,8 +511,18 @@ mod tests {
 
     #[test]
     fn parse_content_length_header_rejects_malformed_headers() {
-        assert!(parse_content_length_header("X: y\r\n\r\n").is_err());
-        assert!(parse_content_length_header("Content-Length: nope\r\n\r\n").is_err());
+        assert_eq!(
+            parse_content_length_header("X: y\r\n\r\n")
+                .unwrap_err()
+                .to_string(),
+            "missing Content-Length header"
+        );
+        assert_eq!(
+            parse_content_length_header("Content-Length: nope\r\n\r\n")
+                .unwrap_err()
+                .to_string(),
+            "invalid digit found in string"
+        );
     }
 
     #[test]
@@ -540,7 +550,10 @@ mod tests {
             MAX_LSP_BODY_BYTES + 1
         ));
         let error = read_lsp_message(&mut reader).unwrap_err().to_string();
-        assert!(error.contains("exceeded"), "{error}");
+        assert_eq!(
+            error,
+            format!("LSP body exceeded {MAX_LSP_BODY_BYTES} bytes")
+        );
     }
 
     #[test]
@@ -550,7 +563,10 @@ mod tests {
 
         let error = read_lsp_message(&mut reader).unwrap_err().to_string();
 
-        assert!(error.contains("LSP header exceeded"), "{error}");
+        assert_eq!(
+            error,
+            format!("LSP header exceeded {MAX_LSP_HEADER_BYTES} bytes")
+        );
         assert_eq!(reader.position(), MAX_LSP_HEADER_BYTES as u64);
     }
 

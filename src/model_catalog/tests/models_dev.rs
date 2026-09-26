@@ -602,55 +602,6 @@ fn custom_provider_openai_base_does_not_override_provider_id_fallback() {
 }
 
 #[test]
-fn custom_provider_id_openai_falls_back_to_openai_namespace() {
-    let fixture = serde_json::json!({
-        "openai": {
-            "models": {
-                "gpt-5.5": {
-                    "description": "fixture description",
-                    "limit": {"context": 400000_u64, "output": 32768_u64},
-                    "reasoning": {"effort": true},
-                    "modalities": ["text", "image"]
-                }
-            }
-        }
-    });
-    let custom = CustomProviderConfig {
-        label: "OpenAI Compatible".to_string(),
-        base_url: "https://api.openai.com/v1".to_string(),
-        fast_mode: None,
-        api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
-        models_dev_provider: None,
-        use_responses_endpoint: false,
-        supports_text_verbosity: false,
-        reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
-        extra_models: Vec::new(),
-        request_headers: Default::default(),
-    };
-    let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
-
-    let entries = enrich_custom_provider_catalog_with_models_dev_value(
-        vec![entry],
-        "openai",
-        &custom,
-        &fixture,
-    );
-    let enriched = &entries[0];
-
-    assert_eq!(enriched.provider, "openai");
-    assert_eq!(enriched.id, "openai/gpt-5.5");
-    assert_eq!(enriched.description.as_deref(), Some("fixture description"));
-    assert_eq!(enriched.context_window, Some(400000));
-    assert_eq!(enriched.max_output_tokens, Some(32768));
-    assert_eq!(enriched.reasoning_efforts, None);
-    assert_eq!(enriched.supports_reasoning, Some(true));
-    assert_eq!(
-        enriched.modalities,
-        Some(vec!["text".to_string(), "image".to_string()])
-    );
-}
-
-#[test]
 fn custom_provider_explicit_models_dev_provider_overrides_provider_id_fallback() {
     let fixture = serde_json::json!({
         "hosted-provider": {

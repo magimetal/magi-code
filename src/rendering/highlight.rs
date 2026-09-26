@@ -466,12 +466,24 @@ mod tests {
     }
 
     #[test]
-    fn rust_keyword_maps_to_keyword_role() {
-        assert!(
-            roles_for("fn", Some("rust")).contains(&DisplayRole::Keyword),
-            "recognized Rust keyword should use the semantic keyword role"
-        );
+    fn rust_tokens_map_to_semantic_roles() {
+        for (source, role) in [
+            ("fn", DisplayRole::Keyword),
+            ("\"hello\"", DisplayRole::String),
+            ("// comment", DisplayRole::Comment),
+            ("fn main", DisplayRole::Function),
+            ("struct Widget", DisplayRole::Type),
+            ("let count = 42;", DisplayRole::Number),
+            ("left + right", DisplayRole::Operator),
+            ("let value = 1;", DisplayRole::Punctuation),
+        ] {
+            assert!(
+                roles_for(source, Some("rust")).contains(&role),
+                "{source:?} should include {role:?}"
+            );
+        }
     }
+
     #[test]
     fn resumable_source_completes_beyond_former_line_cutoff() {
         prewarm();
@@ -496,47 +508,6 @@ mod tests {
             "8201 lines completed in {passes} slices: {:?}",
             started.elapsed()
         );
-    }
-
-    #[test]
-    fn rust_string_literal_maps_to_string_role() {
-        assert!(
-            roles_for("\"hello\"", Some("rust")).contains(&DisplayRole::String),
-            "recognized Rust string literal should use the semantic string role"
-        );
-    }
-
-    #[test]
-    fn rust_comment_maps_to_comment_role() {
-        assert!(
-            roles_for("// comment", Some("rust")).contains(&DisplayRole::Comment),
-            "recognized Rust comment should use the semantic comment role"
-        );
-    }
-
-    #[test]
-    fn rust_function_name_maps_to_function_role() {
-        assert!(roles_for("fn main", Some("rust")).contains(&DisplayRole::Function));
-    }
-
-    #[test]
-    fn rust_type_name_maps_to_type_role() {
-        assert!(roles_for("struct Widget", Some("rust")).contains(&DisplayRole::Type));
-    }
-
-    #[test]
-    fn rust_number_maps_to_number_role() {
-        assert!(roles_for("let count = 42;", Some("rust")).contains(&DisplayRole::Number));
-    }
-
-    #[test]
-    fn rust_operator_maps_to_operator_role() {
-        assert!(roles_for("left + right", Some("rust")).contains(&DisplayRole::Operator));
-    }
-
-    #[test]
-    fn rust_punctuation_maps_to_punctuation_role() {
-        assert!(roles_for("let value = 1;", Some("rust")).contains(&DisplayRole::Punctuation));
     }
 
     #[test]

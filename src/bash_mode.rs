@@ -16,30 +16,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bash_mode_parse_bang_prefixed_prompt() {
-        let parsed = parse_bash_mode_prompt("!git status").unwrap();
-
-        assert_eq!(parsed.original, "!git status");
-        assert_eq!(parsed.command, "git status");
-    }
-
-    #[test]
-    fn bash_mode_parse_bare_bang_as_empty_command() {
-        let parsed = parse_bash_mode_prompt("!").unwrap();
-
-        assert_eq!(parsed.command, "");
-    }
-
-    #[test]
-    fn bash_mode_parse_only_first_character() {
-        assert!(parse_bash_mode_prompt("hello !git status").is_none());
-        assert!(parse_bash_mode_prompt("/help").is_none());
-    }
-
-    #[test]
-    fn bash_mode_preserves_command_remainder() {
-        let parsed = parse_bash_mode_prompt("! cat file.md\n").unwrap();
-
-        assert_eq!(parsed.command, " cat file.md\n");
+    fn bash_mode_parses_only_leading_bang_and_preserves_remainder() {
+        for (input, expected_command) in [
+            ("!git status", Some("git status")),
+            ("!", Some("")),
+            ("! cat file.md\n", Some(" cat file.md\n")),
+            ("hello !git status", None),
+            ("/help", None),
+        ] {
+            let parsed = parse_bash_mode_prompt(input);
+            assert_eq!(
+                parsed.map(|parsed| parsed.command),
+                expected_command,
+                "{input:?}"
+            );
+            if let Some(parsed) = parsed {
+                assert_eq!(parsed.original, input, "{input:?}");
+            }
+        }
     }
 }

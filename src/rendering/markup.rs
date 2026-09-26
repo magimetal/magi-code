@@ -800,28 +800,32 @@ mod tests {
     }
 
     #[test]
-    fn mixed_fence_markers_do_not_close() {
-        assert!(input_has_unclosed_fence("```rust\ncode\n~~~"));
-    }
-
-    #[test]
-    fn shorter_closing_fence_does_not_close() {
-        assert!(input_has_unclosed_fence("``````rust\ncode\n```"));
-    }
-
-    #[test]
-    fn four_space_indented_fence_is_not_streaming_fallback() {
-        assert!(!input_has_unclosed_fence("    ```rust\ncode"));
-    }
-
-    #[test]
-    fn four_space_indented_closing_fence_does_not_close() {
-        assert!(input_has_unclosed_fence("```rust\ncode\n    ```"));
-    }
-
-    #[test]
-    fn one_to_three_space_indented_fences_still_match() {
-        assert!(input_has_unclosed_fence("  ```rust\ncode"));
+    fn input_has_unclosed_fence_matches_commonmark_fence_rules() {
+        for (case, input, expected) in [
+            ("mixed markers do not close", "```rust\ncode\n~~~", true),
+            (
+                "shorter closing fence does not close",
+                "``````rust\ncode\n```",
+                true,
+            ),
+            (
+                "four-space indented opener is not a fence",
+                "    ```rust\ncode",
+                false,
+            ),
+            (
+                "four-space indented closer does not close",
+                "```rust\ncode\n    ```",
+                true,
+            ),
+            (
+                "one-to-three-space indent still opens",
+                "  ```rust\ncode",
+                true,
+            ),
+        ] {
+            assert_eq!(input_has_unclosed_fence(input), expected, "{case}");
+        }
     }
 
     #[test]
