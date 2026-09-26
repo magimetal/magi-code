@@ -2,38 +2,23 @@ use super::super::*;
 use super::support::*;
 
 #[test]
-fn autocomplete_tab_accepts_when_visible() {
-    let mut state = MissionControlState {
-        prompt_editor: crate::tui::state::PromptEditor::new("/n", 2),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
-    state.recompute_autocomplete(&autocomplete_candidates());
-    assert!(state.autocomplete_visible());
-    assert!(matches!(
-        handle_key_with_candidates(key(KeyCode::Tab), &mut state),
-        InputAction::None
-    ));
-    assert_eq!(state.prompt_plain_text(), "/new");
-    assert!(state.is_prompt_focused());
-}
+fn autocomplete_tab_or_enter_accepts_when_visible_without_submitting() {
+    for accept_key in [KeyCode::Tab, KeyCode::Enter] {
+        let mut state = MissionControlState {
+            prompt_editor: crate::tui::state::PromptEditor::new("/n", 2),
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&autocomplete_candidates());
+        assert!(state.autocomplete_visible());
 
-#[test]
-fn autocomplete_enter_accepts_when_visible_without_submitting() {
-    let mut state = MissionControlState {
-        prompt_editor: crate::tui::state::PromptEditor::new("/n", 2),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
-    state.recompute_autocomplete(&autocomplete_candidates());
-    assert!(state.autocomplete_visible());
-
-    assert!(matches!(
-        handle_key_with_candidates(key(KeyCode::Enter), &mut state),
-        InputAction::None
-    ));
-    assert_eq!(state.prompt_plain_text(), "/new");
-    assert!(state.is_prompt_focused());
+        assert!(matches!(
+            handle_key_with_candidates(key(accept_key), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.prompt_plain_text(), "/new");
+        assert!(state.is_prompt_focused());
+    }
 }
 
 #[test]

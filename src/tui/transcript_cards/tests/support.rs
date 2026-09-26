@@ -57,32 +57,7 @@ pub(super) fn read_card_state(
     metadata: serde_json::Value,
     output: &str,
 ) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} read",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript.link_activity(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: "read".to_string(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: "read".into(),
-            label: "read".into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
+    tool_card_state(id, "read", status, params, metadata, output)
 }
 
 pub(super) fn read_result(
@@ -100,7 +75,7 @@ pub(super) fn read_result(
     result
 }
 
-pub(super) fn bash_card_state(
+pub(super) fn tool_card_state(
     id: &str,
     tool_name: &str,
     status: ActivityStatus,
@@ -134,6 +109,17 @@ pub(super) fn bash_card_state(
         },
     });
     state
+}
+
+pub(super) fn bash_card_state(
+    id: &str,
+    tool_name: &str,
+    status: ActivityStatus,
+    params: serde_json::Value,
+    metadata: serde_json::Value,
+    output: &str,
+) -> MissionControlState {
+    tool_card_state(id, tool_name, status, params, metadata, output)
 }
 
 pub(super) fn grep_card_state(
@@ -144,32 +130,7 @@ pub(super) fn grep_card_state(
     metadata: serde_json::Value,
     output: &str,
 ) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} {tool_name}",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript.link_activity(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: tool_name.to_string(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: tool_name.into(),
-            label: tool_name.into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
+    tool_card_state(id, tool_name, status, params, metadata, output)
 }
 
 pub(super) fn ast_grep_card_state(
@@ -179,32 +140,7 @@ pub(super) fn ast_grep_card_state(
     metadata: serde_json::Value,
     output: &str,
 ) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} ast_grep",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript.link_activity(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: "ast_grep".into(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: "ast_grep".into(),
-            label: "ast_grep".into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
+    tool_card_state(id, "ast_grep", status, params, metadata, output)
 }
 
 pub(super) fn find_card_state(
@@ -215,32 +151,7 @@ pub(super) fn find_card_state(
     metadata: serde_json::Value,
     output: &str,
 ) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} {tool_name}",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript.link_activity(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: tool_name.to_string(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: tool_name.into(),
-            label: tool_name.into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
+    tool_card_state(id, tool_name, status, params, metadata, output)
 }
 
 pub(super) fn view_image_card_state(
@@ -250,32 +161,7 @@ pub(super) fn view_image_card_state(
     metadata: serde_json::Value,
     output: &str,
 ) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} view_image",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript.link_activity(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: "view_image".to_string(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: "view_image".into(),
-            label: "view_image".into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
+    tool_card_state(id, "view_image", status, params, metadata, output)
 }
 
 pub(super) fn hash_edit_card_state(
@@ -363,32 +249,7 @@ pub(super) fn list_files_card_state(
     metadata: serde_json::Value,
     output: &str,
 ) -> MissionControlState {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new(id);
-    state.transcript.push_back(format!(
-        "tool: {} list_files",
-        status_mark(transcript_status_from_activity(status))
-    ));
-    state.transcript.link_activity(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: "list_files".into(),
-        },
-    );
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id,
-        detail: crate::output::ToolActivityDetail {
-            tool_name: "list_files".into(),
-            label: "list_files".into(),
-            params,
-            metadata,
-            status,
-            output: output.into(),
-            applied_diff: None,
-        },
-    });
-    state
+    tool_card_state(id, "list_files", status, params, metadata, output)
 }
 
 pub(super) fn append_subagent_card_batch(
