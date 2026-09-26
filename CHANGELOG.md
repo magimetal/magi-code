@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Every `#[ignore]` test reason now says how to run it: 6 reasons (TypeSafe live score, source highlighting profile, mixed activity render profile, u16 prompt viewport, streaming viewport workload, text modal workload) gained run instructions (#671, part 1).
 - Merge duplicate `src/agent` and `src/config` tests into table-driven tests (completion recovery without a tool runtime, startup rejecting bad global settings without rewriting files) (#671, part 3).
 - Merge duplicate `src/tui` tests into table-driven tests (prompt context freshness, autocomplete Tab/Enter, `/quit` submission, standalone Ctrl keys), drop a subagents transcript test that only changed the task count, and collapse 7 identical transcript-card test helpers into one `tool_card_state` (4,268 → 4,263 tests) (#671, part 2).
+- Drop private cache-field asserts from `src/tui` transcript tests where another check in the same test already covers the outcome (visible label or row changes, or rebuild counters). Width-cache, rebuild and animation-reuse guards stay. Line coverage unchanged at 88.19% (#671, part 4).
 
 ### Documentation
 
