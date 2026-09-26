@@ -847,7 +847,7 @@ mod disabled_tool_tests {
 
         let too_long = format!(
             "mcp__server__{}",
-            "x".repeat(crate::mcp::manager::MCP_QUALIFIED_NAME_MAX_BYTES)
+            "x".repeat(crate::mcp::names::MCP_QUALIFIED_NAME_MAX_BYTES)
         );
         let error = ToolRuntime::canonical_disabled_key(&too_long)
             .expect_err("qualified MCP name over the byte cap should be rejected")
