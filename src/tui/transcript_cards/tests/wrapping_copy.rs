@@ -247,6 +247,7 @@ fn visual_lines_have_no_card_border_and_copy_has_no_artifacts_across_widths() {
         let copied = state
             .finish_selection(crate::tui::layout::TuiPane::Transcript, width)
             .expect("copied text");
+        assert!(copied.contains("User: "), "width {width}: {copied}");
         assert!(copied.contains("hello compact copy"));
         assert!(copied.contains("plain assistant answer"));
         for border in ['┌', '┐', '└', '┘', '│', '─'] {
