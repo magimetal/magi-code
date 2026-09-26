@@ -994,22 +994,6 @@ fn validate_image_magic_bytes_for_path(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn media_type_for_path(path: &Path) -> anyhow::Result<&'static str> {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "png" => Ok("image/png"),
-        "jpg" | "jpeg" => Ok("image/jpeg"),
-        "gif" => Ok("image/gif"),
-        "webp" => Ok("image/webp"),
-        _ => anyhow::bail!("unsupported image type; expected png, jpg, jpeg, gif, or webp"),
-    }
-}
-
 fn parse_openai_compatible_response(value: &Value) -> anyhow::Result<String> {
     let text = value
         .pointer("/choices/0/message/content")
@@ -1240,6 +1224,10 @@ mod tests {
             r#"{{"https://api.openai.com/auth.chatgpt_account_id":"{account_id}"}}"#
         ));
         format!("{header}.{payload}.")
+    }
+
+    fn media_type_for_path(path: &Path) -> anyhow::Result<&'static str> {
+        image_format_for_path(path).map(|format| format.media_type())
     }
 
     #[test]
