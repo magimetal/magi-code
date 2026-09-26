@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, PoisonError},
 };
 
 #[cfg(unix)]
@@ -153,7 +153,10 @@ impl Drop for HookPayloadArtifacts {
     fn drop(&mut self) {
         for path in &self.cleanup_paths {
             if let Some(warning) = cleanup_payload_ref_path(path) {
-                self.cleanup_warnings.lock().unwrap().push(warning);
+                self.cleanup_warnings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(warning);
             }
         }
     }
@@ -180,7 +183,7 @@ pub(super) fn cleanup_payload_ref_path(path: &Path) -> Option<String> {
 pub(super) fn drain_payload_cleanup_warnings(
     warnings: &Arc<std::sync::Mutex<Vec<String>>>,
 ) -> Vec<String> {
-    std::mem::take(&mut *warnings.lock().unwrap())
+    std::mem::take(&mut *warnings.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 #[derive(Serialize)]
@@ -398,7 +401,10 @@ impl HookRuntime {
                 });
             }
             if let Some(warning) = cleanup_payload_ref_path(&path) {
-                cleanup_warnings.lock().unwrap().push(warning);
+                cleanup_warnings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(warning);
             }
         }
 

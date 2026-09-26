@@ -836,7 +836,7 @@ impl MissionControlState {
                 .is_some_and(|entry| entry.kind().is_thinking())
             {
                 if let Some(entry) = self.transcript.get_mut(index) {
-                    *entry = final_entry.clone();
+                    *entry = final_entry;
                 }
                 self.active_thinking_transcript_index = None;
                 self.invalidate_transcript_entry_cache(index);
@@ -848,7 +848,7 @@ impl MissionControlState {
             && let Some(entry) = self.transcript.get_mut(index)
             && entry.kind().is_thinking()
         {
-            *entry = final_entry.clone();
+            *entry = final_entry;
             if let Some(identity_key) = identity_key.as_ref() {
                 self.thinking_transcript_identities
                     .insert(identity_key.clone(), index);
@@ -864,7 +864,7 @@ impl MissionControlState {
             })
         {
             if let Some(entry) = self.transcript.get_mut(index) {
-                *entry = final_entry.clone();
+                *entry = final_entry;
             }
             if let Some(identity_key) = identity_key.as_ref() {
                 self.thinking_transcript_identities

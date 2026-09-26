@@ -13,6 +13,10 @@ use std::{
 const MAX_HEADERS: usize = 32 * 1024;
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
+// Relay polling is kept deliberately (issue #659): accept/finish add at most
+// ~100ms each per generation, and blocking writes inside `block_on` stall
+// cancellation by at most one write timeout because `write_all_cancellable`
+// re-checks cancellation. Revisit if admission latency is measured as material.
 const SOCKET_POLL: Duration = Duration::from_millis(100);
 const REQUEST_DEADLINE: Duration = Duration::from_secs(300);
 

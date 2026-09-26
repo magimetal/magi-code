@@ -265,16 +265,18 @@ impl MissionControlApp {
         for worker in std::mem::take(&mut self.theme_workers) {
             // Catalogs only read files. Bound shutdown even if a filesystem read
             // stalls; persistence writes must finish before their owner exits.
-            if worker.kind == ThemeWorkerKind::Catalog {
-                let deadline = Instant::now() + Duration::from_millis(100);
-                while !worker.handle.is_finished() && Instant::now() < deadline {
-                    thread::sleep(Duration::from_millis(1));
+            let joined = if worker.kind == ThemeWorkerKind::Catalog {
+                match crate::thread_join::join_with_timeout(
+                    worker.handle,
+                    Duration::from_millis(100),
+                ) {
+                    Ok(joined) => joined,
+                    Err(_detached) => continue,
                 }
-                if !worker.handle.is_finished() {
-                    continue;
-                }
-            }
-            match worker.handle.join() {
+            } else {
+                worker.handle.join()
+            };
+            match joined {
                 Ok(ThemeWorkerResult::Saved {
                     result: Err(error), ..
                 }) => errors.push(error),

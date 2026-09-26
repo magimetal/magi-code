@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop session event creation from stalling on a slow or hung `git`: the worktree scope cache no longer holds its lock while running `git`, and a panic while holding it no longer makes later events panic.
+- Hook payload cleanup no longer panics on a poisoned lock, which could abort the process during unwinding.
+
+### Changed
+
+- Internal cleanup with no change in behavior: one shared join-with-timeout helper replaces about a dozen copied polling loops in provider and Mission Control shutdown code; removed three redundant transcript entry clones. Claude relay polling is kept as is, with the reason noted in code.
+
 ## [0.91.0] - 2026-09-25
 
 ### Added
