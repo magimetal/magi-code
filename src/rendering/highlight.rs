@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "reports worker highlighting cost on repository source fixtures"]
+    #[ignore = "reports worker highlighting cost on repository source fixtures; run with --release --ignored --nocapture"]
     fn profile_source_highlighting() {
         for pass in ["cold", "warm"] {
             for (language, source) in [

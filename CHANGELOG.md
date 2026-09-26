@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Rename 9 large `mod.rs` files outside `src/tui` (`agent`, `providers/stream`, `shell`, `model_catalog`, `skills`, `cli`, `commands`, `config`, `instructions`) to `foo.rs` + `foo/` style, remove the now-empty `src/skills/` folder, and update `mod.rs` references in agent guides and feature docs (#675, part 2).
 - Rename 7 large `mod.rs` files in `src/tui` (`tui`, `tui/input`, `tui/state`, `tui/controller/app`, `tui/render`, `tui/render/modals`, `tui/events`) to `foo.rs` + `foo/` style and update `mod.rs` references in agent guides, feature docs, site docs and skills. No `mod.rs` files remain under `src/` (#675, part 3).
 - Enable `clippy::mod_module_files` in `Cargo.toml` so new `mod.rs` files fail the clippy gate (#675, part 5).
+- Every `#[ignore]` test reason now says how to run it: 6 reasons (TypeSafe live score, source highlighting profile, mixed activity render profile, u16 prompt viewport, streaming viewport workload, text modal workload) gained run instructions (#671, part 1).
 
 ### Documentation
 

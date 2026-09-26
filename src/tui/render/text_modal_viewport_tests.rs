@@ -416,7 +416,7 @@ fn text_modal_end_preserves_u16_document_height_clamp() {
 }
 
 #[test]
-#[ignore = "manual modal scrolling workload; not physical terminal latency"]
+#[ignore = "manual modal scrolling workload, not physical terminal latency; run with --release --ignored --nocapture"]
 fn text_modal_large_document_workload() {
     let text = large_text("system-prompt").repeat(4);
     let scroll = RefCell::new(ScrollViewState::default());

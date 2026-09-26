@@ -315,7 +315,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires TYPESAFE_API_KEY and live TypeSafe API"]
+    #[ignore = "requires TYPESAFE_API_KEY and live TypeSafe API; run with TYPESAFE_API_KEY set and --ignored"]
     fn live_jev_score_returns_valid_distribution() {
         let answer = TypeSafeClient::from_environment()
             .unwrap()

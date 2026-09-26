@@ -262,7 +262,7 @@ fn run_mixed_profiles(source: &'static str, mut make_state: impl FnMut() -> Miss
 }
 
 #[test]
-#[ignore = "synthetic in-memory render profile; not disk-history hydration"]
+#[ignore = "synthetic in-memory render profile, not disk-history hydration; run with --release --ignored --nocapture"]
 fn profile_mixed_massive_activity_render() {
     run_mixed_profiles(
         "synthetic_in_memory_bypasses_session_loader",
