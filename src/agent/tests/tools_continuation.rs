@@ -910,46 +910,31 @@ fn recovery_classifies_raw_request_not_effective_prompt() {
 }
 
 #[test]
-fn completion_consistency_requires_a_configured_tool_runtime() {
-    const RESPONSE: &str = "I'll run a live smoke test of every tool I have.";
-
-    let provider = ScriptedProvider::new(vec![text_done(RESPONSE), text_done("unused")]);
-    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
-
-    let output = agent
-        .run_print_with_tools_streaming_output(
-            &provider,
+fn completion_recovery_requires_a_configured_tool_runtime() {
+    for (prompt, response) in [
+        (
             "So a live smoke test of all of your tools please",
-            None,
-            None,
-            Path::new("."),
-            None,
-        )
-        .unwrap();
+            "I'll run a live smoke test of every tool I have.",
+        ),
+        ("invoke the tools", "I'll invoke tool X now."),
+    ] {
+        let provider = ScriptedProvider::new(vec![text_done(response), text_done("unused")]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
-    assert_eq!(output.text, RESPONSE);
-    assert_eq!(provider.requests().len(), 1);
-}
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                prompt,
+                None,
+                None,
+                Path::new("."),
+                None,
+            )
+            .unwrap();
 
-#[test]
-fn narrow_completion_recovery_also_requires_a_configured_tool_runtime() {
-    const RESPONSE: &str = "I'll invoke tool X now.";
-    let provider = ScriptedProvider::new(vec![text_done(RESPONSE), text_done("unused")]);
-    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
-
-    let output = agent
-        .run_print_with_tools_streaming_output(
-            &provider,
-            "invoke the tools",
-            None,
-            None,
-            Path::new("."),
-            None,
-        )
-        .unwrap();
-
-    assert_eq!(output.text, RESPONSE);
-    assert_eq!(provider.requests().len(), 1);
+        assert_eq!(output.text, response);
+        assert_eq!(provider.requests().len(), 1);
+    }
 }
 
 #[test]
