@@ -213,7 +213,6 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(slash_names, registry_names);
-        assert!(slash_names.contains(&"prune-sessions"));
         assert_eq!(
             names,
             vec![
@@ -247,14 +246,6 @@ mod tests {
                 "diff-changes"
             ]
         );
-        assert!(names.contains(&"changes"));
-        assert!(names.contains(&"rewind"));
-        assert!(names.contains(&"model"));
-        assert!(!names.contains(&"setmodel"));
-        assert!(names.contains(&"mcp"));
-        assert!(names.contains(&"login"));
-        assert!(names.contains(&"sessions"));
-        assert!(names.contains(&"system-prompt"));
         assert!(candidates.iter().any(|candidate| {
             candidate.kind == state::AutocompleteKind::ContextInjection
                 && candidate.name == "git-status"

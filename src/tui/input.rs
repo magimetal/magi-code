@@ -566,9 +566,6 @@ pub(crate) fn help_text() -> &'static str {
 }
 
 #[cfg(test)]
-use self::keybindings::default_keybindings;
-
-#[cfg(test)]
 pub(crate) fn handle_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
     handle_key_with_viewport(key, state, None, &[])
 }

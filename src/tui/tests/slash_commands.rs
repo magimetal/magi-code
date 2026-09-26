@@ -2,9 +2,6 @@ use super::support::*;
 use super::*;
 use crate::commands::BuiltInCommand;
 use crate::output::ActivityStatus;
-use crate::tui::input::submit_command::{
-    is_new_session_command, is_quit_command, slash_command_token, unsupported_slash_command,
-};
 
 #[test]
 fn summary_commands_remain_local_during_primary_run() {
@@ -32,18 +29,33 @@ fn summary_commands_remain_local_during_primary_run() {
 
 #[test]
 fn slash_command_recognizers_use_command_token_after_trim() {
-    assert_eq!(slash_command_token("/new"), Some("/new"));
-    assert_eq!(slash_command_token("  /new please  "), Some("/new"));
-    assert_eq!(slash_command_token("/new\ntext"), Some("/new"));
-    assert_eq!(slash_command_token("not /new"), None);
-    assert!(is_new_session_command("/new"));
-    assert!(is_new_session_command("  /new  "));
-    assert!(is_new_session_command("/new please"));
-    assert!(is_new_session_command("/new\ntext"));
-    assert!(!is_new_session_command("/new-session"));
-    assert!(!is_new_session_command("/model"));
-    assert!(is_quit_command(" /quit "));
-    assert!(is_quit_command(" /quit now "));
+    let registry = CommandRegistry::mvp();
+    for prompt in ["/new", "  /new  ", "  /new please  ", "/new\ntext"] {
+        assert_eq!(
+            tui_submit_command(prompt, &registry),
+            TuiSubmitCommand::New,
+            "{prompt}"
+        );
+    }
+    assert_eq!(
+        tui_submit_command("not /new", &registry),
+        TuiSubmitCommand::None
+    );
+    assert_eq!(
+        tui_submit_command("/new-session", &registry),
+        TuiSubmitCommand::Unsupported("/new-session")
+    );
+    assert_eq!(
+        tui_submit_command("/model", &registry),
+        TuiSubmitCommand::Model(None)
+    );
+    for prompt in [" /quit ", " /quit now "] {
+        assert_eq!(
+            tui_submit_command(prompt, &registry),
+            TuiSubmitCommand::Quit,
+            "{prompt}"
+        );
+    }
 }
 
 #[test]
@@ -68,7 +80,6 @@ fn prune_sessions_tui_command_captures_args_and_requires_idle() {
 fn unsupported_slash_command_recognizer_treats_all_builtins_as_supported() {
     for command in BuiltInCommand::ALL {
         let prompt = format!(" /{} ignored ", command.name());
-        assert_eq!(unsupported_slash_command(&prompt), None, "{prompt}");
         assert!(
             !matches!(
                 tui_submit_command(&prompt, &CommandRegistry::mvp()),
@@ -81,17 +92,23 @@ fn unsupported_slash_command_recognizer_treats_all_builtins_as_supported() {
 
 #[test]
 fn unsupported_slash_command_recognizer_reports_unknown_tokens_only() {
+    let registry = CommandRegistry::mvp();
     assert_eq!(
-        unsupported_slash_command("/skill:review"),
-        Some("/skill:review")
+        tui_submit_command("/skill:review", &registry),
+        TuiSubmitCommand::Unsupported("/skill:review")
     );
     assert_eq!(
-        unsupported_slash_command("  /missing arg  "),
-        Some("/missing")
+        tui_submit_command("  /missing arg  ", &registry),
+        TuiSubmitCommand::Unsupported("/missing")
     );
-    assert_eq!(unsupported_slash_command("/new"), None);
-    assert_eq!(unsupported_slash_command("/system-prompt"), None);
-    assert_eq!(unsupported_slash_command("hello"), None);
+    assert_eq!(
+        tui_submit_command("/system-prompt", &registry),
+        TuiSubmitCommand::SystemPrompt
+    );
+    assert_eq!(
+        tui_submit_command("hello", &registry),
+        TuiSubmitCommand::None
+    );
 }
 
 #[test]

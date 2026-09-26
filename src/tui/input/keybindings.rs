@@ -99,7 +99,7 @@ pub(crate) struct KeyBinding {
     pub(crate) description: &'static str,
 }
 
-const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
+pub(super) const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
     KeyBinding {
         action: KeyCommand::ToggleSummary,
         context: KeyContext::Summary,
@@ -549,11 +549,6 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
     },
 ];
 
-#[cfg(test)]
-pub(super) fn default_keybindings() -> &'static [KeyBinding] {
-    DEFAULT_KEYBINDINGS
-}
-
 fn bracketed_label(label: &str) -> String {
     format!("[{label}]")
 }
@@ -670,7 +665,7 @@ mod tests {
     fn right_column_binding_is_global_and_unique() {
         let key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT);
         assert_eq!(
-            default_keybindings()
+            DEFAULT_KEYBINDINGS
                 .iter()
                 .filter(|binding| binding.action == KeyCommand::ToggleActivityColumn)
                 .count(),
@@ -720,7 +715,7 @@ mod tests {
     fn reasoning_level_binding_is_global_and_unique() {
         let key = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT);
         assert_eq!(
-            default_keybindings()
+            DEFAULT_KEYBINDINGS
                 .iter()
                 .filter(|binding| binding.action == KeyCommand::CycleThinkingLevel)
                 .count(),
