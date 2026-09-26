@@ -1,6 +1,4 @@
 use super::*;
-use crate::skills::{SkillDiscovery, load_skill_descriptor};
-use std::collections::BTreeMap;
 
 #[test]
 fn read_supports_line_selectors_and_rejects_escape() {
@@ -179,30 +177,6 @@ fn read_multi_file_preserves_successes_and_reports_file_errors() {
 }
 
 #[test]
-fn read_multi_file_uses_existing_absolute_path_policy_per_file() {
-    let (temp, _runtime) = runtime();
-    let outside = TempDir::new().unwrap();
-    let outside_file = outside.path().join("outside.txt");
-    fs::write(&outside_file, "outside").unwrap();
-
-    let restricted = ToolRuntime::new_with_settings(
-        temp.path(),
-        ToolSettings {
-            read: ReadToolSettings {
-                absolute_paths: false,
-            },
-            ..ToolSettings::default()
-        },
-    )
-    .unwrap();
-    let result = restricted.dispatch("read", json!({"paths":[outside_file]}));
-
-    assert!(!result.success);
-    assert!(result.content.contains("ERROR:"), "{}", result.content);
-    assert!(result.content.contains("escapes cwd"), "{}", result.content);
-}
-
-#[test]
 fn read_multi_file_reports_oversized_file_without_hiding_other_files() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("ok.txt"), "ok").unwrap();
@@ -325,6 +299,7 @@ fn read_allows_absolute_paths_by_default_and_can_disable_them() {
         json!({"paths": [outside.path().join("outside.txt")]}),
     );
     assert!(!blocked.success);
+    assert!(blocked.content.contains("ERROR:"), "{}", blocked.content);
     assert!(
         blocked.content.contains("escapes cwd"),
         "{}",
@@ -343,21 +318,6 @@ fn read_rejects_oversized_files() {
     let result = runtime.dispatch("read", json!({"path":"big.txt"}));
     assert!(!result.success);
     assert!(result.content.contains("read limit"), "{}", result.content);
-}
-
-fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime {
-    let skill_dir = temp.path().join("skills").join(name);
-    fs::create_dir_all(&skill_dir).unwrap();
-    fs::write(skill_dir.join("SKILL.md"), content).unwrap();
-    let skill = load_skill_descriptor(&skill_dir.join("SKILL.md")).unwrap();
-    let mut skills = BTreeMap::new();
-    skills.insert(name.to_string(), skill);
-    ToolRuntime::new(temp.path())
-        .unwrap()
-        .with_skills(&SkillDiscovery {
-            skills,
-            diagnostics: Vec::new(),
-        })
 }
 
 #[test]

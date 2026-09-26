@@ -236,25 +236,10 @@ mod tests {
     use super::*;
     use crate::{
         skills::{SkillDiscovery, load_skill_descriptor},
-        tools::ToolRuntime,
+        tools::{ToolRuntime, tests::runtime_with_skill},
     };
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use tempfile::TempDir;
-
-    fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime {
-        let skill_dir = temp.path().join("skills").join(name);
-        fs::create_dir_all(&skill_dir).unwrap();
-        fs::write(skill_dir.join("SKILL.md"), content).unwrap();
-        let skill = load_skill_descriptor(&skill_dir.join("SKILL.md")).unwrap();
-        let mut skills = BTreeMap::new();
-        skills.insert(name.to_string(), skill);
-        ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_skills(&SkillDiscovery {
-                skills,
-                diagnostics: Vec::new(),
-            })
-    }
 
     #[test]
     fn skill_helper_loads_markdown_and_reference() {
@@ -430,50 +415,6 @@ mod tests {
                 "expected {expected:?} for {reference:?}, got {error}"
             );
         }
-    }
-
-    #[test]
-    fn skill_helper_rejects_oversized_and_non_utf8_targets() {
-        let temp = TempDir::new().unwrap();
-        let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
-        let skill_dir = temp.path().join("skills/test");
-
-        fs::write(
-            skill_dir.join("big.txt"),
-            vec![b'x'; FILE_READ_MAX_BYTES as usize + 1],
-        )
-        .unwrap();
-        let error = runtime
-            .load_skill_reference("test", "big.txt")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("skill read limit"));
-
-        fs::write(skill_dir.join("bad.bin"), [0xff]).unwrap();
-        let error = runtime
-            .load_skill_reference("test", "bad.bin")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("UTF-8"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn skill_helper_rejects_symlink_escape() {
-        use std::os::unix::fs::symlink;
-
-        let temp = TempDir::new().unwrap();
-        let outside = TempDir::new().unwrap();
-        fs::write(outside.path().join("outside.md"), "outside").unwrap();
-        let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
-        let skill_dir = temp.path().join("skills/test");
-        symlink(outside.path().join("outside.md"), skill_dir.join("link.md")).unwrap();
-
-        let error = runtime
-            .load_skill_reference("test", "link.md")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("escapes the selected skill directory"));
     }
 
     #[test]

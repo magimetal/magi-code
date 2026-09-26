@@ -48,20 +48,6 @@ impl HashlineSnapshotStore {
         self.snapshots_by_path.values().map(Vec::len).sum()
     }
 
-    #[cfg(test)]
-    pub fn with_limits(
-        max_paths: usize,
-        max_versions_per_path: usize,
-        max_total_bytes: usize,
-    ) -> Self {
-        Self {
-            max_paths,
-            max_versions_per_path,
-            max_total_bytes,
-            ..Self::default()
-        }
-    }
-
     pub fn record(
         &mut self,
         path: impl Into<PathBuf>,
@@ -206,11 +192,6 @@ impl HashlineSnapshotStore {
         }
     }
 
-    #[cfg(test)]
-    fn total_text_bytes(&self) -> usize {
-        self.total_text_bytes
-    }
-
     fn remove_path_metadata(&mut self, path: &Path) {
         let Some(history) = self.snapshots_by_path.get(path) else {
             return;
@@ -254,7 +235,20 @@ mod tests {
             .flatten()
             .map(|snapshot| snapshot.text.len())
             .sum();
-        assert_eq!(store.total_text_bytes(), expected);
+        assert_eq!(store.total_text_bytes, expected);
+    }
+
+    fn store_with_limits(
+        max_paths: usize,
+        max_versions_per_path: usize,
+        max_total_bytes: usize,
+    ) -> HashlineSnapshotStore {
+        HashlineSnapshotStore {
+            max_paths,
+            max_versions_per_path,
+            max_total_bytes,
+            ..HashlineSnapshotStore::default()
+        }
     }
 
     #[test]
@@ -297,7 +291,7 @@ mod tests {
 
     #[test]
     fn record_retains_bounded_versions_and_paths() {
-        let mut store = HashlineSnapshotStore::with_limits(2, 2, usize::MAX);
+        let mut store = store_with_limits(2, 2, usize::MAX);
         store.record("a.txt", "a1", []);
         store.record("a.txt", "a2", []);
         store.record("a.txt", "a3", []);
@@ -310,16 +304,16 @@ mod tests {
 
     #[test]
     fn record_evicts_cold_paths_to_total_byte_limit() {
-        let mut store = HashlineSnapshotStore::with_limits(30, 4, 3);
+        let mut store = store_with_limits(30, 4, 3);
         store.record("a.txt", "aaa", []);
         store.record("b.txt", "bbb", []);
-        assert!(store.total_text_bytes() <= 3);
+        assert!(store.total_text_bytes <= 3);
         assert_accounting(&store);
     }
 
     #[test]
     fn seen_lines_refreshes_recency_for_eviction() {
-        let mut store = HashlineSnapshotStore::with_limits(2, 4, usize::MAX);
+        let mut store = store_with_limits(2, 4, usize::MAX);
         let a_hash = store.record("a.txt", "a", []);
         let b_hash = store.record("b.txt", "b", []);
         store.record_seen_lines(Path::new("a.txt"), &a_hash, [1]);
@@ -331,7 +325,7 @@ mod tests {
 
     #[test]
     fn relocate_merges_dedupes_and_truncates_accounting() {
-        let mut store = HashlineSnapshotStore::with_limits(30, 2, usize::MAX);
+        let mut store = store_with_limits(30, 2, usize::MAX);
         let source_hash = store.record("source", "same", []);
         store.record("source", "old", []);
         store.record("destination", "same", []);
@@ -348,10 +342,10 @@ mod tests {
 
     #[test]
     fn missing_relocate_preserves_destination_accounting() {
-        let mut store = HashlineSnapshotStore::with_limits(30, 4, usize::MAX);
+        let mut store = store_with_limits(30, 4, usize::MAX);
         let hash = store.record("destination", "value", []);
         store.relocate(Path::new("missing"), PathBuf::from("destination"));
-        assert_eq!(store.total_text_bytes(), "value".len());
+        assert_eq!(store.total_text_bytes, "value".len());
         assert!(
             store
                 .find_by_hash(Path::new("destination"), &hash)

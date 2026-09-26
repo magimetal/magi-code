@@ -33,15 +33,6 @@ impl P4Environment {
         )
     }
 
-    #[cfg(test)]
-    fn with_windows_vars(vars: impl IntoIterator<Item = (String, String)>) -> Self {
-        Self::from_vars(
-            vars.into_iter()
-                .map(|(key, value)| (key.into(), value.into())),
-            true,
-        )
-    }
-
     fn from_vars(
         vars: impl IntoIterator<Item = (OsString, OsString)>,
         case_insensitive: bool,
@@ -670,10 +661,13 @@ mod tests {
 
     #[test]
     fn windows_environment_names_and_user_profile_expansion_are_case_insensitive() {
-        let environment = P4Environment::with_windows_vars([
-            ("p4ignore".into(), "%UserProfile%\\rules.ignore".into()),
-            ("userprofile".into(), "C:\\Users\\tester".into()),
-        ]);
+        let environment = P4Environment::from_vars(
+            [
+                ("p4ignore".into(), "%UserProfile%\\rules.ignore".into()),
+                ("userprofile".into(), "C:\\Users\\tester".into()),
+            ],
+            true,
+        );
         assert_eq!(
             environment.string("P4IGNORE"),
             Some("%UserProfile%\\rules.ignore".into())

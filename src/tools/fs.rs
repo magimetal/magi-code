@@ -531,16 +531,6 @@ impl ToolRuntime {
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn write_file(
-        &self,
-        args: WriteArgs,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<ToolResult> {
-        self.write_file_outcome(args, cancellation)
-            .map(|outcome| outcome.result)
-    }
-
     pub(super) fn write_file_outcome(
         &self,
         args: WriteArgs,
@@ -933,6 +923,17 @@ mod tests {
             }))
             .unwrap();
         runtime
+    }
+
+    impl ToolRuntime {
+        fn write_file(
+            &self,
+            args: WriteArgs,
+            cancellation: &AgentCancellation,
+        ) -> anyhow::Result<ToolResult> {
+            self.write_file_outcome(args, cancellation)
+                .map(|outcome| outcome.result)
+        }
     }
 
     #[test]

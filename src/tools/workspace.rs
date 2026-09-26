@@ -74,26 +74,6 @@ impl WorkspaceWalker {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn visit_entries<F>(
-        &self,
-        options: WorkspaceWalkOptions<'_>,
-        cancellation: Option<&AgentCancellation>,
-        visitor: F,
-    ) -> anyhow::Result<()>
-    where
-        F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
-    {
-        let _ = self.visit_entries_with_environment(
-            options,
-            cancellation,
-            &P4Environment::process(),
-            false,
-            visitor,
-        )?;
-        Ok(())
-    }
-
     pub(super) fn visit_sorted_files_with_diagnostics<F>(
         &self,
         options: WorkspaceWalkOptions<'_>,
@@ -442,6 +422,24 @@ mod tests {
         names
     }
 
+    fn visit_entries<F>(
+        walker: &WorkspaceWalker,
+        options: WorkspaceWalkOptions<'_>,
+        visitor: F,
+    ) -> anyhow::Result<()>
+    where
+        F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
+    {
+        walker.visit_entries_with_environment(
+            options,
+            None,
+            &P4Environment::process(),
+            false,
+            visitor,
+        )?;
+        Ok(())
+    }
+
     #[test]
     fn autocomplete_file_paths_apply_configured_perforce_rules_and_negations() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -589,39 +587,37 @@ mod tests {
         fs::create_dir(temp.path().join("node_modules")).unwrap();
         fs::write(temp.path().join("node_modules/visible.txt"), "shown").unwrap();
         let mut target_only = Vec::new();
-        WorkspaceWalker::default()
-            .visit_entries(
-                WorkspaceWalkOptions {
-                    root: temp.path(),
-                    skip_dirs: &["target"],
-                    cancel_interval: 32,
-                },
-                None,
-                |path, _| {
-                    target_only.push(path.to_path_buf());
-                    Ok(true)
-                },
-            )
-            .unwrap();
+        visit_entries(
+            &WorkspaceWalker::default(),
+            WorkspaceWalkOptions {
+                root: temp.path(),
+                skip_dirs: &["target"],
+                cancel_interval: 32,
+            },
+            |path, _| {
+                target_only.push(path.to_path_buf());
+                Ok(true)
+            },
+        )
+        .unwrap();
         let target_names = names(&target_only);
         assert!(!target_names.contains(&"hidden.txt".to_string()));
         assert!(target_names.contains(&"visible.txt".to_string()));
 
         let mut both = Vec::new();
-        WorkspaceWalker::default()
-            .visit_entries(
-                WorkspaceWalkOptions {
-                    root: temp.path(),
-                    skip_dirs: &["target", "node_modules"],
-                    cancel_interval: 32,
-                },
-                None,
-                |path, _| {
-                    both.push(path.to_path_buf());
-                    Ok(true)
-                },
-            )
-            .unwrap();
+        visit_entries(
+            &WorkspaceWalker::default(),
+            WorkspaceWalkOptions {
+                root: temp.path(),
+                skip_dirs: &["target", "node_modules"],
+                cancel_interval: 32,
+            },
+            |path, _| {
+                both.push(path.to_path_buf());
+                Ok(true)
+            },
+        )
+        .unwrap();
         let names = names(&both);
         assert!(!names.contains(&"hidden.txt".to_string()));
         assert!(!names.contains(&"visible.txt".to_string()));

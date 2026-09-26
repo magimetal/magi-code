@@ -994,22 +994,6 @@ fn validate_image_magic_bytes_for_path(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn media_type_for_path(path: &Path) -> anyhow::Result<&'static str> {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "png" => Ok("image/png"),
-        "jpg" | "jpeg" => Ok("image/jpeg"),
-        "gif" => Ok("image/gif"),
-        "webp" => Ok("image/webp"),
-        _ => anyhow::bail!("unsupported image type; expected png, jpg, jpeg, gif, or webp"),
-    }
-}
-
 fn parse_openai_compatible_response(value: &Value) -> anyhow::Result<String> {
     let text = value
         .pointer("/choices/0/message/content")
@@ -1242,6 +1226,10 @@ mod tests {
         format!("{header}.{payload}.")
     }
 
+    fn media_type_for_path(path: &Path) -> anyhow::Result<&'static str> {
+        image_format_for_path(path).map(|format| format.media_type())
+    }
+
     #[test]
     fn media_type_maps_supported_extensions_case_insensitive() {
         assert_eq!(
@@ -1289,14 +1277,6 @@ mod tests {
         let result = validate_image_magic_bytes_for_path(&path, &bytes, format);
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("does not match"));
-    }
-
-    #[test]
-    fn truncated_output_respects_max_bytes_including_marker() {
-        let long = "x".repeat(VIEW_IMAGE_RESPONSE_MAX_BYTES + 1000);
-        let (result, truncated) = truncate_utf8_response(&long);
-        assert!(truncated);
-        assert!(result.len() <= VIEW_IMAGE_RESPONSE_MAX_BYTES);
     }
 
     #[test]
@@ -1380,12 +1360,15 @@ mod tests {
     }
 
     #[test]
-    fn truncates_at_utf8_boundary() {
-        let text = format!("{}☃", "a".repeat(VIEW_IMAGE_RESPONSE_MAX_BYTES));
+    fn truncation_backs_off_to_utf8_boundary_and_fits_marker_within_cap() {
+        const MARKER: &str = "\n\n[view_image response truncated at 65536 bytes]";
+        let cap = VIEW_IMAGE_RESPONSE_MAX_BYTES - MARKER.len();
+        // The 3-byte snowman starts one byte before the cut, so the cut must move back.
+        let text = format!("{}☃{}", "a".repeat(cap - 1), "b".repeat(1000));
         let (truncated, was_truncated) = truncate_utf8_response(&text);
         assert!(was_truncated);
-        assert!(truncated.contains("[view_image response truncated at 65536 bytes]"));
-        assert!(truncated.is_char_boundary(VIEW_IMAGE_RESPONSE_MAX_BYTES));
+        assert!(truncated.len() <= VIEW_IMAGE_RESPONSE_MAX_BYTES);
+        assert_eq!(truncated, format!("{}{MARKER}", "a".repeat(cap - 1)));
     }
 
     #[test]
@@ -1957,22 +1940,6 @@ mod tests {
         assert!(!surfaces.contains("data:image"), "{surfaces}");
         assert!(!surfaces.contains("YWJj"), "{surfaces}");
         assert!(!surfaces.contains("messages"), "{surfaces}");
-    }
-
-    #[test]
-    fn serialized_result_display_and_hook_like_payloads_do_not_contain_image_bytes() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let image = write_image(&temp, "image.png", PNG_BYTES);
-        let runtime = runtime(&temp, "local-vision", 1024);
-        let fake = FakeVisionHttpClient::with_response(openai_response("answer"));
-        let result = runtime
-            .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
-            .unwrap();
-        let hook_like_payload = json!({"tool":"view_image","result":result});
-        let text = hook_like_payload.to_string();
-        assert!(!text.contains("data:image"), "{text}");
-        assert!(!text.contains("iVBORw0KGgo="), "{text}");
-        assert!(!text.contains("messages"), "{text}");
     }
 
     #[test]
