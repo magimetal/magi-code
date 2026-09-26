@@ -4,7 +4,7 @@ use super::{
     HOOK_SCHEMA, HOOK_SCHEMA_VERSION, HookAction, HookContextInjectionRecord,
     HookContextInjectionRecordInput, HookContextInjectionStatus, HookDiagnostic,
     HookFailureCategory, HookPathPolicies, HookPhase, HookRuntime, MAX_AFFECTED_PATHS,
-    affected_paths_for_call, build_payload, hook_activity_metadata, parse_provider_context_stdout,
+    affected_paths_for_call, hook_activity_metadata, parse_provider_context_stdout,
     payload_ref_root,
 };
 use crate::providers::{ChatMessage, ProviderConversationItem, ToolCall};
@@ -43,6 +43,21 @@ fn call(name: &str, arguments: Value) -> ToolCall {
         name: name.to_string(),
         arguments,
     }
+}
+
+fn build_payload(
+    cwd: &Path,
+    phase: HookPhase,
+    hook: &HookDefinition,
+    call: &ToolCall,
+    result: Option<&crate::tools::ToolResult>,
+    settings: &HookSettings,
+) -> Value {
+    let runtime = HookRuntime::new(cwd, settings.clone(), false).unwrap();
+    let artifacts = runtime
+        .build_payload(phase, hook, 0, call, result, None)
+        .unwrap();
+    serde_json::from_str(&artifacts.stdin_json).unwrap()
 }
 
 fn affected_path_values(

@@ -508,34 +508,6 @@ fn hardened_payload_ref_dir(path: &Path, label: &str) -> anyhow::Result<PathBuf>
     Ok(canonical)
 }
 
-#[cfg(test)]
-pub(super) fn build_payload(
-    cwd: &Path,
-    phase: HookPhase,
-    hook: &HookDefinition,
-    call: &ToolCall,
-    result: Option<&ToolResult>,
-    settings: &crate::config::HookSettings,
-) -> Value {
-    let payload_mode = hook.payload.unwrap_or(settings.payload);
-    let request = request_payload(payload_mode, call);
-    let result_payload = result.map(|result| result_payload(payload_mode, result));
-    envelope_value(EnvelopeValueInput {
-        phase,
-        hook,
-        hook_index: 0,
-        call,
-        context: &context_envelope(cwd, None),
-        affected_paths: &affected_paths_for_call(cwd, call, HookPathPolicies::default()),
-        payload_mode,
-        failure_policy: hook.failure_policy.unwrap_or(settings.failure_policy),
-        payload: json!({"inline": true, "status": "inline", "data": payload_body(&request, result_payload.as_ref())}),
-        payload_ref: Value::Null,
-        request,
-        result: result_payload,
-    })
-}
-
 fn request_payload(payload_mode: HookPayloadMode, call: &ToolCall) -> Value {
     match payload_mode {
         HookPayloadMode::Full => call.arguments.clone(),
