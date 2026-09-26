@@ -436,7 +436,7 @@ impl TryFrom<SubagentsArgs> for crate::subagents::SubagentsArgs {
 }
 
 #[cfg(test)]
-mod lsp_arg_tests {
+mod tests {
     use super::*;
 
     #[test]
