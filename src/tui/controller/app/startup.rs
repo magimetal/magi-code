@@ -970,7 +970,9 @@ impl MissionControlApp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{test_app, test_app_with_initial_prompt, test_area, test_paths};
+    use super::super::tests::{
+        test_app, test_app_with_initial_prompt, test_area, test_paths, test_startup_critical,
+    };
     use super::*;
 
     #[test]
@@ -1074,7 +1076,7 @@ mod tests {
         assert_eq!(editor.text(), expected);
         assert_eq!(editor.cursor(), expected.len());
 
-        let exact = "x".repeat(state::MAX_PROMPT_BYTES);
+        let exact = "x".repeat(crate::tui::prompt_editor::MAX_PROMPT_BYTES);
         let mut exact_app = test_app_with_initial_prompt(&temp, sender, Some(exact.clone()));
         assert_eq!(
             exact_app.pending_initial_prompt.as_deref(),
@@ -1086,7 +1088,7 @@ mod tests {
                 .pending_startup_prompt
                 .as_ref()
                 .map(|pending| pending.prompt.len()),
-            Some(state::MAX_PROMPT_BYTES)
+            Some(crate::tui::prompt_editor::MAX_PROMPT_BYTES)
         );
     }
 
@@ -1097,7 +1099,7 @@ mod tests {
         let mut app = test_app_with_initial_prompt(
             &temp,
             sender,
-            Some("x".repeat(state::MAX_PROMPT_BYTES + 1)),
+            Some("x".repeat(crate::tui::prompt_editor::MAX_PROMPT_BYTES + 1)),
         );
 
         assert!(app.pending_initial_prompt.is_none());
@@ -1121,21 +1123,6 @@ mod tests {
         app.fail_startup(&mut ui_state, "critical startup failure");
         assert!(ui_state.status.contains("Mission Control startup failed"));
         assert!(ui_state.status.contains(state::PROMPT_TOO_LARGE_STATUS));
-    }
-
-    fn loaded_critical(_temp: &tempfile::TempDir) -> TuiStartupCritical {
-        TuiStartupCritical {
-            update_restart_history: None,
-            disabled_tools: std::collections::HashSet::new(),
-            disabled_subagent_profiles: std::collections::HashSet::new(),
-            skills: SkillDiscovery::default(),
-            subagent_profile_discovery:
-                crate::subagents::profiles::SubagentProfileDiscovery::default(),
-            primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
-            selected_primary_agent: None,
-            subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
-            mcp: None,
-        }
     }
 
     fn loaded_decorative(_temp: &tempfile::TempDir) -> TuiStartupDecorative {
@@ -1184,7 +1171,7 @@ mod tests {
             &mut ui_state,
             TuiEvent::StartupCriticalLoaded {
                 request_id: 1,
-                result: Box::new(Ok(loaded_critical(&temp))),
+                result: Box::new(Ok(test_startup_critical())),
             },
             &mut result,
         );
@@ -1195,7 +1182,7 @@ mod tests {
             &mut ui_state,
             TuiEvent::StartupCriticalLoaded {
                 request_id: 2,
-                result: Box::new(Ok(loaded_critical(&temp))),
+                result: Box::new(Ok(test_startup_critical())),
             },
             &mut result,
         );
@@ -1469,7 +1456,7 @@ mod tests {
         let mut drain_result = DrainResult::default();
         drain_result
             .startup_critical_loaded
-            .push((1, Ok(loaded_critical(&temp))));
+            .push((1, Ok(test_startup_critical())));
         let mut autocomplete_candidates = Vec::new();
 
         assert!(app.handle_startup_drain(
@@ -1596,7 +1583,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, _receiver) = bounded::<TuiEvent>(4);
         let mut app = test_app(&temp, sender);
-        let mut loaded = loaded_critical(&temp);
+        let mut loaded = test_startup_critical();
         loaded.subagent_card_rows = 12;
         let mut ui_state = state::MissionControlState {
             pending_startup_critical_request_id: Some(1),
@@ -1639,7 +1626,7 @@ mod tests {
             &mut ui_state,
             TuiEvent::StartupCriticalLoaded {
                 request_id: 1,
-                result: Box::new(Ok(loaded_critical(&temp))),
+                result: Box::new(Ok(test_startup_critical())),
             },
             &mut result,
         );
@@ -1663,22 +1650,10 @@ mod tests {
             status: "starting Mission Control…".to_string(),
             ..Default::default()
         };
-        let (sender, receiver) = bounded::<TuiEvent>(1);
 
         draw_initial_frame(&mut terminal, &mut ui_state).unwrap();
 
-        assert!(receiver.try_recv().is_err());
         assert_eq!(ui_state.status, "starting Mission Control…");
-        sender
-            .send(TuiEvent::StartupCriticalLoaded {
-                request_id: 1,
-                result: Box::new(Ok(loaded_critical(&tempfile::TempDir::new().unwrap()))),
-            })
-            .unwrap();
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(TuiEvent::StartupCriticalLoaded { request_id: 1, .. })
-        ));
     }
 
     #[test]
@@ -2155,7 +2130,7 @@ mod tests {
         sender
             .send(TuiEvent::StartupCriticalLoaded {
                 request_id: 1,
-                result: Box::new(Ok(loaded_critical(&temp))),
+                result: Box::new(Ok(test_startup_critical())),
             })
             .unwrap();
 

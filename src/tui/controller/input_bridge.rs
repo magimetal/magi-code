@@ -1046,20 +1046,13 @@ mod tests {
         assert!(
             matches!(&events[..], [TerminalInputEvent::KeyBurst(text)] if text.len() == expected)
         );
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| matches!(event, TerminalInputEvent::KeyBurst(_)))
-                .count(),
-            1
-        );
     }
 
     #[test]
     fn exact_normalized_burst_cap_is_accepted() {
         let observed = Arc::new(Mutex::new(Vec::new()));
         let mut steps = VecDeque::new();
-        for _ in 0..crate::tui::state::MAX_PROMPT_BYTES {
+        for _ in 0..crate::tui::prompt_editor::MAX_PROMPT_BYTES {
             steps.push_back(Ok(Some(key_event('x'))));
         }
         steps.push_back(Err(io::Error::other("done")));
@@ -1067,7 +1060,7 @@ mod tests {
 
         assert!(matches!(
             finished_events(&bridge).as_slice(),
-            [TerminalInputEvent::KeyBurst(text)] if text.len() == crate::tui::state::MAX_PROMPT_BYTES
+            [TerminalInputEvent::KeyBurst(text)] if text.len() == crate::tui::prompt_editor::MAX_PROMPT_BYTES
         ));
     }
 
@@ -1075,7 +1068,7 @@ mod tests {
     fn normalized_burst_over_cap_emits_only_oversized_marker() {
         let observed = Arc::new(Mutex::new(Vec::new()));
         let mut steps = VecDeque::new();
-        for _ in 0..=crate::tui::state::MAX_PROMPT_BYTES {
+        for _ in 0..=crate::tui::prompt_editor::MAX_PROMPT_BYTES {
             steps.push_back(Ok(Some(key_event('x'))));
         }
         steps.push_back(Err(io::Error::other("done")));
@@ -1091,7 +1084,7 @@ mod tests {
     fn oversized_burst_preserves_following_non_text_order() {
         let observed = Arc::new(Mutex::new(Vec::new()));
         let mut steps = VecDeque::new();
-        for _ in 0..(crate::tui::state::MAX_PROMPT_BYTES / 2 + 1) {
+        for _ in 0..(crate::tui::prompt_editor::MAX_PROMPT_BYTES / 2 + 1) {
             steps.push_back(Ok(Some(key_event('é'))));
         }
         steps.push_back(Ok(Some(Event::Resize(100, 30))));

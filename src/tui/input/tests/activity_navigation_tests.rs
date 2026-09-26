@@ -116,7 +116,7 @@ fn changing_activity_selection_resets_detail() {
         });
     }
     state.focus_activity_tree();
-    state.scroll_detail_down();
+    assert!(state.scroll_detail_down_by(1, 1, 80));
     assert_eq!(state.detail_offset(), 1);
 
     assert!(matches!(
@@ -126,7 +126,7 @@ fn changing_activity_selection_resets_detail() {
     assert_eq!(state.selected, 1);
     assert_eq!(state.detail_offset(), 0);
 
-    state.scroll_detail_down();
+    assert!(state.scroll_detail_down_by(1, 1, 80));
     assert!(matches!(
         handle_key(
             modified_key(KeyCode::Char('r'), KeyModifiers::ALT),
@@ -168,7 +168,7 @@ fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
     });
     assert_eq!(state.visible_nodes().len(), 2);
     state.selected = 1;
-    state.scroll_detail_down();
+    assert!(state.scroll_detail_down_by(1, 1, 80));
 
     assert!(matches!(
         handle_key(

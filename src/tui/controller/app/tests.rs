@@ -359,14 +359,17 @@ fn accepted_large_prompt_burst_is_one_undo_step() {
         focus_pane: state::TuiFocusPane::Prompt,
         ..Default::default()
     };
-    let text = "x".repeat(state::MAX_PROMPT_BYTES);
+    let text = "x".repeat(crate::tui::prompt_editor::MAX_PROMPT_BYTES);
     assert!(apply_prompt_key_burst_event(
         TerminalInputEvent::KeyBurst(text.clone()),
         &mut state,
         test_area(),
         &[],
     ));
-    assert_eq!(state.prompt_plain_text().len(), state::MAX_PROMPT_BYTES);
+    assert_eq!(
+        state.prompt_plain_text().len(),
+        crate::tui::prompt_editor::MAX_PROMPT_BYTES
+    );
     assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Changed);
     assert!(state.prompt_plain_text().is_empty());
 }
@@ -408,12 +411,7 @@ fn accepted_prompt_burst_refreshes_autocomplete_through_controller_reducer() {
     assert!(state.autocomplete_visible());
 }
 
-pub(super) fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
-    let mut paths =
-        crate::config::McPaths::from_root_and_project_dir(root.join("mc"), root.join("project"));
-    paths.user_agents = root.join("mc/agents");
-    paths
-}
+pub(super) use crate::tui::tests::support::{test_area, test_paths};
 
 #[test]
 fn release_notes_normal_session_launch_loads_notes() {
@@ -575,11 +573,7 @@ pub(super) fn action_context<'a, C: input::clipboard::ClipboardWriter + 'a>(
     }
 }
 
-pub(super) fn test_area() -> ratatui::layout::Rect {
-    ratatui::layout::Rect::new(0, 0, 100, 30)
-}
-
-fn test_startup_critical() -> TuiStartupCritical {
+pub(super) fn test_startup_critical() -> TuiStartupCritical {
     TuiStartupCritical {
         update_restart_history: None,
         disabled_tools: std::collections::HashSet::new(),
@@ -633,21 +627,10 @@ fn startup_readiness_defers_simultaneous_enter_until_queue_paint_and_fence() {
         ..Default::default()
     };
     let mut drain_outcome = DrainOutcome::default();
-    drain_outcome.result.startup_critical_loaded.push((
-        1,
-        Ok(TuiStartupCritical {
-            update_restart_history: None,
-            disabled_tools: std::collections::HashSet::new(),
-            disabled_subagent_profiles: std::collections::HashSet::new(),
-            skills: SkillDiscovery::default(),
-            subagent_profile_discovery:
-                crate::subagents::profiles::SubagentProfileDiscovery::default(),
-            primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
-            selected_primary_agent: None,
-            subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
-            mcp: None,
-        }),
-    ));
+    drain_outcome
+        .result
+        .startup_critical_loaded
+        .push((1, Ok(test_startup_critical())));
     let mut autocomplete_candidates = Vec::new();
     let mut pending_input_events = VecDeque::from([TerminalInputEvent::Event(
         crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
@@ -825,21 +808,10 @@ fn startup_readiness_boundary_is_finite_when_input_is_replenished() {
     let input_events = TerminalInputBridge::spawn();
     let mut drain_budget_state = DrainLoopBudgetState::default();
     let mut drain_outcome = DrainOutcome::default();
-    drain_outcome.result.startup_critical_loaded.push((
-        1,
-        Ok(TuiStartupCritical {
-            update_restart_history: None,
-            disabled_tools: std::collections::HashSet::new(),
-            disabled_subagent_profiles: std::collections::HashSet::new(),
-            skills: SkillDiscovery::default(),
-            subagent_profile_discovery:
-                crate::subagents::profiles::SubagentProfileDiscovery::default(),
-            primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
-            selected_primary_agent: None,
-            subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
-            mcp: None,
-        }),
-    ));
+    drain_outcome
+        .result
+        .startup_critical_loaded
+        .push((1, Ok(test_startup_critical())));
     let mut autocomplete_candidates = Vec::new();
 
     app.process_post_drain(

@@ -279,7 +279,15 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
 
 #[cfg(test)]
 fn rendered_detail_lines(detail_text: &str) -> Vec<Line<'static>> {
-    crate::tui::state::render_activity_detail_display_lines(detail_text)
+    let is_git_diff = detail_text.lines().any(|line| {
+        line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")
+    });
+    let kind = if is_git_diff {
+        crate::rendering::RenderInputKind::Diff
+    } else {
+        crate::rendering::RenderInputKind::Plain
+    };
+    crate::rendering::render(detail_text, kind)
         .into_iter()
         .map(display_line_to_tui_line)
         .collect()

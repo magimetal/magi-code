@@ -621,7 +621,7 @@ fn prompt_paste_multiline_inserts_newlines_without_submitting() {
 
 #[test]
 fn oversized_prompt_paste_sets_exact_status_without_editing_prompt() {
-    let text = "x".repeat(crate::tui::state::MAX_PROMPT_BYTES);
+    let text = "x".repeat(crate::tui::prompt_editor::MAX_PROMPT_BYTES);
     let mut state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new(&text, text.len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,

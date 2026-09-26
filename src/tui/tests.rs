@@ -14,5 +14,5 @@ mod skill_commands;
 mod slash_commands;
 mod steering;
 mod submission;
-mod support;
+pub(super) mod support;
 mod worker_lifecycle;

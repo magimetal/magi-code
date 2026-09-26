@@ -1385,10 +1385,6 @@ impl MissionControlState {
             .map(|row| row.id.clone())
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_skills_modal(&mut self, rows: Vec<SkillToggleRow>, visible: usize) {
-        self.open_skills_modal_scoped(rows, visible, SettingsScope::Global, "Global".to_string());
-    }
     pub(crate) fn open_skills_modal_scoped(
         &mut self,
         rows: Vec<SkillToggleRow>,
@@ -1407,10 +1403,6 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.skills_modal, 0);
         self.hide_autocomplete();
     }
-    #[cfg(test)]
-    pub(crate) fn open_tools_modal(&mut self, rows: Vec<ToolToggleRow>, visible: usize) {
-        self.open_tools_modal_scoped(rows, visible, SettingsScope::Global, "Global".to_string());
-    }
     pub(crate) fn open_tools_modal_scoped(
         &mut self,
         rows: Vec<ToolToggleRow>,
@@ -1428,19 +1420,6 @@ impl MissionControlState {
         self.modals.tools_modal = Some(m);
         self.set_scroll_offset(&self.scroll_views.tools_modal, 0);
         self.hide_autocomplete();
-    }
-    #[cfg(test)]
-    pub(crate) fn open_subagents_modal(
-        &mut self,
-        rows: Vec<SubagentProfileToggleRow>,
-        visible: usize,
-    ) {
-        self.open_subagents_modal_scoped(
-            rows,
-            visible,
-            SettingsScope::Global,
-            "Global".to_string(),
-        );
     }
     pub(crate) fn open_subagents_modal_scoped(
         &mut self,
@@ -1634,13 +1613,6 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.tools_modal, offset);
         before_selected != selected
             || before_offset != self.scroll_offset(&self.scroll_views.tools_modal)
-    }
-    #[cfg(test)]
-    pub(crate) fn toggle_selected_tool(&mut self) -> Option<(String, bool)> {
-        let m = self.modals.tools_modal.as_mut()?;
-        let r = m.rows.get_mut(m.selected)?;
-        r.enabled = !r.enabled;
-        Some((r.name.clone(), r.enabled))
     }
     pub(crate) fn set_tool_row_enabled(&mut self, name: &str, enabled: bool) {
         if let Some(m) = &mut self.modals.tools_modal
@@ -1865,15 +1837,6 @@ impl MissionControlState {
         });
         self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
         self.hide_autocomplete();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn open_rewind_picker(&mut self, plans: Vec<crate::checkpoints::RestorePlan>) {
-        let previews = plans
-            .iter()
-            .map(crate::shell::format_rewind_plan_for_tui)
-            .collect();
-        self.open_rewind_picker_with_previews(plans, previews);
     }
 
     pub(crate) fn open_rewind_picker_with_previews(

@@ -1,3 +1,4 @@
+use super::prompt_state::RunningPromptStatus;
 use super::*;
 
 fn entry(id: &str, name: &str) -> PrimaryAgentEntry {

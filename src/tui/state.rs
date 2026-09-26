@@ -1,6 +1,4 @@
 mod activity_motion;
-#[cfg(test)]
-pub(crate) use super::prompt_editor::MAX_PROMPT_BYTES;
 pub(crate) use super::prompt_editor::{
     PROMPT_MOVEMENT_FAILED_STATUS, PROMPT_TOO_LARGE_STATUS, PromptEditResult, PromptEditor,
     PromptMovementOutcome, PromptTextNormalizer, normalize_prompt_text_bounded,
@@ -12,38 +10,26 @@ use super::{
     toast::{COPIED_TO_CLIPBOARD, ToastSeverity, ToastState},
     transcript,
 };
-#[cfg(test)]
-use crate::output::ActivityEvent;
 use crate::output::{
     ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
     StreamingRedactor, redact_sensitive_text,
 };
 use crate::rendering::DisplayLine;
-#[cfg(test)]
-use crate::rendering::plain_projection;
 use crate::tui::{
     PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators,
     theme::MissionControlTheme,
 };
 use chrono::{DateTime, Local};
 use ratatui::layout::Position;
-#[cfg(test)]
-use ratatui::text::Line;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 pub(crate) use super::activity::activity_status_mark;
-#[cfg(test)]
-pub(crate) use super::activity::compact_activity_metadata;
 pub(crate) use super::transcript::{TranscriptEntries, TranscriptRenderCache};
-#[cfg(test)]
-use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
 pub(crate) use super::transcript_cards::TranscriptActivityLink;
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
 pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteKind, AutocompleteState};
-#[cfg(test)]
-pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = super::prompt_editor::MAX_VISIBLE_ROWS;
 
 mod activity_state;
 mod layout;
@@ -51,7 +37,7 @@ mod modal;
 mod output_events;
 mod primary_agent_state;
 mod prompt_actions;
-mod prompt_state;
+pub(in crate::tui) mod prompt_state;
 mod provider_context;
 mod subagent_viewer;
 mod transcript_state;
@@ -59,10 +45,6 @@ mod transcript_state;
 use activity_state::ActiveSubagentTranscript;
 pub(crate) use activity_state::ActiveToolTranscript;
 use modal::ModalState;
-#[cfg(test)]
-pub(crate) use modal::SessionPickerState;
-#[cfg(test)]
-pub(crate) use modal::SkillsModalState;
 pub(crate) use modal::{
     ConnectProviderField, ConnectProviderStage, ConnectProviderState, LoginProviderEntry,
     McpServerToggleRow, ModalKind, OAuthControl, PreviewMessage, SessionPickerFocus,
@@ -72,18 +54,12 @@ pub(crate) use modal::{
 };
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
 pub(crate) use prompt_state::RunningPromptState;
-#[cfg(test)]
-pub(crate) use prompt_state::RunningPromptStatus;
 pub(crate) use transcript_state::ContextUsageState;
-#[cfg(test)]
-use transcript_state::transcript_tool_metadata_part;
 use transcript_state::{
     is_transient_status_error, merge_context_usage, transcript_tool_metadata, transcript_tool_row,
 };
 
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
-#[cfg(test)]
-const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 1;
 
 pub(crate) mod session_files;
 mod summary;
@@ -434,49 +410,6 @@ impl MissionControlState {
         self.invalidate_transcript_cache();
     }
 
-    #[cfg(test)]
-    pub(crate) fn subagent_card_selection_for(
-        &self,
-        batch_id: &ActivityId,
-    ) -> SubagentCardSelection {
-        self.subagent_card_selection
-            .get(batch_id)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn open_subagent_card_transcript(&mut self, task_id: ActivityId) -> bool {
-        let mut ancestor = self
-            .nodes
-            .get(&task_id)
-            .and_then(|node| node.parent_id.clone());
-        let mut visited = HashSet::new();
-        while let Some(parent) = ancestor {
-            if !visited.insert(parent.clone()) {
-                break;
-            }
-            self.expanded.insert(parent.clone());
-            ancestor = self
-                .nodes
-                .get(&parent)
-                .and_then(|node| node.parent_id.clone());
-        }
-        self.invalidate_activity_visible_nodes_cache();
-        let Some(index) = self
-            .cached_visible_nodes()
-            .iter()
-            .position(|(_, id)| *id == task_id)
-        else {
-            return false;
-        };
-        self.selected = index;
-        self.activity_follow_tail = false;
-        self.set_scroll_offset(&self.scroll_views.activity_tree, index);
-        self.focus_activity_detail();
-        self.reset_detail();
-        true
-    }
     pub(crate) fn scroll_offset(
         &self,
         view: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
@@ -579,12 +512,6 @@ impl MissionControlState {
         self.fast_observations.get(&key)
     }
 
-    #[cfg(test)]
-    pub(crate) fn selected_fast_observation_outcome(&self) -> Option<&crate::fast::FastOutcome> {
-        self.selected_fast_observation()
-            .map(|observation| &observation.outcome)
-    }
-
     pub(crate) fn fast_display_state(
         &self,
         enabled: bool,
@@ -594,16 +521,6 @@ impl MissionControlState {
             .selected_fast_observation()
             .map(StoredFastObservation::to_fast_observation);
         FastDisplayState::resolve(enabled, capability, observation.as_ref())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fast_observation(
-        &self,
-        provider: &str,
-        model: &str,
-    ) -> Option<&StoredFastObservation> {
-        let key = crate::fast::canonical_fast_observation_key(provider, model);
-        self.fast_observations.get(&key)
     }
 
     pub(crate) fn accept_fast_observation(
@@ -734,18 +651,6 @@ impl MissionControlState {
 
     pub(crate) fn transcript_timestamp(&self, local_index: usize) -> Option<DateTime<Local>> {
         self.transcript.timestamp(local_index)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_transcript_timestamp_for_test(
-        &mut self,
-        local_index: usize,
-        timestamp: DateTime<Local>,
-    ) {
-        if let Some(absolute_index) = self.transcript_absolute_index(local_index) {
-            self.transcript.set_timestamp(absolute_index, timestamp);
-            self.invalidate_transcript_entry_cache(local_index);
-        }
     }
 
     fn invalidate_transcript_front_cache(&self, old_base: usize, drained: usize) {
@@ -918,14 +823,6 @@ impl MissionControlState {
             .is_some_and(|selection| selection.pane == TuiPane::Transcript)
     }
 
-    #[cfg(test)]
-    pub(crate) fn cached_transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
-        super::transcript_cards::cached_visual_lines_ref(self, width)
-            .iter()
-            .map(|line| line.line.clone())
-            .collect()
-    }
-
     pub(crate) fn update_context_window(&mut self, max_tokens: usize) {
         let current_tokens = self
             .context_usage
@@ -967,47 +864,6 @@ impl MissionControlState {
         self.activity_render_cache
             .borrow_mut()
             .invalidate_selected_detail();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn selected_activity_text(&self) -> String {
-        self.selected_activity_id()
-            .as_ref()
-            .and_then(|id| self.nodes.get(id))
-            .map(|node| {
-                let detail = activity::activity_detail_lines(node, true);
-                activity_detail_plain_text(&detail.summary, &detail.body)
-            })
-            .unwrap_or_else(|| no_activity_selected_text().to_string())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn selected_activity_cached_text(&self) -> String {
-        self.ensure_selected_activity_detail_cache();
-        self.activity_render_cache
-            .borrow()
-            .selected_detail
-            .as_ref()
-            .map(|detail| activity_detail_plain_text(&detail.summary_lines, &detail.body_lines))
-            .unwrap_or_else(|| no_activity_selected_text().to_string())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn selected_activity_display_lines(&self) -> Vec<DisplayLine> {
-        let mut lines = self.selected_activity_summary_lines();
-        self.ensure_selected_activity_detail_cache();
-        let body = self
-            .activity_render_cache
-            .borrow()
-            .selected_detail
-            .as_ref()
-            .map(|detail| detail.body_lines.clone())
-            .unwrap_or_default();
-        if !body.is_empty() {
-            lines.push(DisplayLine::plain(""));
-            lines.extend(body);
-        }
-        lines
     }
 
     pub(crate) fn selected_activity_summary_lines(&self) -> Vec<DisplayLine> {
@@ -1105,11 +961,6 @@ impl MissionControlState {
             }
         }
         lines
-    }
-
-    #[cfg(test)]
-    pub(crate) fn detail_metadata_expanded(&self) -> bool {
-        self.detail_metadata_expanded
     }
 
     pub(crate) fn toggle_detail_metadata(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
@@ -1287,32 +1138,6 @@ fn no_activity_selected_text() -> &'static str {
     "No activity selected."
 }
 
-#[cfg(test)]
-fn activity_detail_plain_text(summary: &[DisplayLine], body: &[DisplayLine]) -> String {
-    let mut lines = summary.to_vec();
-    if !body.is_empty() {
-        lines.push(DisplayLine::plain(""));
-        lines.extend_from_slice(body);
-    }
-    plain_projection(&lines)
-}
-
-#[cfg(test)]
-pub(crate) fn render_activity_detail_display_lines(detail_text: &str) -> Vec<DisplayLine> {
-    if looks_like_git_diff(detail_text) {
-        crate::rendering::render(detail_text, crate::rendering::RenderInputKind::Diff)
-    } else {
-        crate::rendering::render(detail_text, crate::rendering::RenderInputKind::Plain)
-    }
-}
-
-#[cfg(test)]
-fn looks_like_git_diff(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")
-    })
-}
-
 fn short_session_id(session_id: &str) -> String {
     let char_count = session_id.chars().count();
     if char_count <= 8 {
@@ -1332,6 +1157,9 @@ fn short_session_id(session_id: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod test_support;
 
 #[cfg(test)]
 #[path = "state/primary_agent_state_tests.rs"]

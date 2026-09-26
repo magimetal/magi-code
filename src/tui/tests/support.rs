@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn test_area() -> ratatui::layout::Rect {
+pub(in crate::tui) fn test_area() -> ratatui::layout::Rect {
     ratatui::layout::Rect::new(0, 0, 100, 30)
 }
 
@@ -163,7 +163,7 @@ pub(super) fn herdr_statuses(
         .collect()
 }
 
-pub(super) fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
+pub(in crate::tui) fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
     let mut paths =
         crate::config::McPaths::from_root_and_project_dir(root.join("mc"), root.join("project"));
     paths.user_agents = root.join("mc/agents");

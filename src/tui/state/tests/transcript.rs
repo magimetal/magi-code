@@ -680,20 +680,6 @@ fn transcript_skips_whitespace_only_assistant_output() {
 }
 
 #[test]
-fn transcript_cache_invalidates_after_assistant_delta_and_label_change() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::AssistantDelta {
-        text: "**hello**".to_string(),
-    });
-    let visual = state.transcript_visual_text();
-    assert!(visual.contains("Agent …"));
-
-    state.finish_assistant_streaming();
-    assert!(state.transcript_visual_text().contains("Agent\n"));
-    assert!(!state.transcript_visual_text().contains("Agent …"));
-}
-
-#[test]
 fn transcript_cache_invalidates_after_tool_error_and_reset_entries() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
@@ -1804,6 +1790,7 @@ fn transcript_run_finish_reset_clears_streaming_assistant_label() {
         text: "Still running".to_string(),
     });
 
+    assert_eq!(state.transcript_visual_text(), "Agent …\n  Still running");
     state.finish_assistant_streaming();
 
     assert!(!state.assistant_streaming);
@@ -2278,10 +2265,6 @@ fn thinking_fixed_stream_has_equivalent_transcript_and_linear_append_work() {
     assert_eq!(coarse.0, tiny.0);
     assert!(coarse.1 <= text.len());
     assert!(tiny.1 <= text.len());
-    eprintln!(
-        "tui thinking fixed stream: coarse/tiny append bytes={}/{}",
-        coarse.1, tiny.1
-    );
 }
 
 #[test]
