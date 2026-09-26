@@ -152,32 +152,7 @@ fn assistant_markdown_code_gutter_stays_visual_but_not_copy_text() {
 }
 
 #[test]
-fn compact_assistant_markdown_code_gutter_stays_visual_but_not_copy_text() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::AssistantComplete {
-        text: "```text\nalpha\n```".into(),
-    });
-
-    let compact_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH - 1);
-    let rendered = compact_lines
-        .iter()
-        .map(|line| line_text(&line.line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(rendered.contains("  │ alpha"), "{rendered}");
-
-    let copy_text = compact_lines
-        .iter()
-        .filter(|line| line.copyable)
-        .map(|line| line.copy_text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(copy_text.contains("alpha"), "{copy_text}");
-    assert!(!copy_text.contains("│ alpha"), "{copy_text}");
-}
-
-#[test]
-fn code_gutter_visual_selection_copy_starts_at_visible_code_text_at_compact_and_wide_widths() {
+fn code_gutter_visual_selection_copy_starts_at_visible_code_text_at_47_and_48_columns() {
     for width in [CARD_LAYOUT_MIN_WIDTH - 1, CARD_LAYOUT_MIN_WIDTH] {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::AssistantComplete {
