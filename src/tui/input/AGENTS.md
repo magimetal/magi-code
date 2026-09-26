@@ -4,7 +4,7 @@
 
 | Task | Location |
 | --- | --- |
-| Commands, action/display split, viewports | `mod.rs` |
+| Commands, action/display split, viewports | `../input.rs` |
 | Binding truth and help labels | `keybindings.rs` |
 | Enter/send and multiline parsing | `submit_command.rs` |
 | Slash, skill, context, file candidates | `autocomplete_sources.rs` |
@@ -14,7 +14,7 @@
 
 ## Local contracts
 
-- Production classifiers emit commands; controller reducers apply effects. Mutable key-handler wrappers in `mod.rs` are test adapters.
+- Production classifiers emit commands; controller reducers apply effects. Mutable key-handler wrappers in `../input.rs` are test adapters.
 - Let the top modal consume input before global shortcuts. Hit tests must share rendering geometry, including small viewports.
 - Derive help labels and behavior from `keybindings.rs`, not independent binding lists.
 - Preserve prompt selection, paste boundaries, multiline submission, and command ordering.

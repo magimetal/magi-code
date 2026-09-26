@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Duplicate-detection configs (`dupes.toml`, `.jscpd.json`) now exclude `docs/archive` instead of paths that no longer exist.
 - Rename 19 small production `mod.rs` files and 11 `tests/mod.rs` files to `foo.rs` + `foo/` style, and drop 4 `#[path = "tests/mod.rs"]` attributes (#675, part 1).
 - Rename 9 large `mod.rs` files outside `src/tui` (`agent`, `providers/stream`, `shell`, `model_catalog`, `skills`, `cli`, `commands`, `config`, `instructions`) to `foo.rs` + `foo/` style, remove the now-empty `src/skills/` folder, and update `mod.rs` references in agent guides and feature docs (#675, part 2).
+- Rename 7 large `mod.rs` files in `src/tui` (`tui`, `tui/input`, `tui/state`, `tui/controller/app`, `tui/render`, `tui/render/modals`, `tui/events`) to `foo.rs` + `foo/` style and update `mod.rs` references in agent guides, feature docs, site docs and skills. No `mod.rs` files remain under `src/` (#675, part 3).
 
 ### Documentation
 

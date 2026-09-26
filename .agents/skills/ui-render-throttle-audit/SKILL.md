@@ -21,7 +21,7 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
 
   <Hot-Path-Map>
     Everything reachable from these runs on the UI thread and is in scope:
-    - `src/tui/controller/app/mod.rs::run()` — main loop: select, drain, dispatch, draw.
+    - `src/tui/controller/app.rs::run()` — main loop: select, drain, dispatch, draw.
     - `src/tui/controller/drain.rs` — production event application (`drain_tui_events_budgeted`
       and `drain_tui_events_budgeted_from`) mutates display state; `drain_tui_events` is test-only.
     - `src/tui/controller/pacing.rs` — `RedrawIntent`, timers, mouse scroll coalescing.

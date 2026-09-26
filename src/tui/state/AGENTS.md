@@ -4,7 +4,7 @@
 
 | Task | Location |
 | --- | --- |
-| `MissionControlState`, shared models, cache access | `mod.rs` |
+| `MissionControlState`, shared models, cache access | `../state.rs` |
 | Output events and streaming reconciliation | `output_events.rs` |
 | Activity graph and tool/subagent links | `activity_state.rs` |
 | Transcript navigation and selection | `transcript_state.rs` |
