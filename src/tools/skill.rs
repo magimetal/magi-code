@@ -236,25 +236,10 @@ mod tests {
     use super::*;
     use crate::{
         skills::{SkillDiscovery, load_skill_descriptor},
-        tools::ToolRuntime,
+        tools::{ToolRuntime, tests::runtime_with_skill},
     };
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use tempfile::TempDir;
-
-    fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime {
-        let skill_dir = temp.path().join("skills").join(name);
-        fs::create_dir_all(&skill_dir).unwrap();
-        fs::write(skill_dir.join("SKILL.md"), content).unwrap();
-        let skill = load_skill_descriptor(&skill_dir.join("SKILL.md")).unwrap();
-        let mut skills = BTreeMap::new();
-        skills.insert(name.to_string(), skill);
-        ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_skills(&SkillDiscovery {
-                skills,
-                diagnostics: Vec::new(),
-            })
-    }
 
     #[test]
     fn skill_helper_loads_markdown_and_reference() {

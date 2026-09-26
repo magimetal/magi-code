@@ -1,6 +1,4 @@
 use super::*;
-use crate::skills::{SkillDiscovery, load_skill_descriptor};
-use std::collections::BTreeMap;
 
 #[test]
 fn read_supports_line_selectors_and_rejects_escape() {
@@ -343,21 +341,6 @@ fn read_rejects_oversized_files() {
     let result = runtime.dispatch("read", json!({"path":"big.txt"}));
     assert!(!result.success);
     assert!(result.content.contains("read limit"), "{}", result.content);
-}
-
-fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime {
-    let skill_dir = temp.path().join("skills").join(name);
-    fs::create_dir_all(&skill_dir).unwrap();
-    fs::write(skill_dir.join("SKILL.md"), content).unwrap();
-    let skill = load_skill_descriptor(&skill_dir.join("SKILL.md")).unwrap();
-    let mut skills = BTreeMap::new();
-    skills.insert(name.to_string(), skill);
-    ToolRuntime::new(temp.path())
-        .unwrap()
-        .with_skills(&SkillDiscovery {
-            skills,
-            diagnostics: Vec::new(),
-        })
 }
 
 #[test]
