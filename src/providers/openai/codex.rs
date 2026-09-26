@@ -212,10 +212,6 @@ pub(crate) fn normalize_codex_model(model: &str) -> &str {
 }
 
 impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
-    #[cfg(test)]
-    fn service_tier_for_test(&self) -> Option<&str> {
-        self.service_tier.as_deref()
-    }
     fn requested_service_tier(&self) -> Option<&str> {
         self.service_tier.as_deref()
     }

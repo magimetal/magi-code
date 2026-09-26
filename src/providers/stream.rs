@@ -1378,7 +1378,9 @@ mod tests {
 
         assert!(!events.iter().any(|event| matches!(
             event,
-            ProviderEvent::ReasoningSummaryDelta(_) | ProviderEvent::ReasoningSummaryComplete(_)
+            ProviderEvent::ReasoningSummaryDelta(_)
+                | ProviderEvent::ReasoningSummaryComplete(_)
+                | ProviderEvent::ReasoningSummaryCompleteIdentified(_)
         )));
         assert!(events.iter().any(|event| matches!(
             event,

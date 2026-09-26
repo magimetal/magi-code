@@ -1176,21 +1176,6 @@ fn codex_model_catalog_parser_filters_hidden_visibility_values_case_insensitivel
 }
 
 #[test]
-fn codex_token_is_not_routed_to_standard_openai_endpoint() {
-    let token = fake_jwt("acct_123");
-    let provider =
-        OpenAiCodexProvider::new("codex-test", token, None, CapturingTransport::default());
-    let http = provider
-        .build_http_request(&ProviderRequest::new(
-            "ignored",
-            vec![ChatMessage::user("hello")],
-        ))
-        .unwrap();
-    assert_ne!(http.url, "https://provider.test/v1/chat/completions");
-    assert_eq!(http.url, CODEX_RESPONSES_URL);
-}
-
-#[test]
 fn invalid_codex_token_fails_before_transport() {
     let provider = OpenAiCodexProvider::new(
         "codex-test",

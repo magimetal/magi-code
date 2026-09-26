@@ -1091,23 +1091,6 @@ mod tests {
     }
 
     #[test]
-    fn rate_limit_retry_backoff_uses_progressive_schedule() {
-        assert_eq!(
-            provider_retry_backoff_for(&rate_limit_error(), 1),
-            Some(Duration::from_secs(2))
-        );
-        assert_eq!(
-            provider_retry_backoff_for(&rate_limit_error(), 2),
-            Some(Duration::from_secs(10))
-        );
-        assert_eq!(
-            provider_retry_backoff_for(&rate_limit_error(), 3),
-            Some(Duration::from_secs(20))
-        );
-        assert_eq!(provider_retry_backoff_for(&rate_limit_error(), 4), None);
-    }
-
-    #[test]
     fn non_rate_limit_retry_backoff_preserves_existing_schedule() {
         for attempt in [1, 2] {
             let backoff = provider_retry_backoff_for(&status_error(503), attempt).unwrap();

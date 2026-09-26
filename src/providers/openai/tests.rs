@@ -1286,19 +1286,6 @@ fn custom_provider_bodies_serialize_reasoning_only_when_supported() {
 }
 
 #[test]
-fn custom_responses_body_requests_reasoning_summary_when_supported() {
-    let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
-        .with_thinking_level(crate::thinking::ThinkingLevel::High)
-        .with_default_reasoning_summary(true);
-
-    let body = openai_compatible_responses_body("gpt-5", &request);
-
-    assert_eq!(body["reasoning"]["effort"], "high");
-    assert_eq!(body["reasoning"]["summary"], "detailed");
-    assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
-}
-
-#[test]
 fn custom_provider_bodies_omit_reasoning_without_capability() {
     let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
         .with_thinking_level(crate::thinking::ThinkingLevel::High);

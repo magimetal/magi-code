@@ -572,14 +572,14 @@ mod primary_agent_tests {
         let provider =
             provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
                 .unwrap();
-        assert_eq!(provider.service_tier_for_test(), Some("priority"));
+        assert_eq!(provider.requested_service_tier(), Some("priority"));
 
         crate::config::set_fast_mode(&paths, true).unwrap();
         settings.fast.enabled = false;
         let provider =
             provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
                 .unwrap();
-        assert_eq!(provider.service_tier_for_test(), None);
+        assert_eq!(provider.requested_service_tier(), None);
 
         let unsupported = ModelCatalogEntry::new_codex("gpt-5.3");
         crate::model_catalog::write_catalog_cache(&paths, OPENAI_CODEX_PROVIDER, &[unsupported])
@@ -596,7 +596,7 @@ mod primary_agent_tests {
             &settings,
         )
         .unwrap();
-        assert_eq!(provider.service_tier_for_test(), None);
+        assert_eq!(provider.requested_service_tier(), None);
     }
 
     #[test]
@@ -676,7 +676,7 @@ mod primary_agent_tests {
         )
         .unwrap();
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(provider.service_tier_for_test().is_none());
+        assert!(provider.requested_service_tier().is_none());
 
         let stored = crate::config::read_auth(&config.paths).unwrap();
         let Some(crate::config::AuthProviderRecord::OAuth {
@@ -779,7 +779,7 @@ mod primary_agent_tests {
         .unwrap();
 
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(provider.service_tier_for_test().is_none());
+        assert!(provider.requested_service_tier().is_none());
         let stored = crate::config::read_auth(&paths).unwrap();
         let Some(crate::config::AuthProviderRecord::OAuth {
             access, account_id, ..
@@ -855,7 +855,7 @@ mod primary_agent_tests {
                 account_id: Some("refreshed-account".into()),
             })
         );
-        assert!(prepared.provider.service_tier_for_test().is_none());
+        assert!(prepared.provider.requested_service_tier().is_none());
         let stored = crate::config::read_auth(&paths).unwrap();
         let Some(crate::config::AuthProviderRecord::OAuth {
             access,

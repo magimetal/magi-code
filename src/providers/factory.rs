@@ -493,7 +493,7 @@ mod tests {
             auth.clone(),
         )
         .unwrap();
-        assert_eq!(provider.service_tier_for_test(), Some("priority"));
+        assert_eq!(provider.requested_service_tier(), Some("priority"));
 
         crate::config::set_fast_mode(&paths, true).unwrap();
         settings.fast.enabled = false;
@@ -506,7 +506,7 @@ mod tests {
             auth.clone(),
         )
         .unwrap();
-        assert_eq!(provider.service_tier_for_test(), None);
+        assert_eq!(provider.requested_service_tier(), None);
 
         let unsupported = ModelCatalogEntry::new_codex("gpt-5.3");
         crate::model_catalog::write_catalog_cache(&paths, OPENAI_CODEX_PROVIDER, &[unsupported])
@@ -525,7 +525,7 @@ mod tests {
             auth,
         )
         .unwrap();
-        assert_eq!(provider.service_tier_for_test(), None);
+        assert_eq!(provider.requested_service_tier(), None);
     }
 
     #[test]
