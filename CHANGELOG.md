@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Audit `src/providers` tests and test-only code: remove the test-only `Provider::service_tier_for_test` method (tests now call the real `requested_service_tier`), drop 5 tests another test already covers (Codex URL, Responses reasoning summary, Anthropic default max tokens, rate-limit backoff table, shared-conversation ordering), and make the encrypted-only reasoning test also rule out `ReasoningSummaryCompleteIdentified` (#671, part 9; provider tests 320 → 315).
 - Audit `src/agent` tests and test-only code: move 4 test-only prompt helpers out of production code, share one `event_types` test helper, drop a duplicate steering test, and fix two checks that could not fail (a hash-edit metadata leak check and a canceled title-guard join check) (#671, part 8; agent tests 384 → 383).
 - Audit `src/tools` tests and test-only code: drop duplicate read, write, skill-reference and image-serialization tests, merge bash disabled-setting and image truncation tests, move test-only helpers out of production code, and point the image media-type test at the production mapping instead of a test-only copy (#671, part 7; tools tests 404 → 390).
 - Remove unused public API: `ChatMessage::tool`, `context::estimate_messages_tokens` and `context::usage_input_tokens`. `McPaths::from_root` is now test-only; use `McPaths::from_root_and_project_dir` (#671, part 5).
