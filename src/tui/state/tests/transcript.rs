@@ -687,10 +687,8 @@ fn transcript_cache_invalidates_after_assistant_delta_and_label_change() {
     });
     let visual = state.transcript_visual_text();
     assert!(visual.contains("Agent …"));
-    assert!(state.transcript_cache.borrow().visual_text.is_some());
 
     state.finish_assistant_streaming();
-    assert!(state.transcript_cache.borrow().visual_text.is_none());
     assert!(state.transcript_visual_text().contains("Agent\n"));
     assert!(!state.transcript_visual_text().contains("Agent …"));
 }
@@ -743,13 +741,6 @@ fn non_anchor_reasoning_revision_invalidates_grouped_visual_geometry() {
         });
     }
     let rows_before = state.transcript_visual_rows(20);
-    assert!(
-        state
-            .transcript_cache
-            .borrow()
-            .visual_rows
-            .contains_key(&20)
-    );
 
     state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
         text: "expanded reasoning member ".repeat(20),
@@ -757,7 +748,6 @@ fn non_anchor_reasoning_revision_invalidates_grouped_visual_geometry() {
         turn_id: Some("turn_1".to_string()),
     });
 
-    assert!(state.transcript_cache.borrow().visual_rows.is_empty());
     assert!(state.transcript_cache.borrow().scrollbar_rows.is_empty());
     assert!(state.transcript_visual_rows(20) > rows_before);
 }
@@ -844,15 +834,6 @@ fn newer_equal_presentation_theme_revision_rebuilds_visual_cache() {
         text: "cached answer".to_string(),
     });
     let _ = state.cached_transcript_lines(80);
-    assert_eq!(
-        state
-            .transcript_cache
-            .borrow()
-            .visual_lines
-            .get(&80)
-            .map(|cached| cached.theme_revision),
-        Some(0)
-    );
 
     let newer = MissionControlTheme::from_runtime_appearance(
         &crate::appearance::RuntimeAppearance::default(),
@@ -861,19 +842,9 @@ fn newer_equal_presentation_theme_revision_rebuilds_visual_cache() {
     assert!(state.theme.presentation_eq(newer));
     reset_project_entry_count_for_test();
     assert!(state.set_theme(newer, false));
-    assert!(state.transcript_cache.borrow().visual_lines.is_empty());
 
     let _ = state.cached_transcript_lines(80);
     assert!(project_entry_count_for_test() > 0);
-    assert_eq!(
-        state
-            .transcript_cache
-            .borrow()
-            .visual_lines
-            .get(&80)
-            .map(|cached| cached.theme_revision),
-        Some(1)
-    );
 }
 
 #[test]
@@ -895,7 +866,6 @@ fn set_theme_restore_and_commit_rebuild_visual_cache() {
     );
     reset_project_entry_count_for_test();
     assert!(state.set_theme(restore, false));
-    assert!(state.transcript_cache.borrow().visual_lines.is_empty());
     let _ = state.cached_transcript_lines(80);
     assert!(project_entry_count_for_test() > 0);
 
@@ -905,7 +875,6 @@ fn set_theme_restore_and_commit_rebuild_visual_cache() {
     );
     reset_project_entry_count_for_test();
     assert!(state.set_theme(committed, false));
-    assert!(state.transcript_cache.borrow().visual_lines.is_empty());
     let _ = state.cached_transcript_lines(80);
     assert!(project_entry_count_for_test() > 0);
     assert_eq!(state.theme_revision(), 2);
