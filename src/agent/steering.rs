@@ -625,6 +625,19 @@ mod tests {
     }
 
     #[test]
+    fn pending_count_tracks_after_enqueue_and_drain() {
+        let steering = AgentSteering::new();
+        assert_eq!(steering.pending_count(), 0);
+
+        steering.try_enqueue("one".to_string()).unwrap();
+        steering.try_enqueue("two".to_string()).unwrap();
+        assert_eq!(steering.pending_count(), 2);
+
+        steering.drain_collapsed().unwrap();
+        assert_eq!(steering.pending_count(), 0);
+    }
+
+    #[test]
     fn drain_collapsed_drains_only_non_empty_queue() {
         let steering = AgentSteering::new();
 
