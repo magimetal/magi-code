@@ -225,7 +225,7 @@ fn wide_assistant_literal_pipe_copy_selection_preserves_authored_text() {
 
 #[test]
 fn visual_lines_have_no_card_border_and_copy_has_no_artifacts_across_widths() {
-    for width in [20, 32, CARD_LAYOUT_MIN_WIDTH] {
+    for width in [20, 32, CARD_LAYOUT_MIN_WIDTH - 1, CARD_LAYOUT_MIN_WIDTH] {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::UserPrompt {
             text: "hello compact copy".into(),
