@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Continue unit-test signal audit across remaining folders: merge repetitive Rust highlight-role, fence-rule, bash-mode and HTTP-fragment tests into table-driven tests, drop a duplicate custom-provider enrichment test, and assert exact LSP framing errors (4,224 → 4,208 tests).
+
 ## [0.91.0] - 2026-09-25
 
 ### Added

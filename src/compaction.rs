@@ -605,43 +605,42 @@ mod tests {
     }
 
     #[test]
-    fn read_http_request_accepts_fragmented_content_length() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            read_http_request(&mut stream)
-        });
-        let mut client = TcpStream::connect(address).unwrap();
-        for part in [
-            b"POST / HTTP/1.1\r\nContent-Length: 6\r\n\r\n".as_slice(),
-            b"ab".as_slice(),
-            b"cdef".as_slice(),
+    fn read_http_request_accepts_fragmented_bodies() {
+        for (case, parts) in [
+            (
+                "content-length",
+                [
+                    b"POST / HTTP/1.1\r\nContent-Length: 6\r\n\r\n".as_slice(),
+                    b"ab".as_slice(),
+                    b"cdef".as_slice(),
+                ],
+            ),
+            (
+                "chunk extensions, trailers and terminator bytes",
+                [
+                    b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n8;ext=yes\r\n"
+                        .as_slice(),
+                    b"abc0\r\n\r\n\r\n3\r\n".as_slice(),
+                    b"xyz\r\n0\r\nX-Test: yes\r\n\r\n".as_slice(),
+                ],
+            ),
         ] {
-            client.write_all(part).unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                read_http_request(&mut stream)
+            });
+            let mut client = TcpStream::connect(address).unwrap();
+            for part in parts {
+                client.write_all(part).unwrap();
+            }
+            drop(client);
+            server
+                .join()
+                .unwrap()
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
         }
-        drop(client);
-        server.join().unwrap().unwrap();
-    }
-
-    #[test]
-    fn read_http_request_accepts_chunk_extensions_trailers_and_terminator_bytes() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            read_http_request(&mut stream)
-        });
-        let mut client = TcpStream::connect(address).unwrap();
-        for part in [
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n8;ext=yes\r\n".as_slice(),
-            b"abc0\r\n\r\n\r\n3\r\n".as_slice(),
-            b"xyz\r\n0\r\nX-Test: yes\r\n\r\n".as_slice(),
-        ] {
-            client.write_all(part).unwrap();
-        }
-        drop(client);
-        server.join().unwrap().unwrap();
     }
 
     #[test]
