@@ -104,8 +104,6 @@ fn hash_edit_card_projects_success_titles_rows_and_diff_preview() {
         card.body,
         "Updated src/a.rs\n-old1\n+new1\n-old2\n+new2\n-old3\n+new3\n-old4\n+new4\n-old5\n+new5\n… diff preview limited to 10 changed lines"
     );
-    assert!(!card.body.contains("+++"));
-    assert!(!card.body.contains("@@"));
 
     let prefix_payload = hash_edit_card_state(
         "hash-edit-prefix-payload",
@@ -302,7 +300,6 @@ fn hash_edit_card_projects_stale_partial_canceled_and_generic_failures() {
     let card = &project_cards(&failed)[0];
     assert_eq!(card.title, "Hash Edit");
     assert_eq!(card.body, "known.rs\nauthorization: <redacted> <redacted>");
-    assert!(!card.body.contains(secret));
 }
 
 #[test]
