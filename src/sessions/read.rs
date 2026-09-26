@@ -1,8 +1,6 @@
 use super::event::SessionEvent;
 use super::manager::Session;
 use sha2::{Digest, Sha256};
-#[cfg(test)]
-use std::time::SystemTime;
 use std::{
     collections::VecDeque,
     fs,
@@ -38,26 +36,6 @@ fn open_session_file(session: &Session) -> anyhow::Result<fs::File> {
         .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
     super::store::open_existing_primary(root, &session.id)?
         .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))
-}
-#[cfg(test)]
-pub(crate) fn latest_valid_event_timestamp_streaming(session: &Session) -> Option<SystemTime> {
-    let root = session.path.parent()?;
-    let file = super::store::open_existing_primary(root, &session.id).ok()??;
-    let mut latest = None;
-    for line in BufReader::new(file).lines() {
-        let Ok(line) = line else {
-            continue;
-        };
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Ok(event) = serde_json::from_str::<SessionEvent>(&line) else {
-            continue;
-        };
-        let timestamp = SystemTime::from(event.timestamp);
-        latest = Some(latest.map_or(timestamp, |current: SystemTime| current.max(timestamp)));
-    }
-    latest
 }
 
 #[derive(Debug)]
@@ -144,34 +122,6 @@ impl Session {
         self.read_event_lines_streaming()?
             .map(|event_line| event_line.map(|(event, _)| event))
             .collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn read_recent_events(
-        &self,
-        max_events: usize,
-        max_bytes: usize,
-    ) -> anyhow::Result<Vec<SessionEvent>> {
-        validate_session_id(self.id.clone())?;
-        if !self.path.exists() || max_events == 0 || max_bytes == 0 {
-            return Ok(Vec::new());
-        }
-        let mut retained = VecDeque::new();
-        let mut retained_bytes = 0usize;
-        for event_line in self.read_event_lines_streaming()? {
-            let (event, line_bytes) = event_line?;
-            // Intentional: use original JSONL line bytes, not reserialized event size; preserve this hardening.
-            retained_bytes = retained_bytes.saturating_add(line_bytes);
-            retained.push_back((event, line_bytes));
-            while retained.len() > max_events || retained_bytes > max_bytes {
-                if let Some((_, bytes)) = retained.pop_front() {
-                    retained_bytes = retained_bytes.saturating_sub(bytes);
-                } else {
-                    break;
-                }
-            }
-        }
-        Ok(retained.into_iter().map(|(event, _)| event).collect())
     }
 
     #[cfg(test)]
@@ -495,20 +445,6 @@ impl Session {
     }
 
     #[cfg(test)]
-    pub(crate) fn latest_event_timestamp_bounded(&self) -> anyhow::Result<Option<SystemTime>> {
-        validate_session_id(self.id.clone())?;
-        if !self.path.exists() {
-            return Ok(None);
-        }
-        let mut latest = None;
-        for event_line in self.read_event_lines_streaming()? {
-            let timestamp = SystemTime::from(event_line?.0.timestamp);
-            latest = Some(latest.map_or(timestamp, |current: SystemTime| current.max(timestamp)));
-        }
-        Ok(latest)
-    }
-
-    #[cfg(test)]
     fn read_event_lines_streaming(
         &self,
     ) -> anyhow::Result<impl Iterator<Item = anyhow::Result<(SessionEvent, usize)>> + '_> {
@@ -605,10 +541,9 @@ mod tests {
                 ))
                 .unwrap();
         }
-        let recent = session.read_recent_events(3, 4096).unwrap();
+        let recent = session.read_recent_events_tolerant(3, 4096).unwrap().events;
         assert_eq!(recent.len(), 3);
         assert_eq!(recent[0].payload["index"], 22);
-        assert!(session.latest_event_timestamp_bounded().unwrap().is_some());
         assert_eq!(manager.most_recent().unwrap().unwrap().id(), session.id());
     }
 
@@ -639,7 +574,10 @@ mod tests {
         crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let max_bytes = padded_compact_len + recent_line.len() + 2;
-        let events = session.read_recent_events(10, max_bytes).unwrap();
+        let events = session
+            .read_recent_events_tolerant(10, max_bytes)
+            .unwrap()
+            .events;
 
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].payload["index"], 2);
