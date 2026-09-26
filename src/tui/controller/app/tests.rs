@@ -172,6 +172,19 @@ fn selected_prompt_copy_action_uses_clipboard_success_and_failure_toasts() {
         ui_state.toast.as_ref().map(|toast| toast.message.as_str()),
         Some("Clipboard copy failed")
     );
+
+    ui_state.toast = None;
+    let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut failure);
+    assert!(matches!(
+        app.apply_input_action(
+            input::InputAction::CopySelectedPrompt(String::new()),
+            &mut ui_state,
+            &mut context,
+        ),
+        actions::AppControlFlow::Continue
+    ));
+    assert_eq!(failure.copied, vec!["selected"]);
+    assert!(ui_state.toast.is_none());
 }
 
 #[test]

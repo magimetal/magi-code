@@ -1,18 +1,39 @@
 use super::*;
 
-struct FakeClipboard {
-    result: anyhow::Result<()>,
-    calls: usize,
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MouseHandlingResult {
+    changed: bool,
+    copy: Option<String>,
 }
 
-impl clipboard::ClipboardWriter for FakeClipboard {
-    fn copy(&mut self, _text: &str) -> anyhow::Result<()> {
-        self.calls += 1;
-        self.result
-            .as_ref()
-            .map(|_| ())
-            .map_err(|error| anyhow::anyhow!(error.to_string()))
+impl std::ops::Not for MouseHandlingResult {
+    type Output = bool;
+
+    fn not(self) -> bool {
+        !self.changed && self.copy.is_none()
     }
+}
+
+fn handle_mouse_event(
+    mouse: crossterm::event::MouseEvent,
+    terminal_area: ratatui::layout::Rect,
+    state: &mut state::MissionControlState,
+) -> MouseHandlingResult {
+    handle_mouse_event_with_scroll_rows(mouse, terminal_area, state, state::MOUSE_WHEEL_SCROLL_ROWS)
+}
+
+fn handle_mouse_event_with_scroll_rows(
+    mouse: crossterm::event::MouseEvent,
+    terminal_area: ratatui::layout::Rect,
+    state: &mut state::MissionControlState,
+    scroll_rows: u16,
+) -> MouseHandlingResult {
+    let Some(command) = classify_mouse_event(mouse, terminal_area, state, scroll_rows) else {
+        return MouseHandlingResult::default();
+    };
+    let (changed, copy) =
+        crate::tui::controller::apply_display_command_for_test(command, state, &[]);
+    MouseHandlingResult { changed, copy }
 }
 
 fn mouse(
@@ -1448,33 +1469,6 @@ fn mouse_prompt_drag_returns_copy_and_up_without_down_does_not() {
     );
     assert_eq!(copied.copy.as_deref(), Some("hello"));
     assert!(state.selection.is_none());
-}
-
-#[test]
-fn copy_request_updates_toast_for_success_failure_and_empty() {
-    let now = Instant::now();
-    let mut state = state::MissionControlState::default();
-    let mut ok = FakeClipboard {
-        result: Ok(()),
-        calls: 0,
-    };
-    assert!(apply_copy_request("text", &mut state, &mut ok, now));
-    assert_eq!(ok.calls, 1);
-    assert_eq!(state.toast.as_ref().unwrap().message, "Copied to clipboard");
-
-    let mut failed = FakeClipboard {
-        result: Err(anyhow::anyhow!("no clipboard")),
-        calls: 0,
-    };
-    assert!(apply_copy_request("text", &mut state, &mut failed, now));
-    assert_eq!(failed.calls, 1);
-    assert_eq!(
-        state.toast.as_ref().unwrap().message,
-        "Clipboard copy failed"
-    );
-
-    assert!(!apply_copy_request("", &mut state, &mut failed, now));
-    assert_eq!(failed.calls, 1);
 }
 
 #[test]
