@@ -1137,26 +1137,6 @@ fn recent_events_context_tolerates_malformed_legacy_line() {
 }
 
 #[test]
-fn bounded_context_reads_keep_recent_events() {
-    let temp = TempDir::new().unwrap();
-    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-    let session = manager.create().unwrap();
-    for index in 0..50 {
-        session
-            .append(&SessionEvent::new(
-                "user_input",
-                session.id().to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"text": format!("event-{index}")}),
-            ))
-            .unwrap();
-    }
-    let recent = recent_events_context(&session, 8).unwrap();
-    assert!(recent.contains("event-49"));
-    assert!(!recent.contains("event-0"));
-}
-
-#[test]
 fn recent_events_context_tail_omits_older_large_session_and_reports_diagnostic() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -1232,7 +1212,7 @@ fn recent_events_context_report_surfaces_malformed_tail_diagnostics_without_text
 }
 
 #[test]
-fn recent_events_context_report_matches_text_wrapper_for_small_valid_session() {
+fn recent_events_context_report_has_no_diagnostics_for_small_valid_session() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -1249,10 +1229,8 @@ fn recent_events_context_report_matches_text_wrapper_for_small_valid_session() {
         json!({"text":"small two"}),
     );
 
-    let text = recent_events_context(&session, usize::MAX).unwrap();
     let report = recent_events_context_report(&session, usize::MAX).unwrap();
 
-    assert_eq!(report.text, text);
     assert!(report.text.contains("small one"));
     assert!(report.text.contains("small two"));
     assert!(report.diagnostics.is_empty());

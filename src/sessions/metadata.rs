@@ -714,7 +714,6 @@ pub fn session_user_input_count(session: &Session) -> anyhow::Result<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::read::latest_valid_event_timestamp_streaming;
     use super::super::write::{
         SESSION_TITLE_EVENT, record_session_compaction, record_session_event, record_session_title,
     };
@@ -1106,8 +1105,10 @@ mod tests {
 
         assert_eq!(sessions.last().unwrap().id(), "newer");
         assert_eq!(
-            latest_valid_event_timestamp_streaming(&newer),
-            Some(SystemTime::from(newer_event.timestamp))
+            session_metadata_for_listing(&newer)
+                .unwrap()
+                .activity_time(&newer),
+            SystemTime::from(newer_event.timestamp)
         );
     }
 
@@ -1131,8 +1132,10 @@ mod tests {
         crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         assert_eq!(
-            latest_valid_event_timestamp_streaming(&session),
-            Some(SystemTime::from(recent.timestamp))
+            rebuild_session_metadata_record_from_jsonl(&session)
+                .unwrap()
+                .activity_time(&session),
+            SystemTime::from(recent.timestamp)
         );
     }
 

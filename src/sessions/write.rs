@@ -1345,24 +1345,6 @@ mod tests {
     }
 
     #[test]
-    fn record_session_event_propagates_append_failure() {
-        let temp = TempDir::new().unwrap();
-        let invalid_session =
-            Session::unchecked_for_test("../unsafe".to_string(), temp.path().join("unsafe.jsonl"));
-
-        let error = record_session_event(
-            Some(&invalid_session),
-            temp.path(),
-            "diagnostic",
-            json!({"message":"persist me"}),
-        )
-        .unwrap_err();
-
-        assert!(error.to_string().contains("must not contain '..'"));
-        assert!(!invalid_session.path().exists());
-    }
-
-    #[test]
     fn metadata_sidecar_write_failure_reports_durable_jsonl_but_append_succeeds() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));

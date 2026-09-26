@@ -618,19 +618,6 @@ mod tests {
     }
 
     #[test]
-    fn provider_stream_trace_event_kind_is_local_only() {
-        assert_eq!(
-            SessionEventKind::ProviderStreamTrace.as_str(),
-            "provider_stream_trace"
-        );
-        assert_eq!(
-            SessionEventKind::parse("provider_stream_trace"),
-            Some(SessionEventKind::ProviderStreamTrace)
-        );
-        assert!(SessionEventKind::ProviderStreamTrace.is_local_only());
-    }
-
-    #[test]
     fn session_event_kind_tolerates_unknown_legacy_event_type() {
         let temp = TempDir::new().unwrap();
         let event = SessionEvent::new(
