@@ -931,7 +931,7 @@ fn activity_final_preview_applies_failure_transition() {
         id: id.clone(),
         preview: "failed again".to_string(),
         metadata: None,
-        status: Some(ActivityStatus::Failed),
+        status: None,
     });
 
     let node = state.nodes.get(&id).unwrap();
