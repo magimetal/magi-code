@@ -414,14 +414,16 @@ mod tests {
     }
 
     #[test]
-    fn empty_rewrite_ignored_not_error() {
-        let (_temp, runtime) = runtime();
-        let result = runtime.dispatch("ast_grep", json!({"pattern": "test", "rewrite": "   "}));
-        assert!(
-            !result.content.contains("rewrite must not be empty"),
-            "empty rewrite should be ignored, not error: {}",
-            result.content
+    fn blank_rewrite_is_dropped_and_search_runs() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("main.rs"), "fn one() {}\n").unwrap();
+        let result = runtime.dispatch(
+            "ast_grep",
+            json!({"pattern": "fn $NAME() {}", "rewrite": "   "}),
         );
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, "main.rs:1:fn one() {}");
+        assert!(result.metadata.get(meta::REWRITE).is_none());
     }
 
     fn outline_args() -> AstGrepArgs {
