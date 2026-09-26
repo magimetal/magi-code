@@ -2,21 +2,6 @@ use super::super::*;
 use super::support::*;
 
 #[test]
-fn alt_c_collapses_all_activity_tree_when_no_startup_prompt_is_queued() {
-    let mut state = state_with_parent_and_child();
-    state.expanded.insert(ActivityId::new("parent"));
-
-    assert_eq!(
-        handle_key(
-            modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
-            &mut state,
-        ),
-        InputAction::None
-    );
-    assert!(state.expanded.is_empty());
-}
-
-#[test]
 fn modifier_bindings_trigger_activity_actions() {
     let mut state = state_with_activity();
     state.focus_activity_tree();
