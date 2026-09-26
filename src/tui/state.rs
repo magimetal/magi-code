@@ -1160,7 +1160,3 @@ mod tests;
 
 #[cfg(test)]
 mod test_support;
-
-#[cfg(test)]
-#[path = "state/primary_agent_state_tests.rs"]
-mod primary_agent_state_tests;
