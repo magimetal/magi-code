@@ -61,11 +61,6 @@ impl RecoveryError {
         }
         self
     }
-
-    #[cfg(test)]
-    pub(crate) fn contains(&self, needle: &str) -> bool {
-        self.message.contains(needle)
-    }
 }
 
 impl From<String> for RecoveryError {
@@ -735,12 +730,13 @@ mod tests {
         let parsed = parse_patch("DEL 1").unwrap();
         let err = apply_with_staleness_recovery(&mut store, &path, "one", "ABCD", &parsed.edits)
             .unwrap_err();
-        assert!(err.contains("#ABCD"), "{err}");
+        assert!(err.message.contains("#ABCD"), "{err}");
         assert!(
-            err.contains(&format!("#{}", compute_file_hash("one"))),
+            err.message
+                .contains(&format!("#{}", compute_file_hash("one"))),
             "{err}"
         );
-        assert!(err.contains("not from this session"), "{err}");
+        assert!(err.message.contains("not from this session"), "{err}");
     }
 
     #[test]
@@ -814,8 +810,11 @@ mod tests {
         let parsed = parse_patch("SWAP 2.=2:\n+TWO").unwrap();
         let err = apply_with_staleness_recovery(&mut store, &path, text, &hash, &parsed.edits)
             .unwrap_err();
-        assert!(err.contains("anchor line(s) were not displayed"), "{err}");
-        assert!(err.contains("2:two"), "{err}");
+        assert!(
+            err.message.contains("anchor line(s) were not displayed"),
+            "{err}"
+        );
+        assert!(err.message.contains("2:two"), "{err}");
         let result =
             apply_with_staleness_recovery(&mut store, &path, text, &hash, &parsed.edits).unwrap();
         assert_eq!(result.text, "one\nTWO\nthree");
@@ -831,9 +830,12 @@ mod tests {
         let parsed = parse_patch("SWAP 2.=2:\n+TWO").unwrap();
         let err = apply_with_staleness_recovery(&mut store, &path, current, &hash, &parsed.edits)
             .unwrap_err();
-        assert!(err.contains("anchor line(s) were not displayed"), "{err}");
-        assert!(err.contains("2:two"), "{err}");
-        assert!(!err.contains("TWO"), "{err}");
+        assert!(
+            err.message.contains("anchor line(s) were not displayed"),
+            "{err}"
+        );
+        assert!(err.message.contains("2:two"), "{err}");
+        assert!(!err.message.contains("TWO"), "{err}");
 
         let result =
             apply_with_staleness_recovery(&mut store, &path, current, &hash, &parsed.edits)
@@ -852,9 +854,12 @@ mod tests {
             parse_patch("SWAP.BLK 1:\n+fn main() {\n+    println!(\"changed\");\n+}").unwrap();
         let err = apply_with_staleness_recovery(&mut store, &path, current, &hash, &parsed.edits)
             .unwrap_err();
-        assert!(err.contains("anchor line(s) were not displayed"), "{err}");
-        assert!(err.contains("2:    println!(\"hi\");"), "{err}");
-        assert!(err.contains("3:}"), "{err}");
+        assert!(
+            err.message.contains("anchor line(s) were not displayed"),
+            "{err}"
+        );
+        assert!(err.message.contains("2:    println!(\"hi\");"), "{err}");
+        assert!(err.message.contains("3:}"), "{err}");
 
         let result =
             apply_with_staleness_recovery(&mut store, &path, current, &hash, &parsed.edits)
