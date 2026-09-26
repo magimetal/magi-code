@@ -171,11 +171,6 @@ impl DrainLoopBudgetState {
         redraw_intent.request_immediate();
     }
 
-    #[cfg(test)]
-    fn request_input_paint_at(&mut self, redraw_intent: &mut RedrawIntent, started: Instant) {
-        self.request_input_paint(redraw_intent, true, started);
-    }
-
     fn input_paint_barrier_pending(&self) -> bool {
         self.input_paint_barrier
     }
@@ -275,28 +270,6 @@ fn classify_prompt_key_burst_event(
     }
 }
 
-#[cfg(test)]
-#[inline]
-fn apply_prompt_key_burst_event(
-    event: TerminalInputEvent,
-    state: &mut state::MissionControlState,
-    terminal_area: ratatui::layout::Rect,
-    autocomplete_candidates: &[state::AutocompleteCandidate],
-) -> bool {
-    let Some(command) =
-        classify_prompt_key_burst_event(event, state, terminal_area, autocomplete_candidates)
-    else {
-        return false;
-    };
-    let (action, display) = command.into_parts();
-    if let Some(display) = display {
-        display_reducer::apply_display_command(display, state, autocomplete_candidates);
-    }
-    if let input::InputAction::InsertConnectProviderText(text) = action {
-        state.insert_modal_field_text(&text.into_inner());
-    }
-    true
-}
 fn tui_perf_enabled(_state: &state::MissionControlState) -> bool {
     #[cfg(any(test, debug_assertions))]
     {
@@ -797,15 +770,6 @@ mod settings_persistence;
 mod system_prompt;
 use fast_mode_persistence::FastModePersistenceRuntime;
 mod display_reducer;
-#[cfg(test)]
-pub(super) fn apply_display_command_for_test(
-    command: input::DisplayCommand,
-    state: &mut state::MissionControlState,
-    autocomplete_candidates: &[state::AutocompleteCandidate],
-) -> (bool, Option<String>) {
-    let result = display_reducer::apply_display_command(command, state, autocomplete_candidates);
-    (result.changed, result.copy)
-}
 mod export;
 mod modals;
 mod reducer;
@@ -1031,17 +995,6 @@ impl MissionControlApp {
         changed
     }
 
-    #[cfg(test)]
-    fn handle_session_switch_drain(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        drain_result: &DrainResult,
-        receiver: &Receiver<TuiEvent>,
-    ) -> bool {
-        self.handle_session_switch_drain_with_title(ui_state, drain_result, receiver)
-            .0
-    }
-
     fn handle_session_switch_drain_with_title(
         &mut self,
         ui_state: &mut state::MissionControlState,
@@ -1115,15 +1068,6 @@ impl MissionControlApp {
         }
         (changed, selected_title)
     }
-    #[cfg(test)]
-    fn handle_session_title_drain(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        drain_result: &DrainResult,
-    ) -> bool {
-        self.handle_session_title_drain_with_skip(ui_state, drain_result, None)
-    }
-
     fn handle_session_title_drain_with_skip(
         &mut self,
         _ui_state: &mut state::MissionControlState,
@@ -1239,3 +1183,8 @@ impl MissionControlApp {
 
 #[cfg(test)]
 pub(super) mod tests;
+
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::*;

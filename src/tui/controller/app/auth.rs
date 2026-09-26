@@ -83,12 +83,6 @@ impl MissionControlApp {
         ui_state.status = "reading authentication settings…".into();
     }
 
-    #[cfg(test)]
-    pub(crate) fn poll_auth_until_idle(&mut self, ui: &mut state::MissionControlState) -> bool {
-        self.reap_auth_worker(ui);
-        self.auth_worker.is_none()
-    }
-
     pub(super) fn reap_auth_worker(&mut self, ui: &mut state::MissionControlState) -> bool {
         if !self
             .auth_worker
