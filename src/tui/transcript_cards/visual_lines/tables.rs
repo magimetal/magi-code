@@ -221,10 +221,6 @@ mod tests {
             text,
             ["A    │ B   ", "─────┼─────", "abcd │ 界é ", "efgh │ 界  "]
         );
-        assert!(
-            text.iter()
-                .all(|row| UnicodeWidthStr::width(row.as_str()) == 11)
-        );
     }
 
     #[test]
