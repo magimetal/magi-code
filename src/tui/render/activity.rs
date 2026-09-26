@@ -929,15 +929,14 @@ mod tests {
             .map(crate::rendering::DisplayLine::plain_text)
             .collect::<Vec<_>>();
 
-        let first = text.iter().position(|line| line == "detail line 0");
-        let last = text
+        let first = text
             .iter()
-            .position(|line| *line == format!("detail line {}", line_count - 1));
-        assert_eq!(
-            last.zip(first).map(|(last, first)| last - first + 1),
-            Some(line_count),
-            "{text:?}"
-        );
+            .position(|line| line == "detail line 0")
+            .expect("first output line");
+        let expected = (0..line_count)
+            .map(|index| format!("detail line {index}"))
+            .collect::<Vec<_>>();
+        assert_eq!(text.get(first..first + line_count), Some(&expected[..]));
     }
 
     #[test]
