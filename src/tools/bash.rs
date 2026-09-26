@@ -127,31 +127,47 @@ mod tests {
     }
 
     #[test]
-    fn bash_rejects_shell_expansion_when_disabled() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new_with_settings(
-            temp.path(),
-            ToolSettings {
-                bash: BashToolSettings {
+    fn bash_rejects_commands_blocked_by_disabled_settings() {
+        for (bash, command, setting_key) in [
+            (
+                BashToolSettings {
                     shell_expansion: false,
                     ..BashToolSettings::default()
                 },
-                ..ToolSettings::default()
-            },
-        )
-        .unwrap();
+                "echo $PWD",
+                "tools.bash.shell_expansion",
+            ),
+            (
+                BashToolSettings {
+                    absolute_paths: false,
+                    ..BashToolSettings::default()
+                },
+                "cat /tmp/magi-code-marker",
+                "tools.bash.absolute_paths",
+            ),
+        ] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let runtime = ToolRuntime::new_with_settings(
+                temp.path(),
+                ToolSettings {
+                    bash,
+                    ..ToolSettings::default()
+                },
+            )
+            .unwrap();
 
-        let result = runtime.dispatch(
-            "bash",
-            serde_json::json!({"command":"echo $PWD", "intent":"Show the working directory"}),
-        );
+            let result = runtime.dispatch(
+                "bash",
+                serde_json::json!({"command": command, "intent": "Run a blocked command"}),
+            );
 
-        assert!(!result.success);
-        assert!(
-            result.content.contains("tools.bash.shell_expansion"),
-            "{}",
-            result.content
-        );
+            assert!(!result.success, "{command}");
+            assert!(
+                result.content.contains(setting_key),
+                "{command}: {}",
+                result.content
+            );
+        }
     }
 
     #[test]
@@ -182,32 +198,5 @@ mod tests {
             result.content
         );
         assert!(started.elapsed() < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn bash_shared_preflight_uses_absolute_path_setting() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new_with_settings(
-            temp.path(),
-            ToolSettings {
-                bash: BashToolSettings {
-                    absolute_paths: false,
-                    ..BashToolSettings::default()
-                },
-                ..ToolSettings::default()
-            },
-        )
-        .unwrap();
-
-        let result = runtime.dispatch(
-            "bash",
-            serde_json::json!({"command":"cat /tmp/magi-code-marker", "intent":"Read the marker"}),
-        );
-        assert!(!result.success);
-        assert!(
-            result.content.contains("tools.bash.absolute_paths"),
-            "{}",
-            result.content
-        );
     }
 }
