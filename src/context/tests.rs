@@ -1,5 +1,5 @@
 use super::*;
-use crate::{output::ContextUsageSource, providers::ProviderRequest, providers::Usage};
+use crate::{output::ContextUsageSource, providers::ProviderRequest};
 use std::{fs, path::Path};
 use tempfile::TempDir;
 

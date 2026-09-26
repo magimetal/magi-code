@@ -5,16 +5,9 @@ use super::super::tokens::{
 use super::*;
 
 #[test]
-fn token_estimator_uses_usage_or_chars_fallback() {
+fn token_estimator_uses_chars_fallback() {
     assert_eq!(estimate_text_tokens("abcd"), 1);
     assert_eq!(estimate_text_tokens("abcde"), 2);
-    assert_eq!(
-        usage_input_tokens(&Usage {
-            input: 42,
-            ..Usage::default()
-        }),
-        42
-    );
 }
 
 #[test]

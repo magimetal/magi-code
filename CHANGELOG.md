@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Remove unused public API: `ChatMessage::tool`, `context::estimate_messages_tokens` and `context::usage_input_tokens`. `McPaths::from_root` is now test-only; use `McPaths::from_root_and_project_dir` (#671, part 5).
 - Continue unit-test signal audit across remaining folders: merge repetitive Rust highlight-role, fence-rule, bash-mode and HTTP-fragment tests into table-driven tests, drop a duplicate custom-provider enrichment test, and assert exact LSP framing errors (4,224 → 4,208 tests).
 - Remove `logo.png` from the published crate (13.5 MB → 11.2 MB package). The README still shows it on GitHub.
 - Remove a committed Bash command audit report (`scripts/output/bash-command-audit.json`, 4.4 MB) and ignore `scripts/output/`. Remove the unreferenced `config/example.settings.json`.
