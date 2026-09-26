@@ -1585,5 +1585,5 @@ pub(crate) fn take_prompt_action(state: &mut MissionControlState) -> InputAction
 mod tests;
 
 #[cfg(test)]
-#[path = "primary_agent_input_tests.rs"]
+#[path = "input/primary_agent_input_tests.rs"]
 mod primary_agent_input_tests;

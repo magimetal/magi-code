@@ -4,13 +4,13 @@
 
 | Task | Location |
 | --- | --- |
-| Frame drawing and shared pane helpers | `mod.rs` |
+| Frame drawing and shared pane helpers | `../render.rs` |
 | Transcript pane and scroll labels | `transcript.rs` |
 | Activity tree/detail projection | `activity.rs` |
 | Prompt, cursor, selection, completion overlay | `prompt.rs` |
 | Header and prompt footer | `header.rs`, `prompt_footer.rs` |
 | Shared modal shell, sizing and tabs | `../modal_container.rs` |
-| Top-modal dispatch and content geometry | `modals/mod.rs` |
+| Top-modal dispatch and content geometry | `modals.rs` |
 | Subagent timeline and theme picker | `modals/subagent_viewer.rs`, `modals/theme.rs` |
 | Side-conversation renderer | `transcript_modal.rs` |
 

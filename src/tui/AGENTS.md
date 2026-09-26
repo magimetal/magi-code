@@ -7,8 +7,8 @@ Mission Control connects terminal input, worker events, and display projections.
 
 | Task | Location |
 | --- | --- |
-| Entry, event variants, send helpers | `mod.rs` |
-| Output sink and delivery classification | `events/mod.rs`, `events/delivery.rs` |
+| Entry, event variants, send helpers | `../tui.rs` |
+| Output sink and delivery classification | `events.rs`, `events/delivery.rs` |
 | Terminal restoration and graphics | `terminal.rs`, `terminal/` |
 | Loop, input capture, pacing, worker reconciliation | `controller/`, `worker.rs` |
 | Semantic input, display state, drawing | `input/`, `state/`, `render/` |
@@ -22,7 +22,7 @@ Mission Control connects terminal input, worker events, and display projections.
 | Child prompt editing and runtime controls | `controller/app/subagent_prompt.rs`, `../subagents/control.rs` |
 | Image previews | `images.rs`, `terminal/graphics.rs` |
 | Prompt editing, completion, selection | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
-| Repository-shared prompt suggestions | `prompt_history.rs`; load: `controller/app/startup.rs`; durable submission: `events/mod.rs` |
+| Repository-shared prompt suggestions | `prompt_history.rs`; load: `controller/app/startup.rs`; durable submission: `events.rs` |
 | Initial agent screen | `screens/primary_agent_startup.rs` |
 | First-launch release notes and paging | `release_notes.rs`, `render/transcript/welcome.rs`, `../../docs/features/release-notes.md` |
 

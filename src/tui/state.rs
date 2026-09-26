@@ -1334,5 +1334,5 @@ fn short_session_id(session_id: &str) -> String {
 mod tests;
 
 #[cfg(test)]
-#[path = "primary_agent_state_tests.rs"]
+#[path = "state/primary_agent_state_tests.rs"]
 mod primary_agent_state_tests;

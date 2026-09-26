@@ -13,7 +13,7 @@ Owns shared session/config state, local command helpers, and platform-shell spaw
 
 ## Local rules
 
-- `ShellState` holds shared active runtime state despite its historical name. Parsing stays in `../commands/mod.rs`; Mission Control owns conversation input and provider connection UI.
+- `ShellState` holds shared active runtime state despite its historical name. Parsing stays in `../commands.rs`; Mission Control owns conversation input and provider connection UI.
 - `spawn_platform_shell` pipes output and creates a separate Unix process group; it is not the complete bounded command executor.
 - Distinguish `ShellEnvPolicy::Ambient` and `Sanitized`: sanitized Unix commands skip startup profiles and use the subprocess environment profile.
 - Callers own cwd preflight, pipe limits, timeouts, cancellation and process cleanup; spawning alone does not enforce them.

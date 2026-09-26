@@ -4,7 +4,7 @@
 
 | Task | Location |
 | --- | --- |
-| Main loop and app ownership | `app/mod.rs` |
+| Main loop and app ownership | `app.rs` |
 | Event application handoff | `drain.rs` (`DrainResult`, `DrainOutcome`) |
 | Terminal capture and flush fence | `input_bridge.rs` |
 | Redraw, cursor timers, scroll coalescing | `pacing.rs` |
