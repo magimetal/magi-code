@@ -145,6 +145,17 @@ impl Provider for ClaudeSubscriptionProvider {
         cancellation.check()?;
         #[cfg(not(unix))]
         bail!("Claude subscription process-tree cleanup requires Unix");
+        let estimated_tokens = crate::context::project_provider_request_input_tokens(
+            super::CLAUDE_SUBSCRIPTION_PROVIDER,
+            &request,
+        )
+        .tokens;
+        let ceiling = super::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS;
+        if estimated_tokens > ceiling {
+            bail!(
+                "Claude CLI prompt is estimated at {estimated_tokens} tokens, exceeding its {ceiling}-token limit; compact the session, shorten the input, or use another provider; no CLI request was sent"
+            );
+        }
         let projection = ClaudeProjection::from_request(&request)?;
         let root = tempfile::tempdir().context("creating Claude request directory")?;
         let system = root.path().join("system.md");
@@ -544,6 +555,29 @@ fn run_native(
 mod tests {
     use super::*;
     use crate::providers::ChatMessage;
+
+    #[test]
+    #[cfg(unix)]
+    fn oversized_prompt_is_rejected_before_starting_claude_cli() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = ClaudeSubscriptionProvider {
+            cwd: temp.path().to_path_buf(),
+        };
+        let request = ProviderRequest::from_conversation_without_tools(
+            "claude-opus-5-5",
+            vec![super::super::ProviderConversationItem::Message(
+                ChatMessage::user("x".repeat(202_001 * 4)),
+            )],
+        );
+        let error = provider
+            .stream_cancellable(request, &AgentCancellation::default(), &mut |_| {
+                panic!("oversized prompt must not emit provider events")
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("202000-token limit"), "{error}");
+        assert!(error.contains("no CLI request was sent"), "{error}");
+    }
 
     #[test]
     fn oversized_history_replay_reports_recovery_without_exposing_cli_result() {
