@@ -244,6 +244,22 @@ mod tests {
         let failed = unavailable(&settings, anyhow::anyhow!("connection timed out"));
         assert_eq!(failed.status, "unavailable");
         assert_eq!(failed.decision, CompletionVerificationDecision::Accept);
+        let enforced = CompletionVerificationSettings {
+            enforcement_enabled: true,
+            failure_policy: CompletionVerificationFailurePolicy::RejectWithWarning,
+            ..Default::default()
+        };
+        let limited = unavailable(&enforced, anyhow::anyhow!("connection timed out"));
+        let CompletionVerificationDecision::FinishWithLimitation { message } = limited.decision
+        else {
+            panic!("Expected an unavailable completion check notice");
+        };
+        assert!(!message.contains("connection timed out"));
+        assert!(
+            limited.diagnostic["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("connection timed out"))
+        );
     }
 
     #[test]
