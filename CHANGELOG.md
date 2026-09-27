@@ -56,6 +56,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Merge duplicate `src/tui` tests into table-driven tests (prompt context freshness, autocomplete Tab/Enter, `/quit` submission, standalone Ctrl keys), drop a subagents transcript test that only changed the task count, and collapse 7 identical transcript-card test helpers into one `tool_card_state` (4,268 → 4,263 tests) (#671, part 2).
 - Drop private cache-field asserts from `src/tui` transcript tests where another check in the same test already covers the outcome (visible label or row changes, or rebuild counters). Width-cache, rebuild and animation-reuse guards stay. Line coverage unchanged at 88.19% (#671, part 4).
 - Continue the `src/tui` test audit: remove duplicate tests and checks that could not fail, move test-only helpers out of production files into `test_support` modules, and tighten weak checks (exact 512-line activity detail output, rendered diff styles, a FinalPreview update without metadata). `#[test]` functions in `src/tui` drop from 1,113 to 1,091; no production file in `src/tui` has more uncovered lines than before (#671, part 6).
+- Restore `final_preview_replaces_previous_preview` in `src/tui/state/tests/activity.rs`: no remaining test covered a node created by its first FinalPreview and then replaced by a second FinalPreview with no metadata or status, checked through the selected detail text (#671).
 
 ### Documentation
 
