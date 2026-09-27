@@ -80,6 +80,7 @@ pub(crate) struct ProviderStreamTracePendingTool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProviderErrorKind {
     HttpStatus { status: u16 },
+    PromptTooLong,
     Transport,
     StreamTerminal,
     StreamFailedIncomplete,
@@ -93,6 +94,19 @@ pub(crate) struct ProviderError {
 }
 
 impl ProviderError {
+    /// The provider rejected input before delivering any generation events.
+    pub(crate) fn prompt_too_long(message: impl Into<String>) -> Self {
+        Self {
+            kind: ProviderErrorKind::PromptTooLong,
+            message: message.into(),
+            stream_trace: None,
+        }
+    }
+
+    pub(crate) fn is_prompt_too_long(&self) -> bool {
+        self.kind == ProviderErrorKind::PromptTooLong
+    }
+
     pub(crate) fn http_status(status: u16, message: impl Into<String>) -> Self {
         Self {
             kind: ProviderErrorKind::HttpStatus { status },
@@ -142,6 +156,7 @@ impl ProviderError {
         match self.kind {
             ProviderErrorKind::HttpStatus { status } => Some(status),
             ProviderErrorKind::Transport
+            | ProviderErrorKind::PromptTooLong
             | ProviderErrorKind::StreamTerminal
             | ProviderErrorKind::StreamFailedIncomplete => None,
         }
@@ -155,6 +170,7 @@ impl ProviderError {
 
     pub(crate) fn is_retryable(&self) -> bool {
         match self.kind {
+            ProviderErrorKind::PromptTooLong => false,
             ProviderErrorKind::HttpStatus { status } => {
                 matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504)
             }

@@ -154,7 +154,7 @@ impl ClaudeAdmission {
             .context("Claude relay missing response")?;
         result.denied = state.denied;
         if result.status != 200 {
-            bail!("{}", upstream_error_diagnostic(result.status, &result.body));
+            return Err(upstream_error_diagnostic(result.status, &result.body));
         }
         Ok(result)
     }
@@ -173,13 +173,27 @@ impl Drop for ClaudeAdmission {
     }
 }
 
+const PROMPT_TOO_LONG_HINT: &str = "Claude CLI rejected prompt as too long; run /compact or start /new; session history was not truncated";
+
+pub(super) fn claude_error_with_hint(error: anyhow::Error, hint: Option<&str>) -> anyhow::Error {
+    match hint {
+        Some(PROMPT_TOO_LONG_HINT) if !crate::cancellation::is_run_canceled(&error) => {
+            super::error::ProviderError::prompt_too_long(format!("{error}; {PROMPT_TOO_LONG_HINT}"))
+                .into()
+        }
+        Some(hint) => {
+            let message = format!("{error}; {hint}");
+            error.context(message)
+        }
+        None => error,
+    }
+}
+
 /// Return only a fixed diagnostic category, never an upstream body or CLI stderr.
 pub(super) fn claude_error_hint(message: &[u8]) -> Option<&'static str> {
     let text = String::from_utf8_lossy(&message[..message.len().min(8192)]).to_ascii_lowercase();
     if text.contains("prompt") && text.contains("too long") {
-        Some(
-            "Claude CLI rejected prompt as too long; run /compact or start /new; session history was not truncated",
-        )
+        Some(PROMPT_TOO_LONG_HINT)
     } else if text.contains("model")
         && [
             "not available",
@@ -206,7 +220,7 @@ pub(super) fn claude_error_hint(message: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn upstream_error_diagnostic(status: u16, body: &[u8]) -> String {
+fn upstream_error_diagnostic(status: u16, body: &[u8]) -> anyhow::Error {
     let hint = (body.len() <= 8192)
         .then(|| serde_json::from_slice::<serde_json::Value>(body).ok())
         .flatten()
@@ -223,10 +237,10 @@ fn upstream_error_diagnostic(status: u16, body: &[u8]) -> String {
             429 => Some("Claude rate limit reached; retry later"),
             _ => None,
         });
-    match hint {
-        Some(hint) => format!("Claude upstream returned HTTP {status}: {hint}"),
-        None => format!("Claude upstream returned HTTP {status}"),
-    }
+    claude_error_with_hint(
+        anyhow::anyhow!("Claude upstream returned HTTP {status}"),
+        hint,
+    )
 }
 
 /// Claude CLI merges replayed `shouldQuery:false` user text into its final user message,
@@ -560,12 +574,12 @@ mod tests {
     #[test]
     fn upstream_errors_preserve_category_without_exposing_body() {
         let body = br#"{"error":{"message":"Model claude-unknown not available; key=secret"}}"#;
-        let message = upstream_error_diagnostic(400, body);
+        let message = format!("{:#}", upstream_error_diagnostic(400, body));
         assert!(message.contains("model unavailable"));
         assert!(!message.contains("secret"));
         assert_eq!(
-            upstream_error_diagnostic(429, b"garbage"),
-            "Claude upstream returned HTTP 429: Claude rate limit reached; retry later"
+            upstream_error_diagnostic(429, b"garbage").to_string(),
+            "Claude upstream returned HTTP 429; Claude rate limit reached; retry later"
         );
     }
 
@@ -575,6 +589,39 @@ mod tests {
         assert!(hint.contains("/compact"));
         assert!(hint.contains("/new"));
         assert!(!hint.contains("fixture-secret"));
+        let error = claude_error_with_hint(
+            anyhow::anyhow!("Claude relay incomplete (claimed=false, failed=false, phase=)"),
+            Some(hint),
+        );
+        assert!(
+            error
+                .downcast_ref::<super::super::error::ProviderError>()
+                .unwrap()
+                .is_prompt_too_long()
+        );
+        assert!(!super::super::error::retryable_provider_error(&error));
+        assert!(error.to_string().contains("Claude relay incomplete"));
+        assert!(!error.to_string().contains("fixture-secret"));
+
+        let upstream = upstream_error_diagnostic(
+            400,
+            br#"{"error":{"message":"prompt is too long; private-token=fixture-secret"}}"#,
+        );
+        assert!(
+            upstream
+                .downcast_ref::<super::super::error::ProviderError>()
+                .unwrap()
+                .is_prompt_too_long()
+        );
+        assert!(!upstream.to_string().contains("fixture-secret"));
+        let canceled =
+            claude_error_with_hint(crate::cancellation::AgentRunCanceled.into(), Some(hint));
+        assert!(crate::cancellation::is_run_canceled(&canceled));
+        assert!(
+            canceled
+                .downcast_ref::<super::super::error::ProviderError>()
+                .is_none()
+        );
         assert_eq!(claude_error_hint(b"prompt too brief"), None);
     }
 

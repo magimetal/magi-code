@@ -2,7 +2,7 @@
 use super::{
     Provider, ProviderEvent, ProviderRequest,
     anthropic::parse_captured_sse,
-    claude_admission::{ClaudeAdmission, claude_error_hint},
+    claude_admission::{ClaudeAdmission, claude_error_hint, claude_error_with_hint},
     claude_projection::ClaudeProjection,
 };
 use crate::{cancellation::AgentCancellation, tools::process::terminate_child_tree_and_wait};
@@ -310,25 +310,23 @@ impl Provider for ClaudeSubscriptionProvider {
         let _ = reader.join();
         let stderr = stderr_reader.join().unwrap_or_default();
         let stderr_hint = claude_error_hint(&stderr);
-        let completion = outcome.map_err(|error| match stderr_hint {
-            Some(hint) => error.context(hint),
-            None => error,
-        })?;
+        cancellation.check()?;
         let cleanup = cleanup?;
         if let Some(warning) = cleanup.cleanup_warning {
             bail!("Claude process cleanup failed: {warning}");
         }
-        cancellation.check()?;
+        let completion = outcome.map_err(|error| claude_error_with_hint(error, stderr_hint))?;
         let hint = completion.error_hint.or(stderr_hint);
-        let response = relay.finish().map_err(|error| match hint {
-            Some(hint) => anyhow::anyhow!("{error}; {hint}"),
-            None => error,
-        })?;
+        let response = relay
+            .finish()
+            .map_err(|error| claude_error_with_hint(error, hint))?;
         if !(completion.assistant && completion.result && completion.stop) {
-            bail!(
-                "Claude CLI missing assistant, result, or message_stop; {}",
-                hint.unwrap_or("check Claude CLI version and login")
-            );
+            return Err(claude_error_with_hint(
+                anyhow::anyhow!(
+                    "Claude CLI missing assistant, result, or message_stop; check Claude CLI version and login"
+                ),
+                hint,
+            ));
         }
         let _ = response.denied;
         let mut events = parse_captured_sse(&response.body)?;
@@ -337,10 +335,10 @@ impl Provider for ClaudeSubscriptionProvider {
                 .iter()
                 .any(|event| matches!(event, ProviderEvent::ToolCall(_)));
         if completion.is_error && !tool_boundary {
-            bail!(
-                "Claude CLI returned an error; {}",
-                hint.unwrap_or("check Claude CLI version and login")
-            );
+            return Err(claude_error_with_hint(
+                anyhow::anyhow!("Claude CLI returned an error; check Claude CLI version and login"),
+                hint,
+            ));
         }
         if completion.subtype != "success" && !tool_boundary {
             bail!("Claude CLI did not complete successfully");
@@ -447,10 +445,12 @@ fn replay_acknowledged(event: &Value) -> Result<bool> {
             .get("result")
             .and_then(Value::as_str)
             .and_then(|message| claude_error_hint(message.as_bytes()));
-        bail!(
-            "Claude CLI does not support zero-turn history replay; {}",
-            hint.unwrap_or("check Claude CLI version")
-        );
+        return Err(claude_error_with_hint(
+            anyhow::anyhow!(
+                "Claude CLI does not support zero-turn history replay; check Claude CLI version"
+            ),
+            hint,
+        ));
     }
     Ok(true)
 }
@@ -585,10 +585,16 @@ mod tests {
             "type": "result", "num_turns": 0, "is_error": true,
             "result": "Prompt is too long; private-token=fixture-secret"
         }))
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("/compact"));
-        assert!(!error.contains("fixture-secret"));
+        .unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<super::super::error::ProviderError>()
+                .unwrap()
+                .is_prompt_too_long()
+        );
+        assert!(!super::super::error::retryable_provider_error(&error));
+        assert!(error.to_string().contains("/compact"));
+        assert!(!error.to_string().contains("fixture-secret"));
     }
 
     #[test]

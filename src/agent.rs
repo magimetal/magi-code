@@ -444,6 +444,7 @@ pub(crate) struct ContextBudgetError {
     phase: ContextBudgetPhase,
     estimated_tokens: usize,
     threshold_tokens: usize,
+    provider_rejected: bool,
     partial_output: Option<AgentRunOutput>,
     message: String,
 }
@@ -460,6 +461,7 @@ impl ContextBudgetError {
             phase,
             estimated_tokens,
             threshold_tokens,
+            provider_rejected: false,
             partial_output: None,
             message: format!(
                 "full session history request is estimated at {estimated_tokens} tokens, exceeding threshold {threshold_tokens} tokens (max_tokens={max_tokens}, reserve_tokens={reserve_tokens}); no history was omitted; run /compact, choose a larger compaction model, or start /new"
@@ -482,6 +484,10 @@ impl ContextBudgetError {
 
     pub(crate) fn threshold_tokens(&self) -> usize {
         self.threshold_tokens
+    }
+
+    pub(crate) fn provider_rejected(&self) -> bool {
+        self.provider_rejected
     }
 
     pub(crate) fn into_partial_output(self) -> Option<AgentRunOutput> {
@@ -1301,6 +1307,31 @@ impl AgentSession {
                 request_input_tokens,
             ) {
                 Ok(stream_result) => stream_result,
+                Err(failure)
+                    if !failure.cancelled
+                        && !state.output.auto_compaction_blocked_by_recovery
+                        && !state.session_persistence.is_degraded()
+                        && run.continuation_auto_compaction_policy.is_some()
+                        && failure
+                            .error
+                            .downcast_ref::<crate::providers::error::ProviderError>()
+                            .is_some_and(
+                                crate::providers::error::ProviderError::is_prompt_too_long,
+                            ) =>
+                {
+                    terminal_try!(cancellation.check());
+                    // Input is already durable, including any settled tool work.
+                    // Reuse continuation compaction rather than resending it.
+                    let error = ContextBudgetError {
+                        phase: ContextBudgetPhase::Continuation,
+                        estimated_tokens: request_input_tokens,
+                        threshold_tokens: self.context_budget.threshold_tokens(),
+                        provider_rejected: true,
+                        partial_output: None,
+                        message: failure.error.to_string(),
+                    };
+                    return Err(self.fail_turn_request_build(error.into(), &mut state, &mut run));
+                }
                 Err(failure) if !auto_continue_used && failure.eligible_for_auto_continue() => {
                     terminal_try!(cancellation.check());
                     let _ = self.record_auto_continue_decision(
