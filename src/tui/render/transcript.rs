@@ -624,24 +624,27 @@ mod tests {
 
     #[test]
     fn draw_transcript_omits_running_status_and_cancel_hint() {
-        let mut state = MissionControlState {
-            status: "running prompt…".to_string(),
-            ..Default::default()
-        };
-        state.start_running_prompt("inspect".to_string());
-        let backend = TestBackend::new(80, 12);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        let area = Rect::new(0, 0, 80, 8);
+        for prompt in ["inspect", "inspect\nrepo"] {
+            let mut state = MissionControlState {
+                status: "running prompt…".to_string(),
+                ..Default::default()
+            };
+            state.start_running_prompt(prompt.to_string());
+            let backend = TestBackend::new(80, 12);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            let area = Rect::new(0, 0, 80, 8);
 
-        terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
-            .unwrap();
+            terminal
+                .draw(|frame| draw_transcript(frame, area, &state))
+                .unwrap();
 
-        let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "Session:").is_none());
-        assert!(find_text(buffer, "running prompt…").is_none());
-        assert!(find_text(buffer, "[Alt-C]").is_none());
-        assert!(find_text(buffer, "inspect").is_none());
+            let buffer = terminal.backend().buffer();
+            assert!(find_text(buffer, "Session:").is_none());
+            assert!(find_text(buffer, "running prompt…").is_none());
+            assert!(find_text(buffer, "[Alt-C]").is_none());
+            assert!(find_text(buffer, "inspect").is_none());
+            assert!(find_text(buffer, "repo").is_none());
+        }
     }
 
     #[test]
