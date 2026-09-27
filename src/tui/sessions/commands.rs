@@ -1192,6 +1192,65 @@ mod tests {
     }
 
     #[test]
+    fn selecting_session_tolerates_malformed_jsonl_lines() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let prompt = crate::sessions::SessionEvent::new(
+            "user_input",
+            target.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({"text":"target prompt"}),
+        );
+        fs::create_dir_all(target.path().parent().unwrap()).unwrap();
+        fs::write(
+            target.path(),
+            format!("not json\n{}\n", serde_json::to_string(&prompt).unwrap()),
+        )
+        .unwrap();
+        crate::sessions::secure_test_session_root(target.path().parent().unwrap());
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let mut shell_state = ShellState::new(
+            manager,
+            Some(active.clone()),
+            temp.path().to_path_buf(),
+            "test-model".to_string(),
+            crate::config::AuthState::Missing {
+                provider: "openai".to_string(),
+            },
+        );
+        let mut ui_state = state::MissionControlState::default();
+
+        let status = execute_switch_session_command(
+            &mut shell_state,
+            &mut ui_state,
+            target.id(),
+            &receiver,
+            &mut VecDeque::new(),
+        )
+        .unwrap();
+
+        assert!(status.contains("switched session"));
+        assert_eq!(shell_state.active_session_id(), Some(target.id()));
+        assert!(ui_state.transcript.contains("you: target prompt"));
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .any(|line| line.contains("failed to parse session JSONL"))
+        );
+    }
+
+    #[test]
     fn selecting_session_caps_malformed_jsonl_warnings() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
