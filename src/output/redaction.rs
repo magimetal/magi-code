@@ -456,8 +456,8 @@ mod tests {
         for _ in 0..10 {
             emitted.push_str(&redactor.push(&"x".repeat(StreamingRedactor::MAX_PENDING_CHARS)));
         }
-        emitted.push_str(&redactor.flush());
         assert!(!emitted.is_empty());
+        emitted.push_str(&redactor.flush());
         assert_eq!(emitted.len(), StreamingRedactor::MAX_PENDING_CHARS * 10);
     }
 
