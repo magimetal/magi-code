@@ -53,6 +53,13 @@ pub(super) fn read_file_bytes(path: &Path, remaining_bytes: u64) -> io::Result<R
         Err(error) => return Err(error),
     };
 
+    read_opened_file(file, size, remaining_bytes)
+}
+
+/// Reads the searchable prefix of an opened file. `size` comes from metadata
+/// read before opening, so the file may have grown, shrunk, or been replaced
+/// at its path since then.
+fn read_opened_file(file: impl Read, size: u64, remaining_bytes: u64) -> io::Result<ReadOutcome> {
     // A one-byte probe detects a file that grew after metadata was read, but
     // only when the probe cannot consume the last byte of the total budget.
     // The returned byte count deliberately covers searchable bytes, not the
@@ -230,6 +237,80 @@ mod tests {
         };
 
         assert_eq!(bytes, b"abc");
+        assert!(!scan_byte_limit_reached);
+    }
+
+    fn read_opened_bytes(file: File, size: u64) -> (Vec<u8>, u64, bool, bool) {
+        let ReadOutcome::Bytes {
+            bytes,
+            bytes_scanned,
+            truncated,
+            scan_byte_limit_reached,
+        } = read_opened_file(file, size, MAX_FILE_BYTES).unwrap()
+        else {
+            panic!("expected bytes");
+        };
+        (bytes, bytes_scanned, truncated, scan_byte_limit_reached)
+    }
+
+    #[test]
+    fn growth_after_metadata_reads_old_size_and_marks_truncated() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("grew.txt");
+        fs::write(&path, b"abc").unwrap();
+        let file = File::open(&path).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"def")
+            .unwrap();
+
+        let (bytes, bytes_scanned, truncated, scan_byte_limit_reached) = read_opened_bytes(file, 3);
+
+        assert_eq!(bytes, b"abc");
+        assert_eq!(bytes_scanned, 3);
+        assert!(truncated);
+        assert!(!scan_byte_limit_reached);
+    }
+
+    #[test]
+    fn truncation_after_metadata_reads_no_stale_bytes() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("truncated.txt");
+        fs::write(&path, b"abcdef").unwrap();
+        let file = File::open(&path).unwrap();
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(0)
+            .unwrap();
+
+        let (bytes, bytes_scanned, truncated, scan_byte_limit_reached) = read_opened_bytes(file, 6);
+
+        assert!(bytes.is_empty());
+        assert_eq!(bytes_scanned, 0);
+        assert!(!truncated);
+        assert!(!scan_byte_limit_reached);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_replacement_after_open_reads_opened_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("replaced.txt");
+        fs::write(&path, b"original").unwrap();
+        let file = File::open(&path).unwrap();
+        let replacement = temp.path().join("replacement.txt");
+        fs::write(&replacement, b"replacement contents").unwrap();
+        fs::rename(&replacement, &path).unwrap();
+
+        let (bytes, bytes_scanned, truncated, scan_byte_limit_reached) = read_opened_bytes(file, 8);
+
+        assert_eq!(bytes, b"original");
+        assert_eq!(bytes_scanned, 8);
+        assert!(!truncated);
         assert!(!scan_byte_limit_reached);
     }
 
