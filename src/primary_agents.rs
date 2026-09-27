@@ -339,6 +339,7 @@ mod tests {
     fn primary_agent_rejects_empty_or_non_string_name() {
         for (frontmatter_name, message) in [
             ("", "missing required frontmatter field 'name'"),
+            ("   ", "missing required frontmatter field 'name'"),
             ("[TARS]", "frontmatter field 'name' must be a YAML string"),
         ] {
             let temp = TempDir::new().unwrap();
@@ -358,21 +359,6 @@ mod tests {
                 "{frontmatter_name:?}: {messages}"
             );
         }
-    }
-
-    #[test]
-    fn primary_agent_rejects_whitespace_name() {
-        let temp = TempDir::new().unwrap();
-        write_profile(
-            temp.path(),
-            "space-name.md",
-            "---\nname:    \ndescription: D\n---\nBody",
-        );
-        assert!(
-            discover_primary_agent_profiles(temp.path())
-                .profiles
-                .is_empty()
-        );
     }
 
     #[test]

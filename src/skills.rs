@@ -567,12 +567,16 @@ mod tests {
         for root in [&mc_skills, &repo_skills, &legacy_skills] {
             fs::create_dir_all(root.join("same")).unwrap();
         }
+        fs::create_dir_all(mc_skills.join("mc_over_legacy")).unwrap();
+        fs::create_dir_all(legacy_skills.join("mc_over_legacy")).unwrap();
         fs::write(legacy_skills.join("same/SKILL.md"), "legacy").unwrap();
         fs::write(mc_skills.join("same/SKILL.md"), "mc").unwrap();
         fs::write(repo_skills.join("same/SKILL.md"), "repo").unwrap();
+        fs::write(legacy_skills.join("mc_over_legacy/SKILL.md"), "legacy").unwrap();
+        fs::write(mc_skills.join("mc_over_legacy/SKILL.md"), "mc").unwrap();
 
         let discovery = discover_skills(&SkillRoots {
-            mc_skills,
+            mc_skills: mc_skills.clone(),
             repo_skills: repo_skills.clone(),
             legacy_agents_skills: legacy_skills,
             additional_paths: Vec::new(),
@@ -581,6 +585,10 @@ mod tests {
         assert_eq!(
             discovery.skills["same"].path,
             repo_skills.join("same/SKILL.md")
+        );
+        assert_eq!(
+            discovery.skills["mc_over_legacy"].path,
+            mc_skills.join("mc_over_legacy/SKILL.md")
         );
     }
 
