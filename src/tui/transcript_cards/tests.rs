@@ -25,6 +25,7 @@ mod ast_grep;
 mod bash;
 mod cache;
 mod card_rendering;
+mod code_mode;
 mod diagnostics;
 mod find;
 mod grep;

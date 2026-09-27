@@ -116,6 +116,24 @@ fn code_mode_batches_hidden_tools_and_replays_only_parent_with_mutations() {
             .any(|event| matches!(event, ActivityEvent::ToolResultDetail { .. }))
     );
     let requests = provider.requests();
+    let (call, result) = sink
+        .outputs
+        .iter()
+        .find_map(|event| match event {
+            OutputEvent::ToolResult { call, result, .. } => Some((call, result)),
+            _ => None,
+        })
+        .unwrap();
+    let detail = crate::tool_display::tool_activity_detail(
+        call,
+        result,
+        "code_mode",
+        ActivityStatus::Success,
+    );
+    assert_eq!(
+        detail.metadata["code_mode_response_token_estimate"],
+        crate::context::estimate_text_tokens(&requests[1].tool_results()[0].output)
+    );
     let definitions = requests[0].tool_definitions_json();
     let names: Vec<_> = definitions
         .as_array()

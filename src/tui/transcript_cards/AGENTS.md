@@ -7,6 +7,7 @@
 | Shared facade and display limits | `../transcript_cards.rs` |
 | Card types and transcript/activity conversion | `projection.rs` |
 | Span cache, subagent grouping, tool adapters | `projection/` |
+| Code Mode batch summaries and bounded nested-call progress | `projection/code_mode.rs` |
 | Wrapped visual lines and visible windows | `visual_lines.rs`, `visual_lines/` |
 | Display cells to source-text copy positions | `copy_mapping.rs` |
 | Selection-aware orchestration | `../transcript_projection.rs` |
@@ -21,4 +22,5 @@
 - Use shared rendering roles and tool adapters. Both visible and copied text must be sanitized/redacted; copy must not reveal hidden metadata or control sequences.
 - Main-transcript images reserve fixed non-copyable rows after card text. Preserve source row indices when clipping; do not resize the remaining fragment when its top scrolls away. Activity/subagent viewers remain text-only.
 - Projection must not mutate source transcript rows. Cache reuse must still let final events rebuild meaningful content after dropped previews.
+- Code Mode uses host-owned execution evidence for final counts and child activities for live progress. Keep script success separate from inner failures. Its model-response token estimate arrives in display metadata; do not estimate from the compact card or sum nested results.
 - Keep selection orchestration outside card primitives and runtime/provider/session decisions outside this directory.

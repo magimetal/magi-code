@@ -580,3 +580,44 @@ fn unknown_tool_metadata_filters_credential_like_scalar_keys_case_insensitively(
         assert!(!block.contains(leaked), "leaked {leaked} in {block}");
     }
 }
+
+#[test]
+fn code_mode_response_tokens_count_protected_outer_result_including_host_evidence() {
+    let raw_output =
+        json!({"value":"large nested content ".repeat(1000), "status":"completed"}).to_string();
+    let evidence = json!({"inner_calls":1,"successful":1,"warnings":["read: quarantined"]});
+    let result = result(
+        "code_mode",
+        true,
+        &raw_output,
+        json!({
+            "code_mode_execution": evidence,
+            "prompt_injection_protection":{"action":"quarantine","enforced":true}
+        }),
+    );
+    let detail = tool_activity_detail(
+        &call("code_mode", json!({"code":"return result;"})),
+        &result,
+        "code_mode",
+        ActivityStatus::Success,
+    );
+    let expected_response = format!(
+        "Tool output withheld by prompt-injection protection. Raw output remains in local session history; it has not been cleared for model context.\nHost-owned Code Mode execution evidence and warnings:\n{evidence}"
+    );
+    assert_eq!(
+        detail.metadata["code_mode_response_token_estimate"],
+        crate::context::estimate_text_tokens(&expected_response)
+    );
+    assert!(
+        detail.metadata["code_mode_response_token_estimate"]
+            .as_u64()
+            .unwrap()
+            < crate::context::estimate_text_tokens(&raw_output) as u64
+    );
+    assert!(
+        result
+            .metadata
+            .get("code_mode_response_token_estimate")
+            .is_none()
+    );
+}
