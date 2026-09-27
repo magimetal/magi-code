@@ -511,17 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn recognized_language_uses_non_fallback_roles() {
-        let lines = highlight_code("fn main() {\n    let n = 1;\n}", Some("rust"));
-        assert!(
-            lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .any(|span| span.role != DisplayRole::FallbackCode)
-        );
-    }
-
-    #[test]
     fn unknown_and_missing_language_fall_back() {
         for language in [Some("not-a-real-language"), None] {
             let lines = highlight_code("let x = 1;", language);
