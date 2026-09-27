@@ -1798,6 +1798,19 @@ fn transcript_run_finish_reset_clears_streaming_assistant_label() {
 }
 
 #[test]
+fn markdown_assistant_stream_label_clears_after_finish() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "**hello**".to_string(),
+    });
+    assert!(state.transcript_visual_text().contains("Agent …"));
+
+    state.finish_assistant_streaming();
+    assert!(state.transcript_visual_text().contains("Agent\n"));
+    assert!(!state.transcript_visual_text().contains("Agent …"));
+}
+
+#[test]
 fn transcript_visual_text_has_no_separator_before_later_user_turns() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {

@@ -121,6 +121,56 @@ fn render_prompt_context_metadata_stays_on_footer_and_out_of_transcript() {
 }
 
 #[test]
+fn render_prompt_shows_alt_m_hint_when_idle() {
+    let mut state = MissionControlState {
+        provider: "zai".to_string(),
+        model: "glm-5.2".to_string(),
+        provider_ready: true,
+        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
+        ..Default::default()
+    };
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::High,
+        state.thinking_levels.clone(),
+    );
+    let backend = TestBackend::new(100, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    assert!(
+        find_text(buffer, "[Alt-M]").is_some(),
+        "Alt-M hint should show when idle"
+    );
+    let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+    let hint = find_text(buffer, "[Alt-M]").unwrap();
+    assert_eq!(hint.1, layout.prompt.y);
+}
+
+#[test]
+fn render_prompt_hides_alt_m_hint_while_running() {
+    let mut state = MissionControlState {
+        provider: "zai".to_string(),
+        model: "glm-5.2".to_string(),
+        provider_ready: true,
+        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
+        ..Default::default()
+    };
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::High,
+        state.thinking_levels.clone(),
+    );
+    state.start_running_prompt("inspect".to_string());
+    let backend = TestBackend::new(100, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    assert!(
+        find_text(buffer, "[Alt-M]").is_none(),
+        "Alt-M hint should hide while running"
+    );
+}
+
+#[test]
 fn render_running_status_and_cancel_hint_on_prompt_top_left_only() {
     let mut state = MissionControlState {
         status: "running prompt…".to_string(),
