@@ -911,32 +911,34 @@ fn activity_finished_applies_canceled_status() {
 
 #[test]
 fn activity_final_preview_applies_failure_transition() {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new("tool-1");
-    state.apply_activity_event(ActivityEvent::Started {
-        id: id.clone(),
-        parent_id: None,
-        kind: ActivityKind::Tool,
-        status: ActivityStatus::Writing,
-        metadata: ActivityMetadata::new("write file"),
-    });
+    for repeated_status in [Some(ActivityStatus::Failed), None] {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Writing,
+            metadata: ActivityMetadata::new("write file"),
+        });
 
-    state.apply_activity_event(ActivityEvent::FinalPreview {
-        id: id.clone(),
-        preview: "failed".to_string(),
-        metadata: None,
-        status: Some(ActivityStatus::Failed),
-    });
-    state.apply_activity_event(ActivityEvent::FinalPreview {
-        id: id.clone(),
-        preview: "failed again".to_string(),
-        metadata: None,
-        status: None,
-    });
+        state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "failed".to_string(),
+            metadata: None,
+            status: Some(ActivityStatus::Failed),
+        });
+        state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "failed again".to_string(),
+            metadata: None,
+            status: repeated_status,
+        });
 
-    let node = state.nodes.get(&id).unwrap();
-    assert_eq!(node.status, ActivityStatus::Failed);
-    assert_eq!(node.preview, "failed again");
+        let node = state.nodes.get(&id).unwrap();
+        assert_eq!(node.status, ActivityStatus::Failed);
+        assert_eq!(node.preview, "failed again");
+    }
 }
 
 #[test]

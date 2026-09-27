@@ -147,10 +147,15 @@ fn pinning_keeps_stack_on_transcript_and_restores_overlays_when_unpinned() {
 #[test]
 fn pin_toggle_keeps_help_focus_and_activity_state() {
     let pin = modified_key(KeyCode::Char('a'), KeyModifiers::ALT);
-    for focus_pane in [TuiFocusPane::Transcript, TuiFocusPane::Prompt] {
+    for (focus_pane, show_help) in [
+        (TuiFocusPane::Transcript, false),
+        (TuiFocusPane::Prompt, false),
+        (TuiFocusPane::Transcript, true),
+        (TuiFocusPane::Prompt, true),
+    ] {
         let mut state = state_with_activity();
         state.focus_pane = focus_pane;
-        state.show_help = true;
+        state.show_help = show_help;
         state.set_prompt_text("draft", 3);
         state.selected = 1;
         state.expanded.insert(ActivityId::new("running"));
@@ -173,7 +178,7 @@ fn pin_toggle_keeps_help_focus_and_activity_state() {
         for pinned in [true, false] {
             assert_eq!(handle_key(pin, &mut state), InputAction::None);
             assert_eq!(state.modals.header_modals_pinned, pinned);
-            assert!(state.show_help);
+            assert_eq!(state.show_help, show_help);
             assert_eq!(snapshot(&state), before);
         }
     }
@@ -279,7 +284,7 @@ fn header_modals_preserve_tab_layout_focus_draft_and_scroll() {
 fn header_modals_allow_prompt_typing_editing_paste_and_submission() {
     for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
         for number in ['1', '2', '3'] {
-            for first in ['a', '7', '界'] {
+            for first in ['a', '7', '界', 'f'] {
                 let mut state = state_with_activity();
                 state.select_right_column_tab(tab);
                 state.focus_transcript();
@@ -402,21 +407,26 @@ fn removed_panel_sizing_shortcuts_do_not_change_layout_or_draft() {
 
 #[test]
 fn ctrl_t_opens_activity_tree_and_escape_restores_primary_focus() {
-    let mut state = state_with_activity();
-    state.focus_transcript();
-    handle_key(
-        modified_key(KeyCode::Char('t'), KeyModifiers::CONTROL),
-        &mut state,
-    );
-    assert!(state.is_activity_tree_focused());
-    handle_key(
-        modified_key(KeyCode::Char('t'), KeyModifiers::CONTROL),
-        &mut state,
-    );
-    assert!(state.is_activity_tree_focused());
-    handle_key(key(KeyCode::Esc), &mut state);
-    assert!(state.is_transcript_focused());
-    assert_eq!(state.top_modal(), None);
+    for (mut state, focus_pane, presses) in [
+        (MissionControlState::default(), TuiFocusPane::Prompt, 1),
+        (state_with_activity(), TuiFocusPane::Prompt, 2),
+        (state_with_activity(), TuiFocusPane::Transcript, 2),
+    ] {
+        state.focus_pane = focus_pane;
+        for _ in 0..presses {
+            assert_eq!(
+                handle_key(
+                    modified_key(KeyCode::Char('t'), KeyModifiers::CONTROL),
+                    &mut state,
+                ),
+                InputAction::None
+            );
+            assert!(state.is_activity_tree_focused());
+        }
+        assert_eq!(handle_key(key(KeyCode::Esc), &mut state), InputAction::None);
+        assert_eq!(state.focus_pane, focus_pane);
+        assert_eq!(state.top_modal(), None);
+    }
 }
 
 #[test]
