@@ -53,6 +53,13 @@ pub(super) fn read_file_bytes(path: &Path, remaining_bytes: u64) -> io::Result<R
         Err(error) => return Err(error),
     };
 
+    read_opened_file(file, size, remaining_bytes)
+}
+
+/// Reads the searchable prefix of an opened file. `size` comes from metadata
+/// read before opening, so the file may have grown, shrunk, or been replaced
+/// at its path since then.
+fn read_opened_file(file: impl Read, size: u64, remaining_bytes: u64) -> io::Result<ReadOutcome> {
     // A one-byte probe detects a file that grew after metadata was read, but
     // only when the probe cannot consume the last byte of the total budget.
     // The returned byte count deliberately covers searchable bytes, not the
@@ -230,6 +237,141 @@ mod tests {
         };
 
         assert_eq!(bytes, b"abc");
+        assert!(!scan_byte_limit_reached);
+    }
+
+    struct ConcurrentMutationReader<F> {
+        file: File,
+        mutation: Option<F>,
+    }
+
+    impl<F: FnOnce() + Send> Read for ConcurrentMutationReader<F> {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            // Pause the first read until another thread changes the file.
+            // No bytes are read before the mutation completes.
+            if let Some(mutation) = self.mutation.take() {
+                std::thread::scope(|scope| scope.spawn(mutation).join().unwrap());
+            }
+            self.file.read(bytes)
+        }
+    }
+
+    fn read_opened_bytes(
+        file: impl Read,
+        size: u64,
+        remaining_bytes: u64,
+    ) -> (Vec<u8>, u64, bool, bool) {
+        let ReadOutcome::Bytes {
+            bytes,
+            bytes_scanned,
+            truncated,
+            scan_byte_limit_reached,
+        } = read_opened_file(file, size, remaining_bytes).unwrap()
+        else {
+            panic!("expected bytes");
+        };
+        (bytes, bytes_scanned, truncated, scan_byte_limit_reached)
+    }
+
+    #[test]
+    fn concurrent_growth_reads_old_size_and_respects_probe_budget() {
+        // Growth from a small file and across the per-file cap, both with
+        // and without room for the one-byte probe.
+        for initial_size in [7, MAX_FILE_BYTES] {
+            for remaining_bytes in [initial_size, MAX_FILE_BYTES + 1] {
+                let temp = tempfile::TempDir::new().unwrap();
+                let path = temp.path().join("grew.txt");
+                let original = if initial_size == 7 {
+                    b"initial".to_vec()
+                } else {
+                    vec![b'a'; initial_size as usize]
+                };
+                fs::write(&path, &original).unwrap();
+                let size = fs::metadata(&path).unwrap().len();
+                let reader = ConcurrentMutationReader {
+                    file: File::open(&path).unwrap(),
+                    mutation: Some(|| {
+                        OpenOptions::new()
+                            .write(true)
+                            .open(&path)
+                            .unwrap()
+                            .set_len(MAX_FILE_BYTES + 1)
+                            .unwrap();
+                    }),
+                };
+
+                let (bytes, bytes_scanned, truncated, scan_byte_limit_reached) =
+                    read_opened_bytes(reader, size, remaining_bytes);
+
+                assert_eq!(fs::metadata(&path).unwrap().len(), MAX_FILE_BYTES + 1);
+                assert_eq!(bytes, original);
+                assert_eq!(bytes_scanned, initial_size);
+                assert_eq!(truncated, remaining_bytes > initial_size);
+                assert!(!scan_byte_limit_reached);
+            }
+        }
+    }
+
+    #[test]
+    fn truncation_after_metadata_reads_no_stale_bytes() {
+        for concurrent in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let path = temp.path().join("truncated.txt");
+            fs::write(&path, vec![b'a'; 128 * 1024 + 1]).unwrap();
+            let size = fs::metadata(&path).unwrap().len();
+            let file = File::open(&path).unwrap();
+            let truncate = || {
+                OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_len(0)
+                    .unwrap();
+            };
+            let (bytes, bytes_scanned, truncated, scan_byte_limit_reached) = if concurrent {
+                read_opened_bytes(
+                    ConcurrentMutationReader {
+                        file,
+                        mutation: Some(truncate),
+                    },
+                    size,
+                    MAX_FILE_BYTES,
+                )
+            } else {
+                truncate();
+                read_opened_bytes(file, size, MAX_FILE_BYTES)
+            };
+
+            assert!(bytes.is_empty());
+            assert_eq!(bytes_scanned, 0);
+            assert!(!truncated);
+            assert!(!scan_byte_limit_reached);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_path_replacement_reads_opened_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("replaced.txt");
+        let original = vec![b'a'; 128 * 1024 + 1];
+        fs::write(&path, &original).unwrap();
+        let size = fs::metadata(&path).unwrap().len();
+        let file = File::open(&path).unwrap();
+        let replacement = temp.path().join("replacement.txt");
+        fs::write(&replacement, b"replacement").unwrap();
+        let reader = ConcurrentMutationReader {
+            file,
+            mutation: Some(|| fs::rename(&replacement, &path).unwrap()),
+        };
+
+        let (bytes, bytes_scanned, truncated, scan_byte_limit_reached) =
+            read_opened_bytes(reader, size, MAX_FILE_BYTES);
+
+        assert_eq!(fs::read(&path).unwrap(), b"replacement");
+        assert_eq!(bytes, original);
+        assert_eq!(bytes_scanned, size);
+        assert!(!truncated);
         assert!(!scan_byte_limit_reached);
     }
 
