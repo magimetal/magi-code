@@ -849,7 +849,10 @@ fn right_column_rail_uses_theme_styles_for_each_runtime_theme_and_selection() {
 fn header_toggles_share_painted_and_clickable_rectangles() {
     for width in [0, 1, 3, 15, 30, 60, 80, 160] {
         let area = Rect::new(0, 0, width, 30);
-        let mut state = MissionControlState::default();
+        let mut state = MissionControlState {
+            footer_session: "01234567-89ab-cdef-0123-456789abcdef-0123456789abcdef".to_string(),
+            ..Default::default()
+        };
         state.toggle_session_files_modal();
         let mut terminal = ratatui::Terminal::new(TestBackend::new(width, 30)).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -890,6 +893,10 @@ fn header_toggles_share_painted_and_clickable_rectangles() {
                 area.right() - 1
             );
             assert!(find_text_in_area(buffer, layout.header, "Panels").is_none());
+            assert!(
+                find_text_in_area(buffer, layout.header, "Session:").is_some(),
+                "long session label lost at width {width}"
+            );
             for (index, toggle) in toggles.into_iter().enumerate() {
                 let toggle = toggle.unwrap();
                 let style = if index == 1 {
