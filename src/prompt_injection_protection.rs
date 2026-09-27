@@ -124,6 +124,14 @@ impl PromptInjectionProtection {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        settings: PromptInjectionProtectionSettings,
+        client: TypeSafeClient,
+    ) -> Self {
+        Self { client, settings }
+    }
+
     pub(crate) fn enforcement_enabled(&self) -> bool {
         self.settings.enforcement_enabled
     }

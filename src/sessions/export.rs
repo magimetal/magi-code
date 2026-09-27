@@ -929,7 +929,10 @@ fn extract_child_references(
     warnings: &mut WarningCollector,
     graph_nodes: &mut usize,
 ) {
-    if event.get("event_type").and_then(Value::as_str) != Some("tool_result") {
+    if !matches!(
+        event.get("event_type").and_then(Value::as_str),
+        Some("tool_result" | "code_mode_tool_result")
+    ) {
         return;
     }
     let Some(result) = event.get("payload").and_then(|p| p.get("result")) else {

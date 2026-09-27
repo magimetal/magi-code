@@ -994,7 +994,7 @@ fn assert_tool_schema_contract(tools: &Value) {
     );
     assert_eq!(
         tools[2]["parameters"]["properties"]["timeout"]["maximum"],
-        300
+        600
     );
     assert_eq!(tools[2]["parameters"]["x-notSandboxed"], true);
     assert_eq!(tools[2]["parameters"]["x-stdoutMaxBytes"], 64 * 1024);

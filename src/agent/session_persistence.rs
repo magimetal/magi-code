@@ -17,6 +17,10 @@ pub(super) struct SessionPersistence<'a> {
     incomplete_marker_attempted: bool,
     terminal_status_recorded: bool,
     task_scope: Option<std::sync::Arc<std::sync::Mutex<crate::sessions::task_scope::TaskScope>>>,
+    pub(super) code_mode_parent: Option<String>,
+    pub(super) code_mode_sequence: u64,
+    pub(super) code_mode_audit: std::cell::RefCell<crate::code_mode::audit::CodeModeAudit>,
+    code_mode_history_budget: std::cell::RefCell<crate::sessions::SessionAppendBudget>,
 }
 
 impl<'a> SessionPersistence<'a> {
@@ -29,12 +33,27 @@ impl<'a> SessionPersistence<'a> {
             incomplete_marker_attempted: false,
             terminal_status_recorded: false,
             task_scope: None,
+            code_mode_parent: None,
+            code_mode_sequence: 0,
+            code_mode_audit: Default::default(),
+            code_mode_history_budget: std::cell::RefCell::new(
+                crate::sessions::SessionAppendBudget {
+                    remaining_bytes: crate::code_mode::limits::MAX_BATCH_HISTORY_BYTES,
+                    max_session_bytes: crate::code_mode::limits::MAX_NESTED_SESSION_BYTES as u64,
+                },
+            ),
         }
     }
 
     pub(super) fn with_task_scope(mut self, tools: Option<&crate::tools::ToolRuntime>) -> Self {
         self.task_scope = tools.and_then(|tools| tools.task_scope.clone());
         self
+    }
+
+    pub(super) fn nested(&self, parent: &str) -> Self {
+        let mut nested = Self::new(self.session, self.cwd);
+        nested.code_mode_parent = Some(parent.to_owned());
+        nested
     }
 
     pub(super) fn is_degraded(&self) -> bool {
@@ -77,6 +96,9 @@ impl<'a> SessionPersistence<'a> {
         payload: Value,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
+        if self.code_mode_parent.is_some() {
+            return self.record_required(kind, payload);
+        }
         match record_session_event(self.session, self.cwd, kind, payload) {
             Ok(SessionAppendOutcome::Durable) => {}
             Ok(SessionAppendOutcome::DurableJsonlMetadataUpdateFailed(error)) => {
@@ -154,6 +176,49 @@ impl<'a> SessionPersistence<'a> {
         kind: SessionEventKind,
         mut payload: Value,
     ) -> anyhow::Result<()> {
+        if let Some(parent) = &self.code_mode_parent {
+            let kind = match kind {
+                SessionEventKind::ToolCall => SessionEventKind::CodeModeToolCall,
+                SessionEventKind::ToolResult | SessionEventKind::ToolDisplayResult => {
+                    SessionEventKind::CodeModeToolResult
+                }
+                SessionEventKind::ProviderContextItem => SessionEventKind::CodeModeContext,
+                other => other,
+            };
+            payload["parent_call_id"] = Value::String(parent.clone());
+            payload["sequence"] = self.code_mode_sequence.into();
+            if kind == SessionEventKind::CodeModeContext {
+                payload["code_mode_context_id"] = Value::String(format!(
+                    "{parent}:context:{}",
+                    self.code_mode_audit.borrow().contexts.len()
+                ));
+            }
+            if let Some(session) = self.session {
+                let event = crate::sessions::SessionEvent::new_kind(
+                    kind,
+                    session.id().to_owned(),
+                    self.cwd.to_path_buf(),
+                    payload.clone(),
+                );
+                session
+                    .append_with_budget(event, &mut self.code_mode_history_budget.borrow_mut())
+                    .map_err(|error| {
+                        if matches!(
+                            error.downcast_ref::<crate::sessions::SessionAppendError>(),
+                            Some(crate::sessions::SessionAppendError::ByteLimitExceeded)
+                        ) {
+                            crate::code_mode::engine::ResourceLimitExceeded(
+                                "persisted history bytes",
+                            )
+                            .into()
+                        } else {
+                            error
+                        }
+                    })?;
+            }
+            self.code_mode_audit.borrow_mut().observe(kind, &payload);
+            return Ok(());
+        }
         if kind == SessionEventKind::UserInput
             && let Some(scope) = &self.task_scope
         {

@@ -250,6 +250,16 @@ fn read_multi_file_aggregate_truncation_preserves_prior_success() {
     );
     assert!(result.content.ends_with("remaining resources were omitted"));
     assert!(result.content.len() <= FILE_READ_MAX_BYTES as usize);
+    let files = result.metadata["structured_result"]["files"]
+        .as_array()
+        .unwrap();
+    assert_eq!(files.len(), 2);
+    let partial = files[0]["text"].as_str().unwrap();
+    assert!(!partial.is_empty() && result.content.contains(partial));
+    assert_eq!(files[0]["complete"], false);
+    assert_eq!(files[1]["path"], "later.txt");
+    assert_eq!(files[1]["complete"], false);
+    assert!(files[1]["error"].is_string());
 }
 
 #[test]

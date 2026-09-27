@@ -30,6 +30,7 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
         bash: Default::default(),
         subagents: Default::default(),
         magi_control: Default::default(),
+        code_mode: Default::default(),
         disabled: Vec::new(),
     };
     assert_eq!(ThinkingLevel::Low.to_string(), "low");

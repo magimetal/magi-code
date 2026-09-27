@@ -28,7 +28,9 @@ pub(crate) use write::record_session_compaction_at_byte_offset_with_snapshot;
 pub(crate) use write::{
     SESSION_TITLE_MAX_CHARS, record_session_event, record_session_title, sanitize_session_title,
 };
-pub(crate) use write::{SessionAppendOutcome, try_record_session_event_batch};
+pub(crate) use write::{
+    SessionAppendBudget, SessionAppendError, SessionAppendOutcome, try_record_session_event_batch,
+};
 
 pub(crate) use event::{SessionEventKind, TurnStatus, TurnStatusPayload};
 pub(crate) use export::{

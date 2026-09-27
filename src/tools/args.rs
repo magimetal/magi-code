@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
+pub(crate) const BASH_DEFAULT_TIMEOUT_SECS: u64 = 600;
+pub(crate) const BASH_MAX_TIMEOUT_SECS: u64 = 600;
 pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_READ_DEFAULT_LINES: usize = 400;
 pub(crate) const FILE_READ_MAX_FILES: usize = 8;
@@ -130,9 +132,9 @@ impl BashArgs {
             anyhow::bail!("command must not be empty");
         }
         if let Some(timeout) = self.timeout
-            && !(1..=300).contains(&timeout)
+            && !(1..=BASH_MAX_TIMEOUT_SECS).contains(&timeout)
         {
-            anyhow::bail!("timeout must be between 1 and 300 seconds");
+            anyhow::bail!("timeout must be between 1 and {BASH_MAX_TIMEOUT_SECS} seconds");
         }
         Ok(())
     }

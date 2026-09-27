@@ -1178,6 +1178,87 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         "Choose an enabled model, or clear the image model override."
     );
     field!(
+        3,
+        "capabilities.tools.code_mode.enabled",
+        "Enable Code Mode",
+        Boolean,
+        s.tools.code_mode.enabled,
+        "Allow sandboxed JavaScript batches through guarded tools.",
+        "Code Mode"
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.compact_direct_tools",
+        "Compact direct tools",
+        Boolean,
+        s.tools.code_mode.compact_direct_tools,
+        "Hide inventory and MCP tools from direct calls; requires Code Mode."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.nudges_enabled",
+        "Suggest mechanical batches",
+        Boolean,
+        s.tools.code_mode.nudges_enabled,
+        "At most one advisory hint per turn; never forces batching."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.limits.max_source_bytes",
+        "Maximum source bytes",
+        Number,
+        s.tools.code_mode.limits.max_source_bytes,
+        "1 to 1048576 UTF-8 bytes of JavaScript source."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.limits.max_inner_calls",
+        "Maximum inner calls",
+        Number,
+        s.tools.code_mode.limits.max_inner_calls,
+        "1 to 1000 synchronous calls per batch."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.limits.max_runtime_ms",
+        "JavaScript time budget (milliseconds)",
+        Number,
+        s.tools.code_mode.limits.max_runtime_ms,
+        "1 to 3600000 milliseconds; excludes host-tool wait time."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.limits.max_memory_bytes",
+        "Sandbox memory bytes",
+        Number,
+        s.tools.code_mode.limits.max_memory_bytes,
+        "1048576 to 268435456 bytes; exhausting memory terminates the batch."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.limits.max_inner_result_bytes",
+        "Maximum SDK response bytes",
+        Number,
+        s.tools.code_mode.limits.max_inner_result_bytes,
+        "1 to 16777216 bytes, including discovery responses."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.limits.max_total_result_bytes",
+        "Aggregate SDK response bytes",
+        Number,
+        s.tools.code_mode.limits.max_total_result_bytes,
+        "1 to 67108864 bytes per batch, including discovery."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.limits.max_return_bytes",
+        "Maximum returned bytes",
+        Number,
+        s.tools.code_mode.limits.max_return_bytes,
+        "1 to 4194304 JSON bytes; host warnings remain separate."
+    );
+    field!(
         5,
         "interface.tui.subagent_card_rows",
         "Subagent card rows",

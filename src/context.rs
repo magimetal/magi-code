@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod cache;
+mod code_mode;
 mod replay;
 mod replay_cache;
 mod tokens;

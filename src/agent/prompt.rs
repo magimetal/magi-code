@@ -862,8 +862,9 @@ mod tests {
         );
         let tools_section = prompt.find("<Tools>\n").unwrap();
         assert!(prompt[tools_section..].starts_with(&format!(
-            "<Tools>\nProactively and accurately use available tools to complete the users requests.\n\n{guidance}\n\n</Tools>"
+            "<Tools>\nProactively and accurately use available tools to complete the users requests.\n\n{guidance}\n\n"
         )));
+        assert!(prompt.contains("When `code_mode` is available:"));
         assert!(!prompt.contains("Available tools:"), "{prompt}");
         assert!(!prompt.contains("{{TOOLS_LIST}}"), "{prompt}");
         assert!(!prompt.contains("**Tool Name**"), "{prompt}");

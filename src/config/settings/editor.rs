@@ -46,6 +46,16 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "capabilities.tools.view_image.vision_model.provider",
     "capabilities.tools.view_image.vision_model.model",
     "capabilities.tools.magi_control.compact",
+    "capabilities.tools.code_mode.enabled",
+    "capabilities.tools.code_mode.compact_direct_tools",
+    "capabilities.tools.code_mode.nudges_enabled",
+    "capabilities.tools.code_mode.limits.max_source_bytes",
+    "capabilities.tools.code_mode.limits.max_inner_calls",
+    "capabilities.tools.code_mode.limits.max_runtime_ms",
+    "capabilities.tools.code_mode.limits.max_memory_bytes",
+    "capabilities.tools.code_mode.limits.max_inner_result_bytes",
+    "capabilities.tools.code_mode.limits.max_total_result_bytes",
+    "capabilities.tools.code_mode.limits.max_return_bytes",
     "internal_tooling.jev.enabled",
     "internal_tooling.jev.show_debug_messages",
     "internal_tooling.jev.agent_tool.enabled",
@@ -171,6 +181,7 @@ fn parse_editor_settings(raw: Value) -> anyhow::Result<Settings> {
 }
 
 fn validate_editor_settings(settings: &Settings) -> anyhow::Result<()> {
+    settings.tools.code_mode.validate()?;
     if settings.compaction.provider.is_some() || settings.compaction.model.is_some() {
         // Validate overrides with the runtime contract; inherited active selection is not edited here.
         settings

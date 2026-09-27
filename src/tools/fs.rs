@@ -229,6 +229,13 @@ impl ToolRuntime {
                 metadata.insert("skill_reads".to_string(), json!([provenance]));
             }
             metadata.insert(meta::BYTE_LIMIT.to_string(), json!(FILE_READ_MAX_BYTES));
+            metadata.insert(
+                "structured_result".to_string(),
+                json!({"files": [{
+                    "path": requested_path, "text": resource.content,
+                    "complete": !resource.truncated,
+                }]}),
+            );
             return Ok(ToolResult {
                 tool_name: tool_name::READ.to_string(),
                 success: true,
@@ -247,6 +254,7 @@ impl ToolRuntime {
         let mut truncated = false;
         let mut aggregate_truncated = false;
         let mut skill_reads = Vec::new();
+        let mut files = Vec::new();
 
         for (index, requested_path) in requested_paths.iter().enumerate() {
             match self.read_one_resource(requested_path, cancellation) {
@@ -262,6 +270,8 @@ impl ToolRuntime {
                         index + 1 < requested_paths.len(),
                     ) {
                         MultiReadAppend::Complete => {
+                            files.push(json!({"path": requested_path, "text": body,
+                                "complete": !resource.truncated}));
                             succeeded += 1;
                             truncated |= resource.truncated;
                             summary.insert("success".to_string(), json!(true));
@@ -275,7 +285,11 @@ impl ToolRuntime {
                                 skill_reads.push(provenance);
                             }
                         }
-                        MultiReadAppend::Truncated => {
+                        MultiReadAppend::Truncated { body_bytes } => {
+                            files.push(
+                                json!({"path": requested_path, "text": &body[..body_bytes], "complete": false,
+                                "error": "aggregate read output limit exceeded"}),
+                            );
                             succeeded += 1;
                             omitted = requested_paths.len() - index - 1;
                             aggregate_truncated = true;
@@ -294,6 +308,10 @@ impl ToolRuntime {
                             break;
                         }
                         MultiReadAppend::Omitted => {
+                            files.push(
+                                json!({"path": requested_path, "text": "", "complete": false,
+                                "error": "aggregate read output limit exceeded"}),
+                            );
                             aggregate_truncated = true;
                             truncated = true;
                             omitted = requested_paths.len() - index;
@@ -318,6 +336,7 @@ impl ToolRuntime {
                 }
                 Err(error) => {
                     failed += 1;
+                    files.push(json!({"path": requested_path, "text": "", "complete": false, "error": error.to_string()}));
                     summaries.push(json!({
                         "requested_path": requested_path,
                         "success": false,
@@ -348,6 +367,11 @@ impl ToolRuntime {
             }
         }
 
+        files.extend(requested_paths[files.len()..].iter().map(|path| {
+            json!({"path": path, "text": "", "complete": false,
+                "error": "aggregate read output limit exceeded"})
+        }));
+
         if failed > 0 || truncated || aggregate_truncated || skill_reads.len() > 8 {
             skill_reads.clear();
         }
@@ -367,6 +391,7 @@ impl ToolRuntime {
                 "aggregate_truncated": aggregate_truncated,
                 "results": summaries,
                 "skill_reads": skill_reads,
+                "structured_result": {"files": files, "complete": failed == 0 && !truncated && !aggregate_truncated},
             }),
             display: ToolResultDisplay::default(),
         })
@@ -740,7 +765,7 @@ fn select_file_lines(normalized_text: &str, selector: ReadSelector) -> FileLineS
         None => (0, FILE_READ_DEFAULT_LINES),
     };
     let end = end_limit.min(total);
-    let truncated = end < total;
+    let truncated = end < total || (start > 0 && total > 0);
     let total_lines = if selector.lines.is_some() || !truncated {
         Some(total)
     } else {
@@ -811,7 +836,7 @@ fn count_lines_lossless(text: &str) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MultiReadAppend {
     Complete,
-    Truncated,
+    Truncated { body_bytes: usize },
     Omitted,
 }
 
@@ -843,9 +868,11 @@ fn append_multi_read_section(
             .saturating_sub(notice.len());
         let header_len = separator.len() + "--- FILE:  ---\n".len() + requested_path.len();
         if available > header_len {
+            let before = output.len();
             append_prefix_at_char_boundary(output, &section, available);
+            let body_bytes = output.len() - before - header_len;
             append_aggregate_notice(output, &notice);
-            return MultiReadAppend::Truncated;
+            return MultiReadAppend::Truncated { body_bytes };
         }
     }
 

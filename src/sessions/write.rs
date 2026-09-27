@@ -21,8 +21,15 @@ pub(crate) enum SessionAppendOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SessionAppendError {
     NotWritten(String),
+    ByteLimitExceeded,
     RolledBack(String),
     Uncertain(String),
+}
+
+/// Independent limits on one producer's appends and the resulting JSONL file.
+pub(crate) struct SessionAppendBudget {
+    pub(crate) remaining_bytes: usize,
+    pub(crate) max_session_bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +109,12 @@ impl std::fmt::Display for SessionAppendError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotWritten(message) => write!(formatter, "session append not written: {message}"),
+            Self::ByteLimitExceeded => {
+                write!(
+                    formatter,
+                    "session append not written: history byte limit exceeded"
+                )
+            }
             Self::RolledBack(message) => write!(formatter, "session append rolled back: {message}"),
             Self::Uncertain(message) => {
                 write!(
@@ -807,9 +820,26 @@ impl Session {
             .map_err(anyhow::Error::new)
     }
 
+    pub(crate) fn append_with_budget(
+        &self,
+        event: SessionEvent,
+        budget: &mut SessionAppendBudget,
+    ) -> anyhow::Result<SessionAppendOutcome> {
+        self.append_owned_batch_with_budget(vec![event], Some(budget))
+            .map_err(anyhow::Error::new)
+    }
+
     pub(super) fn append_owned_batch(
         &self,
+        events: Vec<SessionEvent>,
+    ) -> Result<SessionAppendOutcome, SessionAppendError> {
+        self.append_owned_batch_with_budget(events, None)
+    }
+
+    fn append_owned_batch_with_budget(
+        &self,
         mut events: Vec<SessionEvent>,
+        budget: Option<&mut SessionAppendBudget>,
     ) -> Result<SessionAppendOutcome, SessionAppendError> {
         let not_written =
             |error: &dyn std::fmt::Display| SessionAppendError::NotWritten(error.to_string());
@@ -840,6 +870,15 @@ impl Session {
         let (mut file, is_new_session_file) =
             super::store::open_primary(parent, &self.id).map_err(|error| not_written(&error))?;
         let pre_append_metadata = file.metadata().map_err(|error| not_written(&error))?;
+        // Check serialized, redacted bytes while holding the append locks. Refusal
+        // never writes a partial record or races another session writer.
+        if budget.as_ref().is_some_and(|budget| {
+            line.len() > budget.remaining_bytes
+                || pre_append_metadata.len().saturating_add(line.len() as u64)
+                    > budget.max_session_bytes
+        }) {
+            return Err(SessionAppendError::ByteLimitExceeded);
+        }
         let mut metadata_rebuild_error = None;
         let previous_metadata = if is_new_session_file {
             None
@@ -854,6 +893,9 @@ impl Session {
         };
         let pre_append_len = pre_append_metadata.len();
         append_event_line_durably(&mut file, &line, pre_append_len)?;
+        if let Some(budget) = budget {
+            budget.remaining_bytes -= line.len();
+        }
         // Mark immediately after the source of truth changes, including the path where a later
         // metadata update fails. Replay reuse must never hide a durable append.
         self.mark_replay_changed();

@@ -434,9 +434,60 @@ fn mcp_call_result_to_tool_result(name: &str, result: crate::mcp::CallToolResult
         tool_name: name.to_string(),
         success: !result.is_error.unwrap_or(false),
         content,
-        metadata: json!({"mcp": true, "is_error": result.is_error.unwrap_or(false)}),
+        metadata: json!({"mcp": true, "is_error": result.is_error.unwrap_or(false),
+            "structured_result": sanitize_mcp_structured_result(&result)}),
         display: ToolResultDisplay::default(),
     }
+}
+
+fn sanitize_mcp_structured_result(result: &crate::mcp::CallToolResult) -> Value {
+    let mut remaining = MAX_MCP_TOOL_TEXT_BYTES;
+    let mut blocks = Vec::new();
+    let mut complete = true;
+    for block in &result.content {
+        let single = crate::mcp::CallToolResult {
+            content: vec![block.clone()],
+            structured_content: None,
+            is_error: None,
+        };
+        let text = sanitize_mcp_result_content(&single);
+        if text.len().saturating_add(1) > remaining {
+            complete = false;
+            break;
+        }
+        remaining -= text.len() + 1;
+        let protected_block = match block {
+            ContentBlock::Text { text: original } => {
+                complete &= redact_sensitive_text(original).len() <= MAX_MCP_TOOL_TEXT_BYTES;
+                json!({"type":"text","text":text})
+            }
+            ContentBlock::Image { mime_type, .. } => {
+                complete = false;
+                json!({"type":"image","mimeType":mime_type,"redacted":true})
+            }
+            ContentBlock::Audio { mime_type, .. } => {
+                complete = false;
+                json!({"type":"audio","mimeType":mime_type,"redacted":true})
+            }
+            ContentBlock::Resource { resource } => {
+                complete = false;
+                json!({"type":"resource","mimeType":resource.mime_type,"redacted":true})
+            }
+        };
+        blocks.push(protected_block);
+    }
+    let structured = result.structured_content.as_ref().and_then(|value| {
+        let text = redact_sensitive_text(&value.to_string());
+        if text.len() > MAX_MCP_STRUCTURED_JSON_BYTES || text.len().saturating_add(20) > remaining {
+            complete = false;
+            None
+        } else {
+            let parsed = serde_json::from_str::<Value>(&text).ok();
+            complete &= parsed.is_some();
+            parsed
+        }
+    });
+    json!({"content":blocks,"structuredContent":structured,"complete":complete})
 }
 
 fn sanitize_mcp_result_content(result: &crate::mcp::CallToolResult) -> String {
@@ -1080,5 +1131,10 @@ mod tests {
         assert!(tool_result.content.contains("image image/png"));
         assert!(tool_result.content.contains("audio audio/wav"));
         assert!(!tool_result.content.contains("base64"));
+        let structured = &tool_result.metadata["structured_result"];
+        assert_eq!(structured["complete"], false);
+        assert_eq!(structured["content"][0]["mimeType"], "image/png");
+        assert_eq!(structured["content"][0]["redacted"], true);
+        assert!(!structured.to_string().contains("base64"));
     }
 }

@@ -49,7 +49,11 @@ impl ReadSelector {
         } else {
             all[start..end].join("\n")
         };
-        (selected, Some(total), end < total)
+        (
+            selected,
+            Some(total),
+            end < total || (start > 0 && total > 0),
+        )
     }
 
     pub(crate) fn metadata(self) -> Value {

@@ -41,6 +41,7 @@ This reference defines exact settings, limits, storage behavior, integration con
 ## Tools and integrations
 
 - [Tools and safety model](tools-and-safety.md): built-in tools, examples, and limits.
+- [Code Mode](code-mode.md): opt-in JavaScript tool batches, compact inventory, limits, and recovery.
 - [MCP stdio and HTTP tools](mcp-stdio-tools.md): connect external tool servers.
 - [LSP diagnostics](lsp-diagnostics.md): get language-server feedback after edits.
 - [Tool-call hooks](tool-call-hooks.md): run local scripts around tool calls and messages.

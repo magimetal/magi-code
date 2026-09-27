@@ -18,6 +18,7 @@ pub struct ToolSettings {
     pub bash: BashToolSettings,
     pub subagents: SubagentsToolSettings,
     pub magi_control: MagiControlToolSettings,
+    pub code_mode: CodeModeToolSettings,
     pub disabled: Vec<String>,
 }
 
@@ -54,6 +55,9 @@ struct ToolSettingsWire {
     subagents: SubagentsToolSettings,
     #[serde(default, skip_serializing_if = "MagiControlToolSettings::is_default")]
     magi_control: MagiControlToolSettings,
+    #[serde(default, skip_serializing_if = "CodeModeToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    code_mode: CodeModeToolSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(!skip_serializing_if)]
     disabled: Vec<String>,
@@ -73,6 +77,7 @@ impl From<ToolSettingsWire> for ToolSettings {
             bash: wire.bash,
             subagents: wire.subagents,
             magi_control: wire.magi_control,
+            code_mode: wire.code_mode,
             disabled: wire.disabled,
         }
     }
@@ -92,8 +97,43 @@ impl From<&ToolSettings> for ToolSettingsWire {
             bash: settings.bash.clone(),
             subagents: settings.subagents.clone(),
             magi_control: settings.magi_control.clone(),
+            code_mode: settings.code_mode.clone(),
             disabled: settings.disabled.to_vec(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CodeModeToolSettings {
+    pub enabled: bool,
+    pub compact_direct_tools: bool,
+    pub nudges_enabled: bool,
+    pub limits: crate::code_mode::limits::CodeModeLimits,
+}
+
+impl Default for CodeModeToolSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            compact_direct_tools: false,
+            nudges_enabled: true,
+            limits: Default::default(),
+        }
+    }
+}
+
+impl CodeModeToolSettings {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.enabled || !self.compact_direct_tools,
+            "capabilities.tools.code_mode.compact_direct_tools requires code_mode.enabled"
+        );
+        self.limits.validate()
     }
 }
 

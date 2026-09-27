@@ -1,3 +1,4 @@
+mod code_mode;
 mod compaction_timing;
 mod completion_verification;
 mod prompt;
@@ -828,6 +829,8 @@ struct ToolRequestConfiguration {
     disabled_tool_names: HashSet<String>,
     subagents_tool_enabled: bool,
     dynamic_tool_definitions: Vec<serde_json::Value>,
+    /// Complete provider catalog; replaces static and dynamic definitions when present.
+    resolved_catalog: Option<Vec<serde_json::Value>>,
     advertised_tool_names: HashSet<String>,
 }
 
@@ -855,6 +858,27 @@ fn disabled_tool_names_for_request(tools: Option<&ToolRuntime>) -> HashSet<Strin
 }
 
 fn tool_request_configuration(tools: Option<&ToolRuntime>) -> ToolRequestConfiguration {
+    if let Some(runtime) =
+        tools.filter(|runtime| crate::code_mode::catalog::code_mode_available(runtime))
+    {
+        use crate::code_mode::catalog::{ToolCatalogSurface, effective_catalog};
+        let surface = if runtime.code_mode.compact_direct_tools {
+            ToolCatalogSurface::DirectProviderCompact
+        } else {
+            ToolCatalogSurface::DirectProviderFull
+        };
+        let definitions = effective_catalog(runtime, surface);
+        return ToolRequestConfiguration {
+            disabled_tool_names: disabled_tool_names_for_request(tools),
+            subagents_tool_enabled: runtime.subagents_schema_enabled(),
+            advertised_tool_names: definitions
+                .iter()
+                .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
+                .collect(),
+            dynamic_tool_definitions: Vec::new(),
+            resolved_catalog: Some(definitions),
+        };
+    }
     let (disabled_tool_names, subagents_tool_enabled, dynamic_tool_definitions) =
         if let Some(tools) = tools {
             let disabled_tool_names = disabled_tool_names_for_request(Some(tools));
@@ -895,6 +919,7 @@ fn tool_request_configuration(tools: Option<&ToolRuntime>) -> ToolRequestConfigu
         disabled_tool_names,
         subagents_tool_enabled,
         dynamic_tool_definitions,
+        resolved_catalog: None,
         advertised_tool_names,
     }
 }
@@ -2735,6 +2760,9 @@ impl AgentSession {
             .with_subagents_tool_enabled(tool_configuration.subagents_tool_enabled)
             .with_disabled_tool_names(disabled_tool_names)
             .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
+        if let Some(catalog) = &tool_configuration.resolved_catalog {
+            request = request.with_resolved_tool_catalog(catalog.clone());
+        }
         if self.reasoning_updates_enabled {
             request = request.with_reasoning_updates(&self.provider_id);
         }

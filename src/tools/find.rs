@@ -334,6 +334,13 @@ impl ToolRuntime {
                 "walk_entries_omitted": result.walk_entries_omitted,
                 "total_matched_exact": result.scan_complete,
                 "has_more": if result.scan_complete { Some(result.truncated) } else { None },
+                "structured_result": {
+                    "files": result.items.iter().map(|item| item.relative_path.clone()).collect::<Vec<_>>(),
+                    "complete": result.scan_complete && !result.truncated && offset == 0,
+                    "scan_complete": result.scan_complete,
+                    "has_more": if result.scan_complete { Some(result.truncated) } else { None },
+                    "next_offset": result.truncated.then_some(offset.saturating_add(result.items.len())),
+                },
             }),
             display: ToolResultDisplay::default(),
         })

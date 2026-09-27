@@ -20,7 +20,7 @@ Choose a tool below, then check its path, output, and credential limits before u
 
 ## Shell commands
 
-`bash` requires `command` and a nonblank `intent` that briefly explains why the command is needed. The transcript card shows intent above command, then result summary. `timeout` is optional (1–300 seconds, default 30). Runtime aliases `shell` and `cmd` also require intent.
+`bash` requires `command` and a nonblank `intent` that briefly explains why the command is needed. The transcript card shows intent above command, then result summary. `timeout` is optional (1–600 seconds, default 600). Omit it for the full ten-minute allowance; set a shorter timeout only when needed. Runtime aliases `shell` and `cmd` also require intent.
 
 
 ## AST search and outlines

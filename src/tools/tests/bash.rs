@@ -183,8 +183,9 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     );
     assert_eq!(
         bash["parameters"]["properties"]["timeout"]["description"],
-        "Timeout in seconds; defaults to 30."
+        "Timeout in seconds; defaults to 600. Use a shorter timeout only when needed."
     );
+    assert_eq!(bash["parameters"]["properties"]["timeout"]["maximum"], 600);
     assert!(bash["parameters"]["properties"].get("cmd").is_none());
     assert!(bash["parameters"].get("anyOf").is_none());
     assert_eq!(bash["parameters"]["required"], json!(["command", "intent"]));
