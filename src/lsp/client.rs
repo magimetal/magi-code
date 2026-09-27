@@ -317,6 +317,35 @@ while True:
     }
 
     #[test]
+    fn sync_rejects_deadline_that_already_elapsed() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("lib.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+        let mut client = start_client("normal", temp.path());
+
+        let error = client
+            .sync_full_document(
+                &path,
+                "fn main() {}\n".to_string(),
+                Instant::now(),
+                &AgentCancellation::default(),
+            )
+            .unwrap_err();
+
+        assert!(error.to_string().contains("deadline elapsed"), "{error}");
+        let (version, _) = client
+            .sync_full_document(
+                &path,
+                "fn main() {}\n".to_string(),
+                Instant::now() + Duration::from_secs(2),
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+        assert_eq!(version.0, 1, "rejected sync must not consume a version");
+        client.shutdown();
+    }
+
+    #[test]
     fn client_handles_inbound_request_during_initialize() {
         let temp = tempfile::TempDir::new().unwrap();
         let client = start_client("inbound_request", temp.path());
