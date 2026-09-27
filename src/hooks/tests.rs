@@ -1363,6 +1363,38 @@ fn oversized_full_payload_uses_payload_ref_and_spawns_hook() {
 
 #[cfg(unix)]
 #[test]
+fn oversized_redacted_payload_is_omitted_with_summary_and_spawns_hook() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let settings = HookSettings {
+        enabled: true,
+        payload: HookPayloadMode::Redacted,
+        before_tool: vec![HookDefinition {
+            label: Some("large".into()),
+            command: "cat > hook.json".into(),
+            failure_policy: Some(HookFailurePolicy::Warn),
+            ..HookDefinition::default()
+        }],
+        ..HookSettings::default()
+    };
+    let runtime = HookRuntime::new(temp.path(), settings, true).unwrap();
+    let large = "x".repeat(HOOK_MAX_STDIN_BYTES + 1);
+    let outcome = runtime.run_before(&call("grep", json!({"pattern":large})));
+
+    assert!(matches!(outcome.action, HookAction::Continue));
+    assert!(outcome.diagnostics.is_empty());
+    let written = fs::read_to_string(temp.path().join("hook.json")).unwrap();
+    assert!(written.len() < HOOK_MAX_STDIN_BYTES);
+    assert!(!written.contains(&"x".repeat(128)));
+    let payload: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(payload["payload_mode"], "redacted");
+    assert_eq!(payload["payload"]["status"], "omitted_too_large");
+    assert!(payload["payload_ref"].is_null());
+    assert_eq!(payload["request"]["status"], "omitted_too_large");
+    assert!(payload["payload"]["original_bytes"].as_u64().unwrap() > HOOK_MAX_STDIN_BYTES as u64);
+}
+
+#[cfg(unix)]
+#[test]
 fn oversized_full_payload_ref_envelope_keeps_digest_and_shape() {
     let temp = tempfile::TempDir::new().unwrap();
     let command = "python3 -c 'import hashlib, json, sys; p=json.load(sys.stdin); b=open(p[\"payload_ref\"][\"path\"], \"rb\").read(); json.dump({\"payload_status\":p[\"payload\"][\"status\"],\"request_status\":p[\"request\"][\"status\"],\"bytes\":len(b),\"ref_bytes\":p[\"payload_ref\"][\"bytes\"],\"digest\":\"sha256:\"+hashlib.sha256(b).hexdigest(),\"ref_digest\":p[\"payload_ref\"][\"digest_sha256\"]}, open(\"inspect.json\", \"w\"))'";

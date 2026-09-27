@@ -306,6 +306,24 @@ mod tests {
     }
 
     #[test]
+    fn subagents_summary_omits_identity_metadata_when_no_identity_selected() {
+        let summary = tool_display_summary(
+            &call(
+                "subagents",
+                json!({"tasks":[{"intent":"inspect"},{"intent":"test"}],"concurrency":2}),
+            ),
+            &result(
+                "subagents",
+                true,
+                "{}",
+                json!({"summary":{"total":2,"completed":2,"failed":0}}),
+            ),
+        );
+
+        assert!(!summary.metadata.iter().any(|(key, _)| key == "identities"));
+    }
+
+    #[test]
     fn subagents_rendering_does_not_leak_child_secret_payloads() {
         let secret = format!("sk-{}", "x".repeat(24));
         let summary = tool_display_summary(
