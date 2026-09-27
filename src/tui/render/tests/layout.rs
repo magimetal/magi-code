@@ -485,6 +485,20 @@ fn summary_modal_renders_controls_status_errors_and_log_over_transcript() {
         whole_screen.contains("[Shift-Tab] Cycle Tabs"),
         "{whole_screen}"
     );
+
+    state.activity_motion.phase = 3;
+    for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
+        state.right_column_tab = tab;
+        for (running, spinner, status) in [(false, "⠋", "Waiting"), (true, "⠸", "Running")] {
+            state.summary.running = running;
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let controls = format!("[ Stop ] {spinner} {status}");
+            assert!(find_text_in_area(buffer, summary, &controls).is_some());
+            let position = find_text_in_area(buffer, summary, spinner).unwrap();
+            assert_eq!(Some(buffer[position].fg), state.theme.pane().fg);
+        }
+    }
 }
 
 #[test]
@@ -907,40 +921,42 @@ fn header_toggles_share_painted_and_clickable_rectangles() {
                 assert_eq!(Some(buffer[(toggle.x + 1, toggle.y)].fg), style.fg);
                 assert_eq!(Some(buffer[(toggle.x + 4, toggle.y)].fg), style.fg);
             }
-            let pin = header_pin_toggle_area(layout.header, &state).unwrap();
-            assert_eq!(
-                Some(buffer[(pin.x, pin.y)].fg),
-                hotkey_style_with_theme(state.theme).fg
-            );
-            assert_eq!(
-                Some(buffer[(pin.right() - 1, pin.y)].fg),
-                state.theme.muted(false).fg
-            );
-            state.toggle_header_modals_pinned();
-            terminal.draw(|frame| draw(frame, &state)).unwrap();
-            assert_eq!(
-                Some(terminal.backend().buffer()[(pin.x, pin.y)].fg),
-                hotkey_style_with_theme(state.theme).fg
-            );
-            assert_eq!(
-                Some(terminal.backend().buffer()[(pin.right() - 1, pin.y)].fg),
-                state.theme.accent(false).fg
-            );
         }
         if width < 23 {
             continue;
         }
-        let cycle = find_text_in_area(
-            terminal.backend().buffer(),
-            layout.header,
-            "[Shift-Tab] Cycle Tabs",
-        )
-        .unwrap();
-        assert_eq!(cycle.1, layout.header.y + 1);
-        assert_eq!(
-            cycle.0 + "[Shift-Tab] Cycle Tabs".len() as u16,
-            area.right() - 1
-        );
+        for pinned in [false, true] {
+            if pinned {
+                state.toggle_header_modals_pinned();
+                terminal.draw(|frame| draw(frame, &state)).unwrap();
+            }
+            let buffer = terminal.backend().buffer();
+            if width >= 60 {
+                let pin = header_pin_toggle_area(layout.header, &state).unwrap();
+                assert_eq!(
+                    Some(buffer[(pin.x, pin.y)].fg),
+                    hotkey_style_with_theme(state.theme).fg
+                );
+                let style = if pinned {
+                    state.theme.accent(false)
+                } else {
+                    state.theme.muted(false)
+                };
+                assert_eq!(Some(buffer[(pin.right() - 1, pin.y)].fg), style.fg);
+            }
+            let cycle = find_text_in_area(buffer, layout.header, "[Shift-Tab] Cycle Tabs").unwrap();
+            assert_eq!(cycle.1, layout.header.y + 1);
+            assert_eq!(
+                cycle.0 + "[Shift-Tab] Cycle Tabs".len() as u16,
+                area.right() - 1
+            );
+            for x in cycle.0..cycle.0 + "[Shift-Tab]".len() as u16 {
+                assert_eq!(
+                    Some(buffer[(x, cycle.1)].fg),
+                    hotkey_style_with_theme(state.theme).fg
+                );
+            }
+        }
     }
 }
 #[test]
