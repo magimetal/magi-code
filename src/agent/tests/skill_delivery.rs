@@ -306,7 +306,8 @@ fn claude_skill_reads_keep_context_and_compaction_calibrated_to_provider_usage()
         (40_000, 120_000, Some(150_000), None),
         (1_000, 160_000, Some(150_000), Some(150_000)),
         (1_000, 203_000, None, Some(202_000)),
-        (45_500, 120_000, None, Some(202_000)),
+        // Leave headroom on both sides of the hard limit despite runtime prompt variation.
+        (45_750, 120_000, None, Some(202_000)),
     ] {
         let usage = || {
             ProviderEvent::Usage(Usage {
@@ -345,7 +346,11 @@ fn claude_skill_reads_keep_context_and_compaction_calibrated_to_provider_usage()
             assert_eq!(budget.phase(), ContextBudgetPhase::Continuation);
             assert_eq!(budget.threshold_tokens(), threshold);
             assert!(budget.estimated_tokens() > threshold);
-            assert_eq!(requests.len(), 1, "compact before another provider request");
+            assert_eq!(
+                requests.len(),
+                1,
+                "compact before another provider request: prompt_repeats={prompt_repeats}, reported_input={reported_input}, soft_threshold={soft_threshold:?}"
+            );
             continue;
         }
         assert_eq!(result.unwrap().text, "done");
