@@ -140,6 +140,29 @@ mod tests {
     }
 
     #[test]
+    fn large_file_below_cap_reads_all_bytes() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("large.txt");
+        let len = 128 * 1024 + 1;
+        fs::write(&path, vec![b'a'; len]).unwrap();
+
+        let ReadOutcome::Bytes {
+            bytes,
+            bytes_scanned,
+            truncated,
+            scan_byte_limit_reached,
+        } = read_file_bytes(&path, MAX_FILE_BYTES).unwrap()
+        else {
+            panic!("expected bytes");
+        };
+
+        assert_eq!(bytes.len(), len);
+        assert_eq!(bytes_scanned, len as u64);
+        assert!(!truncated);
+        assert!(!scan_byte_limit_reached);
+    }
+
+    #[test]
     fn oversized_file_reads_prefix_only() {
         let temp = tempfile::TempDir::new().unwrap();
         let path = temp.path().join("huge.txt");
