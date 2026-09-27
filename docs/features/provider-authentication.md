@@ -75,7 +75,7 @@ To set it up, install Claude Code and run `claude auth login`. Opus 5.5 needs Cl
 
 Refreshing the catalog lists Anthropic models from models.dev, using their names and metadata. These are candidates. They aren't confirmed for your account, and the CLI and your plan decide what you can actually use. API token prices are left out. If a models.dev refresh fails and the CLI is ready, magi-code keeps showing the cached candidates. Loading from cache alone never runs the CLI or touches the network, but sending a request still requires a ready CLI.
 
-Claude subscription uses a 202,000-token runtime ceiling even when the catalog advertises a larger context window. Model overrides cannot raise it. Automatic compaction and context checks stay enabled for this provider; lower thresholds still apply. See [context limits](sessions-context-cache.md#handle-context-limits) for budgeting and recovery.
+Claude subscription uses a 202,000-token input ceiling instead of published model windows. Model overrides cannot raise it. When Claude subscription also handles compaction, a configurable reserve reduces conversation capacity (default 16,384 reserved, 185,616 usable). `/settings` → **Agent settings** has separate Claude thresholds and a toggle requiring another compaction provider when disabled. Automatic compaction and context checks stay enabled. See [context limits](sessions-context-cache.md#handle-context-limits) for budgeting and recovery.
 
 #### How requests run
 
@@ -83,7 +83,9 @@ Each request starts a fresh, unmodified Claude CLI process and a temporary local
 
 Magi-code still runs tools, handles approvals, and owns session history and compaction. Claude sees the tool definitions and can request tool calls, but the CLI cannot execute them; magi-code does. Magi-code holds back CLI output until the full response and its token usage have arrived.
 
-Reasoning levels other than default map to the CLI's `--effort` flag. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The CLI and relay each allow 300 seconds per request. The relay respects your proxy environment settings.
+Reasoning levels other than default map to the CLI's `--effort` flag. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The relay respects your proxy environment settings.
+
+Requests allow five minutes for startup and the first generated content, then five minutes without further progress. Text, reasoning (including signatures and redacted reasoning), and tool-call output reset the progress timer; keepalives and metadata do not. An internal per-request progress timeout can override the five-minute inactivity limit. A separate 30-minute overall limit bounds each generation. Timeouts stop both the CLI process group and its relay; buffered partial output is not committed.
 
 When a request is rejected, magi-code shows the HTTP status and a short error category. It never logs raw upstream responses or CLI stderr.
 

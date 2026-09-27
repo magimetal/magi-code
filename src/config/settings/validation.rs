@@ -402,6 +402,25 @@ impl AutoCompactionSettings {
 
 impl CompactionSettings {
     fn validate(&self) -> anyhow::Result<()> {
-        self.auto.validate()
+        self.auto.validate()?;
+        self.auto_for_provider(crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER, usize::MAX)
+            .validate()
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    error
+                        .to_string()
+                        .replace("compaction.auto", "compaction.claude_subscription")
+                )
+            })?;
+        anyhow::ensure!(
+            (1..crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS)
+                .contains(&self.claude_subscription.reserve_tokens),
+            "compaction.claude_subscription.reserve_tokens must be between 1 and 201999"
+        );
+        if !self.claude_subscription.allow_compaction {
+            self.resolve_config(crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER, "default")
+                .map_err(anyhow::Error::msg)?;
+        }
+        Ok(())
     }
 }

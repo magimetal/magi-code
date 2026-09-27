@@ -494,7 +494,6 @@ impl ProviderRequest {
         self
     }
 
-    #[cfg(test)]
     pub(crate) fn semantic_progress_timeout(&self) -> Option<Duration> {
         self.semantic_progress_timeout
     }

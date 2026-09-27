@@ -1274,6 +1274,19 @@ fn append_display_body_line(
             None,
         ));
     }
+    let body_style = if card.role == TranscriptCardRole::CodeMode {
+        match line.spans.first().and_then(|span| span.text.chars().next()) {
+            Some('✓') => body_style.fg(theme.activity_status_color(ActivityStatus::Success)),
+            Some('✗') => body_style.fg(theme.activity_status_color(ActivityStatus::Failed)),
+            Some('⚠' | '●') => {
+                body_style.fg(theme.activity_status_color(ActivityStatus::Running))
+            }
+            Some('⊘') => body_style.fg(theme.activity_status_color(ActivityStatus::Canceled)),
+            _ => body_style,
+        }
+    } else {
+        body_style
+    };
     spans.extend(line.spans.iter().enumerate().map(|(index, span)| {
         AssistantVisualSpan::styled(
             if !assistant && index == 0 {
@@ -2886,6 +2899,7 @@ fn role_label_style(role: TranscriptCardRole, active: bool, theme: MissionContro
         TranscriptCardRole::Bash => theme.accent(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Reasoning => theme.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool
+        | TranscriptCardRole::CodeMode
         | TranscriptCardRole::HashEdit
         | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
@@ -2905,6 +2919,7 @@ fn role_body_style(role: TranscriptCardRole, _active: bool, theme: MissionContro
     match role {
         TranscriptCardRole::UserPrompt | TranscriptCardRole::Bash => theme.transcript_user_body(),
         TranscriptCardRole::Tool
+        | TranscriptCardRole::CodeMode
         | TranscriptCardRole::HashEdit
         | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage

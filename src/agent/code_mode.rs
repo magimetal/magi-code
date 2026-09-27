@@ -28,17 +28,6 @@ pub(super) fn assesses_structured_content(
     persistence.code_mode_parent.is_some() && result.structured_content().is_some()
 }
 
-/// Protection may replace script output, but must not erase host evidence.
-pub(super) fn preserve_execution_evidence(result: &ToolResult, provider_output: &mut String) {
-    if result.tool_name != crate::code_mode::TOOL_NAME || *provider_output == result.content {
-        return;
-    }
-    if let Some(summary) = result.metadata.get("code_mode_execution") {
-        provider_output.push_str("\nHost-owned Code Mode execution evidence and warnings:\n");
-        provider_output.push_str(&summary.to_string());
-    }
-}
-
 pub(super) fn protected_result(
     tools: Option<&ToolRuntime>,
     persistence: &SessionPersistence<'_>,
@@ -141,10 +130,16 @@ pub(super) fn execute(
             "Recursive Code Mode is forbidden"
         );
         anyhow::ensure!(
-            call.arguments
-                .as_object()
-                .is_some_and(|args| args.len() == 1),
-            "code_mode requires only code"
+            call.arguments.as_object().is_some_and(|args| args
+                .keys()
+                .all(|key| matches!(key.as_str(), "code" | "intent"))),
+            "code_mode accepts code and optional intent"
+        );
+        anyhow::ensure!(
+            call.arguments.get("intent").is_none_or(|intent| {
+                intent.as_str().is_some_and(|text| !text.trim().is_empty())
+            }),
+            "code_mode intent must be a nonblank string"
         );
         let source = call.arguments["code"]
             .as_str()

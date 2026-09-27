@@ -253,6 +253,7 @@ impl MissionControlApp {
                             None,
                             &shell.cwd,
                         );
+                        modal.state.refresh_compaction_settings(&self.settings);
                         modal.state.status = "Side ready".into();
                         modal.state.focus_prompt();
                         modal.active = false;

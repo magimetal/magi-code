@@ -38,6 +38,17 @@ fn code_mode_history_keeps_nested_failures_inspectable_without_transcript_rows()
             .iter()
             .any(|line| line.contains("missing paths"))
     );
+    let text = ui.transcript_visual_text();
+    assert!(
+        text.contains("Script completed · 0 succeeded · 1 failed"),
+        "{text}"
+    );
+    assert!(text.contains("read: missing paths"), "{text}");
+    let tokens = crate::context::estimate_text_tokens("completed with one failure");
+    assert!(
+        text.contains(&format!("Model response: ≈{tokens} tokens")),
+        "{text}"
+    );
 }
 
 use super::*;
@@ -112,7 +123,7 @@ fn hydrate_multiple_compaction_checkpoints_projects_distinct_cards() {
 }
 
 #[test]
-fn persisted_compaction_summary_is_intact_before_primary_tui_bounding() {
+fn persisted_compaction_summary_is_intact_in_primary_tui_card() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -145,8 +156,12 @@ fn persisted_compaction_summary_is_intact_before_primary_tui_bounding() {
         cards[0].role,
         crate::tui::transcript_cards::TranscriptCardRole::Compaction
     );
-    assert!(cards[0].body.len() <= 4 * 1024 + "complete • ".len());
-    assert!(cards[0].body.contains("… [truncated]"), "{}", cards[0].body);
+    assert!(cards[0].body.ends_with(&summary), "{}", cards[0].body);
+    assert!(
+        !cards[0].body.contains("… [truncated]"),
+        "{}",
+        cards[0].body
+    );
 }
 
 #[test]

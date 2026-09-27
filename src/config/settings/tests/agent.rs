@@ -26,29 +26,45 @@ fn herdr_settings_default_enabled_and_unknown_fields() {
 }
 
 #[test]
-fn claude_subscription_auto_compaction_cannot_be_disabled_or_raised_above_cli_limit() {
-    for raw in [
-        r#"{}"#,
-        r#"{"agent":{"compaction":{"auto":{"enabled":false,"threshold_percent":null}}}}"#,
-        r#"{"agent":{"compaction":{"auto":{"threshold_percent":100,"threshold_tokens":900000}}}}"#,
-        r#"{"agent":{"compaction":{"auto":{"threshold_percent":null,"threshold_tokens":100000}}}}"#,
+fn claude_subscription_compaction_defaults_and_thresholds_are_independent() {
+    let provider = crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    for (raw, threshold) in [
+        (r#"{}"#, 185_616),
+        (
+            r#"{"agent":{"compaction":{"auto":{"enabled":false,"threshold_percent":null}}}}"#,
+            185_616,
+        ),
+        (
+            r#"{"agent":{"compaction":{"claude_subscription":{"threshold_percent":50}}}}"#,
+            92_808,
+        ),
+        (
+            r#"{"agent":{"compaction":{"claude_subscription":{"threshold_percent":null,"threshold_tokens":100000}}}}"#,
+            100_000,
+        ),
+        (
+            r#"{"agent":{"compaction":{"claude_subscription":{"threshold_tokens":900000}}}}"#,
+            185_616,
+        ),
+        (
+            r#"{"agent":{"compaction":{"provider":"anthropic","model":"claude-test","claude_subscription":{"allow_compaction":false}}}}"#,
+            202_000,
+        ),
     ] {
         let settings = parse_validated_settings(raw).unwrap();
-        let configured = &settings.compaction.auto;
-        let effective = configured.for_provider(crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER);
-        let threshold = configured.threshold_tokens.unwrap_or(202_000).min(202_000);
+        let compaction = &settings.compaction;
+        let maximum = compaction.claude_subscription_context_limit();
+        let effective = compaction.auto_for_provider(provider, maximum);
         assert!(effective.is_enabled());
-        assert!(!effective.triggered(threshold - 1, 1_000_000));
-        assert!(effective.triggered(threshold, 1_000_000));
-        assert_eq!(effective.compaction_limit(), configured.compaction_limit());
+        assert!(effective.compaction_limit().allows(usize::MAX));
+        assert!(!effective.triggered(threshold - 1, maximum as u64));
+        assert!(effective.triggered(threshold, maximum as u64));
         assert_eq!(
-            configured.for_provider(crate::providers::ANTHROPIC_PROVIDER),
-            *configured
+            compaction.auto_for_provider("anthropic", maximum),
+            compaction.auto
         );
-        assert_eq!(
-            configured.for_provider(crate::providers::OPENAI_CODEX_PROVIDER),
-            *configured
-        );
+        let round_trip = serde_json::to_string(&settings).unwrap();
+        assert_eq!(parse_validated_settings(&round_trip).unwrap(), settings);
     }
 }
 

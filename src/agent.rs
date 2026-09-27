@@ -698,8 +698,7 @@ struct RequestTokenProjectionCache {
     base_projection: ContextTokenCount,
     deterministic_projected_turn_items: usize,
     deterministic_projected_turn_tokens: usize,
-    calibrated_turn_items: Option<usize>,
-    calibrated_tokens: usize,
+    calibrated_input_tokens: Option<(usize, usize)>,
     #[cfg(test)]
     deterministic_projection_metrics: DeterministicProjectionMetrics,
 }
@@ -740,8 +739,7 @@ impl RequestTokenProjectionCache {
             base_projection,
             deterministic_projected_turn_items: 0,
             deterministic_projected_turn_tokens: 0,
-            calibrated_turn_items: None,
-            calibrated_tokens: 0,
+            calibrated_input_tokens: None,
             #[cfg(test)]
             deterministic_projection_metrics: DeterministicProjectionMetrics::default(),
         }
@@ -753,24 +751,21 @@ impl RequestTokenProjectionCache {
         self.base_projection
     }
 
-    fn project_turn_items(&mut self, turn_items: &[ProviderConversationItem]) -> ContextTokenCount {
-        let deterministic_projection = self.project_deterministic_turn_items(turn_items, &[]);
-        if let Some(calibrated_turn_items) = self.calibrated_turn_items
-            && calibrated_turn_items <= turn_items.len()
-        {
-            let delta_projection = project_provider_conversation_items_tokens(
-                &self.provider_id,
-                &self.model,
-                &turn_items[calibrated_turn_items..],
-            );
-            return ContextTokenCount {
-                tokens: self
-                    .calibrated_tokens
-                    .saturating_add(delta_projection.tokens),
-                source: ContextUsageSource::LastProviderUsage,
-            };
+    fn apply_usage_calibration(&self, projection: ContextTokenCount) -> ContextTokenCount {
+        let Some((estimated, observed)) = self.calibrated_input_tokens else {
+            return projection;
+        };
+        // Compare provider-visible projections of both complete requests. A raw
+        // suffix cannot account for skill bodies replaced by references.
+        let tokens = if projection.tokens >= estimated {
+            observed.saturating_add(projection.tokens - estimated)
+        } else {
+            observed.saturating_sub(estimated - projection.tokens)
+        };
+        ContextTokenCount {
+            tokens,
+            source: ContextUsageSource::LastProviderUsage,
         }
-        deterministic_projection
     }
 
     fn project_deterministic_turn_items(
@@ -816,6 +811,7 @@ impl RequestTokenProjectionCache {
     fn invalidate_deterministic_turn_items(&mut self) {
         self.deterministic_projected_turn_items = 0;
         self.deterministic_projected_turn_tokens = 0;
+        self.calibrated_input_tokens = None;
     }
 
     #[cfg(test)]
@@ -823,12 +819,10 @@ impl RequestTokenProjectionCache {
         self.deterministic_projection_metrics
     }
 
-    fn calibrate_anthropic_input_tokens(&mut self, turn_item_count: usize, input_tokens: usize) {
-        if !crate::providers::reports_anthropic_usage(&self.provider_id) {
-            return;
+    fn calibrate_anthropic_input_tokens(&mut self, estimated_tokens: usize, input_tokens: usize) {
+        if crate::providers::reports_anthropic_usage(&self.provider_id) {
+            self.calibrated_input_tokens = Some((estimated_tokens, input_tokens));
         }
-        self.calibrated_turn_items = Some(turn_item_count);
-        self.calibrated_tokens = input_tokens;
     }
 }
 
@@ -1289,7 +1283,7 @@ impl AgentSession {
                 auto_continue_used = true;
                 terminal_try!(cancellation.check());
             }
-            let (request, request_sequence, request_input_tokens, request_turn_item_count) =
+            let (request, request_sequence, request_input_tokens, estimated_input_tokens) =
                 match self.build_turn_request_and_emit_context_usage(&mut state, &mut run) {
                     Ok(request) => request,
                     Err(error) => {
@@ -1369,7 +1363,7 @@ impl AgentSession {
             if let Some(input_tokens) = stream_result.provider_input_tokens {
                 state
                     .request_projection_cache
-                    .calibrate_anthropic_input_tokens(request_turn_item_count, input_tokens);
+                    .calibrate_anthropic_input_tokens(estimated_input_tokens, input_tokens);
             }
             let steering_batch = steering.as_ref().and_then(AgentSteering::observe_collapsed);
             let reasoning_only = stream_result.tool_calls.is_empty()
@@ -1608,8 +1602,8 @@ impl AgentSession {
             matches!(item, ProviderConversationItem::ToolResult(result) if !result.skill_reads.is_empty())
         });
         let projection = if has_skill_reads {
-            // Skill references depend on the complete retained request, not an
-            // additive estimate of raw suffix items (or past provider usage).
+            // Rebuild skill references before comparing this request with the
+            // last provider-observed request; never estimate a raw suffix.
             let turn_with_steering = turn_items
                 .iter()
                 .chain(temporary_suffix)
@@ -1628,6 +1622,9 @@ impl AgentSession {
                 .request_projection_cache
                 .project_deterministic_turn_items(turn_items, temporary_suffix)
         };
+        let projection = state
+            .request_projection_cache
+            .apply_usage_calibration(projection);
         if projection.tokens < soft_threshold {
             return Ok(());
         }
@@ -1928,7 +1925,6 @@ impl AgentSession {
         state: &mut PrintTurnState<'_>,
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<(ProviderRequest, u64, usize, usize)> {
-        let request_turn_item_count = state.turn_state.request_items_slice().len();
         let mut request = self.request_from_shared_conversation(
             Arc::clone(&state.base_conversation),
             state.turn_state.request_items_slice(),
@@ -1947,10 +1943,18 @@ impl AgentSession {
         } else {
             state
                 .request_projection_cache
-                .project_turn_items(state.turn_state.request_items_slice())
+                .project_deterministic_turn_items(state.turn_state.request_items_slice(), &[])
         };
-        let context_projection =
+        if self.provider_id == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+            // The CLI transport also checks a local estimate. Surface that
+            // overflow here so the runner can compact before starting it.
             self.ensure_request_context_fits(projection, ContextBudgetPhase::Continuation)?;
+        }
+        let calibrated = state
+            .request_projection_cache
+            .apply_usage_calibration(projection);
+        let context_projection =
+            self.ensure_request_context_fits(calibrated, ContextBudgetPhase::Continuation)?;
         let current_request_sequence = next_request_sequence(&state.request_sequence);
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::ContextUsage {
@@ -1965,7 +1969,7 @@ impl AgentSession {
             request,
             current_request_sequence,
             context_projection.tokens,
-            request_turn_item_count,
+            projection.tokens,
         ))
     }
 

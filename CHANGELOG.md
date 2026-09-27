@@ -8,8 +8,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add Claude subscription compaction controls under `/settings` → Agent settings: separate thresholds, a compaction reserve, and a toggle that requires another compaction provider when disabled. Claude subscription runs have no per-run compaction-count cap.
 - Add opt-in Code Mode for synchronous JavaScript tool batches, with tool discovery, optional compact direct inventory, and configurable execution, memory, and output limits. Enable it under `/settings` → Tools → Code Mode, then restart.
 - Keep Code Mode calls on the existing guarded tool path, with approvals, hooks, cancellation, and parent-linked session records. Nested activities remain inspectable; replay includes the outer result and recovery evidence without every intermediate output. Completed effects remain applied after failure.
+- Add dedicated Code Mode transcript cards with optional intent, live nested-call progress, compact tool counts, elapsed time, and tracked changed paths. Inner failures and unknown outcomes stay visible even when the script completes; canceled or failed batches retain the partial-effects warning.
+- Show estimated model-response tokens on Code Mode cards, counting the outer response, execution evidence, and protection notices rather than summing nested tool outputs. Counts exclude script arguments, separate context injections, and provider framing; they are not billed usage.
 - Rework Mission Control around Transcript and Changes tabs, a bordered Transcript, and right-aligned header controls. `Alt-1`, `Alt-2`, and `Alt-3` toggle Activities, Files, and Summary; open panels stack in opening order while Prompt stays available.
 - Add `Alt-A` pinning for header panels. Pinned panels sit beside Transcript, join the Tab focus cycle, and hide on Changes without closing. Pinning an empty stack opens all three; unpinning closes that stack.
 - Save panel visibility, order, and pin behavior automatically in global `interface.tui.panel_layout` settings. Session switches preserve the layout; application restarts restore it with Prompt focused. This replaces `interface.tui.show_panel_on_startup`; existing values remain in JSON but no longer affect startup.
@@ -18,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Show the full compaction summary in the primary Mission Control transcript card instead of cutting it off at 32 lines or 4 KiB with `… [truncated]`. Summaries stay redacted and sanitized.
 - Remove the `{{has_ripgrep}}` prompt template variable and its startup `rg --version` probe; custom prompt overrides using it now fail with an unsupported-variable error. Bundled prompts now push proactive `code_mode` use, autonomous continuation, and dedicated file tools over `bash`, and point to the 0.91.0 feature docs.
 - Move `code_mode` guidance from `prompts/tools.md` into a new `prompts/codemode.md` fragment. It is added to the system prompt after Tools only when Code Mode is enabled, and supports user overrides and the same variables as `tools.md`.
 
@@ -89,11 +93,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Keep Claude subscription requests running while text, reasoning, or tool-call output arrives instead of stopping after five minutes total. Retain five-minute startup and inactivity limits, ignore keepalives, and cap each generation at 30 minutes. Timeout errors now distinguish startup, stalled output, and the overall limit.
+- Keep Anthropic tool results ahead of interleaved context hints in outgoing messages, including Claude subscription replay, without rewriting saved history. Report upstream HTTP errors before follow-up request denials so the Claude relay does not hide the original failure.
 - Preserve prompt-injection decisions through session replay and compaction despite intervening background writes or storage redaction. Save execution evidence before assessment, withhold incomplete or oversized protected output, and warn when replaying legacy unassessed history.
 - Check added or replacement prose against prepared file contents under mutation locks. Deletion-only edits skip assessment; service failures no longer request prose rewrites.
 - Keep Jev network requests outside the cache lock, prevent same-process in-flight requests from restoring reset entries, and preserve successful assessments when cache writes fail. Cached clients retry transient HTTP failures once within the original deadline.
-- Cap `claude-subscription` context budgets and automatic-compaction thresholds at 202,000 estimated tokens, regardless of larger catalog limits or overrides. Keep context checks and automatic compaction enabled for eligible sessions, reject oversized prompts before starting Claude CLI, and show the effective budget and threshold on the TUI prompt border. Lower thresholds still apply; the default 80% trigger is 161,600 tokens when the effective maximum is 202,000.
-- Automatically compact and resume eligible `claude-subscription` sessions when Claude CLI rejects a prompt as too long despite local token estimates. Include saved input and completed tool work, respect existing compaction limits, and stop after a second rejection or failed summary without discarding session history.
+- Use a 202,000-token input ceiling for every `claude-subscription` model, independent of catalog windows; lower overrides still apply. Reserve 16,384 tokens by default when Claude subscription also compacts, leaving 185,616 for conversation. Separate automatic-compaction thresholds default to 100% and 202,000 tokens, capped at effective capacity. Keep context checks enabled and use effective capacity in `Current Ctx`, `Compact`, and `magi_control.context_usage`.
+- Keep Anthropic and Claude subscription continuation counts calibrated to reported input usage after skill reads, using changes in complete provider-visible requests rather than raw skill bodies. Check Claude's local estimate before dispatch so eligible runs can compact before transport overflow. Claude CLI's own prompt check can still reject a request; these counts remain estimates.
+- Automatically compact and resume eligible `claude-subscription` sessions when Claude CLI rejects a prompt as too long despite local token estimates. Include saved input and completed tool work, and stop after a second rejection or failed summary without discarding session history.
 - Update `rustls` from 0.23.40 to 0.23.45 for RUSTSEC-2026-0285: 0.23.40 accepted TLS 1.3 handshake messages across encryption level boundaries. `reqwest` and `jsonschema` use it, so it covers provider HTTPS traffic. The update also moves `aws-lc-rs` from 1.17.0 to 1.18.1, `aws-lc-sys` from 0.41.0 to 0.45.0, `rustls-webpki` from 0.103.13 to 0.103.15, and adds `pkg-config` 0.3.34.
 - Fix `/settings` → Internal Tooling → Completion threshold rejecting decimals such as `0.85`. Accept values from 0 to 1 and keep invalid input editable with a range-specific error.
 - Stop session event creation from stalling on a slow or hung `git`: the worktree scope cache no longer holds its lock while running `git`, and a panic while holding it no longer makes later events panic.

@@ -596,8 +596,7 @@ fn run_child_turn_with_auto_compaction(
     let auto = compaction
         .settings
         .compaction
-        .auto
-        .for_provider(run.agent.provider_id());
+        .auto_for_provider(run.agent.provider_id(), run.agent.context_max_tokens());
     let Some(auto_policy) = (auto.is_enabled() && run.agent.context_enabled())
         .then(|| {
             crate::agent::runner::auto_compaction_policy(&auto, run.agent.context_max_tokens())

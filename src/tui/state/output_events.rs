@@ -337,9 +337,7 @@ impl MissionControlState {
         self.finish_hard_stream_boundary();
         let summary = summary
             .map(crate::output::redact_sensitive_text)
-            .map(|summary| {
-                Self::bounded_compaction_summary(&transcript::sanitize_preview(&summary))
-            })
+            .map(|summary| transcript::sanitize_preview(&summary))
             .filter(|summary| !summary.trim().is_empty());
         let body = match summary {
             Some(summary) => format!("complete{PADDED_INLINE_SEPARATOR}{summary}"),
@@ -371,50 +369,6 @@ impl MissionControlState {
             return;
         }
         self.push_transcript(entry);
-    }
-
-    const COMPACTION_TRANSCRIPT_MAX_BYTES: usize = 4 * 1024;
-    const COMPACTION_TRANSCRIPT_MAX_LINES: usize = 32;
-    const COMPACTION_TRANSCRIPT_TRUNCATION_MARKER: &str = "… [truncated]";
-
-    fn bounded_compaction_summary(summary: &str) -> String {
-        let mut output = String::new();
-        let mut truncated = false;
-        for (index, line) in summary
-            .lines()
-            .take(Self::COMPACTION_TRANSCRIPT_MAX_LINES)
-            .enumerate()
-        {
-            let separator = usize::from(index > 0);
-            if output.len() + separator + line.len() > Self::COMPACTION_TRANSCRIPT_MAX_BYTES {
-                truncated = true;
-                break;
-            }
-            if index > 0 {
-                output.push('\n');
-            }
-            output.push_str(line);
-        }
-        if summary.lines().count() > Self::COMPACTION_TRANSCRIPT_MAX_LINES
-            || output.len() < summary.len()
-        {
-            truncated = true;
-        }
-        if truncated {
-            while output.len() + 1 + Self::COMPACTION_TRANSCRIPT_TRUNCATION_MARKER.len()
-                > Self::COMPACTION_TRANSCRIPT_MAX_BYTES
-            {
-                output.pop();
-                while !output.is_char_boundary(output.len()) {
-                    output.pop();
-                }
-            }
-            if !output.is_empty() {
-                output.push('\n');
-            }
-            output.push_str(Self::COMPACTION_TRANSCRIPT_TRUNCATION_MARKER);
-        }
-        output
     }
 
     fn update_context_usage_from_event(

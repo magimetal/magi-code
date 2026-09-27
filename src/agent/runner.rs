@@ -168,6 +168,9 @@ pub(crate) fn context_budget_for_selection(
         selection,
         selected_custom_provider,
     );
+    settings
+        .compaction
+        .apply_conversation_limit(&mut context_budget, &selection.provider);
     context_budget
 }
 
@@ -453,7 +456,7 @@ mod primary_agent_tests {
         let mut budget = ContextBudget::default();
 
         apply_cached_context_window_if_eligible(&mut budget, &config, &selection, None);
-        assert_eq!(budget.max_tokens, 200_000);
+        assert_eq!(budget.max_tokens, 202_000);
 
         budget.model_overrides.insert(
             "claude-subscription/claude-sonnet-4-6".to_string(),
@@ -504,13 +507,16 @@ mod primary_agent_tests {
                 assert_eq!(
                     resolved.max_tokens,
                     if subscription {
-                        expected.min(202_000)
+                        expected.min(202_000).saturating_sub(16_384)
                     } else {
                         expected
                     }
                 );
                 assert_eq!(resolved.enabled, subscription);
-                assert_eq!(resolved.reserve_tokens, 16_384);
+                assert_eq!(
+                    resolved.reserve_tokens,
+                    if subscription { 0 } else { 16_384 }
+                );
             }
         }
     }

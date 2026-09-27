@@ -549,7 +549,7 @@ pub(crate) fn execute_tool_call(
             metadata.clone(),
         )?;
     }
-    super::code_mode::preserve_execution_evidence(&result, &mut provider_output);
+    crate::code_mode::preserve_execution_evidence(&result, &mut provider_output);
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
             summary: Box::new(tool_display_summary(&call, &result)),

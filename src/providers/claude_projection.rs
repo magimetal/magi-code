@@ -180,6 +180,9 @@ mod tests {
                 ProviderConversationItem::ResponseItem(
                     json!({"type":"function_call","call_id":"call-1","name":"read","arguments":{}}),
                 ),
+                ProviderConversationItem::ResponseItem(
+                    json!({"type":"function_call","call_id":"call-2","name":"grep","arguments":{}}),
+                ),
                 ProviderConversationItem::ToolResult(ProviderToolResult {
                     call_id: "call-1".into(),
                     tool_name: "read".into(),
@@ -187,6 +190,15 @@ mod tests {
                     output: "updated by host".into(),
                     skill_reads: Vec::new(),
                 }),
+                ProviderConversationItem::Message(ChatMessage::user("context nudge")),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call-2".into(),
+                    tool_name: "grep".into(),
+                    success: true,
+                    output: "search result".into(),
+                    skill_reads: Vec::new(),
+                }),
+                ProviderConversationItem::Message(ChatMessage::user("Continue")),
             ],
         );
         let projected = ClaudeProjection::from_request(&request).unwrap();
@@ -196,8 +208,13 @@ mod tests {
             "mcp__magi__read"
         );
         assert_eq!(
-            projected.frames[2]["message"]["content"][0]["content"],
-            "updated by host"
+            projected.frames[2]["message"]["content"],
+            json!([
+                {"type":"tool_result","tool_use_id":"call-1","content":"updated by host","is_error":false},
+                {"type":"tool_result","tool_use_id":"call-2","content":"search result","is_error":false},
+                {"type":"text","text":"context nudge"},
+                {"type":"text","text":"Continue"}
+            ])
         );
         assert!(projected.frames[2].get("shouldQuery").is_none());
         assert!(
